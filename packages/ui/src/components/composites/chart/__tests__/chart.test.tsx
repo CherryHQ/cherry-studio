@@ -71,6 +71,14 @@ describe('Chart pie empty state', () => {
     expect(screen.getByText('Nothing to show')).toBeTruthy()
   })
 
+  it('lets the caller provide its own empty state without announcing a blank status', () => {
+    renderPie({ emptyLabel: '' })
+
+    act(() => echartsProps?.onLegendAllDeselectedChange?.(true))
+
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('hides the empty state again when a category is reselected', () => {
     renderPie()
     act(() => echartsProps?.onLegendAllDeselectedChange?.(true))

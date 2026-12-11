@@ -317,6 +317,7 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
       }))
     }))
     const activeFrame = frames[activePieIndex]
+    const emptyFrame = activeFrame && activeFrame.data.every((item) => item.value <= 0) ? activeFrame : undefined
 
     return (
       <div className="min-w-0 p-3">
@@ -327,6 +328,7 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
               ariaLabel={t(CHART_TYPE_LABEL_KEYS.pie)}
               className="h-80"
               data={activeFrame?.data ?? []}
+              emptyLabel={emptyFrame ? '' : undefined}
               loading={exploreTimelineLoading}
               loadingLabel={t('settings.usage.explore.loading')}
               onDataPointClick={chartClickHandler}
@@ -334,12 +336,12 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
               timeline={{ currentIndex: activePieIndex, frames }}
               option={{ tooltip, legend: {} }}
             />
-            {!exploreTimelineLoading && activeFrame && activeFrame.data.every((item) => item.value <= 0) && (
+            {!exploreTimelineLoading && emptyFrame && (
               <EmptyState
                 compact
                 className="pointer-events-none absolute inset-x-0 top-0 bottom-20 py-0"
                 title={t('settings.usage.explore.noBreakdown')}
-                description={activeFrame.label}
+                description={emptyFrame.label}
               />
             )}
           </div>

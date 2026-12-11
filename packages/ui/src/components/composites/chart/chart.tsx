@@ -40,14 +40,16 @@ export function Chart(props: ChartProps) {
 
   if (props.type !== 'pie') return chart
 
+  const emptyLabel = props.emptyLabel ?? 'No categories selected'
+
   return (
     <div className="relative">
       {chart}
-      {legendAllDeselected && (
+      {legendAllDeselected && emptyLabel && (
         <div
           role="status"
           className="pointer-events-none absolute inset-0 flex items-center justify-center pb-8 text-sm text-muted-foreground">
-          {props.emptyLabel ?? 'No categories selected'}
+          {emptyLabel}
         </div>
       )}
     </div>

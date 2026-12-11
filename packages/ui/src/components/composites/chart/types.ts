@@ -85,7 +85,7 @@ export interface PieChartTimelineFrame {
 export interface PieChartProps extends ChartPropsBase {
   type: 'pie'
   data: PieChartDatum[]
-  /** Shown in place of the chart when every legend category is deselected. */
+  /** Shown when every legend category is deselected. An empty string hides the status. */
   emptyLabel?: string
   option?: ChartTooltipOptionExtension & ChartLegendOptionExtension
   timeline?: {
