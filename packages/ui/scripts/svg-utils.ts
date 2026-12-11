@@ -14,7 +14,7 @@ export const OUTPUT_DIR_MAP: Record<LogoType, string> = {
   models: path.join(__dirname, '../src/components/icons/models')
 }
 
-export const SVG_SOURCE_MAP: Record<LogoType, string> = {
+const SVG_SOURCE_MAP: Record<LogoType, string> = {
   providers: path.join(__dirname, '../icons/providers'),
   models: path.join(__dirname, '../icons/models')
 }
@@ -37,10 +37,6 @@ export function ensureViewBox(svgCode: string): string {
     return svgCode.replace(/<svg\b/, `<svg viewBox="0 0 ${widthMatch[1]} ${heightMatch[1]}"`)
   }
   return svgCode
-}
-
-export function isImageBased(content: string): boolean {
-  return content.includes('<image') || content.includes('data:image')
 }
 
 export function buildSvgMap(type: LogoType): Map<string, string> {

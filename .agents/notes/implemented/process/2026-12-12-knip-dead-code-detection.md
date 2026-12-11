@@ -16,6 +16,8 @@ Configure Knip across all workspace packages in `knip.json` paired with `scripts
 
 - `pnpm knip:check` (CI gate) blocks on all `unimported` issues (`files`, `exports`, `types`, `nsExports`, `nsTypes`) and `test-only` `files`, while keeping `test-only` exports and types report-only so internal helpers exported for unit testing stay intact.
 - `ignoreExportsUsedInFile` remains `false` so redundant `export` modifiers on module-private symbols are caught.
+- Internal workspace `packages/ui` enables `"includeEntryExports": true` (with `"packages/ui/stories/**": ["exports", "types"]` in `ignoreIssues`) and replaces `export * from './utils'` in `packages/ui/src/index.ts` with explicit re-exports (`export { formatErrorDetails } from './utils'`) so unused entry-point exports are caught directly instead of masked by namespace imports in tests.
+- `scripts/knip-report.ts` dispatches JavaScript `npm_execpath` launchers through `process.execPath` and falls back to resolving `knip`'s JS bin directly via `process.execPath` so Windows Corepack `.cmd` shims never fail shell-free spawning.
 - The 9 npm-published workspace packages (`ai-sdk-provider`, `aiCore`, `extension-table-plus`, `file-preview`, `gen-ui-protocol`, `provider-registry`, `remote-protocol`, `remote-transport`, `web-search`) are suppressed via `ignoreIssues` rather than `ignoreWorkspaces` so cross-package imports into unpublished `@cherrystudio/ui` remain traced while external public APIs are never pruned or blocked. `@cherrystudio/ui` remains checked because `.changeset/config.json` excludes it from publishing.
 - Generated files (`packages/ui/src/components/icons/**`, `packages/agent-runtime-codex/src/protocol.ts`, `src/renderer/routeTree.gen.ts`) and TypeScript declaration-merging target `src/main/core/job/jobRegistry.ts` use `ignoreIssues` so Knip preserves their import edges without flagging generated or augmented symbols.
 
@@ -33,5 +35,5 @@ Configure Knip across all workspace packages in `knip.json` paired with `scripts
 
 ## Verification
 
-- Regression — `pnpm knip:check`: confirms zero unimported files, exports, types, or namespace items and zero test-only files across unpublished workspaces.
-- Regression — `pnpm test:scripts scripts/__tests__/validationPlan.test.ts scripts/__tests__/validationWorkflow.test.ts`: verifies `deadcode` group selection, CI step wiring, and required-gate checks.
+- Regression — `pnpm knip:check`: confirms zero unimported files, exports, types, or namespace items (including `packages/ui` entry exports) and zero test-only files across unpublished workspaces.
+- Regression — `pnpm test:scripts scripts/__tests__/knipReport.test.ts scripts/__tests__/validationPlan.test.ts scripts/__tests__/validationWorkflow.test.ts`: verifies Windows-safe Knip spawn resolution, `deadcode` group selection, CI step wiring, and required-gate checks.

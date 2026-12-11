@@ -16,7 +16,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type AntigravityToolName =
+type AntigravityToolName =
   | 'view_file'
   | 'view_file_outline'
   | 'view_code_item'

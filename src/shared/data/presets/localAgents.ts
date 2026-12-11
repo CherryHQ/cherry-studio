@@ -45,7 +45,7 @@ import type { PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 
 export type LocalAgentProtocol = 'acp' | 'claude' | 'codex' | 'cursor'
 
-export const LocalRuntimeModelPickerCapabilitiesSchema = z.strictObject({
+const LocalRuntimeModelPickerCapabilitiesSchema = z.strictObject({
   hideWhenCurrentOnly: z.boolean().optional(),
   ignoreLiveModelsInCatalogPicker: z.boolean().optional()
 })

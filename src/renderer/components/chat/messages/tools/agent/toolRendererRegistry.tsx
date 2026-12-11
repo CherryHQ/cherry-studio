@@ -79,7 +79,7 @@ export function isValidAgentToolsType(toolName: unknown): toolName is AgentTools
   return typeof toolName === 'string' && AGENT_TOOL_VALUES.has(toolName)
 }
 
-export function getCanonicalCoreDisplayToolName(canonical: CanonicalToolCall): AgentToolsType | undefined {
+function getCanonicalCoreDisplayToolName(canonical: CanonicalToolCall): AgentToolsType | undefined {
   switch (canonical.kind) {
     case 'read':
       return AgentToolsType.Read

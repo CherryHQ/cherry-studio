@@ -3,8 +3,8 @@
  *
  * Entity schemas live here (Rule C/D in api/README.md). Field atoms,
  * discriminated unions for Trigger / CatchUpPolicy / RetryPolicy, and the
- * Job + JobSchedule snapshots that both the DataApi response and the renderer
- * useJob hook consume.
+ * Job + JobSchedule snapshots consumed by DataApi responses and renderer
+ * read-only cache subscriptions (`jobs.state.${id}`).
  *
  * NOTE: Handler runtime types (JobHandler / JobContext / JobMissEvent /
  * JobSettledEvent) are NOT in shared — they belong to main-process internals

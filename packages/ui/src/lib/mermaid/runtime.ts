@@ -10,7 +10,7 @@ type MermanModule = typeof Merman
 let runtime: Promise<{ merman: MermanModule; measure: HostTextMeasurer }> | null = null
 
 /** Loads and initializes the Merman WASM runtime once per realm; a failed load is retried on the next call. */
-export function loadMermaidRuntime() {
+function loadMermaidRuntime() {
   runtime ??= import('@mermanjs/web-render')
     .then(async (merman) => {
       await merman.initMerman()

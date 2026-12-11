@@ -16,8 +16,6 @@ import { API } from '@typescript/native/sync'
 import { parseMigrationRegistry } from './migration-registry'
 import { CHERRY_PRODUCT_VARIABLE_TOKENS, RUNTIME_THEME_INPUT_TOKENS, SHADCN_VARIABLE_TOKENS } from './theme-contract'
 
-export { type MigrationRegistry, type MigrationRule, parseMigrationRegistry } from './migration-registry'
-
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const DEFAULT_REPOSITORY_ROOT = path.resolve(__dirname, '../../..')

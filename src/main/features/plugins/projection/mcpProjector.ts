@@ -8,12 +8,12 @@ import type { ParsedPluginMcpServer } from '../package/parser'
 
 const logger = loggerService.withContext('PluginMcpProjector')
 
-export interface SyncPluginMcpResult {
+interface SyncPluginMcpResult {
   readonly serverIds: readonly string[]
   readonly count: number
 }
 
-export interface DeletedProjectedMcpServer {
+interface DeletedProjectedMcpServer {
   readonly server: McpServer
   readonly affectedAgentIds: readonly string[]
 }
@@ -135,23 +135,6 @@ export async function finalizePluginMcpProjection(
   }
 
   logger.info('Synced plugin MCP servers', { pluginId, count: staged.count, enabled })
-}
-
-/**
- * Projects a plugin package's normalized MCP servers into `mcp_server` rows
- * (`installSource: 'plugin'`, `sourcePluginId: pluginId`), updating existing rows
- * in-place on upgrade and removing stale servers no longer declared by the package.
- */
-export async function syncPluginMcpProjection(
-  pluginId: string,
-  servers: readonly ParsedPluginMcpServer[],
-  enabled: boolean
-): Promise<SyncPluginMcpResult> {
-  const staged = application
-    .get('DbService')
-    .withWriteTx((tx) => applyPluginMcpProjectionTx(tx, pluginId, servers, enabled))
-  await finalizePluginMcpProjection(pluginId, staged, enabled)
-  return { serverIds: staged.serverIds, count: staged.count }
 }
 
 export async function setPluginMcpProjectionEnabled(pluginId: string, enabled: boolean): Promise<void> {

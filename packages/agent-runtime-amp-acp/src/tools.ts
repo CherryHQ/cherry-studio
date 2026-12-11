@@ -14,7 +14,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type AmpToolName =
+type AmpToolName =
   | 'Read'
   | 'read_file'
   | 'create_file'

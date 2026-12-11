@@ -1,5 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 interface KnipSymbolIssue {
   name: string
@@ -92,9 +95,57 @@ function parseKnipStdout(stdout: string): KnipJsonReport {
   return JSON.parse(stdout.slice(jsonStart)) as KnipJsonReport
 }
 
+const require = createRequire(import.meta.url)
+
+function findPackageJsonUp(startDir: string): string {
+  let dir = startDir
+  while (true) {
+    const candidate = resolve(dir, 'package.json')
+    if (existsSync(candidate)) {
+      return candidate
+    }
+    const parent = dirname(dir)
+    if (parent === dir) {
+      throw new Error(`Could not locate knip package.json from ${startDir}`)
+    }
+    dir = parent
+  }
+}
+
+function resolveKnipBinPath(): string {
+  const pkgJsonPath = findPackageJsonUp(dirname(require.resolve('knip')))
+  const pkg = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as {
+    bin?: string | Record<string, string>
+  }
+  const binRelPath = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.knip
+  if (!binRelPath) {
+    throw new Error(`Could not resolve knip binary entry from ${pkgJsonPath}`)
+  }
+  return resolve(dirname(pkgJsonPath), binRelPath)
+}
+
+export function resolveKnipSpawn(
+  production: boolean,
+  extraArgs: readonly string[],
+  env: NodeJS.ProcessEnv = process.env
+): { command: string; args: string[] } {
+  const knipArgs = ['--reporter', 'json', ...(production ? ['--production'] : []), ...extraArgs]
+  const executable = env.npm_execpath?.trim()
+  if (executable && /\.[cm]?js$/i.test(executable)) {
+    return {
+      command: process.execPath,
+      args: [executable, 'exec', 'knip', ...knipArgs]
+    }
+  }
+  return {
+    command: process.execPath,
+    args: [resolveKnipBinPath(), ...knipArgs]
+  }
+}
+
 function runKnip(production: boolean, extraArgs: readonly string[]): KnipJsonReport {
-  const args = ['exec', 'knip', '--reporter', 'json', ...(production ? ['--production'] : []), ...extraArgs]
-  const result = spawnSync('pnpm', args, {
+  const { command, args } = resolveKnipSpawn(production, extraArgs)
+  const result = spawnSync(command, args, {
     encoding: 'utf8',
     maxBuffer: KNIP_MAX_BUFFER
   })
@@ -318,4 +369,6 @@ function main(): void {
   }
 }
 
-main()
+if (typeof process.argv[1] === 'string' && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main()
+}

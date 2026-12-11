@@ -65,7 +65,7 @@ function sanitizeClientServerDto<T extends Record<string, unknown>>(dto: T): Omi
   return copy
 }
 
-export class McpServerService {
+class McpServerService {
   private readonly _onChanged = new Emitter<string>()
   readonly onChanged = this._onChanged.event
 

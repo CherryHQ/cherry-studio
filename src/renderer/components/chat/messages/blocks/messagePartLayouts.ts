@@ -68,7 +68,7 @@ function hasVisibleComposerToken(part: CherryMessagePart): boolean {
   })
 }
 
-export function isEmptyContentPart(part: CherryMessagePart): boolean {
+function isEmptyContentPart(part: CherryMessagePart): boolean {
   // Narrow on `part.type` itself; an aliased copy would not discriminate the
   // union, which is what previously forced a `part as { text?: string }` cast.
   if (part.type !== 'text' && part.type !== 'reasoning') return false
@@ -145,7 +145,7 @@ function isVisibleReasoningPart(part: CherryMessagePart): boolean {
   return part.state === 'streaming' || isReasoningMessagePart(part)
 }
 
-export function isProcessToolPart(part: CherryMessagePart): boolean {
+function isProcessToolPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part) || isReportToolPart(part)) return false
   return !isAskUserQuestionPart(part) && !isInlineResultToolPart(part)
 }
@@ -164,7 +164,7 @@ function isVisibleProcessPart(part: CherryMessagePart): boolean {
   )
 }
 
-export function isInlineLayoutPart(part: CherryMessagePart): boolean {
+function isInlineLayoutPart(part: CherryMessagePart): boolean {
   if (isToolUIPart(part)) return !isProcessToolPart(part)
   if (isSubagentSessionMessagePart(part)) return false
   return part.type === 'data-agent-session-fork' || (part.type !== 'text' && isSubstantiveAnswerPart(part))

@@ -48,7 +48,7 @@ const GoalRoundBadge: FC<{ round: number }> = ({ round }) => {
   )
 }
 
-export const AgentSessionDeliveryBadge: FC<{
+const AgentSessionDeliveryBadge: FC<{
   delivery: NonNullable<MessageListItem['delivery']>
 }> = ({ delivery }) => {
   const { t } = useTranslation()

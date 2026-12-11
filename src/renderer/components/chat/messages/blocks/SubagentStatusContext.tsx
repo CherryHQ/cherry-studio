@@ -20,7 +20,7 @@ type TaskEvent = Extract<CherryMessagePart, { type: 'data-agent-task-event' }>
 type LifecycleStatus = NonNullable<TaskEvent['data']['status']>
 type TaskStatusLookup = (toolCallId?: string, toolStatus?: ToolStatus) => ToolStatus | undefined
 export type SubagentLinkTarget = { toolCallId: string; title?: string }
-export type SubagentLinkLookup = (sessionId?: string) => SubagentLinkTarget | undefined
+type SubagentLinkLookup = (sessionId?: string) => SubagentLinkTarget | undefined
 
 interface SubagentLedger {
   lookupStatus: TaskStatusLookup
@@ -54,7 +54,7 @@ function isSubagentLifecyclePart(part: CherryMessagePart): boolean {
 }
 
 export const SubagentStatusContext = createContext<TaskStatusLookup>(() => undefined)
-export const SubagentLinkContext = createContext<SubagentLinkLookup>(() => undefined)
+const SubagentLinkContext = createContext<SubagentLinkLookup>(() => undefined)
 
 export function useSubagentLink(sessionId?: string): SubagentLinkTarget | undefined {
   const lookup = use(SubagentLinkContext)

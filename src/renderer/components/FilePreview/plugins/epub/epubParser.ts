@@ -9,7 +9,7 @@ export class EpubError extends Error {
     super(reason)
   }
 }
-export interface EpubChapter {
+interface EpubChapter {
   readonly id: string
   readonly path: string
 }

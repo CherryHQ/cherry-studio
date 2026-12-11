@@ -3,7 +3,7 @@ import type { Language, LanguageSupport } from '@codemirror/language'
 import { CODE_LANGUAGES, normalizeCodeLanguage } from '../../code-highlight'
 
 /** Language data structure for file extension mapping */
-export interface LanguageData {
+interface LanguageData {
   type: string
   aliases?: string[]
   extensions?: string[]
@@ -135,7 +135,7 @@ const _defaultLanguageConfig: LanguageConfig = {
  * @param languageConfig optional language configuration, defaults to a minimal config
  * @returns file extension
  */
-export function getExtensionByLanguage(language: string, languageConfig?: LanguageConfig): string {
+function getExtensionByLanguage(language: string, languageConfig?: LanguageConfig): string {
   const languages = languageConfig || _defaultLanguageConfig
   const lowerLanguage = language.toLowerCase()
 

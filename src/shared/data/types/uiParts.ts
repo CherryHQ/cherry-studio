@@ -340,7 +340,7 @@ const ComposerMessageSnapshotSchema: z.ZodType<ComposerMessageSnapshot> = z.obje
   tokens: z.array(ComposerMessageTokenSchema)
 })
 
-export const CherrySubagentMessageMetaSchema: z.ZodType<CherrySubagentMessageMeta> = z.object({
+const CherrySubagentMessageMetaSchema: z.ZodType<CherrySubagentMessageMeta> = z.object({
   messageId: z.string(),
   direction: z.enum(['incoming', 'outgoing', 'peer']).optional(),
   senderSessionId: z.string().optional(),

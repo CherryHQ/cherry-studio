@@ -7,7 +7,7 @@ export interface HighlightRange {
   start: number
   end: number
 }
-export interface HighlightResult {
+interface HighlightResult {
   start: number
   lines: TokensResult['tokens']
 }
@@ -30,7 +30,7 @@ export function escapeCode(code: string): string {
   )
 }
 
-export class HighlightDocument {
+class HighlightDocument {
   private rows?: { start: number; parts: string[] }[]
   constructor(private tokenizer: LiveTokenizer) {
     this.indexLineEndings()

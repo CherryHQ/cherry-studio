@@ -15,7 +15,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type CopilotToolName =
+type CopilotToolName =
   | 'view'
   | 'read_file'
   | 'create'

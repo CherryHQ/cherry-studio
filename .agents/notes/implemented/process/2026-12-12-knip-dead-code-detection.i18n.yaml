@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/process/2026-12-12-knip-dead-code-detection.md
-2026-12-12-knip-dead-code-detection.md: 4ba8970db73e0c434fc88f82cddc567d4e909473
-2026-12-12-knip-dead-code-detection.zh.md: 41266519cd469c9b224b9cf49e161025f2d10745
+2026-12-12-knip-dead-code-detection.md: 54aa1dc7b7d84d539484701018b0be88e4a03845
+2026-12-12-knip-dead-code-detection.zh.md: aef41c217f8ecebb54e1d322873a03bee0add761

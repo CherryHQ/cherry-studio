@@ -29,6 +29,7 @@
     "packages/remote-transport/**": ["files", "exports", "types", "nsExports", "nsTypes"],
     "packages/web-search/**": ["files", "exports", "types", "nsExports", "nsTypes"],
     "packages/ui/src/components/icons/**": ["files", "exports", "types"],
+    "packages/ui/stories/**": ["exports", "types"],
     "packages/agent-runtime-codex/src/protocol.ts": ["exports", "types"],
     "src/main/core/job/jobRegistry.ts": ["types"],
     "src/renderer/routeTree.gen.ts": ["exports", "types"]
@@ -217,6 +218,7 @@
       "project": ["src/**/*.{ts,tsx}!", "tests/**/*.{ts,tsx}"]
     },
     "packages/ui": {
+      "includeEntryExports": true,
       "entry": [
         "scripts/**/*.{ts,tsx,mjs,js}",
         "stories/**/*.{ts,tsx}",
