@@ -984,16 +984,18 @@ describe('CherryCloudService', () => {
     }
   )
 
-  it('returns to signed out when browser authorization expires without a callback', async () => {
+  it('returns to signed out when browser authorization expires and allows a fresh attempt', async () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
       mocks.appIsPackaged = true
       const service = await createService()
-      await startAuthorization(service)
+      const login = service.startLogin()
+      await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
 
       await vi.advanceTimersByTimeAsync(10 * 60_000)
 
+      await expect(login).resolves.toMatchObject({ outcome: 'expired', status: { phase: 'signed-out' } })
       expect(mocks.broadcast).toHaveBeenCalledWith(
         'cherry_cloud.status_changed',
         expect.objectContaining({
@@ -1002,6 +1004,11 @@ describe('CherryCloudService', () => {
           displayName: null
         })
       )
+
+      const retry = service.startLogin()
+      await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
+      await service.cancelLogin()
+      await expect(retry).resolves.toMatchObject({ outcome: 'cancelled', status: { phase: 'signed-out' } })
     } finally {
       vi.useRealTimers()
     }
