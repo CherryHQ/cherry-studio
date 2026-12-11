@@ -1,8 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import {
+  extractAcpToolCommand,
+  extractAcpToolPaths as extractRawInputPaths
+} from '@cherrystudio/agent-runtime-acp/tools'
 import { hasPermissionModeChoices, selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
-import { extractExternalToolRawInputCommand, extractExternalToolRawInputPaths } from '@shared/ai/externalTool'
 import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
@@ -192,8 +195,19 @@ function canonicalPathForContainment(candidatePath: string): string | undefined 
   }
 }
 
+const AMBIGUOUS_HOME_PATH_PATTERN = /^~(?:$|[\\/]|[^\\/]+[\\/])/
+const URI_SCHEME_PATH_PATTERN = /^(?:file:|[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)/i
+const WINDOWS_DRIVE_RELATIVE_PATH_PATTERN = /^[a-zA-Z]:(?![\\/])/
+
 export function isPathWithinWorkspace(targetPath: string, cwd: string): boolean {
-  if (!targetPath || !cwd) return false
+  if (!targetPath || !cwd || targetPath !== targetPath.trim() || cwd !== cwd.trim()) return false
+  if (
+    AMBIGUOUS_HOME_PATH_PATTERN.test(targetPath) ||
+    URI_SCHEME_PATH_PATTERN.test(targetPath) ||
+    (process.platform === 'win32' && WINDOWS_DRIVE_RELATIVE_PATH_PATTERN.test(targetPath))
+  ) {
+    return false
+  }
 
   const resolvedCwd = path.resolve(cwd)
   const resolvedTarget = path.resolve(resolvedCwd, targetPath)
@@ -218,7 +232,7 @@ export function classifyAcpToolKind(tool: AcpPermissionToolLike): 'read' | 'muta
   ) {
     return 'mutation'
   }
-  if (extractExternalToolRawInputCommand(tool.rawInput)) return 'execute'
+  if (extractAcpToolCommand(tool.rawInput)) return 'execute'
   return 'other'
 }
 
@@ -240,7 +254,7 @@ function extractAcpToolPaths(tool: AcpPermissionToolLike): string[] {
       }
     }
   }
-  for (const rawPath of extractExternalToolRawInputPaths(tool.rawInput)) {
+  for (const rawPath of extractRawInputPaths(tool.rawInput, { preserveWhitespace: true })) {
     paths.push(rawPath)
   }
   return paths

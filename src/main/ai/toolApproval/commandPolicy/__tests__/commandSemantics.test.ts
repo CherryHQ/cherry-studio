@@ -76,3 +76,55 @@ describe('commandSemantics Object.prototype key safety', () => {
     ).toBe('deny')
   })
 })
+
+describe('git global version flags', () => {
+  it('parses git --version and git -v as complete global-flag commands with no subcommand', async () => {
+    const longVersion = await resolveInvocationCommands('git --version', 'bash')
+    expect(longVersion.complete).toBe(true)
+    expect(longVersion.commands).toHaveLength(1)
+    expect(longVersion.commands[0].subcommands).toEqual([])
+    expect(longVersion.commands[0].gitGlobalOptions.get('--version')).toBe(true)
+
+    const shortVersion = await resolveInvocationCommands('git -v', 'bash')
+    expect(shortVersion.complete).toBe(true)
+    expect(shortVersion.commands).toHaveLength(1)
+    expect(shortVersion.commands[0].subcommands).toEqual([])
+    expect(shortVersion.commands[0].gitGlobalOptions.get('-v')).toBe(true)
+  })
+
+  it.each([
+    ['git --version', 'bash'],
+    ['git --version', 'powershell'],
+    ['git -v', 'bash'],
+    ['git -v', 'powershell'],
+    ['git -C repo --version', 'bash'],
+    ['git -C repo -v', 'bash'],
+    ['rtk git --version', 'bash']
+  ] as const)('classifies %s (%s) as read-only', async (command, dialect) => {
+    await expect(isReadOnlyCommand(command, dialect)).resolves.toBe(true)
+  })
+
+  it.each([
+    'git',
+    'git --help',
+    'git -h',
+    'git --help --version',
+    'git -h -v',
+    'git --version=foo',
+    'git -v=foo',
+    'git -c core.pager=sh --version',
+    'git --exec-path=/tmp/evil --version',
+    'git --config-env=core.pager=PAGER --version'
+  ])('keeps %s non-read-only', async (command) => {
+    await expect(isReadOnlyCommand(command, 'bash')).resolves.toBe(false)
+  })
+
+  it('allows git --version and git -v in policy evaluation while still checking subcommands after -v', async () => {
+    expect((await evaluateCommandPolicy({ command: 'git --version', dialect: 'bash' })).effect).toBe('allow')
+    expect((await evaluateCommandPolicy({ command: 'git -v', dialect: 'bash' })).effect).toBe('allow')
+
+    const forcePush = await evaluateCommandPolicy({ command: 'git -v push --force', dialect: 'bash' })
+    expect(forcePush.effect).toBe('ask')
+    expect(forcePush.hits.map(({ ruleId }) => ruleId)).toContain('git-force-push')
+  })
+})

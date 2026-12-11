@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import type { ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
+
 import { CodexRequestError, type CodexIncomingRequest, type CodexRequestHandlers } from './appServerClient'
 import type { CodexServerReplies } from './protocol'
 
@@ -14,29 +16,18 @@ const decisionSchema = z.union([
 ])
 type Decision = z.infer<typeof decisionSchema>
 
-interface ApprovalOption {
-  optionId: string
-  name: string
-  decision: 'accept' | 'acceptForSession' | 'acceptAlways' | 'decline' | 'cancel'
-  label:
-    | 'allow'
-    | 'allow_session'
-    | 'allow_always_target'
-    | 'allow_always_host'
-    | 'deny'
-    | 'deny_always_host'
-    | 'cancel'
-  labelTarget?: string
-}
-interface CodexApprovalRequest {
+export interface CodexApprovalRequest {
   itemId: string
   title: string
   input: Record<string, unknown>
-  options: ApprovalOption[]
+  options: ToolApprovalOption[]
 }
-type Approve = (request: CodexApprovalRequest, signal: AbortSignal) => Promise<{ approved: boolean; optionId?: string }>
+export type Approve = (
+  request: CodexApprovalRequest,
+  signal: AbortSignal
+) => Promise<{ approved: boolean; optionId?: string }>
 
-function option(decision: Decision): ApprovalOption {
+function option(decision: Decision): ToolApprovalOption {
   if (typeof decision === 'string') {
     const label = { accept: 'allow', acceptForSession: 'allow_session', decline: 'deny', cancel: 'cancel' } as const
     return {

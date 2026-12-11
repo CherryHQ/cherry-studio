@@ -11,7 +11,13 @@ import {
   useSyncExternalStore
 } from 'react'
 
-import { assertValidPluginId, type Disposable, DisposableStore, toDisposable } from '../shared'
+import {
+  assertValidPluginId,
+  assertValidPluginSettingKey,
+  type Disposable,
+  DisposableStore,
+  toDisposable
+} from '../shared'
 
 export type { AnyContractRouter, ContractRouterClient }
 
@@ -295,6 +301,9 @@ export class UiPluginRegistry {
   ): Disposable {
     if (this.settingsPages.has(pluginId)) {
       throw new Error(`Plugin "${pluginId}" already registered a settings page`)
+    }
+    for (const field of contribution.schema ?? []) {
+      assertValidPluginSettingKey(field.key)
     }
     const entry: RegisteredPluginSettingsEntry = { pluginId, contribution }
     this.settingsPages.set(pluginId, entry)

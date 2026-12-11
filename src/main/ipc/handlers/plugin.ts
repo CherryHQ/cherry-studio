@@ -7,12 +7,28 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.rpc.cancel': async ({ callId }) => ({
     cancelled: application.get('PluginRegistryService').cancelRpc(callId)
   }),
-  'plugin.list': async () => application.get('PluginRegistryService').listPlugins(),
+  'plugin.list': async () => application.get('PluginManagerService').listPlugins(),
+  'plugin.catalog': async () => application.get('PluginManagerService').listCatalog(),
   'plugin.set_enabled': async ({ pluginId, enabled }) =>
-    enabled
-      ? application.get('PluginRegistryService').enablePlugin(pluginId)
-      : application.get('PluginRegistryService').disablePlugin(pluginId),
+    application.get('PluginManagerService').setEnabled(pluginId, enabled),
   'plugin.clear_cache': async ({ pluginId }) => {
-    application.get('PluginRegistryService').clearPluginCache(pluginId)
+    application.get('PluginManagerService').clearCache(pluginId)
+  },
+  'plugin.clear_data': async ({ pluginId, includeSecrets }) => {
+    await application.get('PluginManagerService').clearData(pluginId, { includeSecrets })
+  },
+  'plugin.install.preview': async (input, ctx) =>
+    application.get('PluginManagerService').previewInstall(input, ctx.senderId),
+  'plugin.install.confirm': async ({ previewId }, ctx) =>
+    application.get('PluginManagerService').confirmInstall(previewId, ctx.senderId),
+  'plugin.install.cancel': async ({ previewId }, ctx) => {
+    await application.get('PluginManagerService').cancelInstall(previewId, ctx.senderId)
+  },
+  'plugin.uninstall': async ({ pluginId }) => {
+    await application.get('PluginManagerService').uninstall(pluginId)
+  },
+  'plugin.settings.get': async ({ pluginId }) => application.get('PluginRegistryService').getPluginSettings(pluginId),
+  'plugin.settings.set': async ({ pluginId, key, value }) => {
+    application.get('PluginRegistryService').setPluginSetting(pluginId, key, value)
   }
 }

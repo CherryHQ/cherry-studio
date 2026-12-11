@@ -20,7 +20,7 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { LocalPermissionOptionsSchema, type LocalAgentConfiguration } from '@shared/ai/localAgent'
+import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { resolveLocalLaunch } from '../../../agentSession/localContext'
 import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
@@ -243,8 +243,9 @@ describe('LocalClaudeConnection', () => {
       if (found?.type !== 'tool-approval-request') throw new Error('Waiting for Bash approval')
       return found
     })
-    const parsed = LocalPermissionOptionsSchema.parse(approval.request.input)
-    expect(parsed.localPermissionOptions).toEqual([
+    expect(
+      (approval.request.providerMetadata?.cherry as { approval?: { options?: unknown } })?.approval?.options
+    ).toEqual([
       { optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' },
       { optionId: 'allow_session', decision: 'acceptForSession', label: 'allow_session', name: 'Allow for session' },
       { optionId: 'deny', decision: 'decline', label: 'deny', name: 'Deny' }
