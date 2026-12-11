@@ -6,13 +6,20 @@ import {
   applyReactionToggle,
   buildConversation,
   countUnresolvedThreadsByFile,
+  formatCheckDuration,
   groupChecks,
+  groupChecksByWorkflow,
   resolvePrimaryAction,
   selectionToDraftAnchor,
+  summarizeChecks,
   toggleMarkdownTask
 } from '../prReviewLogic'
 
-function check(name: string, normalizedState: PullRequestCheck['normalizedState']): PullRequestCheck {
+function check(
+  name: string,
+  normalizedState: PullRequestCheck['normalizedState'],
+  workflowName: string | null = null
+): PullRequestCheck {
   return {
     id: name,
     name,
@@ -21,7 +28,7 @@ function check(name: string, normalizedState: PullRequestCheck['normalizedState'
     normalizedState,
     detailsUrl: null,
     runId: null,
-    workflowName: null
+    workflowName
   }
 }
 
@@ -212,5 +219,75 @@ describe('countUnresolvedThreadsByFile', () => {
 
   it('returns an empty map when every thread is resolved', () => {
     expect(countUnresolvedThreadsByFile([thread('t1', 'src/a.ts', true)]).size).toBe(0)
+  })
+})
+
+describe('summarizeChecks', () => {
+  it('separates skipped/neutral from passed checks and derives overallState', () => {
+    expect(summarizeChecks([])).toEqual({
+      failed: 0,
+      pending: 0,
+      passed: 0,
+      skipped: 0,
+      total: 0,
+      overallState: 'NONE'
+    })
+
+    expect(
+      summarizeChecks([
+        check('build', 'SUCCESS'),
+        check('lint', 'SKIPPED'),
+        check('notes', 'NEUTRAL'),
+        check('unit', 'FAILURE'),
+        check('cancel', 'CANCELLED'),
+        check('e2e', 'PENDING')
+      ])
+    ).toEqual({
+      failed: 2,
+      pending: 1,
+      passed: 1,
+      skipped: 2,
+      total: 6,
+      overallState: 'FAILURE'
+    })
+
+    expect(summarizeChecks([check('skip', 'SKIPPED'), check('neutral', 'NEUTRAL')])).toEqual({
+      failed: 0,
+      pending: 0,
+      passed: 0,
+      skipped: 2,
+      total: 2,
+      overallState: 'SUCCESS'
+    })
+  })
+})
+
+describe('formatCheckDuration', () => {
+  it('formats durations cleanly and ignores inverted or invalid timestamps', () => {
+    expect(formatCheckDuration('2026-12-11T04:25:00Z', '2026-12-11T04:25:42Z')).toBe('42s')
+    expect(formatCheckDuration('2026-12-11T04:25:00Z', '2026-12-11T04:28:00Z')).toBe('3m')
+    expect(formatCheckDuration('2026-12-11T04:25:00Z', '2026-12-11T04:28:09Z')).toBe('3m 9s')
+    expect(formatCheckDuration('2026-12-11T04:00:00Z', '2026-12-11T05:05:00Z')).toBe('1h 5m')
+    expect(formatCheckDuration('2026-12-11T04:28:28Z', '2026-12-11T04:28:19Z')).toBeNull()
+    expect(formatCheckDuration(null, '2026-12-11T04:28:19Z')).toBeNull()
+    expect(formatCheckDuration('not-a-date', '2026-12-11T04:28:19Z')).toBeNull()
+  })
+})
+
+describe('groupChecksByWorkflow', () => {
+  it('orders workflow groups by severity, sorts jobs inside each group, and marks skipped-only groups', () => {
+    const groups = groupChecksByWorkflow([
+      check('translate', 'SKIPPED', 'GitHub Content Translator'),
+      check('changes', 'SUCCESS', 'CI'),
+      check('test-1', 'PENDING', 'Build'),
+      check('vercel', 'SUCCESS', null),
+      check('test-2', 'FAILURE', 'CI'),
+      check('lint', 'SKIPPED', 'CI')
+    ])
+
+    expect(groups.map((g) => g.workflowName)).toEqual(['CI', 'Build', null, 'GitHub Content Translator'])
+    expect(groups[0].checks.map((c) => c.name)).toEqual(['test-2', 'changes', 'lint'])
+    expect(groups[0].skippedOnly).toBe(false)
+    expect(groups[3].skippedOnly).toBe(true)
   })
 })

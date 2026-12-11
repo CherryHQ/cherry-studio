@@ -209,6 +209,39 @@ describe('PR check & review thread mappers', () => {
     expect(checks[1].jobId).toBeUndefined()
   })
 
+  it('extracts nested workflowName, timing, and StatusContext description from GraphQL checks', () => {
+    const checks = mapRawChecks([
+      {
+        __typename: 'CheckRun',
+        name: 'affected-test (1/2)',
+        status: 'COMPLETED',
+        conclusion: 'SUCCESS',
+        detailsUrl: 'https://github.com/CherryHQ/cherry-studio/actions/runs/48713062171/job/149741212155',
+        startedAt: '2026-12-11T04:25:56Z',
+        completedAt: '2026-12-11T04:40:25Z',
+        checkSuite: { workflowRun: { workflow: { name: 'CI' } } }
+      },
+      {
+        __typename: 'StatusContext',
+        context: 'vercel/preview',
+        state: 'SUCCESS',
+        targetUrl: 'https://vercel.com/example',
+        description: 'Deployment ready'
+      }
+    ])
+    expect(checks[0]).toMatchObject({
+      name: 'affected-test (1/2)',
+      workflowName: 'CI',
+      startedAt: '2026-12-11T04:25:56Z',
+      completedAt: '2026-12-11T04:40:25Z'
+    })
+    expect(checks[1]).toMatchObject({
+      name: 'vercel/preview',
+      workflowName: null,
+      description: 'Deployment ready'
+    })
+  })
+
   it('maps GraphQL reviewThreads payload', () => {
     const threads = mapGraphqlReviewThreads({
       data: {

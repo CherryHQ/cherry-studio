@@ -190,6 +190,12 @@ export interface AgentHostCapabilities {
   createSession(input: CreateEmbeddedAgentSessionInput): Promise<HostAgentSessionSummary>
   subscribeProvisionProgress(operationId: string, listener: (progress: EmbeddedProvisionProgress) => void): () => void
   openSessionInHost(sessionId: string): void
+  /**
+   * Opens the host permanent-deletion confirmation for an embedded session,
+   * including risk inspection and removal of any bound isolated workspace
+   * environment (e.g. Git Worktree). Resolves `true` if deleted.
+   */
+  deleteSessionWithCleanup?(sessionId: string): Promise<boolean>
   readonly EmbeddedChat: ComponentType<EmbeddedAgentChatProps>
 }
 

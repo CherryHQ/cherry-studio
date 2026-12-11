@@ -11,6 +11,7 @@ import {
   GitBranch,
   Loader2,
   Plus,
+  Trash2,
   X
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -92,6 +93,7 @@ export function GitHubPrAgentDrawer({
   const [useWorktree, setUseWorktree] = useState(true)
   const [cloning, setCloning] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [cleaningUp, setCleaningUp] = useState(false)
   const [progressStageKey, setProgressStageKey] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -302,6 +304,41 @@ export function GitHubPrAgentDrawer({
 
   const activeSession = liveSessions.find((s) => s.id === activeSessionId) ?? liveSessions[0] ?? null
   const matchedWorkspaces = workspaces.filter((w) => Boolean(remoteByWorkspaceId[w.id]))
+
+  const handleCleanupActiveSession = useCallback(async () => {
+    if (!agentHost?.deleteSessionWithCleanup || !activeSession || cleaningUp) return
+    setCleaningUp(true)
+    try {
+      const deleted = await agentHost.deleteSessionWithCleanup(activeSession.id)
+      if (!deleted) return
+      const remaining = liveSessions.filter((s) => s.id !== activeSession.id)
+      setLiveSessions(remaining)
+      setSessionsByPr((prev) => {
+        const cur = (prev[prKey] ?? []).filter((id) => id !== activeSession.id)
+        if (cur.length === 0) {
+          const next = { ...prev }
+          delete next[prKey]
+          return next
+        }
+        return { ...prev, [prKey]: cur }
+      })
+      if (remaining.length > 0) {
+        setActiveSessionId(remaining[0].id)
+      } else {
+        setActiveSessionId(null)
+        setViewMode('setup')
+      }
+      host.notify({ level: 'success', title: t('pr.agent.cleanup_success') })
+    } catch (err) {
+      host.notify({
+        level: 'error',
+        title: t('pr.agent.cleanup_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setCleaningUp(false)
+    }
+  }, [activeSession, agentHost, cleaningUp, host, liveSessions, prKey, setSessionsByPr, t])
   const selectedWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId) ?? null
   const isSelectedMatched = Boolean(selectedWorkspace && remoteByWorkspaceId[selectedWorkspace.id])
 
@@ -364,6 +401,20 @@ export function GitHubPrAgentDrawer({
                 <Plus className="size-3.5" />
                 <span>{t('pr.agent.new_session')}</span>
               </DropdownMenuItem>
+              {agentHost.deleteSessionWithCleanup && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={cleaningUp}
+                    onSelect={() => void handleCleanupActiveSession()}
+                    className="gap-1.5 text-xs text-destructive focus:text-destructive">
+                    <Trash2 className="size-3.5" />
+                    <span>
+                      {t(activeSession.environmentId ? 'pr.agent.cleanup_with_worktree' : 'pr.agent.cleanup_session')}
+                    </span>
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
 
@@ -380,6 +431,28 @@ export function GitHubPrAgentDrawer({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {agentHost.deleteSessionWithCleanup && (
+            <Tooltip
+              content={t(
+                activeSession.environmentId ? 'pr.agent.cleanup_with_worktree_tooltip' : 'pr.agent.cleanup_tooltip'
+              )}
+              asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="github-pr-agent-cleanup-btn"
+                disabled={cleaningUp}
+                aria-label={t(
+                  activeSession.environmentId ? 'pr.agent.cleanup_with_worktree_tooltip' : 'pr.agent.cleanup_tooltip'
+                )}
+                onClick={() => void handleCleanupActiveSession()}
+                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive">
+                {cleaningUp ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                <span className="hidden sm:inline">{t('pr.agent.cleanup')}</span>
+              </Button>
+            </Tooltip>
+          )}
           <Tooltip content={t('pr.agent.open_in_host')} asChild>
             <Button
               type="button"

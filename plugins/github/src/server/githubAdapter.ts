@@ -461,6 +461,14 @@ interface RawCheckItem {
   readonly detailsUrl?: string | null
   readonly targetUrl?: string | null
   readonly workflowName?: string | null
+  readonly startedAt?: string | null
+  readonly completedAt?: string | null
+  readonly description?: string | null
+  readonly checkSuite?: {
+    readonly workflowRun?: {
+      readonly workflow?: { readonly name?: string | null } | null
+    } | null
+  } | null
 }
 
 function normalizeCheckState(raw: RawCheckItem): PullRequestCheck['normalizedState'] {
@@ -504,6 +512,7 @@ export function mapRawChecks(rawList: unknown): PullRequestCheck[] {
     const detailsUrl = item.detailsUrl ?? item.targetUrl ?? null
     const name = item.name?.trim() || item.context?.trim() || `check-${idx + 1}`
     const jobId = extractJobId(detailsUrl)
+    const workflowName = item.workflowName?.trim() || item.checkSuite?.workflowRun?.workflow?.name?.trim() || null
     return {
       id: `${name}:${idx}`,
       name,
@@ -513,7 +522,10 @@ export function mapRawChecks(rawList: unknown): PullRequestCheck[] {
       detailsUrl,
       runId: extractRunId(detailsUrl),
       ...(jobId ? { jobId } : {}),
-      workflowName: item.workflowName ?? null
+      workflowName,
+      ...(item.startedAt ? { startedAt: item.startedAt } : {}),
+      ...(item.completedAt ? { completedAt: item.completedAt } : {}),
+      ...(item.description ? { description: item.description } : {})
     }
   })
 }
@@ -974,8 +986,8 @@ query($owner: String!, $name: String!, $number: Int!) {
               contexts(first: 100) {
                 nodes {
                   __typename
-                  ... on CheckRun { name status conclusion detailsUrl }
-                  ... on StatusContext { context state targetUrl }
+                  ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } }
+                  ... on StatusContext { context state targetUrl description }
                 }
               }
             }

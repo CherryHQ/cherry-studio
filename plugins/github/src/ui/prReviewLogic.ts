@@ -28,6 +28,112 @@ export function groupChecks(checks: readonly PullRequestCheck[]): GroupedChecks 
   return { attention, running, completed }
 }
 
+export interface ChecksSummary {
+  readonly failed: number
+  readonly pending: number
+  readonly passed: number
+  readonly skipped: number
+  readonly total: number
+  readonly overallState: 'NONE' | 'FAILURE' | 'PENDING' | 'SUCCESS'
+}
+
+/** Counts checks by actionable outcome, keeping SKIPPED/NEUTRAL separate from passed runs. */
+export function summarizeChecks(checks: readonly PullRequestCheck[]): ChecksSummary {
+  let failed = 0
+  let pending = 0
+  let passed = 0
+  let skipped = 0
+  for (const check of checks) {
+    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') failed += 1
+    else if (check.normalizedState === 'PENDING') pending += 1
+    else if (check.normalizedState === 'SUCCESS') passed += 1
+    else skipped += 1
+  }
+  const total = checks.length
+  const overallState: ChecksSummary['overallState'] =
+    total === 0 ? 'NONE' : failed > 0 ? 'FAILURE' : pending > 0 ? 'PENDING' : 'SUCCESS'
+  return { failed, pending, passed, skipped, total, overallState }
+}
+
+/** Formats elapsed runtime between ISO timestamps; ignores inverted timestamps GitHub emits on skipped runs. */
+export function formatCheckDuration(startedAt?: string | null, completedAt?: string | null): string | null {
+  if (!startedAt || !completedAt) return null
+  const startedMs = Date.parse(startedAt)
+  const completedMs = Date.parse(completedAt)
+  if (!Number.isFinite(startedMs) || !Number.isFinite(completedMs) || completedMs < startedMs) return null
+  const totalSec = Math.floor((completedMs - startedMs) / 1000)
+  if (totalSec < 60) return `${totalSec}s`
+  if (totalSec < 3600) {
+    const mins = Math.floor(totalSec / 60)
+    const secs = totalSec % 60
+    return secs === 0 ? `${mins}m` : `${mins}m ${secs}s`
+  }
+  const hrs = Math.floor(totalSec / 3600)
+  const mins = Math.floor((totalSec % 3600) / 60)
+  return mins === 0 ? `${hrs}h` : `${hrs}h ${mins}m`
+}
+
+export interface WorkflowCheckGroup {
+  readonly workflowName: string | null
+  readonly checks: readonly PullRequestCheck[]
+  readonly summary: ChecksSummary
+  readonly skippedOnly: boolean
+}
+
+function checkSeverityRank(state: PullRequestCheck['normalizedState']): number {
+  if (state === 'FAILURE' || state === 'CANCELLED') return 0
+  if (state === 'PENDING') return 1
+  if (state === 'SUCCESS') return 2
+  return 3
+}
+
+function workflowGroupRank(summary: ChecksSummary, skippedOnly: boolean): number {
+  if (summary.failed > 0) return 0
+  if (summary.pending > 0) return 1
+  if (!skippedOnly && summary.passed > 0) return 2
+  return 3
+}
+
+/** Groups checks by workflow name, sorting failing and running groups/jobs first and skipped workflows last. */
+export function groupChecksByWorkflow(checks: readonly PullRequestCheck[]): readonly WorkflowCheckGroup[] {
+  const buckets = new Map<string, { readonly workflowName: string | null; readonly items: PullRequestCheck[] }>()
+  for (const check of checks) {
+    const workflowName = check.workflowName?.trim() || null
+    const bucketKey = workflowName ?? '__other__'
+    let bucket = buckets.get(bucketKey)
+    if (!bucket) {
+      bucket = { workflowName, items: [] }
+      buckets.set(bucketKey, bucket)
+    }
+    bucket.items.push(check)
+  }
+
+  const groups: WorkflowCheckGroup[] = []
+  for (const bucket of buckets.values()) {
+    const sorted = bucket.items
+      .map((item, idx) => ({ item, idx }))
+      .sort((a, b) => {
+        const diff = checkSeverityRank(a.item.normalizedState) - checkSeverityRank(b.item.normalizedState)
+        return diff !== 0 ? diff : a.idx - b.idx
+      })
+      .map((entry) => entry.item)
+    const summary = summarizeChecks(sorted)
+    const skippedOnly = summary.total > 0 && summary.skipped === summary.total
+    groups.push({ workflowName: bucket.workflowName, checks: sorted, summary, skippedOnly })
+  }
+
+  groups.sort((a, b) => {
+    const rankDiff = workflowGroupRank(a.summary, a.skippedOnly) - workflowGroupRank(b.summary, b.skippedOnly)
+    if (rankDiff !== 0) return rankDiff
+    if (a.workflowName === b.workflowName) return 0
+    if (a.workflowName === null) return 1
+    if (b.workflowName === null) return -1
+    return a.workflowName.localeCompare(b.workflowName)
+  })
+
+  return groups
+}
+
 export type PrPrimaryAction =
   | 'merged'
   | 'closed'
