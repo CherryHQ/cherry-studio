@@ -212,7 +212,7 @@ describe('globalSearchGroups', () => {
       ]
     }
 
-    expect(getGlobalSearchTypes('all')).toEqual(['topic', 'session', 'assistant', 'agent', 'knowledge-base'])
+    expect(getGlobalSearchTypes('all')).toEqual(['session', 'agent', 'knowledge-base'])
     expect(getGlobalSearchTypes('knowledge')).toEqual(['knowledge-base'])
     expect(
       buildGlobalSearchGroups({
@@ -449,7 +449,7 @@ describe('globalSearchGroups', () => {
   })
 
   it('maps message search source filters and groups message results by parent', () => {
-    expect(getMessageSearchSources('all')).toEqual(['topic', 'session'])
+    expect(getMessageSearchSources('all')).toEqual(['session'])
     expect(getMessageSearchSources('topic')).toEqual(['topic'])
     expect(getMessageSearchSources('session')).toEqual(['session'])
 

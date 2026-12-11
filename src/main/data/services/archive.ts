@@ -26,9 +26,11 @@ export function listArchives(query: {
     SELECT * FROM (
       SELECT 'topics:' || id AS id, id AS entityId, 'topics' AS domain, name, deleted_at AS deletedAt
       FROM ${topicTable} WHERE deleted_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM ${agentSessionTable} WHERE ${agentSessionTable.id} = ${topicTable.id})
       UNION ALL
       SELECT 'assistants:' || id, id, 'assistants', name, deleted_at
       FROM ${assistantTable} WHERE deleted_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM ${agentTable} WHERE ${agentTable.id} = ${assistantTable.id})
       UNION ALL
       SELECT 'agents:' || id, id, 'agents', name, deleted_at
       FROM ${agentTable} WHERE deleted_at IS NOT NULL
