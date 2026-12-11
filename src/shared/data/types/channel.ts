@@ -2,18 +2,16 @@ import * as z from 'zod'
 
 // ---- Per-channel-type config schemas ----
 
-export const TelegramChannelConfigSchema = z.object({
+const TelegramChannelConfigSchema = z.object({
   type: z.literal('telegram'),
   bot_token: z.string(),
   allowed_chat_ids: z.array(z.string()).default([])
 })
 
-export type TelegramChannelConfig = z.infer<typeof TelegramChannelConfigSchema>
-
-export const FeishuDomainSchema = z.enum(['feishu', 'lark'])
+const FeishuDomainSchema = z.enum(['feishu', 'lark'])
 export type FeishuDomain = z.infer<typeof FeishuDomainSchema>
 
-export const FeishuChannelConfigSchema = z.object({
+const FeishuChannelConfigSchema = z.object({
   type: z.literal('feishu'),
   app_id: z.string(),
   app_secret: z.string(),
@@ -24,9 +22,7 @@ export const FeishuChannelConfigSchema = z.object({
   mention_only: z.boolean().optional()
 })
 
-export type FeishuChannelConfig = z.infer<typeof FeishuChannelConfigSchema>
-
-export const QQChannelConfigSchema = z.object({
+const QQChannelConfigSchema = z.object({
   type: z.literal('qq'),
   app_id: z.string(),
   client_secret: z.string(),
@@ -34,16 +30,11 @@ export const QQChannelConfigSchema = z.object({
   mention_only: z.boolean().optional()
 })
 
-export type QQChannelConfig = z.infer<typeof QQChannelConfigSchema>
-
-export const WeChatChannelConfigSchema = z.object({
+const WeChatChannelConfigSchema = z.object({
   type: z.literal('wechat'),
   token_path: z.string(),
   allowed_chat_ids: z.array(z.string()).default([])
 })
-
-export type WeChatChannelConfig = z.infer<typeof WeChatChannelConfigSchema>
-
 const WeComChatIdSchema = z
   .string()
   .trim()
@@ -63,9 +54,6 @@ export const WeComChannelConfigSchema = z.strictObject({
     .default([])
     .transform((ids) => [...new Set(ids)])
 })
-
-export type WeComChannelConfig = z.infer<typeof WeComChannelConfigSchema>
-
 export const DingTalkChannelConfigSchema = z.strictObject({
   type: z.literal('dingtalk'),
   client_id: z.string().trim(),
@@ -86,26 +74,17 @@ export const DingTalkChannelConfigSchema = z.strictObject({
     .default([])
     .transform((ids) => [...new Set(ids)])
 })
-
-export type DingTalkChannelConfig = z.infer<typeof DingTalkChannelConfigSchema>
-
-export const DiscordChannelConfigSchema = z.object({
+const DiscordChannelConfigSchema = z.object({
   type: z.literal('discord'),
   bot_token: z.string(),
   allowed_channel_ids: z.array(z.string()).default([])
 })
-
-export type DiscordChannelConfig = z.infer<typeof DiscordChannelConfigSchema>
-
-export const SlackChannelConfigSchema = z.object({
+const SlackChannelConfigSchema = z.object({
   type: z.literal('slack'),
   bot_token: z.string(),
   app_token: z.string(),
   allowed_channel_ids: z.array(z.string()).default([])
 })
-
-export type SlackChannelConfig = z.infer<typeof SlackChannelConfigSchema>
-
 // ---- Discriminated union ----
 
 export const ChannelConfigSchema = z.discriminatedUnion('type', [
@@ -121,7 +100,7 @@ export const ChannelConfigSchema = z.discriminatedUnion('type', [
 
 export type ChannelConfig = z.infer<typeof ChannelConfigSchema>
 
-export const CHANNEL_TYPES = ['telegram', 'feishu', 'qq', 'wechat', 'wecom', 'dingtalk', 'discord', 'slack'] as const
+const CHANNEL_TYPES = ['telegram', 'feishu', 'qq', 'wechat', 'wecom', 'dingtalk', 'discord', 'slack'] as const
 export type ChannelType = (typeof CHANNEL_TYPES)[number]
 
 export interface ChannelStatus {

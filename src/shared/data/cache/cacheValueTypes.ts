@@ -87,11 +87,6 @@ export interface Tab {
   savedState?: TabSavedState // 休眠前保存的状态
 }
 
-export interface TabsState {
-  tabs: Tab[]
-  activeTabId: string
-}
-
 export type GlobalSearchRecentEntry =
   | {
       kind: 'route'
@@ -141,7 +136,7 @@ export interface ChatScrollAnchor {
   offset: number
 }
 
-export interface CacheComposerSerializedToken {
+interface CacheComposerSerializedToken {
   id: string
   kind: ComposerMessageTokenKind | 'promptVariable' | 'messagePart'
   label: string

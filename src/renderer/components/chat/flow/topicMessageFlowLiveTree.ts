@@ -10,7 +10,7 @@ import { hasClearContextPart } from '@shared/data/types/uiParts'
 
 const LIVE_PREVIEW_LENGTH = 160
 
-export interface TopicMessageFlowLiveNode {
+interface TopicMessageFlowLiveNode {
   id: string
   parentId: string
   role: TreeNode['role']

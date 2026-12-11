@@ -29,7 +29,7 @@ function rowToTranslateLanguage(row: typeof translateLanguageTable.$inferSelect)
   }
 }
 
-export class TranslateLanguageService {
+class TranslateLanguageService {
   list(): TranslateLanguage[] {
     const db = application.get('DbService').getDb()
     const rows = db.select().from(translateLanguageTable).orderBy(asc(translateLanguageTable.createdAt)).all()

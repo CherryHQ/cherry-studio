@@ -1088,7 +1088,7 @@ const minimaxAdapter: CliConfigAdapter = {
 /**
  * Provider-configurable CLI tools require an adapter; raw-file-only agents do not.
  */
-export const CLI_CONFIG_ADAPTERS: Record<ModelConfiguredCli, CliConfigAdapter> = {
+const CLI_CONFIG_ADAPTERS: Record<ModelConfiguredCli, CliConfigAdapter> = {
   poolside: poolsideAdapter,
   [CodeCli.CLAUDE_CODE]: claudeAdapter,
   [CodeCli.OPENAI_CODEX]: codexAdapter,

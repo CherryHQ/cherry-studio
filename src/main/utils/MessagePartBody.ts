@@ -5,7 +5,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { LocalInvariantError } from './LocalInvariantError'
 
 declare const MessagePartIdBrand: unique symbol
-export declare const MessagePartBodyContractBrand: unique symbol
+declare const MessagePartBodyContractBrand: unique symbol
 
 export type MessagePartId = string & { readonly [MessagePartIdBrand]: never }
 
@@ -21,7 +21,7 @@ export type MessagePartEntry<TPart extends CherryMessagePart = CherryMessagePart
 
 export type DuplicatePartIdPolicy = 'reject' | 'keep-first'
 
-export interface MessagePartInvariantContext {
+interface MessagePartInvariantContext {
   readonly sessionId?: string
   readonly messageId?: string
   readonly partId?: string

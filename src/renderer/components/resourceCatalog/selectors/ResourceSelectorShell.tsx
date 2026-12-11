@@ -97,26 +97,21 @@ type ResourceSelectorShellSharedProps<T extends ResourceSelectorShellItem> = {
   sideOffset?: SelectorShellProps['sideOffset']
   mountStrategy?: SelectorShellMountStrategy
 }
-
-export type ResourceSelectorShellSelectionType = 'id' | 'item'
-
 /** Single + id payload (default). */
-export type ResourceSelectorShellSingleIdProps<T extends ResourceSelectorShellItem> =
-  ResourceSelectorShellSharedProps<T> & {
-    multi?: false
-    selectionType?: 'id'
-    value: string | null
-    onChange: (value: string | null) => void
-  }
+type ResourceSelectorShellSingleIdProps<T extends ResourceSelectorShellItem> = ResourceSelectorShellSharedProps<T> & {
+  multi?: false
+  selectionType?: 'id'
+  value: string | null
+  onChange: (value: string | null) => void
+}
 
 /** Single + item object payload. */
-export type ResourceSelectorShellSingleItemProps<T extends ResourceSelectorShellItem> =
-  ResourceSelectorShellSharedProps<T> & {
-    multi?: false
-    selectionType: 'item'
-    value: T | null
-    onChange: (value: T | null) => void
-  }
+type ResourceSelectorShellSingleItemProps<T extends ResourceSelectorShellItem> = ResourceSelectorShellSharedProps<T> & {
+  multi?: false
+  selectionType: 'item'
+  value: T | null
+  onChange: (value: T | null) => void
+}
 
 type MultiCommon = {
   multiToggleLabel: ReactNode
@@ -124,24 +119,22 @@ type MultiCommon = {
 }
 
 /** Multi + id[] payload (default). */
-export type ResourceSelectorShellMultiIdProps<T extends ResourceSelectorShellItem> =
-  ResourceSelectorShellSharedProps<T> &
-    MultiCommon & {
-      multi: true
-      selectionType?: 'id'
-      value: string[]
-      onChange: (value: string[]) => void
-    }
+type ResourceSelectorShellMultiIdProps<T extends ResourceSelectorShellItem> = ResourceSelectorShellSharedProps<T> &
+  MultiCommon & {
+    multi: true
+    selectionType?: 'id'
+    value: string[]
+    onChange: (value: string[]) => void
+  }
 
 /** Multi + item[] payload. */
-export type ResourceSelectorShellMultiItemProps<T extends ResourceSelectorShellItem> =
-  ResourceSelectorShellSharedProps<T> &
-    MultiCommon & {
-      multi: true
-      selectionType: 'item'
-      value: T[]
-      onChange: (value: T[]) => void
-    }
+type ResourceSelectorShellMultiItemProps<T extends ResourceSelectorShellItem> = ResourceSelectorShellSharedProps<T> &
+  MultiCommon & {
+    multi: true
+    selectionType: 'item'
+    value: T[]
+    onChange: (value: T[]) => void
+  }
 
 /**
  * `multi` x `selectionType` produces four strict combinations; the caller picks one and TS enforces

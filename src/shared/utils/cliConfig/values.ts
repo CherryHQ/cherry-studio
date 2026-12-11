@@ -5,8 +5,6 @@ import { sanitizeProviderName } from '@shared/utils/provider'
 
 import { CHERRY_PROVIDER_PREFIX } from './constants'
 
-export { sanitizeProviderName }
-
 /**
  * The provider-name segment Cherry writes into CLI provider keys (`cherry-<name>`) and
  * per-tool provider display fields. Real providers derive it from their sanitized display

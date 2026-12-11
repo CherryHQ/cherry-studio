@@ -28,7 +28,7 @@ export const BrowserImportOptionsSchema = z
   })
   .refine((v) => v.history || v.cookies || v.localStorage, 'Select at least one category')
 export type BrowserImportOptions = z.infer<typeof BrowserImportOptionsSchema>
-export const BrowserImportReasonSchema = z.enum([
+const BrowserImportReasonSchema = z.enum([
   'expired',
   'partitioned',
   'app_bound',

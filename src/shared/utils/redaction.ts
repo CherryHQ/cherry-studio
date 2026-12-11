@@ -5,14 +5,14 @@ export const REDACTED = '<redacted>'
 
 // Substring stems matched against key names, case-insensitively; they subsume the
 // historic API_KEY/APIKEY/PASSWORD variants (over-matching only costs log readability).
-export const SENSITIVE_KEY_STEMS = ['KEY', 'TOKEN', 'SECRET', 'AUTH', 'CREDENTIAL', 'PASS', 'COOKIE', 'SESSION']
+const SENSITIVE_KEY_STEMS = ['KEY', 'TOKEN', 'SECRET', 'AUTH', 'CREDENTIAL', 'PASS', 'COOKIE', 'SESSION']
 
 // Exact names (lowercase) that no stem covers; dropping them would regress
 // header redaction (httpTraceFetch's former list).
-export const SENSITIVE_KEY_EXACT: readonly string[] = ['openai-organization', 'openai-project']
+const SENSITIVE_KEY_EXACT: readonly string[] = ['openai-organization', 'openai-project']
 
 // Whole containers whose values may hide a secret anywhere inside; redacted as one unit.
-export const REDACTED_CONTAINER_KEYS: readonly string[] = ['env', 'args']
+const REDACTED_CONTAINER_KEYS: readonly string[] = ['env', 'args']
 
 /** True only for a field that itself holds a credential — containers such as `env` are not credentials. */
 export function isCredentialFieldKey(key: string): boolean {

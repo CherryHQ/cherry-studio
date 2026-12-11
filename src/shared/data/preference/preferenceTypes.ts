@@ -149,7 +149,7 @@ export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir'
 export type BrowserStartPageMode = 'blank' | 'last' | 'custom'
 export type RemoteRelayMode = 'auto' | 'official' | 'custom'
 
-export const SIDEBAR_FAVORITES = [
+const SIDEBAR_FAVORITES = [
   'assistants',
   'agents',
   'scheduled_tasks',
@@ -182,7 +182,7 @@ export type SidebarFavoriteItem =
   | { type: 'agent'; id: string }
   | { type: 'assistant'; id: string }
 
-export interface ResourceLocator {
+interface ResourceLocator {
   providerId: string
   resourceId: string
 }
@@ -281,11 +281,6 @@ export const toPersistedLangCodeOrNull = (
   return parsePersistedLangCode(langCode)
 }
 export type TranslateBidirectionalPair = [TranslateLangCode, TranslateLangCode]
-export const parseTranslateBidirectionalPair = (value: readonly [string, string]): TranslateBidirectionalPair => [
-  parseTranslateLangCode(value[0]),
-  parseTranslateLangCode(value[1])
-]
-
 // ============================================================================
 // WebSearch Types
 // ============================================================================
@@ -318,18 +313,13 @@ export const WEB_SEARCH_PROVIDER_IDS = [
 ] as const satisfies readonly (RemoteProviderId | 'fetch' | 'duckduckgo')[]
 
 export type WebSearchProviderId = (typeof WEB_SEARCH_PROVIDER_IDS)[number]
-
-export const WEB_SEARCH_CAPABILITIES = ['searchKeywords', 'fetchUrls', 'searchImages'] as const
-
 export type WebSearchCapability = SharedWebSearchCapability
 
-export type WebSearchProviderCapabilityOverride = {
+type WebSearchProviderCapabilityOverride = {
   apiHost?: string
 }
 
-export type WebSearchProviderCapabilityOverrides = Partial<
-  Record<WebSearchCapability, WebSearchProviderCapabilityOverride>
->
+type WebSearchProviderCapabilityOverrides = Partial<Record<WebSearchCapability, WebSearchProviderCapabilityOverride>>
 
 export type WebSearchProviderOverride = {
   apiKeys?: string[]
@@ -489,7 +479,7 @@ export type FileProcessorOverride = {
 export type FileProcessorOverrides = Partial<Record<FileProcessorId, FileProcessorOverride>>
 
 /** Region types for miniApps visibility */
-export type MiniAppRegion = 'CN' | 'Global'
+type MiniAppRegion = 'CN' | 'Global'
 
 export type MiniAppRegionFilter = 'auto' | MiniAppRegion
 

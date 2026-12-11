@@ -40,7 +40,7 @@ function rowToTranslateHistory(row: typeof translateHistoryTable.$inferSelect): 
 }
 
 /** What a file translation records, minus the generated columns. */
-export interface CreateFileTranslateHistoryInput {
+interface CreateFileTranslateHistoryInput {
   /** Source file name, e.g. `paper.pdf`. */
   sourceText: string
   /** Translated file name, e.g. `paper.zh-CN.pdf`. */
@@ -53,7 +53,7 @@ export interface CreateFileTranslateHistoryInput {
   sourceFileEntryId?: string
 }
 
-export class TranslateHistoryService {
+class TranslateHistoryService {
   /**
    * Record a finished file translation: the history row plus its
    * `translate_history_file_ref` rows, in the caller's transaction.

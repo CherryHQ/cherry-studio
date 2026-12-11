@@ -59,7 +59,7 @@ function reasoningKindFor(effort: ReasoningEffortOption, model: Model): Resolved
   return 'effort'
 }
 
-export interface TranslateOpenRequest {
+interface TranslateOpenRequest {
   /**
    * Renderer-generated streamId — must be prefixed `translate:`. The renderer
    * subscribes to `ai.stream.chunk` / `ai.stream.done` / `ai.stream.error` keyed
@@ -77,7 +77,7 @@ export interface TranslateOpenRequest {
   targetLangCode: TranslateLangCode
 }
 
-export interface TranslateOpenResult {
+interface TranslateOpenResult {
   /** Streaming id; renderer filters `ai.stream.*` events by this. */
   streamId: string
 }
@@ -90,7 +90,7 @@ interface ResolvedPayload {
   model: Model
 }
 
-export class TranslateService {
+class TranslateService {
   /**
    * IPC entry-point (called from `AiService.onInit`). Resolves the model +
    * prompt, then dispatches the stream through `AiStreamManager.streamPrompt`.

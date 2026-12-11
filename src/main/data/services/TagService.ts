@@ -87,7 +87,7 @@ function rowToTag(row: TagRow): Tag {
   }
 }
 
-export class TagService {
+class TagService {
   private get db() {
     return application.get('DbService').getDb()
   }

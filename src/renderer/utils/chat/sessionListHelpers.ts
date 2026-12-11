@@ -25,13 +25,13 @@ import { compareConversationListItems } from './conversationListSort'
 
 export type AgentSessionDisplayMode = PreferenceAgentSessionDisplayMode
 
-export type SessionDisplayAgent = {
+type SessionDisplayAgent = {
   type?: string
   id: string
   name: string
 }
 
-export type SessionDisplayGroupLabels = {
+type SessionDisplayGroupLabels = {
   pinned: string
   time: Record<ResourceListTimeBucket, string>
   agent: {
@@ -139,7 +139,7 @@ export function getWorkspaceSessionGroupId(workspaceId: string): string {
   return `${SESSION_WORKSPACE_GROUP_ID_PREFIX}${encodeURIComponent(workspaceId)}`
 }
 
-export function getFallbackWorkdirSessionGroupId(path: string): string {
+function getFallbackWorkdirSessionGroupId(path: string): string {
   return `${SESSION_WORKDIR_GROUP_ID_PREFIX}${encodeURIComponent(path)}`
 }
 
@@ -162,7 +162,7 @@ function getPathSegments(path: string): string[] {
   return path.split(/[\\/]+/).filter(Boolean)
 }
 
-export function getSessionWorkdirFallbackLabel(path: string): string {
+function getSessionWorkdirFallbackLabel(path: string): string {
   const segments = getPathSegments(path)
   return segments.at(-1) ?? path
 }
@@ -181,7 +181,7 @@ function getKnownSessionWorkspaceGroupId(
   return path ? groupIdByPath.get(path) : undefined
 }
 
-export function getSessionWorkdirGroupId(
+function getSessionWorkdirGroupId(
   session: SessionWorkdirSource,
   display?: Pick<SessionWorkdirDisplayMaps, 'groupIdByPath' | 'groupIdByWorkspaceId'>
 ): string {
@@ -561,7 +561,7 @@ export function canDropSessionItemInDisplayGroup({
   return (manualOrder || mode !== 'time') && sourceGroupId === targetGroupId
 }
 
-export function applyOptimisticSessionDisplayMove<T extends SessionListItem>(
+function applyOptimisticSessionDisplayMove<T extends SessionListItem>(
   sessions: readonly T[],
   payload: ResourceListItemReorderPayload,
   targetCustomGroupId?: string | null,

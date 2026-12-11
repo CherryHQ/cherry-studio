@@ -57,7 +57,7 @@ export function MessageKnowledgeSearchToolTitle({
   )
 }
 
-export function MessageKnowledgeSearchToolBody({ toolResponse }: { toolResponse: NormalToolResponse }) {
+function MessageKnowledgeSearchToolBody({ toolResponse }: { toolResponse: NormalToolResponse }) {
   const outputParse = kbSearchOutputSchema.safeParse(toolResponse.response)
   if (toolResponse.status !== 'done' || !outputParse.success) return null
 

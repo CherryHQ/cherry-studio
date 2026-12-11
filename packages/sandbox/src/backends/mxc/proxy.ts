@@ -15,7 +15,7 @@ const LOOPBACK_BYPASS = new BlockList()
 LOOPBACK_BYPASS.addSubnet('127.0.0.0', 8, 'ipv4')
 LOOPBACK_BYPASS.addAddress('::1', 'ipv6')
 
-export function normalizeHost(host: string): string {
+function normalizeHost(host: string): string {
   return host
     .toLowerCase()
     .replace(/^\[|\]$/g, '')

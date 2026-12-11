@@ -18,7 +18,7 @@ import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { getCanonicalToolName } from '../tools/toolResponse'
 import { isHiddenPart, isVisibleAgentPlan, isVisibleSessionMessage } from './messagePartPresentation'
 
-export { isHiddenPart, isTimelineMarkerPart } from './messagePartPresentation'
+export { isHiddenPart } from './messagePartPresentation'
 
 export interface PartEntry {
   part: CherryMessagePart
@@ -26,13 +26,13 @@ export interface PartEntry {
   partId?: string
 }
 
-export interface ProcessLayoutItem {
+interface ProcessLayoutItem {
   kind: 'process'
   key: string | number
   entries: readonly PartEntry[]
 }
 
-export interface InlinePartLayoutItem {
+interface InlinePartLayoutItem {
   kind: 'part'
   key: string | number
   entry: PartEntry

@@ -11,7 +11,7 @@ import { readMarkdownFromResponseZip } from './resultPersistence'
 
 const logger = loggerService.withContext('MarkdownResultStore')
 
-export type MarkdownPersistencePayload =
+type MarkdownPersistencePayload =
   | {
       kind: 'markdown'
       markdownContent: string

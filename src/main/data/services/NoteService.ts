@@ -30,7 +30,7 @@ function pathCondition(path: string, recursive: boolean = false) {
   return sql`(${noteTable.path} = ${path} OR substr(${noteTable.path}, 1, length(${prefix})) = ${prefix})`
 }
 
-export class NoteService {
+class NoteService {
   private get dbService() {
     return application.get('DbService')
   }

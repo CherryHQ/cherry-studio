@@ -46,11 +46,3 @@ export class MockRendererLoggerService {
 
 // Create and export the mock instance
 export const mockRendererLoggerService = MockRendererLoggerService.getInstance()
-
-// Mock the LoggerService module
-const RendererLoggerServiceMock = {
-  LoggerService: MockRendererLoggerService,
-  loggerService: mockRendererLoggerService
-}
-
-export default RendererLoggerServiceMock

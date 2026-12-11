@@ -6,7 +6,7 @@ import { t } from '@main/i18n'
 import { createImageGenerationModel } from '../imageGenerationModel'
 import { createComfyuiTransport, DEFAULT_COMFYUI_BASE_URL } from './comfyuiTransport'
 
-export const COMFYUI_PROVIDER_NAME = 'comfyui' as const
+const COMFYUI_PROVIDER_NAME = 'comfyui' as const
 
 export interface ComfyuiProviderSettings {
   /** A Comfy API key for the workflow's partner nodes; the server itself takes no auth. */

@@ -80,15 +80,15 @@ interface BaseMcpPackageManifest {
   }
 }
 
-export interface DxtManifest extends BaseMcpPackageManifest {
+interface DxtManifest extends BaseMcpPackageManifest {
   dxt_version: string
 }
 
-export interface McpbManifest extends BaseMcpPackageManifest {
+interface McpbManifest extends BaseMcpPackageManifest {
   manifest_version: string
 }
 
-export type McpPackageManifest = DxtManifest | McpbManifest
+type McpPackageManifest = DxtManifest | McpbManifest
 
 type ParsedMcpPackageManifest = BaseMcpPackageManifest & {
   dxt_version?: string
@@ -178,11 +178,7 @@ export function validateArgs(args: string[]): string[] {
   })
 }
 
-export function performVariableSubstitution(
-  value: string,
-  extractDir: string,
-  userConfig?: Record<string, any>
-): string {
+function performVariableSubstitution(value: string, extractDir: string, userConfig?: Record<string, any>): string {
   let result = value
 
   // Replace ${__dirname} with the extraction directory
@@ -303,7 +299,7 @@ export function validatePackageUploadPayload(
   return buffer
 }
 
-export function applyPlatformOverrides(mcpConfig: any, extractDir: string, userConfig?: Record<string, any>): any {
+function applyPlatformOverrides(mcpConfig: any, extractDir: string, userConfig?: Record<string, any>): any {
   const platform = process.platform
   // Deep-copy the nested env so substitution never mutates the caller's manifest object.
   const resolvedConfig = { ...mcpConfig, env: mcpConfig.env ? { ...mcpConfig.env } : mcpConfig.env }
@@ -656,5 +652,3 @@ export class McpPackageService {
 }
 
 export const mcpPackageService = new McpPackageService()
-
-export default McpPackageService

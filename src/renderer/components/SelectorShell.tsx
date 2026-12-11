@@ -49,7 +49,7 @@ export type SelectorShellLayout = {
   contentElement?: HTMLDivElement | null
 }
 
-export type SelectorShellSearch = {
+type SelectorShellSearch = {
   value: string
   onChange: (value: string) => void
   placeholder: string
@@ -73,7 +73,7 @@ type SelectorShellMultiSelectBase = {
   rowTestId?: string
 }
 
-export type SelectorShellMultiSelect =
+type SelectorShellMultiSelect =
   | (SelectorShellMultiSelectBase & {
       ariaLabel?: string
       placement?: 'row'
@@ -83,7 +83,7 @@ export type SelectorShellMultiSelect =
       placement: 'search-badge'
     })
 
-export type SelectorShellBottomCommandAction = {
+type SelectorShellBottomCommandAction = {
   type?: 'command'
   icon?: ReactNode
   label: ReactNode
@@ -91,7 +91,7 @@ export type SelectorShellBottomCommandAction = {
   disabled?: boolean
 }
 
-export type SelectorShellBottomSelectableAction = {
+type SelectorShellBottomSelectableAction = {
   type: 'selectable'
   icon?: ReactNode
   label: ReactNode

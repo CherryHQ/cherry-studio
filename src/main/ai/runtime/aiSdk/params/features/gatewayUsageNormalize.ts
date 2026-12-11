@@ -9,13 +9,6 @@ import type { Provider } from '@shared/data/types/provider'
 
 import type { RequestFeature } from '../feature'
 
-export {
-  ensureNestedV3Usage,
-  isFlatV3Usage as isFlatUsage,
-  normalizeFlatV3Usage,
-  normalizeFlatV3Usage as normalizeGatewayUsage
-} from '@main/ai/utils/usageNormalize'
-
 /**
  * Recovers grounded raw cache dialects that adapters may leave unmapped, using
  * canonical counts before aliases so explicit zero counts keep their precedence.

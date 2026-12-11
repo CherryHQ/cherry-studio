@@ -54,19 +54,19 @@ export interface TranslationPartData {
 }
 
 /** Video data — replaces VideoBlock */
-export interface VideoPartData {
+interface VideoPartData {
   url?: string
   filePath?: string
 }
 
 /** Compact/summary data — replaces CompactBlock */
-export interface CompactPartData {
+interface CompactPartData {
   content: string
   compactedContent: string
 }
 
 /** Compaction anchor data — marks where a runtime context compaction completed. */
-export type CompactionAnchorPartData = CompactionAnchorData
+type CompactionAnchorPartData = CompactionAnchorData
 
 /** Claude Agent SDK task lifecycle event data. Hidden inline state consumed by agent status panels. */
 export interface AgentTaskEventPartData {
@@ -102,10 +102,10 @@ export interface KnowledgeScopePartData {
 }
 
 /** Context boundary marker. Hidden from both the transcript and the model. */
-export type ClearPartData = Record<string, never>
+type ClearPartData = Record<string, never>
 
 /** The runtime could not resume the prior CLI conversation and continued on a fresh one. */
-export type ConversationResetPartData = Record<string, never>
+type ConversationResetPartData = Record<string, never>
 
 /** Code data — replaces CodeBlock */
 export interface CodePartData {
@@ -210,7 +210,7 @@ export interface CommandApprovalDetails {
 }
 
 /** A single actionable step in an AI error diagnosis. */
-export interface DiagnosisStep {
+interface DiagnosisStep {
   text: string
 }
 
@@ -442,7 +442,7 @@ export function getKnowledgeBaseIdsFromParts(parts: readonly CherryMessagePart[]
 
 export type ComposerMessageTokenKind = z.infer<typeof ComposerMessageTokenKindSchema>
 
-export interface ComposerMessageFileTokenPayload {
+interface ComposerMessageFileTokenPayload {
   type?: FileType
   ext?: string
   name?: string

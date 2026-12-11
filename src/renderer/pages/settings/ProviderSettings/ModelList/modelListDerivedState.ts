@@ -120,7 +120,7 @@ export const groupModels = (
 const isTextToSpeechModel = (model: Model): boolean =>
   model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH) ?? false
 
-export const matchesCapabilityFilter = (model: Model, selectedCapabilityFilter: ModelListCapabilityFilter): boolean => {
+const matchesCapabilityFilter = (model: Model, selectedCapabilityFilter: ModelListCapabilityFilter): boolean => {
   switch (selectedCapabilityFilter) {
     case 'text':
       return !isNonChatModel(model)

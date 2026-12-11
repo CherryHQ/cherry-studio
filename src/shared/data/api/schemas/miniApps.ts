@@ -20,14 +20,14 @@ import { CreateLogoSchema } from './logo'
  * pattern in lock-step with `POST /mini-apps` prevents migrated rows that the
  * v2 API would refuse to recreate.
  */
-export const MINI_APP_ID_REGEX = /^[A-Za-z0-9_-]+$/
-export const MINI_APP_ALLOWED_URL_PROTOCOLS = ['http:', 'https:', 'file:'] as const
+const MINI_APP_ID_REGEX = /^[A-Za-z0-9_-]+$/
+const MINI_APP_ALLOWED_URL_PROTOCOLS = ['http:', 'https:', 'file:'] as const
 
 export const MiniAppUrlSchema = z.string().min(1).refine(isAllowedMiniAppUrl, {
   message: 'url must be a valid http, https, or file URL'
 })
 
-export function isAllowedMiniAppUrl(value: string): boolean {
+function isAllowedMiniAppUrl(value: string): boolean {
   try {
     const url = new URL(value)
     return MINI_APP_ALLOWED_URL_PROTOCOLS.includes(url.protocol as (typeof MINI_APP_ALLOWED_URL_PROTOCOLS)[number])
@@ -78,7 +78,7 @@ export type UpdateMiniAppDto = z.infer<typeof UpdateMiniAppSchema>
 export const ListMiniAppsQuerySchema = z.strictObject({
   status: MiniAppStatusSchema.optional()
 })
-export type ListMiniAppsQuery = z.infer<typeof ListMiniAppsQuerySchema>
+type ListMiniAppsQuery = z.infer<typeof ListMiniAppsQuerySchema>
 
 // ============================================================================
 // API Schema Definitions

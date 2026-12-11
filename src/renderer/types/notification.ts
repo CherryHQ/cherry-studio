@@ -1,1 +1,1 @@
-export type { Notification, NotificationSource, NotificationType } from '@shared/types/notification'
+export type { Notification, NotificationSource } from '@shared/types/notification'

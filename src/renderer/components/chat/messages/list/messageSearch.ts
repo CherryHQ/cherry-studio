@@ -30,7 +30,7 @@ export interface MessageTextSearchMatch {
   occurrence: number
 }
 
-export interface MessageGroupSearchMatch {
+interface MessageGroupSearchMatch {
   type: 'message-group'
   key: string
   messageId: string

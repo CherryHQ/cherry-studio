@@ -51,7 +51,7 @@ export interface KnowledgeConceptContent {
 }
 
 /** One exact-pattern match within a concept's indexed text. */
-export interface KnowledgeConceptGrepMatch {
+interface KnowledgeConceptGrepMatch {
   /** 1-based line number of the match start within the document text. */
   line: number
   charStart: number
@@ -77,7 +77,7 @@ export interface KnowledgeConceptGrep {
  * readable leaf (a completed file/url/note) so it can be passed to kb_read
  * (read or grep mode); directories and not-yet-indexed leaves have none.
  */
-export interface KnowledgeTreeNode {
+interface KnowledgeTreeNode {
   depth: number
   title: string
   itemType: KnowledgeItemType

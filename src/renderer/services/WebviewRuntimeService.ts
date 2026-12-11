@@ -1,7 +1,7 @@
 import type { WebviewTag } from 'electron'
 import { isEqual } from 'es-toolkit/compat'
 
-export interface WebviewSource {
+interface WebviewSource {
   src: string
   partition: string
 }

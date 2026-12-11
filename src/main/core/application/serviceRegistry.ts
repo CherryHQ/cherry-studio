@@ -132,7 +132,7 @@ import { WebviewService } from '@main/services/webview'
  * Key = service name for application.get('xxx')
  * Value = service class constructor
  */
-export const services = {
+const services = {
   ConversationImportService,
   ComputerUseService,
   AutomationReplService,

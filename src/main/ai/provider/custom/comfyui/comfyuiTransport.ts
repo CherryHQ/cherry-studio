@@ -65,7 +65,7 @@ function isAtLeastVersion(a: [number, number, number], b: readonly [number, numb
 }
 
 /** What this ComfyUI server can prove about cancellation targeting. */
-export interface ComfyuiCancelCapabilities {
+interface ComfyuiCancelCapabilities {
   /** True when POST /interrupt honours prompt_id and the server
    *  guarantees it is scoped to that prompt (checked server-side
    *  after this client reads the queue). */

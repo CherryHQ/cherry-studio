@@ -413,7 +413,7 @@ function createLivePreviewPlugin() {
 }
 
 /** Composition defers the parse, so a stale state answers from the current document instead. */
-export function getMarkdownCodeBlocks(state: EditorState): MarkdownCodeBlock[] {
+function getMarkdownCodeBlocks(state: EditorState): MarkdownCodeBlock[] {
   const preview = livePreviewKey.getState(state)
   if (!preview) return []
   return preview.stale ? collectMarkup(createMarkdownSession(state.doc)).codeBlocks : preview.codeBlocks

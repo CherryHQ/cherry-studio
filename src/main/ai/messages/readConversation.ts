@@ -11,9 +11,9 @@ import { AgentSessionMessagesListQuerySchema } from '@shared/data/api/schemas/ag
 import { BranchMessagesQuerySchema } from '@shared/data/api/schemas/messages'
 import type { Message } from '@shared/data/types/message'
 
-export type ConversationSource = 'topic' | 'agent' | 'temporary'
+type ConversationSource = 'topic' | 'agent' | 'temporary'
 
-export class ConversationReadError extends Error {
+class ConversationReadError extends Error {
   constructor(
     readonly code: 'NOT_FOUND' | 'AMBIGUOUS' | 'INVALID_PARAMS',
     message: string

@@ -10,7 +10,7 @@ import { isBuiltinMcpServerName } from '@shared/utils/mcp'
  *
  * 允许 inMemory 作为合法字段，需要额外校验 name 是否 builtin
  */
-export const McpServerTypeSchema = z
+const McpServerTypeSchema = z
   .string()
   .default('stdio')
   .transform((type) => {
@@ -22,15 +22,13 @@ export const McpServerTypeSchema = z
   })
   .pipe(z.union([z.literal('stdio'), z.literal('sse'), z.literal('streamableHttp'), z.literal('inMemory')])) // 大多数情况下默认使用 stdio
 
-export const McpServerInstallSourceSchema = z.enum(['builtin', 'manual', 'protocol', 'unknown']).default('unknown')
-export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
-
+const McpServerInstallSourceSchema = z.enum(['builtin', 'manual', 'protocol', 'unknown']).default('unknown')
 /**
  * 定义单个 MCP 服务器的配置。
  * FIXME: 为了兼容性，暂时允许用户编辑任意字段，这可能会导致问题。
  * 除了类型匹配以外，目前唯一显式禁止的行为是将 type 设置为 inMemory
  */
-export const McpServerConfigSchema = z
+const McpServerConfigSchema = z
   .object({
     /**
      * 服务器内部ID
@@ -212,12 +210,12 @@ export const McpServerConfigSchema = z
  * 将服务器别名（字符串ID）映射到其配置的对象。
  * 例如: { "my-tools": { command: "...", args: [...] }, "github": { ... } }
  */
-export const McpServersMapSchema = z.record(z.string(), McpServerConfigSchema)
+const McpServersMapSchema = z.record(z.string(), McpServerConfigSchema)
 /**
  * 顶层配置对象Schema。
  * 表示整个MCP配置文件的结构。
  */
-export const McpConfigSchema = z.object({
+const McpConfigSchema = z.object({
   /**
    * 包含一个或多个MCP服务器定义的映射。
    * 名称（键）是用户定义的别名。
@@ -229,9 +227,7 @@ export const McpConfigSchema = z.object({
 // 数据校验用类型，McpServerType 复用于 McpServer
 
 export type McpServerType = z.infer<typeof McpServerTypeSchema>
-export type McpServerConfig = z.infer<typeof McpServerConfigSchema>
-export type McpServersMap = z.infer<typeof McpServersMapSchema>
-export type McpConfig = z.infer<typeof McpConfigSchema>
+
 /**
  * 安全地验证一个未知对象，返回结果和可能的错误。
  * @param config - 要验证的配置对象

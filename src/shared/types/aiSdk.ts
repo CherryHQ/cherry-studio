@@ -11,9 +11,6 @@ import * as z from 'zod'
 
 import type OpenAI from '@cherrystudio/openai'
 import { objectValues, REASONING_EFFORT, type ReasoningEffort } from '@cherrystudio/provider-registry'
-
-type NotUndefined<T> = Exclude<T, undefined>
-
 /**
  * Model response verbosity knob (OpenAI Responses API).
  *
@@ -22,8 +19,6 @@ type NotUndefined<T> = Exclude<T, undefined>
  *   - `null` → verbosity is explicitly disabled
  */
 export type OpenAIVerbosity = OpenAI.Responses.ResponseTextConfig['verbosity']
-export type ValidOpenAIVerbosity = NotUndefined<OpenAIVerbosity>
-
 /**
  * A selectable reasoning-effort value: any NATIVE effort a model may declare
  * in its registry vocabulary (`REASONING_EFFORT` — includes both OpenAI's
@@ -33,17 +28,6 @@ export type ValidOpenAIVerbosity = NotUndefined<OpenAIVerbosity>
 export type ReasoningEffortOption = ReasoningEffort | 'default'
 
 export const ReasoningEffortOptionSchema = z.enum(['default', ...objectValues(REASONING_EFFORT)])
-
-/**
- * Summary configuration for OpenAI reasoning responses.
- *   - `undefined` → parameter is omitted from the request
- *   - `null` → summary is explicitly disabled
- */
-export type OpenAIReasoningSummary = OpenAI.Reasoning['summary']
-
-/** Streaming-response options — only valid when `stream: true` is set. */
-export type OpenAICompletionsStreamOptions = OpenAI.ChatCompletionStreamOptions
-
 /**
  * AI SDK "standard" request parameters — the subset of sampler / generation
  * knobs that apply uniformly across providers. Everything else (reasoning

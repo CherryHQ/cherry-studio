@@ -8,13 +8,8 @@
 import * as z from 'zod'
 
 import type { Tool } from '@shared/ai/tool'
-import {
-  AgentBaseSchema,
-  type AgentConfiguration,
-  type AgentPermissionMode,
-  type UpdateAgentDto
-} from '@shared/data/api/schemas/agents'
-import type { AgentBase, AgentEntity, AgentType } from '@shared/data/types/agent'
+import { type AgentConfiguration, type AgentPermissionMode, type UpdateAgentDto } from '@shared/data/api/schemas/agents'
+import type { AgentEntity, AgentType } from '@shared/data/types/agent'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 // ------------------ Permission mode ------------------
@@ -53,7 +48,7 @@ export type FeishuChannelConfig = {
 }
 
 // ------------------ Form models (UI-only) --------------------------------
-export type BaseAgentForm = {
+type BaseAgentForm = {
   id?: string
   type: AgentType
   name: string
@@ -69,9 +64,6 @@ export type BaseAgentForm = {
 export type AddAgentForm = Omit<BaseAgentForm, 'id'> & { id?: never }
 
 export type UpdateAgentForm = UpdateAgentDto & { id: string; type?: never }
-
-export type UpdateAgentBaseForm = Partial<AgentBase> & { id: string }
-
 // ------------------ Hook signatures --------------------------------------
 export type UpdateAgentBaseOptions = {
   /** Whether to show success toast after updating. Defaults to true. */
@@ -100,4 +92,3 @@ export type AgentServerError = z.infer<typeof AgentServerErrorSchema>
 // AgentBaseSchema kept available for renderer forms that build on it (e.g.
 // AgentSettings/components/* spread it to derive partial validation). Not
 // re-defined; sourced from shared.
-export { AgentBaseSchema }

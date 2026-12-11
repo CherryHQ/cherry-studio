@@ -16,7 +16,7 @@ export type OptionItem = {
   options?: OptionItem[]
 }
 
-export type SizeValidation = {
+type SizeValidation = {
   minWidth?: number
   maxWidth?: number
   minHeight?: number
@@ -41,14 +41,14 @@ type NonSliderConstraints = {
 
 type OptionSource = OptionItem[] | ((config: BaseConfigItem, painting: PaintingParams) => OptionItem[])
 
-export type SelectConfigItem = CommonConfigItem &
+type SelectConfigItem = CommonConfigItem &
   NonSliderConstraints & {
     type: 'select'
     options: OptionSource
     initialValue?: string
   }
 
-export type RadioConfigItem = CommonConfigItem &
+type RadioConfigItem = CommonConfigItem &
   NonSliderConstraints & {
     type: 'radio'
     options: OptionSource
@@ -64,28 +64,28 @@ export type SliderConfigItem = CommonConfigItem & {
   options?: never
 }
 
-export type InputConfigItem = CommonConfigItem &
+type InputConfigItem = CommonConfigItem &
   NonSliderConstraints & {
     type: 'input'
     initialValue?: string
     options?: never
   }
 
-export type SwitchConfigItem = CommonConfigItem &
+type SwitchConfigItem = CommonConfigItem &
   NonSliderConstraints & {
     type: 'switch'
     initialValue: boolean
     options?: never
   }
 
-export type TextareaConfigItem = CommonConfigItem &
+type TextareaConfigItem = CommonConfigItem &
   NonSliderConstraints & {
     type: 'textarea'
     initialValue?: string
     options?: never
   }
 
-export type ImageConfigItem = CommonConfigItem &
+type ImageConfigItem = CommonConfigItem &
   NonSliderConstraints & {
     type: 'image'
     initialValue?: string
@@ -103,7 +103,7 @@ export type CustomSizeConfigItem = CommonConfigItem &
     options?: never
   }
 
-export type IconRadioConfigItem = CommonConfigItem &
+type IconRadioConfigItem = CommonConfigItem &
   NonSliderConstraints & {
     type: 'iconRadio'
     options: OptionSource
@@ -111,7 +111,7 @@ export type IconRadioConfigItem = CommonConfigItem &
     initialValue?: string | number
   }
 
-export type StyleToggleConfigItem = CommonConfigItem &
+type StyleToggleConfigItem = CommonConfigItem &
   NonSliderConstraints & {
     type: 'styleToggle'
     options: OptionSource
@@ -119,7 +119,7 @@ export type StyleToggleConfigItem = CommonConfigItem &
     initialValue?: string
   }
 
-export type SizeChipsConfigItem = CommonConfigItem &
+type SizeChipsConfigItem = CommonConfigItem &
   NonSliderConstraints & {
     type: 'sizeChips'
     options: OptionSource

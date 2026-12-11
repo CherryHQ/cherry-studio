@@ -67,5 +67,3 @@ export class MessageConverterFactory {
     return new AnthropicMessageConverter(options) as IMessageConverter<InputParamsMap[T]>
   }
 }
-
-export default MessageConverterFactory

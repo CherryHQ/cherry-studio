@@ -96,10 +96,6 @@ export function resolveDmxapiChatRoute(modelId: string): GatewayModelRoute {
   return { endpointType: DMXAPI_ENDPOINT[family], providerOptionsKey: DMXAPI_OPTIONS_KEY[family] }
 }
 
-export function resolveDmxapiEndpointType(modelId: string): EndpointType {
-  return resolveDmxapiChatRoute(modelId).endpointType
-}
-
 const GATEWAY_MODEL_ROUTERS: Partial<Record<string, (modelId: string) => GatewayModelRoute>> = {
   [SystemProviderIds.aihubmix]: resolveAihubmixChatRoute,
   [SystemProviderIds.dmxapi]: resolveDmxapiChatRoute

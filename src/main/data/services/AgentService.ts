@@ -61,25 +61,25 @@ import { isGatewayRoutableModel } from '@shared/utils/model'
 
 const logger = loggerService.withContext('AgentService')
 
-export interface AgentUpdatedEvent {
+interface AgentUpdatedEvent {
   agentId: string
   updates: UpdateAgentDto
   agent: AgentEntity
   taskScheduleIds?: string[]
 }
 
-export interface AgentCreatedEvent {
+interface AgentCreatedEvent {
   agentId: string
   agent: AgentEntity
 }
 
-export interface AgentPurgeImpact {
+interface AgentPurgeImpact {
   readonly purgedIds: readonly string[]
   readonly affectedSessionIds: readonly string[]
   readonly affectedChannelIds: readonly string[]
 }
 
-export type AgentLifecycleState = 'active' | 'trashed' | 'missing'
+type AgentLifecycleState = 'active' | 'trashed' | 'missing'
 
 type AgentEntitySearchItem = Extract<EntitySearchItem, { type: 'agent' }>
 type AgentRelationField = 'mcps' | 'knowledgeBaseIds'
@@ -96,7 +96,7 @@ interface EnsureBuiltinAgentInput extends BuiltinAgentDefaults {
   preferredModelId: UniqueModelId | null
 }
 
-export interface EnsureBuiltinAgentResult {
+interface EnsureBuiltinAgentResult {
   agent: AgentEntity
   created: boolean
   /** A soft-deleted builtin row was restored (deletedAt cleared) by this call. */
@@ -312,7 +312,7 @@ function sameIds(current: readonly string[], expected: readonly string[]): boole
   return current.length === expected.length && current.every((id) => expected.includes(id))
 }
 
-export class AgentService {
+class AgentService {
   private readonly _onAgentCreated = new Emitter<AgentCreatedEvent>()
   readonly onAgentCreated: Event<AgentCreatedEvent> = this._onAgentCreated.event
 

@@ -17,7 +17,7 @@ const logger = loggerService.withContext('httpTraceFetch')
  * raw byte length — an approximation that bounds span size without re-encoding
  * every chunk.
  */
-export const MAX_BODY_BYTES = 512 * KB
+const MAX_BODY_BYTES = 512 * KB
 
 export interface HttpTraceOptions {
   topicId?: string

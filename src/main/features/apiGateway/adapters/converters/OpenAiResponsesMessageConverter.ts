@@ -521,5 +521,3 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
     )
   }
 }
-
-export default OpenAiResponsesMessageConverter

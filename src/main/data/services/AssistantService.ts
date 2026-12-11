@@ -106,7 +106,7 @@ function rethrowAssistantOrderError(error: unknown): never {
 const RECENT_TOPIC_LIMIT = 5
 const STATS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 
-export class AssistantDataService {
+class AssistantDataService {
   private readonly changed = new Emitter<readonly string[]>()
   readonly onChanged = this.changed.event
 

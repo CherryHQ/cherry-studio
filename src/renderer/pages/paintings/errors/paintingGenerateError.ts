@@ -10,15 +10,9 @@ import {
 // Re-export the presentation-free core (codes, class, create/normalize) so
 // paintings renderer code has a single import for painting errors. The
 // renderer layer adds the i18n translation + toast/modal presentation.
-export {
-  createPaintingGenerateError,
-  normalizePaintingGenerateError,
-  PaintingGenerateError,
-  type PaintingGenerateErrorCode,
-  type PaintingGenerateErrorOptions
-} from '@shared/ai/paintingGenerateError'
+export { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 
-export function translatePaintingGenerateError(error: Error): string {
+function translatePaintingGenerateError(error: Error): string {
   if (!(error instanceof PaintingGenerateError)) {
     return error.message
   }

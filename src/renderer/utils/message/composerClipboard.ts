@@ -26,7 +26,7 @@ const COMPOSER_CLIPBOARD_FRAGMENT_VERSION = 1
 const COMPOSER_CLIPBOARD_FRAGMENT_MAX_LENGTH = 250_000
 const COMPOSER_CLIPBOARD_FILE_HANDLE_TTL_MS = 30 * 60 * 1000
 
-export interface ComposerClipboardSourceToken {
+interface ComposerClipboardSourceToken {
   id: string
   kind: string
   label: string
@@ -53,7 +53,7 @@ export interface ComposerClipboardToken {
   }
 }
 
-export type ComposerClipboardSegment =
+type ComposerClipboardSegment =
   | {
       type: 'text'
       text: string

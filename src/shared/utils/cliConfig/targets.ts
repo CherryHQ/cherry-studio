@@ -75,22 +75,22 @@ export type CliConfigWriteFile =
   | { target: CliConfigTarget; content: string; delete?: never }
   | { target: 'codex-auth'; delete: true; content?: never }
 
-export const CLAUDE_SETTINGS_PATH = '~/.claude/settings.json'
-export const CODEX_AUTH_PATH = '~/.codex/auth.json'
-export const CODEX_CONFIG_PATH = '~/.codex/config.toml'
-export const OPENCODE_CONFIG_PATH = '~/.config/opencode/opencode.json'
-export const QWEN_CONFIG_PATH = '~/.qwen/settings.json'
-export const KIMI_CONFIG_PATH = '~/.kimi-code/config.toml'
-export const PI_MODELS_PATH = '~/.pi/agent/models.json'
-export const PI_SETTINGS_PATH = '~/.pi/agent/settings.json'
+const CLAUDE_SETTINGS_PATH = '~/.claude/settings.json'
+const CODEX_AUTH_PATH = '~/.codex/auth.json'
+const CODEX_CONFIG_PATH = '~/.codex/config.toml'
+const OPENCODE_CONFIG_PATH = '~/.config/opencode/opencode.json'
+const QWEN_CONFIG_PATH = '~/.qwen/settings.json'
+const KIMI_CONFIG_PATH = '~/.kimi-code/config.toml'
+const PI_MODELS_PATH = '~/.pi/agent/models.json'
+const PI_SETTINGS_PATH = '~/.pi/agent/settings.json'
 
 export const CHERRY_PROVIDER_PREFIX = 'cherry-'
 
 // Unlike the `~/…` paths above, these are relative to the runtime-resolved Hermes
 // home (HERMES_HOME or platform default) — see `pathBase: 'hermes-home'` below.
-export const HERMES_CONFIG_PATH = 'config.yaml'
-export const HERMES_ENV_PATH = '.env'
-export const MINIMAX_CONFIG_PATH = '~/.minimax/config.yaml'
+const HERMES_CONFIG_PATH = 'config.yaml'
+const HERMES_ENV_PATH = '.env'
+const MINIMAX_CONFIG_PATH = '~/.minimax/config.yaml'
 
 export const CLI_CONFIG_FILE_SPECS: Record<
   CliConfigTarget,
@@ -308,7 +308,7 @@ const CLI_CONFIG_TARGETS: Record<FileConfiguredCli, readonly CliConfigTarget[]> 
 }
 
 /** CLI tools that write on-disk config files (the ones with targets above). */
-export const FILE_CONFIGURED_CLI_TOOLS: ReadonlySet<string> = new Set(FILE_CONFIGURED_CLI_TOOL_IDS)
+const FILE_CONFIGURED_CLI_TOOLS: ReadonlySet<string> = new Set(FILE_CONFIGURED_CLI_TOOL_IDS)
 
 export function isFileConfiguredCli(cliTool: string): cliTool is FileConfiguredCli {
   return FILE_CONFIGURED_CLI_TOOLS.has(cliTool)

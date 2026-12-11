@@ -11,9 +11,9 @@ export const NotificationTaskResultSchema = z.object({
   durationMs: z.number().finite().nonnegative().optional(),
   errorSummary: z.string().optional()
 })
-export type NotificationTaskResult = z.infer<typeof NotificationTaskResultSchema>
+type NotificationTaskResult = z.infer<typeof NotificationTaskResultSchema>
 
-export const NotificationTargetSchema = z
+const NotificationTargetSchema = z
   .discriminatedUnion('kind', [
     z.object({
       kind: z.literal('conversation'),

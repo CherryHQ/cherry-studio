@@ -68,7 +68,7 @@ export const KIMI_WRITABLE_TOP_LEVEL_KEYS = [
   'telemetry'
 ] as const
 
-export const KIMI_MANAGED_TOP_LEVEL_KEYS = KIMI_WRITABLE_TOP_LEVEL_KEYS
+const KIMI_MANAGED_TOP_LEVEL_KEYS = KIMI_WRITABLE_TOP_LEVEL_KEYS
 
 export const KIMI_WRITABLE_SECTION_KEYS = {
   thinking: ['enabled'] as const,
@@ -76,7 +76,7 @@ export const KIMI_WRITABLE_SECTION_KEYS = {
   experimental: ['micro_compaction'] as const
 } as const
 
-export const KIMI_MANAGED_SECTION_KEYS = mergeManagedSettingsKeys(KIMI_WRITABLE_SECTION_KEYS, {
+const KIMI_MANAGED_SECTION_KEYS = mergeManagedSettingsKeys(KIMI_WRITABLE_SECTION_KEYS, {
   thinking: ['enabled', 'effort'] as const,
   loop_control: ['max_steps_per_turn', 'max_retries_per_step', 'reserved_context_size'] as const,
   background: ['max_running_tasks', 'keep_alive_on_exit'] as const,
@@ -85,7 +85,7 @@ export const KIMI_MANAGED_SECTION_KEYS = mergeManagedSettingsKeys(KIMI_WRITABLE_
 
 export type ManagedSettingsKeys = Record<string, readonly string[]>
 
-export function mergeManagedSettingsKeys(...groups: ManagedSettingsKeys[]): ManagedSettingsKeys {
+function mergeManagedSettingsKeys(...groups: ManagedSettingsKeys[]): ManagedSettingsKeys {
   const merged: Record<string, string[]> = {}
   for (const group of groups) {
     for (const [section, keys] of Object.entries(group)) {

@@ -29,9 +29,6 @@ export const RESOURCE_TYPE_META: Record<ResourceType, ResourceTypeMeta> = {
     labelKey: 'library.type.prompt'
   }
 }
-
-export const RESOURCE_TYPE_ORDER: ResourceType[] = ['agent', 'assistant', 'skill', 'prompt']
-
 export const RESOURCE_PROMPT_POLISH_SYSTEM_PROMPT = [
   'Improve the supplied system prompt without changing its intent or authority.',
   'Preserve roles, goals, constraints, tool instructions, workflows, and output requirements.',

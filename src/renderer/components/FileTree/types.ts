@@ -3,7 +3,7 @@ import type React from 'react'
 import type { DragPosition, TreeListSlotArgs } from '@cherrystudio/ui'
 import type { CommandContextMenuExtraItem, MaybePromise } from '@renderer/components/command'
 
-export type FileTreeNodeKind = 'file' | 'folder'
+type FileTreeNodeKind = 'file' | 'folder'
 
 export interface FileTreeNode {
   id: string

@@ -25,9 +25,7 @@ export type McpServerType = z.infer<typeof McpServerTypeSchema>
 
 /** MCP Server install source */
 export const McpServerInstallSourceSchema = z.enum(['builtin', 'manual', 'ai_assisted', 'protocol', 'unknown'])
-export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
-
-export const McpSkillPermissionSchema = z.enum(['auto', 'prompt', 'disabled'])
+const McpSkillPermissionSchema = z.enum(['auto', 'prompt', 'disabled'])
 export type McpSkillPermission = z.infer<typeof McpSkillPermissionSchema>
 
 // ============================================================================

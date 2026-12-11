@@ -28,16 +28,13 @@ interface ApprovalOption {
     | 'cancel'
   labelTarget?: string
 }
-export interface CodexApprovalRequest {
+interface CodexApprovalRequest {
   itemId: string
   title: string
   input: Record<string, unknown>
   options: ApprovalOption[]
 }
-export type Approve = (
-  request: CodexApprovalRequest,
-  signal: AbortSignal
-) => Promise<{ approved: boolean; optionId?: string }>
+type Approve = (request: CodexApprovalRequest, signal: AbortSignal) => Promise<{ approved: boolean; optionId?: string }>
 
 function option(decision: Decision): ApprovalOption {
   if (typeof decision === 'string') {

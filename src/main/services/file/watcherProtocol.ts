@@ -11,7 +11,7 @@ const filterSchema = z.discriminatedUnion('kind', [
   })
 ])
 
-export const watcherInputSchema = z.object({
+const watcherInputSchema = z.object({
   root: z.string(),
   options: z.object({
     recursive: z.boolean().optional(),
@@ -26,7 +26,7 @@ export const watcherInputSchema = z.object({
 export type WatcherInput = z.infer<typeof watcherInputSchema>
 export type WatcherOptions = WatcherInput['options']
 
-export const watcherMessageSchema = z.discriminatedUnion('kind', [
+const watcherMessageSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['add', 'addDir', 'unlink', 'unlinkDir', 'change']), path: z.string() }),
   z.object({ kind: z.literal('ready') }),
   z.object({ kind: z.literal('error'), message: z.string() }),

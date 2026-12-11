@@ -1,7 +1,6 @@
 export {
   createComposerSuggestionQuickPanelItem,
   getComposerCursorTextOffset,
-  getComposerInputLeafText,
   getComposerInputText,
   getComposerPositionAtTextOffset,
   getComposerSuggestionTriggerContext,
@@ -12,7 +11,6 @@ export {
 export { getQuickPanelSearchAliases } from './searchAliases'
 export {
   COMPOSER_SUPPRESS_SUGGESTION_META,
-  type ComposerSuggestionActiveChangeOptions,
   type ComposerSuggestionItem,
   type ComposerSuggestionSource,
   createComposerSuggestionExtension
@@ -20,9 +18,7 @@ export {
 export { ComposerPanelSymbol } from './symbols'
 export {
   type ComposerUnifiedPanelControl,
-  type ComposerUnifiedPanelResourceContext,
   type ComposerUnifiedPanelResourceProvider,
-  type ComposerUnifiedPanelSection,
   type ComposerUnifiedPanelSelectHandler,
   createUnifiedPanelSubmenuItems,
   createUnifiedQuickPanelOpenOptions,

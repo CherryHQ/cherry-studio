@@ -5,7 +5,7 @@ import { createOllama, type OllamaProvider, type OllamaProviderSettings } from '
 import { createImageGenerationModel } from '../imageGenerationModel'
 import { createOllamaTransport } from './ollamaTransport'
 
-export const OLLAMA_PROVIDER_NAME = 'ollama' as const
+const OLLAMA_PROVIDER_NAME = 'ollama' as const
 
 const DEFAULT_OLLAMA_BASE_URL = 'http://127.0.0.1:11434/api'
 

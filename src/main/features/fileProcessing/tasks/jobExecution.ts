@@ -173,7 +173,7 @@ export function getCapabilityHandler<Feature extends FileProcessorFeature>(
  * by handler.mode at enqueue time; any divergence at execute time means a
  * capability handler was implemented incorrectly.
  */
-export function assertModeMatches<ExpectedMode extends FileProcessingJobMode>(
+function assertModeMatches<ExpectedMode extends FileProcessingJobMode>(
   handler: { mode: FileProcessingJobMode },
   expected: ExpectedMode
 ): asserts handler is { mode: ExpectedMode } {

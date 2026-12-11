@@ -5,6 +5,6 @@ export { KeyedMutex } from './KeyedMutex'
 export { createLatestReconciler, type LatestReconciler, type LatestReconcilerOptions } from './latestReconciler'
 export { Sequencer, SequencerByKey } from './Sequencer'
 export { SingleFlight } from './SingleFlight'
-export { Mutex, Semaphore, tryAcquire } from 'async-mutex'
-export { debounce, throttle } from 'es-toolkit/compat'
+export { Mutex, Semaphore } from 'async-mutex'
+
 export { default as PQueue } from 'p-queue'

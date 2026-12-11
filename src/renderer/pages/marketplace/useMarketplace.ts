@@ -17,7 +17,7 @@ import { skillInstallIdentity, subscriptionMemberSource } from '@shared/utils/sk
 
 const logger = loggerService.withContext('Marketplace')
 
-export async function loadMarketplaceSkills(): Promise<MarketplaceSkill[]> {
+async function loadMarketplaceSkills(): Promise<MarketplaceSkill[]> {
   const items = new Map<string, MarketplaceSkill>()
   const limit = 100
   let offset = 0

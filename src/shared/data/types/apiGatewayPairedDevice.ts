@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import { remoteCapabilitySchema } from '@cherrystudio/remote-protocol'
 
-export const ApiGatewayPairedDeviceSchema = z.strictObject({
+const ApiGatewayPairedDeviceSchema = z.strictObject({
   id: z.uuidv4(),
   name: z.string().trim().min(1).max(64),
   platform: z.string().trim().min(1).max(32),

@@ -39,7 +39,7 @@ import { installMiniAppWebviewGate } from './webviewHost'
 const logger = loggerService.withContext('MiniAppRuntimeService')
 
 /** How long to wait for guests to unmount after the eviction broadcast. */
-export const QUIESCE_TIMEOUT_MS = 2000
+const QUIESCE_TIMEOUT_MS = 2000
 const GUEST_POLL_INTERVAL_MS = 25
 
 /**

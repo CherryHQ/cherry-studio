@@ -95,8 +95,8 @@ const TASK_PROMPT_POLISH_SYSTEM_PROMPT = [
   'Return only the polished task prompt with no explanation, wrapper, or code fence.'
 ].join('\n')
 
-export type AgentInfo = { id: string; name: string }
-export type ChannelInfo = {
+type AgentInfo = { id: string; name: string }
+type ChannelInfo = {
   id: string
   agentId?: string | null
   name: string
@@ -104,7 +104,7 @@ export type ChannelInfo = {
   hasActiveChatIds?: boolean
 }
 
-export function toChannelInfo(channel: AgentChannelEntity): ChannelInfo {
+function toChannelInfo(channel: AgentChannelEntity): ChannelInfo {
   // Config keys are snake_case in the channel config schemas; only some channel
   // types carry allowed_channel_ids, hence the narrow local view of the union.
   const config = channel.config as { allowed_chat_ids?: string[]; allowed_channel_ids?: string[] } | undefined

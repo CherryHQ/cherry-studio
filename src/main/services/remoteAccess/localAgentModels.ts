@@ -24,7 +24,7 @@ import { isAgentOnlyProvider } from '@shared/utils/provider'
 const logger = loggerService.withContext('RemoteLocalAgentModels')
 
 /** Disjoint from Cherry providers because `isGatewayRoutableModel` rejects any providerId containing `:`. */
-export const LOCAL_NATIVE_PROVIDER_PREFIX = 'local-agent:'
+const LOCAL_NATIVE_PROVIDER_PREFIX = 'local-agent:'
 
 const NATIVE_CATALOG_TTL_MS = 30_000
 const NATIVE_CATALOG_MAX_ENTRIES = 64
@@ -82,7 +82,7 @@ export function isLocalAgentGatewayModelEligible(
   return true
 }
 
-export function filterSelectableLocalNativeModels(
+function filterSelectableLocalNativeModels(
   binding: Pick<LocalAgentRuntime, 'presetId' | 'env'>,
   catalog: LocalAgentModelCatalog
 ): LocalAgentModelCatalog['models'] {

@@ -25,7 +25,7 @@ export interface PendingPermanentDelete {
   fileEntryIds?: string[]
 }
 
-export type ArchiveSectionPagination =
+type ArchiveSectionPagination =
   | { kind: 'cursor'; hasMore: boolean; isLoadingMore: boolean; onLoadMore: () => void }
   | {
       kind: 'offset'

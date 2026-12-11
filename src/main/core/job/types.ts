@@ -139,7 +139,7 @@ export interface JobHandle {
  *                         The handler may still be running in-memory.
  *   - 'not-cancellable' : nothing to cancel (already terminal / unknown row).
  */
-export type JobCancelOutcome = 'cancelled' | 'timed-out' | 'not-cancellable'
+type JobCancelOutcome = 'cancelled' | 'timed-out' | 'not-cancellable'
 
 export interface JobCancelResult {
   outcome: JobCancelOutcome

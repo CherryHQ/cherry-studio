@@ -38,7 +38,7 @@ import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 
 import type { TopicImageActionType } from '../../../messages/topicImageActionBus'
 
-export type TopicListBodyVariant = 'draggable' | 'plain'
+type TopicListBodyVariant = 'draggable' | 'plain'
 type TopicStreamState = {
   isAwaitingApproval: boolean
   isErrored: boolean

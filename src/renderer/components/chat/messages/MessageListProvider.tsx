@@ -279,11 +279,6 @@ export const useOptionalMessageListUi = (): MessageListUiValue | undefined => {
     return { ...stat, ...sel, getMessageActivityState: activity.getMessageActivityState }
   }, [activity, stat, sel])
 }
-
-export const useMessageListUiStatic = (): MessageListUiStaticValue => {
-  return useRequiredContext(MessageListUiStaticContext, 'useMessageListUiStatic')
-}
-
 export const useMessageListUiSelectors = (): MessageListUiSelectorsValue => {
   return useRequiredContext(MessageListUiSelectorsContext, 'useMessageListUiSelectors')
 }
@@ -356,11 +351,6 @@ export const useMessageListData = (): MessageListDataLegacyValue => {
   const messages = useRequiredContext(MessageListMessagesContext, 'useMessageListData')
   return useMemo(() => ({ ...data, messages }), [data, messages])
 }
-
-export const useMessageListMessages = (): MessageListItem[] => {
-  return useRequiredContext(MessageListMessagesContext, 'useMessageListMessages')
-}
-
 /**
  * Optional renderer for the active turn's processing status (e.g. agent api-retry). Reads the Data
  * context narrowly, so it only re-renders when list metadata changes — not on every stream chunk.

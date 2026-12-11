@@ -9,12 +9,12 @@ export const BUILTIN_AGENT_COMPACTION_SUMMARIES = {
   'pi-durable': 'available'
 } satisfies Record<Exclude<AgentType, 'local'>, CompactionSummaryCapability>
 
-export const BUILTIN_AGENT_PROMPT_SUGGESTIONS = {
+const BUILTIN_AGENT_PROMPT_SUGGESTIONS = {
   'claude-code': { source: 'sdk' },
   'pi-durable': { source: 'sdk' }
 } satisfies Record<Exclude<AgentType, 'local'>, PromptSuggestionCapability>
 
-export const CUSTOM_ACP_PROMPT_SUGGESTION: PromptSuggestionCapability = {
+const CUSTOM_ACP_PROMPT_SUGGESTION: PromptSuggestionCapability = {
   source: 'unavailable',
   reason: 'Custom ACP executables do not declare a native prompt suggestion method'
 }

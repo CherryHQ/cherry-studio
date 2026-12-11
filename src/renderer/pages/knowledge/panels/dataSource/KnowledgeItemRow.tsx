@@ -18,7 +18,7 @@ import { KNOWLEDGE_ITEM_ROW_GRID, knowledgeDataSourceCheckboxClassName } from '.
 import { type DataSourceStatusViewModel, dataSourceTypeDisplayConfig } from './utils/models'
 import { canReindexKnowledgeItem, toKnowledgeItemRowViewModel } from './utils/selectors'
 
-export interface KnowledgeItemRowProps {
+interface KnowledgeItemRowProps {
   item: KnowledgeItem
   selected: boolean
   onToggleSelect: (next: boolean) => void

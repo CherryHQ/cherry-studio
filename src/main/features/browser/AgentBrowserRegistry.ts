@@ -7,8 +7,6 @@ export interface AgentBrowserContext {
   sessionId: string
 }
 
-export type AgentBrowserTarget = BrowserGuestTarget
-
 export class AgentBrowserRegistry extends BrowserGuestRegistry {
   constructor(claims?: Map<Electron.WebContents, BrowserGuestTarget>) {
     super((id) => agentSessionService.getById(id).agentId ?? '', 'agent', claims)

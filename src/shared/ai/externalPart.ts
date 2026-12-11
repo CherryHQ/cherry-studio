@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-export const ExternalContentPartDataSchema = z.object({
+const ExternalContentPartDataSchema = z.object({
   content: z.unknown(),
   reasoning: z.boolean(),
   messageId: z.string().optional(),
@@ -18,16 +18,10 @@ export const AgentSessionMessagePartDataSchema = z.object({
   parentToolCallId: z.string().optional()
 })
 export type AgentSessionMessagePartData = z.infer<typeof AgentSessionMessagePartDataSchema>
-
-/** @deprecated Read-only legacy alias of `AgentSessionMessagePartDataSchema`. */
-export const LocalAcpSessionMessageSchema = AgentSessionMessagePartDataSchema
-/** @deprecated Read-only legacy alias of `AgentSessionMessagePartData`. */
-export type LocalAcpSessionMessage = AgentSessionMessagePartData
-
-export const EXTERNAL_CONTENT_PART_TYPES = ['data-external-content', 'data-acp-content'] as const
+const EXTERNAL_CONTENT_PART_TYPES = ['data-external-content', 'data-acp-content'] as const
 export type ExternalContentPartType = (typeof EXTERNAL_CONTENT_PART_TYPES)[number]
 
-export const AGENT_SESSION_MESSAGE_PART_TYPES = ['data-agent-session-message', 'data-acp-session-message'] as const
+const AGENT_SESSION_MESSAGE_PART_TYPES = ['data-agent-session-message', 'data-acp-session-message'] as const
 export type AgentSessionMessagePartType = (typeof AGENT_SESSION_MESSAGE_PART_TYPES)[number]
 
 export function isExternalContentPartType(type: string): type is ExternalContentPartType {

@@ -11,17 +11,6 @@ import {
 import { extractProviderCostWithCurrency } from '../utils/billingCost'
 import { ensureNestedV3Usage, recordTotalTokens } from '../utils/usageNormalize'
 
-export const BILLABLE_AI_OPERATIONS = ['streamText', 'generateText', 'embedMany', 'generateImage', 'rerank'] as const
-export type BillableAiOperation = (typeof BILLABLE_AI_OPERATIONS)[number]
-
-export const AI_USAGE_RECORD_OPERATION_COVERAGE = {
-  streamText: { status: 'recorded', modality: 'language', capture: 'language-middleware' },
-  generateText: { status: 'recorded', modality: 'language', capture: 'language-middleware' },
-  embedMany: { status: 'recorded', modality: 'embedding', capture: 'ai-core-handler' },
-  generateImage: { status: 'recorded', modality: 'image', capture: 'ai-core-handler' },
-  rerank: { status: 'recorded', modality: 'rerank', capture: 'ai-core-handler' }
-} as const
-
 function usageToRecord(usage: LanguageModelV3Usage): NonNullable<RecordAiInvocationInput['usage']> {
   const normalized = ensureNestedV3Usage(usage)
   const inputTokens = normalized.inputTokens.total

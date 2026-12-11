@@ -23,16 +23,13 @@ import type { ConversationListSort } from '@shared/data/types/conversationList'
 import { compareConversationListItems } from './conversationListSort'
 
 export type TopicDisplayMode = PreferenceTopicDisplayMode
-
-export type TopicListGroupKind = 'pinned' | 'time' | 'assistant' | 'unlinked-assistant'
-
-export type TopicDisplayAssistant = {
+type TopicDisplayAssistant = {
   id: string
   name: string
   orderKey?: string
 }
 
-export type TopicDisplayGroupLabels = {
+type TopicDisplayGroupLabels = {
   pinned: string
   time: Record<ResourceListTimeBucket, string>
   assistant: {

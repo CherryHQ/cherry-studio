@@ -3,19 +3,15 @@ import * as z from 'zod'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-export const ExternalToolLocationSchema = z.object({
+const ExternalToolLocationSchema = z.object({
   path: z.string(),
   line: z.number().nullish()
 })
-export type ExternalToolLocation = z.infer<typeof ExternalToolLocationSchema>
-
-export const ExternalToolTerminalDetailSchema = z.object({
+const ExternalToolTerminalDetailSchema = z.object({
   truncated: z.boolean(),
   exitCode: z.number().optional(),
   signal: z.string().optional()
 })
-export type ExternalToolTerminalDetail = z.infer<typeof ExternalToolTerminalDetailSchema>
-
 export const ExternalToolPresentationSchema = z.object({
   turnEnded: z.boolean().optional(),
   title: z.string(),
@@ -32,12 +28,6 @@ export const ExternalToolPresentationSchema = z.object({
   terminalDetails: z.record(z.string(), ExternalToolTerminalDetailSchema).optional()
 })
 export type ExternalToolPresentation = z.infer<typeof ExternalToolPresentationSchema>
-
-/** @deprecated Read-only legacy schema alias of `ExternalToolPresentationSchema`. */
-export const LocalAcpToolSchema = ExternalToolPresentationSchema
-/** @deprecated Read-only legacy type alias of `ExternalToolPresentation`. */
-export type LocalAcpTool = ExternalToolPresentation
-
 const EXTERNAL_TOOL_INPUT_KEYS = ['externalTool', 'localAcpTool'] as const
 type ExternalToolInputKey = (typeof EXTERNAL_TOOL_INPUT_KEYS)[number]
 
@@ -176,24 +166,24 @@ export function patchExternalToolTerminalDelta(
   }
 }
 
-export const ExternalAskUserQuestionOptionSchema = z.object({
+const ExternalAskUserQuestionOptionSchema = z.object({
   id: z.string().optional(),
   label: z.string(),
   description: z.string().optional(),
   preview: z.string().optional()
 })
-export type ExternalAskUserQuestionOption = z.infer<typeof ExternalAskUserQuestionOptionSchema>
+type ExternalAskUserQuestionOption = z.infer<typeof ExternalAskUserQuestionOptionSchema>
 
-export const ExternalAskUserQuestionItemSchema = z.object({
+const ExternalAskUserQuestionItemSchema = z.object({
   id: z.string().optional(),
   question: z.string(),
   header: z.string(),
   options: z.array(ExternalAskUserQuestionOptionSchema),
   multiSelect: z.boolean()
 })
-export type ExternalAskUserQuestionItem = z.infer<typeof ExternalAskUserQuestionItemSchema>
+type ExternalAskUserQuestionItem = z.infer<typeof ExternalAskUserQuestionItemSchema>
 
-export const ExternalAskUserQuestionInputSchema = z.object({
+const ExternalAskUserQuestionInputSchema = z.object({
   questions: z.array(ExternalAskUserQuestionItemSchema),
   answers: z.record(z.string(), z.string()).optional()
 })

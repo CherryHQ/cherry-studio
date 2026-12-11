@@ -4,7 +4,7 @@ import useSWR from 'swr'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { CherryCloudAccountReceipt, CherryCloudAccountRefreshResult } from '@shared/ipc/schemas/cherryCloud'
 
-export const CHERRY_CLOUD_RECEIPT_KEY = 'cherry-cloud/account-receipt'
+const CHERRY_CLOUD_RECEIPT_KEY = 'cherry-cloud/account-receipt'
 
 export function useCherryCloudReceipt(enabled = true) {
   const {

@@ -18,7 +18,7 @@ export const getModelScopeToken = (): string | null => {
   return localStorage.getItem(TOKEN_STORAGE_KEY)
 }
 
-export const clearModelScopeToken = (): void => {
+const clearModelScopeToken = (): void => {
   localStorage.removeItem(TOKEN_STORAGE_KEY)
 }
 

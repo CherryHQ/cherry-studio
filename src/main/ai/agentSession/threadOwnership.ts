@@ -6,7 +6,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
-import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@data/services/agentSessionForkContract'
+import { type RuntimeForkAnchor } from '@data/services/agentSessionForkContract'
 
 declare const idKind: unique symbol
 type Brand<K extends string> = string & { readonly [idKind]: K }
@@ -55,7 +55,7 @@ export function isLiveRuntimeKind(kind: string): kind is LiveRuntimeKind {
   return kind === 'pi-durable' || kind === 'claude-code' || kind === 'local'
 }
 
-export type HandoffState =
+type HandoffState =
   | { readonly status: 'none'; readonly cutoffMessageId: null }
   | { readonly status: 'pending'; readonly cutoffMessageId: ProductMessageId }
   | { readonly status: 'delivered'; readonly cutoffMessageId: ProductMessageId }
@@ -97,10 +97,7 @@ export type ReclaimableHarnessContext = {
 
 export type HarnessContext = PendingHarnessContext | ActiveHarnessContext | ReclaimableHarnessContext
 
-export function toHandoffState(
-  status: AgentSessionContextRow['handoffStatus'],
-  cutoffMessageId: string | null
-): HandoffState {
+function toHandoffState(status: AgentSessionContextRow['handoffStatus'], cutoffMessageId: string | null): HandoffState {
   if (status === 'none') {
     if (cutoffMessageId !== null) throw new Error('Handoff status none cannot carry a cutoffMessageId')
     return { status: 'none', cutoffMessageId: null }
@@ -210,7 +207,7 @@ export type ExecutionPlan =
 
 export type AdmissibleExecutionPlan = ExecutionPlan
 
-export interface ResolvedBranchContext {
+interface ResolvedBranchContext {
   readonly context: HarnessContext
   readonly durableStore?: AgentDurableStoreRow
   readonly row: AgentSessionContextRow
@@ -369,22 +366,4 @@ export function mintVerifiedContextCheckpoint(
   anchor: RuntimeForkAnchor
 ): VerifiedContextCheckpoint {
   return { [checkpointProof]: true, context, messageId, anchor }
-}
-
-/** Read and verify an active context checkpoint for native fork/edit execution. */
-export function readVerifiedContextCheckpointTx(
-  tx: DbOrTx,
-  contextId: string,
-  messageId: string,
-  expectedKind?: RuntimeKind
-): VerifiedContextCheckpoint | undefined {
-  const contextRow = agentSessionContextService.contextTx(tx, contextId)
-  if (contextRow.status !== 'active') return undefined
-  if (expectedKind && contextRow.runtimeKind !== expectedKind) return undefined
-  const narrowed = toHarnessContext(contextRow)
-  if (narrowed.status !== 'active') return undefined
-  const raw = agentSessionContextService.readCheckpointTx(tx, contextId, messageId)
-  const parsed = RuntimeForkAnchorSchema.safeParse(raw)
-  if (!parsed.success) return undefined
-  return mintVerifiedContextCheckpoint(narrowed, asProductMessageId(messageId), parsed.data)
 }

@@ -19,11 +19,8 @@ export enum WindowType {
   Screenshot = 'screenshot'
 }
 
-/** Window lifecycle mode — determines how WindowManager handles creation, reuse, and destruction */
-export type WindowLifecycleMode = 'default' | 'singleton' | 'pooled'
-
 /** Warmup strategy shared by singleton and pooled lifecycles. */
-export type WarmupMode = 'eager' | 'lazy'
+type WarmupMode = 'eager' | 'lazy'
 
 /**
  * Two-axis pool configuration.

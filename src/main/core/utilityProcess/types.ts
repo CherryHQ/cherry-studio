@@ -68,7 +68,7 @@ export interface UtilityProcessStream<Input, Output, Result> {
  * - `cooperative`: the child aborts the handler's `signal`; main rejects immediately.
  * - `terminate`: cancelling any request kills the whole generation — for native calls that cannot be interrupted.
  */
-export type UtilityProcessCancellation = 'terminate' | 'cooperative'
+type UtilityProcessCancellation = 'terminate' | 'cooperative'
 
 export type UtilityProcessDefinition<Contract extends UtilityProcessContract, InitData = void> = Readonly<{
   /** Unique lowercase namespaced identifier, e.g. `inference.embedding`. */

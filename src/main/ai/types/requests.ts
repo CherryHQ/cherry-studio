@@ -136,7 +136,7 @@ export interface ListModelsRequest {
   throwOnError?: boolean
 }
 
-export type ChatTrigger = Parameters<ChatTransport<UIMessage>['sendMessages']>[0]['trigger']
+type ChatTrigger = Parameters<ChatTransport<UIMessage>['sendMessages']>[0]['trigger']
 
 /** Main-internal streaming chat request with a required stream topic. */
 export interface AiStreamRequest extends AiChatRequest {

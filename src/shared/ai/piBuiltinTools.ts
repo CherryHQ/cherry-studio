@@ -1,5 +1,5 @@
-export type PiBuiltinToolCategory = 'file' | 'shell' | 'search'
-export type PiToolPermissionClass = 'read' | 'edit' | 'shell' | 'meta'
+type PiBuiltinToolCategory = 'file' | 'shell' | 'search'
+type PiToolPermissionClass = 'read' | 'edit' | 'shell' | 'meta'
 
 export type PiBuiltinToolDescriptor = {
   /** pi's runtime-native lowercase tool name == disabledTools write-back id. Never rename these to
@@ -18,7 +18,7 @@ export const PI_TOOL_CALL_TOOL_NAME = 'tool_call'
 export const PI_TOOL_EXEC_TOOL_NAME = 'codemode'
 export const PI_TOOL_RECALL_TOOL_NAME = 'vcc_recall'
 
-export const PI_NATIVE_BUILTIN_TOOLS = [
+const PI_NATIVE_BUILTIN_TOOLS = [
   { name: 'read', category: 'file', approval: 'auto', permissionClass: 'read' },
   { name: 'bash', category: 'shell', approval: 'prompt', permissionClass: 'shell' },
   { name: 'powershell', category: 'shell', approval: 'prompt', permissionClass: 'shell', platform: 'win32' },

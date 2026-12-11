@@ -56,7 +56,7 @@ export const KnowledgeRelativePathSchema = PosixRelativeFilePathSchema.refine((v
   return segments !== null && segments.length > 0
 }, 'must stay inside the knowledge base material root and point below it')
 
-export const KNOWLEDGE_ITEM_TYPES = ['file', 'url', 'note', 'directory'] as const
+const KNOWLEDGE_ITEM_TYPES = ['file', 'url', 'note', 'directory'] as const
 export const KnowledgeItemTypeSchema = z.enum(KNOWLEDGE_ITEM_TYPES)
 export type KnowledgeItemType = z.infer<typeof KnowledgeItemTypeSchema>
 
@@ -95,7 +95,7 @@ export type KnowledgeItemType = z.infer<typeof KnowledgeItemTypeSchema>
  *   could not be migrated, so the folder must be deleted and re-uploaded) or a free-form message.
  * - `deleting`: delete cleanup is in progress; default list/search/RAG reads hide the item.
  */
-export const KNOWLEDGE_ITEM_STATUSES = [
+const KNOWLEDGE_ITEM_STATUSES = [
   'idle',
   'preparing',
   'processing',
@@ -108,12 +108,12 @@ export const KNOWLEDGE_ITEM_STATUSES = [
 export const KnowledgeItemStatusSchema = z.enum(KNOWLEDGE_ITEM_STATUSES)
 export type KnowledgeItemStatus = z.infer<typeof KnowledgeItemStatusSchema>
 
-export const KNOWLEDGE_SEARCH_SCORE_KINDS = ['relevance', 'ranking'] as const
-export const KnowledgeSearchScoreKindSchema = z.enum(KNOWLEDGE_SEARCH_SCORE_KINDS)
+const KNOWLEDGE_SEARCH_SCORE_KINDS = ['relevance', 'ranking'] as const
+const KnowledgeSearchScoreKindSchema = z.enum(KNOWLEDGE_SEARCH_SCORE_KINDS)
 export type KnowledgeSearchScoreKind = z.infer<typeof KnowledgeSearchScoreKindSchema>
 
-export const KNOWLEDGE_BASE_STATUSES = ['completed', 'failed'] as const
-export const KnowledgeBaseStatusSchema = z.enum(KNOWLEDGE_BASE_STATUSES)
+const KNOWLEDGE_BASE_STATUSES = ['completed', 'failed'] as const
+const KnowledgeBaseStatusSchema = z.enum(KNOWLEDGE_BASE_STATUSES)
 export type KnowledgeBaseStatus = z.infer<typeof KnowledgeBaseStatusSchema>
 export const DEFAULT_KNOWLEDGE_BASE_STATUS: KnowledgeBaseStatus = 'completed'
 // `missing_embedding_model`: the v1 embedding model could not be resolved to a migrated
@@ -122,12 +122,10 @@ export const DEFAULT_KNOWLEDGE_BASE_STATUS: KnowledgeBaseStatus = 'completed'
 // was missing/empty/locked so its dimensions could not be determined. The base (name, model,
 // config, unindexed items) is kept as a restorable `failed` row instead of being dropped, so the
 // user can re-index it — a transient lock is recoverable by re-running rather than a data loss.
-export const KNOWLEDGE_BASE_ERROR_CODES = ['missing_embedding_model', 'missing_vector_store'] as const
+const KNOWLEDGE_BASE_ERROR_CODES = ['missing_embedding_model', 'missing_vector_store'] as const
 export const KnowledgeBaseErrorCodeSchema = z.enum(KNOWLEDGE_BASE_ERROR_CODES)
 export type KnowledgeBaseErrorCode = z.infer<typeof KnowledgeBaseErrorCodeSchema>
 export const KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL: KnowledgeBaseErrorCode = 'missing_embedding_model'
-export const KNOWLEDGE_BASE_ERROR_MISSING_VECTOR_STORE: KnowledgeBaseErrorCode = 'missing_vector_store'
-
 /**
  * Item-level error codes stored on `knowledge_item.error`:
  * - `directory_not_migrated`: a v1-indexed `directory` whose container-level vectors could not
@@ -139,28 +137,24 @@ export const KNOWLEDGE_BASE_ERROR_MISSING_VECTOR_STORE: KnowledgeBaseErrorCode =
  * code → i18n switch in `error.ts` stays exhaustive-checkable and the code ↔ translator-key
  * triple is tied together. Codes are localized by the UI; any other value is a free-form message.
  */
-export const KNOWLEDGE_ITEM_ERROR_CODES = [
-  'directory_not_migrated',
-  'empty_indexable_text',
-  'indexing_interrupted'
-] as const
+const KNOWLEDGE_ITEM_ERROR_CODES = ['directory_not_migrated', 'empty_indexable_text', 'indexing_interrupted'] as const
 export const KnowledgeItemErrorCodeSchema = z.enum(KNOWLEDGE_ITEM_ERROR_CODES)
 export type KnowledgeItemErrorCode = z.infer<typeof KnowledgeItemErrorCodeSchema>
 export const KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED: KnowledgeItemErrorCode = 'directory_not_migrated'
 export const KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT: KnowledgeItemErrorCode = 'empty_indexable_text'
 export const KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED: KnowledgeItemErrorCode = 'indexing_interrupted'
 
-export const KnowledgeChunkSizeSchema = z.number().int().positive()
-export const KnowledgeChunkOverlapSchema = z.number().int().min(0)
-export const KNOWLEDGE_CHUNK_STRATEGIES = ['structured', 'delimiter'] as const
-export const KnowledgeChunkStrategySchema = z.enum(KNOWLEDGE_CHUNK_STRATEGIES)
+const KnowledgeChunkSizeSchema = z.number().int().positive()
+const KnowledgeChunkOverlapSchema = z.number().int().min(0)
+const KNOWLEDGE_CHUNK_STRATEGIES = ['structured', 'delimiter'] as const
+const KnowledgeChunkStrategySchema = z.enum(KNOWLEDGE_CHUNK_STRATEGIES)
 export type KnowledgeChunkStrategy = z.infer<typeof KnowledgeChunkStrategySchema>
 // Raw, user-typed delimiter in escaped form (e.g. "\\n\\n"); unescaped by the splitter.
-export const KnowledgeChunkSeparatorSchema = z.string()
-export const KnowledgeThresholdSchema = z.number().min(0).max(1)
-export const KnowledgeDocumentCountSchema = z.number().int().min(0)
+const KnowledgeChunkSeparatorSchema = z.string()
+const KnowledgeThresholdSchema = z.number().min(0).max(1)
+const KnowledgeDocumentCountSchema = z.number().int().min(0)
 export const KnowledgeBaseIdSchema = z.uuidv4()
-export const KnowledgeItemIdSchema = z.uuidv7()
+const KnowledgeItemIdSchema = z.uuidv7()
 export const KnowledgeBaseGroupIdInputSchema = z.string().trim().pipe(GroupIdSchema)
 export const DEFAULT_KNOWLEDGE_BASE_CHUNK_SIZE = 1024
 export const DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP = 200
@@ -168,7 +162,7 @@ export const DEFAULT_KNOWLEDGE_CHUNK_STRATEGY: KnowledgeChunkStrategy = 'structu
 export const DEFAULT_KNOWLEDGE_CHUNK_SEPARATOR = '\\n\\n'
 export const DEFAULT_KNOWLEDGE_BASE_DOCUMENT_COUNT = 10
 export const KNOWLEDGE_RUNTIME_ITEMS_MAX = 100
-export const KNOWLEDGE_NOTE_CONTENT_MAX = 1_000_000
+const KNOWLEDGE_NOTE_CONTENT_MAX = 1_000_000
 
 // ============================================================================
 // Knowledge Base Entity
@@ -342,7 +336,7 @@ export const UrlItemDataSchema = KnowledgeItemSharedSchema.extend({
 /**
  * Note item data.
  */
-export const NoteItemDataSchema = KnowledgeItemSharedSchema.extend({
+const NoteItemDataSchema = KnowledgeItemSharedSchema.extend({
   content: z.string().max(KNOWLEDGE_NOTE_CONTENT_MAX).describe('Plain text note content to index.'),
   // Written lazily by main on first index, never by raw caller input (add omits
   // it).
@@ -368,7 +362,7 @@ export type DirectoryItemData = z.infer<typeof DirectoryItemDataSchema>
 /**
  * JSON payload stored in `knowledge_item.data`.
  */
-export const KnowledgeItemDataSchema = z.union([
+const KnowledgeItemDataSchema = z.union([
   FileItemDataSchema,
   UrlItemDataSchema,
   NoteItemDataSchema,
@@ -551,14 +545,14 @@ export type KnowledgeItemOf<T extends KnowledgeItemType> = Extract<KnowledgeItem
 // Runtime Search and Chunk Types
 // ============================================================================
 
-export const KnowledgeChunkMetadataSchema = z.strictObject({
+const KnowledgeChunkMetadataSchema = z.strictObject({
   itemId: KnowledgeItemIdSchema,
   itemType: KnowledgeItemTypeSchema,
   source: z.string().trim().min(1),
   chunkIndex: z.number().int().min(0),
   tokenCount: z.number().int().min(0)
 })
-export type KnowledgeChunkMetadata = z.infer<typeof KnowledgeChunkMetadataSchema>
+type KnowledgeChunkMetadata = z.infer<typeof KnowledgeChunkMetadataSchema>
 export type KnowledgeSourceMetadata = Pick<KnowledgeChunkMetadata, 'source'>
 
 /**
@@ -781,7 +775,7 @@ export type KnowledgeAddItemInput = z.infer<typeof KnowledgeAddItemInputSchema>
  *   synchronously before the add, and an earlier same-name item in the same batch
  *   is dropped (last wins).
  */
-export const KNOWLEDGE_ADD_CONFLICT_STRATEGIES = ['rename', 'detect', 'replace'] as const
+const KNOWLEDGE_ADD_CONFLICT_STRATEGIES = ['rename', 'detect', 'replace'] as const
 export const KnowledgeAddConflictStrategySchema = z.enum(KNOWLEDGE_ADD_CONFLICT_STRATEGIES)
 export type KnowledgeAddConflictStrategy = z.infer<typeof KnowledgeAddConflictStrategySchema>
 export const DEFAULT_KNOWLEDGE_ADD_CONFLICT_STRATEGY: KnowledgeAddConflictStrategy = 'rename'
@@ -793,7 +787,7 @@ export const DEFAULT_KNOWLEDGE_ADD_CONFLICT_STRATEGY: KnowledgeAddConflictStrate
  * that is intentionally separate from this display title (see
  * `getKnowledgeItemConflictKey` vs `getKnowledgeItemDisplayTitle`).
  */
-export const KnowledgeAddItemConflictSchema = z.object({
+const KnowledgeAddItemConflictSchema = z.object({
   type: KnowledgeItemTypeSchema,
   title: z.string()
 })

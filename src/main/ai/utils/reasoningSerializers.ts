@@ -23,7 +23,7 @@ export type CanonicalReasoningSelection = ReasoningEffortOption
 
 export type ResolvedReasoningKind = 'omit' | 'off' | 'auto' | 'effort' | 'budget'
 
-export interface ResolvedReasoningEmission {
+interface ResolvedReasoningEmission {
   target: ReasoningWireTarget
   value: string | number | boolean
 }

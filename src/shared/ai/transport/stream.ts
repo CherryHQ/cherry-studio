@@ -286,11 +286,6 @@ export interface AiStreamDetachRequest {
   topicId: string
 }
 
-/** Abort the active generation on a topic. */
-export interface AiStreamAbortRequest {
-  topicId: string
-}
-
 /** Read the latest accepted tool result for an explicit consumer. */
 export type AiToolResultReadOptions =
   | { purpose: 'preview' }
@@ -319,7 +314,7 @@ export type AiToolResultResponse =
  * convenience pointing at whichever execution iterated first; `undefined`
  * when the stream errored before any execution accumulated content.
  */
-export interface AiStreamAttachTerminal {
+interface AiStreamAttachTerminal {
   finalMessage?: CherryUIMessage
   finalMessages: Partial<Record<UniqueModelId, CherryUIMessage>>
 }

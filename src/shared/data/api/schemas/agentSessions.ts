@@ -27,7 +27,7 @@ import {
  * and the length is capped at 255 — matching topic.name semantics
  * (`TopicNameEntitySchema`).
  */
-export const SessionNameEntitySchema = z.string().max(255)
+const SessionNameEntitySchema = z.string().max(255)
 
 export const AgentSessionEntitySchema = z.strictObject({
   id: z.string(),
@@ -106,7 +106,7 @@ export const ListAgentSessionsQuerySchema = z.strictObject({
   /** `true` lists only trashed sessions; omitted/false lists active sessions. */
   inTrash: z.boolean().optional()
 })
-export type ListAgentSessionsQueryParams = z.input<typeof ListAgentSessionsQuerySchema>
+type ListAgentSessionsQueryParams = z.input<typeof ListAgentSessionsQuerySchema>
 export type ListAgentSessionsQuery = z.output<typeof ListAgentSessionsQuerySchema>
 
 /** Ordinary conversation entry can reject task-owned sessions without restricting task history reads. */

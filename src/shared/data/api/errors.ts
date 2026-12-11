@@ -154,7 +154,7 @@ export const ERROR_STATUS_MAP: Record<ErrorCode, number> = {
  * Default error messages for each error code.
  * Used when no custom message is provided.
  */
-export const ERROR_MESSAGES: Record<ErrorCode, string> = {
+const ERROR_MESSAGES: Record<ErrorCode, string> = {
   [ErrorCode.BAD_REQUEST]: 'Bad request: Invalid request format or parameters',
   [ErrorCode.UNAUTHORIZED]: 'Unauthorized: Authentication required',
   [ErrorCode.NOT_FOUND]: 'Not found: Requested resource does not exist',
@@ -203,14 +203,14 @@ export interface RequestContext {
  * Details for VALIDATION_ERROR - field-level validation failures.
  * Maps field names to arrays of error messages.
  */
-export interface ValidationErrorDetails {
+interface ValidationErrorDetails {
   fieldErrors: Record<string, string[]>
 }
 
 /**
  * Details for NOT_FOUND - which resource was not found.
  */
-export interface NotFoundErrorDetails {
+interface NotFoundErrorDetails {
   resource: string
   id?: string
 }
@@ -218,7 +218,7 @@ export interface NotFoundErrorDetails {
 /**
  * Details for DATABASE_ERROR - underlying database failure info.
  */
-export interface DatabaseErrorDetails {
+interface DatabaseErrorDetails {
   originalError: string
   operation?: string
 }
@@ -226,7 +226,7 @@ export interface DatabaseErrorDetails {
 /**
  * Details for TIMEOUT - what operation timed out.
  */
-export interface TimeoutErrorDetails {
+interface TimeoutErrorDetails {
   operation?: string
   timeoutMs?: number
 }
@@ -234,7 +234,7 @@ export interface TimeoutErrorDetails {
 /**
  * Details for DATA_INCONSISTENT - what data is inconsistent.
  */
-export interface DataInconsistentErrorDetails {
+interface DataInconsistentErrorDetails {
   resource: string
   description?: string
 }
@@ -242,7 +242,7 @@ export interface DataInconsistentErrorDetails {
 /**
  * Details for PERMISSION_DENIED - what action was denied.
  */
-export interface PermissionDeniedErrorDetails {
+interface PermissionDeniedErrorDetails {
   action: string
   resource?: string
 }
@@ -250,7 +250,7 @@ export interface PermissionDeniedErrorDetails {
 /**
  * Details for INVALID_OPERATION - what operation was invalid.
  */
-export interface InvalidOperationErrorDetails {
+interface InvalidOperationErrorDetails {
   operation: string
   reason?: string
 }
@@ -258,7 +258,7 @@ export interface InvalidOperationErrorDetails {
 /**
  * Details for CONFLICT - resource conflict information.
  */
-export interface ConflictErrorDetails {
+interface ConflictErrorDetails {
   resource?: string
   description?: string
 }
@@ -266,7 +266,7 @@ export interface ConflictErrorDetails {
 /**
  * Details for RESOURCE_LOCKED - which resource is locked.
  */
-export interface ResourceLockedErrorDetails {
+interface ResourceLockedErrorDetails {
   resource: string
   id: string
   lockedBy?: string
@@ -275,7 +275,7 @@ export interface ResourceLockedErrorDetails {
 /**
  * Details for CONCURRENT_MODIFICATION - which resource was concurrently modified.
  */
-export interface ConcurrentModificationErrorDetails {
+interface ConcurrentModificationErrorDetails {
   resource: string
   id: string
 }
@@ -283,7 +283,7 @@ export interface ConcurrentModificationErrorDetails {
 /**
  * Details for INTERNAL_SERVER_ERROR - context about the failure.
  */
-export interface InternalErrorDetails {
+interface InternalErrorDetails {
   originalError: string
   context?: string
 }
@@ -296,7 +296,7 @@ export interface InternalErrorDetails {
  * Maps error codes to their specific detail types.
  * Only define for error codes that have structured details.
  */
-export type ErrorDetailsMap = {
+type ErrorDetailsMap = {
   [ErrorCode.VALIDATION_ERROR]: ValidationErrorDetails
   [ErrorCode.NOT_FOUND]: NotFoundErrorDetails
   [ErrorCode.DATABASE_ERROR]: DatabaseErrorDetails
@@ -326,7 +326,7 @@ export type DetailsForCode<T extends ErrorCode> = T extends keyof ErrorDetailsMa
  * Set of error codes that are safe to retry automatically.
  * These represent temporary failures that may succeed on retry.
  */
-export const RETRYABLE_ERROR_CODES: ReadonlySet<ErrorCode> = new Set([
+const RETRYABLE_ERROR_CODES: ReadonlySet<ErrorCode> = new Set([
   ErrorCode.SERVICE_UNAVAILABLE, // 503 - Service temporarily down
   ErrorCode.TIMEOUT, // 504 - Request timed out
   ErrorCode.RATE_LIMIT_EXCEEDED, // 429 - Can retry after delay
@@ -340,7 +340,7 @@ export const RETRYABLE_ERROR_CODES: ReadonlySet<ErrorCode> = new Set([
  * @param code - The error code to check
  * @returns true if the error is safe to retry
  */
-export function isRetryableErrorCode(code: ErrorCode): boolean {
+function isRetryableErrorCode(code: ErrorCode): boolean {
   return RETRYABLE_ERROR_CODES.has(code)
 }
 

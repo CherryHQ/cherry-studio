@@ -42,7 +42,7 @@ export const ListSkillsQuerySchema = z.strictObject({
   agentId: z.string().min(1).optional(),
   search: z.string().trim().min(1).optional()
 })
-export type ListSkillsQueryParams = z.input<typeof ListSkillsQuerySchema>
+type ListSkillsQueryParams = z.input<typeof ListSkillsQuerySchema>
 export type ListSkillsQuery = z.output<typeof ListSkillsQuerySchema>
 
 /** Query families whose membership can change independently for the skills collection. */
@@ -53,7 +53,7 @@ export const SKILL_LIST_MEMBERSHIP_DIMENSIONS = {
 export const UpdateSkillSchema = z.strictObject({
   isGlobalEnabled: z.boolean()
 })
-export type UpdateSkillDto = z.infer<typeof UpdateSkillSchema>
+type UpdateSkillDto = z.infer<typeof UpdateSkillSchema>
 
 export type SkillSchemas = {
   /** List all installed skills (optionally filtered by agent) */

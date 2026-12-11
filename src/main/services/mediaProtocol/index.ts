@@ -4,4 +4,4 @@
  */
 export { MediaProtocolService } from './MediaProtocolService'
 export { CHERRY_MEDIA_SCHEME_DECLARATION } from './registerSchemes'
-export { CHERRY_MEDIA_SCHEME, MediaKind } from './types'
+export { MediaKind } from './types'

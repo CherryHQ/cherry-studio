@@ -237,5 +237,3 @@ export abstract class BaseStreamAdapter<TOutputEvent> implements IStreamAdapter<
    */
   abstract buildNonStreamingResponse(): unknown
 }
-
-export default BaseStreamAdapter

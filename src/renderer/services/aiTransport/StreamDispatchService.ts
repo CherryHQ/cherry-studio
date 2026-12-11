@@ -7,7 +7,7 @@ import { getStreamBlockedMessage } from './getStreamBlockedMessage'
 
 const logger = loggerService.withContext('StreamDispatchService')
 
-export type StreamDispatchResult =
+type StreamDispatchResult =
   | { ok: true; topicId: string; ack: AiStreamOpenResponse }
   | { ok: false; topicId: string; error: Error }
 

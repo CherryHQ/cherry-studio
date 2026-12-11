@@ -6,7 +6,6 @@ export {
   type DirectoryEntry,
   type DirectoryListOptions,
   FILE_TYPE,
-  type FileContent,
   type FileType,
   FileTypeSchema,
   type FileUrlString,
@@ -24,10 +23,8 @@ export {
   type BatchMutationResult,
   type CreateInternalEntryIpcParams,
   type EnsureExternalEntryIpcParams,
-  type FileFilter,
-  type FileIpcApi,
   type ReadResult
 } from './ipc'
-export { type EntryCleanupSummary, type OrphanReport, type OrphanReportCounts } from './sweep'
+export { type EntryCleanupSummary, type OrphanReport } from './sweep'
 
 export { FILE_EDIT_MAX_SIZE_BYTES } from './edit'

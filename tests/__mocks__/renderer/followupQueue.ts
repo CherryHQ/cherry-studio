@@ -182,5 +182,3 @@ export function createFollowupQueueHarness() {
     }
   }
 }
-
-export type FollowupQueueHarness = ReturnType<typeof createFollowupQueueHarness>

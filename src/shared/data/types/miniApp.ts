@@ -22,9 +22,9 @@ export type MiniAppRegionFilter = 'auto' | MiniAppRegion
 export const MiniAppStatusSchema = z.enum(['enabled', 'disabled', 'pinned'])
 export type MiniAppStatus = z.infer<typeof MiniAppStatusSchema>
 
-export const MiniAppRegionSchema = z.enum(['CN', 'Global'])
+const MiniAppRegionSchema = z.enum(['CN', 'Global'])
 
-export const MiniAppKindSchema = z.enum(['site', 'app'])
+const MiniAppKindSchema = z.enum(['site', 'app'])
 export type MiniAppKind = z.infer<typeof MiniAppKindSchema>
 
 const MiniAppBaseSchema = z.object({
@@ -58,7 +58,7 @@ const MiniAppBaseSchema = z.object({
  *   - non-null  → row inherits from a PRESETS_MINI_APPS entry (preset-derived)
  *   - null      → pure custom app
  */
-export const SiteMiniAppSchema = MiniAppBaseSchema.extend({
+const SiteMiniAppSchema = MiniAppBaseSchema.extend({
   kind: z.literal('site'),
   presetMiniAppId: z.string().nullable(),
   supportedRegions: z.array(MiniAppRegionSchema).optional(),

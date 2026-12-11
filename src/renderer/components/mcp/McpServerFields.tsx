@@ -109,12 +109,12 @@ export interface Registry {
   url: string
 }
 
-export const NpmRegistry: Registry[] = [
+const NpmRegistry: Registry[] = [
   { nameKey: 'settings.mcp.registryOptions.npmTaobao', url: 'https://registry.npmmirror.com' },
   { nameKey: 'settings.mcp.registryOptions.custom', url: 'custom' }
 ]
 
-export const PipRegistry: Registry[] = [
+const PipRegistry: Registry[] = [
   { nameKey: 'settings.mcp.registryOptions.pipTsinghua', url: 'https://pypi.tuna.tsinghua.edu.cn/simple' },
   { nameKey: 'settings.mcp.registryOptions.pipAliyun', url: 'http://mirrors.aliyun.com/pypi/simple/' },
   { nameKey: 'settings.mcp.registryOptions.pipUstc', url: 'https://mirrors.ustc.edu.cn/pypi/simple/' },
@@ -122,7 +122,7 @@ export const PipRegistry: Registry[] = [
   { nameKey: 'settings.mcp.registryOptions.pipTencent', url: 'https://mirrors.cloud.tencent.com/pypi/simple/' }
 ]
 
-export const registryForCommand = (command: string): Registry[] | undefined => {
+const registryForCommand = (command: string): Registry[] | undefined => {
   if (command.includes('uv') || command.includes('uvx')) return PipRegistry
   if (command.includes('npx') || command.includes('bun') || command.includes('bunx')) return NpmRegistry
   return undefined
@@ -211,7 +211,7 @@ export function useMcpRegistryState(
   }
 }
 
-export type McpRegistryState = ReturnType<typeof useMcpRegistryState>
+type McpRegistryState = ReturnType<typeof useMcpRegistryState>
 
 /** Maps a persisted MCP server to the edit form's initial values without guessing missing fields. */
 export function toMcpFormDefaultValues(server: McpServer): DefaultValues<McpFormValues> {

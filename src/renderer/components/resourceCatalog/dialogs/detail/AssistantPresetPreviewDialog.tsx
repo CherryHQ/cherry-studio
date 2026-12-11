@@ -13,7 +13,7 @@ import {
 } from '@cherrystudio/ui'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 
-export interface AssistantPresetPreviewDialogPreset {
+interface AssistantPresetPreviewDialogPreset {
   description?: string
   emoji?: string
   group?: string[]

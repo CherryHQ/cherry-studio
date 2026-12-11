@@ -23,7 +23,7 @@ import { WriteTool } from './WriteTool'
 
 const AGENT_TOOL_VALUES = new Set<string>(Object.values(AgentToolsType))
 
-export const toolRenderers: ToolRenderersMap = {
+const toolRenderers: ToolRenderersMap = {
   [AgentToolsType.Agent]: AgentTool,
   [AgentToolsType.Read]: ReadTool,
   [AgentToolsType.Task]: createStructuredAgentTool(AgentToolsType.Task),

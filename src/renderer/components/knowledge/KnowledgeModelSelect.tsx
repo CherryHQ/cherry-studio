@@ -78,5 +78,3 @@ export const KnowledgeModelSelect = ({
     />
   )
 }
-
-export default KnowledgeModelSelect

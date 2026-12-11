@@ -88,15 +88,15 @@ type AskUserQuestionApprovalPart = CherryMessagePart & {
   output?: unknown
 }
 
-export type AgentSendOptions = AgentComposerSendOptions
+type AgentSendOptions = AgentComposerSendOptions
 
-export interface AgentTurnInput {
+interface AgentTurnInput {
   text: string
   editTarget?: AgentSessionEditTarget
   options?: AgentSendOptions
 }
 
-export function getAgentTurnParts(input: AgentTurnInput): CherryMessagePart[] {
+function getAgentTurnParts(input: AgentTurnInput): CherryMessagePart[] {
   const parts = input.options?.body?.userMessageParts
   return parts ?? (input.text ? [{ type: 'text', text: input.text }] : [])
 }
@@ -128,7 +128,7 @@ function getAskUserQuestionAnswers(value: unknown): Record<string, string> | und
  * What a submitted answer becomes when the runtime that asked for it is gone: each answered
  * question followed by the choice and any note the user typed next to it.
  */
-export function formatAskUserQuestionAnswerMessage(value: unknown): string | undefined {
+function formatAskUserQuestionAnswerMessage(value: unknown): string | undefined {
   const parsed = parseAskUserQuestionToolInput(value)
   if (!parsed?.answers) return undefined
 

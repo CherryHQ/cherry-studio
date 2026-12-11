@@ -353,9 +353,9 @@ export function providerErrorText(error: SerializedError | undefined): string {
   return payload || retryProviderText(error) || getSafeProviderErrorMessage({ message: error.message })
 }
 
-export const formatAgentServerError = (error: AgentServerError) =>
+const formatAgentServerError = (error: AgentServerError) =>
   `${t('common.error')}: ${error.error.code} ${error.error.message}`
-export const formatAxiosError = (error: AxiosError) => {
+const formatAxiosError = (error: AxiosError) => {
   if (!error.response) {
     return `${t('common.error')}: ${t('error.no_response')}`
   }

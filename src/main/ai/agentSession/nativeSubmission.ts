@@ -89,7 +89,7 @@ export function nativeOutcomeTerminal(
   }
 }
 
-export function releaseNativeInputBinding(sessionId: string, contextId: string, inputId: string): void {
+function releaseNativeInputBinding(sessionId: string, contextId: string, inputId: string): void {
   application.get('DbService').withWriteTx((tx) => messages.releaseInputBindingTx(tx, sessionId, inputId, contextId))
 }
 

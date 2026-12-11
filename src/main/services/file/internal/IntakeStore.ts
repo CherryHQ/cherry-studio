@@ -30,7 +30,7 @@ export const metadataSchema = z.object({
   checksumAlgorithm: z.literal('sha256').optional(),
   byteLength: z.number().int().min(0).max(fileIntakeLimits.fileBytes)
 })
-export const recordSchema = metadataSchema
+const recordSchema = metadataSchema
   .extend({
     sha256: z
       .string()

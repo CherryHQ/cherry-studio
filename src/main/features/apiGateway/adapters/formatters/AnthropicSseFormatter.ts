@@ -37,5 +37,3 @@ export class AnthropicSseFormatter implements ISseFormatter<RawMessageStreamEven
     return ''
   }
 }
-
-export default AnthropicSseFormatter

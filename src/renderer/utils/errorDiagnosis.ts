@@ -19,7 +19,7 @@ const logger = loggerService.withContext('errorDiagnosis')
 
 // Diagnosis types live in the shared layer (persisted on data-error parts).
 // Re-exported so existing renderer importers keep compiling unchanged.
-export type { DiagnosisResult, DiagnosisStep } from '@shared/data/types/uiParts'
+export type { DiagnosisResult } from '@shared/data/types/uiParts'
 
 export interface DiagnosisContext {
   errorSource?: string

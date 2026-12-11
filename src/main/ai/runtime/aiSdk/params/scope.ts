@@ -17,7 +17,7 @@ import type { EndpointType, Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import type { AgentRuntimeTraceContext } from '../../../observability'
-import type { AppProviderKey, SdkConfig } from '../../../provider/sdkConfig'
+import type { SdkConfig } from '../../../provider/sdkConfig'
 import type { RequestContext } from '../../../tools/adapters/aiSdk/context'
 import type { ToolRegistry } from '../../../tools/adapters/aiSdk/registry'
 import type { ToolApplyScope } from '../../../tools/adapters/aiSdk/types'
@@ -25,7 +25,7 @@ import type { AiChatRequest, AiStreamRequest, AppProviderId } from '../../../typ
 import type { ResolvedReasoningInvocation } from '../../../utils/reasoningSerializers'
 import type { ResolvedCapabilities } from './capabilities'
 
-export type { AppProviderKey, SdkConfig, ToolApplyScope }
+export type { SdkConfig }
 
 export interface RequestScope extends ToolApplyScope {
   readonly traceContext?: AgentRuntimeTraceContext

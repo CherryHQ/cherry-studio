@@ -121,7 +121,7 @@ import { MessageIdSchema } from './message'
 // ─── Shared building blocks (timestamp + safe name) ───
 
 /** Millisecond epoch timestamp (non-negative integer) */
-export const TimestampSchema = z.int().nonnegative()
+const TimestampSchema = z.int().nonnegative()
 
 /** Canonical lowercase `{algorithm}:{hex}` shape for content-hash values. */
 export const CONTENT_HASH_PATTERN = /^([a-z0-9]+(?:-[a-z0-9]+)*):([0-9a-f]+)$/
@@ -369,7 +369,7 @@ export type FileHandle = FileEntryHandle | FilePathHandle
  * (in `@shared/utils/file`) are for in-process construction; these schemas are
  * the gate for untrusted input crossing the IPC seam.
  */
-export const FileEntryHandleSchema = z.strictObject({
+const FileEntryHandleSchema = z.strictObject({
   kind: z.literal('entry'),
   entryId: FileEntryIdSchema
 })
@@ -443,7 +443,7 @@ export type BusinessRefShape = {
  * Each sourceType variant should call this once. See the `chatMessage` section
  * below for a working example.
  */
-export const createRefSchema = <T extends BusinessRefShape>(shape: T): z.ZodObject<typeof refCommonFields & T> =>
+const createRefSchema = <T extends BusinessRefShape>(shape: T): z.ZodObject<typeof refCommonFields & T> =>
   z.object({
     ...refCommonFields,
     ...shape
@@ -467,9 +467,9 @@ export const createRefSchema = <T extends BusinessRefShape>(shape: T): z.ZodObje
 export const chatMessageSourceType = 'chat_message' as const
 
 export const chatMessageRoles = ['attachment', 'tool_output', 'author_avatar'] as const
-export const chatMessageRoleSchema = z.enum(chatMessageRoles)
+const chatMessageRoleSchema = z.enum(chatMessageRoles)
 
-export const chatMessageRefFields = {
+const chatMessageRefFields = {
   sourceType: z.literal(chatMessageSourceType),
   sourceId: z.lazy(() => MessageIdSchema),
   role: chatMessageRoleSchema
@@ -486,9 +486,9 @@ export const chatMessageFileRefSchema = createRefSchema(chatMessageRefFields)
 export const agentSessionMessageSourceType = 'agent_session_message' as const
 
 export const agentSessionMessageRoles = ['attachment', 'author_avatar'] as const
-export const agentSessionMessageRoleSchema = z.enum(agentSessionMessageRoles)
+const agentSessionMessageRoleSchema = z.enum(agentSessionMessageRoles)
 
-export const agentSessionMessageRefFields = {
+const agentSessionMessageRefFields = {
   sourceType: z.literal(agentSessionMessageSourceType),
   sourceId: z.lazy(() => MessageIdSchema),
   role: agentSessionMessageRoleSchema
@@ -512,9 +512,9 @@ export const agentSessionMessageFileRefSchema = createRefSchema(agentSessionMess
 export const paintingSourceType = 'painting' as const
 
 export const paintingRoles = ['output', 'input'] as const
-export const paintingRoleSchema = z.enum(paintingRoles)
+const paintingRoleSchema = z.enum(paintingRoles)
 
-export const paintingRefFields = {
+const paintingRefFields = {
   sourceType: z.literal(paintingSourceType),
   sourceId: z.uuidv4(),
   role: paintingRoleSchema
@@ -549,9 +549,9 @@ export const paintingFileRefSchema = createRefSchema(paintingRefFields)
 export const jobSourceType = 'job' as const
 
 export const jobRoles = ['input', 'mask'] as const
-export const jobRoleSchema = z.enum(jobRoles)
+const jobRoleSchema = z.enum(jobRoles)
 
-export const jobRefFields = {
+const jobRefFields = {
   sourceType: z.literal(jobSourceType),
   sourceId: z.uuid(),
   role: jobRoleSchema
@@ -582,10 +582,8 @@ export const jobFileRefSchema = createRefSchema(jobRefFields)
 export const translateHistorySourceType = 'translate_history' as const
 
 export const translateHistoryRoles = ['source', 'target'] as const
-export const translateHistoryRoleSchema = z.enum(translateHistoryRoles)
-export type TranslateHistoryFileRole = z.infer<typeof translateHistoryRoleSchema>
-
-export const translateHistoryRefFields = {
+const translateHistoryRoleSchema = z.enum(translateHistoryRoles)
+const translateHistoryRefFields = {
   sourceType: z.literal(translateHistorySourceType),
   sourceId: z.uuid(),
   role: translateHistoryRoleSchema
@@ -660,7 +658,7 @@ export function tagStoredFileRef(id: string): string {
  * association table in one PR. Keeping those surfaces in lockstep prevents the
  * "type declared but schema unaware" gap.
  */
-export const allSourceTypes = [
+const allSourceTypes = [
   chatMessageSourceType,
   agentSessionMessageSourceType,
   paintingSourceType,

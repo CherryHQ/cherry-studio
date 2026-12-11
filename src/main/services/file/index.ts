@@ -29,14 +29,7 @@
 
 // Service classes — exported for the composition root (serviceRegistry) to
 // register. Runtime code uses `application.get(...)`, not these exports.
-export type {
-  AtomicWriteStream,
-  CreateInternalEntryParams,
-  EnsureExternalEntryParams,
-  FileVersion,
-  IFileManager,
-  ReadResult
-} from './FileManager'
+
 export { FileManager } from './FileManager'
 export { classifyFileFailure } from './failureFacts'
 export { FileEditService } from './FileEditService'
@@ -47,19 +40,10 @@ export { DirectoryTreeManager, DirectoryTreeStoppedError, type TreeOwner } from 
 // callers (orphanSweep, business services querying live state). External
 // imports of the singleton should stay narrow — treat the barrel-exported
 // value as read-only from outside the file module.
-export type {
-  DanglingCache,
-  DanglingCacheOptions,
-  DanglingListener,
-  DanglingStateChangedEvent,
-  ObservedPresence
-} from './danglingCache'
-export { createDanglingCacheImpl, danglingCache } from './danglingCache'
 
 // VersionCache: interface only. The runtime instance is a private class
 // field on each `FileManager` (not a module singleton) and is not exposed
 // via the barrel — see file-manager-architecture.md §1.6.1 / §12.
-export type { VersionCache } from './versionCache'
 
 // Projection helper: managed FileEntry → live on-disk FileInfo descriptor.
 export { toFileInfo } from './toFileInfo'
@@ -81,7 +65,7 @@ export { readByPath, readChunkByPath, writeIfUnchangedByPath } from './utils/con
 // IPC batch-metadata handler.
 export { assertOutsideManagedStorageMutation, isInsideManagedStorage } from './utils/managedStorageGuard'
 export { getMetadataByPath } from './utils/metadata'
-export { openRequestPath, resolveRequestedPath } from './utils/requestedPath'
+export { openRequestPath } from './utils/requestedPath'
 
 // Directory listing primitives. Consumed by legacy IPC directory routes
 // (pending IpcApi migration).

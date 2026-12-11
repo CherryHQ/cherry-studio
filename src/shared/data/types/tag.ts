@@ -12,8 +12,8 @@ import * as z from 'zod'
 // ============================================================================
 
 export const TagIdSchema = z.uuidv4()
-export const TagNameSchema = z.string().trim().min(1).max(64)
-export const TagColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/)
+const TagNameSchema = z.string().trim().min(1).max(64)
+const TagColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/)
 
 /**
  * Complete Tag entity as returned by the API.

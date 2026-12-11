@@ -25,7 +25,7 @@ import { loadGptO200kTokenizer, type TextTokenizer, tokenxTokenizer } from './te
  * Anthropic remote count (the exact path for that dialect) lives in the gateway front-end
  * (`estimateAnthropicRequestTokens`), which has the request body + credentials — not here.
  */
-export interface DialectProfile {
+interface DialectProfile {
   /** Text tokenizer loader: real BPE for openai (lazy — ~2.2 MB ranks); `tokenx` heuristic elsewhere. */
   text: () => TextTokenizer | Promise<TextTokenizer>
   /** Vision-image token cost as a per-dialect formula; dimensioned when sharp reads the bytes, else a constant. */

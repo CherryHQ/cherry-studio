@@ -16,9 +16,7 @@ export interface PaintingFieldComponentProps<TType extends BaseConfigItem['type'
   disabled?: boolean
 }
 
-export type PaintingFieldComponent<TType extends BaseConfigItem['type']> = ComponentType<
-  PaintingFieldComponentProps<TType>
->
+type PaintingFieldComponent<TType extends BaseConfigItem['type']> = ComponentType<PaintingFieldComponentProps<TType>>
 
 type RegisteredFieldRegistry = {
   select: PaintingFieldComponent<'select'>

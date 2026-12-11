@@ -421,7 +421,7 @@ export function buildStreamErrorFrame(outputFormat: OutputFormat, error: unknown
  * `DataApiError`s into the Anthropic envelope; delegates provider/runtime errors
  * to `transformAnthropicError`.
  */
-export function anthropicErrorHandler({ code, error, status }: GatewayErrorContext) {
+function anthropicErrorHandler({ code, error, status }: GatewayErrorContext) {
   if (code === 'VALIDATION') {
     const issue = error instanceof ValidationError ? error.all[0] : undefined
     const message = issue ? `${issue.path}: ${issue.message}` : 'Invalid request parameters'
@@ -474,7 +474,7 @@ export function openaiErrorHandler({ code, error, status }: GatewayErrorContext)
  * `DataApiError`s into the Google envelope; delegates provider/runtime errors to
  * `transformGoogleError`.
  */
-export function googleErrorHandler({ code, error, status }: GatewayErrorContext) {
+function googleErrorHandler({ code, error, status }: GatewayErrorContext) {
   if (code === 'VALIDATION') {
     return status(400, googleEnvelope(400, messageOf(error, 'Invalid request parameters')))
   }

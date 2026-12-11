@@ -1,6 +1,6 @@
 import type { SVGProps } from 'react'
 
-export function LoadingIcon(props: SVGProps<SVGSVGElement> & { size?: number | string }) {
+function LoadingIcon(props: SVGProps<SVGSVGElement> & { size?: number | string }) {
   const { size = '1em', ...svgProps } = props
 
   return (

@@ -36,7 +36,7 @@ const logger = loggerService.withContext('SpanDetail')
  * full Shiki tokenization + `CodeViewer` token arrays of that size freeze the
  * UI (issue #19564). Plain virtualized rows stay smooth.
  */
-export const SPAN_DETAIL_LARGE_CONTENT_CHARS = 100_000
+const SPAN_DETAIL_LARGE_CONTENT_CHARS = 100_000
 /** Preview length, deliberately tied to the large threshold so the preview itself is never large. */
 export const SPAN_DETAIL_PREVIEW_CHARS = SPAN_DETAIL_LARGE_CONTENT_CHARS
 

@@ -16,7 +16,7 @@ import i18n from '@renderer/i18n/resolver'
 import type { ImageExportMode } from '@renderer/services/markdownImageExport'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 
-export interface MarkdownImageExportOptions {
+interface MarkdownImageExportOptions {
   imageCount: number
 }
 

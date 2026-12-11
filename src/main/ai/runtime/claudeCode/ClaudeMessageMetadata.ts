@@ -401,7 +401,7 @@ function hasMcpNonTextContent(value: unknown): boolean {
   })
 }
 
-export function normalizeClaudeToolResult(result: unknown): unknown {
+function normalizeClaudeToolResult(result: unknown): unknown {
   if (Array.isArray(result) && result.length > 0) {
     if (
       !result.every(

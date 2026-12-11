@@ -52,7 +52,7 @@ export type UtilityProcessHandlers<Contract extends UtilityProcessContract> = {
   ) => Contract['methods'][M]['output'] | Promise<Contract['methods'][M]['output']>
 }
 
-export interface UtilityProcessStreamContext<Input, Output> {
+interface UtilityProcessStreamContext<Input, Output> {
   signal: AbortSignal
   input: AsyncIterable<Input>
   write(frame: Output): Promise<void>

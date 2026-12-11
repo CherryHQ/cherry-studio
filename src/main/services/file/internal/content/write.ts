@@ -19,7 +19,6 @@ import { logFailure } from '@main/core/logger/logFailure'
 import type { AtomicWriteStream } from '@main/utils/file'
 import {
   assertPathVersionUnchanged,
-  atomicWriteIfUnchanged,
   createPreparedAtomicWriteStream,
   PathStaleVersionError,
   prepareAtomicWrite,
@@ -173,14 +172,4 @@ export async function createWriteStream(deps: FileManagerDeps, id: FileEntryId):
     release()
     throw error
   }
-}
-
-export async function writeIfUnchangedByPath(
-  _deps: FileManagerDeps,
-  target: AbsoluteFilePath,
-  data: string | Uint8Array,
-  expected: { mtime: number; size: number },
-  expectedContentHash?: ContentHash
-): Promise<{ mtime: number; size: number }> {
-  return runPathMutationExclusive(() => atomicWriteIfUnchanged(target, data, expected, expectedContentHash))
 }

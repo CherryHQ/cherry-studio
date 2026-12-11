@@ -54,7 +54,7 @@ export const pluginRequestSchemas = {
   })
 }
 
-export type PluginStorageClearedEvent = {
+type PluginStorageClearedEvent = {
   readonly pluginId: string
   readonly scope: 'cache' | 'data'
 }

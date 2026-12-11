@@ -1,7 +1,7 @@
 import type { RemoteErrorShape } from './protocol/frames'
 import { fromRemoteError } from './protocol/remoteError'
 
-export const UTILITY_PROCESS_ERROR_CODES = [
+const UTILITY_PROCESS_ERROR_CODES = [
   'PROCESS_START_FAILED',
   'PROCESS_EXITED',
   'PROCESS_PROTOCOL_ERROR',

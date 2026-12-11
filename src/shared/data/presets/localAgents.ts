@@ -45,7 +45,7 @@ import type { PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 
 export type LocalAgentProtocol = 'acp' | 'claude' | 'codex' | 'cursor'
 
-export const LocalRuntimeModelPickerCapabilitiesSchema = z.strictObject({
+const LocalRuntimeModelPickerCapabilitiesSchema = z.strictObject({
   hideWhenCurrentOnly: z.boolean().optional(),
   ignoreLiveModelsInCatalogPicker: z.boolean().optional()
 })
@@ -109,7 +109,7 @@ type LocalAgentSkillCommands =
   | { source: 'acp' | 'cli' | 'sdk' | 'workspace'; invocation: 'slash' | 'namespaced' | 'skill-tool' }
   | { source: 'unavailable' | 'retired'; reason: string }
 
-export const LocalAgentSlashCommandIconSchema = z.enum([
+const LocalAgentSlashCommandIconSchema = z.enum([
   'book-open',
   'calendar-clock',
   'clipboard-list',
@@ -127,18 +127,16 @@ export const LocalAgentSlashCommandIconSchema = z.enum([
 ])
 export type LocalAgentSlashCommandIcon = z.infer<typeof LocalAgentSlashCommandIconSchema>
 
-export const LocalAgentSlashCommandPresentationSchema = z.strictObject({
+const LocalAgentSlashCommandPresentationSchema = z.strictObject({
   titleKey: z.string(),
   descriptionKey: z.string(),
   icon: LocalAgentSlashCommandIconSchema
 })
-export type LocalAgentSlashCommandPresentation = z.infer<typeof LocalAgentSlashCommandPresentationSchema>
-
 export const LocalAgentSlashCommandUiSchema = z.strictObject({
   hidePlanWhenModeTogglePresent: z.boolean().optional(),
   presentations: z.record(z.string(), LocalAgentSlashCommandPresentationSchema).optional()
 })
-export type LocalAgentSlashCommandUi = z.infer<typeof LocalAgentSlashCommandUiSchema>
+type LocalAgentSlashCommandUi = z.infer<typeof LocalAgentSlashCommandUiSchema>
 
 export type LocalAgentPreset = (LocalCliAgentPreset | CursorPreset) & {
   skillCommands: LocalAgentSkillCommands

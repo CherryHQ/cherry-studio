@@ -39,7 +39,7 @@ const systemText = (message: CherryUIMessage): string =>
     .join('\n\n')
 
 /** Whether any `role: 'system'` message sits after the conversation has started. */
-export function hasNonLeadingSystemMessage(messages: CherryUIMessage[]): boolean {
+function hasNonLeadingSystemMessage(messages: CherryUIMessage[]): boolean {
   const firstNonSystem = messages.findIndex((message) => message.role !== 'system')
   return firstNonSystem !== -1 && messages.slice(firstNonSystem).some((message) => message.role === 'system')
 }

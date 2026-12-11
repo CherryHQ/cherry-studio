@@ -2,6 +2,6 @@ export { authenticateViaCli, type CliAuthCommandSpec, resolveCliAuthCommand } fr
 export { CodeCliService } from './CodeCliService'
 export { getHermesHome } from './hermesHome'
 export { readCliAccount } from './localAgentAuthStatus'
-export { detectLocalAgents, openLocalAgentTerminal, resolveLocalAgentCli } from './localAgentCli'
+export { detectLocalAgents, openLocalAgentTerminal } from './localAgentCli'
 export { LocalAgentInstallService } from './LocalAgentInstallService'
 export { selectLocalAgentModel } from './selectModel'

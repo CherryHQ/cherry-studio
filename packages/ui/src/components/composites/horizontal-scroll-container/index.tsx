@@ -8,7 +8,7 @@ import { Button } from '../../primitives/button'
 
 const SCROLL_POSITION_TOLERANCE = 1
 
-export interface HorizontalScrollContainerProps {
+interface HorizontalScrollContainerProps {
   children: React.ReactNode
   scrollDistance?: number
   scrollLeftLabel: string

@@ -2,7 +2,7 @@ import type { FileSourceLocation } from '@renderer/types/fileSourceLocation'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { canonicalizeFilePath, createFilePathHandle, parseWindowsPath } from '@shared/utils/file'
 
-export const FILE_PREVIEW_ROUTE = '/app/file-preview'
+const FILE_PREVIEW_ROUTE = '/app/file-preview'
 export const FILE_PREVIEW_REFRESH_KEY = 'filePreviewRefreshKey'
 export const FILE_PREVIEW_SOURCE_LOCATION = 'filePreviewSourceLocation'
 

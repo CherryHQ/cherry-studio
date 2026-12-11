@@ -142,7 +142,7 @@ function canAuthorizeInteractively(requestContext?: McpInteractionContext | null
 }
 
 /** Delay before the next automatic connect; Infinity waits for restart or a config change. */
-export function connectRetryDelayMs(error: unknown, attempts: number): number {
+function connectRetryDelayMs(error: unknown, attempts: number): number {
   if (attempts >= MCP_CONNECT_MAX_ATTEMPTS) return Infinity
   for (let cause = error, depth = 0; cause && depth < 5; cause = (cause as Error).cause, depth++) {
     if (UnauthorizedError.isInstance(cause)) return Infinity

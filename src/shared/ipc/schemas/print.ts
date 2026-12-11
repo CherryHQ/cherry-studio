@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import { defineRoute } from '../define'
 
-export const printableDocumentPayloadSchema = z.strictObject({
+const printableDocumentPayloadSchema = z.strictObject({
   title: z.string(),
   markdown: z.string(),
   sourcePath: z.string().optional()

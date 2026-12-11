@@ -103,7 +103,7 @@ export const SetActiveNodeSchema = z.strictObject({
   /** Node ID to set as active */
   nodeId: z.string().min(1)
 })
-export type SetActiveNodeDto = z.infer<typeof SetActiveNodeSchema>
+type SetActiveNodeDto = z.infer<typeof SetActiveNodeSchema>
 
 /**
  * DTO for duplicating a topic path into a new topic.
@@ -130,7 +130,7 @@ export type DuplicateTopicDto = z.infer<typeof DuplicateTopicSchema>
 /**
  * Response for active node update
  */
-export interface ActiveNodeResponse {
+interface ActiveNodeResponse {
   /** The new active node ID */
   activeNodeId: string
 }
@@ -141,7 +141,7 @@ export interface DeleteTopicsResult {
 }
 
 /** Response for `GET /topics/latest` — the most-recently-active topic in the requested scope, or `null`. */
-export interface LatestTopicResponse {
+interface LatestTopicResponse {
   topic: Topic | null
 }
 
@@ -155,7 +155,7 @@ export const DeleteTopicQuerySchema = z.strictObject({
   /** DataApi owns only the DB-only purge path; archiving is an IpcApi lifecycle command. */
   permanent: z.literal(true)
 })
-export type DeleteTopicQuery = z.input<typeof DeleteTopicQuerySchema>
+type DeleteTopicQuery = z.input<typeof DeleteTopicQuerySchema>
 
 // ============================================================================
 // API Schema Definitions

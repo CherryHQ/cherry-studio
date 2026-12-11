@@ -23,5 +23,3 @@ export class GeminiSseFormatter implements ISseFormatter<GeminiGenerateContentRe
     return ''
   }
 }
-
-export default GeminiSseFormatter

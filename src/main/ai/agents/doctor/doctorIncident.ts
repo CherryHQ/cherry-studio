@@ -55,12 +55,12 @@ const ERROR_FIELDS = [
 
 export type IncidentMessage = Message | AgentSessionMessageEntity
 
-export function truncateText(text: string, limit: number): string {
+function truncateText(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit)}… [${text.length - limit} more chars]` : text
 }
 
 /** Redacts secrets, then neutralizes prompt-boundary tricks in every string. */
-export function untrustedForModel(value: unknown): unknown {
+function untrustedForModel(value: unknown): unknown {
   const walk = (val: unknown): unknown => {
     if (typeof val === 'string') return defangSystemReminderTags(sanitizeUntrustedText(val))
     if (Array.isArray(val)) return val.map(walk)
@@ -73,7 +73,7 @@ export function untrustedForModel(value: unknown): unknown {
 }
 
 /** `readConversation` id: the topic id for chats, the bare session id for Agent sessions. */
-export function conversationIdOf(topicId: string): string {
+function conversationIdOf(topicId: string): string {
   return isAgentSessionTopic(topicId) ? extractAgentSessionId(topicId) : topicId
 }
 

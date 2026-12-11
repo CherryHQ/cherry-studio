@@ -17,7 +17,7 @@ import type { McpPrompt } from '@shared/types/mcp'
 
 import { collectMcpPromptArgs, McpPromptArgumentDialog, mcpPromptNeedsArgumentForm } from './mcpPromptArgumentDialog'
 
-export const MCP_PROMPTS_LAUNCHER_ID = 'mcp-prompts'
+const MCP_PROMPTS_LAUNCHER_ID = 'mcp-prompts'
 
 const logger = loggerService.withContext('mcpPromptTool')
 

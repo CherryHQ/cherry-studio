@@ -9,7 +9,7 @@ import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferen
 import { getContextUsageColor, normalizeContextUsagePercentage } from './contextUsageColor'
 import { ContextUsageMeter } from './ContextUsageMeter'
 
-export interface ContextUsageSummaryData {
+interface ContextUsageSummaryData {
   estimated?: boolean
   usedTokens: number
   maxTokens: number

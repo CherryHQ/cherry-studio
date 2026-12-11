@@ -44,7 +44,7 @@ export function getFancyProviderName(provider: Provider): string {
   return provider.name
 }
 
-export function getProviderSearchString(provider: Provider): string {
+function getProviderSearchString(provider: Provider): string {
   if (isCanonicalPresetProvider(provider)) {
     const presetProviderId = provider.presetProviderId
     if (presetProviderId) {

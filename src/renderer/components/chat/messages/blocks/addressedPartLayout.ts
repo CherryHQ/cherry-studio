@@ -48,7 +48,7 @@ export interface PartLayout {
   status?: PlaceholderStatus
 }
 
-export function joinToolFolds(left: ToolFold, right: ToolFold): ToolFold | undefined {
+function joinToolFolds(left: ToolFold, right: ToolFold): ToolFold | undefined {
   if (!left.title || left.title !== right.title) return
   return { ...left, last: right.last, items: concat(left.items, right.items)! }
 }
@@ -100,7 +100,7 @@ export function isUnsettledProcessPart(part: CherryMessagePart, tool?: ToolRende
     : status === 'pending' || status === 'invoking' || status === 'streaming'
 }
 
-export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout {
+function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout {
   if (left === EMPTY_LAYOUT) return right
   if (right === EMPTY_LAYOUT) return left
   const sealed = !!right.lastProcess

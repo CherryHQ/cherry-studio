@@ -5,7 +5,6 @@ import { FILE_TYPE, FileTypeSchema } from '@shared/types/file'
 import { GB, MB } from '@shared/utils/constants'
 
 import {
-  FILE_PROCESSOR_FEATURES,
   FILE_PROCESSOR_IDS,
   FILE_PROCESSOR_TYPES,
   type FileProcessorCapabilityOverride,
@@ -14,14 +13,10 @@ import {
   type FileProcessorId,
   type FileProcessorOptions,
   type FileProcessorOverride,
-  type FileProcessorOverrides,
   type FileProcessorType
 } from '../preference/preferenceTypes'
 
 export const FileProcessorTypeSchema = z.enum(FILE_PROCESSOR_TYPES)
-
-export const FileProcessorFeatureSchema = z.enum(FILE_PROCESSOR_FEATURES)
-
 export const FileProcessorIdSchema = z.enum(FILE_PROCESSOR_IDS)
 
 /**
@@ -30,7 +25,7 @@ export const FileProcessorIdSchema = z.enum(FILE_PROCESSOR_IDS)
  * Each capability binds a feature with its supported inputs, output, and optional API settings.
  */
 
-export const ImageToTextCapabilitySchema = z
+const ImageToTextCapabilitySchema = z
   .object({
     feature: z.literal('image_to_text'),
     inputs: z.array(FileTypeSchema.extract([FILE_TYPE.IMAGE])).min(1),
@@ -39,8 +34,6 @@ export const ImageToTextCapabilitySchema = z
     modelId: z.string().min(1).optional()
   })
   .strict()
-export type ImageToTextCapability = z.infer<typeof ImageToTextCapabilitySchema>
-
 export const DocumentToMarkdownCapabilitySchema = z
   .object({
     feature: z.literal('document_to_markdown'),
@@ -67,13 +60,6 @@ export type FileProcessorFeatureCapability = z.infer<typeof FileProcessorFeature
  * Derived from FeatureCapability to keep definitions in sync.
  */
 export type FileProcessorInput = FileProcessorFeatureCapability['inputs'][number]
-
-/**
- * Output type
- * Derived from FeatureCapability to keep definitions in sync.
- */
-export type FileProcessorOutput = FileProcessorFeatureCapability['output']
-
 /**
  * Processor template (read-only metadata)
  *
@@ -101,7 +87,6 @@ export const FileProcessorTemplateSchema = FileProcessorPresetDefinitionSchema.s
     seenFeatures.add(capability.feature)
   })
 })
-export type FileProcessorTemplate = z.infer<typeof FileProcessorTemplateSchema>
 export const FileProcessorTemplatesSchema = z.array(FileProcessorTemplateSchema)
 
 type FileProcessorPresetConfig = {
@@ -117,7 +102,7 @@ export interface FileProcessorPreset extends FileProcessorPresetConfig {
  * Processor-specific user override options.
  * Currently used by system OCR and Tesseract for enabled language codes.
  */
-export const FileProcessorOptionsSchema: z.ZodType<FileProcessorOptions> = z
+const FileProcessorOptionsSchema: z.ZodType<FileProcessorOptions> = z
   .object({
     langs: z.array(z.string()).optional()
   })
@@ -128,7 +113,7 @@ export const FileProcessorOptionsSchema: z.ZodType<FileProcessorOptions> = z
  *
  * Stored as Record<feature, FileProcessorCapabilityOverride> in FileProcessorOverride.
  */
-export const FileProcessorCapabilityOverrideSchema: z.ZodType<FileProcessorCapabilityOverride> = z
+const FileProcessorCapabilityOverrideSchema: z.ZodType<FileProcessorCapabilityOverride> = z
   .object({
     apiHost: z.string().optional(),
     modelId: z.string().min(1).optional(),
@@ -137,7 +122,7 @@ export const FileProcessorCapabilityOverrideSchema: z.ZodType<FileProcessorCapab
   })
   .strict()
 
-export const FileProcessorCapabilityOverridesSchema: z.ZodType<FileProcessorCapabilityOverrides> = z
+const FileProcessorCapabilityOverridesSchema: z.ZodType<FileProcessorCapabilityOverrides> = z
   .object({
     document_to_markdown: FileProcessorCapabilityOverrideSchema.optional(),
     image_to_text: FileProcessorCapabilityOverrideSchema.optional()
@@ -160,11 +145,6 @@ export const FileProcessorOverrideSchema: z.ZodType<FileProcessorOverride> = z
     options: FileProcessorOptionsSchema.optional()
   })
   .strict()
-export const FileProcessorOverridesSchema: z.ZodType<FileProcessorOverrides> = z.partialRecord(
-  FileProcessorIdSchema,
-  FileProcessorOverrideSchema
-)
-
 /**
  * Merged processor configuration (template + user override)
  *
@@ -174,13 +154,13 @@ export const FileProcessorOverridesSchema: z.ZodType<FileProcessorOverrides> = z
  * Note: capabilities is an array (from template) with overrides merged in,
  * NOT a Record like in FileProcessorOverride.
  */
-export const FileProcessorMergedSchema = FileProcessorTemplateSchema.extend({
+const FileProcessorMergedSchema = FileProcessorTemplateSchema.extend({
   apiKeys: z.array(z.string().min(1)).optional(),
   options: FileProcessorOptionsSchema.optional()
 })
 export type FileProcessorMerged = z.infer<typeof FileProcessorMergedSchema>
 
-export const FILE_PROCESSOR_PRESET_MAP = {
+const FILE_PROCESSOR_PRESET_MAP = {
   tesseract: {
     type: 'builtin',
     capabilities: [

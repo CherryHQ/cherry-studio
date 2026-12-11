@@ -8,7 +8,7 @@ export type {
   AccessibleNodeSummary
 } from '@main/features/browser'
 
-export interface AnnotationPage {
+interface AnnotationPage {
   title: string
   url: string
 }

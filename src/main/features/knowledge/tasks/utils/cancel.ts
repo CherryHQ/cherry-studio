@@ -7,7 +7,7 @@ import type { FileProcessingWaitManager } from '../../ingestion/FileProcessingWa
 import { KNOWLEDGE_ACTIVE_JOB_LIMIT, KNOWLEDGE_JOB_TYPES, knowledgeQueueName, toKnowledgeBaseId } from '../../types'
 import { narrowKnowledgeJobInput } from './jobInput'
 
-export async function cancelJobOrThrow(jobId: string, reason: string): Promise<void> {
+async function cancelJobOrThrow(jobId: string, reason: string): Promise<void> {
   const result = await application.get('JobManager').cancel(jobId, reason)
   if (result.outcome === 'timed-out') {
     throw new Error(`Job cancel timed out: ${jobId}`)

@@ -11,7 +11,7 @@ import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
-export interface TabKeepAliveRoute {
+interface TabKeepAliveRoute {
   readonly id: string
   readonly path: string
 }

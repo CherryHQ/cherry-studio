@@ -39,7 +39,7 @@ interface MultipleSelectorProps<V> extends BaseSelectorProps<V> {
   onChange: (value: V[]) => void
 }
 
-export type SelectorProps<V = string | number> = SingleSelectorProps<V> | MultipleSelectorProps<V>
+type SelectorProps<V = string | number> = SingleSelectorProps<V> | MultipleSelectorProps<V>
 
 const placementMap: Record<
   NonNullable<BaseSelectorProps['placement']>,

@@ -8,7 +8,7 @@ import { localModelStorageService } from '../../installation/LocalModelStorageSe
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
 import type { TtsInferenceContract, TtsInitData, TtsSynthesizeInput } from './protocol'
 
-export const ttsInferenceProcess = defineUtilityProcess<TtsInferenceContract, TtsInitData>({
+const ttsInferenceProcess = defineUtilityProcess<TtsInferenceContract, TtsInitData>({
   id: 'inference.tts',
   entry: 'inference-tts',
   cancellation: 'terminate',

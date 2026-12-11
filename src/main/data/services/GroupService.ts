@@ -97,7 +97,7 @@ function notifyGroupChange(
   notifyDataApiDataChange(effects)
 }
 
-export class GroupService {
+class GroupService {
   private get db() {
     return application.get('DbService').getDb()
   }

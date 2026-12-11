@@ -4,7 +4,7 @@ import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 import { jsonSchema, tool } from 'ai'
 
-export const MOONSHOT_PROVIDER_NAME = 'moonshot' as const
+const MOONSHOT_PROVIDER_NAME = 'moonshot' as const
 
 /**
  * Kimi's official tools are "formulas" the platform executes for you: the model emits a normal
@@ -15,7 +15,7 @@ export const MOONSHOT_PROVIDER_NAME = 'moonshot' as const
  * on kimi-k3 the documented echo returns 400 `tokenization failed`. The vendor's own sample runs the
  * formula channel against `kimi-k2-turbo-preview`, so one path serves both lines.
  */
-export const KIMI_WEB_SEARCH_FORMULA_URI = 'moonshot/web-search:latest'
+const KIMI_WEB_SEARCH_FORMULA_URI = 'moonshot/web-search:latest'
 export const KIMI_WEB_SEARCH_TOOL_NAME = 'web_search'
 
 interface FormulaFiber {

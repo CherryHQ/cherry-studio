@@ -350,7 +350,7 @@ export const AIHubMixModelsResponseSchema = z.object({
 
 // === oMLX ===
 
-export const OmlxModelStatusSchema = z.looseObject({
+const OmlxModelStatusSchema = z.looseObject({
   id: z.string(),
   model_type: z.string().optional(),
   config_model_type: z.string().optional(),

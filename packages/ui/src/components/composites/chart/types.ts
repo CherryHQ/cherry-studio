@@ -1,4 +1,4 @@
-export type ChartValue = number | null
+type ChartValue = number | null
 
 interface ChartAxisOption {
   axisLabel?: {
@@ -77,7 +77,7 @@ export interface PieChartDatum {
   value: number
 }
 
-export interface PieChartTimelineFrame {
+interface PieChartTimelineFrame {
   label: string
   data: PieChartDatum[]
 }

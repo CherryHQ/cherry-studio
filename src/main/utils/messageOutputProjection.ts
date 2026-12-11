@@ -284,7 +284,7 @@ function projectToolOutputForRenderer(
   return withCitationSkeleton({ $deferredToolResult: ref, ...(hasMcpAppResult(output) && { hasMcpApp: true }) }, output)
 }
 
-export function isAgentToolResult(part: CherryMessagePart): part is ToolResult {
+function isAgentToolResult(part: CherryMessagePart): part is ToolResult {
   return part.type === 'dynamic-tool' && (part.state === 'output-available' || part.state === 'output-error')
 }
 

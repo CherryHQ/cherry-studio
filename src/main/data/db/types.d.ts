@@ -5,7 +5,7 @@ export type DbType = BetterSQLite3Database
 /** Structural alias accepted by both BetterSQLite3Database and its synchronous transaction handle. */
 export type DbOrTx = Pick<DbType, 'select' | 'update' | 'insert' | 'delete' | 'run' | 'all' | 'transaction'>
 
-export type SeedExecutionPolicy = 'run-on-change' | 'bootstrap-only'
+type SeedExecutionPolicy = 'run-on-change' | 'bootstrap-only'
 
 export interface ISeeder {
   /** Unique identifier for seed journal tracking (stored as `seed:<name>` in app_state) */

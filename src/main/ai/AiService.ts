@@ -302,7 +302,7 @@ function createProviderCallHandler(context: AiUsageCaptureContext): RuntimeProvi
  * Claude-on-Vertex). Enrichment-type overrides collapse onto their live twin via
  * `bareModelKey`, so only genuinely-missing models are added.
  */
-export function mergeProviderModelsWithRegistry(remote: Partial<Model>[], registry: Model[]): Partial<Model>[] {
+function mergeProviderModelsWithRegistry(remote: Partial<Model>[], registry: Model[]): Partial<Model>[] {
   const seen = new Set(remote.map((m) => bareModelKey(m.apiModelId)))
   const missing = registry.filter((m) => !seen.has(bareModelKey(m.apiModelId)))
   return missing.length > 0 ? [...remote, ...missing] : remote

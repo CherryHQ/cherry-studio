@@ -1,11 +1,3 @@
-export function getUrlOriginOrFallback(url: string): string {
-  try {
-    return new URL(url).origin
-  } catch {
-    return url
-  }
-}
-
 /** Protocols the proxy settings and Electron's proxy stack accept. */
 const PROXY_PROTOCOLS = new Set(['http:', 'https:', 'socks:', 'socks4:', 'socks5:'])
 

@@ -4,7 +4,7 @@ import { AgentSessionWorkspaceSourceSchema } from '@shared/data/api/schemas/agen
 import type { SelectionActionItem } from '@shared/data/preference/preferenceTypes'
 import { SELECTION_ACTION_RUNNER, SELECTION_ACTION_RUNNERS } from '@shared/data/preference/preferenceTypes'
 
-export const SELECTION_BUILTIN_ACTION_IDS = [
+const SELECTION_BUILTIN_ACTION_IDS = [
   'translate',
   'explain',
   'summary',
@@ -39,7 +39,7 @@ const agentBindingFields = {
   agentWorkspace: AgentSessionWorkspaceSourceSchema.optional()
 }
 
-export const BuiltinSelectionActionSchema = z.discriminatedUnion('id', [
+const BuiltinSelectionActionSchema = z.discriminatedUnion('id', [
   z.object({
     ...builtinActionFields,
     id: z.literal(SELECTION_BUILTIN_ACTION_ID.SEARCH),
@@ -59,7 +59,7 @@ export const BuiltinSelectionActionSchema = z.discriminatedUnion('id', [
   })
 ])
 
-export const CustomSelectionActionSchema = z.object({
+const CustomSelectionActionSchema = z.object({
   ...selectionActionFields,
   ...agentBindingFields,
   id: z.string(),
@@ -75,7 +75,7 @@ export const SelectionActionSchema = z.discriminatedUnion('isBuiltIn', [
   CustomSelectionActionSchema
 ]) satisfies z.ZodType<SelectionActionItem>
 
-export type BuiltinSelectionAction = z.infer<typeof BuiltinSelectionActionSchema>
+type BuiltinSelectionAction = z.infer<typeof BuiltinSelectionActionSchema>
 export type SearchSelectionAction = Extract<BuiltinSelectionAction, { id: typeof SELECTION_BUILTIN_ACTION_ID.SEARCH }>
 export type AskAgentSelectionAction = Extract<
   BuiltinSelectionAction,
@@ -104,14 +104,7 @@ export const SelectionAgentWindowLayoutSchema = z.discriminatedUnion('mode', [
 ])
 export type SelectionAgentWindowLayout = z.infer<typeof SelectionAgentWindowLayoutSchema>
 
-export const SELECTION_AGENT_STATUSES = [
-  'starting',
-  'running',
-  'awaiting-approval',
-  'needs-input',
-  'done',
-  'failed'
-] as const
+const SELECTION_AGENT_STATUSES = ['starting', 'running', 'awaiting-approval', 'needs-input', 'done', 'failed'] as const
 export type SelectionAgentStatus = (typeof SELECTION_AGENT_STATUSES)[number]
 
 /** What a collapsed agent window shows on its capsule; the window publishes it as its turn changes. */

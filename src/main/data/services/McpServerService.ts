@@ -43,7 +43,7 @@ function rowToMcpServer(row: typeof mcpServerTable.$inferSelect): McpServer {
   }
 }
 
-export class McpServerService {
+class McpServerService {
   private readonly _onChanged = new Emitter<string>()
   readonly onChanged = this._onChanged.event
 

@@ -6,7 +6,7 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 const logger = loggerService.withContext('BailianSyncUtils')
 
 // 常量定义
-export const BAILIAN_HOST = 'https://dashscope.aliyuncs.com'
+const BAILIAN_HOST = 'https://dashscope.aliyuncs.com'
 const TOKEN_STORAGE_KEY = 'bailian_token'
 
 // Token 工具函数
@@ -19,12 +19,12 @@ export const getBailianToken = (): string | null => {
   return token
 }
 
-export const clearBailianToken = (): void => {
+const clearBailianToken = (): void => {
   localStorage.removeItem(TOKEN_STORAGE_KEY)
 }
 
 // ========== 类型定义 ==========
-export interface BailianServer {
+interface BailianServer {
   id: string
   name: string
   description?: string

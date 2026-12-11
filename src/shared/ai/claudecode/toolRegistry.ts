@@ -24,7 +24,7 @@ export type ClaudeToolCategory = 'shell' | 'file' | 'search' | 'orchestration' |
  * runtime enable-predicate in main (`src/main/ai/tools/adapters/claudeCode/toolConditions.ts`).
  * Both can additionally disable it — see `resolveDisallowedTools` there.
  */
-export type ClaudeToolExposure = 'user' | 'internal' | 'disabled'
+type ClaudeToolExposure = 'user' | 'internal' | 'disabled'
 
 export interface ClaudeToolDescriptorDef {
   /** Runtime-native tool name == write-back id. SDK bare name (e.g. `Bash`) or `mcp__server__wire`. */
@@ -392,7 +392,7 @@ const CLAUDE_TOOL_REGISTRY = {
   }
 } as const satisfies Record<string, ClaudeToolDescriptorDef>
 
-export type ClaudeToolKey = keyof typeof CLAUDE_TOOL_REGISTRY
+type ClaudeToolKey = keyof typeof CLAUDE_TOOL_REGISTRY
 
 export const CLAUDE_TOOL_DEFS: readonly ClaudeToolDescriptorDef[] = Object.values(CLAUDE_TOOL_REGISTRY)
 
@@ -404,7 +404,7 @@ export function claudeToolRequiresUserInteraction(toolName: string): boolean {
 }
 
 /** A tool is an in-process MCP tool iff it declares a hosting server. */
-export const isMcpTool = (def: ClaudeToolDescriptorDef): boolean => def.mcpServer !== undefined
+const isMcpTool = (def: ClaudeToolDescriptorDef): boolean => def.mcpServer !== undefined
 
 /**
  * MCP wire names of the in-process knowledge-base tools (kb_search / kb_read / kb_list /

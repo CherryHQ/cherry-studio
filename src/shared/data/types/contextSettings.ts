@@ -15,7 +15,7 @@
  */
 import * as z from 'zod'
 
-export const ContextSettingsCompressOverrideSchema = z.object({
+const ContextSettingsCompressOverrideSchema = z.object({
   enabled: z.boolean(),
   // min(1): '' would read as an explicit pick and silently kill compression
   // (resolveCompressionModel('') → null) — clearing must be expressed as null.
@@ -23,8 +23,6 @@ export const ContextSettingsCompressOverrideSchema = z.object({
   /** Compact once the prompt passes this percent of the available input context. */
   thresholdPercent: z.number().int().min(20).max(100).optional()
 })
-export type ContextSettingsCompressOverride = z.infer<typeof ContextSettingsCompressOverrideSchema>
-
 export const ContextSettingsOverrideSchema = z.object({
   enabled: z.boolean().optional(),
   truncateThreshold: z.number().int().positive().optional(),
