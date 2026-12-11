@@ -131,6 +131,22 @@ describe('renderer Sentry initialization', () => {
     expect(options.release).toBe(`CherryStudio@${event.tags['app.version']}`)
   })
 
+  it('uses runtime __APP_RELEASE_VERSION__ when defined', () => {
+    const previous = (globalThis as { __APP_RELEASE_VERSION__?: string }).__APP_RELEASE_VERSION__
+    ;(globalThis as { __APP_RELEASE_VERSION__?: string }).__APP_RELEASE_VERSION__ = '9.8.7'
+    try {
+      initSentry()
+      const options = initMock.mock.calls[0][0]
+      expect(options.release).toBe('CherryStudio@9.8.7')
+    } finally {
+      if (previous === undefined) {
+        delete (globalThis as { __APP_RELEASE_VERSION__?: string }).__APP_RELEASE_VERSION__
+      } else {
+        ;(globalThis as { __APP_RELEASE_VERSION__?: string }).__APP_RELEASE_VERSION__ = previous
+      }
+    }
+  })
+
   it('captures handled render errors in their originating process with safe context', () => {
     initSentry()
     const cause = new Error('Storage unavailable')

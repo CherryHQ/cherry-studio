@@ -6,7 +6,6 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { assertNoFoldedPathCollisions, assertZipEntriesWithin } from '@main/utils/zipSafety'
 
 const logger = loggerService.withContext('McpPackageService')
@@ -358,9 +357,7 @@ export interface ResolvedMcpConfig {
   env?: Record<string, string>
 }
 
-@Injectable('McpPackageService')
-@ServicePhase(Phase.WhenReady)
-export class McpPackageService extends BaseService {
+export class McpPackageService {
   private get tempDir(): string {
     return application.getPath('feature.dxt.uploads.temp')
   }
@@ -448,10 +445,6 @@ export class McpPackageService extends BaseService {
     }
   }
 
-  protected async onStop(): Promise<void> {
-    this.cleanup()
-  }
-
   /**
    * Stage an uploaded package buffer to a temp file and install it. The renderer sends the
    * file as an ArrayBuffer over IpcApi; this writes it under the service temp dir and hands
@@ -471,11 +464,12 @@ export class McpPackageService extends BaseService {
     packageFormat: McpPackageFormat
   ): Promise<McpPackageUploadResult> {
     const packageLabel = packageFormat === 'mcpb' ? 'MCPB' : 'DXT'
+    let tempPath: string | undefined
     try {
       const fileData = validatePackageUploadPayload(fileBuffer, fileName, packageFormat)
       await fs.promises.mkdir(this.tempDir, { recursive: true })
       // `fileName` is renderer-supplied; basename it so a value like `../../evil` can't escape tempDir.
-      const tempPath = path.join(this.tempDir, `temp_file_${uuidv4()}_${path.basename(fileName)}`)
+      tempPath = path.join(this.tempDir, `temp_file_${uuidv4()}_${path.basename(fileName)}`)
       await fs.promises.writeFile(tempPath, fileData)
       return await this.uploadPackage(tempPath, packageFormat)
     } catch (error) {
@@ -484,6 +478,8 @@ export class McpPackageService extends BaseService {
         success: false,
         error: error instanceof Error ? error.message : `Failed to upload ${packageLabel} file`
       }
+    } finally {
+      if (tempPath) await fs.promises.rm(tempPath, { force: true }).catch(() => {})
     }
   }
 
@@ -658,5 +654,7 @@ export class McpPackageService extends BaseService {
     }
   }
 }
+
+export const mcpPackageService = new McpPackageService()
 
 export default McpPackageService

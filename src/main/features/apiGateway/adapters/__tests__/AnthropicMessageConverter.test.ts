@@ -18,6 +18,35 @@ const params = (overrides: Partial<MessageCreateParams>): MessageCreateParams =>
 })
 
 describe('AnthropicMessageConverter.toUIMessages', () => {
+  it('retains Messages JSON schema and PDF documents', async () => {
+    const converter = new AnthropicMessageConverter()
+    const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }
+    const request = params({
+      output_config: { format: { type: 'json_schema', schema } },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'document',
+              title: 'Report',
+              source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' }
+            }
+          ]
+        }
+      ]
+    })
+    expect(await converter.extractStreamOptions(request).output?.responseFormat).toMatchObject({ type: 'json', schema })
+    expect(converter.toUIMessages(request)[0]?.parts).toEqual([
+      {
+        type: 'file',
+        mediaType: 'application/pdf',
+        url: 'data:application/pdf;base64,JVBERg==',
+        providerMetadata: { anthropic: { title: 'Report' } }
+      }
+    ])
+  })
+
   it('emits a leading system message from a string system prompt', () => {
     const msgs = converter.toUIMessages(params({ system: 'Be terse.', messages: [{ role: 'user', content: 'hi' }] }))
     expect(msgs[0]).toMatchObject({ role: 'system', parts: [{ type: 'text', text: 'Be terse.' }] })

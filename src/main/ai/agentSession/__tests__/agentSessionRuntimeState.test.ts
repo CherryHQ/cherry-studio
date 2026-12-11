@@ -250,7 +250,11 @@ describe('reply ownership and delivery', () => {
     const m = machine()
     m.send({ type: 'autonomous-turn-started', turn: second, deferCurrentTurn: true })
     m.send({ type: 'turn-suspended', turn: first })
-    m.send({ type: 'reply-delivery-failed', turn: second, error: 'disk unavailable' })
+    m.send({
+      type: 'reply-delivery-failed',
+      turn: second,
+      error: { name: 'Error', message: 'disk unavailable', stack: null }
+    })
     m.completeLaunch()
     m.finish(second)
     expect(getAgentSessionRuntimeNativeTurn(m.state)).toBe(second)
@@ -267,15 +271,23 @@ describe('reply ownership and delivery', () => {
     const m = machine()
     m.send({ type: 'autonomous-turn-started', turn: second, deferCurrentTurn: true })
     m.send({ type: 'turn-suspended', turn: first })
-    m.send({ type: 'reply-delivery-failed', turn: second, error: 'disk unavailable' })
+    m.send({
+      type: 'reply-delivery-failed',
+      turn: second,
+      error: { name: 'Error', message: 'disk unavailable', stack: null }
+    })
     m.completeLaunch()
     m.send({ type: 'autonomous-turn-finished' })
-    m.send({ type: 'reply-delivery-failed', turn: second, error: 'still unavailable' })
+    m.send({
+      type: 'reply-delivery-failed',
+      turn: second,
+      error: { name: 'Error', message: 'still unavailable', stack: null }
+    })
     m.completeLaunch()
     expect(m.state.launch.kind).toBe('idle')
     expect(getAgentSessionRuntimeReply(m.state, second)).toMatchObject({
       delivery: { kind: 'failed' },
-      deliveryFailure: { error: 'still unavailable' }
+      deliveryFailure: { error: { name: 'Error', message: 'still unavailable', stack: null } }
     })
     expect(isAgentSessionRuntimeBusy(m.state)).toBe(true)
   })
@@ -305,7 +317,11 @@ describe('reply ownership and delivery', () => {
     m.send({ type: 'turn-admitted', turn: first })
     m.send({ type: 'autonomous-turn-started', turn: second, deferCurrentTurn: true })
     m.send({ type: 'turn-suspended', turn: first })
-    m.send({ type: 'reply-delivery-failed', turn: second, error: 'disk unavailable' })
+    m.send({
+      type: 'reply-delivery-failed',
+      turn: second,
+      error: { name: 'Error', message: 'disk unavailable', stack: null }
+    })
     m.completeLaunch()
     m.send({ type: 'autonomous-turn-finished' })
     expect(getAgentSessionRuntimeNativeTurn(m.state)).toBe(second)
@@ -317,7 +333,7 @@ describe('reply ownership and delivery', () => {
     const m = machine()
     m.persist(first)
     m.send({ type: 'begin-turn', turn: second })
-    m.send({ type: 'reply-delivery-failed', turn: first, error: 'late' })
+    m.send({ type: 'reply-delivery-failed', turn: first, error: { name: 'Error', message: 'late', stack: null } })
     m.persist(first)
     m.finish(first)
     expect(getAgentSessionRuntimeCurrentTurn(m.state)).toBe(second)

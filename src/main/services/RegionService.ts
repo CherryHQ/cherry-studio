@@ -18,7 +18,8 @@ type CountrySource = { url: string; readCountry: (data: any) => string | undefin
 // Tried in order: InternetData is asked only when ipinfo fails, before getCountry() falls back to DEFAULT_COUNTRY.
 const COUNTRY_SOURCES: CountrySource[] = [
   { url: 'https://api.ipinfo.io/lite/me?token=5aa4105b40adbc', readCountry: (data) => data.country_code },
-  { url: 'https://api.internetdata.io/myip', readCountry: (data) => data.location?.country }
+  { url: 'https://api.internetdata.io/myip', readCountry: (data) => data.location?.country },
+  { url: 'https://api.ip2location.io/', readCountry: (data) => data.country_code }
 ]
 
 type CachedEgressRegion = {

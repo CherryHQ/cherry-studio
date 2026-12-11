@@ -51,7 +51,11 @@ import {
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionEditDraft, AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
-import { AGENT_SESSION_CLOSING_CACHE_KEY, agentSessionEditFailureReasons } from '@shared/ai/agentSessionEdit'
+import {
+  AGENT_SESSION_CLOSING_CACHE_KEY,
+  agentSessionEditFailureReasons,
+  type AgentSessionEditFailureReason
+} from '@shared/ai/agentSessionEdit'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
@@ -62,6 +66,17 @@ import { aiErrorCodes, agentSessionForkFailureReason } from '@shared/ipc/errors/
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { agentSessionForkReasonLabel } from './messages/agentSessionFork'
+
+const editFailureKeys: Record<AgentSessionEditFailureReason, string> = {
+  attachment_unavailable: 'agent.edit_resend.error.attachment_unavailable',
+  busy: 'agent.edit_resend.error.busy',
+  checkpoint_unsupported: 'agent.edit_resend.error.checkpoint_unsupported',
+  close_failed: 'agent.edit_resend.error.close_failed',
+  history_changed: 'agent.edit_resend.error.history_changed',
+  input_unsupported: 'agent.edit_resend.error.input_unsupported',
+  invalid_target: 'agent.edit_resend.error.invalid_target',
+  runtime_unsupported: 'agent.edit_resend.error.runtime_unsupported'
+}
 
 const logger = loggerService.withContext('useAgentChatRuntimeState')
 
@@ -242,7 +257,7 @@ export function useAgentChatRuntimeState({
           : undefined
       const originalError = formatErrorMessage(error)
       const description = editReason
-        ? t(`agent.edit_resend.error.${editReason}`)
+        ? t(editFailureKeys[editReason])
         : forkReason
           ? agentSessionForkReasonLabel(t, forkReason)
           : originalError
@@ -319,7 +334,10 @@ export function useAgentChatRuntimeState({
       reasoningEffort: input.options?.body?.reasoningEffort,
       serviceTier: input.options?.body?.serviceTier,
       ...(input.options?.body?.fastMode === true ? { fastMode: true } : {}),
-      ...(input.options?.body?.followUp === true ? { followUp: true } : {})
+      ...(input.options?.body?.followUp === true ? { followUp: true } : {}),
+      ...(input.options?.body?.resendUnsentMessageId
+        ? { resendUnsentMessageId: input.options.body.resendUnsentMessageId }
+        : {})
     }),
     []
   )
@@ -330,7 +348,7 @@ export function useAgentChatRuntimeState({
     buildStreamRequest,
     onAccepted: async (ack, input) => {
       errorToastsRef.current?.track(ack.activeExecutions, ack.reservedMessages)
-      if (input.editTarget) await revalidate()
+      if (input.editTarget || input.options?.body?.resendUnsentMessageId) await revalidate()
       else if (ack.reservedMessages?.length) await refreshReservedMessages(ack.reservedMessages.map(({ id }) => id))
     },
     onError: (error, input) =>
@@ -595,10 +613,8 @@ export function useAgentChatRuntimeState({
     trimContext: canCompact
       ? async () => {
           if (isPending || editBusy) return false
-          return (
-            errorToastsRef.current?.waitForFinish(() => send({ text: '/compact' }, { throwOnError: true }), modelId) ??
-            false
-          )
+          const result = await ipcApi.request('ai.agent.session.run_slash_command', { sessionId, text: '/compact' })
+          return result.accepted
         }
       : undefined
   })
