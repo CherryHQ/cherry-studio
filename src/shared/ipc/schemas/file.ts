@@ -191,7 +191,11 @@ export const fileRequestSchemas = {
   }),
   'file.open': defineRoute({ input: FileHandleSchema, output: z.void() }),
   'file.select_folder': defineRoute({
-    input: z.strictObject({ defaultPath: AbsoluteFilePathSchema.optional() }),
+    input: z.strictObject({
+      defaultPath: AbsoluteFilePathSchema.optional(),
+      title: z.string().min(1).optional(),
+      canCreateDirectory: z.boolean().optional()
+    }),
     output: AbsoluteFilePathSchema.nullable()
   }),
   'file.show_in_folder': defineRoute({ input: FileHandleSchema, output: z.void() }),

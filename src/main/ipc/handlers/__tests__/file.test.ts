@@ -166,6 +166,17 @@ describe('fileHandlers', () => {
     await expect(fileHandlers['file.select_folder']({}, windowCtx)).resolves.toBeNull()
   })
 
+  it('lets a caller title the folder picker and allow creating the target directory in it', async () => {
+    vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: ['/backups/new'] })
+
+    await expect(
+      fileHandlers['file.select_folder']({ title: 'Choose a backup folder', canCreateDirectory: true }, windowCtx)
+    ).resolves.toBe('/backups/new')
+    expect(dialog.showOpenDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: 'Choose a backup folder', properties: ['openDirectory', 'createDirectory'] })
+    )
+  })
+
   it('dispatches clipboard copies to the path or entry owner, and refuses unmanaged callers first', async () => {
     const path = '/tmp/physical' as AbsoluteFilePath
     const pathHandle = { kind: 'path' as const, path }

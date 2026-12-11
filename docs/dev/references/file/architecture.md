@@ -154,7 +154,8 @@ currently cover binary reads, optimistic writes, metadata, path and dangling-sta
 internal-entry batch creation, trash operations, rename, open/reveal, and the directory-tree
 protocol.
 
-`file.select_folder` opens the native directory picker with an optional absolute starting path.
+`file.select_folder` opens the native directory picker with an optional absolute starting path, an
+optional dialog title, and an option that lets the user create a directory from the dialog.
 It returns the selected absolute path or `null` when the user cancels.
 
 `file.validate_notes_directory` is a transport adapter for the existing Notes-directory selection

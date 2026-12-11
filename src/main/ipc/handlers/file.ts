@@ -209,10 +209,10 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
       (path) => safeOpen(path, { channel: 'file.open' })
     )
   },
-  'file.select_folder': async ({ defaultPath }) => {
+  'file.select_folder': async ({ defaultPath, title, canCreateDirectory }) => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
-      title: t('dialog.select_folder'),
-      properties: ['openDirectory'],
+      title: title ?? t('dialog.select_folder'),
+      properties: canCreateDirectory ? ['openDirectory', 'createDirectory'] : ['openDirectory'],
       defaultPath
     })
     return canceled || !filePaths[0] ? null : AbsoluteFilePathSchema.parse(filePaths[0])

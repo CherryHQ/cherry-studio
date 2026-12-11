@@ -21,11 +21,6 @@ import { ipcApi } from './ipc'
 
 // Custom APIs for renderer
 const api = {
-  select: (options: Electron.OpenDialogOptions) => ipcRenderer.invoke(IpcChannel.App_Select, options),
-  hasWritePermission: (path: string) => ipcRenderer.invoke(IpcChannel.App_HasWritePermission, path),
-  resolvePath: (path: string) => ipcRenderer.invoke(IpcChannel.App_ResolvePath, path),
-  isPathInside: (childPath: string, parentPath: string) =>
-    ipcRenderer.invoke(IpcChannel.App_IsPathInside, childPath, parentPath),
   backup: {
     restore: (path: string) => ipcRenderer.invoke(IpcChannel.Backup_Restore, path),
     // Direct backup methods (copy IndexedDB/LocalStorage directories directly)
