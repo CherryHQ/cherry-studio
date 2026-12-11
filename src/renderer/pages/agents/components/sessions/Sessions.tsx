@@ -868,7 +868,7 @@ const Sessions = ({
         action: async () => {
           try {
             await deleteSessionGroup(group.id)
-            toast.success(t('common.deleted'))
+            toast.success(t('common.delete_success'))
           } catch (err) {
             logger.error('Failed to delete session custom group', { err, groupId: group.id })
             toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.delete_failed')))
