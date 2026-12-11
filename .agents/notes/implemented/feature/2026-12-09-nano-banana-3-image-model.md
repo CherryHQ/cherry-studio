@@ -32,7 +32,7 @@ In addition, the Paintings UI had no Draw/Upscale mode switch, no vector-layer (
 ## Consequences
 
 - `patches/@ai-sdk__google@3.0.146.patch` must be revisited or dropped once upstream `@ai-sdk/google` adds native Nano Banana 3 support.
-- `@ai-sdk/google-vertex` keeps its unpatched `doGenerateGemini` implementation, so Vertex-backed `UPSCALE` and `MASK` payloads are not yet supported on that path.
+- For Vertex-backed `UPSCALE`, omit the optional prompt so the adapter emits only image parts. The unpatched Vertex image adapter still rejects binary masks.
 - Live Gemini `BASE_IMAGE + MASK` requests reject transparent RGBA base images with `400 INVALID_ARGUMENT` while accepting opaque PNG base images.
 
 ## Verification

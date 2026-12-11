@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { createVertex } from '@ai-sdk/google-vertex'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import type { CreateMessageRequestParamsBase } from '@modelcontextprotocol/client'
@@ -1232,7 +1233,7 @@ describe('AiService', () => {
     })
   })
 
-  describe('Nano Banana 3 through the real @ai-sdk/google image model', () => {
+  describe('Nano Banana 3 image generation', () => {
     type ImagePart = {
       inlineData?: { mimeType: string; data: string }
       imageMetadata?: { referenceType: string }
@@ -1679,6 +1680,34 @@ describe('AiService', () => {
         { fetch: expect.any(Function) },
         expect.objectContaining({ prompt: { text: 'a banana', images: [dataUrl], mask: dataUrl } })
       )
+    })
+
+    it('sends a source-image-only UPSCALE request through the Vertex adapter', async () => {
+      const vertex = createVertex({
+        apiKey: 'test-key',
+        fetch: async (input, init) => {
+          requests.push({ url: String(input), method: init?.method, body: JSON.parse(String(init?.body)) })
+          const parts = [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }]
+          return Response.json({ candidates: [{ content: { parts } }] })
+        }
+      })
+      mockGenerateImage.mockImplementation(
+        (_provider, _settings, options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }) =>
+          generateImage({ ...options, model: vertex.image(options.model) })
+      )
+
+      await setupImageModel('gemini-nano-banana-3', 'google-vertex').generate({
+        mode: 'upscale',
+        prompt: 'ignored for upscale',
+        inputImages: [dataUrl],
+        paramValues: { aspectRatio: '16:9', imageResolution: '2K' }
+      })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body.contents).toEqual([
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }] }
+      ])
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({ imageSize: '2K', task: 'UPSCALE' })
     })
 
     it('sends upscale as an UPSCALE task with only the source image and no aspectRatio', async () => {

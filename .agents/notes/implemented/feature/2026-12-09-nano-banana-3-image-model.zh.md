@@ -32,7 +32,7 @@ Google 的 `gemini-nano-banana-3`（`Nano Banana 3`）引入了此前 Gemini 图
 ## Consequences
 
 - 当上游 `@ai-sdk/google` 原生支持 Nano Banana 3 后，需要重新评估或移除 `patches/@ai-sdk__google@3.0.146.patch`。
-- `@ai-sdk/google-vertex` 仍使用未打补丁的 `doGenerateGemini`，因此通过 Vertex 路径调用 `UPSCALE` 与 `MASK` 暂不支持。
+- Vertex 路径执行 `UPSCALE` 时省略可选提示词，使适配器只发送图像内容。未打补丁的 Vertex 图像适配器仍会拒绝二值蒙版。
 - Google 实时接口对带透明通道（RGBA）的底图执行 `BASE_IMAGE + MASK` 编辑时会返回 `400 INVALID_ARGUMENT`，仅接受不透明 PNG 底图。
 
 ## Verification

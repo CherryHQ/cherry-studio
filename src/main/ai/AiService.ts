@@ -1420,7 +1420,7 @@ export class AiService extends BaseService {
     const callPrompt = isNanoBanana3Upscale
       ? typeof promptParam === 'string'
         ? ''
-        : { ...promptParam, text: '' }
+        : { ...promptParam, text: primaryOptionsKey === 'vertex' ? undefined : '' }
       : promptParam
     if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
       sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(
