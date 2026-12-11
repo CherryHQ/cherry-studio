@@ -71,7 +71,6 @@ const api = {
       ipcRenderer.invoke(IpcChannel.File_Save, path, content, options),
     saveImage: (name: string, data: string): Promise<boolean> =>
       ipcRenderer.invoke(IpcChannel.File_SaveImage, name, data),
-    binaryImage: (fileId: string) => ipcRenderer.invoke(IpcChannel.File_BinaryImage, fileId),
     getPathForFile: (file: File) => webUtils.getPathForFile(file),
     listDirectory: (dirPath: string, options?: DirectoryListOptions) =>
       ipcRenderer.invoke(IpcChannel.File_ListDirectory, dirPath, options),

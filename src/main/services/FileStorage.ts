@@ -61,7 +61,7 @@ class FileStorage {
   // (via both `ipc.ts` and the `ApiGatewayService → ApiGateway → routes
   // → KnowledgeService` chain), BEFORE `application.bootstrap()` runs
   // and builds the path registry. The previous shape used field
-  // initializers (`private storageDir = application.getPath(...)`),
+  // initializers (`private tempDir = application.getPath(...)`),
   // which threw "PATHS not initialized" at module-load time.
   //
   // Lazy getters defer the path lookup until first *access*, by which
@@ -78,24 +78,6 @@ class FileStorage {
   // these getters can become plain field initializers (or move into
   // `onInit`). Until then, keep them as getters — do NOT "simplify"
   // them back to fields.
-  private get storageDir(): string {
-    return application.getPath('feature.files.data')
-  }
-
-  /**
-   * Resolves an id that arrived from the renderer to a path inside the storage
-   * directory. `path.join` would happily normalize `..`, so an unvalidated id
-   * could read or delete any file the app can reach.
-   */
-  private resolveStoredPath(id: string): string {
-    const root = path.resolve(this.storageDir)
-    const resolved = path.resolve(root, id)
-    if (resolved === root || !resolved.startsWith(root + path.sep)) {
-      throw new Error(`Invalid stored file id: ${id}`)
-    }
-    return resolved
-  }
-
   private get tempDir(): string {
     return application.getPath('app.temp')
   }
@@ -399,13 +381,6 @@ class FileStorage {
       logger.error('Failed to create directory:', error as Error)
       throw new Error(`Failed to create directory: ${dirPath}. Error: ${(error as Error).message}`)
     }
-  }
-
-  public binaryImage = async (_: Electron.IpcMainInvokeEvent, id: string): Promise<{ data: Buffer; mime: string }> => {
-    const filePath = this.resolveStoredPath(id)
-    const data = await fs.promises.readFile(filePath)
-    const mime = `image/${path.extname(filePath).slice(1)}`
-    return { data, mime }
   }
 
   public open = async (

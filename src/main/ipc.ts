@@ -77,7 +77,6 @@ export async function registerIpc() {
   handleGuarded(IpcChannel.File_Mkdir, fileManager.mkdir.bind(fileManager))
   handleGuarded(IpcChannel.File_Write, fileManager.writeFile.bind(fileManager))
   handleGuarded(IpcChannel.File_SaveImage, fileManager.saveImage.bind(fileManager))
-  handleGuarded(IpcChannel.File_BinaryImage, fileManager.binaryImage.bind(fileManager))
   handleGuarded(IpcChannel.File_ListDirectory, (_e, dirPath, options) => searchListDirectory(dirPath, options))
   handleGuarded(IpcChannel.File_ListDirectoryEntries, (_e, dirPath, options) =>
     searchListDirectoryEntries(dirPath, options)
