@@ -1695,6 +1695,70 @@ describe('CherryCloudService', () => {
     }
   })
 
+  describe('after waiting behind a slow refresh', () => {
+    // The 30 s deadline starts when a sync is queued; a slow refresh ahead leaves it two seconds once it runs.
+    async function queueBehindSlowRefresh(service: CherryCloudService, start: () => Promise<unknown>) {
+      let now = 0
+      const timers: { dueAt: number; controller: AbortController }[] = []
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        const controller = new AbortController()
+        timers.push({ dueAt: now + ms, controller })
+        return controller.signal
+      })
+      let releaseSlowRefresh!: () => void
+      void service['accountRefreshQueue'].queue(() => new Promise<void>((resolve) => (releaseSlowRefresh = resolve)))
+      mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute('/v1/gateway/models', () => new Promise<Response>(() => undefined))
+
+      const pending = start()
+      await vi.waitFor(() => expect(timers).toHaveLength(1))
+      now = 28_000
+      releaseSlowRefresh()
+      await vi.waitFor(() => expect(requestCalls('/v1/gateway/models')).toHaveLength(1))
+      // The first timer due fires; the account, model and plan reads have already answered.
+      const next = timers.filter((timer) => !timer.controller.signal.aborted).sort((a, b) => a.dueAt - b.dueAt)[0]
+      now = next.dueAt
+      next.controller.abort(new DOMException('The operation timed out', 'TimeoutError'))
+      return pending.finally(() => {
+        clock.mockRestore()
+        timeout.mockRestore()
+      })
+    }
+
+    it('settles the model sync without the stalled gateway catalog before the sync deadline', async () => {
+      const service = await createSignedInService()
+
+      await expect(queueBehindSlowRefresh(service, () => service['syncEntitledModels']())).resolves.toMatchObject({
+        entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+        gatewayModelIds: null
+      })
+    })
+
+    it('settles the account refresh without the stalled gateway catalog before the refresh deadline', async () => {
+      const service = await createSignedInService()
+
+      const result = await queueBehindSlowRefresh(service, () =>
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      )
+
+      expect(result).toMatchObject({
+        outcome: 'refreshed',
+        receipt: {
+          models: {
+            freshness: 'fresh',
+            value: {
+              entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+              gatewayModelIds: null
+            }
+          }
+        }
+      })
+    })
+  })
+
   it('serves authorized AMD models without a plan and offers unauthorized ones as locked previews', async () => {
     const service = await createSignedInService()
     const amdModel = (id: string, activationRequired: boolean) => ({
