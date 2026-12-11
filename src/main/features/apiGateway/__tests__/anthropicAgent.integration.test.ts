@@ -11,6 +11,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { tempDir } from '@test-helpers/piGateway'
 import { createTestBehavior } from '@test-helpers/piTestSupport'
 import { eq } from 'drizzle-orm'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -1022,6 +1023,113 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       expect(endpoint).toBe('https://openai.test/v1/chat/completions')
     }
   )
+
+  it('replays historical images as Chat Completions image URLs when the model accepts image input', async () => {
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://openai.test/v1' } },
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+    dbh.db
+      .update(userModelTable)
+      .set({
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      .where(eq(userModelTable.id, 'wire::wire-model'))
+      .run()
+
+    const image = sharp({ create: { width: 32, height: 32, channels: 3, background: '#123456' } })
+    const png = (await image.clone().png().toBuffer()).toString('base64')
+    const jpeg = (await image.jpeg().toBuffer()).toString('base64')
+    const prompt = 'Describe these images'
+    const followUp = 'What color were they?'
+    const firstAnswer = 'Both images are blue'
+    const followUpAnswer = 'They were blue'
+    const history: MessageParam[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpeg } }
+        ]
+      }
+    ]
+
+    const sent: Array<{ url: string; messages: Array<{ role: string; content: string | Array<{ type: string }> }> }> =
+      []
+    mocks.transport.mockImplementation(async (url, init) => {
+      const { messages }: (typeof sent)[number] = JSON.parse(String(init?.body))
+      sent.push({ url: String(url), messages })
+      const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+      if (parts.some(({ type }) => type === 'file')) {
+        return Response.json(
+          { error: { message: 'file content parts are not supported here; send the image as an image_url part' } },
+          { status: 400 }
+        )
+      }
+      return new Response(
+        `data: ${JSON.stringify({
+          id: `openai-image-${sent.length}`,
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: 'wire-model',
+          choices: [
+            { index: 0, delta: { content: sent.length === 1 ? firstAnswer : followUpAnswer }, finish_reason: 'stop' }
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+
+    const options = { thinking: { type: 'disabled' as const }, tools: [] }
+    const first = await request(history, false, options)
+    expect(first.content).toMatchObject([{ type: 'text', text: firstAnswer }])
+    history.push({ role: 'assistant', content: first.content }, { role: 'user', content: followUp })
+    const second = await request(history, false, options)
+    expect(second.content).toMatchObject([{ type: 'text', text: followUpAnswer }])
+    expect(sent).toHaveLength(2)
+    for (const { url, messages } of sent) {
+      expect(url).toBe('https://openai.test/v1/chat/completions')
+      const originalUser = messages.find(({ role }) => role === 'user')
+      expect(originalUser?.content).toEqual([
+        { type: 'text', text: prompt },
+        { type: 'image_url', image_url: { url: `data:image/png;base64,${png}` } },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpeg}` } }
+      ])
+      const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+      expect(parts.map(({ type }) => type)).not.toContain('file')
+    }
+    expect(sent[1].messages.slice(-2)).toMatchObject([
+      { role: 'assistant', content: firstAnswer },
+      { role: 'user', content: followUp }
+    ])
+
+    dbh.db
+      .update(userModelTable)
+      .set({ capabilities: [], inputModalities: [], inputModalitiesExplicit: true })
+      .where(eq(userModelTable.id, 'wire::wire-model'))
+      .run()
+    const nonVision = await request(history, false, options)
+    expect(nonVision.content).toMatchObject([{ type: 'text', text: followUpAnswer }])
+    expect(sent).toHaveLength(3)
+    const { url, messages } = sent[2]
+    expect(url).toBe('https://openai.test/v1/chat/completions')
+    const omitted = { type: 'text', text: '[image attachment omitted: this model does not accept image input]' }
+    expect(messages.find(({ role }) => role === 'user')?.content).toEqual([
+      { type: 'text', text: prompt },
+      omitted,
+      omitted
+    ])
+    const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+    expect(parts.every(({ type }) => type !== 'image_url' && type !== 'file')).toBe(true)
+    expect(messages.at(-1)).toMatchObject({ role: 'user', content: followUp })
+  })
 
   // #25526: Claude Code embeds `x-anthropic-billing-header:` in `system`; non-Anthropic
   // OpenAI-compatible relays reject requests carrying it with HTTP 400 while native

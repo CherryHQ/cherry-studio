@@ -297,6 +297,21 @@ export abstract class ClaudeSdkConnection<
     return this.runActive || this.pendingSubmissions > 0
   }
 
+  isIdleForStop(): boolean {
+    return (
+      !!this.handle &&
+      !this.closing &&
+      !this.processDiagnostics?.terminalReason &&
+      this.processDiagnostics?.exitCode === undefined &&
+      !this.processDiagnostics?.exitSignal &&
+      !this.isRunActive &&
+      !this.slashCommand &&
+      !this.hasPendingBackgroundResults &&
+      !this.pendingAdmissionContextId &&
+      !this.handle.claude.state().active
+    )
+  }
+
   async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
     return this.runSlashCommand(command.name, args, requestId, branchHead)
   }

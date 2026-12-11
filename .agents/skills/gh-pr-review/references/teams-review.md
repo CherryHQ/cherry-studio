@@ -43,6 +43,7 @@ artifact or excerpt is explicitly required as evidence.
 | `code-checklist.md` | Code review checklist |
 | `doc-checklist.md` | Document review checklist |
 | `cherry-review-guidance.md` | Cherry Studio project-specific review boundaries |
+| `engineering-principles.md` | First-principles operational review tests and rationalization guards |
 | `judgment-matrix.md` | Risk levels, worth-fixing criteria, special rules |
 | `checklist-evolution.md` | Checklist update flow and rules |
 
@@ -54,11 +55,12 @@ Report-only (default): Scope → Product gate → Review → Filter → Report
 ```
 
 The **Product gate** is stage 1 of `SKILL.md` § Review Stages, run by the
-coordinator before dispatching any reviewer. Apply its semantic-impact and
-decision-evidence rules without collapsing the no-impact,
-established-direction, and open-decision states. Only an open product decision
-may prompt in an interactive run or use record-only behavior in an explicitly
-automated run; carry the latter's product-impact summary into the Report.
+coordinator before dispatching any reviewer (evaluating user-facing behavior
+against `engineering-principles.md` § Experience First alongside any recorded
+decision). Preserve its three states without collapsing them: no product impact,
+aligned/clear, and conflict or genuine unresolved trade-off. Only a genuine
+unresolved trade-off may prompt in an interactive run or carry a concise
+trade-off summary into the local Report for an explicitly automated run.
 Reviewers cover stages 2–5.
 
 - **Filter** routes issues per `judgment-matrix.md` § Handling by Risk Level,
@@ -136,6 +138,10 @@ has:
 Launch agents with the coordination tools exposed by the current runtime:
 
 - One independent reviewer per module.
+- One dedicated **principles reviewer** for code or mixed scopes, reviewing the
+  whole diff through `engineering-principles.md` so cross-file design,
+  root-cause, concurrency/idempotency, reader-load, and test-behavior checks are
+  not diluted by per-module checklists.
 - One fresh independent **verifier** in a separate session, launched after all
   reviewers complete.
 
@@ -186,6 +192,20 @@ Each reviewer receives:
   path/line no longer exists, locate the correct file/path via `git diff --name-only`
   or file search before reporting.
 - **Output format**: `[file:line] [A/B/C] — [description] — [key lines]`
+
+**Principles reviewer** (for code or mixed scopes): one additional agent
+focused exclusively on cross-cutting first-principles design and verification
+quality without loading the full module checklist:
+- **Scope**: full changed file list and diff overview/stat (fetches diffs and
+  surrounding context itself as needed, same as module reviewers).
+- **References**: include `engineering-principles.md` verbatim, plus
+  `cherry-review-guidance.md` § Fix Recommendation Policy (for fix altitude) and
+  the `code-checklist.md` priority ID table (`A1`–`A7`, `B1`–`B8`, `C3`) so
+  every finding maps cleanly into the unified report and Phase 3 pipeline.
+- **Rules**: same evidence requirement (`file:line` + snippet), self-check,
+  and output format `[file:line] [A/B/C] — [description] — [key lines]`.
+  Findings enter the same fresh adversarial **verifier** and Phase 3.1
+  cross-reviewer de-duplication pipeline.
 
 **PR conversation reviewer** (when prior review threads exist): one additional
 agent to verify each whole thread's current conclusion against current code,
@@ -385,10 +405,9 @@ fixer edit.
 ## Phase 5: Report
 
 Summary:
-- Product Demand summary when the product decision remains open and the
-  session was automated: impact, direction, and points needing human
-  confirmation, explicitly marked as awaiting a product decision — never as
-  approved
+- Genuine unresolved product trade-off summary when one remains in an automated
+  session, recorded concisely for the caller (never as approved, and without
+  third-party role-play boilerplate)
 - Consumer review decisions per surface, when the diff added or expanded shared surface
 - Issues found / fixed (authorized fix only) / reported / failed
 - Reported issues listed with risk, `file:line`, and at-altitude fix guidance

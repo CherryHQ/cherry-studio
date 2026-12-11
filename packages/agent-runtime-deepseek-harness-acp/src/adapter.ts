@@ -1,6 +1,8 @@
 import type { AcpLaunch, AcpModelSelection } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { DSH_PERMISSION_MODES, dshCli, dshMode } from './cli'
+import { projectDeepSeekToolCall } from './tools'
 
 export function dshEnvironment(directory: string) {
   return { DSH_HOME: directory }
@@ -40,8 +42,13 @@ export async function prepareDshChat<
   return { mode, gateway }
 }
 
+export const dshAcpAdapter: AcpHarnessAdapter = {
+  projectToolCall: projectDeepSeekToolCall
+}
+
 export const dshPreset = {
   id: dshCli.id,
   selectModel: dshSelection,
-  installation: 'native-cli'
+  installation: 'native-cli',
+  protocol: dshAcpAdapter
 } as const

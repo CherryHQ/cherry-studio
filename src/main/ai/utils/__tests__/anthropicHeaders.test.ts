@@ -12,6 +12,14 @@ describe('addAnthropicHeaders', () => {
     expect(headers).toContain('interleaved-thinking-2025-05-14')
   })
 
+  it('adds interleaved-thinking beta when Claude 4.5 carries the [1m] context marker', () => {
+    const headers = addAnthropicHeaders(
+      makeModel({ id: 'anthropic::claude-sonnet-4-5-20250101[1m]', providerId: 'anthropic' }),
+      makeProvider({ id: 'anthropic', name: 'Anthropic' })
+    )
+    expect(headers).toContain('interleaved-thinking-2025-05-14')
+  })
+
   it('skips interleaved-thinking on Bedrock', () => {
     const headers = addAnthropicHeaders(
       claudeModel(),
