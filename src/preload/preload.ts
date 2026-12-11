@@ -33,10 +33,6 @@ const api = {
   resolvePath: (path: string) => ipcRenderer.invoke(IpcChannel.App_ResolvePath, path),
   isPathInside: (childPath: string, parentPath: string) =>
     ipcRenderer.invoke(IpcChannel.App_IsPathInside, childPath, parentPath),
-  system: {
-    getHostname: () => ipcRenderer.invoke(IpcChannel.System_GetHostname)
-    // Git Bash is resolved in the main process (settingsBuilder); no renderer API.
-  },
   backup: {
     restore: (path: string) => ipcRenderer.invoke(IpcChannel.Backup_Restore, path),
     // Direct backup methods (copy IndexedDB/LocalStorage directories directly)

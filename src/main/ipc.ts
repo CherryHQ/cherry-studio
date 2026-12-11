@@ -16,7 +16,6 @@ import { IpcChannel } from '@shared/IpcChannel'
 import { fileStorage as fileManager } from './services/FileStorage'
 import FileService from './services/FileSystemService'
 import { legacyBackupManager as backupManager } from './services/LegacyBackupManager'
-import { getHostname } from './utils/system'
 
 const logger = loggerService.withContext('IPC')
 
@@ -67,8 +66,6 @@ export async function registerIpc() {
     return isSameOrInside(childPath, parentPath)
   })
 
-  // system
-  handleGuarded(IpcChannel.System_GetHostname, getHostname)
   // Git Bash has no IPC: the Claude Code runtime resolves it in-process via
   // autoDiscoverGitBash() (ai/runtime/claudeCode/settingsBuilder.ts).
 
