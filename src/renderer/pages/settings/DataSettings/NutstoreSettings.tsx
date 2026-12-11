@@ -21,6 +21,7 @@ import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
 import { useNutstoreSso } from '@renderer/hooks/useNutstoreSso'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTimer } from '@renderer/hooks/useTimer'
+import { ipcApi } from '@renderer/ipc'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import {
   backupToNutstore,
@@ -70,7 +71,7 @@ const NutstoreSettings: FC = () => {
   const { setTimeoutTimer } = useTimer()
 
   const handleClickNutstoreSSO = useCallback(async () => {
-    const ssoUrl = await window.api.nutstore.getSSOUrl()
+    const ssoUrl = await ipcApi.request('nutstore.get_sso_url')
     void openExternalWebsite(ssoUrl)
     const nutstoreToken = await nutstoreSsoHandler()
 
@@ -85,7 +86,7 @@ const NutstoreSettings: FC = () => {
   useEffect(() => {
     async function decryptTokenEffect() {
       if (nutstoreToken) {
-        const decrypted = await window.api.nutstore.decryptToken(nutstoreToken)
+        const decrypted = await ipcApi.request('nutstore.decrypt_token', nutstoreToken)
 
         if (decrypted) {
           setNutstoreUsername(decrypted.username)
@@ -161,7 +162,7 @@ const NutstoreSettings: FC = () => {
       return
     }
 
-    const result = await window.api.nutstore.decryptToken(nutstoreToken)
+    const result = await ipcApi.request('nutstore.decrypt_token', nutstoreToken)
 
     if (!result) {
       return
@@ -171,7 +172,7 @@ const NutstoreSettings: FC = () => {
       ls: async (target: string) => {
         const { username, access_token } = result
         const token = window.btoa(`${username}:${access_token}`)
-        const items = await window.api.nutstore.getDirectoryContents(token, target)
+        const items = await ipcApi.request('nutstore.get_directory_contents', { token, path: target })
         return items.map(fileStatToStatModel)
       },
       mkdirs: async (path) => {

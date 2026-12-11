@@ -1,4 +1,5 @@
 import { sanitizeFilename } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { reserveImportedFileRelativePath, writeFileIntoKnowledgeBaseAt } from '../../pathStorage'
 import { serializeOkfFrontmatter } from './okfFrontmatter'
@@ -16,7 +17,7 @@ export function deriveUrlSnapshotSlug(markdown: string, url: string, pageTitle?:
   if (fromTitle && fromTitle !== 'untitled') {
     return fromTitle
   }
-  const fromUrl = sanitizeFilename(urlStem(url).slice(0, SNAPSHOT_TITLE_MAX).trim())
+  const fromUrl = sanitizeFilename(truncateSnapshotTitle(urlStem(url)))
   if (fromUrl && fromUrl !== 'untitled') {
     return fromUrl
   }
@@ -34,11 +35,15 @@ export function deriveUrlSnapshotTitle(markdown: string, url: string, pageTitle?
   if (fromTitle) {
     return fromTitle
   }
-  return urlStem(url).slice(0, SNAPSHOT_TITLE_MAX).trim() || url
+  return truncateSnapshotTitle(urlStem(url)) || url
 }
 
 function preferredTitle(pageTitle: string | undefined, markdown: string): string {
-  return (pageTitle?.trim() || firstHeadingOrLine(markdown)).slice(0, SNAPSHOT_TITLE_MAX).trim()
+  return truncateSnapshotTitle(pageTitle?.trim() || firstHeadingOrLine(markdown))
+}
+
+function truncateSnapshotTitle(title: string): string {
+  return title.slice(0, clampSurrogateBoundary(title, SNAPSHOT_TITLE_MAX)).trim()
 }
 
 function firstHeadingOrLine(markdown: string): string {

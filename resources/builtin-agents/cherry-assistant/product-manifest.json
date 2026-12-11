@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.7",
+    "version": "2.2.8",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -99,6 +99,7 @@
       "/settings/model",
       "/settings/notifications",
       "/settings/ocr",
+      "/settings/plugins",
       "/settings/profile",
       "/settings/prompts",
       "/settings/provider",
@@ -122,6 +123,7 @@
       "/settings/mcp/mcp-install",
       "/settings/mcp/npx-search",
       "/settings/mcp/servers",
+      "/settings/plugins/$pluginId",
       "/settings/scheduled-tasks/$taskId",
       "/settings/skills/$skillId",
       "/app/mini-app",

@@ -1528,7 +1528,9 @@ connection's fact consumer alive through native observation drain, waits for the
 stream persistence loops, then flushes each owned projection. Only after that flush does it
 clear the entry. No projection write may follow the final flush.
 
-Claude Stop requests native interruption before retiring the connection. If the interrupt
+User Stop keeps a Claude connection warm when the host has no active turn and `isIdleForStop()` confirms the connection is idle.
+The probe must fail closed when the connection cannot confirm idleness, including after process exit while stderr is still draining.
+Otherwise, Claude Stop requests native interruption before retiring the connection. If the interrupt
 receipt is missing after three seconds or reports failure, it falls back to closing the
 same owner. Shutdown allows ten seconds for the SDK's graceful-exit and kill escalation,
 but succeeds only after confirmed process exit and observation drainage. A successful

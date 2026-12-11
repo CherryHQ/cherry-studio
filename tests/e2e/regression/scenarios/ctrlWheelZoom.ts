@@ -218,15 +218,18 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
     await page.bringToFront()
 
     const image = await readFile('resources/data/painting-templates/images/monochrome-suit.webp')
-    const entry: FileEntry = await page.evaluate(
-      (data) =>
-        window.api.file.createInternalEntry({
+    const entry = await page.evaluate(
+      async (data) => {
+        const response = (await window.api.ipcApi.request('file.create_internal_entry', {
           source: 'bytes',
           data: new Uint8Array(data),
           name: 'ZOOM-01 ownership',
           ext: 'webp',
           cleanupPolicy: 'manual'
-        }),
+        })) as { ok: boolean; data?: FileEntry; error?: unknown }
+        if (!response.ok || !response.data) throw new Error(JSON.stringify(response.error ?? response))
+        return response.data
+      },
       [...image]
     )
     file = entry

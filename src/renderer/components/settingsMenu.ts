@@ -2,6 +2,7 @@ import {
   Archive,
   AudioLines,
   Bell,
+  Blocks,
   Bot,
   Cloud,
   Command,
@@ -92,6 +93,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/skills',
     titleKey: 'settings.skills.title',
     icon: createElement(ToolCase),
+    groupKey: 'settings.menuGroups.capabilities'
+  },
+  {
+    route: '/settings/plugins',
+    titleKey: 'settings.plugins.title',
+    icon: createElement(Blocks),
     groupKey: 'settings.menuGroups.capabilities'
   },
   {
