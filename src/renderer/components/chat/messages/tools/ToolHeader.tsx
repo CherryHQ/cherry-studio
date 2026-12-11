@@ -748,21 +748,23 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   const commandPreview = getCommandPreview(toolName, args)
   const isIconBreathing = variant === 'collapse-label' && isActiveStatus(status)
   const flat = useFlatLabel(variant)
-  // Flat steps name a command by what ran, not by a guessed purpose; the raw command is the detail.
-  const flatCommandLabel =
-    flat && commandPreview
-      ? `${t('message.tools.flat.terminal')} ${t(isStreaming || isActiveStatus(status) ? 'message.tools.flat.running' : 'message.tools.flat.ran')}`
+  // Flat command rows pair the semantic activity label with the brand mark, inline intent, and raw command.
+  const flatCommandActivityLabel =
+    flat && commandPreview && activity
+      ? activity.description && !activity.description.toLocaleLowerCase().includes(activity.label.toLocaleLowerCase())
+        ? `${activity.label} ${activity.description}`
+        : (activity.description ?? activity.label)
       : undefined
-  const displayLabel = propLabel ?? flatCommandLabel ?? activity?.label ?? getAgentToolLabel(toolName, t)
-  const description = flatCommandLabel
+  const displayLabel = propLabel ?? flatCommandActivityLabel ?? activity?.label ?? getAgentToolLabel(toolName, t)
+  const description = flatCommandActivityLabel
     ? undefined
     : (params ?? activity?.description ?? getToolDescription(toolName, args, t))
-  const rawFlatIntent = flat ? getFlatToolIntent(args, Boolean(flatCommandLabel)) : undefined
+  const rawFlatIntent = flat ? getFlatToolIntent(args, Boolean(commandPreview)) : undefined
   const flatIntent =
     rawFlatIntent && rawFlatIntent !== commandPreview?.fullText && rawFlatIntent !== commandPreview?.text
       ? rawFlatIntent
       : undefined
-  const CommandKindIcon = flatCommandLabel && commandPreview ? getCommandKindIcon(commandPreview.fullText) : undefined
+  const CommandKindIcon = flat && commandPreview ? getCommandKindIcon(commandPreview.fullText) : undefined
 
   const Container = variant === 'standalone' ? HeaderContainer : LabelContainer
 

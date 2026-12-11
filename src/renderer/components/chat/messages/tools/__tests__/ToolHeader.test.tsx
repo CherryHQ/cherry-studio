@@ -20,6 +20,9 @@ vi.mock('react-i18next', () => ({
         'message.tools.flat.ran': 'ran',
         'message.tools.flat.running': 'running',
         'message.tools.activity.view': 'View',
+        'message.tools.activity.viewing': 'Viewing',
+        'message.tools.activity.codeHostInfo': 'code host info',
+        'message.tools.activity.projectChanges': 'project changes',
         'message.tools.activity.file': 'file'
       }
       return labels[key] ?? key
@@ -62,8 +65,8 @@ describe('ToolHeader flat intent rendering', () => {
     mockFlatToolSteps.current = true
   })
 
-  it('renders Bash description inline alongside the raw command preview', () => {
-    render(
+  it('renders readable Bash activity inline alongside intent and raw command preview', () => {
+    const { rerender } = render(
       <ToolHeader
         toolName={AgentToolsType.Bash}
         args={{ command: 'gh pr list --state open', description: 'List open PRs' }}
@@ -73,9 +76,21 @@ describe('ToolHeader flat intent rendering', () => {
       />
     )
 
-    expect(screen.getByText('Terminal command ran')).toBeInTheDocument()
+    expect(screen.getByText('View code host info')).toBeInTheDocument()
     expect(screen.getByTestId('tool-intent')).toHaveTextContent('List open PRs')
     expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('gh pr list --state open')
+
+    rerender(
+      <ToolHeader
+        toolName={AgentToolsType.Bash}
+        args={{ command: 'gh pr list --state open', description: 'List open PRs' }}
+        status="invoking"
+        variant="collapse-label"
+        showStatus={false}
+      />
+    )
+
+    expect(screen.getByText('Viewing code host info')).toBeInTheDocument()
   })
 
   it('prefers intent over description on Bash calls', () => {

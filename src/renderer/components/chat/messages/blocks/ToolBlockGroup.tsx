@@ -582,8 +582,8 @@ export const ToolBlockGroupHeaderContent = React.memo((props: ToolBlockGroupHead
           </span>
         )}
         <div className="min-w-0 overflow-hidden">
-          <div className="flex items-center text-[13px]">
-            <span className="font-normal whitespace-nowrap text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
+          <div className="flex min-w-0 items-center text-[13px]">
+            <span className="truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
               {fallbackLabel}
             </span>
           </div>

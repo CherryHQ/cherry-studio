@@ -11,7 +11,7 @@ import type { MessageRuntimeTiming } from '@shared/data/types/message'
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
 import { useOptionalMessageRenderConfig } from '../MessageListProvider'
 import { formatPlaceholderElapsed, usePlaceholderElapsedMs } from './PlaceholderBlock'
-import { ToolBlockGroupHeaderContent } from './ToolBlockGroup'
+import { getToolFoldTitle, getToolGroupSemanticTitle, ToolBlockGroupHeaderContent } from './ToolBlockGroup'
 import { useScrollAnchor } from './useScrollAnchor'
 
 interface BaseProps {
@@ -181,12 +181,40 @@ const CompletedProcessContent = React.memo(function CompletedProcessContent({
   return <>{render(true)}</>
 })
 
+const FLAT_SUMMARY_MAX_ACTIVITIES = 3
+
+/** Summarizes a finished flat tool group with up to 3 distinct semantic activities (e.g. `Ran tools 4 times · View repo, Check changes`). */
+export function formatFlatProcessSummary(
+  toolItems: readonly ToolRenderItem[],
+  t: ReturnType<typeof useTranslation>['t'],
+  language?: string
+): string {
+  const baseLabel = t('message.tools.flat.groupHeader', { count: toolItems.length })
+  const genericProcessed = t('message.tools.processed')
+  const uniqueTitles: string[] = []
+  const seen = new Set<string>()
+  for (const item of toolItems) {
+    const title = getToolFoldTitle(item, t).trim()
+    if (!title || title === genericProcessed || seen.has(title)) continue
+    seen.add(title)
+    uniqueTitles.push(title)
+  }
+  if (uniqueTitles.length === 0) return baseLabel
+
+  const lowerLang = language?.toLowerCase() ?? ''
+  const separator = lowerLang.startsWith('zh') || lowerLang.startsWith('ja') ? '、' : ', '
+  const displayed = uniqueTitles.slice(0, FLAT_SUMMARY_MAX_ACTIVITIES).join(separator)
+  return `${baseLabel} · ${displayed}${uniqueTitles.length > FLAT_SUMMARY_MAX_ACTIVITIES ? '…' : ''}`
+}
+
 const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
   createdAt,
+  flatToolSteps = false,
   startedAtMs,
   toolItems
 }: {
   createdAt: string
+  flatToolSteps?: boolean
   startedAtMs?: number
   toolItems: ToolRenderItem[]
 }) {
@@ -199,7 +227,17 @@ const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
   }, [createdAt, startedAtMs])
   const elapsedMs = usePlaceholderElapsedMs(effectiveCreatedAt)
   const elapsedText = formatPlaceholderElapsed(elapsedMs, t)
-  const summary = t('message.processing').replace(/(?:\.{3}|…)\s*$/u, '')
+  const activeItem = flatToolSteps
+    ? (toolItems.findLast(
+        (item) =>
+          item.toolResponse.status !== 'done' &&
+          item.toolResponse.status !== 'error' &&
+          item.toolResponse.status !== 'cancelled'
+      ) ?? toolItems.at(-1))
+    : undefined
+  const summary = activeItem
+    ? getToolGroupSemanticTitle(activeItem.toolResponse, 'invoking', t)
+    : t('message.processing').replace(/(?:\.{3}|…)\s*$/u, '')
 
   return <ToolBlockGroupHeaderContent items={toolItems} elapsedText={elapsedText} summary={summary} preferSummary />
 })
@@ -207,7 +245,7 @@ const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
 /** The top-level process group across both active and completed message phases. */
 const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props) {
   const { children, groupId, message, showElapsed = true, toolItems, onFocusWithinChange } = props
-  const { t } = useTranslation()
+  const { i18n, t } = useTranslation()
   const { flatToolSteps } = useOptionalMessageRenderConfig()
   const disclosureKey = groupId === undefined ? 'completed-process' : `completed-process:${groupId}`
   const [isExpanded, setIsExpanded] = useMessageDisclosureState(
@@ -242,7 +280,12 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
 
   if (props.phase === 'active') {
     const liveHeaderContent = showElapsed ? (
-      <ActiveProcessHeader createdAt={message.createdAt} startedAtMs={runtimeTiming?.startedAt} toolItems={toolItems} />
+      <ActiveProcessHeader
+        createdAt={message.createdAt}
+        flatToolSteps={flatToolSteps}
+        startedAtMs={runtimeTiming?.startedAt}
+        toolItems={toolItems}
+      />
     ) : (
       <ToolBlockGroupHeaderContent items={toolItems} summary={t('message.tools.processed')} preferSummary />
     )
@@ -301,7 +344,9 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
     props.outcome === 'error' && message.status !== 'paused'
       ? t('message.tools.error')
       : toolItems.length > 0
-        ? t(flatToolSteps ? 'message.tools.flat.groupHeader' : 'message.tools.groupHeader', { count: toolItems.length })
+        ? flatToolSteps
+          ? formatFlatProcessSummary(toolItems, t, i18n?.language)
+          : t('message.tools.groupHeader', { count: toolItems.length })
         : t('message.tools.processed')
   const header = (
     <ToolBlockGroupHeaderContent items={toolItems} elapsedText={elapsedText} summary={summary} preferSummary />
