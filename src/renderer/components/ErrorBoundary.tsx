@@ -1,16 +1,20 @@
+import { RefreshCw } from 'lucide-react'
 import type { ComponentType, ErrorInfo, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { FallbackProps } from '@cherrystudio/ui'
-import { Button, ErrorBoundary, ErrorFallback } from '@cherrystudio/ui'
+import { Button, ErrorBoundary } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import { ErrorFallbackCopyButton } from '@renderer/components/ErrorFallbackDetails'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
+import { useErrorDetailOpener } from '@renderer/hooks/useErrorDetailOpener'
 import { ipcApi } from '@renderer/ipc'
+import { isDev } from '@renderer/utils/platform'
 
 const logger = loggerService.withContext('ErrorBoundary')
 const DefaultFallback: ComponentType<FallbackProps> = (props: FallbackProps): ReactNode => {
   const { t } = useTranslation()
   const { error } = props
+  const openDetail = useErrorDetailOpener({ error, source: 'renderer', operation: 'react.render' })
   const debug = async () => {
     await ipcApi.request('system.toggle_dev_tools')
   }
@@ -18,22 +22,34 @@ const DefaultFallback: ComponentType<FallbackProps> = (props: FallbackProps): Re
     await ipcApi.request('window.main.reload')
   }
   return (
-    <ErrorFallback
-      error={error}
-      message={t('error.boundary.default.message')}
-      detailsLabel={t('error.boundary.details')}
-      actions={
-        <>
-          <Button size="sm" onClick={reload}>
-            {t('error.boundary.default.reload')}
-          </Button>
-          <ErrorFallbackCopyButton error={error} />
-          <Button variant="outline" size="sm" onClick={debug}>
-            {t('error.boundary.default.devtools')}
-          </Button>
-        </>
-      }
-    />
+    <div className="flex min-w-0 w-full justify-center overflow-auto p-3">
+      <ErrorNotice
+        className="max-w-xl"
+        title={t('error.boundary.default.title')}
+        info={t('error.boundary.default.info')}
+        action={{
+          label: t('error.boundary.default.reload'),
+          icon: <RefreshCw size={13} />,
+          onClick: () => void reload()
+        }}
+        extra={
+          isDev ? (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto min-h-0 px-0 text-foreground-tertiary shadow-none hover:text-foreground hover:no-underline dark:text-foreground-tertiary dark:hover:text-foreground"
+              onClick={(event) => {
+                event.stopPropagation()
+                void debug()
+              }}>
+              {t('error.boundary.default.devtools')}
+            </Button>
+          ) : undefined
+        }
+        onOpenDetail={openDetail}
+      />
+    </div>
   )
 }
 

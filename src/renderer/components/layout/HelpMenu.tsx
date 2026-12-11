@@ -7,6 +7,7 @@ import AppLogo from '@renderer/assets/images/logo.png'
 import { DoctorPopup } from '@renderer/components/doctor'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useOpenReleaseNotes } from '@renderer/hooks/useOpenReleaseNotes'
+import { captureDiagnosticAiDiagnosis } from '@renderer/services/diagnosticAiSnapshot'
 
 export function HelpMenu({
   onFeedbackClick,
@@ -59,7 +60,8 @@ export function HelpMenu({
         <DropdownMenuItem
           onSelect={() =>
             runAfterClose(async () => {
-              await DoctorPopup.show({ initialPanel: 'report' })
+              const aiDiagnosis = captureDiagnosticAiDiagnosis({ scope: 'global' })
+              await DoctorPopup.show({ initialPanel: 'report', ...(aiDiagnosis ? { aiDiagnosis } : {}) })
             })
           }>
           <FileArchive aria-hidden />
