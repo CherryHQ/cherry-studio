@@ -98,6 +98,12 @@ Define `feature.local_model.ocr.model_id` in `scripts/data-classify/data/target-
 10. `ScreenshotSettings.tsx` uses the selected bundle for `useLocalModel`.
 11. `LocalModelsSection.tsx` adds Cyrillic metadata and shows script-coverage subtitles on OCR rows.
 
+### Recognition width padding
+
+The pinned Cyrillic recogniser decodes nothing through the tensor path this repo uses (resize to height 48, `w = max(8, round(48 × aspect))`, no width padding, `pixel / 127.5 - 1`, red channel replicated): a clean six-line Russian render returns `""`, `тл`, `р`. The publisher's preprocessing right-pads the normalised tensor with zeros to `max(640, floor(48 × aspect × 1.5))`; with that padding the same crops decode all six clauses exactly. The same padding applied to `pp-ocrv6-medium` changes CJK lines and one clause number, so it must be opt-in per bundle.
+
+The option therefore lives in the `ppu-paddle-ocr` patch this repo already carries: `preprocessImage(..., widthPadding?: { minWidth, widthScale })`, forwarded from `RecognitionOptions.widthPadding` and honoured by both tensor builders, with the unpadded call path unchanged. Only `pp-ocrv6-medium-cyrillic` sets `{ minWidth: 640, widthScale: 1.5 }` in the catalog; `pp-ocrv6-medium` passes no override, so its tensor stays byte-identical. The patch stays a minimal addition beside the existing `onSessionFallback` hunk and is dropped when upstream exposes an equivalent option.
+
 ### Non-goals
 
 - Automatic per-page script classification, dual-pass fallback, recognition-time downloads, and remote or cloud OCR routing.
@@ -105,7 +111,7 @@ Define `feature.local_model.ocr.model_id` in `scripts/data-classify/data/target-
 - A public `findInstalledFileBySha256` API on `LocalModelStorageService`, callbacks through `BundleInstaller`, a `COPYFILE_FICLONE` branch, or a `SharedArtifact` migration moving `PP-OCRv6_medium_det.onnx` out of `feature.ocr.paddleocr`.
 - PP-OCRv5 mobile bundles or additional script packs for Arabic, Korean, Devanagari, Thai, Greek, or Hebrew.
 - RAG schema or chunking changes, or PDF collapse notices in `local-paddleocr`, chat attachments, `ReadFileTool`, Translate, or screenshot OCR.
-- Text-layer PDF extraction changes in `@firecrawl/anydoc` or `pdfjs`, patches to `ppu-paddle-ocr`, Windows MSVC/VC++ runtime diagnostics, a package changeset, or adding `docs/dev/references/ai/local-models.md` to `translation-pairing.manifest.json`.
+- Text-layer PDF extraction changes in `@firecrawl/anydoc` or `pdfjs`, `ppu-paddle-ocr` patches beyond the opt-in `widthPadding` option described above, Windows MSVC/VC++ runtime diagnostics, a package changeset, or adding `docs/dev/references/ai/local-models.md` to `translation-pairing.manifest.json`.
 
 ## Alternatives considered
 
@@ -145,4 +151,4 @@ The offline replay is required before merge. Generate image-only PDFs in scratch
 
 - Cyrillic on `russian-6line.pdf` (one 1240×1754 RGB page, black 32 px Arial or Helvetica Neue on white, five numbered clauses plus a contract ID) recovers `договор`, `Стороны`, `Оплата`, and `споры` beside clause numbers `1.7`–`3.1`, plus `RU-2026-01`.
 - Standard on `latin-cjk-control.pdf` returns byte-identical baseline Markdown for the English, Simplified Chinese, and Japanese text. On `faint-covered-form.pdf`, it preserves readable English labels and clause numbers without a notice.
-- Standard on `russian-6line.pdf` replaces the collapsed page with one notice, including when detection merges each line into a single wide box. Both bundles on `mixed-uncovered-middle.pdf` replace only the uncovered Arabic page 2, leaving Latin page 1 and CJK page 3 byte-identical.
+- Standard on `russian-6line.pdf` replaces the collapsed page with one notice, including when detection merges each line into a single wide box. Standard on `mixed-uncovered-middle.pdf` replaces only the uncovered Arabic page 2, leaving Latin page 1 and CJK page 3 byte-identical; the Cyrillic bundle reads page 1 and replaces pages 2 and 3 with the same notice, which is the mixed-script case a single pinned recogniser cannot cover.

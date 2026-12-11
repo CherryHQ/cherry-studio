@@ -98,6 +98,12 @@ Status: proposed
 10. `ScreenshotSettings.tsx` 将所选模型包传给 `useLocalModel`。
 11. `LocalModelsSection.tsx` 增加西里尔文字模型包的元数据，并在 OCR 模型行显示文字体系覆盖说明。
 
+### 识别宽度填充
+
+仓库现用的张量路径（等比缩放到高 48、`w = max(8, round(48 × 宽高比))`、不做宽度填充、`pixel / 127.5 - 1`、红通道复制成三通道）下，钉住的西里尔识别模型什么都解不出来：干净的六行俄语渲染返回 `""`、`тл`、`р`。发布方的预处理会把归一化张量右侧用零补到 `max(640, floor(48 × 宽高比 × 1.5))`，补上之后同样的裁切能逐字解出全部六条条款。同样的填充若作用于 `pp-ocrv6-medium`，会改变 CJK 行和一条条款号，所以它必须按包选择、默认关闭。
+
+因此该选项落在仓库本来就在维护的 `ppu-paddle-ocr` 补丁里：`preprocessImage(..., widthPadding?: { minWidth, widthScale })`，由 `RecognitionOptions.widthPadding` 透传，两个张量构造函数都遵守它，不传时行为与现在逐字节一致。只有 `pp-ocrv6-medium-cyrillic` 在目录里设 `{ minWidth: 640, widthScale: 1.5 }`；`pp-ocrv6-medium` 不传覆盖，张量保持逐字节一致。补丁仍只是并排在既有 `onSessionFallback` 改动旁边的最小增量，上游一旦提供等价选项即删除。
+
 ### 非目标
 
 - 自动逐页分类文字体系、二次识别回退、识别时下载，以及路由到远程或云端 OCR。
@@ -105,7 +111,7 @@ Status: proposed
 - 在 `LocalModelStorageService` 上新增公开的 `findInstalledFileBySha256` API、通过 `BundleInstaller` 传递回调、添加 `COPYFILE_FICLONE` 分支，或通过 `SharedArtifact` 迁移把 `PP-OCRv6_medium_det.onnx` 移出 `feature.ocr.paddleocr`。
 - PP-OCRv5 移动端模型包，或阿拉伯文、韩文、天城文、泰文、希腊文和希伯来文等额外文字体系模型包。
 - 修改 RAG 的数据结构或分块方式，或在 `local-paddleocr`、聊天附件、`ReadFileTool`、翻译及截图 OCR 中加入 PDF 正文识别缺失提示。
-- 修改 `@firecrawl/anydoc` 或 `pdfjs` 的 PDF 文本层提取，给 `ppu-paddle-ocr` 打补丁，增加 Windows MSVC/VC++ 运行时诊断，添加包变更集，或将 `docs/dev/references/ai/local-models.md` 加入 `translation-pairing.manifest.json`。
+- 修改 `@firecrawl/anydoc` 或 `pdfjs` 的 PDF 文本层提取、超出上述按需 `widthPadding` 的 `ppu-paddle-ocr` 补丁、增加 Windows MSVC/VC++ 运行时诊断、添加包变更集，或将 `docs/dev/references/ai/local-models.md` 加入 `translation-pairing.manifest.json`。
 
 ## Alternatives considered
 
@@ -145,4 +151,4 @@ Status: proposed
 
 - 西里尔文字模型包识别 `russian-6line.pdf` 时（单页 1240×1754 RGB 图像，白底 32 px 黑色 Arial 或 Helvetica Neue 字体，五条编号条款加合约编号），在 `1.7`–`3.1` 的条款编号旁恢复 `договор`、`Стороны`、`Оплата` 和 `споры`，并保留 `RU-2026-01`。
 - 标准模型包识别 `latin-cjk-control.pdf` 时，其英文、简体中文和日文的 Markdown 与基线逐字节相同。识别 `faint-covered-form.pdf` 时，保留可读的英文标签和条款编号，不显示提示。
-- 标准模型包识别 `russian-6line.pdf` 时，用一条提示替换正文严重缺失的页面，包括每行都被检测合并为一个宽框的情况。两个模型包识别 `mixed-uncovered-middle.pdf` 时均只替换未覆盖的第 2 页阿拉伯文，第 1 页拉丁文字和第 3 页中日韩文字保持逐字节相同。
+- 标准模型包识别 `russian-6line.pdf` 时，用一条提示替换正文严重缺失的页面，包括每行都被检测合并为一个宽框的情况。标准模型包识别 `mixed-uncovered-middle.pdf` 时只替换未覆盖的第 2 页阿拉伯文，第 1 页拉丁文字和第 3 页中日韩文字保持逐字节相同；西里尔模型包能读出第 1 页，并把第 2、3 页各替换为同样的提示——这正是单一钉死识别模型无法覆盖的混合文字体系情形。
