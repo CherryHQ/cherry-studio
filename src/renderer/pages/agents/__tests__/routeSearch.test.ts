@@ -71,4 +71,24 @@ describe('parseAgentRouteSearch', () => {
       sessionId: undefined
     })
   })
+
+  it('parses valid conversation modes and omits invalid mode values', () => {
+    expect(parseAgentRouteSearch({ mode: 'chat' })).toEqual({
+      agentId: undefined,
+      intent: undefined,
+      mode: 'chat',
+      sessionId: undefined
+    })
+    expect(parseAgentRouteSearch({ mode: 'work', sessionId: 'session-1' })).toEqual({
+      agentId: undefined,
+      intent: undefined,
+      mode: 'work',
+      sessionId: 'session-1'
+    })
+    expect(parseAgentRouteSearch({ mode: 'invalid' })).toEqual({
+      agentId: undefined,
+      intent: undefined,
+      sessionId: undefined
+    })
+  })
 })

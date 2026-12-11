@@ -197,7 +197,13 @@ describe('sidebar conversation navigation', () => {
   })
 
   it.each([
-    ['core.assistant', '/topics/latest', 'topic', '/app/chat?extra=1&topicId=conversation-1', 'conversation-1'],
+    [
+      'core.assistant',
+      '/agent-sessions/latest',
+      'session',
+      '/app/agents?extra=1&sessionId=conversation-1',
+      'sessionId=conversation-1'
+    ],
     [
       'core.agent',
       '/agent-sessions/latest',
@@ -365,7 +371,7 @@ describe('sidebar conversation navigation', () => {
   })
 
   it.each([
-    ['core.topic', '/app/chat?topicId=conversation-1', '/app/chat?extra=1&topicId=conversation-1'],
+    ['core.topic', '/app/agents?sessionId=conversation-1', '/app/agents?extra=1&sessionId=conversation-1'],
     ['core.agent-session', '/app/agents?sessionId=conversation-1', '/app/agents?extra=1&sessionId=conversation-1']
   ] as const)(
     'keeps an already-active matching %s tab when an earlier duplicate exists',

@@ -9,6 +9,7 @@ import Tools from './Tools'
 
 type AgentContentProps = {
   activeAgent: AgentEntity | null
+  centerControls?: ReactNode
   conversationControls?: ReactNode
   tools?: ReactNode
   showSidebarControls?: boolean
@@ -18,6 +19,7 @@ type AgentContentProps = {
 
 const AgentContent = ({
   activeAgent,
+  centerControls,
   conversationControls,
   tools,
   showSidebarControls = true,
@@ -28,7 +30,7 @@ const AgentContent = ({
   const showSidebar = sidebarOpen ?? preferredShowSidebar
 
   return (
-    <div className="flex w-full justify-between">
+    <div className="flex w-full items-center justify-between">
       <div data-navbar-left-occupant className="flex min-w-0 flex-1 items-center overflow-hidden">
         {showSidebarControls && (
           <ConversationSidebarToggleButton
@@ -39,7 +41,16 @@ const AgentContent = ({
         )}
         <ConversationTopBarPortalHost>{conversationControls}</ConversationTopBarPortalHost>
       </div>
-      <div data-navbar-right-occupant className="flex shrink-0 items-center">
+      {centerControls && (
+        <div
+          data-navbar-center-occupant
+          className="mx-2 flex shrink-0 items-center justify-center [-webkit-app-region:no-drag]">
+          {centerControls}
+        </div>
+      )}
+      <div
+        data-navbar-right-occupant
+        className={centerControls ? 'flex flex-1 shrink-0 items-center justify-end' : 'flex shrink-0 items-center'}>
         {activeAgent && <Tools>{tools}</Tools>}
       </div>
     </div>

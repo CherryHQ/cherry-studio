@@ -6,12 +6,10 @@ import type { ChatRouteSearch } from '@renderer/pages/home/routeSearch'
 const mocks = vi.hoisted(() => ({
   resolveAgentEntrySessionId: vi.fn(),
   resolveAgentEntrySessionIdForAgent: vi.fn(),
-  resolveChatEntryTopicId: vi.fn(),
-  resolveChatEntryTopicIdForAssistant: vi.fn()
+  resolveAgentEntrySessionIdForMode: vi.fn()
 }))
 
 vi.mock('@renderer/pages/agents/AgentPage', () => ({ default: () => null }))
-vi.mock('@renderer/pages/home/HomePage', () => ({ default: () => null }))
 vi.mock('@renderer/utils/conversationEntry', () => mocks)
 
 import { Route as AgentRoute } from '../agents'
@@ -24,23 +22,22 @@ const agentBeforeLoad = AgentRoute.options.beforeLoad as EntryBeforeLoad<AgentRo
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.resolveChatEntryTopicId.mockResolvedValue(null)
   mocks.resolveAgentEntrySessionId.mockResolvedValue(null)
-  mocks.resolveChatEntryTopicIdForAssistant.mockResolvedValue(null)
   mocks.resolveAgentEntrySessionIdForAgent.mockResolvedValue(null)
+  mocks.resolveAgentEntrySessionIdForMode.mockResolvedValue(null)
 })
 
 describe('conversation entry route guards', () => {
-  it('resolves the entry target for a bare chat entry', async () => {
-    mocks.resolveChatEntryTopicId.mockResolvedValue('topic-last')
-
+  it('redirects a bare /app/chat entry to /app/agents in chat mode', async () => {
     await expect(chatBeforeLoad({ search: {} })).rejects.toMatchObject({
-      options: { to: '/app/chat', search: { topicId: 'topic-last' }, replace: true }
+      options: { to: '/app/agents', search: { mode: 'chat' }, replace: true }
     })
   })
 
-  it('does not resolve a chat entry that already carries a topic id', async () => {
-    await expect(chatBeforeLoad({ search: { topicId: 'topic-a' } })).resolves.toBeUndefined()
+  it('redirects a /app/chat entry carrying topicId to /app/agents sessionId', async () => {
+    await expect(chatBeforeLoad({ search: { topicId: 'topic-a' } })).rejects.toMatchObject({
+      options: { to: '/app/agents', search: { sessionId: 'topic-a' }, replace: true }
+    })
   })
 
   it('resolves the entry target for a bare agent entry', async () => {
@@ -49,6 +46,19 @@ describe('conversation entry route guards', () => {
     await expect(agentBeforeLoad({ search: {} })).rejects.toMatchObject({
       options: { to: '/app/agents', search: { sessionId: 'session-last' }, replace: true }
     })
+  })
+
+  it('resolves mode-scoped sessions when /app/agents enters with mode=chat|work', async () => {
+    mocks.resolveAgentEntrySessionIdForMode.mockResolvedValue('session-chat')
+
+    await expect(agentBeforeLoad({ search: { mode: 'chat' } })).rejects.toMatchObject({
+      options: { to: '/app/agents', search: { sessionId: 'session-chat' }, replace: true }
+    })
+    expect(mocks.resolveAgentEntrySessionIdForMode).toHaveBeenCalledWith('chat')
+  })
+
+  it('falls through bare when /app/agents mode=chat has no matching sessions yet', async () => {
+    await expect(agentBeforeLoad({ search: { mode: 'chat' } })).resolves.toBeUndefined()
   })
 
   it('does not resolve an agent entry that already carries a session id', async () => {
@@ -77,16 +87,18 @@ describe('conversation entry route guards', () => {
     await expect(agentBeforeLoad({ search: { intent: 'feedback' } })).resolves.toBeUndefined()
   })
 
-  it('resolves an assistant-scoped topic for a sidebar assistant entry', async () => {
-    mocks.resolveChatEntryTopicIdForAssistant.mockResolvedValue('topic-assistant')
+  it('redirects a /app/chat assistantId entry to the resolved agent session when present', async () => {
+    mocks.resolveAgentEntrySessionIdForAgent.mockResolvedValue('session-assistant')
 
     await expect(chatBeforeLoad({ search: { assistantId: 'assistant-1' } })).rejects.toMatchObject({
-      options: { to: '/app/chat', search: { topicId: 'topic-assistant' }, replace: true }
+      options: { to: '/app/agents', search: { sessionId: 'session-assistant' }, replace: true }
     })
   })
 
-  it('falls through bare when the assistant has no topics', async () => {
-    await expect(chatBeforeLoad({ search: { assistantId: 'assistant-1' } })).resolves.toBeUndefined()
+  it('redirects a /app/chat assistantId entry without sessions to /app/agents agentId in chat mode', async () => {
+    await expect(chatBeforeLoad({ search: { assistantId: 'assistant-1' } })).rejects.toMatchObject({
+      options: { to: '/app/agents', search: { agentId: 'assistant-1', mode: 'chat' }, replace: true }
+    })
   })
 
   it('resolves an agent-scoped session for a sidebar agent entry', async () => {

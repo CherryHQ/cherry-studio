@@ -49,6 +49,34 @@ export async function resolveAgentEntrySessionId(): Promise<string | null> {
   return session?.id ?? null
 }
 
+function isUserWorkspaceAgentSession(session: {
+  workspaceId?: string | null
+  workspace?: { type?: string } | null
+}): boolean {
+  return Boolean(session.workspaceId) && session.workspace?.type !== 'system'
+}
+
+export async function resolveAgentEntrySessionIdForMode(mode: 'chat' | 'work'): Promise<string | null> {
+  const matchesMode = (session: { workspaceId?: string | null; workspace?: { type?: string } | null }) =>
+    mode === 'work' ? isUserWorkspaceAgentSession(session) : !isUserWorkspaceAgentSession(session)
+
+  const lastUsedSessionId = cacheService.getPersist('ui.agent.last_used_session_id')
+  if (lastUsedSessionId) {
+    try {
+      const session = await dataApiService.get(`/agent-sessions/${lastUsedSessionId}`, {
+        query: { excludeTaskSessions: true }
+      })
+      if (matchesMode(session)) return lastUsedSessionId
+    } catch (error) {
+      if (!isDataApiNotFoundError(error)) throw error
+    }
+  }
+
+  const { items } = await dataApiService.get('/agent-sessions', { query: { limit: 100 } })
+  const match = items.find((session) => matchesMode(session))
+  return match?.id ?? null
+}
+
 /**
  * Entity-scoped variants used by the sidebar entries: resolve the most recent
  * conversation of one specific assistant / agent. They intentionally ignore the

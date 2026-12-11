@@ -68,7 +68,9 @@ import {
   AgentTaskProgressCapsule,
   useAgentRightPaneActions
 } from './components/AgentRightPane'
+import { ConversationModeSwitch } from './components/ConversationModeSwitch'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
+import type { AgentConversationMode } from './routeSearch'
 import type { CreateAgentSessionDefaults } from './types'
 import { type AgentChatRuntimeState, useAgentChatRuntimeState } from './useAgentChatRuntimeState'
 import type { AgentConversationBootstrap } from './useAgentConversationBootstrap'
@@ -165,6 +167,8 @@ interface AgentChatProps {
   onSessionPaneOpenChange?: (open: boolean) => void
   sessionPaneUserOpenIntentSeq?: number
   composerLaunchOptions?: AgentComposerLaunchOptions
+  conversationMode?: AgentConversationMode
+  onConversationModeChange?: (mode: AgentConversationMode) => void
 }
 
 interface AgentChatLayoutProps {
@@ -234,7 +238,9 @@ const AgentChat = ({
   sessionPaneOpen,
   onSessionPaneOpenChange,
   sessionPaneUserOpenIntentSeq,
-  composerLaunchOptions
+  composerLaunchOptions,
+  conversationMode,
+  onConversationModeChange
 }: AgentChatProps) => {
   const { t } = useTranslation()
   const [messageStyle] = usePreference('chat.message.style')
@@ -479,6 +485,10 @@ const AgentChat = ({
   let center: ReactNode
   let sidePanel: ReactNode
   let centerClassName = centerSurface?.className
+  const modeSwitcher =
+    conversationMode && onConversationModeChange ? (
+      <ConversationModeSwitch value={conversationMode} onValueChange={onConversationModeChange} />
+    ) : undefined
 
   if (centerSurface) {
     center = centerSurface.content
@@ -486,6 +496,7 @@ const AgentChat = ({
     topBar = (
       <AgentChatNavbar
         activeAgent={null}
+        centerControls={modeSwitcher}
         showSidebarControls={showResourceListControls}
         sidebarOpen={sidebarOpen}
         onSidebarToggle={onSidebarToggle}
@@ -506,6 +517,7 @@ const AgentChat = ({
     topBar = (
       <AgentChatNavbar
         activeAgent={null}
+        centerControls={modeSwitcher}
         showSidebarControls={showResourceListControls}
         sidebarOpen={sidebarOpen}
         onSidebarToggle={onSidebarToggle}
@@ -516,6 +528,7 @@ const AgentChat = ({
     topBar = (
       <AgentChatNavbar
         activeAgent={null}
+        centerControls={modeSwitcher}
         showSidebarControls={showResourceListControls}
         sidebarOpen={sidebarOpen}
         onSidebarToggle={onSidebarToggle}
@@ -527,6 +540,7 @@ const AgentChat = ({
       <AgentChatNavbar
         className="min-w-0"
         activeAgent={activeAgent ?? null}
+        centerControls={modeSwitcher}
         conversationControls={
           activeAgent ? (
             <AgentTopBarControls
@@ -544,6 +558,7 @@ const AgentChat = ({
               shouldAutoSelectCreatedAgent
               agentTriggerMode={isEmptyConversation ? 'selector' : 'edit'}
               canChangeModel
+              showWorkspaceControl={conversationMode !== 'chat'}
               onAgentChange={handleSessionAgentChange}
               onModelSelect={(model) => handleAgentModelChange(model, true)}
               onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
