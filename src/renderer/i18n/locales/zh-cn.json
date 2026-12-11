@@ -6502,6 +6502,7 @@
   "settings.shortcuts.prev_topic": "上一个话题",
   "settings.shortcuts.print": "打印",
   "settings.shortcuts.quick_assistant": "快捷助手",
+  "settings.shortcuts.quick_open_file": "快速打开工作区文件",
   "settings.shortcuts.rename_topic": "重命名对话",
   "settings.shortcuts.reset": "重置",
   "settings.shortcuts.reset_defaults_confirm": "确定要重置所有快捷键吗？",

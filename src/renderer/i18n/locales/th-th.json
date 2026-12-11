@@ -6502,6 +6502,7 @@
   "settings.shortcuts.prev_topic": "สนทนาก่อนหน้า",
   "settings.shortcuts.print": "พิมพ์",
   "settings.shortcuts.quick_assistant": "ผู้ช่วยด่วน",
+  "settings.shortcuts.quick_open_file": "เปิดไฟล์ในพื้นที่ทำงานอย่างรวดเร็ว",
   "settings.shortcuts.rename_topic": "เปลี่ยนชื่อสนทนา",
   "settings.shortcuts.reset": "รีเซ็ต",
   "settings.shortcuts.reset_defaults_confirm": "แน่ใจหรือไม่ว่าต้องการรีเซ็ตแป้นพิมพ์ลัดทั้งหมด?",

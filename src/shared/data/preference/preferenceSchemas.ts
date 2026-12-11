@@ -615,6 +615,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'shortcut.agent.workspace.open': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
+    'shortcut.agent.workspace.quick_open': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
     'shortcut.app.fullscreen.exit': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
     'shortcut.app.print': PreferenceTypes.PreferenceShortcutType
@@ -1043,6 +1045,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.voice.speech.voice_id': '',
     'menu.presentation_mode': 'cherry',
     'shortcut.agent.workspace.open': { binding: ['CommandOrControl', 'O'], enabled: true },
+    'shortcut.agent.workspace.quick_open': { binding: ['CommandOrControl', 'P'], enabled: true },
     'shortcut.app.fullscreen.exit': { binding: ['Escape'], enabled: true },
     'shortcut.app.print': { binding: ['CommandOrControl', 'P'], enabled: true },
     'shortcut.app.search': { binding: ['CommandOrControl', 'Shift', 'F'], enabled: true },

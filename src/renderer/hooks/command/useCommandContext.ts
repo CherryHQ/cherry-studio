@@ -12,6 +12,7 @@ export type RendererCommandContextKey =
   | 'feature.quick_assistant.enabled'
   | 'feature.selection.enabled'
   | 'feature.screenshot.enabled'
+  | 'agent.workspace.active'
   | 'chat.active'
   | 'topic.exists'
   | 'input.composing'

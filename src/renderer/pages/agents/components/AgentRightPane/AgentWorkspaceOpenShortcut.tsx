@@ -6,7 +6,15 @@ import { usePreferredExternalOpenTarget } from '@renderer/hooks/useExternalOpenT
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 
-export function AgentWorkspaceOpenShortcut({ workspacePath }: { workspacePath: string }) {
+import { WorkspaceFilePicker } from './WorkspaceFilePicker'
+
+export function AgentWorkspaceOpenShortcut({
+  workspacePath,
+  onOpenFile
+}: {
+  workspacePath: string
+  onOpenFile?: (relativePath: string) => void
+}) {
   const { t } = useTranslation()
   const isActiveTab = useIsActiveTab()
   const { selectedTarget, openTarget } = usePreferredExternalOpenTarget(workspacePath, 'directory')
@@ -24,5 +32,7 @@ export function AgentWorkspaceOpenShortcut({ workspacePath }: { workspacePath: s
     { enabled: isActiveTab && !!selectedTarget }
   )
 
-  return null
+  return isActiveTab && onOpenFile ? (
+    <WorkspaceFilePicker key={workspacePath} workspacePath={workspacePath} onOpenFile={onOpenFile} />
+  ) : null
 }
