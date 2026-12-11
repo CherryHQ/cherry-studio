@@ -15,6 +15,7 @@ import {
 import type { AccountPullRequestDetail, PrReactionContent, PullRequestReviewThread } from '../server/rpcContract'
 import { EditButton, InlineMarkdownEditor } from './GitHubPrInlineEditors'
 import { GitHubPrReactionBar } from './GitHubPrReactions'
+import type { PrRefTarget } from './GitHubPrStackBar'
 import { formatRelativeTime, SmallAvatar } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { buildConversation, isBotLogin } from './prReviewLogic'
@@ -107,6 +108,7 @@ export function ThreadCard({
   onReplyThread,
   onResolveThread,
   onOpenUrl,
+  onOpenPr,
   onOpenFile,
   actions,
   t
@@ -124,6 +126,7 @@ export function ThreadCard({
   readonly onReplyThread: () => Promise<void>
   readonly onResolveThread: () => Promise<void>
   readonly onOpenUrl: (url: string) => void
+  readonly onOpenPr?: (ref: PrRefTarget) => void
   /** Makes the file path a link that opens the file at the thread's line. */
   readonly onOpenFile?: (path: string, line: number | null) => void
   readonly actions?: React.ReactNode
@@ -253,7 +256,7 @@ export function ThreadCard({
               t={t}
             />
           ) : (
-            <IssueMarkdownBody content={comment.body} onOpenUrl={onOpenUrl} />
+            <IssueMarkdownBody content={comment.body} onOpenUrl={onOpenUrl} onOpenPr={onOpenPr} />
           )}
           {onReact && (
             <GitHubPrReactionBar
@@ -297,6 +300,7 @@ export function GitHubPrConversation({
   onEditComment,
   onReact,
   onOpenUrl,
+  onOpenPr,
   t
 }: {
   readonly detail: AccountPullRequestDetail
@@ -308,6 +312,7 @@ export function GitHubPrConversation({
   readonly onEditComment: (commentId: string, kind: 'issue' | 'review', body: string) => Promise<boolean>
   readonly onReact: (subjectId: string, content: PrReactionContent, add: boolean) => void
   readonly onOpenUrl: (url: string) => void
+  readonly onOpenPr?: (ref: PrRefTarget) => void
   readonly t: TranslateFn
 }) {
   const [showBots, setShowBots] = useState(true)
@@ -400,6 +405,7 @@ export function GitHubPrConversation({
                   onReplyThread={() => onReplyThread(item.id)}
                   onResolveThread={() => onResolveThread(item.thread)}
                   onOpenUrl={onOpenUrl}
+                  onOpenPr={onOpenPr}
                   t={t}
                 />
               )
@@ -418,7 +424,7 @@ export function GitHubPrConversation({
                     onOpenUrl={onOpenUrl}
                     t={t}
                   />
-                  <IssueMarkdownBody content={rev.body} onOpenUrl={onOpenUrl} />
+                  <IssueMarkdownBody content={rev.body} onOpenUrl={onOpenUrl} onOpenPr={onOpenPr} />
                 </div>
               )
             }
@@ -450,7 +456,7 @@ export function GitHubPrConversation({
                     t={t}
                   />
                 ) : (
-                  <IssueMarkdownBody content={comment.body} onOpenUrl={onOpenUrl} />
+                  <IssueMarkdownBody content={comment.body} onOpenUrl={onOpenUrl} onOpenPr={onOpenPr} />
                 )}
                 <GitHubPrReactionBar
                   reactions={comment.reactions}

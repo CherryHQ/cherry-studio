@@ -12,6 +12,7 @@ import {
   ExternalLink,
   GitBranch,
   GitPullRequest,
+  Layers,
   LayoutList,
   Loader2,
   RefreshCw,
@@ -83,11 +84,20 @@ import { GitHubPrFiltersMenu } from './GitHubPrFiltersMenu'
 import { GitHubPrPrimaryAction, GitHubPrUpdateBranch } from './GitHubPrHeaderControls'
 import { EditButton, InlineMarkdownEditor, InlineTitleEditor } from './GitHubPrInlineEditors'
 import { GitHubPrLabelPicker, GitHubPrReviewerPicker } from './GitHubPrMetaPickers'
+import { GitHubPrStackBar, type PrRefTarget } from './GitHubPrStackBar'
 import { formatRelativeTime, GitHubLabelBadge, MERGED_TEXT_CLASS, PrStateIcon, SmallAvatar } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { DEFAULT_PR_CLIENT_FILTERS, extractPrFilterFacets, filterPrItems, type PrClientFilters } from './prFilterLogic'
 import type { PendingReviewComment } from './prReviewDraftStore'
 import { applyReactionToggle, toggleMarkdownTask } from './prReviewLogic'
+import {
+  buildPrStackIndex,
+  buildStackedListRows,
+  buildStackGroups,
+  detailToStackItem,
+  getStackForKey,
+  type StackedListRow
+} from './prStackLogic'
 
 interface PrTabRef {
   readonly key: string
@@ -176,8 +186,9 @@ function mergeKnownRepos(prev: readonly string[], data: AccountPullRequestInbox)
   return changed ? [...nextSet] : prev
 }
 
-const VIEW_LABEL_KEYS: Record<'grouped' | 'flat', string> = {
+const VIEW_LABEL_KEYS: Record<'grouped' | 'stack' | 'flat', string> = {
   grouped: 'inbox.view.grouped',
+  stack: 'inbox.view.stack',
   flat: 'inbox.view.flat'
 }
 
@@ -207,7 +218,7 @@ export function GitHubPrInboxPage() {
   const [sort, setSort] = useState<AccountPrSort>('updated')
   const [clientFilters, setClientFilters] = useState<PrClientFilters>(DEFAULT_PR_CLIENT_FILTERS)
   const [knownRepos, setKnownRepos] = useState<readonly string[]>([])
-  const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped')
+  const [viewMode, setViewMode] = useState<'grouped' | 'stack' | 'flat'>('grouped')
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
 
   // Right-pane tabs + details
@@ -521,7 +532,7 @@ export function GitHubPrInboxPage() {
     [client, notify, t]
   )
 
-  const prefetchPr = useIntentPrefetch<AccountPullRequestItem>((item) => {
+  const prefetchPr = useIntentPrefetch<PrRefTarget>((item) => {
     const key = prDetailCacheKey(item.owner, item.repo, item.number)
     const existing = prDetailCache.get(key)
     if (existing && !existing.isStale) return
@@ -536,6 +547,18 @@ export function GitHubPrInboxPage() {
       })
       .catch(() => {})
   }, 150)
+
+  const openPrRef = useCallback((ref: PrRefTarget) => {
+    const key = prTabKey(ref.owner, ref.repo, ref.number)
+    setOpenTabs((prev) =>
+      prev.some((tab) => tab.key === key)
+        ? prev
+        : [...prev, { key, owner: ref.owner, repo: ref.repo, number: ref.number }]
+    )
+    setActiveKey(key)
+  }, [])
+
+  const selectPr = (item: AccountPullRequestItem) => openPrRef(item)
 
   const activeTab = useMemo(() => openTabs.find((tab) => tab.key === activeKey) ?? null, [activeKey, openTabs])
   const activeDetail = activeKey ? (detailsByKey[activeKey] ?? null) : null
@@ -559,16 +582,6 @@ export function GitHubPrInboxPage() {
     if (!activeTab || detailTab !== 'code') return
     void loadDiff(activeTab, activeCommitOid)
   }, [activeCommitOid, activeTab, detailTab, loadDiff])
-
-  const selectPr = (item: AccountPullRequestItem) => {
-    const key = prTabKey(item.owner, item.repo, item.number)
-    setOpenTabs((prev) =>
-      prev.some((tab) => tab.key === key)
-        ? prev
-        : [...prev, { key, owner: item.owner, repo: item.repo, number: item.number }]
-    )
-    setActiveKey(key)
-  }
 
   const closePrTab = (key: string) => {
     setOpenTabs((prev) => {
@@ -936,15 +949,40 @@ export function GitHubPrInboxPage() {
   const filterFacets = useMemo(() => extractPrFilterFacets(inbox?.items ?? [], knownRepos), [inbox?.items, knownRepos])
   const filteredItems = useMemo(() => filterPrItems(inbox?.items ?? [], clientFilters), [clientFilters, inbox?.items])
 
+  const stackIndex = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof detailToStackItem>>()
+    for (const item of inbox?.items ?? []) {
+      map.set(prTabKey(item.owner, item.repo, item.number), item)
+    }
+    for (const detail of Object.values(detailsByKey)) {
+      const key = prTabKey(detail.owner, detail.repo, detail.number)
+      if (!map.has(key)) map.set(key, detailToStackItem(detail))
+    }
+    return buildPrStackIndex([...map.values()])
+  }, [detailsByKey, inbox?.items])
+
+  const activeStack = useMemo(() => getStackForKey(stackIndex, activeKey), [activeKey, stackIndex])
+  const activeParentNode = useMemo(() => {
+    if (!activeKey) return null
+    const parentKey = stackIndex.parentByKey.get(activeKey)
+    return parentKey ? (stackIndex.nodeByKey.get(parentKey) ?? null) : null
+  }, [activeKey, stackIndex])
+
   const groupedSections = useMemo(() => {
     const visibleCategories = filter === 'all' ? CATEGORY_ORDER : ([filter] as const)
     return visibleCategories
-      .map((cat) => ({
-        category: cat,
-        items: filteredItems.filter((item) => item.categories.includes(cat))
-      }))
+      .map((cat) => {
+        const items = filteredItems.filter((item) => item.categories.includes(cat))
+        return {
+          category: cat,
+          items,
+          rows: buildStackedListRows(items, stackIndex)
+        }
+      })
       .filter((section) => section.items.length > 0)
-  }, [filter, filteredItems])
+  }, [filter, filteredItems, stackIndex])
+
+  const stackViewGroups = useMemo(() => buildStackGroups(filteredItems, stackIndex), [filteredItems, stackIndex])
 
   const effectiveMergeMethod: PrMergeMethod = useMemo(() => {
     if (!activeDetail) return mergeMethod
@@ -1000,9 +1038,14 @@ export function GitHubPrInboxPage() {
     )
   }
 
-  const renderPrCard = (item: AccountPullRequestItem) => {
+  const renderPrCard = (item: AccountPullRequestItem, rowMeta?: StackedListRow) => {
     const key = prTabKey(item.owner, item.repo, item.number)
     const isSelected = key === activeKey
+    const stackNode = stackIndex.nodeByKey.get(key)
+    const stackPos = rowMeta?.stackPosition ?? stackNode?.position ?? null
+    const stackTotal = rowMeta?.stackTotal ?? stackNode?.total ?? null
+    const depth = rowMeta?.depth ?? 0
+    const indentPx = Math.min(depth, 3) * 14
     const readyToMerge =
       item.state === 'OPEN' &&
       !item.isDraft &&
@@ -1011,56 +1054,72 @@ export function GitHubPrInboxPage() {
       item.mergeable === 'MERGEABLE'
 
     return (
-      <button
-        key={key}
-        type="button"
-        onClick={() => selectPr(item)}
-        onMouseEnter={() => prefetchPr.schedule(item)}
-        onFocus={() => prefetchPr.schedule(item)}
-        onMouseLeave={prefetchPr.cancel}
-        className={`flex w-full flex-col gap-1.5 rounded-lg px-3 py-2.5 text-left transition-colors ${
-          isSelected
-            ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
-            : 'text-foreground hover:bg-resource-list-row-hover'
-        }`}>
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <PrStateIcon state={item.state} isDraft={item.isDraft} />
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
-            <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
+      <div key={key} style={indentPx > 0 ? { paddingLeft: `${indentPx}px` } : undefined} className="relative">
+        {depth > 0 && (
+          <span
+            aria-hidden="true"
+            style={{ left: `${indentPx - 7}px` }}
+            className="absolute top-1.5 bottom-1.5 w-px bg-border"
+          />
+        )}
+        <button
+          type="button"
+          onClick={() => selectPr(item)}
+          onMouseEnter={() => prefetchPr.schedule(item)}
+          onFocus={() => prefetchPr.schedule(item)}
+          onMouseLeave={prefetchPr.cancel}
+          className={`flex w-full flex-col gap-1.5 rounded-lg px-3 py-2.5 text-left transition-colors ${
+            isSelected
+              ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+              : 'text-foreground hover:bg-resource-list-row-hover'
+          }`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <PrStateIcon state={item.state} isDraft={item.isDraft} />
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
+              <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
+              <ChecksGlyph state={item.checksState} passed={item.checksPassed} total={item.checksTotal} />
+              <ReviewDecisionGlyph decision={item.reviewDecision} />
+              <span className="text-success">+{item.additions}</span>
+              <span className="text-error">−{item.deletions}</span>
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
-            <ChecksGlyph state={item.checksState} passed={item.checksPassed} total={item.checksTotal} />
-            <ReviewDecisionGlyph decision={item.reviewDecision} />
-            <span className="text-success">+{item.additions}</span>
-            <span className="text-error">−{item.deletions}</span>
-          </div>
-        </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-            <SmallAvatar login={item.author} avatarUrl={item.authorAvatarUrl} size={14} />
-            <span className="shrink-0 truncate max-w-24">{item.author}</span>
-            <span className="truncate">{item.nameWithOwner}</span>
-            {readyToMerge && (
-              <Badge
-                variant="outline"
-                className="h-4 shrink-0 border-success-border bg-success-subtle px-1.5 text-[10px] text-success-subtle-foreground">
-                {t('inbox.badge.ready_to_merge')}
-              </Badge>
-            )}
-            {item.isDraft && (
-              <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px]">
-                {t('pr.state.draft')}
-              </Badge>
-            )}
-            {item.labels.slice(0, 2).map((label) => (
-              <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="xs" />
-            ))}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+              <SmallAvatar login={item.author} avatarUrl={item.authorAvatarUrl} size={14} />
+              <span className="shrink-0 truncate max-w-24">{item.author}</span>
+              <span className="truncate">{item.nameWithOwner}</span>
+              {stackPos && stackTotal && stackTotal > 1 && (
+                <Badge
+                  variant="outline"
+                  className="h-4 shrink-0 gap-0.5 border-info-border bg-info-subtle px-1 font-mono text-[10px] tabular-nums text-info-subtle-foreground">
+                  <Layers className="size-2.5" />
+                  <span>{t('inbox.stack.badge', { position: stackPos, total: stackTotal })}</span>
+                </Badge>
+              )}
+              {readyToMerge && (
+                <Badge
+                  variant="outline"
+                  className="h-4 shrink-0 border-success-border bg-success-subtle px-1.5 text-[10px] text-success-subtle-foreground">
+                  {t('inbox.badge.ready_to_merge')}
+                </Badge>
+              )}
+              {item.isDraft && (
+                <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px]">
+                  {t('pr.state.draft')}
+                </Badge>
+              )}
+              {item.labels.slice(0, 2).map((label) => (
+                <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="xs" />
+              ))}
+            </div>
+            <span className="shrink-0">{formatRelativeTime(item.updatedAt, t)}</span>
           </div>
-          <span className="shrink-0">{formatRelativeTime(item.updatedAt, t)}</span>
-        </div>
-      </button>
+        </button>
+      </div>
     )
   }
 
@@ -1150,6 +1209,12 @@ export function GitHubPrInboxPage() {
                     />
                     <span>{t('inbox.view.grouped_label')}</span>
                   </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setViewMode('stack')} className="gap-2">
+                    <span
+                      className={`size-1.5 rounded-full ${viewMode === 'stack' ? 'bg-primary' : 'bg-transparent'}`}
+                    />
+                    <span>{t('inbox.view.stack_label')}</span>
+                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => setViewMode('flat')} className="gap-2">
                     <span
                       className={`size-1.5 rounded-full ${viewMode === 'flat' ? 'bg-primary' : 'bg-transparent'}`}
@@ -1170,9 +1235,13 @@ export function GitHubPrInboxPage() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}
+                  onClick={() => setViewMode((v) => (v === 'grouped' ? 'stack' : v === 'stack' ? 'flat' : 'grouped'))}
                   className="font-medium text-link hover:underline">
-                  {viewMode === 'grouped' ? t('inbox.view.flat_label') : t('inbox.view.grouped_label')}
+                  {viewMode === 'grouped'
+                    ? t('inbox.view.stack_label')
+                    : viewMode === 'stack'
+                      ? t('inbox.view.flat_label')
+                      : t('inbox.view.grouped_label')}
                 </button>
               </div>
             )}
@@ -1236,14 +1305,65 @@ export function GitHubPrInboxPage() {
                         </button>
                         {!collapsed && (
                           <div className="space-y-0.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
-                            {section.items.map(renderPrCard)}
+                            {section.rows.map((row) => renderPrCard(row.item, row))}
                           </div>
                         )}
                       </div>
                     )
                   })
+                ) : viewMode === 'stack' ? (
+                  <>
+                    {stackViewGroups.stacks.map((group) => {
+                      const groupId = `stack:${group.rootKey}`
+                      const collapsed = Boolean(collapsedGroups[groupId])
+                      return (
+                        <div key={groupId} className="space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => setCollapsedGroups((prev) => ({ ...prev, [groupId]: !collapsed }))}
+                            aria-expanded={!collapsed}
+                            className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                            <ChevronRight
+                              className={`size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-200 ${collapsed ? '' : 'rotate-90'}`}
+                            />
+                            <Layers className="size-3.5 shrink-0 text-info" />
+                            <span className="truncate font-mono text-[11px] text-foreground">{group.baseBranch}</span>
+                            <span className="truncate text-[11px]">{group.nameWithOwner}</span>
+                            <span className="ml-auto shrink-0 tabular-nums text-[11px]">{group.rows.length}</span>
+                          </button>
+                          {!collapsed && (
+                            <div className="space-y-0.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
+                              {group.rows.map((row) => renderPrCard(row.item, row))}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                    {stackViewGroups.standalone.length > 0 && (
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollapsedGroups((prev) => ({ ...prev, 'stack:standalone': !prev['stack:standalone'] }))
+                          }
+                          aria-expanded={!collapsedGroups['stack:standalone']}
+                          className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                          <ChevronRight
+                            className={`size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-200 ${collapsedGroups['stack:standalone'] ? '' : 'rotate-90'}`}
+                          />
+                          <span>{t('inbox.stack.standalone')}</span>
+                          <span className="tabular-nums text-[11px]">{stackViewGroups.standalone.length}</span>
+                        </button>
+                        {!collapsedGroups['stack:standalone'] && (
+                          <div className="space-y-0.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
+                            {stackViewGroups.standalone.map((item) => renderPrCard(item))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
                 ) : (
-                  <div className="space-y-0.5">{filteredItems.map(renderPrCard)}</div>
+                  <div className="space-y-0.5">{filteredItems.map((item) => renderPrCard(item))}</div>
                 )}
 
                 {filteredItems.length > 0 && inbox?.hasNextPage && inbox.endCursor && (
@@ -1481,9 +1601,36 @@ export function GitHubPrInboxPage() {
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-1.5 text-muted-foreground">
-                        <Badge variant="outline" className="font-mono text-[11px]">
-                          {activeDetail.baseRefName}
-                        </Badge>
+                        {activeParentNode ? (
+                          <Tooltip
+                            content={t('inbox.stack.open_parent', { number: activeParentNode.item.number })}
+                            asChild>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPrRef({
+                                  owner: activeParentNode.item.owner,
+                                  repo: activeParentNode.item.repo,
+                                  number: activeParentNode.item.number
+                                })
+                              }
+                              onMouseEnter={() =>
+                                prefetchPr.schedule({
+                                  owner: activeParentNode.item.owner,
+                                  repo: activeParentNode.item.repo,
+                                  number: activeParentNode.item.number
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-info-border bg-info-subtle px-2 py-0.5 font-mono text-[11px] text-info-subtle-foreground transition-opacity hover:opacity-85">
+                              <span>{activeDetail.baseRefName}</span>
+                              <span>#{activeParentNode.item.number}</span>
+                            </button>
+                          </Tooltip>
+                        ) : (
+                          <Badge variant="outline" className="font-mono text-[11px]">
+                            {activeDetail.baseRefName}
+                          </Badge>
+                        )}
                         {activeDetail.state === 'OPEN' &&
                           activeDetail.mergeStateStatus === 'BEHIND' &&
                           activeDetail.viewerCanUpdateBranch && (
@@ -1570,6 +1717,16 @@ export function GitHubPrInboxPage() {
                       <ScrollArea className="min-h-0 flex-1">
                         <div className="p-6">
                           <TabsContent value="overview" className="m-0 space-y-5">
+                            {activeStack && activeKey && (
+                              <GitHubPrStackBar
+                                stack={activeStack}
+                                activeKey={activeKey}
+                                parentPr={activeParentNode?.item ?? null}
+                                onSelectPr={openPrRef}
+                                onPrefetchPr={prefetchPr.schedule}
+                                t={t}
+                              />
+                            )}
                             {/* Metadata grid */}
                             <div className="grid grid-cols-[96px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
                               <span className="inline-flex min-h-6 items-center text-muted-foreground">
@@ -1654,6 +1811,7 @@ export function GitHubPrInboxPage() {
                                       <IssueMarkdownBody
                                         content={activeDetail.body}
                                         onOpenUrl={openExternalUrl}
+                                        onOpenPr={openPrRef}
                                         onToggleTask={activeDetail.viewerCanUpdate ? handleToggleTask : undefined}
                                       />
                                     ) : (
@@ -1686,6 +1844,7 @@ export function GitHubPrInboxPage() {
                               onEditComment={handleEditComment}
                               onReact={handleReact}
                               onOpenUrl={openExternalUrl}
+                              onOpenPr={openPrRef}
                               t={t}
                             />
                             <GitHubPrCommentBox

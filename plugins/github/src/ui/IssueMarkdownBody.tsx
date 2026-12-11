@@ -2,6 +2,9 @@ import { type ComponentProps, type MouseEvent, useId, useMemo } from 'react'
 
 import { Checkbox, Markdown } from '@cherrystudio/ui'
 
+import type { PrRefTarget } from './GitHubPrStackBar'
+import { parseGitHubPrUrl } from './prStackLogic'
+
 interface HastNode {
   readonly type: string
   readonly tagName?: string
@@ -33,27 +36,36 @@ const REHYPE_PLUGINS = [rehypeTaskIndex]
 export function IssueMarkdownBody({
   content,
   onOpenUrl,
+  onOpenPr,
   onToggleTask
 }: {
   readonly content: string
   readonly onOpenUrl: (url: string) => void
+  readonly onOpenPr?: (ref: PrRefTarget) => void
   readonly onToggleTask?: (taskIndex: number, checked: boolean) => void
 }) {
   const id = useId()
   const components = useMemo(
     () => ({
-      a: ({ href, children, node: _node, ...rest }: ComponentProps<'a'> & { node?: unknown }) => (
-        <a
-          {...rest}
-          href={href}
-          onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-            event.preventDefault()
-            if (href) onOpenUrl(href)
-          }}>
-          {children}
-        </a>
-      ),
+      a: ({ href, children, node: _node, ...rest }: ComponentProps<'a'> & { node?: unknown }) => {
+        void _node
+        return (
+          <a
+            {...rest}
+            href={href}
+            onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+              event.preventDefault()
+              if (!href) return
+              const parsedPr = onOpenPr ? parseGitHubPrUrl(href) : null
+              if (parsedPr) onOpenPr?.(parsedPr)
+              else onOpenUrl(href)
+            }}>
+            {children}
+          </a>
+        )
+      },
       input: ({ node: _node, ...rest }: ComponentProps<'input'> & { node?: unknown }) => {
+        void _node
         if (rest.type !== 'checkbox') return <input {...rest} />
         const taskIndex = Number((rest as Record<string, unknown>)['data-task-index'])
         const interactive = Boolean(onToggleTask) && Number.isInteger(taskIndex)
@@ -68,7 +80,7 @@ export function IssueMarkdownBody({
         )
       }
     }),
-    [onOpenUrl, onToggleTask]
+    [onOpenPr, onOpenUrl, onToggleTask]
   )
 
   return (
