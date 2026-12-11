@@ -24,12 +24,14 @@ import { useTranslation } from 'react-i18next'
 import { Flex, Tooltip } from '@cherrystudio/ui'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import type { McpTool } from '@renderer/types/tool'
+import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import { PlaceholderShimmerText } from '../blocks/PlaceholderShimmerText'
-import { useOptionalMessageListUi } from '../MessageListProvider'
+import { useOptionalMessageListUi, useOptionalMessageRenderConfig } from '../MessageListProvider'
 import { AgentToolsType, TO_MARKDOWN_RUNTIME_TOOL_NAME } from './shared/agentToolTypes'
+import { GitBrandIcon, GitHubBrandIcon, NodeBrandIcon, NpmBrandIcon, PnpmBrandIcon } from './shared/CommandBrandIcons'
 import { type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
 
 type Translate = (key: string, options?: Record<string, string>) => string
@@ -539,17 +541,14 @@ const LabelContainer = ({ className, ...props }: ComponentPropsWithoutRef<'div'>
 )
 
 const ToolName = ({ className, ...props }: ComponentPropsWithoutRef<typeof Flex>) => (
-  <Flex
-    className={['min-w-0 max-w-full shrink items-center overflow-hidden', className].filter(Boolean).join(' ')}
-    {...props}
-  />
+  <Flex className={cn('min-w-0 max-w-full shrink items-center overflow-hidden', className)} {...props} />
 )
 
 const DESCRIPTION_CLASS =
   'inline-block min-w-0 max-w-full shrink truncate font-normal text-[13px] text-muted-foreground'
 
 const Description = ({ className, ...props }: ComponentPropsWithoutRef<'span'>) => (
-  <span className={[DESCRIPTION_CLASS, className].filter(Boolean).join(' ')} {...props} />
+  <span className={cn(DESCRIPTION_CLASS, className)} {...props} />
 )
 
 const STATS_CLASS = 'shrink-0 whitespace-nowrap font-normal text-[13px] text-muted-foreground'
@@ -558,7 +557,17 @@ const Stats = ({ className, ...props }: ComponentPropsWithoutRef<'span'>) => (
   <span className={[STATS_CLASS, className].filter(Boolean).join(' ')} {...props} />
 )
 
-const CommandPreview = ({ fullText, text }: { fullText: string; text: string }) => {
+const CommandPreview = ({ fullText, text, flat }: { fullText: string; text: string; flat?: boolean }) => {
+  if (flat) {
+    return (
+      <span
+        data-testid="tool-command-preview"
+        title={fullText}
+        className="min-w-0 shrink-[2] truncate text-[13px] text-foreground-tertiary">
+        {text}
+      </span>
+    )
+  }
   return (
     <code
       data-testid="tool-command-preview"
@@ -573,11 +582,48 @@ const StatusWrapper = ({ className, ...props }: ComponentPropsWithoutRef<'div'>)
   <div className={['ml-auto flex shrink-0 items-center', className].filter(Boolean).join(' ')} {...props} />
 )
 
-function getToolNameClassName(variant: ToolHeaderProps['variant']): string {
+const FLAT_DETAIL_CLASS = 'text-foreground-tertiary'
+
+const FlatSeparator = () => (
+  <span aria-hidden="true" className="shrink-0 text-foreground-tertiary">
+    ·
+  </span>
+)
+
+function useFlatLabel(variant: ToolHeaderProps['variant']): boolean {
+  const { flatToolSteps } = useOptionalMessageRenderConfig()
+  return variant === 'collapse-label' && flatToolSteps
+}
+
+const COMMAND_BRAND_ICONS: Array<[RegExp, FC<{ className?: string }>]> = [
+  [/^git$/, GitBrandIcon],
+  [/^gh$/, GitHubBrandIcon],
+  [/^pnpm$/, PnpmBrandIcon],
+  [/^(npm|npx)$/, NpmBrandIcon],
+  [/^node$/, NodeBrandIcon]
+]
+
+/** Brand mark of the program a shell command runs, skipping leading `cd` and env assignments. */
+export function getCommandKindIcon(command: string): FC<{ className?: string }> | undefined {
+  for (const segment of command.split(/&&|\|\||;|\|/)) {
+    const words = segment
+      .trim()
+      .split(/\s+/)
+      .filter((word) => word && !/^\w+=/.test(word))
+    const program = words[0]?.split('/').at(-1)
+    if (!program || program === 'cd') continue
+    return COMMAND_BRAND_ICONS.find(([pattern]) => pattern.test(program))?.[1]
+  }
+  return undefined
+}
+
+function getToolNameClassName(variant: ToolHeaderProps['variant'], flat = false): string {
   return [
     'items-center gap-1.5',
     variant === 'collapse-label' &&
+      !flat &&
       'font-normal text-muted-foreground group-hover/tool-group-trigger:text-foreground [&_.tool-icon]:text-foreground-tertiary',
+    flat && 'shrink-0 font-normal text-foreground',
     variant === 'standalone' && 'font-medium text-foreground [&_.tool-icon]:text-primary'
   ]
     .filter(Boolean)
@@ -617,10 +663,11 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
   const { isToolAutoApproved } = useOptionalMessageListUi() ?? {}
   const autoApproved = isToolAutoApproved?.(tool) ?? false
   const isIconBreathing = variant === 'collapse-label' && isActiveStatus(status)
+  const flat = useFlatLabel(variant)
 
   return (
     <Container>
-      <ToolName className={getToolNameClassName(variant)}>
+      <ToolName className={getToolNameClassName(variant, flat)}>
         <span className={getToolIconClassName(isIconBreathing)}>
           <Wrench size={14} />
         </span>
@@ -639,7 +686,8 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
           </Tooltip>
         )}
       </ToolName>
-      {description && <Description>{description}</Description>}
+      {flat && description && <FlatSeparator />}
+      {description && <Description className={flat ? FLAT_DETAIL_CLASS : undefined}>{description}</Description>}
       {stats && <Stats>{stats}</Stats>}
       {showStatus && status && (
         <StatusWrapper>
@@ -677,10 +725,19 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   const hasError = propHasError ?? toolResponse?.response?.isError === true
   const args = toolResponse?.arguments ?? propArgs
   const activity = getReadableToolActivity(toolName, args, isStreaming || isActiveStatus(status), t)
-  const displayLabel = propLabel ?? activity?.label ?? getAgentToolLabel(toolName, t)
-  const description = params ?? activity?.description ?? getToolDescription(toolName, args, t)
   const commandPreview = getCommandPreview(toolName, args)
   const isIconBreathing = variant === 'collapse-label' && isActiveStatus(status)
+  const flat = useFlatLabel(variant)
+  // Flat steps name a command by what ran, not by a guessed purpose; the raw command is the detail.
+  const flatCommandLabel =
+    flat && commandPreview
+      ? `${t('message.tools.flat.terminal')} ${t(isStreaming || isActiveStatus(status) ? 'message.tools.flat.running' : 'message.tools.flat.ran')}`
+      : undefined
+  const displayLabel = propLabel ?? flatCommandLabel ?? activity?.label ?? getAgentToolLabel(toolName, t)
+  const description = flatCommandLabel
+    ? undefined
+    : (params ?? activity?.description ?? getToolDescription(toolName, args, t))
+  const CommandKindIcon = flatCommandLabel && commandPreview ? getCommandKindIcon(commandPreview.fullText) : undefined
 
   const Container = variant === 'standalone' ? HeaderContainer : LabelContainer
 
@@ -701,8 +758,8 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   }
 
   return (
-    <Container>
-      <ToolName className={getToolNameClassName(variant)}>
+    <Container className={flat ? 'gap-1.5' : undefined}>
+      <ToolName className={getToolNameClassName(variant, flat)}>
         {variant !== 'collapse-label' && (
           <span className={getToolIconClassName(isIconBreathing)}>{propIcon || getAgentToolIcon(toolName)}</span>
         )}
@@ -712,8 +769,10 @@ const ToolHeader: FC<ToolHeaderProps> = ({
           <span className="name min-w-0 max-w-full truncate">{displayLabel}</span>
         )}
       </ToolName>
-      {description && <Description>{description}</Description>}
-      {commandPreview && <CommandPreview text={commandPreview.text} fullText={commandPreview.fullText} />}
+      {CommandKindIcon && <CommandKindIcon className="size-3.5 shrink-0" />}
+      {flat && (description || commandPreview) && <FlatSeparator />}
+      {description && <Description className={flat ? FLAT_DETAIL_CLASS : undefined}>{description}</Description>}
+      {commandPreview && <CommandPreview text={commandPreview.text} fullText={commandPreview.fullText} flat={flat} />}
       {stats && <Stats>{stats}</Stats>}
       {showStatus && status && (
         <StatusWrapper>

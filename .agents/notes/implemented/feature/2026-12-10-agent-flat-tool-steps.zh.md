@@ -1,0 +1,44 @@
+# Agent Note: Agent 会话的扁平工具步骤时间线
+
+Status: implemented
+
+[English](2026-12-10-agent-flat-tool-steps.md) | 中文
+
+## Problem
+
+Agent 的一轮回复会执行大量工具调用和思考。共享消息渲染器曾把它们显示为嵌套、可各自折叠的工具分组，每行是带边框的卡片；思考块使用独立的折叠样式；子代理调用被抽到底部的单独列表；回复结束后所有中间叙述和分组仍然铺在屏幕上。长的 Agent 回复难以浏览，最终回答被埋在大段过程 UI 之下。
+
+## Decision
+
+- `MessageRenderConfig.flatToolSteps`（`src/renderer/components/chat/messages/types.ts`）是一个展示开关，只由 `agentMessageListAdapter.tsx` 开启；右侧子代理 Flow 通过展开 Agent 配置继承它。Home 聊天保持 `false` 和嵌套分组，共享组件读取该开关而不是页面模式布尔值。
+- 开关开启时，`MessagePartsRenderer.tsx` 在投影条目路径（`renderNestedHistory`）和 addressed 布局路径（`AddressedHistoryRun`）上都直接渲染为行：没有嵌套 `ToolBlockGroup`，没有同类折叠。每行高 22px：`ToolStepStatusIcon`（完成、运行中、等待、失败、取消）、前景色标签、可选品牌 logo、`·` 以及弱化的单行摘要。各行挂在 `MessageProcessGroup.tsx` 中带边框方形折叠按钮下方的左侧导轨上；点击某行仍然展开原有的详情面板。
+- `ToolHeader.tsx` 将 shell 命令命名为 `终端命令 已运行|运行中`，以原始命令作为摘要，去掉推测的用途描述，并跳过开头的 `cd` 片段和环境变量赋值，根据第一个程序解析品牌 logo（`getCommandKindIcon`）：Git、GitHub CLI、pnpm、npm/npx 和 Node 的图形位于 `tools/shared/CommandBrandIcons.tsx`。在扁平行中，`AgentToolCallCard.tsx` 只在出错时保留状态文字，其 tooltip 带有错误信息。
+- `ThinkingBlock.tsx` 将 `已思考|思考中 · <预览>` 渲染为时间线中的一行，使用同样的状态标记且没有箭头。
+- Agent/Task 子代理调用在两条渲染路径上都保持时间顺序；其行仍然打开右侧 Flow。
+- 执行中的分组可以折叠且默认展开；结束的分组默认折叠，并忽略思考自动折叠偏好。展开分组时各行短暂依次出现（`animate-in`，间隔 30ms，最多 12 行），只在用户切换时触发，在减少动态效果设置下关闭。
+- 一轮回复和流都结束后，`TurnHistoryDisclosure` 把最终回答之前的所有内容折叠到 `用时 <时长>` 下；时长不含等待审批的时间，最后一个分组不再重复显示。
+- 运行期间，`PlaceholderBlock.tsx` 停留在回复底部，显示 3×3 点阵加载动画，工具运行时显示该工具的可读活动。
+- 新文案位于每个 renderer 语言文件的 `message.tools.flat.*` 下。
+
+## Alternatives considered
+
+- **只重新设计嵌套分组的样式：**仍然保留双层折叠（分组，再到子分组），长回复依旧难以浏览。
+- **专门的 `ProcessTimelineRow` 组件：**各行已经通过该开关共享同一套样式；新组件只增加一层间接，效果不变。
+- **同样应用到 Home 聊天：**Home 的回复较短，很少嵌套；改动它会扩大评审范围，收益不明确。
+- **为每个命令显示灰色的类型图标（搜索、文件、包）：**无色图标和品牌图标混在一起显得杂乱；只有能识别的程序才显示 logo。
+
+## Consequences
+
+- 已结束的 Agent 回复中的中间叙述在用户打开 `用时 <时长>` 之前是隐藏的；用户手动切换过的分组通过 `useMessageDisclosureState` 保留状态。
+- `ToolBlockGroup`、底部子任务列表和思考块箭头仍是 Home 的行为；去掉该开关即可恢复之前的 Agent 布局。
+- 品牌列表以外的程序不显示 logo，其他工具类型保留现有的语义标签。
+- 针对具体工具的状态条文案已实现，但没有在实际工具运行期间观察到；实时检查只看到了思考阶段的文案。
+
+## Verification
+
+- AC1 — `MessagePartsRenderer.test.tsx` 的 "lists flat tool steps as direct rows instead of a nested group"，以及默认配置下未改动的嵌套分组测试，加上 Agent 回复改动前后的 Electron 截图。
+- AC2 — `ToolHeader.test.ts` 覆盖 `cd`/环境变量/路径/管道处理和品牌映射；Electron 截图显示 Git 和 GitHub CLI 的 logo 以及原始命令摘要。
+- AC3 — `MessagePartsRenderer.test.tsx` 的 "keeps flat-step subagents inline in timeline order"。
+- AC4 — `MessagePartsRenderer.test.tsx` 的 "folds finished flat steps even when thinking auto-collapse is disabled"；展开过程中的 Electron 透明度采样从前几行依次读到 0.22 → 0.01 → 0，80ms 后所有行均为 1.00。
+- AC5 — `MessagePartsRenderer.test.tsx` 的 "folds a settled flat-step turn behind one header and keeps the final answer visible" 和 "does not fold the turn history outside flat steps"；Electron 截图显示 `用时 3 分钟 27 秒` 的折叠和展开状态。
+- AC6 — 实时运行的 Electron 截图显示运行中的时间线下方有点阵状态条。

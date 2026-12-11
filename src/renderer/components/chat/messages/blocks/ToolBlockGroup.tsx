@@ -1,6 +1,10 @@
 import {
   Brain,
   CalendarDays,
+  CircleCheck,
+  CircleHelp,
+  CircleStop,
+  CircleX,
   Database,
   FileSearch,
   FileText,
@@ -8,6 +12,7 @@ import {
   Globe,
   ImageIcon,
   ListChecks,
+  Loader2,
   type LucideIcon,
   Mail,
   Sparkles,
@@ -24,12 +29,14 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@c
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { useProjectionPart, useProjectionPartValue } from '@renderer/hooks/agent/useProjectionPart'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { getExternalToolDisplayTitle } from '@shared/ai/externalTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
+import { useOptionalMessageRenderConfig } from '../MessageListProvider'
 import MessageTools from '../tools/MessageTools'
 import { AgentToolsType } from '../tools/shared/agentToolTypes'
 import { getEffectiveStatus, type ToolStatus } from '../tools/shared/GenericTools'
@@ -635,10 +642,14 @@ function foldSameKindCalls(items: ToolRenderItem[], kindOf: (item: ToolRenderIte
 
 export const ToolBlockGroupContent = React.memo(({ items, scrollRef }: ToolBlockGroupContentProps) => {
   const { t } = useTranslation()
+  const { flatToolSteps } = useOptionalMessageRenderConfig()
   const kindOf = (item: ToolRenderItem) => getToolFoldTitle(item, t)
+  const folds = flatToolSteps ? items.map((item) => [item]) : foldSameKindCalls(items, kindOf)
   return (
-    <div ref={scrollRef} className="tool-block-group-content flex w-full flex-col gap-2">
-      {foldSameKindCalls(items, kindOf).map((fold) =>
+    <div
+      ref={scrollRef}
+      className={cn('tool-block-group-content flex w-full flex-col', flatToolSteps ? 'gap-0' : 'gap-2')}>
+      {folds.map((fold) =>
         fold.length === 1 ? (
           <ToolBlockGroupRow key={fold[0].id} item={fold[0]} />
         ) : (
@@ -656,13 +667,47 @@ export const ToolBlockGroupContent = React.memo(({ items, scrollRef }: ToolBlock
 })
 ToolBlockGroupContent.displayName = 'ToolBlockGroupContent'
 
+const TOOL_STEP_STATUS_ICON: Record<ToolStatus, { icon: LucideIcon; className: string }> = {
+  pending: { icon: Loader2, className: 'text-foreground-tertiary motion-safe:animate-spin' },
+  invoking: { icon: Loader2, className: 'text-foreground-tertiary motion-safe:animate-spin' },
+  streaming: { icon: Loader2, className: 'text-foreground-tertiary motion-safe:animate-spin' },
+  waiting: { icon: CircleHelp, className: 'text-warning' },
+  done: { icon: CircleCheck, className: 'text-success/80' },
+  error: { icon: CircleX, className: 'text-error' },
+  cancelled: { icon: CircleStop, className: 'text-foreground-tertiary' }
+}
+
+/** Leading status mark of a flat tool step row. */
+export function ToolStepStatusIcon({ status, hasError }: { status: ToolStatus; hasError?: boolean }) {
+  const { icon: Icon, className } = TOOL_STEP_STATUS_ICON[hasError ? 'error' : status]
+  return (
+    <span aria-hidden="true" data-testid="tool-step-status" className="flex h-[22px] shrink-0 items-center">
+      <Icon className={cn('size-3', className)} />
+    </span>
+  )
+}
+
 const ScopedToolItem = React.memo(function ScopedToolItem({ item }: { item: ToolRenderItem }) {
   const messageId = useMessagePartsScopeId()
+  const partsMap = usePartsMap()
+  const { flatToolSteps } = useOptionalMessageRenderConfig()
   const part = useProjectionPart(item.id, item.part)
   const response = part && part !== item.part ? buildToolResponseFromPart(part, item.id) : item.toolResponse
+  const toolResponse = response ?? item.toolResponse
+  const tool = <MessageTools toolResponse={toolResponse} />
   return (
     <ToolPartScopeProvider messageId={messageId} part={part}>
-      <MessageTools toolResponse={response ?? item.toolResponse} />
+      {flatToolSteps ? (
+        <div data-flat-step className="flex w-full min-w-0 items-start gap-2.5">
+          <ToolStepStatusIcon
+            status={getItemEffectiveStatus({ ...item, part: part ?? item.part, toolResponse }, partsMap)}
+            hasError={toolResponse.response?.isError === true}
+          />
+          <div className="min-w-0 flex-1">{tool}</div>
+        </div>
+      ) : (
+        tool
+      )}
     </ToolPartScopeProvider>
   )
 })

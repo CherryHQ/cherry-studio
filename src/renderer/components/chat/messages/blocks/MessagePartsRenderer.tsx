@@ -76,6 +76,7 @@ import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
 import MessageTools, { canRenderMessageTool } from '../tools/MessageTools'
 import { SessionResultCards } from '../tools/SessionResultCards'
 import { AgentToolsType, isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
+import { getReadableToolActivity } from '../tools/ToolHeader'
 import { hasPartParentToolCallId } from '../tools/toolParentMetadata'
 import {
   buildToolResponseFromPart,
@@ -123,7 +124,7 @@ import {
   projectLiveMessageParts
 } from './messagePartLayouts'
 import { ToolPartScopeProvider, useMessageParts, useMessagePartsScopeId } from './MessagePartsContext'
-import MessageProcessGroup from './MessageProcessGroup'
+import MessageProcessGroup, { TurnHistoryDisclosure } from './MessageProcessGroup'
 import { type CellRange, PartRange, PartRuns, reconcileResultCells } from './PartRange'
 import PlaceholderBlock, { type PlaceholderStatus } from './PlaceholderBlock'
 import RetryStatusBlock from './RetryStatusBlock'
@@ -399,6 +400,7 @@ interface RenderGroupedEntryOptions {
   enableAnimation?: boolean
   expandToolGroups?: boolean
   expandLiveToolGroups?: boolean
+  flatToolSteps?: boolean
   thoughtAutoCollapse?: boolean
   expandedTextPartIds?: ReadonlySet<string>
   messageCitations?: MessageCitations
@@ -1343,6 +1345,21 @@ function renderNestedHistory(
       return renderGroupedEntry(item.entry, message, false, options)
     }
 
+    if (options.flatToolSteps) {
+      return (
+        <React.Fragment key={`process-${message.id}-${item.key}`}>
+          {groupPartEntries(item.entries).map((entry) =>
+            renderGroupedEntry(entry, message, false, {
+              ...options,
+              enableAnimation: false,
+              reasoningDisplay: 'disclosure',
+              toolDisplay: 'content'
+            })
+          )}
+        </React.Fragment>
+      )
+    }
+
     if (options.toolDisplay !== 'disclosure') {
       return (
         <React.Fragment key={`process-${message.id}-${item.key}`}>
@@ -1591,59 +1608,64 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
   )
   const resultOptions = isActive ? activeResultRenderOptions : completedRenderOptions
   const openTextTailIndex = isActive && isStreamLive && !liveLayout ? findOpenTextTailIndex(entries) : null
+  const { flatToolSteps } = useMessageRenderConfig()
+  const foldsTurnHistory =
+    flatToolSteps && !isActive && !isStreamLive && (liveLayout ? !!liveLayout.history : boundary >= 0)
+
+  const history = liveLayout ? (
+    <AddressedProcessHistory
+      layout={liveLayout}
+      collapseHistory={collapseHistory}
+      isStreamLive={isStreamLive}
+      message={message}
+      options={renderOptions}
+    />
+  ) : (
+    items.slice(0, boundary + 1).map((item, position) => {
+      if (item.kind === 'part') {
+        return (
+          <MessageContentEntryView
+            key={item.key}
+            entry={item.entry}
+            enableAnimation={false}
+            isStreaming={false}
+            message={message}
+            renderOptions={resultOptions}
+          />
+        )
+      }
+      if (isActive) {
+        return (
+          <ActiveMessageProcess
+            key={item.key}
+            groupId={item.key}
+            collapseHistory={collapseHistory}
+            entries={item.entries}
+            hasTrailingContent={position < boundary || hasTrailingContent}
+            isLatest={position === boundary}
+            isStreamLive={isStreamLive}
+            message={message}
+            renderOptions={renderOptions}
+          />
+        )
+      }
+      return (
+        <CompletedProcessHistory
+          key={item.key}
+          groupId={item.key}
+          entries={item.entries}
+          collapseHistory={collapseHistory}
+          tail={position === boundary ? tail : undefined}
+          message={message}
+          options={completedRenderOptions}
+        />
+      )
+    })
+  )
 
   return (
     <>
-      {liveLayout ? (
-        <AddressedProcessHistory
-          layout={liveLayout}
-          collapseHistory={collapseHistory}
-          isStreamLive={isStreamLive}
-          message={message}
-          options={renderOptions}
-        />
-      ) : (
-        items.slice(0, boundary + 1).map((item, position) => {
-          if (item.kind === 'part') {
-            return (
-              <MessageContentEntryView
-                key={item.key}
-                entry={item.entry}
-                enableAnimation={false}
-                isStreaming={false}
-                message={message}
-                renderOptions={resultOptions}
-              />
-            )
-          }
-          if (isActive) {
-            return (
-              <ActiveMessageProcess
-                key={item.key}
-                groupId={item.key}
-                collapseHistory={collapseHistory}
-                entries={item.entries}
-                hasTrailingContent={position < boundary || hasTrailingContent}
-                isLatest={position === boundary}
-                isStreamLive={isStreamLive}
-                message={message}
-                renderOptions={renderOptions}
-              />
-            )
-          }
-          return (
-            <CompletedProcessHistory
-              key={item.key}
-              groupId={item.key}
-              entries={item.entries}
-              collapseHistory={collapseHistory}
-              tail={position === boundary ? tail : undefined}
-              message={message}
-              options={completedRenderOptions}
-            />
-          )
-        })
-      )}
+      {foldsTurnHistory ? <TurnHistoryDisclosure message={message}>{history}</TurnHistoryDisclosure> : history}
       <MessageResultParts
         key="results"
         addressed={liveLayout?.tail}
@@ -1673,10 +1695,10 @@ function CompletedProcessHistory({
   message: MessageListItem
   options: RenderGroupedEntryOptions
 }) {
-  const { expandToolSteps, thoughtAutoCollapse } = useMessageRenderConfig()
-  const reasoningSyncTarget = hasVisibleReasoningInCompletedHistory(entries, message.id)
-    ? !thoughtAutoCollapse
-    : undefined
+  const { expandToolSteps, flatToolSteps, thoughtAutoCollapse } = useMessageRenderConfig()
+  // Flat steps fold once the run settles; a thought is just one row there, so it never forces the group open.
+  const reasoningSyncTarget =
+    !flatToolSteps && hasVisibleReasoningInCompletedHistory(entries, message.id) ? !thoughtAutoCollapse : undefined
   const renderHistory = (isExpanded: boolean) =>
     isExpanded
       ? renderNestedHistory(entries, message, {
@@ -1706,7 +1728,7 @@ function CompletedProcessHistory({
       groupId={groupId}
       phase="completed"
       outcome={hasError ? 'error' : 'success'}
-      showElapsed={tail !== undefined}
+      showElapsed={!flatToolSteps && tail !== undefined}
       defaultExpanded={reasoningSyncTarget === true || (!isCompletedHistoryOversized(entries) && expandToolSteps)}
       syncExpanded={reasoningSyncTarget}
       message={message}
@@ -1826,8 +1848,14 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   auxiliary,
   liveLayout
 }: MessagePartsRendererContentProps) {
-  const { expandLiveToolSteps, expandToolSteps, subagentListTitle, thoughtAutoCollapse, userMessageDefaultExpanded } =
-    useMessageRenderConfig()
+  const {
+    expandLiveToolSteps,
+    expandToolSteps,
+    flatToolSteps,
+    subagentListTitle,
+    thoughtAutoCollapse,
+    userMessageDefaultExpanded
+  } = useMessageRenderConfig()
   const { openAgentToolFlow, isAgentToolFlowActive, openFile, previewFile, previewInputFile } = useMessageListActions()
   const hoistNonImageFiles = !!hoistAttachments && !!(previewInputFile || previewFile || openFile)
   const { t } = useTranslation()
@@ -1896,6 +1924,18 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     () => liveLayout?.status ?? getProcessingPlaceholderStatus(partEntries),
     [liveLayout?.status, partEntries]
   )
+  const placeholderDetail = useMemo(() => {
+    if (!flatToolSteps || placeholderStatus !== 'usingTools') return undefined
+    const entry = partEntries.findLast(({ part }) => isToolUIPart(part))
+    if (!entry) return undefined
+    const response = getCachedToolProjection(
+      entry.part,
+      entry.partId ?? `${message.id}-part-${entry.index}`
+    ).toolResponse
+    if (!response || ['done', 'error', 'cancelled'].includes(response.status)) return undefined
+    const activity = getReadableToolActivity(response.tool.name, response.arguments, true, t)
+    return activity && (activity.description ? `${activity.label} ${activity.description}` : activity.label)
+  }, [flatToolSteps, message.id, partEntries, placeholderStatus, t])
   const nextReportArtifactToolResponses = useMemo(
     () => getReportArtifactToolResponses(partEntries, message.id),
     [partEntries, message.id]
@@ -1948,7 +1988,8 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   const readOnlyFilePreviews = useStableReadOnlyFilePreviews(nextReadOnlyFilePreviews)
   const subagentEntries = useMemo(
     () =>
-      openAgentToolFlow
+      // Flat steps keep subagent calls in timeline order; their rows still open the right-pane flow.
+      openAgentToolFlow && !flatToolSteps
         ? displayProjection.entries.filter((entry) => {
             if (!isToolUIPart(entry.part)) return false
             const name = getCachedToolProjection(entry.part, entry.partId ?? `${message.id}-part-${entry.index}`)
@@ -1956,7 +1997,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
             return name === AgentToolsType.Agent || name === AgentToolsType.Task
           })
         : [],
-    [displayProjection.entries, message.id, openAgentToolFlow]
+    [displayProjection.entries, flatToolSteps, message.id, openAgentToolFlow]
   )
   const taskStatus = subagentEntries.length ? React.use(SubagentStatusContext) : undefined
   const subagentStatuses = subagentEntries.map(({ part, partId, index }) => {
@@ -2012,7 +2053,10 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   const showTrailingPlaceholder =
     isStreamLive &&
     !message.isBeforeLatestRunInput &&
-    (liveLayout ? liveLayout.trailingAnswer : liveTail?.kind === 'part' && isSubstantiveAnswerPart(liveTail.entry.part))
+    (flatToolSteps ||
+      (liveLayout
+        ? liveLayout.trailingAnswer
+        : liveTail?.kind === 'part' && isSubstantiveAnswerPart(liveTail.entry.part)))
   // Settled tool parts keep their identity across streaming chunks, so citations only re-resolve
   // when a source part changes, not on every text delta.
   const nextCitationSourceParts = useMemo(() => messageParts.filter(isCitationSourcePart), [messageParts])
@@ -2039,6 +2083,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       citationProjectionByPart,
       expandToolGroups: expandToolSteps,
       expandLiveToolGroups: expandLiveToolSteps,
+      flatToolSteps,
       thoughtAutoCollapse,
       expandedTextPartIds,
       messageCitations,
@@ -2051,6 +2096,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     [
       expandLiveToolSteps,
       expandToolSteps,
+      flatToolSteps,
       thoughtAutoCollapse,
       expandedTextPartIds,
       citationProjectionByPart,
@@ -2069,7 +2115,12 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     (reportArtifactToolResponses.length > 0 || changedPaths.length > 0)
   const placeholder = isActiveTurnProcessing ? (
     <AnimatedBlockWrapper key="message-loading-placeholder" enableAnimation={true}>
-      <PlaceholderBlock isProcessing={true} createdAt={message.createdAt} status={placeholderStatus} />
+      <PlaceholderBlock
+        isProcessing={true}
+        createdAt={message.createdAt}
+        status={placeholderStatus}
+        detail={placeholderDetail}
+      />
     </AnimatedBlockWrapper>
   ) : null
 
@@ -2258,7 +2309,9 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
     )
   }
   if (run.kind === 'video' || run.kind === 'content') return renderEntry(run.end)
-  if (!run.firstTool || !run.lastTool) return <PartRange range={run.entries} render={renderEntry} />
+  if (options.flatToolSteps || !run.firstTool || !run.lastTool) {
+    return <PartRange range={run.entries} render={renderEntry} />
+  }
   const items = [
     ...new Set([run.firstTool, run.running, run.waiting, run.lastTool].filter((item) => item !== undefined))
   ]
@@ -2403,9 +2456,10 @@ function useAddressedMessageParts(
   hoistAttachments?: boolean
 ) {
   const { openAgentToolFlow, openFile, previewInputFile, previewFile } = useMessageListActions()
+  const { flatToolSteps } = useMessageRenderConfig()
   const { t } = useTranslation()
   const hoistFiles = !!(openFile || previewInputFile || previewFile)
-  const hasTaskList = !!openAgentToolFlow
+  const hasTaskList = !!openAgentToolFlow && !flatToolSteps
   const project = useMemo(
     () =>
       projectAddressedLayout((partId) => {

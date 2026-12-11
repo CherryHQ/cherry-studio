@@ -40,6 +40,7 @@ export function useMessageListRenderConfig() {
       collapseCompletedToolHistory: true,
       expandToolSteps: false,
       expandLiveToolSteps: false,
+      flatToolSteps: false,
       keepIntermediateAssistantText,
       mathEnableSingleDollar,
       showMessageOutline,

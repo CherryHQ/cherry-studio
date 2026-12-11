@@ -7,7 +7,7 @@ import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/age
 import { type ExternalToolPresentation, readExternalTool } from '@shared/ai/externalTool'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
-import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { useOptionalMessageListActions, useOptionalMessageRenderConfig } from '../../MessageListProvider'
 import {
   AgentToolsType,
   TO_MARKDOWN_RUNTIME_TOOL_NAME,
@@ -89,6 +89,7 @@ function AgentToolCallCardContent({
   const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
   const actions = useOptionalMessageListActions()
+  const { flatToolSteps } = useOptionalMessageRenderConfig()
   const { t } = useTranslation()
   const displayStatus = status === 'invoking' && externalTool?.status === 'pending' ? 'pending' : status
   const renderedItem = externalTool
@@ -140,6 +141,34 @@ function AgentToolCallCardContent({
             ? t('message.tools.cancelled')
             : t('message.tools.pending')
     const selected = actions?.isAgentToolFlowActive?.(toolCallId ?? '') ?? false
+    if (flatToolSteps) {
+      return (
+        <Tooltip content={title} delay={600} asChild>
+          <button
+            type="button"
+            aria-pressed={selected}
+            onClick={openToolFlow}
+            className={cn(
+              'flex min-h-[22px] w-full min-w-0 items-center gap-1.5 rounded text-left text-[13px] leading-5 focus-visible:bg-accent/50 focus-visible:outline-none',
+              selected && 'bg-accent'
+            )}>
+            <span className="min-w-0 shrink truncate text-foreground">{title}</span>
+            {requestedModel && (
+              <>
+                <span aria-hidden="true" className="shrink-0 text-foreground-tertiary">
+                  ·
+                </span>
+                <span className="min-w-0 shrink-[2] truncate text-foreground-tertiary" title={requestedModel}>
+                  {t('message.tools.subagent.requestedModel', { model: requestedModel })}
+                </span>
+              </>
+            )}
+            {(status !== 'done' || failed) && <span className="shrink-0 text-foreground-tertiary">{label}</span>}
+            <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-foreground-tertiary" />
+          </button>
+        </Tooltip>
+      )
+    }
     return (
       <Tooltip content={title} delay={600} asChild>
         <Button
@@ -191,8 +220,11 @@ function AgentToolCallCardContent({
               <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
             ) : (
               status &&
-              (status !== 'done' || hasError || openFlowOnClick) && (
-                <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
+              // Flat rows lead with a status mark, so only errors keep their (tooltip-bearing) label.
+              (flatToolSteps ? hasError || status === 'error' : status !== 'done' || hasError || openFlowOnClick) && (
+                <span className={flatToolSteps ? 'shrink-0 whitespace-nowrap' : 'contents'}>
+                  <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
+                </span>
               )
             )}
           </div>
@@ -200,7 +232,9 @@ function AgentToolCallCardContent({
       />
     ),
     classNames: {
-      header: 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
+      header: flatToolSteps
+        ? 'min-h-[22px] w-full px-0 py-0 font-normal text-[13px] leading-5 text-muted-foreground'
+        : 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
     }
   }
   const canShowInlineDetails =

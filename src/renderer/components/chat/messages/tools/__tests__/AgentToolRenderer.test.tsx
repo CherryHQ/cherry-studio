@@ -50,7 +50,8 @@ vi.mock('@renderer/components/chat/messages/blocks/MessagePartsContext', async (
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => mockMessageListActions(),
   useOptionalMessageListUi: () => ({}),
-  useOptionalMessageListTopicId: () => undefined
+  useOptionalMessageListTopicId: () => undefined,
+  useOptionalMessageRenderConfig: () => ({ flatToolSteps: false })
 }))
 
 vi.mock('@renderer/ipc', () => ({

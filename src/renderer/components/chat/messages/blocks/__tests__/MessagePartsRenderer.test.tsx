@@ -2416,6 +2416,29 @@ describe('MessagePartsRenderer', () => {
       expect(screen.queryByText('Private child output')).toBeNull()
     })
 
+    it('keeps flat-step subagents inline in timeline order', () => {
+      const { container } = renderParts(
+        [
+          { type: 'text', text: 'Before subagent' },
+          toolPart('reviewer', 'output-available', 'Agent'),
+          { type: 'text', text: 'After subagent' }
+        ] as CherryMessagePart[],
+        msg(),
+        { openAgentToolFlow: vi.fn() },
+        { ...defaultMessageRenderConfig, keepIntermediateAssistantText: true, flatToolSteps: true }
+      )
+      fireEvent.click(screen.getByTestId('turn-history-trigger'))
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      const child = container.querySelector('[data-tool-name="Agent"]')!
+      expect(
+        screen.getByText('Before subagent').compareDocumentPosition(child) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      expect(
+        screen.getByText('After subagent').compareDocumentPosition(child) & Node.DOCUMENT_POSITION_PRECEDING
+      ).toBeTruthy()
+      expect(container.querySelectorAll('[data-tool-name="Agent"]')).toHaveLength(1)
+    })
+
     it('collapses successful subtasks only after the parent turn finishes and preserves manual expansion', () => {
       const parts = [toolPart('reviewer', 'output-available', 'Agent')] as CherryMessagePart[]
       const actions = { openAgentToolFlow: vi.fn() }
@@ -3212,6 +3235,68 @@ describe('MessagePartsRenderer', () => {
 
       expandCollapsedChildToolGroups()
       expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+    })
+
+    it('lists flat tool steps as direct rows instead of a nested group', () => {
+      activateTurn()
+      renderParts(
+        [toolPart('read'), toolPart('edit', 'input-available')] as unknown as CherryMessagePart[],
+        msg({ status: 'pending' }),
+        {},
+        { ...defaultMessageRenderConfig, expandLiveToolSteps: false, flatToolSteps: true }
+      )
+
+      expect(screen.queryByTestId('child-tool-group')).toBeNull()
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+    })
+
+    it('folds a settled flat-step turn behind one header and keeps the final answer visible', () => {
+      const parts = [
+        { type: 'text', text: 'Checking the repo first' },
+        toolPart('read'),
+        { type: 'text', text: 'Final answer' }
+      ] as unknown as CherryMessagePart[]
+      const config = { ...defaultMessageRenderConfig, keepIntermediateAssistantText: true, flatToolSteps: true }
+      renderParts(parts, msg(), {}, config)
+
+      expect(screen.getByTestId('turn-history-trigger')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByText('Checking the repo first')).toBeNull()
+      expect(screen.getByText('Final answer')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('turn-history-trigger'))
+      expect(screen.getByText('Checking the repo first')).toBeInTheDocument()
+    })
+
+    it('does not fold the turn history outside flat steps', () => {
+      renderParts(
+        [
+          { type: 'text', text: 'Checking the repo first' },
+          toolPart('read'),
+          { type: 'text', text: 'Final answer' }
+        ] as unknown as CherryMessagePart[],
+        msg(),
+        {},
+        { ...defaultMessageRenderConfig, keepIntermediateAssistantText: true }
+      )
+
+      expect(screen.queryByTestId('turn-history-trigger')).toBeNull()
+      expect(screen.getByText('Checking the repo first')).toBeInTheDocument()
+    })
+
+    it('folds finished flat steps even when thinking auto-collapse is disabled', () => {
+      renderParts(
+        [
+          { type: 'reasoning', text: 'Deep thought', state: 'done' },
+          toolPart('read'),
+          { type: 'text', text: 'done' }
+        ] as unknown as CherryMessagePart[],
+        msg(),
+        {},
+        { ...defaultMessageRenderConfig, thoughtAutoCollapse: false, flatToolSteps: true }
+      )
+      fireEvent.click(screen.getByTestId('turn-history-trigger'))
+
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
     })
 
     it('keeps mixed reasoning visible before any click when thinking auto-collapse is disabled', () => {

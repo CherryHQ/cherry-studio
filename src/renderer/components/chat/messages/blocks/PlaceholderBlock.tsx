@@ -2,10 +2,14 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { BeatLoader } from 'react-spinners'
 
+import { useOptionalMessageRenderConfig } from '../MessageListProvider'
+
 interface PlaceholderBlockProps {
   isProcessing: boolean
   createdAt: string
   status?: PlaceholderStatus
+  /** Finer-grained activity, e.g. the running tool; replaces the generic status label. */
+  detail?: string
 }
 
 export type PlaceholderStatus = 'generating' | 'preparing' | 'thinking' | 'usingTools'
@@ -67,9 +71,44 @@ export function formatPlaceholderElapsed(elapsedMs: number, t: Translate): strin
   return t('message.tools.placeholder.elapsed.seconds', { seconds })
 }
 
-const PlaceholderBlock: React.FC<PlaceholderBlockProps> = ({ isProcessing, status = 'preparing' }) => {
-  const { t } = useTranslation()
+const DOT_MATRIX_DELAYS_MS = [0, 150, 300, 150, 300, 450, 300, 450, 600]
 
+/** 3×3 dot matrix whose diagonals pulse in sequence; static under reduced motion. */
+export function DotMatrixLoader() {
+  return (
+    <svg aria-hidden="true" data-testid="dot-matrix-loader" viewBox="0 0 12 12" className="size-3 shrink-0">
+      {DOT_MATRIX_DELAYS_MS.map((delay, index) => (
+        <circle
+          key={index}
+          cx={2 + (index % 3) * 4}
+          cy={2 + Math.floor(index / 3) * 4}
+          r={1.2}
+          fill="currentColor"
+          className="motion-safe:animate-pulse motion-reduce:opacity-60"
+          style={{ animationDelay: `${delay}ms`, animationDuration: '1.2s' }}
+        />
+      ))}
+    </svg>
+  )
+}
+
+const PlaceholderBlock: React.FC<PlaceholderBlockProps> = ({ isProcessing, status = 'preparing', detail }) => {
+  const { t } = useTranslation()
+  const { flatToolSteps } = useOptionalMessageRenderConfig()
+
+  if (isProcessing && flatToolSteps) {
+    return (
+      <div
+        role="status"
+        className="flex min-h-7 flex-row items-center gap-1.5 py-0.5 text-[13px] leading-5 text-foreground-tertiary select-none"
+        data-testid="message-status-placeholder">
+        <DotMatrixLoader />
+        <span data-testid="message-status-text" className="min-w-0 truncate">
+          {detail ?? t(PLACEHOLDER_LABEL_KEYS[status])}
+        </span>
+      </div>
+    )
+  }
   if (isProcessing) {
     return (
       <div

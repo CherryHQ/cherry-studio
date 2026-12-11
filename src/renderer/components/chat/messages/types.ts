@@ -295,6 +295,8 @@ export interface MessageRenderConfig {
   expandToolSteps: boolean
   /** Open running (live) nested tool groups by default; Agent keeps them visible while the turn runs. */
   expandLiveToolSteps: boolean
+  /** Render process steps as one flat list of single-line rows (status icon, label, preview) instead of nested tool groups. */
+  flatToolSteps: boolean
   keepIntermediateAssistantText: boolean
   mathEnableSingleDollar: boolean
   showMessageOutline: boolean
@@ -318,6 +320,7 @@ export const defaultMessageRenderConfig: MessageRenderConfig = {
   collapseCompletedToolHistory: true,
   expandToolSteps: false,
   expandLiveToolSteps: false,
+  flatToolSteps: false,
   keepIntermediateAssistantText: false,
   mathEnableSingleDollar: false,
   showMessageOutline: false,

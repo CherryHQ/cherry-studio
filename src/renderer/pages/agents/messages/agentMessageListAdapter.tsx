@@ -554,7 +554,8 @@ export function useAgentMessageListProviderValue({
       ...renderConfig,
       keepIntermediateAssistantText: true,
       expandToolSteps: false,
-      expandLiveToolSteps: true
+      expandLiveToolSteps: true,
+      flatToolSteps: true
     }),
     [renderConfig]
   )

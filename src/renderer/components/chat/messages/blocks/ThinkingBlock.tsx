@@ -4,6 +4,7 @@ import BeatLoader from 'react-spinners/BeatLoader'
 
 import { type MarkdownSource, ScrollArea } from '@cherrystudio/ui'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
+import { cn } from '@renderer/utils/style'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
@@ -13,6 +14,7 @@ import ChatMarkdown from '../markdown/ChatMarkdown'
 import { useMessageRenderConfig } from '../MessageListProvider'
 import ThinkingEffect from './ThinkingEffect'
 import { normalizeThinkingPreview, scanThinkingPreview, type ThinkingPreviewScanState } from './thinkingPreview'
+import { ToolStepStatusIcon } from './ToolBlockGroup'
 import { useMinimumDisplayDuration } from './useMinimumDisplayDuration'
 import { useScrollAnchor } from './useScrollAnchor'
 
@@ -91,7 +93,7 @@ const ThinkingBlock: React.FC<Props> = ({
   const part = useProjectionPart(id, livePart)
   const isStreaming = initiallyStreaming && (part?.type !== 'reasoning' || part.state === 'streaming')
   const content = part?.type === 'reasoning' ? part.text : initialContent
-  const { thoughtAutoCollapse } = useMessageRenderConfig()
+  const { thoughtAutoCollapse, flatToolSteps } = useMessageRenderConfig()
   const [isExpanded, setIsExpanded] = useMessageDisclosureState(`reasoning:${id}`, !thoughtAutoCollapse)
   const contentId = useId()
   const contentRef = useRef<HTMLDivElement>(null)
@@ -155,7 +157,8 @@ const ThinkingBlock: React.FC<Props> = ({
     <div
       ref={anchorRef}
       data-ui="part:message-reasoning"
-      className="message-thought-container group/thought mb-0.5 max-w-full">
+      data-flat-step={flatToolSteps || undefined}
+      className={cn('message-thought-container group/thought max-w-full', !flatToolSteps && 'mb-0.5')}>
       <div
         role="button"
         tabIndex={0}
@@ -171,17 +174,24 @@ const ThinkingBlock: React.FC<Props> = ({
           }
         }}>
         <ThinkingEffect
-          thinkingTimeText={<ThinkingTimeSeconds isThinking={isThinking} />}
+          thinkingTimeText={<ThinkingTimeSeconds isThinking={isThinking} flat={flatToolSteps} />}
           isExpanded={isExpanded}
+          leading={flatToolSteps ? <ToolStepStatusIcon status={isThinking ? 'streaming' : 'done'} /> : undefined}
+          showChevron={!flatToolSteps}
+          dense={flatToolSteps}
           trailing={
             isThinking ? (
               <>
-                <span
-                  aria-hidden="true"
-                  className="flex shrink-0 items-center text-foreground-tertiary"
-                  data-testid="thinking-loading-indicator">
-                  <BeatLoader color="currentColor" size={4} speedMultiplier={0.8} />
-                </span>
+                {flatToolSteps ? (
+                  streamingPreviewText && <FlatPreviewSeparator />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="flex shrink-0 items-center text-foreground-tertiary"
+                    data-testid="thinking-loading-indicator">
+                    <BeatLoader color="currentColor" size={4} speedMultiplier={0.8} />
+                  </span>
+                )}
                 {streamingPreviewText && (
                   <span
                     aria-hidden="true"
@@ -191,11 +201,17 @@ const ThinkingBlock: React.FC<Props> = ({
                 )}
               </>
             ) : showTitlePreview && previewText ? (
-              <span
-                aria-hidden="true"
-                className="min-w-0 flex-1 truncate text-[13px] leading-5 whitespace-nowrap text-muted-foreground">
-                {previewText}
-              </span>
+              <>
+                {flatToolSteps && <FlatPreviewSeparator />}
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'min-w-0 flex-1 truncate text-[13px] leading-5 whitespace-nowrap',
+                    flatToolSteps ? 'text-foreground-tertiary' : 'text-muted-foreground'
+                  )}>
+                  {previewText}
+                </span>
+              </>
             ) : null
           }
         />
@@ -221,9 +237,22 @@ const ThinkingBlock: React.FC<Props> = ({
   )
 }
 
-const ThinkingTimeSeconds = memo(({ isThinking }: { isThinking: boolean }) => {
+const FlatPreviewSeparator = () => (
+  <span aria-hidden="true" className="shrink-0 text-foreground-tertiary">
+    ·
+  </span>
+)
+
+const ThinkingTimeSeconds = memo(({ isThinking, flat }: { isThinking: boolean; flat: boolean }) => {
   const { t } = useTranslation()
 
+  if (flat) {
+    return (
+      <span className="text-foreground">
+        {t(isThinking ? 'message.tools.flat.thinking' : 'message.tools.flat.thought')}
+      </span>
+    )
+  }
   if (isThinking) return t('message.tools.placeholder.thinking')
   return t('common.reasoning_content')
 })
