@@ -91,7 +91,7 @@ The process for DeepSeek Harness differs from standard terminal CLIs: after inst
 
 | Source | What Cherry Studio Does | How You Should Maintain It |
 | ---------------- | ------------------ | ----------------- |
-| Cherry Studio Managed | Installs, updates, and uninstalls the corresponding managed copy | Manage in **Agents** or **Dependencies** |
+| Cherry Studio Managed | Installs, updates, and uninstalls the corresponding managed copy | Manage in **Agents** or **Local Tools** |
 | System PATH | Detects and uses directly, without overwriting | Update or uninstall using the original package manager |
 | Tool Official Account | Preserves the tool's own login flow | Manage account and authorization in the tool's interface |
 | App Built-in | Uses directly, does not provide system-level uninstallation | Updates with Cherry Studio |

@@ -76,7 +76,7 @@ vi.mock('react-i18next', () => ({
         'settings.appearance.title': '外观',
         'settings.voice.title': '语音',
         'settings.channels.title': '频道',
-        'settings.dependencies.title': '环境依赖',
+        'settings.dependencies.title': zhCN['settings.dependencies.title'],
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
         'settings.menuGroups.automation': '效率',
@@ -84,7 +84,6 @@ vi.mock('react-i18next', () => ({
         'settings.menuGroups.capabilities': '扩展',
         'settings.menuGroups.personal': '偏好',
         'settings.menuGroups.quickAccess': '快捷入口',
-        'settings.menuGroups.system': '系统',
         'settings.model': '默认模型',
         'settings.computerUse.title': '电脑操作',
         'settings.browser.title': '浏览器',
@@ -181,13 +180,6 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/voice' })
   })
 
-  it('opens dependency settings', () => {
-    render(<SettingsPage />)
-
-    fireEvent.click(screen.getByRole('button', { name: '环境依赖' }))
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/dependencies' })
-  })
-
   it('opens skills and built-in prompt management', () => {
     render(<SettingsPage />)
 
@@ -202,7 +194,7 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/prompts' })
   })
 
-  it('shows the seven built-in settings destinations in a secondary menu and preserves their routes', () => {
+  it('opens tool settings from the secondary menu', () => {
     locationMock.pathname = '/settings/browser'
     render(<SettingsPage />)
     const menu = within(screen.getByRole('navigation', { name: '工具' }))
@@ -213,7 +205,8 @@ describe('SettingsPage', () => {
       ['界面组件', '/settings/gen-ui'],
       ['网络搜索', '/settings/websearch'],
       ['文档解析', '/settings/file-processing'],
-      ['OCR', '/settings/ocr']
+      ['OCR', '/settings/ocr'],
+      ['本地工具', '/settings/dependencies']
     ]
     expect(menu.getAllByRole('button').map((button) => button.textContent)).toEqual(
       destinations.map(([label]) => label)
@@ -233,10 +226,10 @@ describe('SettingsPage', () => {
     expect(selectedItem().getByRole('button', { name: '浏览器' })).toHaveAttribute('data-active', 'true')
     expect(screen.getByRole('button', { name: '工具' })).toHaveAttribute('data-active', 'true')
 
-    locationMock.pathname = '/settings/ocr'
+    locationMock.pathname = '/settings/dependencies'
     rerender(<SettingsPage />)
     expect(selectedItem().getByRole('button', { name: '浏览器' })).not.toHaveAttribute('data-active')
-    expect(selectedItem().getByRole('button', { name: 'OCR' })).toHaveAttribute('data-active', 'true')
+    expect(selectedItem().getByRole('button', { name: '本地工具' })).toHaveAttribute('data-active', 'true')
 
     locationMock.pathname = '/settings/data'
     rerender(<SettingsPage />)

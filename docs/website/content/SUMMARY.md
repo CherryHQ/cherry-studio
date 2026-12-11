@@ -126,6 +126,7 @@
         * [SearXNG 本地部署与配置](pre-basic/websearch/searxng.md)
       * [文档解析](pre-basic/settings/doc-process.md)
       * [OCR](pre-basic/settings/ocr.md)
+      * [本地工具](pre-basic/settings/env-dependencies.md)
     * **外观与效率**
       * [外观](pre-basic/settings/display.md)
         * [自定义 CSS](pre-basic/personalization-settings/custom-css.md)
@@ -136,7 +137,6 @@
       * [快捷键设置](pre-basic/settings/key-shortcut.md)
     * **系统**
       * [系统](pre-basic/settings/general.md)
-      * [环境依赖](pre-basic/settings/env-dependencies.md)
   * [数据设置](pre-basic/data-settings/README.md)
     * [WebDAV 备份](pre-basic/data-settings/webdav.md)
     * [S3 兼容存储备份](pre-basic/data-settings/s3-compatible.md)

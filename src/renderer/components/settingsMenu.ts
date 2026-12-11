@@ -137,6 +137,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {
+    route: '/settings/dependencies',
+    titleKey: 'settings.dependencies.title',
+    icon: createElement(Terminal),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
     route: '/settings/general',
     titleKey: 'settings.general.common.title',
     icon: createElement(Settings2),
@@ -209,15 +215,9 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     groupKey: 'settings.menuGroups.automation'
   },
   {
-    route: '/settings/dependencies',
-    titleKey: 'settings.dependencies.title',
-    icon: createElement(Terminal),
-    groupKey: 'settings.menuGroups.system'
-  },
-  {
     route: '/settings/about',
     titleKey: 'settings.about.label',
     icon: createElement(Info),
-    groupKey: 'settings.menuGroups.system'
+    groupKey: 'settings.menuGroups.other'
   }
 ]

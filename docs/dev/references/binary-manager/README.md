@@ -68,7 +68,7 @@ Snapshots are weakly consistent by design: they do not wait on the mutation mute
 
 ### Installed file sizes
 
-The full Environment Dependencies view accepts and renders snapshots before requesting `binary.get_tool_installed_sizes` for preset names and the custom cards it actually displays. Mini mode and boot do not request sizes. This separate batch returns only requested names mapped to bytes or null; pending, null and rejected requests add no badge, placeholder or error UI and do not change installation operations. Availability events and refresh start immediately discard old size responses.
+The full Local Tools view accepts and renders snapshots before requesting `binary.get_tool_installed_sizes` for preset names and the custom cards it actually displays. Mini mode and boot do not request sizes. This separate batch returns only requested names mapped to bytes or null; pending, null and rejected requests add no badge, placeholder or error UI and do not change installation operations. Availability events and refresh start immediately discard old size responses.
 
 Sizes are the sum of ordinary files' logical `lstat.size` bytes, not allocated disk space or reclaimable space. Bundled tools count only their own executable (`uv` excludes `uvx`). Applied mise tools require one unique active backend entry with an absolute `install_path`, canonicalized under Cherry's `feature.binary.data` at `installs/<tool-directory>/<installation>`, with the runnable canonical inside the same root. Backend aliases can resolve during attribution; traversal never follows child symlinks or junctions. Missing versions do not prevent a measurement when root ownership is proven. System, absent, core Rust and unprovable installations remain blank; Rust's isolated homes include more than a single current installation.
 
@@ -170,7 +170,7 @@ export CHERRY_GITHUB_TOKEN=ghp_xxx
 
 When the region service identifies China, BinaryManager supplies npm and pip mirror defaults to its isolated mise subprocess. An explicit user value wins over a regional default.
 
-Settings → Dependencies → Advanced install settings persists the GitHub mirror, GitHub token, npm registry, pip index URL, and signature-verification fields together under `feature.binary.install_settings`. These values affect only the isolated install subprocess, never the execution environment of installed CLIs. Empty URL/token values retain default behavior, and signature verification defaults to enabled.
+Settings → Tools → Local Tools → Advanced install settings persists the GitHub mirror, GitHub token, npm registry, pip index URL, and signature-verification fields together under `feature.binary.install_settings`. These values affect only the isolated install subprocess, never the execution environment of installed CLIs. Empty URL/token values retain default behavior, and signature verification defaults to enabled.
 
 ## Adding a tool
 

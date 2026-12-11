@@ -26,6 +26,7 @@ Cherry Studio's settings panel covers everything from **model configuration and 
 | Web Search | [Web Search Mode](../../../websearch/README.md) | Free web search, Tavily, Volcengine, SearXNG and more |
 | Doc Parsing | [Doc Parsing](../../../pre-basic/settings/doc-process.md) | Structured parsing of PDFs and complex layouts (MinerU, etc.) |
 | OCR | [OCR](../../../pre-basic/settings/ocr.md) | Text recognition engines for images and scans |
+| Local Tools | [Local Tools](../../../pre-basic/settings/env-dependencies.md) | Installing and managing runtimes and binaries such as uv and bun |
 
 ### Preferences
 
@@ -49,12 +50,11 @@ Cherry Studio's settings panel covers everything from **model configuration and 
 | Selection Assistant | [Selection Assistant](../selection-assistant.md) | Instant translate / explain / rewrite for selected text |
 | Screenshot | — | Not documented yet |
 
-### System
+<a id="system"></a>
 
-| Setting | Doc | What it covers |
-| --- | --- | --- |
-| Dependencies | [Environment Dependencies](../../../pre-basic/settings/env-dependencies.md) | Installing and managing runtimes and binaries such as uv and bun |
-| About & Feedback | — | Version info, update checks, license and community links |
+### Other
+
+Open `Settings → About & Feedback` to see version information, check for updates, and access the license and community links.
 
 {% hint style="info" %}
 Setting changes **take effect immediately** — no restart needed. Before changing core items such as providers, models or default models, we recommend making a backup in `Settings → Data` first.
