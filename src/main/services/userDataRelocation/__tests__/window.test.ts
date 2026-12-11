@@ -21,7 +21,7 @@ const {
 vi.mock('@main/core/platform', () => ({ isDev: false, isMac: false }))
 vi.mock('@application', () => ({ application: { getPath: vi.fn(() => '/app') } }))
 vi.mock('@main/core/security/validateSender', () => ({ validateSender: validateSenderMock }))
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition: getAppEditionMock }))
+vi.mock('@main/services/DesktopRegionService', () => ({ desktopRegionService: { getEdition: getAppEditionMock } }))
 vi.mock('electron', () => ({
   BrowserWindow: browserWindowMock,
   ipcMain: { handle: ipcHandleMock, removeHandler: ipcRemoveHandlerMock },

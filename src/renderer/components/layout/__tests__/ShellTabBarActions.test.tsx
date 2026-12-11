@@ -55,7 +55,8 @@ vi.mock('@renderer/services/mainWindowNavigation', () => ({
 vi.mock('@renderer/components/GlobalSearch/GlobalSearchPopup', () => ({
   default: {
     show: mocks.showSearchPopup
-  }
+  },
+  preloadGlobalSearchPanel: vi.fn()
 }))
 
 vi.mock('@renderer/components/command', () => ({

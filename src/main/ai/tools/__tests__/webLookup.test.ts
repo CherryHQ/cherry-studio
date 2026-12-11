@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type * as WebSearchModule from '@main/services/webSearch'
+
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() }) }
 }))
@@ -7,14 +9,13 @@ vi.mock('@logger', () => ({
 const { searchKeywordsMock } = vi.hoisted(() => ({
   searchKeywordsMock: vi.fn<() => Promise<{ results: Array<{ title: string; url: string; content: string }> }>>()
 }))
-vi.mock('@application', () => ({
-  application: {
-    get: (name: string) => {
-      if (name === 'WebSearchService') return { searchKeywords: searchKeywordsMock }
-      throw new Error(`Unexpected application.get(${name})`)
-    }
+vi.mock('@main/services/webSearch', async (importOriginal) => {
+  const actual = await importOriginal<typeof WebSearchModule>()
+  return {
+    ...actual,
+    webSearchService: { searchKeywords: searchKeywordsMock }
   }
-}))
+})
 
 import { searchWeb } from '../webLookup'
 

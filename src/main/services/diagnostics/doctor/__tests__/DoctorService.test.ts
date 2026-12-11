@@ -13,6 +13,7 @@ import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { BaseService } from '@main/core/lifecycle'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import type { DoctorScopeKey } from '@shared/types/doctor'
 import { doctorScopeKey, doctorStateCacheKey } from '@shared/utils/doctor'
 
@@ -99,7 +100,6 @@ vi.mock('../registry', async () => {
     )
   }
 })
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
 
 const { DoctorService } = await import('../DoctorService')
 
@@ -129,6 +129,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   MockMainCacheServiceUtils.resetMocks()
   BaseService.resetInstances()
+  vi.spyOn(desktopRegionService, 'getEdition').mockReturnValue('global')
   registryMocks.bootConfigRun.mockResolvedValue({ status: 'pass' })
   registryMocks.hardwareAccelerationRun.mockResolvedValue({ status: 'pass' })
   registryMocks.mcpConnectedRun.mockResolvedValue({ status: 'pass' })

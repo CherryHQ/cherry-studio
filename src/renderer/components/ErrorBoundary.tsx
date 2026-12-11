@@ -1,10 +1,9 @@
 import { RefreshCw } from 'lucide-react'
 import type { ComponentType, ErrorInfo, ReactNode } from 'react'
-import type { FallbackProps } from 'react-error-boundary'
-import { ErrorBoundary } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import type { FallbackProps } from '@cherrystudio/ui'
+import { Button, ErrorBoundary } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { useErrorDetailOpener } from '@renderer/hooks/useErrorDetailOpener'

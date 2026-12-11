@@ -17,6 +17,7 @@ import { detectLanguageOrUnknown, useDetectLang, useLanguages, useTranslate } fr
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { cn } from '@renderer/utils/style'
 import { pickBidirectionalTarget, UNKNOWN_LANG_CODE } from '@renderer/utils/translate'
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import type { SelectionActionItem, TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import { BUILTIN_LANGUAGE } from '@shared/data/presets/translateLanguages'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -41,6 +42,7 @@ interface Props {
 }
 
 const logger = loggerService.withContext('ActionTranslate')
+const logSaveLanguageError = (error: unknown) => logger.warn('Failed to save the translate language', error as Error)
 const TRANSLATION_MESSAGE_ID = 'selection-translation-result'
 const TRANSLATION_TOPIC_ID = 'selection-translation'
 const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) => {
@@ -67,6 +69,13 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
         alter: 'feature.translate.action.alter_lang'
       })
       .then(setSavedLangCodes)
+      .catch((error) => {
+        logger.error('Failed to read the saved translate language pair; using defaults', error as Error)
+        setSavedLangCodes({
+          preferred: DefaultPreferences.default['feature.translate.action.preferred_lang'],
+          alter: DefaultPreferences.default['feature.translate.action.alter_lang']
+        })
+      })
   }, [])
 
   const [targetLanguage, setTargetLanguage] = useState<TranslateLanguage>(
@@ -264,8 +273,12 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
       targetLangRef.current = newTargetLanguage
       setAlterLanguage(newAlterLanguage)
 
-      void preferenceService.set('feature.translate.action.preferred_lang', newTargetLanguage.langCode)
-      void preferenceService.set('feature.translate.action.alter_lang', newAlterLanguage.langCode)
+      preferenceService
+        .set('feature.translate.action.preferred_lang', newTargetLanguage.langCode)
+        .catch(logSaveLanguageError)
+      preferenceService
+        .set('feature.translate.action.alter_lang', newAlterLanguage.langCode)
+        .catch(logSaveLanguageError)
     },
     [initialized]
   )
@@ -284,7 +297,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
         // New language is different from both, update target
         setTargetLanguage(newLang)
         targetLangRef.current = newLang
-        void preferenceService.set('feature.translate.action.preferred_lang', newLang.langCode)
+        preferenceService.set('feature.translate.action.preferred_lang', newLang.langCode).catch(logSaveLanguageError)
       }
     },
     [initialized, getLanguage, targetLanguage.langCode, alterLanguage.langCode]

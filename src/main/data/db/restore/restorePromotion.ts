@@ -7,7 +7,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { application } from '@application'
 import { loggerService } from '@logger'
 
-import type { AppliedMigration } from './appliedChain'
+import { isMigrationChainPrefix } from './appliedChain'
 import { checkpointTruncateAssert } from './checkpoint'
 import { hashDbFile } from './hashDbFile'
 import type { PromotionStep, RestoreJournal } from './restoreJournal'
@@ -212,7 +212,8 @@ async function promoteStaged(journal: StagedJournal): Promise<string | undefined
         'live fingerprint mismatch — the DB changed after staging (write-gate leak or external writer)'
       )
     }
-    if (!chainIsBundledPrefix(journal.db.chain)) {
+    const bundled = readMigrationFiles({ migrationsFolder: application.getPath('app.database.migrations') })
+    if (!isMigrationChainPrefix(journal.db.chain, bundled)) {
       return expire(ctx, 'journal chain is not a prefix of the bundled migration chain (fork or ahead-of-code DB)')
     }
   } catch (error) {
@@ -277,23 +278,6 @@ async function fingerprintMatches(livePath: string, expected: string): Promise<b
     sqlite.close()
   }
   return (await hashDbFile(livePath)) === expected
-}
-
-/**
- * The journal chain (work's actual applied sequence) must be a prefix of the
- * app's bundled sequence. Item-wise comparison — tip membership alone cannot
- * catch a fork (A B′ C vs A B C share the tip but B′ never gets applied).
- * A strict prefix is VALID: the app being ahead by a patch migration simply
- * means DbService.onInit will migrate the promoted DB forward.
- */
-function chainIsBundledPrefix(chain: readonly AppliedMigration[]): boolean {
-  const bundled = readMigrationFiles({ migrationsFolder: application.getPath('app.database.migrations') })
-  if (chain.length > bundled.length) {
-    return false
-  }
-  return chain.every(
-    (item, index) => item.folderMillis === bundled[index].folderMillis && item.hash === bundled[index].hash
-  )
 }
 
 function expire(ctx: PromotionContext, reason: string): string {

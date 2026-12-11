@@ -1,3 +1,9 @@
+import {
+  isAgentSessionMessagePartType,
+  isExternalContentPartType,
+  readAgentSessionMessagePart,
+  readExternalContentPart
+} from '@shared/ai/externalPart'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -29,6 +35,9 @@ function getParentMetadata(part: CherryMessagePart): Record<string, unknown> | u
 export function getPartParentToolCallId(part: CherryMessagePart): string | undefined {
   const direct = (part as unknown as { parentToolUseId?: unknown }).parentToolUseId
   if (typeof direct === 'string' && direct) return direct
+  const externalParentId =
+    readExternalContentPart(part)?.parentToolCallId ?? readAgentSessionMessagePart(part)?.parentToolCallId
+  if (externalParentId) return externalParentId
 
   const parent = getParentMetadata(part)
   const parentToolCallId = parent?.parentToolCallId ?? parent?.parentToolUseId
@@ -56,8 +65,18 @@ export function stripPartParentToolMetadata(part: CherryMessagePart): CherryMess
   const source = part as unknown as Record<string, unknown>
   let next: Record<string, unknown> | undefined
 
+  if (
+    (isExternalContentPartType(part.type) || isAgentSessionMessagePartType(part.type)) &&
+    isRecord(source.data) &&
+    'parentToolCallId' in source.data
+  ) {
+    const nextData = { ...source.data }
+    delete nextData.parentToolCallId
+    next = { ...source, data: nextData }
+  }
+
   if ('parentToolUseId' in source) {
-    next = { ...source }
+    next ??= { ...source }
     delete next.parentToolUseId
   }
 

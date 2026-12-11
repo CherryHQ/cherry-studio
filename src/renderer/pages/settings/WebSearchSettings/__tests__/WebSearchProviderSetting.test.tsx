@@ -77,11 +77,20 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         </button>
       )
     },
-    SelectTrigger: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string }) => (
-      <button type="button" {...props}>
-        {children}
-      </button>
-    ),
+    SelectTrigger: ({
+      children,
+      size,
+      variant,
+      ...props
+    }: React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => {
+      void size
+      void variant
+      return (
+        <button type="button" {...props}>
+          {children}
+        </button>
+      )
+    },
     SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>,
     Tooltip: ({ children }: React.HTMLAttributes<HTMLDivElement>) => <>{children}</>
   }
@@ -124,7 +133,6 @@ function createProps(entry = createEntry()) {
     entries: [entry],
     providerOverrides: {},
     sectionTitle: 'settings.tool.websearch.search_provider',
-    sectionTitleId: 'web-search-searchKeywords-title',
     onSetApiKeys: vi.fn().mockResolvedValue(undefined),
     onSetBasicAuth: vi.fn().mockResolvedValue(undefined),
     onSetCapabilityApiHost: vi.fn().mockResolvedValue(undefined),
@@ -247,7 +255,7 @@ describe('WebSearchProviderSetting', () => {
     })
   })
 
-  it('renders basic auth password only after username is present and persists credentials', async () => {
+  it('enables the basic auth password when a username is present and persists credentials', async () => {
     const searxngProvider: WebSearchProvider = {
       id: 'searxng',
       name: 'SearXNG',
@@ -261,15 +269,17 @@ describe('WebSearchProviderSetting', () => {
     const props = createProps(createEntry({ provider: searxngProvider }))
     render(<WebSearchProviderSetting {...props} />)
 
-    expect(screen.queryByLabelText('settings.provider.basic_auth.password.label')).not.toBeInTheDocument()
+    const password = screen.getByLabelText('settings.provider.basic_auth.password.label')
+    expect(password).toBeDisabled()
 
     fireEvent.change(screen.getByLabelText('settings.provider.basic_auth.user_name.label'), {
       target: { value: ' user ' }
     })
-    fireEvent.change(screen.getByLabelText('settings.provider.basic_auth.password.label'), {
+    expect(password).toBeEnabled()
+    fireEvent.change(password, {
       target: { value: ' pass ' }
     })
-    fireEvent.blur(screen.getByLabelText('settings.provider.basic_auth.password.label'))
+    fireEvent.blur(password)
 
     await waitFor(() => {
       expect(props.onSetBasicAuth).toHaveBeenCalledWith('searxng', { username: 'user', password: 'pass' })

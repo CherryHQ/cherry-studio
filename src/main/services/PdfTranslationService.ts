@@ -18,7 +18,7 @@ import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { regionService } from '@main/services/RegionService'
 import { mergeBinaryExecutionEnv } from '@main/utils/binaryEnv'
 import { getBinaryPath } from '@main/utils/binaryResolver'
-import { crossPlatformSpawn, killProcessTree } from '@main/utils/processRunner'
+import { createOutputTail, crossPlatformSpawn, killProcessTree } from '@main/utils/processRunner'
 import { getShellEnv } from '@main/utils/shellEnv'
 import {
   toPersistedLangCodeOrNull,
@@ -267,7 +267,7 @@ export class PdfTranslationService extends BaseService {
       // The internal listener is independent of the user-facing gateway toggle and port.
       gateway = await application
         .get('ApiGatewayService')
-        .createScopedCredential({ path: '/v1/chat/completions', model: gatewayModelId })
+        .createScopedCredential({ paths: ['/v1/chat/completions'], model: gatewayModelId })
       this.throwIfCancelled(job)
 
       await fs.promises.rm(outputDir, { force: true, recursive: true })
@@ -512,7 +512,7 @@ export class PdfTranslationService extends BaseService {
         // gateway → mkdir → writeFile) killed a still-null child; re-check now so the
         // freshly-spawned sidecar is terminated instead of running the full translation.
         if (job.cancelled) killProcessTree(child)
-        let stderr = ''
+        const stderr = createOutputTail(8000)
         let sidecarError: Error | null = null
         let finishReceived = false
         const progressLines = child.stdout ? createInterface({ input: child.stdout }) : null
@@ -551,9 +551,7 @@ export class PdfTranslationService extends BaseService {
             onProgress
           )
         })
-        child.stderr?.on('data', (chunk) => {
-          stderr = `${stderr}${String(chunk)}`.slice(-8000)
-        })
+        child.stderr?.on('data', (chunk) => stderr.append(chunk))
         child.once('error', (error) => {
           progressLines?.close()
           reject(error)
@@ -572,7 +570,7 @@ export class PdfTranslationService extends BaseService {
           } else {
             reject(
               new Error(
-                stderr.trim() || `BabelDOC Stream exited with code ${code ?? 'null'} (${signal ?? 'no signal'})`
+                stderr.read().trim() || `BabelDOC Stream exited with code ${code ?? 'null'} (${signal ?? 'no signal'})`
               )
             )
           }

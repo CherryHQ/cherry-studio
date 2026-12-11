@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { InfoTooltip, InputNumber, Switch } from '@cherrystudio/ui'
+import { isNanoBanana3Upscale8kTier } from '@shared/ai/nanoBanana3Upscale'
 import { isSeedream5xTargetModel } from '@shared/ai/seedreamImageContract'
 
 import { type BaseConfigItem, isOptionsConfigItem } from '../form/baseConfigItem'
@@ -21,6 +22,7 @@ function resolveItemOptions(item: BaseConfigItem, painting: Record<string, unkno
 
 /** Seconds; the upper bound matches the image-generation job's 30-minute budget. */
 const REQUEST_TIMEOUT_MIN_SECONDS = 10
+const EMPTY_PARAMS: NonNullable<PaintingData['params']> = {}
 const REQUEST_TIMEOUT_MAX_SECONDS = 30 * 60
 
 function shouldRenderConfigItem(item: BaseConfigItem, painting: Record<string, unknown>) {
@@ -48,6 +50,7 @@ function normalizeSeedreamSize(params: Record<string, unknown>): Record<string, 
 export interface PaintingSettingsProps {
   painting: PaintingData
   inputImageCount?: number
+  upscale8kDisabled?: boolean
   onConfigChange: (updates: Partial<PaintingData>) => void
   onGenerateRandomSeed?: (key: string) => void
 }
@@ -55,6 +58,7 @@ export interface PaintingSettingsProps {
 const PaintingSettings: FC<PaintingSettingsProps> = ({
   painting,
   inputImageCount = 0,
+  upscale8kDisabled = false,
   onConfigChange,
   onGenerateRandomSeed
 }) => {
@@ -62,7 +66,7 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
   // The form's reads/writes target `painting.params` — the canonical-name bag
   // that `canonicalGenerate` partitions into AI SDK args vs provider bag at
   // request time. Top-level PaintingData fields are not visible to the wire.
-  const paintingParams = painting.params ?? {}
+  const paintingParams = painting.params ?? EMPTY_PARAMS
   const isTarget = isSeedream5xTargetModel(painting.model ?? '')
   const transparentAsset =
     isTarget && paintingParams.background === 'transparent' && paintingParams.outputFormat === 'png'
@@ -113,27 +117,49 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
             shouldRenderConfigItem(item, paintingParams) &&
             !(transparentAsset && (item.key === 'background' || item.key === 'outputFormat'))
         )
-        .map((item) => (
-          <div key={item.key ?? `${item.type}-${item.title ?? ''}`}>
-            {item.title && (
-              <PaintingSectionTitle>
-                {t(item.title)}
-                {/* range fields (e.g. numImages) interpolate their actual {{min}}-{{max}} */}
-                {item.tooltip && (
-                  <InfoTooltip
-                    content={t(item.tooltip, item.type === 'slider' ? { min: item.min, max: item.max } : undefined)}
-                  />
-                )}
-              </PaintingSectionTitle>
-            )}
-            <PaintingFieldRenderer
-              item={item}
-              painting={paintingParams}
-              onChange={updateParams}
-              onGenerateRandomSeed={onGenerateRandomSeed}
-            />
-          </div>
-        ))}
+        .map((item) => {
+          let field = item
+          if (
+            upscale8kDisabled &&
+            item.key === 'imageResolution' &&
+            item.type === 'sizeChips' &&
+            Array.isArray(item.options) &&
+            item.options.some((option) => isNanoBanana3Upscale8kTier(option.value))
+          ) {
+            field = {
+              ...item,
+              options: item.options.map((option) =>
+                isNanoBanana3Upscale8kTier(option.value) ? { ...option, disabled: true } : option
+              )
+            }
+          }
+          return (
+            <div key={item.key ?? `${item.type}-${item.title ?? ''}`}>
+              {item.title && (
+                <PaintingSectionTitle>
+                  {t(item.title)}
+                  {/* range fields (e.g. numImages) interpolate their actual {{min}}-{{max}} */}
+                  {item.tooltip && (
+                    <InfoTooltip
+                      content={t(item.tooltip, item.type === 'slider' ? { min: item.min, max: item.max } : undefined)}
+                    />
+                  )}
+                </PaintingSectionTitle>
+              )}
+              <PaintingFieldRenderer
+                item={field}
+                painting={paintingParams}
+                onChange={updateParams}
+                onGenerateRandomSeed={onGenerateRandomSeed}
+              />
+              {field !== item && (
+                <p className="text-muted-foreground mt-1.5 text-xs leading-snug">
+                  {t('paintings.upscale.requires_2k_for_8k')}
+                </p>
+              )}
+            </div>
+          )
+        })}
       {requestTimeoutSupported && (
         <div>
           <PaintingSectionTitle>

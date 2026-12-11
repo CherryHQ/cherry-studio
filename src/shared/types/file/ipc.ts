@@ -181,11 +181,6 @@ export type EnsureExternalEntryIpcParams = {
   cleanupPolicy: CleanupPolicy
 }
 
-/** Params for resolving the absolute filesystem path of a single FileEntry. */
-export type GetPhysicalPathIpcParams = {
-  id: FileEntryId
-}
-
 // ─── IPC Result ───
 //
 // Exclusivity invariants below are currently enforced only by these hand-written
@@ -245,7 +240,7 @@ export interface BatchCreateResult {
  *
  * | IpcApi — wired | Legacy preload — still wired | Type-only / future |
  * |---|---|---|
- * | binary `read`, `batchCreateInternalEntries`, `batchGetMetadata`, `batchGetPhysicalPaths`, `batchGetDanglingStates`, `batchTrash`, `batchRestore`, `batchPermanentDeleteFromTrash`, `batchRemoveFromLibrary`, entry `rename`, entry `open`, entry `showInFolder`, `getMetadata` | `createInternalEntry`, `ensureExternalEntry`, `getPhysicalPath`, `runSweep` | everything else |
+ * | binary `read`, `createInternalEntry`, `ensureExternalEntry`, `getPhysicalPath`, `batchCreateInternalEntries`, `batchGetMetadata`, `batchGetPhysicalPaths`, `batchGetDanglingStates`, `batchTrash`, `batchRestore`, `batchPermanentDeleteFromTrash`, `batchRemoveFromLibrary`, entry `rename`, entry `open`, entry `showInFolder`, `getMetadata` | none | everything else |
  *
  * Remaining `@phase 2` method shapes are *design drafts*; signatures may shift
  * when each channel actually lands alongside its first FileManager consumer.
@@ -292,8 +287,8 @@ export interface FileIpcApi {
 
   // ─── B. Entry Creation ───
   //
-  // Section status: `createInternalEntry` and `ensureExternalEntry` are still wired on
-  // the legacy preload surface; `batchCreateInternalEntries` is wired through IpcApi.
+  // Section status: `createInternalEntry`, `ensureExternalEntry` and
+  // `batchCreateInternalEntries` are wired through IpcApi.
   // Generic batch upsert remains type-only.
 
   /**
@@ -301,7 +296,7 @@ export interface FileIpcApi {
    * row with a new UUID. No conflict / upsert semantics — call as many times
    * as needed, each invocation produces an independent entry.
    *
-   * @phase 2 — wired in Batch 0 (`IpcChannel.File_CreateInternalEntry` → `FileManager.registerIpcHandlers`)
+   * @phase 2 — wired as IpcApi route `file.create_internal_entry`.
    */
   createInternalEntry(params: CreateInternalEntryIpcParams): Promise<FileEntry>
 
@@ -323,7 +318,7 @@ export interface FileIpcApi {
    * invariant; `fe_external_no_delete` forbids trashed external rows so no
    * "restore" branch exists.
    *
-   * @phase 2 — wired in Batch 0 (`IpcChannel.File_EnsureExternalEntry` → `FileManager.registerIpcHandlers`)
+   * @phase 2 — wired as IpcApi route `file.ensure_external_entry`.
    */
   ensureExternalEntry(params: EnsureExternalEntryIpcParams): Promise<FileEntry>
 
@@ -480,7 +475,7 @@ export interface FileIpcApi {
   batchRestore(params: { ids: FileEntryId[] }): Promise<BatchMutationResult>
   /** Permanently delete unreferenced internal entries that are currently in Trash. */
   batchPermanentDeleteFromTrash(params: { ids: FileEntryId[] }): Promise<BatchMutationResult>
-  /** Remove unreferenced external entries from the library without modifying user files. */
+  /** Remove external entries with no protected refs from the library without modifying user files. */
   batchRemoveFromLibrary(params: { ids: FileEntryId[] }): Promise<BatchMutationResult>
 
   // ─── F. Rename ───
@@ -608,7 +603,7 @@ export interface FileIpcApi {
    * Enforced **by convention** (code review gate); the type system cannot
    * prevent a renderer from misusing an `AbsoluteFilePath` string.
    *
-   * @phase 2 — wired in Batch 0 (`IpcChannel.File_GetPhysicalPath` → `FileManager.registerIpcHandlers`)
+   * @phase 2 — wired as IpcApi route `file.get_physical_path`.
    */
   getPhysicalPath(params: { id: FileEntryId }): Promise<AbsoluteFilePath>
 
@@ -640,8 +635,7 @@ export interface FileIpcApi {
    * Caller-initiated maintenance; no user-facing UI triggers it (the entry
    * cleanup it wraps is silent — see file-entry-cleanup.md's Decision note).
    *
-   * @phase 2 — wired in Batch 0 (`IpcChannel.File_RunSweep` →
-   * `FileManager.registerIpcHandlers`)
+   * @phase 2 — not yet wired (main-only: `FileManager.runSweep()`)
    */
   runSweep(): Promise<OrphanReport>
 }
