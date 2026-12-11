@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import type { FormEvent } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -20,6 +20,7 @@ import {
   splitModelIds
 } from './helpers'
 import { ModelBasicFields } from './ModelBasicFields'
+import { ModelChatProtocolField } from './ModelChatProtocolField'
 import { ModelClassificationControls } from './ModelClassificationControls'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
 import {
@@ -28,6 +29,8 @@ import {
   getModelDrawerMode,
   getProviderChatEndpointTypes,
   inferModelPurpose,
+  supportsPreferredEndpointSelection,
+  type ModelChatEndpointType,
   type ModelPurposeFields
 } from './modelPurpose'
 import { ModelPurposeFields as ModelPurposeFieldsControl } from './ModelPurposeFields'
@@ -90,6 +93,7 @@ export default function AddModelFormPanel({
   const [purposeFields, setPurposeFields] = useState<ModelPurposeFields>(() =>
     getInitialPurposeFields(null, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
   )
+  const [preferredEndpointType, setPreferredEndpointType] = useState<ModelChatEndpointType | undefined>()
   const [classification, setClassification] = useState(() => getInitialModelClassification())
   const [modelIdTouched, setModelIdTouched] = useState(false)
   const [endpointTypeTouched, setEndpointTypeTouched] = useState(false)
@@ -101,21 +105,29 @@ export default function AddModelFormPanel({
   const modelIdInputRef = useRef<HTMLInputElement>(null)
 
   const mode: ModelDrawerMode = provider ? getModelDrawerMode(provider) : 'legacy'
-  const providerChatEndpointTypes = provider ? getProviderChatEndpointTypes(provider) : []
+  const providerChatEndpointTypes = useMemo(() => (provider ? getProviderChatEndpointTypes(provider) : []), [provider])
   const defaultChatEndpoint = providerChatEndpointTypes[0] ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   const modelPurpose = inferModelPurpose(purposeFields)
-  const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
+  const chatEndpointType = getInitialChatEndpointType({ ...purposeFields, preferredEndpointType }, defaultChatEndpoint)
+  const showLegacyChatProtocol =
+    mode === 'legacy' &&
+    provider != null &&
+    supportsPreferredEndpointSelection(provider) &&
+    classification.primaryType === 'text'
 
   useEffect(() => {
     setFormState(getInitialAddModelFormState(prefill, defaultChatEndpoint))
     setPurposeFields(getInitialPurposeFields(prefill, defaultChatEndpoint))
+    setPreferredEndpointType(
+      providerChatEndpointTypes.find((endpointType) => endpointType === prefill?.model?.preferredEndpointType)
+    )
     setClassification(getInitialModelClassification(prefill?.model))
     setModelIdTouched(false)
     setEndpointTypeTouched(false)
     setInputModalitiesTouched(false)
     setShowMoreSettings(false)
     setSubmitError(null)
-  }, [defaultChatEndpoint, prefill])
+  }, [defaultChatEndpoint, prefill, providerChatEndpointTypes])
 
   const handleModelIdChange = useCallback(
     (value: string) => {
@@ -173,6 +185,8 @@ export default function AddModelFormPanel({
         prefill?.model?.inputModalities !== undefined ||
         (submittedInputModalities?.length ?? 0) > 0
 
+      const submittedPreferredEndpointType = showLegacyChatProtocol ? preferredEndpointType : undefined
+
       await createModel({
         providerId,
         modelId,
@@ -184,6 +198,7 @@ export default function AddModelFormPanel({
             : mode === 'endpoint-types' && values.endpointTypes?.length
               ? [...values.endpointTypes]
               : undefined,
+        ...(submittedPreferredEndpointType ? { preferredEndpointType: submittedPreferredEndpointType } : {}),
         capabilities: submittedPurposeFields?.capabilities ?? classifiedCapabilities,
         ...(shouldSubmitInputModalities ? { inputModalities: submittedInputModalities } : {}),
         outputModalities: submittedPurposeFields?.outputModalities,
@@ -203,9 +218,11 @@ export default function AddModelFormPanel({
       models,
       inputModalitiesTouched,
       prefill?.model,
+      preferredEndpointType,
       provider,
       providerId,
       purposeFields,
+      showLegacyChatProtocol,
       t
     ]
   )
@@ -373,6 +390,17 @@ export default function AddModelFormPanel({
               setFormState((current) => ({ ...current, endpointTypes: [...next] }))
             }}
           />
+          {showLegacyChatProtocol && (
+            <ModelChatProtocolField
+              value={preferredEndpointType}
+              options={providerChatEndpointTypes}
+              layout="horizontal"
+              onChange={(nextEndpointType) => {
+                setPreferredEndpointType(nextEndpointType)
+                setPurposeFields((current) => ({ ...current, preferredEndpointType: nextEndpointType }))
+              }}
+            />
+          )}
           {mode === 'purpose' && showPurposeSelection && (
             <ModelPurposeFieldsControl
               purpose={modelPurpose}

@@ -1794,4 +1794,37 @@ required service tier.`
       expect(screen.queryByText('error.diagnosis.provider_unavailable')).not.toBeInTheDocument()
     }
   )
+
+  it('shows protocol-switch guidance and raw provider message without generic HTTP 400 boilerplate for unsupported tool API errors', async () => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    const rawMessage =
+      "Tool 'openrouter:shell' is not available for the 'chat-completions' API. It is only supported for: responses, anthropic-messages."
+    const apiError = new APICallError({
+      message: rawMessage,
+      url: 'https://openrouter.ai/api/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { message: rawMessage } })
+    })
+    const serialized = JSON.parse(JSON.stringify(serializeError(apiError))) as SerializedError
+
+    render(
+      <ErrorBlock
+        partId="openrouter-tool-api"
+        error={serialized}
+        message={{ ...message, model: { id: '@preset/default', name: '@preset/default', provider: 'openrouter' } }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.tool_api_unsupported'])).toBeInTheDocument()
+    expect(screen.getByText(rawMessage)).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openrouter')
+  })
 })

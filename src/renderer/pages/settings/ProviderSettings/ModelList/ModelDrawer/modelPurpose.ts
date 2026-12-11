@@ -1,3 +1,4 @@
+import { hasGatewayChatRouter } from '@shared/data/presets/gatewayChatRouting'
 import {
   ENDPOINT_TYPE,
   type EndpointType,
@@ -25,6 +26,7 @@ export type ModelChatEndpointType = (typeof MODEL_CHAT_ENDPOINT_TYPES)[number]
 
 export interface ModelPurposeFields {
   endpointTypes?: readonly EndpointType[]
+  preferredEndpointType?: EndpointType
   capabilities?: readonly ModelCapability[]
   inputModalities?: readonly Modality[]
   outputModalities?: readonly Modality[]
@@ -43,7 +45,7 @@ export interface ApplyModelPurposeOptions {
 }
 
 type ModelDrawerProvider = Pick<Provider, 'id' | 'presetProviderId'>
-type ProviderChatEndpoints = Pick<Provider, 'defaultChatEndpoint' | 'endpointConfigs'>
+type ProviderChatEndpoints = Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'endpointConfigs'>
 
 function isModelChatEndpointType(endpointType: string | undefined): endpointType is ModelChatEndpointType {
   return MODEL_CHAT_ENDPOINT_TYPES.some((candidate) => candidate === endpointType)
@@ -87,6 +89,14 @@ export function getProviderChatEndpointTypes(provider: ProviderChatEndpoints): M
   return endpointTypes
 }
 
+/**
+ * Built-in providers with model-ID-based gateway routers (AiHubMix, DMXAPI) dispatch
+ * requests inside their custom adapter by model ID prefix and ignore manual endpoint overrides.
+ */
+export function supportsPreferredEndpointSelection(provider: ProviderChatEndpoints): boolean {
+  return !hasGatewayChatRouter(provider) && getProviderChatEndpointTypes(provider).length > 1
+}
+
 export function inferModelPurpose(fields: ModelPurposeFields): ModelPurpose {
   const primaryEndpointType = fields.endpointTypes?.[0]
 
@@ -106,6 +116,12 @@ export function getInitialChatEndpointType(
   fields: ModelPurposeFields,
   fallback: ModelChatEndpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
 ): ModelChatEndpointType {
+  if (isModelChatEndpointType(fields.preferredEndpointType)) {
+    return fields.preferredEndpointType
+  }
+  if (fields.endpointTypes?.includes(fallback)) {
+    return fallback
+  }
   return fields.endpointTypes?.find(isModelChatEndpointType) ?? fallback
 }
 

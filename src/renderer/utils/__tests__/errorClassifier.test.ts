@@ -1171,3 +1171,55 @@ it('does not classify local agent session message part invariant errors as strea
   expect(result.category).toBe('unknown')
   expect(result.i18nKey).toBe('error.diagnosis.unknown')
 })
+
+describe('unsupported tool for API protocol errors', () => {
+  it('classifies OpenRouter unsupported-tool chat-completions rejection with protocol-switch guidance', () => {
+    const result = classifyError(
+      makeError({
+        name: 'AI_APICallError',
+        statusCode: 400,
+        message:
+          "Tool 'openrouter:shell' is not available for the 'chat-completions' API. It is only supported for: responses, anthropic-messages."
+      }),
+      'openrouter'
+    )
+
+    expect(result).toEqual({
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.tool_api_unsupported',
+      navTarget: '/settings/provider?id=openrouter'
+    })
+  })
+
+  it('classifies OpenRouter unsupported-tool chat-completions rejection even when providerErrorCategory is bad_request', () => {
+    const result = classifyError(
+      makeError({
+        name: 'AI_APICallError',
+        statusCode: 400,
+        providerErrorCategory: 'bad_request',
+        message:
+          "Tool 'openrouter:shell' is not available for the 'chat-completions' API. It is only supported for: responses, anthropic-messages."
+      }),
+      'openrouter'
+    )
+
+    expect(result).toEqual({
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.tool_api_unsupported',
+      navTarget: '/settings/provider?id=openrouter'
+    })
+  })
+
+  it('does not hijack non-400 errors mentioning tools', () => {
+    const result = classifyError(
+      makeError({
+        statusCode: 429,
+        message: "Tool 'openrouter:shell' is not available for the 'chat-completions' API."
+      }),
+      'openrouter'
+    )
+
+    expect(result.category).toBe('rate_limit')
+    expect(result.i18nKey).toBe('error.diagnosis.rate_limit')
+  })
+})

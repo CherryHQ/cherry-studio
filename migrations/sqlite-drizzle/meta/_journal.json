@@ -385,6 +385,13 @@
       "when": 1797009971779,
       "tag": "0054_plugin_package_installation",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797029509930,
+      "tag": "0055_add_user_model_preferred_endpoint_type",
+      "breakpoints": true
     }
   ],
   "version": "7"

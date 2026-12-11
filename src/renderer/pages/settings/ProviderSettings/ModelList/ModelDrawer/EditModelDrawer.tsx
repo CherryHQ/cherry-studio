@@ -34,6 +34,7 @@ import {
   getModelApiId
 } from './helpers'
 import { ModelBasicFields } from './ModelBasicFields'
+import { ModelChatProtocolField } from './ModelChatProtocolField'
 import { ModelClassificationControls } from './ModelClassificationControls'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
 import { ModelCustomParameters } from './ModelCustomParameters'
@@ -44,6 +45,8 @@ import {
   getModelDrawerMode,
   getProviderChatEndpointTypes,
   inferModelPurpose,
+  supportsPreferredEndpointSelection,
+  type ModelChatEndpointType,
   type ModelPurposeFields
 } from './modelPurpose'
 import { ModelPurposeFields as ModelPurposeFieldsControl } from './ModelPurposeFields'
@@ -77,6 +80,7 @@ interface BuildPatchOverrides {
   name?: string
   group?: string
   endpointTypes?: EndpointType[]
+  preferredEndpointType?: EndpointType | null
   purposeFields?: ModelPurposeFields
   classification?: ModelClassificationState
   supportsStreaming?: boolean
@@ -111,6 +115,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [name, setName] = useState('')
   const [group, setGroup] = useState('')
   const [endpointTypes, setEndpointTypes] = useState<EndpointType[]>([])
+  const [preferredEndpointType, setPreferredEndpointType] = useState<ModelChatEndpointType | undefined>()
   const [purposeFields, setPurposeFields] = useState<ModelPurposeFields>({})
   const [showMoreSettings, setShowMoreSettings] = useState(true)
   const [classification, setClassification] = useState<ModelClassificationState>(() => getInitialModelClassification())
@@ -124,10 +129,15 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const autoSaveRunningRef = useRef(false)
 
   const mode: ModelDrawerMode = provider ? getModelDrawerMode(provider) : 'legacy'
-  const providerChatEndpointTypes = provider ? getProviderChatEndpointTypes(provider) : []
+  const providerChatEndpointTypes = useMemo(() => (provider ? getProviderChatEndpointTypes(provider) : []), [provider])
   const defaultChatEndpoint = providerChatEndpointTypes[0]
   const modelPurpose = inferModelPurpose(purposeFields)
-  const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
+  const chatEndpointType = getInitialChatEndpointType({ ...purposeFields, preferredEndpointType }, defaultChatEndpoint)
+  const showLegacyChatProtocol =
+    mode === 'legacy' &&
+    provider != null &&
+    supportsPreferredEndpointSelection(provider) &&
+    classification.primaryType === 'text'
   const apiModelId = useMemo(() => (model ? getModelApiId(model) : ''), [model])
   const savedClassification = useMemo(() => getInitialModelClassification(model), [model])
   const hasClassificationChanges = !areModelClassificationsEqual(classification, savedClassification)
@@ -141,8 +151,12 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     setName(model.name)
     setGroup(model.group ?? '')
     setEndpointTypes(model.endpointTypes?.length ? [...model.endpointTypes] : [])
+    setPreferredEndpointType(
+      providerChatEndpointTypes.find((endpointType) => endpointType === model.preferredEndpointType)
+    )
     setPurposeFields({
       endpointTypes: model.endpointTypes,
+      preferredEndpointType: model.preferredEndpointType,
       capabilities: model.capabilities,
       inputModalities: model.inputModalities,
       outputModalities: model.outputModalities
@@ -155,7 +169,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
     setMaxOutputTokens(model.maxOutputTokens ?? null)
     setPricing(model.pricing)
     setInitializedModel(model)
-  }, [model, open])
+  }, [model, open, providerChatEndpointTypes])
 
   const handleUpdateModel = useCallback(
     async ({ providerId, modelId, patch }: AutoSaveQueueItem) => {
@@ -173,6 +187,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       const nextName = overrides?.name ?? name
       const nextGroup = overrides?.group ?? group
       const hasEndpointTypesOverride = overrides != null && Object.hasOwn(overrides, 'endpointTypes')
+      const hasPreferredEndpointTypeOverride = overrides != null && Object.hasOwn(overrides, 'preferredEndpointType')
       const hasPurposeFieldsOverride = overrides != null && Object.hasOwn(overrides, 'purposeFields')
       const hasPricingOverride = overrides != null && Object.hasOwn(overrides, 'pricing')
       const hasContextWindowOverride = overrides != null && Object.hasOwn(overrides, 'contextWindow')
@@ -220,6 +235,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 endpointTypes: mode === 'endpoint-types' ? [...(overrides.endpointTypes ?? [])] : undefined
               }
             : {}),
+        ...(hasPreferredEndpointTypeOverride ? { preferredEndpointType: overrides.preferredEndpointType } : {}),
         ...(resolvedPurposeFields
           ? {
               capabilities: resolvedPurposeFields.capabilities,
@@ -419,6 +435,17 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 autoSave({ endpointTypes: nextEndpointTypes })
               }}
             />
+            {showLegacyChatProtocol && (
+              <ModelChatProtocolField
+                value={preferredEndpointType}
+                options={providerChatEndpointTypes}
+                onChange={(nextEndpointType) => {
+                  setPreferredEndpointType(nextEndpointType)
+                  setPurposeFields((current) => ({ ...current, preferredEndpointType: nextEndpointType }))
+                  autoSave({ preferredEndpointType: nextEndpointType ?? null })
+                }}
+              />
+            )}
             {mode === 'purpose' && (
               <ModelPurposeFieldsControl
                 purpose={modelPurpose}

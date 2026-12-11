@@ -70,6 +70,24 @@ export function isGroqServiceTierPermissionErrorMessage(message: string): boolea
   )
 }
 
+export function isUnsupportedToolApiErrorMessage(message: string): boolean {
+  const msg = message.toLowerCase()
+  const namesToolAndEndpointRejection =
+    /\btools?(?:\s+type)?(?:\s+['"`]?[^'"`\r\n]+['"`]?)?\s+(?:is|are)\s+(?:not\s+(?:available|supported)|only\s+(?:available|supported))\s+(?:for|on|in|with|by)\s+(?:the\s+)?['"`]?[^'"`\r\n]+['"`]?\s+(?:api|endpoint)\b/.test(
+      msg
+    )
+  if (namesToolAndEndpointRejection) return true
+
+  const mentionsTool = /\b(?:tool|tools)\b/.test(msg)
+  const mentionsProtocolRestriction = /\b(?:only\s+(?:available|supported)|not\s+(?:available|supported))\b/.test(msg)
+  const mentionsApiProtocol =
+    /(?:\b(?:chat[-/ ]completions|anthropic[- ]messages|google[- ]generate[- ]content|generatecontent|messages\s+api|responses\s+api)\b|\/v1\/(?:chat\/completions|responses|messages)\b|\bonly\s+(?:available|supported)\s+(?:for|on|in|with)\s*:?\s*(?:the\s+)?['"`]?(?:chat[-/ ]completions|responses|anthropic[- ]messages|messages|gemini|generatecontent)\b)/.test(
+      msg
+    )
+
+  return mentionsTool && mentionsProtocolRestriction && mentionsApiProtocol
+}
+
 function isQuotaExhaustionMessage(message: string): boolean {
   return (
     message.includes('quota') ||

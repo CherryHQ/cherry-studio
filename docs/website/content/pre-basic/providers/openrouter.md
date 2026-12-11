@@ -42,10 +42,12 @@ OpenRouter 的对话模型可使用原生网络搜索和 URL 内容读取。选�
 
 ## 与 Anthropic 协议的关系
 
-OpenRouter 默认走 OpenAI 协议格式封装所有上游模型。这意味着：
+OpenRouter 默认使用 `OpenAI Chat Completions` 协议访问所有上游模型。这意味着：
 
 * ✅ 普通对话、知识库、快捷助手都可用
 * ⚠️ [Cherry 智能体](../../advanced-basic/agent.md) **建议直接用** Anthropic / CherryIN，不要走 OpenRouter（智能体需要 Anthropic 原生协议）
+
+如果某个特定模型或预设（`@preset/...`）需要使用 `OpenAI Responses` 或 `Anthropic Messages`（例如启用了仅支持 Responses API 工具的预设），可以在该模型的设置中修改 **首选端点类型**（切回 **默认** 可恢复自动路由）。仅在明确需要时修改此项——非默认协议不会启用 OpenRouter 仅限 Chat Completions 的特性（如原生联网与网址读取）。
 
 {% hint style="info" %}
 - OpenRouter 在原厂价格基础上有少量加价（通常 5-10%），换来"一个账号通用"

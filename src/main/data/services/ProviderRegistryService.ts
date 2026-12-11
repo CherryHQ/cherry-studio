@@ -674,8 +674,13 @@ function isChatReasoningEndpointType(endpointType: EndpointType): boolean {
 
 function resolveChatEndpointType(
   endpointTypes: EndpointType[] | undefined,
-  defaultChatEndpoint: EndpointType | undefined
+  defaultChatEndpoint: EndpointType | undefined,
+  preferredEndpointType?: EndpointType
 ): EndpointType | undefined {
+  if (preferredEndpointType !== undefined && isChatReasoningEndpointType(preferredEndpointType)) {
+    return preferredEndpointType
+  }
+
   const candidates = (endpointTypes ?? []).filter(isChatReasoningEndpointType)
 
   if (candidates.length === 1) {
@@ -1095,7 +1100,9 @@ class ProviderRegistryService {
     const profileProvider = this.findProfileProvider(provider)
     if (profileProvider?.modelResolution?.source === 'provider')
       return resolveReasoningProfileFromRegistry({ endpointType: undefined, format: { type: 'none' } })
-    const effectiveEndpoint = endpointType ?? resolveChatEndpointType(model.endpointTypes, provider.defaultChatEndpoint)
+    const effectiveEndpoint =
+      endpointType ??
+      resolveChatEndpointType(model.endpointTypes, provider.defaultChatEndpoint, model.preferredEndpointType)
     const providerIds = Array.from(
       new Set([provider.id, profileProvider?.id, provider.presetProviderId].filter((value): value is string => !!value))
     )
@@ -1148,7 +1155,9 @@ class ProviderRegistryService {
     endpointType?: EndpointType
   ): ResolvedServiceTierControl | undefined {
     const profileProvider = this.findProfileProvider(provider)
-    const effectiveEndpoint = endpointType ?? resolveChatEndpointType(model.endpointTypes, provider.defaultChatEndpoint)
+    const effectiveEndpoint =
+      endpointType ??
+      resolveChatEndpointType(model.endpointTypes, provider.defaultChatEndpoint, model.preferredEndpointType)
     if (!effectiveEndpoint) return undefined
 
     const endpointControl = profileProvider?.endpointConfigs?.[effectiveEndpoint]?.requestControls?.serviceTier

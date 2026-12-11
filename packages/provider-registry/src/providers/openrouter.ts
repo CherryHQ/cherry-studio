@@ -51,14 +51,19 @@ export default defineProvider({
         reranker: 'https://openrouter.ai/api/v1/models?output_modalities=rerank'
       }
     },
+    'openai-responses': {
+      adapterFamily: 'open-responses',
+      baseUrl: 'https://openrouter.ai/api/v1/',
+      reasoningFormat: { type: 'openai-responses' }
+    },
     'openai-image-generation': {
       adapterFamily: 'openrouter',
       baseUrl: 'https://openrouter.ai/api/v1/'
     }
   },
   serverTools: [
-    { id: 'web-search', modelScope: 'all-chat-models' },
-    { id: 'url-context', modelScope: 'all-chat-models' }
+    { id: 'web-search', modelScope: 'all-chat-models', endpointTypes: ['openai-chat-completions'] },
+    { id: 'url-context', modelScope: 'all-chat-models', endpointTypes: ['openai-chat-completions'] }
   ],
   metadata: {
     website: {
