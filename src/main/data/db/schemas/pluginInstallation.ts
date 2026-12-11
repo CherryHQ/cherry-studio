@@ -6,8 +6,12 @@ import { createUpdateTimestamps } from './_columnHelpers'
  * External plugin installation registry.
  *
  * Tracks installed portable plugin packages (`git`, `zip`, `local`, `marketplace`),
- * their immutable package root under `feature.plugins.packages/<id>`, content digest,
- * enablement state, and normalized display/component metadata snapshot.
+ * content digest, and enablement state.
+ *
+ * - No `packagePath` column: derived from `application.getPath('feature.plugins.packages', id)`
+ *   so `userData` relocation does not invalidate stored paths.
+ * - No `metadataJson` column: display and component metadata is parsed from the
+ *   installed package directory on disk and cached in memory by `PluginManagerService`.
  */
 export const pluginInstallationTable = sqliteTable(
   'plugin_installation',
@@ -18,9 +22,7 @@ export const pluginInstallationTable = sqliteTable(
     commitSha: text(),
     version: text(),
     digest: text().notNull(),
-    packagePath: text().notNull(),
     installState: text().notNull().default('installed-enabled'),
-    metadataJson: text().notNull(),
     ...createUpdateTimestamps
   },
   (t) => [index('plugin_installation_install_state_idx').on(t.installState)]

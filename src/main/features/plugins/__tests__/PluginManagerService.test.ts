@@ -184,11 +184,28 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(installed.display.displayName).toBe('Acme Tools')
     expect(installed.installState).toBe('installed-enabled')
 
-    // DB row exists and staging dir is cleaned up
+    // DB row exists and staging dir is cleaned up (without packagePath or metadataJson columns)
     const dbRow = pluginInstallationService.getById('acme-tools')
     expect(dbRow).not.toBeNull()
+    expect('packagePath' in dbRow!).toBe(false)
+    expect('metadataJson' in dbRow!).toBe(false)
     expect(dbRow?.version).toBe('1.0.0')
     expect(fs.existsSync(path.join(tempRoot, 'staging', preview.previewId))).toBe(false)
+
+    // Warm catalog & fresh cold-start manager reconstruct metadata from disk
+    const warmCatalog = await manager.listCatalog()
+    const warmEntry = warmCatalog.find((entry) => entry.id === 'acme-tools')
+    expect(warmEntry?.display.displayName).toBe('Acme Tools')
+    expect(warmEntry?.skills).toHaveLength(1)
+    expect(warmEntry?.mcpServers).toHaveLength(2)
+
+    BaseService.resetInstances()
+    const coldManager = new PluginManagerService()
+    const coldCatalog = await coldManager.listCatalog()
+    const coldEntry = coldCatalog.find((entry) => entry.id === 'acme-tools')
+    expect(coldEntry?.display.displayName).toBe('Acme Tools')
+    expect(coldEntry?.skills).toHaveLength(1)
+    expect(coldEntry?.mcpServers).toHaveLength(2)
 
     // Projected Skill exists with sourcePluginId and enabled state
     const projectedSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
@@ -232,6 +249,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     const upgradedSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
     expect(upgradedSkills.map((s) => s.name)).toEqual(['acme-deploy'])
     expect(upgradedSkills[0].isGlobalEnabled).toBe(false)
+    const upgradedCatalog = await manager.listCatalog()
+    const upgradedEntry = upgradedCatalog.find((entry) => entry.id === 'acme-tools')
+    expect(upgradedEntry?.version).toBe('1.1.0')
+    expect(upgradedEntry?.skills.map((s) => s.name)).toEqual(['acme-deploy'])
 
     // 5. Clear Data purges plugin_kv & data dir while preserving packages/ and user-assets/
     pluginStorageService.setKv('acme-tools', 'state.key', 'value')
@@ -252,6 +273,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
     expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools'))).toBe(false)
     expect(removeServerSpy).toHaveBeenCalledTimes(2)
+    expect((await manager.listCatalog()).some((entry) => entry.id === 'acme-tools')).toBe(false)
   })
 
   it('rejects confirmInstall when staged files are modified after preview (digest pin)', async () => {
@@ -488,5 +510,45 @@ describe('PluginManagerService (SQLite integration)', () => {
     const remoteAfter = serversV2.find((s) => s.baseUrl === 'https://mcp.example.com/v2')
     expect(remoteAfter?.id).toBe(remoteBefore?.id)
     expect(remoteAfter?.headers).toBeUndefined()
+  })
+
+  it('degrades gracefully when installed package directory is unreadable and recovers without stale cache', async () => {
+    const sourcePkg = path.join(tempRoot, 'source-missing-dir')
+    createSamplePackage(sourcePkg, { version: '1.0.0' })
+
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1')
+    await manager.confirmInstall(preview.previewId, 'win-1')
+
+    const installedPkgDir = path.join(tempRoot, 'packages', 'acme-tools')
+    fs.rmSync(installedPkgDir, { recursive: true, force: true })
+
+    BaseService.resetInstances()
+    const coldManager = new PluginManagerService()
+    const degradedCatalog = await coldManager.listCatalog()
+    const degradedEntry = degradedCatalog.find((entry) => entry.id === 'acme-tools')
+    expect(degradedEntry).toBeDefined()
+    expect(degradedEntry?.display.displayName).toBe('Acme Tools')
+    expect(degradedEntry?.skills).toEqual([])
+    expect(degradedEntry?.mcpServers).toEqual([])
+    expect(degradedEntry?.diagnostics).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        code: 'PACKAGE_UNREADABLE'
+      })
+    )
+
+    // Restoring package files recovers full metadata because fallback was not cached
+    createSamplePackage(installedPkgDir, { version: '1.0.0' })
+    const recoveredCatalog = await coldManager.listCatalog()
+    const recoveredEntry = recoveredCatalog.find((entry) => entry.id === 'acme-tools')
+    expect(recoveredEntry?.display.displayName).toBe('Acme Tools')
+    expect(recoveredEntry?.skills).toHaveLength(1)
+    expect(recoveredEntry?.mcpServers).toHaveLength(2)
+    expect(recoveredEntry?.diagnostics?.some((d) => d.code === 'PACKAGE_UNREADABLE')).toBe(false)
+
+    // Removing the package directory again still lets uninstall clean up cleanly
+    fs.rmSync(installedPkgDir, { recursive: true, force: true })
+    await manager.uninstall('acme-tools')
+    expect(pluginInstallationService.getById('acme-tools')).toBeNull()
   })
 })

@@ -5,9 +5,7 @@ CREATE TABLE `plugin_installation` (
 	`commit_sha` text,
 	`version` text,
 	`digest` text NOT NULL,
-	`package_path` text NOT NULL,
 	`install_state` text DEFAULT 'installed-enabled' NOT NULL,
-	`metadata_json` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL
 );

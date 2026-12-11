@@ -48,9 +48,7 @@ export class PluginInstallationService {
           commitSha: row.commitSha ?? null,
           version: row.version ?? null,
           digest: row.digest,
-          packagePath: row.packagePath,
           installState: row.installState ?? 'installed-enabled',
-          metadataJson: row.metadataJson,
           updatedAt: Date.now()
         }
       })

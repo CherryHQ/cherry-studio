@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "dad34b05-7373-49ed-8d86-5b249d781101",
+  "id": "84be0720-3ae6-45dd-a2c2-f33fc239e078",
   "prevId": "f85fa8ee-2007-440b-9526-3f3545c8e8b8",
   "tables": {
     "agent": {
@@ -6730,13 +6730,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "package_path": {
-          "name": "package_path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
         "install_state": {
           "name": "install_state",
           "type": "text",
@@ -6744,13 +6737,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'installed-enabled'"
-        },
-        "metadata_json": {
-          "name": "metadata_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
         },
         "created_at": {
           "name": "created_at",

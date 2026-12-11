@@ -40,12 +40,17 @@ const logger = loggerService.withContext('PluginManagerService')
 const PREVIEW_TTL_MS = 15 * 60 * 1000
 const PREVIEW_SWEEP_INTERVAL_MS = 60 * 1000
 
-interface StoredInstallationMetadata {
+interface ResolvedPackageMetadata {
   readonly manifestSource: string
   readonly display: PluginCatalogItem['display']
   readonly skills: PluginCatalogItem['skills']
   readonly mcpServers: PluginCatalogItem['mcpServers']
   readonly diagnostics: NonNullable<PluginCatalogItem['diagnostics']>
+}
+
+interface CachedPackageMetadata {
+  readonly digest: string
+  readonly metadata: ResolvedPackageMetadata
 }
 
 interface PendingPreview {
@@ -68,7 +73,7 @@ function titleCaseId(id: string): string {
     .join(' ')
 }
 
-function serializeParsedMetadata(parsed: ParsedPluginPackage): StoredInstallationMetadata {
+function toCatalogMetadata(parsed: ParsedPluginPackage): ResolvedPackageMetadata {
   return {
     manifestSource: parsed.manifestSource,
     display: {
@@ -113,27 +118,6 @@ function serializeParsedMetadata(parsed: ParsedPluginPackage): StoredInstallatio
   }
 }
 
-function parseStoredMetadata(row: PluginInstallationRow): StoredInstallationMetadata {
-  try {
-    const parsed = JSON.parse(row.metadataJson) as Partial<StoredInstallationMetadata>
-    return {
-      manifestSource: parsed.manifestSource ?? 'plugin.json',
-      display: parsed.display ?? { displayName: titleCaseId(row.id) },
-      skills: Array.isArray(parsed.skills) ? parsed.skills : [],
-      mcpServers: Array.isArray(parsed.mcpServers) ? parsed.mcpServers : [],
-      diagnostics: Array.isArray(parsed.diagnostics) ? parsed.diagnostics : []
-    }
-  } catch {
-    return {
-      manifestSource: 'plugin.json',
-      display: { displayName: titleCaseId(row.id) },
-      skills: [],
-      mcpServers: [],
-      diagnostics: []
-    }
-  }
-}
-
 function rowToDescriptorSummary(row: PluginInstallationRow): PluginDescriptorSummary {
   const enabled = row.installState === 'installed-enabled'
   return {
@@ -146,19 +130,18 @@ function rowToDescriptorSummary(row: PluginInstallationRow): PluginDescriptorSum
   }
 }
 
-function rowToCatalogItem(row: PluginInstallationRow): PluginCatalogItem {
+function buildCatalogItem(row: PluginInstallationRow, metadata: ResolvedPackageMetadata): PluginCatalogItem {
   const summary = rowToDescriptorSummary(row)
-  const meta = parseStoredMetadata(row)
   const source: PluginCatalogItem['source'] = row.source === 'local' || row.source === 'archive' ? row.source : 'remote'
   return {
     ...summary,
     source,
     sourceUrl: row.sourceUrl,
-    manifestSource: meta.manifestSource,
-    display: meta.display,
-    skills: meta.skills,
-    mcpServers: meta.mcpServers,
-    diagnostics: meta.diagnostics,
+    manifestSource: metadata.manifestSource,
+    display: metadata.display,
+    skills: metadata.skills,
+    mcpServers: metadata.mcpServers,
+    diagnostics: metadata.diagnostics,
     installedAt: row.createdAt,
     updatedAt: row.updatedAt
   }
@@ -175,6 +158,7 @@ function rowToCatalogItem(row: PluginInstallationRow): PluginCatalogItem {
 export class PluginManagerService extends BaseService {
   private readonly pluginLocks = new Map<string, Mutex>()
   private readonly pendingPreviews = new Map<string, PendingPreview>()
+  private readonly metadataCache = new Map<string, CachedPackageMetadata>()
 
   protected async onReady(): Promise<void> {
     this.registerInterval(() => {
@@ -183,6 +167,7 @@ export class PluginManagerService extends BaseService {
   }
 
   protected async onDestroy(): Promise<void> {
+    this.metadataCache.clear()
     const entries = [...this.pendingPreviews.values()]
     this.pendingPreviews.clear()
     await Promise.allSettled(entries.map((entry) => fs.promises.rm(entry.stagingDir, { recursive: true, force: true })))
@@ -194,7 +179,7 @@ export class PluginManagerService extends BaseService {
     return [...builtins, ...installed]
   }
 
-  listCatalog(): PluginCatalogItem[] {
+  async listCatalog(): Promise<PluginCatalogItem[]> {
     const builtins: PluginCatalogItem[] = application
       .get('PluginRegistryService')
       .listPlugins()
@@ -209,7 +194,10 @@ export class PluginManagerService extends BaseService {
         mcpServers: [],
         diagnostics: []
       }))
-    const installed = pluginInstallationService.listAll().map(rowToCatalogItem)
+    const rows = pluginInstallationService.listAll()
+    const installed = await Promise.all(
+      rows.map(async (row) => buildCatalogItem(row, await this.resolveCatalogMetadata(row)))
+    )
     return [...builtins, ...installed]
   }
 
@@ -248,7 +236,7 @@ export class PluginManagerService extends BaseService {
       }
       this.pendingPreviews.set(previewId, pending)
 
-      const meta = serializeParsedMetadata(parsed)
+      const meta = toCatalogMetadata(parsed)
       return {
         previewId,
         pluginId: parsed.id,
@@ -362,7 +350,6 @@ export class PluginManagerService extends BaseService {
           )
           preparedMcp = preparePluginMcpProjection(pluginId, finalParsed.mcpServers, enabled)
 
-          const metadataJson = JSON.stringify(serializeParsedMetadata(finalParsed))
           savedRow = application.get('DbService').withWriteTx((tx) =>
             pluginInstallationService.upsertTx(tx, {
               id: pluginId,
@@ -371,9 +358,7 @@ export class PluginManagerService extends BaseService {
               commitSha: entry.fetched.commitSha,
               version: finalParsed.version,
               digest: entry.digest,
-              packagePath: finalPackageDir,
-              installState: enabled ? 'installed-enabled' : 'installed-disabled',
-              metadataJson
+              installState: enabled ? 'installed-enabled' : 'installed-disabled'
             })
           )
         } catch (error) {
@@ -407,7 +392,9 @@ export class PluginManagerService extends BaseService {
           await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {})
         }
 
-        const item = rowToCatalogItem(savedRow)
+        const metadata = toCatalogMetadata(finalParsed)
+        this.metadataCache.set(pluginId, { digest: savedRow.digest, metadata })
+        const item = buildCatalogItem(savedRow, metadata)
         this.broadcastStateChanged(rowToDescriptorSummary(savedRow))
         logger.info('Installed plugin package', {
           pluginId,
@@ -521,6 +508,7 @@ export class PluginManagerService extends BaseService {
       application.get('DbService').withWriteTx((tx) => {
         pluginInstallationService.deleteByIdTx(tx, pluginId)
       })
+      this.metadataCache.delete(pluginId)
 
       this.broadcastStateChanged({
         id: pluginId,
@@ -532,6 +520,44 @@ export class PluginManagerService extends BaseService {
       })
       logger.info('Uninstalled plugin package', { pluginId })
     })
+  }
+
+  private async resolveCatalogMetadata(row: PluginInstallationRow): Promise<ResolvedPackageMetadata> {
+    const cached = this.metadataCache.get(row.id)
+    if (cached && cached.digest === row.digest) {
+      return cached.metadata
+    }
+
+    const packageDir = application.getPath('feature.plugins.packages', row.id)
+    const dataDir = application.getPath('feature.plugins.data', row.id)
+    try {
+      const parsed = await parsePluginPackage(packageDir, { pluginDataDir: dataDir, fallbackName: row.id })
+      const metadata = toCatalogMetadata(parsed)
+      const current = pluginInstallationService.getById(row.id)
+      if (current && current.digest === row.digest) {
+        this.metadataCache.set(row.id, { digest: row.digest, metadata })
+      }
+      return metadata
+    } catch (error) {
+      logger.warn('Failed to parse installed plugin package metadata from disk', {
+        pluginId: row.id,
+        packageDir,
+        error
+      })
+      return {
+        manifestSource: 'plugin.json',
+        display: { displayName: titleCaseId(row.id) },
+        skills: [],
+        mcpServers: [],
+        diagnostics: [
+          {
+            level: 'error',
+            code: 'PACKAGE_UNREADABLE',
+            message: error instanceof Error ? error.message : String(error)
+          }
+        ]
+      }
+    }
   }
 
   private assertUniqueProjectedSkillFolders(pluginId: string, skills: ParsedPluginPackage['skills']): void {
