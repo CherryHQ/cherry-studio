@@ -3,6 +3,8 @@ import type { Element } from 'hast'
 import type { ComponentType, ImgHTMLAttributes, MouseEvent, PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CAPTURE_PENDING_ATTRIBUTE, waitForCaptureAssets } from '@renderer/utils/image'
+
 import { MarkdownHostProvider } from '../MarkdownHostProvider'
 import { MarkdownLinkRenderer, useMarkdownComponents } from '../MarkdownRenderers'
 
@@ -496,4 +498,41 @@ describe('Markdown local image renderer', () => {
       expect(readLocalImage).not.toHaveBeenCalled()
     }
   )
+
+  it.each([
+    { result: image, tagName: 'IMG' },
+    { result: null, tagName: 'SPAN' }
+  ])('waits for a delayed workspace read to render $tagName before capture', async ({ result, tagName }) => {
+    const deferred = Promise.withResolvers<typeof image | null>()
+    const { container } = render(localImage(() => deferred.promise, './chart.png'))
+    expect(container.querySelector(`[${CAPTURE_PENDING_ATTRIBUTE}]`)).not.toBeNull()
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+
+    vi.useFakeTimers()
+    try {
+      const events: string[] = []
+      const settled = waitForCaptureAssets(container, 5000)
+      void settled.then(() => events.push('settled'))
+      await vi.advanceTimersByTimeAsync(400)
+      expect(events).toEqual([])
+
+      await act(async () => {
+        events.push('resolved')
+        deferred.resolve(result)
+      })
+      const rendered = screen.getByRole('img', { name: 'Chart' })
+      expect(rendered.tagName).toBe(tagName)
+      if (result) {
+        expect(rendered).toHaveAttribute('src', 'blob:first')
+        fireEvent.load(rendered)
+      }
+
+      await vi.advanceTimersByTimeAsync(300)
+      expect(events).toEqual(['resolved', 'settled'])
+      await settled
+      expect(container.querySelector(`[${CAPTURE_PENDING_ATTRIBUTE}]`)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

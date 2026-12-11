@@ -13,6 +13,35 @@ import { Markdown } from '../markdown'
 import { withChatPlugins, withFullMarkdown } from '../mermaid-presets'
 
 describe('Markdown (static)', () => {
+  it('keeps SVG color() paint and strips external paint URLs by default', () => {
+    const { container } = render(
+      <Markdown id="svg-color-default">
+        {`<svg><rect fill="color(display-p3 1 0 0)" stroke="color(srgb 0.2 0.4 0.6 / 0.5)" /><rect fill="url(file:///outside/a.svg#g)" /></svg>`}
+      </Markdown>
+    )
+
+    expect(container.querySelector('rect[fill="color(display-p3 1 0 0)"]')).not.toBeNull()
+    expect(container.querySelector('rect[stroke="color(srgb 0.2 0.4 0.6 / 0.5)"]')).not.toBeNull()
+    expect(container.innerHTML).not.toContain('outside')
+    expect(container.innerHTML).not.toContain('file:///')
+  })
+
+  it('keeps URL-free SVG clip-path, filter, and calc() colors while stripping external URLs by default', () => {
+    const { container } = render(
+      <Markdown id="svg-css-functions-default">
+        {`<svg><rect clip-path="inset(10%)" filter="blur(4px)" fill="color(srgb calc(0.2 + 0.3) 0.4 0.6)" /><rect clip-path="circle(50%)" filter="drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25))" /><rect clip-path="url(http://attacker.example/c.svg#c)" filter="url(data:image/svg+xml,<svg/>)" fill="url(file:///outside/a.svg#g)" /></svg>`}
+      </Markdown>
+    )
+
+    expect(container.querySelector('rect[clip-path="inset(10%)"][filter="blur(4px)"]')).not.toBeNull()
+    expect(container.querySelector('rect[fill]')?.getAttribute('fill')).toBe('color(srgb calc(0.2 + 0.3) 0.4 0.6)')
+    expect(container.querySelector('rect[clip-path="circle(50%)"]')).not.toBeNull()
+    expect(container.querySelector('rect[filter="drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25))"]')).not.toBeNull()
+    expect(container.innerHTML).not.toContain('attacker.example')
+    expect(container.innerHTML).not.toContain('file:///')
+    expect(container.innerHTML).not.toContain('data:image/svg+xml')
+  })
+
   it('renders a heading with the prefixed id', () => {
     const { container } = render(<Markdown id="m1">{'# Hello World'}</Markdown>)
     const h1 = container.querySelector('h1')
@@ -393,6 +422,42 @@ describe('Markdown local image opt-in', () => {
     expect(image?.getAttributeNames().filter((name) => name.startsWith('data-') && name !== 'data-streamdown')).toEqual(
       []
     )
+  })
+
+  it('strips responsive image sources and restores the local fallback image', () => {
+    const { container } = render(
+      <Markdown id="picture-local" preserveLocalImageSrcs>
+        {
+          '<picture><source srcset="file:///outside/secret.png 1x, file:///outside/secret2.png 2x" /><img src="./chart.png" srcset="file:///outside/img.png 2x" alt="chart" /></picture>'
+        }
+      </Markdown>
+    )
+
+    expect(container.querySelector('source[srcset]')).toBeNull()
+    expect(container.querySelector('img[srcset]')).toBeNull()
+    expect(container.innerHTML).not.toContain('file:///outside')
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('./chart.png')
+    expect(container.querySelector('img')?.getAttribute('alt')).toBe('chart')
+  })
+
+  it('strips external SVG resource attributes and preserves document references in local image mode', () => {
+    const { container } = render(
+      <Markdown id="svg-local" preserveLocalImageSrcs>
+        {`<svg><defs><linearGradient id="g" /><clipPath id="c" /><symbol id="icon" /></defs>
+<rect fill="url(#g)" clip-path="url(#c)" /><use href="#icon" />
+<rect fill="url(file:///outside/a.svg#g)" mask="url(../outside.svg#m)" filter="url(https://attacker.example/f.svg#f)" />
+<use href="../outside.svg#icon" xlink:href="https://attacker.example/s.svg#icon" /></svg>`}
+      </Markdown>
+    )
+
+    expect(container.querySelector('[mask]')).toBeNull()
+    expect(container.querySelector('[filter]')).toBeNull()
+    expect(container.innerHTML).not.toContain('outside')
+    expect(container.innerHTML).not.toContain('attacker.example')
+    expect(container.querySelector('rect[fill="url(#user-content-g)"]')).not.toBeNull()
+    expect(container.querySelector('rect[clip-path="url(#user-content-c)"]')).not.toBeNull()
+    expect(container.querySelector('use[href="#user-content-icon"]')).not.toBeNull()
+    expect(container.querySelectorAll('use[href]')).toHaveLength(1)
   })
 
   it.each([

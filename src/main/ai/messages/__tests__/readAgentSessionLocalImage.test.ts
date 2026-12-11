@@ -1,16 +1,21 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { realpath } from '@main/utils/file'
+import { openReadableFileSnapshot, realpath } from '@main/utils/file'
 
-import { readAgentSessionLocalImage } from '../readAgentSessionLocalImage'
+import {
+  MAX_IN_FLIGHT_LOCAL_IMAGE_BYTES,
+  MAX_LOCAL_IMAGE_BYTES,
+  readAgentSessionLocalImage
+} from '../readAgentSessionLocalImage'
 
-const { getById } = vi.hoisted(() => ({ getById: vi.fn() }))
-vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService: { getById } }))
+const { getConversationById } = vi.hoisted(() => ({ getConversationById: vi.fn() }))
+vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService: { getConversationById } }))
 vi.mock('@main/utils/file', { spy: true })
 
 const bytes = Uint8Array.of(0x12, 0x34, 0x56)
@@ -28,6 +33,14 @@ const formats = [
 
 function localhostFileUrl(target: string) {
   return pathToFileURL(target).href.replace('file://', 'file://localhost')
+}
+
+function createControlledSnapshot(size: number) {
+  const stream = new PassThrough()
+  const createReadStream = vi.fn(() => stream)
+  const close = vi.fn(async () => {})
+  const snapshot = { dev: 0n, ino: 0n, modifiedAt: 0, size, createReadStream, close }
+  return { snapshot, stream, createReadStream, close }
 }
 
 describe('readAgentSessionLocalImage', () => {
@@ -55,7 +68,7 @@ describe('readAgentSessionLocalImage', () => {
       symlink(outside, path.join(workspace, 'escape'), linkType),
       symlink(path.join(workspace, 'nested'), path.join(workspace, 'inside'), linkType)
     ])
-    getById.mockImplementation((id: string) => {
+    getConversationById.mockImplementation((id: string) => {
       if (id !== 'session') throw new Error('Unknown session')
       return { workspace: { path: workspace } }
     })
@@ -133,7 +146,7 @@ describe('readAgentSessionLocalImage', () => {
   it.each([String.raw`\\server\share`, '//server/share', String.raw`/\server\share`, String.raw`\/server/share`])(
     'rejects network workspace %s before filesystem access',
     async (root) => {
-      getById.mockReturnValue({ workspace: { path: root } })
+      getConversationById.mockReturnValue({ workspace: { path: root } })
       await expect(readAgentSessionLocalImage('session', 'a.png')).resolves.toBeNull()
       expect(realpath).not.toHaveBeenCalled()
     }
@@ -141,6 +154,114 @@ describe('readAgentSessionLocalImage', () => {
 
   it('returns null for an unknown session', async () => {
     await expect(readAgentSessionLocalImage('unknown', 'chart.png')).resolves.toBeNull()
+  })
+
+  it('rejects background sessions before filesystem access', async () => {
+    await expect(readAgentSessionLocalImage('background-session', 'chart.png')).resolves.toBeNull()
+    expect(getConversationById).toHaveBeenCalledWith('background-session')
+    expect(realpath).not.toHaveBeenCalled()
+  })
+
+  it('admits a 20 MiB snapshot and closes an oversized snapshot without reading it', async () => {
+    const exact = createControlledSnapshot(MAX_LOCAL_IMAGE_BYTES)
+    vi.mocked(openReadableFileSnapshot).mockImplementationOnce(async () => exact.snapshot)
+    const read = readAgentSessionLocalImage('session', 'chart.png')
+    try {
+      exact.stream.end(bytes)
+      await expect(read).resolves.toEqual({ data: bytes, mimeType: 'image/png' })
+      expect(exact.createReadStream).toHaveBeenCalledOnce()
+      expect(exact.close).toHaveBeenCalledOnce()
+    } finally {
+      exact.stream.destroy()
+      await Promise.allSettled([read])
+    }
+
+    const oversized = path.join(workspace, 'oversized.png')
+    await writeFile(oversized, '')
+    await truncate(oversized, MAX_LOCAL_IMAGE_BYTES + 1)
+    const actualFileUtils = await vi.importActual<{ openReadableFileSnapshot: typeof openReadableFileSnapshot }>(
+      '@main/utils/file'
+    )
+    const createReadStream = vi.fn()
+    const close = vi.fn()
+    vi.mocked(openReadableFileSnapshot).mockImplementationOnce(async (target) => {
+      const snapshot = await actualFileUtils.openReadableFileSnapshot(target)
+      createReadStream.mockImplementation(snapshot.createReadStream)
+      close.mockImplementation(snapshot.close)
+      return { ...snapshot, createReadStream, close }
+    })
+
+    await expect(readAgentSessionLocalImage('session', 'oversized.png')).resolves.toBeNull()
+    expect(createReadStream).not.toHaveBeenCalled()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('shares a 64 MiB admission budget across sessions and returns all bytes after success and failure', async () => {
+    getConversationById.mockImplementation((id: string) => {
+      if (id !== 'session' && id !== 'session-b') throw new Error('Unknown session')
+      return { workspace: { path: workspace } }
+    })
+
+    const first = createControlledSnapshot(MAX_LOCAL_IMAGE_BYTES)
+    const second = createControlledSnapshot(MAX_LOCAL_IMAGE_BYTES)
+    const third = createControlledSnapshot(MAX_LOCAL_IMAGE_BYTES)
+    const fourth = createControlledSnapshot(MAX_LOCAL_IMAGE_BYTES)
+    const firstBatch = [first, second, third]
+    const remainingBudget = MAX_IN_FLIGHT_LOCAL_IMAGE_BYTES - MAX_LOCAL_IMAGE_BYTES * 3
+    const refill = [MAX_LOCAL_IMAGE_BYTES, MAX_LOCAL_IMAGE_BYTES, MAX_LOCAL_IMAGE_BYTES, remainingBudget].map(
+      createControlledSnapshot
+    )
+    const extraByte = createControlledSnapshot(1)
+    const reads: ReturnType<typeof readAgentSessionLocalImage>[] = []
+    const open = vi.mocked(openReadableFileSnapshot)
+
+    try {
+      for (const { snapshot } of [...firstBatch, fourth]) open.mockImplementationOnce(async () => snapshot)
+      const p1 = readAgentSessionLocalImage('session', 'chart.png')
+      reads.push(p1)
+      // Assign the failing stream to p1 before starting the other overlapping reads.
+      await vi.waitFor(() => expect(first.createReadStream).toHaveBeenCalledOnce())
+      const p2 = readAgentSessionLocalImage('session-b', 'chart.png')
+      const p3 = readAgentSessionLocalImage('session', 'chart.png')
+      reads.push(p2, p3)
+      await vi.waitFor(() => {
+        for (const { createReadStream } of firstBatch) expect(createReadStream).toHaveBeenCalledOnce()
+      })
+
+      fourth.stream.end(bytes)
+      await expect(readAgentSessionLocalImage('session-b', 'chart.png')).resolves.toBeNull()
+      expect(fourth.createReadStream).not.toHaveBeenCalled()
+      expect(fourth.close).toHaveBeenCalledOnce()
+
+      first.stream.destroy(new Error('stream read failed'))
+      second.stream.end(bytes)
+      third.stream.end(bytes)
+      await expect(p1).resolves.toBeNull()
+      await expect(Promise.all([p2, p3])).resolves.toEqual(Array(2).fill({ data: bytes, mimeType: 'image/png' }))
+      for (const { close } of firstBatch) expect(close).toHaveBeenCalledOnce()
+
+      for (const { snapshot } of [...refill, extraByte]) open.mockImplementationOnce(async () => snapshot)
+      const refills = ['session', 'session-b', 'session', 'session-b'].map((id) =>
+        readAgentSessionLocalImage(id, 'chart.png')
+      )
+      reads.push(...refills)
+      await vi.waitFor(() => {
+        for (const { createReadStream } of refill) expect(createReadStream).toHaveBeenCalledOnce()
+      })
+
+      extraByte.stream.end(bytes)
+      await expect(readAgentSessionLocalImage('session', 'chart.png')).resolves.toBeNull()
+      expect(extraByte.createReadStream).not.toHaveBeenCalled()
+      expect(extraByte.close).toHaveBeenCalledOnce()
+
+      for (const { stream } of refill) stream.end(bytes)
+      await expect(Promise.all(refills)).resolves.toEqual(Array(4).fill({ data: bytes, mimeType: 'image/png' }))
+      for (const { close } of refill) expect(close).toHaveBeenCalledOnce()
+    } finally {
+      for (const { stream } of [...firstBatch, fourth, ...refill, extraByte]) stream.end()
+      await Promise.allSettled(reads)
+      open.mockReset()
+    }
   })
 
   it('handles drive destinations according to the host filesystem', async () => {

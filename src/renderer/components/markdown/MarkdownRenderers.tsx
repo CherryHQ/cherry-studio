@@ -19,6 +19,7 @@ import Favicon from '@renderer/components/icons/FallbackFavicon'
 import ImageViewer, { type ImageViewerProps } from '@renderer/components/ImageViewer'
 import MarkdownShadowDomRenderer from '@renderer/components/MarkdownShadowDomRenderer'
 import { parseFileLinkTarget } from '@renderer/utils/filePath'
+import { CAPTURE_PENDING_ATTRIBUTE } from '@renderer/utils/image'
 import { cn } from '@renderer/utils/style'
 import { isSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 
@@ -328,7 +329,9 @@ export function MarkdownImageRenderer(props: MarkdownRendererProps<'img'>) {
 
   let effectiveSrc: string | null
   if (shouldReadLocal) {
-    if (!settledLocal || settledLocal.reader !== readLocalImage || settledLocal.src !== src) return null
+    if (!settledLocal || settledLocal.reader !== readLocalImage || settledLocal.src !== src) {
+      return <span aria-hidden="true" hidden {...{ [CAPTURE_PENDING_ATTRIBUTE]: '' }} />
+    }
     const fragmentIndex = src.indexOf('#')
     const fragment = fragmentIndex >= 0 ? src.slice(fragmentIndex) : ''
     effectiveSrc = settledLocal.objectUrl ? `${settledLocal.objectUrl}${fragment}` : null

@@ -37,7 +37,11 @@ export function AgentPlanBlock({ data }: { data: unknown }) {
         />
       )}
       {markdown && (
-        <ChatMarkdown block={{ id: markdownId, content: markdown.content, status: 'success' }} linkifyFilePaths />
+        <ChatMarkdown
+          block={{ id: markdownId, content: markdown.content, status: 'success' }}
+          linkifyFilePaths
+          renderLocalImages
+        />
       )}
     </section>
   )

@@ -18,6 +18,8 @@ const TRANSPARENT_IMAGE_PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAA
  * content in the rasterized image.
  */
 export const IMAGE_CAPTURE_ATTRIBUTE = 'data-image-capturing'
+/** Marks an async asset (such as a local image IPC read) still pending its DOM commit during capture. */
+export const CAPTURE_PENDING_ATTRIBUTE = 'data-capture-pending' as const
 
 /** Virtualized content registers a preparation promise and its restoration at capture time. */
 export class ImageCaptureEvent extends Event {
@@ -196,7 +198,7 @@ async function inlineLocalImageSources(root: HTMLElement): Promise<() => void> {
   const images = [
     ...(root instanceof HTMLImageElement ? [root] : []),
     ...root.querySelectorAll<HTMLImageElement>('img')
-  ].filter((image) => image.src.startsWith('file://'))
+  ].filter((image) => image.src.startsWith('file://') || image.src.startsWith('blob:'))
 
   const originalSources = images.map((image) => ({
     image,
@@ -208,15 +210,18 @@ async function inlineLocalImageSources(root: HTMLElement): Promise<() => void> {
   await Promise.all(
     originalSources.map(async ({ image }) => {
       const source = image.src
-      let dataUrlPromise = dataUrlBySource.get(source)
+      const hashIndex = source.indexOf('#')
+      const baseSource = hashIndex >= 0 ? source.slice(0, hashIndex) : source
+      const fragment = hashIndex >= 0 ? source.slice(hashIndex) : ''
+      let dataUrlPromise = dataUrlBySource.get(baseSource)
       if (!dataUrlPromise) {
-        dataUrlPromise = getImageBlobFromSource(source).then(blobToDataUrl)
-        dataUrlBySource.set(source, dataUrlPromise)
+        dataUrlPromise = getImageBlobFromSource(baseSource).then(blobToDataUrl)
+        dataUrlBySource.set(baseSource, dataUrlPromise)
       }
 
       try {
         image.removeAttribute('srcset')
-        image.src = await dataUrlPromise
+        image.src = `${await dataUrlPromise}${fragment}`
         await waitForSwapSettle(image)
       } catch (error) {
         logger.warn('Failed to inline local image for capture', error as Error, { source })
@@ -638,25 +643,65 @@ export async function waitForCaptureAssets(root: HTMLElement | null, timeoutMs =
     return pending
   }
 
+  const hasPendingMarkers = (): boolean =>
+    root.hasAttribute(CAPTURE_PENDING_ATTRIBUTE) || root.querySelector(`[${CAPTURE_PENDING_ATTRIBUTE}]`) !== null
+
   const waitForImage = (img: HTMLImageElement) =>
     new Promise<void>((resolve) => {
       img.addEventListener('load', () => resolve(), { once: true })
       img.addEventListener('error', () => resolve(), { once: true })
     })
 
+  const waitForPendingMarkers = (remainingMs: number) =>
+    new Promise<void>((resolve) => {
+      if (!hasPendingMarkers()) return resolve()
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        observer.disconnect()
+        resolve()
+      }
+      const observer = new MutationObserver(() => {
+        if (!hasPendingMarkers()) done()
+      })
+      observer.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [CAPTURE_PENDING_ATTRIBUTE]
+      })
+      const timer = setTimeout(done, remainingMs)
+    })
+
   let idle = false
   while (Date.now() < deadline) {
     const pending = collectPending()
-    if (pending.length === 0) {
+    const waitingMarkers = hasPendingMarkers()
+    if (pending.length === 0 && !waitingMarkers) {
       if (idle) return
       // Nothing in flight right now — give late mounters one recheck
       // window before concluding the clone has settled.
       idle = true
-      await sleep(CAPTURE_SETTLE_RECHECK_MS)
+      await sleep(Math.min(CAPTURE_SETTLE_RECHECK_MS, Math.max(0, deadline - Date.now())))
       continue
     }
     idle = false
-    await Promise.race([Promise.all(pending.map(waitForImage)), sleep(Math.max(0, deadline - Date.now()))])
+    const remainingMs = Math.max(0, deadline - Date.now())
+    const waits: Promise<void>[] = pending.map(waitForImage)
+    if (waitingMarkers) waits.push(waitForPendingMarkers(remainingMs))
+    let raceTimer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        Promise.all(waits),
+        new Promise<void>((resolve) => {
+          raceTimer = setTimeout(resolve, remainingMs)
+        })
+      ])
+    } finally {
+      clearTimeout(raceTimer)
+    }
   }
 }
 

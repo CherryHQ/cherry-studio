@@ -13,6 +13,12 @@ export interface LocalImageReadResult {
   mimeType: string
 }
 
+export const MAX_LOCAL_IMAGE_BYTES = 20 * 1024 * 1024
+// Bounds concurrent admitted image read bytes across all sessions in the main process.
+export const MAX_IN_FLIGHT_LOCAL_IMAGE_BYTES = 64 * 1024 * 1024
+
+let inFlightBytes = 0
+
 const isUncPath = (value: string): boolean => /^[\\/]{2}/.test(value)
 const ALLOWED_INLINE_IMAGE_MIMES = new Set([
   'image/png',
@@ -33,7 +39,7 @@ export async function readAgentSessionLocalImage(
   if (!rawSrc || rawSrc.trim() !== rawSrc || /[\p{Cc}]/u.test(rawSrc)) return null
 
   try {
-    const rawWorkspace = agentSessionService.getById(sessionId).workspace.path
+    const rawWorkspace = agentSessionService.getConversationById(sessionId).workspace.path
     if (!rawWorkspace || isUncPath(rawWorkspace)) return null
     const parsedWorkspace = AbsoluteFilePathSchema.safeParse(rawWorkspace)
     if (!parsedWorkspace.success) return null
@@ -73,8 +79,15 @@ export async function readAgentSessionLocalImage(
 
     const snapshot = await openReadableFileSnapshot(canonicalTarget)
     try {
-      const buf = await readStreamToBuffer(snapshot.createReadStream())
-      return { data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mimeType }
+      if (snapshot.size > MAX_LOCAL_IMAGE_BYTES) return null
+      if (inFlightBytes + snapshot.size > MAX_IN_FLIGHT_LOCAL_IMAGE_BYTES) return null
+      inFlightBytes += snapshot.size
+      try {
+        const buf = await readStreamToBuffer(snapshot.createReadStream())
+        return { data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mimeType }
+      } finally {
+        inFlightBytes -= snapshot.size
+      }
     } finally {
       await snapshot.close().catch(() => undefined)
     }

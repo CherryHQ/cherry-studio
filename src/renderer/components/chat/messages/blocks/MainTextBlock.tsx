@@ -501,6 +501,7 @@ const MainTextBlock: React.FC<Props> = ({
             <ChatMarkdown
               block={{ ...block, content: composerMarkdownContent.markdown }}
               components={composerMarkdownComponents}
+              renderLocalImages
               postProcess={processContent}
               trustedCitations={trustedCitations}
             />
@@ -517,7 +518,12 @@ const MainTextBlock: React.FC<Props> = ({
                 : userDisplayContent}
             </p>
           ) : (
-            <ChatMarkdown block={block} postProcess={processContent} trustedCitations={trustedCitations} />
+            <ChatMarkdown
+              block={block}
+              renderLocalImages
+              postProcess={processContent}
+              trustedCitations={trustedCitations}
+            />
           )}
         </CollapsibleUserMessageContent>
       ) : (
