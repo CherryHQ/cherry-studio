@@ -158,7 +158,7 @@ export function bootstrapBuiltinUiPlugins(): void {
 }
 
 /** Re-renders consumers when a plugin's lazy `plugin:<id>` bundle is added or removed. */
-export function usePluginI18nBundleVersion(pluginId: string, i18nInstance: I18nInstance = i18n): number {
+function usePluginI18nBundleVersion(pluginId: string, i18nInstance: I18nInstance = i18n): number {
   const targetNs = getPluginI18nNamespace(pluginId)
   const storeRef = i18nInstance.store as
     | {

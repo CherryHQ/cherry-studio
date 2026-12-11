@@ -16,7 +16,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type HermesToolName =
+type HermesToolName =
   | 'read_file'
   | 'write_file'
   | 'patch'

@@ -52,7 +52,7 @@ const defaultMockDb = {
 /**
  * Mock DbService class
  */
-export class MockMainDbService {
+class MockMainDbService {
   private static instance: MockMainDbService
   private db: unknown = defaultMockDb
   private _isReady = true

@@ -29,7 +29,7 @@ export function normalizeClaudeBuiltinName(name: string): string {
   return name.startsWith('builtin_') ? name.slice('builtin_'.length) : name
 }
 
-export function buildClaudeMcpWildcard(serverName: string): string {
+function buildClaudeMcpWildcard(serverName: string): string {
   return buildMcpWireWildcard(serverName)
 }
 

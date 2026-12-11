@@ -25,11 +25,9 @@ import {
 import { isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
-export { copyImageToClipboard } from '@renderer/utils/image'
-
 const logger = loggerService.withContext('ImageViewer')
 
-export interface ImageViewerPreviewConfig {
+interface ImageViewerPreviewConfig {
   actions?: ImagePreviewAction[]
   items?: ImagePreviewItem[]
   toolbarActions?: ImagePreviewAction[]

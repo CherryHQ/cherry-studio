@@ -18,7 +18,7 @@ const periodFields = {
   end: endTimeSchema
 }
 
-export const ProviderBillingPeriodSchema = z.discriminatedUnion('mode', [
+const ProviderBillingPeriodSchema = z.discriminatedUnion('mode', [
   z.strictObject({ ...periodFields, mode: z.literal('multiplier'), multiplier: multiplierSchema }),
   z.strictObject({
     ...periodFields,

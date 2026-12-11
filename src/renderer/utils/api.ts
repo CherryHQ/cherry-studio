@@ -6,12 +6,10 @@ import { formatApiHost, isBareVertexApiHost, withoutTrailingSlash } from '@share
 export {
   formatApiHost,
   formatApiKeys,
-  hasApiVersion,
   isWithTrailingSharp,
   joinApiKeyString,
   maskApiKey,
   splitApiKeyString,
-  withoutTrailingSharp,
   withoutTrailingSlash
 } from '@shared/utils/api'
 

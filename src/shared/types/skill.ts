@@ -10,14 +10,14 @@ import * as z from 'zod'
 // Search source registries
 // ============================================================================
 
-export const SkillSearchSourceSchema = z.enum(['claude-plugins.dev', 'skills.sh', 'clawhub.ai', 'github'])
+const SkillSearchSourceSchema = z.enum(['claude-plugins.dev', 'skills.sh', 'clawhub.ai', 'github'])
 export type SkillSearchSource = z.infer<typeof SkillSearchSourceSchema>
 
 // ============================================================================
 // API response schemas — claude-plugins.dev
 // ============================================================================
 
-export const ClaudePluginsSkillItemSchema = z.object({
+const ClaudePluginsSkillItemSchema = z.object({
   id: z.string(),
   name: z.string(),
   namespace: z.string(),
@@ -39,8 +39,6 @@ export const ClaudePluginsSkillItemSchema = z.object({
   createdAt: z.string().optional(),
   updatedAt: z.string().optional()
 })
-export type ClaudePluginsSkillItem = z.infer<typeof ClaudePluginsSkillItemSchema>
-
 export const ClaudePluginsSearchResponseSchema = z.object({
   skills: z.array(ClaudePluginsSkillItemSchema),
   total: z.number().optional(),
@@ -59,8 +57,6 @@ export const SkillsShSearchItemSchema = z.object({
   installs: z.number(),
   source: z.string() // "owner/repo"
 })
-export type SkillsShSearchItem = z.infer<typeof SkillsShSearchItemSchema>
-
 export const SkillsShSearchResponseSchema = z.object({
   query: z.string(),
   skills: z.array(SkillsShSearchItemSchema),
@@ -71,7 +67,7 @@ export const SkillsShSearchResponseSchema = z.object({
 // API response schemas — clawhub.ai
 // ============================================================================
 
-export const ClawhubSearchItemSchema = z.object({
+const ClawhubSearchItemSchema = z.object({
   score: z.number(),
   slug: z.string(),
   displayName: z.string(),
@@ -80,8 +76,6 @@ export const ClawhubSearchItemSchema = z.object({
   updatedAt: z.number(),
   ownerHandle: z.string().optional()
 })
-export type ClawhubSearchItem = z.infer<typeof ClawhubSearchItemSchema>
-
 export const ClawhubSearchResponseSchema = z.object({
   results: z.array(ClawhubSearchItemSchema)
 })
@@ -115,13 +109,11 @@ export const ClawhubSkillDetailSchema = z.object({
     })
     .nullable()
 })
-export type ClawhubSkillDetail = z.infer<typeof ClawhubSkillDetailSchema>
-
 // ============================================================================
 // Unified skill search result (normalized across all sources)
 // ============================================================================
 
-export const SkillSearchResultSchema = z.object({
+const SkillSearchResultSchema = z.object({
   slug: z.string(),
   name: z.string(),
   description: z.string().nullable(),
@@ -138,7 +130,7 @@ export type SkillSearchResult = z.infer<typeof SkillSearchResultSchema>
 // Installed skill (returned from DB via IPC)
 // ============================================================================
 
-export const InstalledSkillSchema = z.object({
+const InstalledSkillSchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().nullable(),
@@ -222,7 +214,7 @@ export interface SystemSkillPlacement {
   directoryPath: string
 }
 
-export type SystemSkillStatus = 'available' | 'registered' | 'conflict'
+type SystemSkillStatus = 'available' | 'registered' | 'conflict'
 
 /** A skill found in a known system-level CLI skill directory. */
 export interface SystemSkillCandidate {

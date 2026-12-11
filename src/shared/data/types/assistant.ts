@@ -35,7 +35,7 @@ export const DEFAULT_MCP_MODE: McpMode = 'manual'
  * Reply language of an Assistant, with the same choices as an Agent's. Absent means `off`, so Assistants saved
  * before this setting keep replying unconstrained; `inherit` follows the global `agent.language` preference.
  */
-export const AssistantReplyLanguageSchema = z.discriminatedUnion('mode', [
+const AssistantReplyLanguageSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('inherit') }),
   z.object({ mode: z.literal('off') }),
   z.object({ mode: z.literal('custom'), language: AgentLanguageSchema })

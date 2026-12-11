@@ -3,7 +3,7 @@ import * as z from 'zod'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 
 const nonempty = z.array(z.string().min(1)).min(1)
-export const COMMAND_DETECTORS = [
+const COMMAND_DETECTORS = [
   'builtin-destructive-command',
   'find-deletion',
   'disk-operation',
@@ -71,6 +71,6 @@ export const commandPolicySchema = z
       })
   })
 
-export type CommandPolicy = z.infer<typeof commandPolicySchema>
+type CommandPolicy = z.infer<typeof commandPolicySchema>
 export type CommandPolicyRule = CommandPolicy['rules'][number]
 export type CommandSelector = Extract<CommandPolicyRule['selector'], { kind: 'command' }>

@@ -11,8 +11,8 @@ import { application } from '@application'
 import { decodeRemoteText } from './decodeRemoteText'
 import { type ResolvedRemoteFetchUrl, resolveRemoteFetchUrl } from './remoteUrlSafety'
 
-export const DEFAULT_REMOTE_FETCH_TIMEOUT_MS = 30000
-export const DEFAULT_REMOTE_FETCH_MAX_BYTES = 1024 * 1024
+const DEFAULT_REMOTE_FETCH_TIMEOUT_MS = 30000
+const DEFAULT_REMOTE_FETCH_MAX_BYTES = 1024 * 1024
 
 export type FetchRemoteTextOptions = {
   readonly method?: 'GET' | 'HEAD'

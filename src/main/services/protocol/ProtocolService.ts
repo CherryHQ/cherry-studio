@@ -22,7 +22,7 @@ import { parseMcpInstallProtocolUrl } from './handlers/mcpInstall'
 import { handleNavigateProtocolUrl } from './handlers/navigate'
 import { handleProvidersProtocolUrl } from './handlers/providersImport'
 
-export const CHERRY_STUDIO_PROTOCOL = 'cherrystudio'
+const CHERRY_STUDIO_PROTOCOL = 'cherrystudio'
 
 const DESKTOP_FILE_NAME = 'cherrystudio-url-handler.desktop'
 const execAsync = promisify(exec)

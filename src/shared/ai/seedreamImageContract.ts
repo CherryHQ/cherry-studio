@@ -1,4 +1,4 @@
-export const SEEDREAM_5X_TARGET_IDS: ReadonlySet<string> = new Set(['doubao-seedream-5-5'])
+const SEEDREAM_5X_TARGET_IDS: ReadonlySet<string> = new Set(['doubao-seedream-5-5'])
 
 export function isSeedream5xTargetModel(modelId: string): boolean {
   return SEEDREAM_5X_TARGET_IDS.has(modelId)

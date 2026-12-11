@@ -5,8 +5,6 @@ import { reorderVisibleSubset } from './reorder-visible-subset'
 
 type ReorderableItemId = string | number
 
-export type { SortableDragHandleProps }
-
 export interface ReorderableListProps<T> {
   items: T[]
   visibleItems?: T[]

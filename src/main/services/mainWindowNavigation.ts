@@ -15,7 +15,7 @@ import type { MainWindowInitData } from '@shared/types/mainWindow'
  * legacy prefixes produced by the protocol deep-link handler and are kept so
  * those links still pass the allowlist.
  */
-export const ALLOWED_ROUTE_PREFIXES = [
+const ALLOWED_ROUTE_PREFIXES = [
   '/settings',
   '/app',
   '/agents',

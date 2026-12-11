@@ -11,8 +11,8 @@ export type EntityReferenceTarget =
   | { entityType: 'topic'; id: string; name: string }
   | { entityType: 'session'; id: string; name: string; agentId: string | null }
 
-export const REFERENCE_CONTEXT_MAX_TOTAL_CHARS = 8000
-export const REFERENCE_CONTEXT_MAX_MESSAGE_CHARS = 2000
+const REFERENCE_CONTEXT_MAX_TOTAL_CHARS = 8000
+const REFERENCE_CONTEXT_MAX_MESSAGE_CHARS = 2000
 // Only the newest messages survive the char budget below, so stop paging the transcript at one
 // page instead of loading a whole history to throw most of it away. A page of very short messages
 // can hold less than the char budget allows — raise this if references start looking truncated.

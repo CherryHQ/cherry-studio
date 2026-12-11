@@ -30,7 +30,7 @@ export const authConnectionClasses = {
 export const providerDetailColumnClasses = modelSettingsDetailClasses
 
 /** Connection-field actions. */
-export const actionClasses = {
+const actionClasses = {
   row: 'flex flex-wrap items-center gap-3',
   icon: 'size-3 shrink-0',
   btnBase: 'h-auto min-h-0 gap-2 rounded-lg px-3 py-1.5 text-[13px] leading-tight shadow-none',

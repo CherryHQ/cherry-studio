@@ -40,7 +40,7 @@ interface SearchEngineOption {
   icon: React.ReactNode
 }
 
-export const LogoBing = (props) => {
+const LogoBing = (props) => {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" {...props}>
       <path
@@ -50,7 +50,7 @@ export const LogoBing = (props) => {
     </svg>
   )
 }
-export const LogoBaidu = (props) => {
+const LogoBaidu = (props) => {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" {...props}>
       <path
@@ -61,7 +61,7 @@ export const LogoBaidu = (props) => {
   )
 }
 
-export const LogoGoogle = (props) => {
+const LogoGoogle = (props) => {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" {...props}>
       <path

@@ -26,18 +26,6 @@ export interface CacheSyncMessage {
 }
 
 /**
- * Batch cache synchronization message
- */
-export interface CacheSyncBatchMessage {
-  type: 'shared' | 'persist'
-  entries: Array<{
-    key: string
-    value: any
-    expireAt?: number // Absolute Unix timestamp for precise cross-window sync
-  }>
-}
-
-/**
  * Cache subscription callback
  */
 export type CacheSubscriber = () => void

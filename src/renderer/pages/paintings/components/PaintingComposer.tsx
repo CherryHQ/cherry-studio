@@ -148,7 +148,7 @@ function paramsSummary(
   return parts.join(' · ')
 }
 
-export interface PaintingComposerProps {
+interface PaintingComposerProps {
   painting: PaintingData
   disabled?: boolean
   onFocusTargetChange?: ComposerSurfaceProps['onFocusTargetChange']

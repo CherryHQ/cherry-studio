@@ -119,7 +119,7 @@ export function insertKnowledgeBaseTokenAtStart(editor: Editor, token: ComposerD
   return true
 }
 
-export function deleteComposerTextRange(editor: Editor, range: { from: number; to: number }) {
+function deleteComposerTextRange(editor: Editor, range: { from: number; to: number }) {
   const fromOffset = Math.max(0, Math.min(range.from, range.to))
   const toOffset = Math.max(fromOffset, range.to)
   if (fromOffset === toOffset) return

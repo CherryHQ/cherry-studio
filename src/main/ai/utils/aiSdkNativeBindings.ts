@@ -42,7 +42,7 @@ export function normalizeAspectRatio(value: string | undefined): string | undefi
 // NOT a typed SDK option; the SDK's only channel for it is `providerOptions` (the
 // vendor body). So those flow through `vendorBag` → the WireProfile engine (SDK
 // delivery) / the transports (job delivery), never this table.
-export const AI_SDK_NATIVE_BINDINGS = {
+const AI_SDK_NATIVE_BINDINGS = {
   numImages: { option: 'n' },
   size: {
     option: 'size',

@@ -153,7 +153,7 @@ async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: strin
   }
 }
 
-export function localFilePath(part: FileUIPart): string | undefined {
+function localFilePath(part: FileUIPart): string | undefined {
   const meta = readCherryMeta(part)
   if (meta?.remoteAttachment && part.url.startsWith('file://')) {
     return fileURLToPath(part.url)

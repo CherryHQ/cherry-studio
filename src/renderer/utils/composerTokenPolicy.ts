@@ -15,7 +15,7 @@ interface ComposerTokenCapabilities {
  * boundaries derive their supported token kinds from this table instead of maintaining parallel
  * allowlists.
  */
-export const COMPOSER_TOKEN_CAPABILITIES = {
+const COMPOSER_TOKEN_CAPABILITIES = {
   skill: { input: true, message: true, messageText: true, clipboard: true, clipboardPromptText: false },
   link: { input: true, message: true, messageText: true, clipboard: true, clipboardPromptText: true },
   file: { input: true, message: true, messageText: true, clipboard: true, clipboardPromptText: false },
@@ -53,10 +53,10 @@ function getComposerTokenKinds<TCapability extends ComposerTokenCapability>(
 }
 
 export const COMPOSER_INPUT_TOKEN_KINDS = getComposerTokenKinds('input')
-export const COMPOSER_MESSAGE_TOKEN_KINDS = getComposerTokenKinds('message')
-export const COMPOSER_MESSAGE_TEXT_TOKEN_KINDS = getComposerTokenKinds('messageText')
-export const COMPOSER_CLIPBOARD_TOKEN_KINDS = getComposerTokenKinds('clipboard')
-export const COMPOSER_CLIPBOARD_PROMPT_TOKEN_KINDS = getComposerTokenKinds('clipboardPromptText')
+const COMPOSER_MESSAGE_TOKEN_KINDS = getComposerTokenKinds('message')
+const COMPOSER_MESSAGE_TEXT_TOKEN_KINDS = getComposerTokenKinds('messageText')
+const COMPOSER_CLIPBOARD_TOKEN_KINDS = getComposerTokenKinds('clipboard')
+const COMPOSER_CLIPBOARD_PROMPT_TOKEN_KINDS = getComposerTokenKinds('clipboardPromptText')
 
 export function isComposerSkillCommandToken(token: { kind: string; id: string }): boolean {
   return token.kind === 'skill' && token.id.startsWith('skill:/')

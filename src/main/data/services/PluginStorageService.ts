@@ -43,12 +43,12 @@ const ENTITY_EXISTENCE_TABLES = {
   workspace: agentWorkspaceTable
 } as const satisfies Record<EntityType, { readonly id: AnySQLiteColumn }>
 
-export interface VerifiedPluginEntityWriteIntent {
+interface VerifiedPluginEntityWriteIntent {
   readonly pluginId: string
   readonly intent: PluginEntityWriteIntent
 }
 
-export interface CreatedEntityTargets {
+interface CreatedEntityTargets {
   readonly 'created-session'?: string
   readonly 'created-workspace'?: string
 }
@@ -215,7 +215,7 @@ function parseStoredRecord<T>(row: { valueJson: string; revision: number; update
  * Owning entity services must call `purgeForEntityTx` or `purgeForEntitiesTx` in
  * their permanent-delete transactions (mirroring `pinService` and `tagService`).
  */
-export class PluginStorageService {
+class PluginStorageService {
   private get dbService() {
     return application.get('DbService')
   }

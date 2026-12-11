@@ -61,14 +61,13 @@ function isReasoningRefreshWithoutTiming(before: Part | undefined, incoming: Par
 }
 
 export type HostDataPart = Extract<Part, { type: `data-${string}` }>
-export type PartIdentity = { readonly partId: MessagePartId; readonly pos: number | null }
 export type AdmittedPartIdentity = { readonly partId: MessagePartId; readonly pos: number }
 export type AcceptedRootPart<P extends AgentPartChange = AgentPartChange> = {
   messageId: string
   patch: P
   completed?: ExecutionPart
 }
-export type PartFacts = { type: string; toolCallId?: ToolCallId; dataId?: string }
+type PartFacts = { type: string; toolCallId?: ToolCallId; dataId?: string }
 export type StoredPartFactRow = {
   partId: string
   pos: number | null
@@ -111,7 +110,7 @@ type PendingApprovalEntry = {
 
 const TERMINAL_TOOL_STATES: ReadonlySet<string> = new Set(['output-available', 'output-error', 'output-denied'])
 
-export function partFacts(part: Part): PartFacts {
+function partFacts(part: Part): PartFacts {
   return {
     type: part.type,
     ...(isToolUIPart(part) && { toolCallId: asToolCallId(part.toolCallId) }),
@@ -119,7 +118,7 @@ export function partFacts(part: Part): PartFacts {
   }
 }
 
-export function sourcePartFacts({ value }: Pick<PartSlot, 'value'>): PartFacts {
+function sourcePartFacts({ value }: Pick<PartSlot, 'value'>): PartFacts {
   return value.kind === 'live' ? partFacts(value.payload) : value.facts
 }
 

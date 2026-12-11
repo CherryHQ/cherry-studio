@@ -111,5 +111,3 @@ export function useDoctorAgent({
 
   return { state, isStale, busy, start, cancel, apply, undo }
 }
-
-export type DoctorAgentController = ReturnType<typeof useDoctorAgent>

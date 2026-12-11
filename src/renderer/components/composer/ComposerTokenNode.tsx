@@ -11,9 +11,9 @@ import { normalizeComposerTokenAttrs } from './tokens'
 import { ComposerToken, FileComposerToken } from './tokenView'
 
 export const COMPOSER_TOKEN_NODE_NAME = 'composerToken'
-export const COMPOSER_PROMPT_VARIABLE_EDIT_EVENT = 'composer-prompt-variable-edit'
+const COMPOSER_PROMPT_VARIABLE_EDIT_EVENT = 'composer-prompt-variable-edit'
 
-export interface ComposerPromptVariableEditEventDetail {
+interface ComposerPromptVariableEditEventDetail {
   tokenId: string
   position?: number
 }

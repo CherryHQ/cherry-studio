@@ -15,7 +15,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type QwenToolName =
+type QwenToolName =
   | 'read_file'
   | 'read_many_files'
   | 'write_file'

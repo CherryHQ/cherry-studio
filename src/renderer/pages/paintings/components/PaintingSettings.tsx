@@ -47,7 +47,7 @@ function normalizeSeedreamSize(params: Record<string, unknown>): Record<string, 
   return Object.keys(normalized).length === Object.keys(params).length ? params : normalized
 }
 
-export interface PaintingSettingsProps {
+interface PaintingSettingsProps {
   painting: PaintingData
   inputImageCount?: number
   upscale8kDisabled?: boolean

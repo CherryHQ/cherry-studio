@@ -149,7 +149,7 @@ function toWireToolName(name: string): string {
  * `ToolSet` by the client's own function name (which Gemini allows to hold `.` / `:`), so
  * rewriting it would desync history from the declaration and skip the tool's `toModelOutput`.
  */
-export function sanitizeDynamicToolNames<T extends UIMessage>(messages: T[], tools?: ToolSet): T[] {
+function sanitizeDynamicToolNames<T extends UIMessage>(messages: T[], tools?: ToolSet): T[] {
   let out: T[] | undefined
   messages.forEach((message, messageIndex) => {
     let parts: T['parts'] | undefined
@@ -188,7 +188,7 @@ export function sanitizeDynamicToolNames<T extends UIMessage>(messages: T[], too
  * call …", #17936). `approval-responded` is kept: the continue-conversation turn replays
  * exactly that to resume execution.
  */
-export function dropUnansweredApprovals<T extends UIMessage>(messages: T[]): T[] {
+function dropUnansweredApprovals<T extends UIMessage>(messages: T[]): T[] {
   return messages.map((message) => {
     if (!message.parts?.some((part) => isToolUIPart(part) && part.state === 'approval-requested')) return message
     return {
@@ -289,7 +289,7 @@ export function deduplicateLocalToolParts<T extends UIMessage>(messages: T[]): T
  * `convertToModelMessages`, covering both the answered (`approval-responded`) and the terminal
  * (`output-denied`) shapes; the stored part keeps the raw reason for the card and the DB.
  */
-export function attributeUserDenialReasons<T extends UIMessage>(messages: T[]): T[] {
+function attributeUserDenialReasons<T extends UIMessage>(messages: T[]): T[] {
   let out: T[] | undefined
   messages.forEach((message, messageIndex) => {
     let parts: T['parts'] | undefined
@@ -318,7 +318,7 @@ export function attributeUserDenialReasons<T extends UIMessage>(messages: T[]): 
  * the corrected thought without an invalid signature. Unsigned reasoning has no
  * marker and keeps its native replay.
  */
-export function renderEditedReasoningAsThinkText<T extends UIMessage>(messages: T[]): T[] {
+function renderEditedReasoningAsThinkText<T extends UIMessage>(messages: T[]): T[] {
   let out: T[] | undefined
   messages.forEach((message, messageIndex) => {
     if (message.role !== 'assistant') return

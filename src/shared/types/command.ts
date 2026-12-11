@@ -8,7 +8,7 @@ export type CommandShortcutPreferenceKey<TCommand extends string = string> = Ext
   `shortcut.${TCommand}`
 >
 
-export type ContextExprSource = string
+type ContextExprSource = string
 
 export type ContextValue = string | number | boolean | null | undefined
 
@@ -45,7 +45,7 @@ export interface KeybindingRule<TCommand extends string = string> {
   supportedPlatforms?: SupportedPlatform[]
 }
 
-export type CommandKeybindingContribution = Omit<KeybindingRule<string>, 'command' | 'scope'>
+type CommandKeybindingContribution = Omit<KeybindingRule<string>, 'command' | 'scope'>
 
 export interface CommandDefinition<TCommand extends string = string> {
   id: TCommand

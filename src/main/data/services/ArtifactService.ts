@@ -31,7 +31,7 @@ import { fileTypeMap } from '@shared/utils/file'
 
 import { timestampToISO } from './utils/rowMappers'
 
-export interface ReportedAgentArtifact {
+interface ReportedAgentArtifact {
   /** Path relative to the session workspace. */
   path: string
   title: string
@@ -39,7 +39,7 @@ export interface ReportedAgentArtifact {
   size: number | null
 }
 
-export type ArtifactOwner = { agentId: string } | { assistantId: string }
+type ArtifactOwner = { agentId: string } | { assistantId: string }
 
 interface PastAgentReport extends ReportedAgentArtifact {
   sessionId: string
@@ -103,7 +103,7 @@ function successfulToolCalls(data: unknown, isTool: (name: string) => boolean): 
   })
 }
 
-export class ArtifactService {
+class ArtifactService {
   private get db() {
     return application.get('DbService').getDb()
   }

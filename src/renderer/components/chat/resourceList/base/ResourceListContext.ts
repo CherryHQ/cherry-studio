@@ -41,7 +41,7 @@ export type ResourceListGroupSeed = ResourceListGroup & {
   section?: ResourceListSection | null
 }
 
-export type ResourceListGroupHeaderIconContext = {
+type ResourceListGroupHeaderIconContext = {
   collapsed: boolean
 }
 

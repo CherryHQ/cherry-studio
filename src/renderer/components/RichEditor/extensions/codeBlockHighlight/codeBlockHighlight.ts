@@ -139,5 +139,3 @@ export const CodeBlockHighlight = CodeBlock.extend<CodeBlockHighlightOptions>({
     }
   }
 })
-
-export default CodeBlockHighlight

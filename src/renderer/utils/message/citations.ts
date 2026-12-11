@@ -554,7 +554,7 @@ export function resolveCitationMarkerParts(
  * Shared by every consumer of the markers — rendering, Markdown/plain-text
  * export and copy — so all three agree on which marker means which source.
  */
-export function resolveCitationMarkers(content: string, citations: MessageCitations): ResolvedCitationMarkers {
+function resolveCitationMarkers(content: string, citations: MessageCitations): ResolvedCitationMarkers {
   return resolveCitationMarkerParts([content], citations)[0]
 }
 

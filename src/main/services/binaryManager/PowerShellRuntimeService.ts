@@ -34,7 +34,7 @@ const MAX_EXTRACTED_BYTES = 512 * 1024 * 1024
 const S_IFMT = 0xf000
 const S_IFLNK = 0xa000
 
-export type PowerShellRuntimePhase = 'missing' | 'downloading' | 'installing' | 'ready' | 'skipped' | 'error'
+type PowerShellRuntimePhase = 'missing' | 'downloading' | 'installing' | 'ready' | 'skipped' | 'error'
 
 export interface PowerShellRuntimeStatus {
   phase: PowerShellRuntimePhase

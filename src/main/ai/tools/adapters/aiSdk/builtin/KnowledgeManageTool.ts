@@ -22,7 +22,7 @@
  * refuses it too (it never runs an approval-gated tool blind) — an unreachable tool either way.
  */
 
-import { type InferToolInput, type InferToolOutput, tool } from 'ai'
+import { tool } from 'ai'
 import * as z from 'zod'
 
 import { KB_MANAGE_TOOL_NAME, kbManageInputSchema, kbManageOutputSchema } from '@shared/ai/builtinTools'
@@ -35,8 +35,6 @@ import {
 } from '../../../knowledgeLookup'
 import { getToolCallContext } from '../context'
 import type { ToolEntry } from '../types'
-
-export { KB_MANAGE_TOOL_NAME }
 
 // Mirror the read tools: an out-of-scope base / missing field / service error returns `{ error }`, so the output is a union.
 const knowledgeManageResultSchema = z.union([kbManageOutputSchema, knowledgeLookupErrorSchema])
@@ -64,6 +62,3 @@ export function createKbManageToolEntry(): ToolEntry {
     applies: (scope) => scope.hasAnyKnowledgeBase === true && (scope.knowledgeBaseIds?.length ?? 0) > 0
   }
 }
-
-export type KnowledgeManageToolInput = InferToolInput<typeof kbManageTool>
-export type KnowledgeManageToolOutput = InferToolOutput<typeof kbManageTool>

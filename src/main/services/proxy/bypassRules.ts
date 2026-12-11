@@ -9,8 +9,6 @@ export interface ProxyBypassMatcher {
   isByPass(url: string, logger?: NodeProxyLogger): boolean
 }
 
-export type ProxyBypassMatcherFactory = typeof createProxyBypassMatcher
-
 type HostnameMatchType = 'exact' | 'wildcardSubdomain' | 'generalWildcard'
 
 type ProxyBypassRuleType = 'local' | 'cidr' | 'ip' | 'domain' | 'loopbackScope' | 'matchAll'
@@ -31,7 +29,7 @@ interface ParsedProxyBypassRule {
  * Shares Electron-style bypass matching across Node proxy backends.
  * ProxyService owns the policy; this matcher only applies the supplied rules.
  */
-export function createProxyBypassMatcher(
+function createProxyBypassMatcher(
   ipaddrModule: typeof ipaddr,
   rules: string[],
   logger?: NodeProxyLogger

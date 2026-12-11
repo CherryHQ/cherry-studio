@@ -1,13 +1,6 @@
 import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-runtime/tools'
-import type { McpServer } from '@shared/data/types/mcpServer'
 
 import type { BaseTool, McpTool } from './tool'
-
-export interface McpConfig {
-  servers: McpServer[]
-  isUvInstalled: boolean
-  isBunInstalled: boolean
-}
 
 export type McpToolResponseStatus = 'pending' | 'streaming' | 'cancelled' | 'invoking' | 'done' | 'error'
 

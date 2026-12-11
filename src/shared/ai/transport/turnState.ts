@@ -40,7 +40,7 @@ const NO_STREAM: TurnStateFlags = {
 }
 
 /** Declarative status → flags table. Exhaustive over `TopicStreamStatus`. */
-export const TURN_STATE: Record<TopicStreamStatus, TurnStateFlags> = {
+const TURN_STATE: Record<TopicStreamStatus, TurnStateFlags> = {
   pending: {
     isStreamLive: true,
     isTurnActive: true,

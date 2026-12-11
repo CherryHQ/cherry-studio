@@ -42,7 +42,7 @@ const LOGO_MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.webp': 'image/webp'
 }
 
-export interface PluginDisplayMetadata {
+interface PluginDisplayMetadata {
   readonly displayName: string
   readonly shortDescription?: string
   readonly longDescription?: string
@@ -87,7 +87,7 @@ export interface ParsedPluginMcpServer {
   readonly sourceFile: string
 }
 
-export interface PluginPackageDiagnostic {
+interface PluginPackageDiagnostic {
   readonly level: 'warning' | 'error'
   readonly code: string
   readonly message: string

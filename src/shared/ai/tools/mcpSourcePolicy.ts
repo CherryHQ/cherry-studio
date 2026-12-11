@@ -16,7 +16,7 @@ export function resolveMcpSourceSkillAccess(server: McpServer, skillUri: string)
   return { enabled: permission !== 'disabled', approval: permission === 'auto' ? 'auto' : 'prompt' }
 }
 
-export function buildMcpWireToolId(serverName: string, toolName: string): string {
+function buildMcpWireToolId(serverName: string, toolName: string): string {
   return buildFunctionCallToolName(serverName, toolName)
 }
 

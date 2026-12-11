@@ -8,7 +8,7 @@ import { resolveDmxapiFamily } from './dmxapiImageRouting'
 
 export { resolveDmxapiFamily } from './dmxapiImageRouting'
 
-export const DEFAULT_DMXAPI_BASE_URL = 'https://www.dmxapi.com'
+const DEFAULT_DMXAPI_BASE_URL = 'https://www.dmxapi.com'
 
 interface NormalizedInput {
   modelId: string
@@ -24,7 +24,7 @@ interface NormalizedInput {
  * entry. DMXAPI dispatches by `resolveDmxapiFamily(input.modelId)` to a family
  * path under `this.baseURL`, so it needs no `modelDescriptor` routing.
  */
-export interface DmxapiProviderParams {
+interface DmxapiProviderParams {
   /** doubao-seedream multi-image options. */
   sequentialImageGeneration?: 'auto' | 'disabled'
   maxImages?: number

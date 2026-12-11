@@ -27,7 +27,7 @@ function normalizeVisit(input: BrowserVisitInput) {
   }
 }
 
-export class BrowserHistoryService {
+class BrowserHistoryService {
   record(input: BrowserVisitInput): string | undefined {
     let value
     try {

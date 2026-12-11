@@ -37,7 +37,7 @@ type BaseDynamicVirtualListProps<TGroup, TItem, THeader, TFooter> = Omit<
   'children' | 'estimateSize' | 'list'
 >
 
-export interface GroupedVirtualListProps<
+interface GroupedVirtualListProps<
   TGroup,
   TItem,
   THeader = TGroup,

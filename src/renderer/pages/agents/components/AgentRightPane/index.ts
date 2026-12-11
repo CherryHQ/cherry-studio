@@ -1,4 +1,4 @@
-export type { AgentFileNavigationRequest, AgentToolFlowOpenInput } from './AgentRightPane'
+export type { AgentFileNavigationRequest } from './AgentRightPane'
 export {
   AgentRightPane,
   AgentTaskProgressCapsule,

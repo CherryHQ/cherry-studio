@@ -35,7 +35,7 @@ type ToolResultOutput = Extract<ContentPart, { type: 'tool-result' }>['output']
 type MultimodalItem = Extract<ToolResultOutput, { type: 'content' }>['value'][number]
 
 /** What a measurement pass learned about one media-bearing part, keyed by that part's identity. */
-export interface MediaMeasurement {
+interface MediaMeasurement {
   dims?: ImageDims
   durationSec?: number
 }

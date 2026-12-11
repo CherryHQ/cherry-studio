@@ -10,7 +10,6 @@ export type {
   UtilityProcessHandlerContext,
   UtilityProcessHandlers,
   UtilityProcessLogger,
-  UtilityProcessStreamContext,
   UtilityProcessStreamHandlers
 } from './utilityProcessServer'
 

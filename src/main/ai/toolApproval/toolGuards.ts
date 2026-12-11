@@ -65,13 +65,13 @@ export interface GuardHit {
  * Conditions must internalize their own failure posture (e.g. treat an unresolvable path as
  * outside); the evaluator additionally treats a thrown condition as a non-match.
  */
-export type GuardCondition = (ctx: ToolGuardContext) => GuardHit | null | Promise<GuardHit | null>
+type GuardCondition = (ctx: ToolGuardContext) => GuardHit | null | Promise<GuardHit | null>
 
-export type GuardReason = string | ((hit: GuardHit, ctx: ToolGuardContext) => string)
+type GuardReason = string | ((hit: GuardHit, ctx: ToolGuardContext) => string)
 
-export type HeadlessPredicate = 'responder-unavailable' | 'turn-headless' | 'either'
+type HeadlessPredicate = 'responder-unavailable' | 'turn-headless' | 'either'
 
-export interface HeadlessOverride {
+interface HeadlessOverride {
   /** Which interaction facts make this turn "headless" for this rule — the three differ observably. */
   predicate: HeadlessPredicate
   reason: string
@@ -119,7 +119,7 @@ export function runsInSandbox(ctx: Pick<ToolGuardContext, 'toolName' | 'input' |
 }
 
 /** A Bash call that asks to leave the connection's verified sandbox. */
-export function requestsSandboxEscape(ctx: ToolGuardContext): boolean {
+function requestsSandboxEscape(ctx: ToolGuardContext): boolean {
   return ctx.toolName === 'Bash' && ctx.sandboxed === true && !runsInSandbox(ctx)
 }
 

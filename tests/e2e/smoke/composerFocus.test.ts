@@ -1,6 +1,6 @@
 import type { TiptapEditorHTMLElement } from '@tiptap/core'
 
-import { uiSelector } from '../../../src/renderer/utils/uiContract'
+import { uiSelector } from '../../helpers/uiContract'
 import { expect, test } from './fixtures/electron.fixture'
 
 test('composer keeps focus and protects the draft across a read-only interval', async ({ mainWindow }) => {

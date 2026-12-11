@@ -207,5 +207,3 @@ export function buildApp({
 
   return app
 }
-
-export type ApiGatewayApp = ReturnType<typeof buildApp>

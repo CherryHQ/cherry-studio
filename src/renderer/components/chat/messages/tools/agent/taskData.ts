@@ -15,13 +15,6 @@ export interface TaskRecordLike {
   tasks?: TaskRecordLike[]
 }
 
-export interface NormalizedTaskLike {
-  id?: string
-  title?: string
-  activeText?: string
-  status?: NormalizedTaskStatus
-}
-
 const TITLE_KEYS = ['subject', 'task', 'description', 'activeForm'] as const
 const ID_KEYS = ['id', 'taskId', 'task_id'] as const
 
@@ -34,7 +27,7 @@ export function isTaskRecord(value: unknown): value is TaskRecordLike {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function getTaskString(value: TaskScalar): string | undefined {
+function getTaskString(value: TaskScalar): string | undefined {
   if (typeof value === 'string') {
     const text = value.trim()
     return text || undefined
@@ -43,7 +36,7 @@ export function getTaskString(value: TaskScalar): string | undefined {
   return undefined
 }
 
-export function getTaskField(record: TaskRecordLike, keys: readonly (keyof TaskRecordLike)[]): string | undefined {
+function getTaskField(record: TaskRecordLike, keys: readonly (keyof TaskRecordLike)[]): string | undefined {
   for (const key of keys) {
     const value = getTaskString(getTaskScalar(record[key]))
     if (value) return value
@@ -51,12 +44,8 @@ export function getTaskField(record: TaskRecordLike, keys: readonly (keyof TaskR
   return undefined
 }
 
-export function isOrdinalTaskTitle(value: string | undefined): boolean {
+function isOrdinalTaskTitle(value: string | undefined): boolean {
   return !!value && /^#?\d+$/.test(value.trim())
-}
-
-export function normalizeTaskTitle(value: string): string {
-  return value.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 export function getTaskId(record: TaskRecordLike): string | undefined {
@@ -103,22 +92,5 @@ export function normalizeTaskStatus(value: TaskScalar): NormalizedTaskStatus | u
       return 'error'
     default:
       return undefined
-  }
-}
-
-export function normalizeTaskLike(
-  value: TaskRecordLike | undefined,
-  fallbackId?: string
-): NormalizedTaskLike | undefined {
-  if (!value) return undefined
-  const id = getTaskId(value) ?? fallbackId
-  const title = getTaskTitle(value, id)
-  if (!id && !title) return undefined
-
-  return {
-    id,
-    title,
-    activeText: getTaskActiveText(value),
-    status: normalizeTaskStatus(value.status)
   }
 }

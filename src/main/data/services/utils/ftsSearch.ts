@@ -14,7 +14,7 @@ const FTS_SEARCH_MAX_CANDIDATES = 5_000
 
 const logger = loggerService.withContext('FtsSearch')
 
-export type SearchCursor = {
+type SearchCursor = {
   id: string
   createdAt: number
 }
@@ -27,7 +27,7 @@ export type SearchFetchContext = {
   chunkSize: number
 }
 
-export type SearchMapContext = {
+type SearchMapContext = {
   terms: string[]
   matchMode: KeywordMatchMode
   snippet: string
@@ -65,7 +65,7 @@ function invalidCursor(config: CursorConfig) {
 // Search decode policy: a malformed cursor is a client contract violation and
 // throws 422 (unlike list browsing, which warns and falls back to first page).
 // The `<key>:<id>` parsing itself is shared via `parseCursor`.
-export function decodeSearchCursor(raw: string, config: CursorConfig): SearchCursor {
+function decodeSearchCursor(raw: string, config: CursorConfig): SearchCursor {
   const parsed = parseCursor(raw, asNumericKey)
   if (!parsed) {
     throw invalidCursor(config)
@@ -73,7 +73,7 @@ export function decodeSearchCursor(raw: string, config: CursorConfig): SearchCur
   return { createdAt: parsed.key, id: parsed.id }
 }
 
-export function encodeSearchCursor(createdAt: number, id: string): string {
+function encodeSearchCursor(createdAt: number, id: string): string {
   return encodeCursor(createdAt, id)
 }
 
@@ -92,7 +92,7 @@ function buildFtsCondition(term: string, regex: RegExp): SQL {
   return fragment === term ? indexedMatch : sql`(${indexedMatch} AND ${literalMatch})`
 }
 
-export function getCreatedAtFromMs(createdAtFrom: string | undefined): number | undefined {
+function getCreatedAtFromMs(createdAtFrom: string | undefined): number | undefined {
   if (!createdAtFrom) return undefined
   const value = Date.parse(createdAtFrom)
   return Number.isFinite(value) ? value : undefined

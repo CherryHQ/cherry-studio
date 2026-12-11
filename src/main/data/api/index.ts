@@ -7,7 +7,6 @@
 
 // Core components
 export { ApiServer } from './core/ApiServer'
-export { MiddlewareEngine } from './core/MiddlewareEngine'
 
 // Adapters
 export { IpcAdapter } from './core/adapters/IpcAdapter'
@@ -17,17 +16,3 @@ export { IpcAdapter } from './core/adapters/IpcAdapter'
 export { apiHandlers } from './handlers/apiHandlers'
 
 // Re-export types for convenience
-export type {
-  CursorPaginationParams,
-  CursorPaginationResponse,
-  DataRequest,
-  DataResponse,
-  Middleware,
-  OffsetPaginationParams,
-  OffsetPaginationResponse,
-  PaginationResponse,
-  RequestContext,
-  SearchParams,
-  ServiceOptions,
-  SortParams
-} from '@shared/data/api/types'

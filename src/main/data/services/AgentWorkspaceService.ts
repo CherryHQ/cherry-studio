@@ -31,7 +31,7 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 
 type AgentWorkspaceLookupOptions = { includeSystem?: boolean }
-export type FindOrCreateAgentWorkspaceResult = { workspace: AgentWorkspaceEntity; created: boolean }
+type FindOrCreateAgentWorkspaceResult = { workspace: AgentWorkspaceEntity; created: boolean }
 const AGENT_WORKSPACE_REFERENCE_PREVIEW_LIMIT = 21
 
 function buildReferenceList(items: AgentWorkspaceReferenceItem[], total = items.length): AgentWorkspaceReferenceList {
@@ -62,7 +62,7 @@ function normalizeWorkspaceName(rawName: string): string {
   return trimmed
 }
 
-export class AgentWorkspaceService {
+class AgentWorkspaceService {
   relocateSystemWorkspaceTx(tx: DbOrTx, id: string, oldPath: string, newPath: string): void {
     const result = tx
       .update(agentWorkspaceTable)

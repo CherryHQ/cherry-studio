@@ -12,7 +12,6 @@ import {
   getCurrentTools,
   InMemoryCredentialStore,
   type JsonObject,
-  type Message,
   type Model,
   type SimpleStreamOptions,
   type StreamFunction,
@@ -43,11 +42,6 @@ export const MODEL: AgentRuntimeModel = {
   maxTokens: 4_096,
   cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 }
 }
-
-export const messageText = (message: Message) =>
-  typeof message.content === 'string'
-    ? message.content
-    : message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
 
 export function assistantReply(
   content: string | AssistantMessage['content'],
@@ -192,44 +186,6 @@ export function createTestBehavior(model: Pick<AgentRuntimeModel, 'provider' | '
     }),
     configureChild: () => ({})
   }
-}
-
-export interface RoutedCall {
-  /** Role of the last prompt message: `user` on a new request, `tool` after tool results. */
-  lastRole: string
-  /** Text of every user message in the prompt, joined. */
-  userText: string
-  /** Text of the last prompt message when it is a user message (a prompt or a notification). */
-  lastText: string
-  options: ModelCall
-}
-
-/** A final reply; `input` is its uncached input tokens (2 more are cached), `output` its output tokens. */
-export const reply = (text: string, input = 10, output = 5): AssistantMessage =>
-  assistantReply([{ type: 'text', text }], 'stop', input, output)
-
-/**
- * A mock that answers each call with the script `route` picks for it, so a parent and its
- * subagents can share one model (and one port) the way they do in production. A route may wait
- * (on a {@link gate}) before it answers; an abort still ends the request.
- */
-export function routedModel(route: (call: RoutedCall) => AssistantMessage | Promise<AssistantMessage>) {
-  const calls: RoutedCall[] = []
-  const native = respondingModel(async (options) => {
-    const last = options.messages.at(-1)
-    const call: RoutedCall = {
-      lastRole: last?.role ?? '',
-      userText: options.messages
-        .filter((message) => message.role === 'user')
-        .map(messageText)
-        .join('\n'),
-      lastText: last?.role === 'user' ? messageText(last) : '',
-      options
-    }
-    calls.push(call)
-    return route(call)
-  })
-  return { model: native.model, calls, requests: native.calls }
 }
 
 /** Holds the requests that `wait()` on it until `open()`; `reached` resolves once one waits. */

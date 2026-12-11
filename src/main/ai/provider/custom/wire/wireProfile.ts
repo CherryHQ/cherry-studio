@@ -25,7 +25,7 @@ import { normalizeAspectRatio } from '../../../utils/aiSdkNativeBindings'
  * escape hatch (one-to-many / nested). Plain snake_case fields don't need a rule;
  * they go in `WireProfile.forward`.
  */
-export interface WireRule {
+interface WireRule {
   /** Literal wire field name (overrides `wireName(key)`). Omit when using `contribute`. */
   to?: string
   /** Value transform for the `to` field; may read sibling params via `all`. */
@@ -63,7 +63,7 @@ export const DIFFUSION_WIRE_PROFILE: WireProfile = {
  * (OpenAI's own model rejects it, and aggregators that accept it keep their own
  * profile). Dual-keyed under `openai` + the provider id by the registry.
  */
-export const OPENAI_WIRE_PROFILE: WireProfile = {
+const OPENAI_WIRE_PROFILE: WireProfile = {
   forward: ['quality', 'background', 'moderation', 'style', 'complexity'],
   fields: {
     outputFormat: { to: 'outputFormat' },
@@ -84,14 +84,14 @@ export const OPENAI_WIRE_PROFILE: WireProfile = {
  * Ideogram — mostly accept `seed`, unlike OpenAI's own model). Dual-keyed under
  * `openai` + `aihubmix` by the registry.
  */
-export const AIHUBMIX_WIRE_PROFILE: WireProfile = {
+const AIHUBMIX_WIRE_PROFILE: WireProfile = {
   forward: [...(OPENAI_WIRE_PROFILE.forward ?? []), 'seed']
 }
 
 /** OpenRouter's native `/images` JSON body. `n`/`size`/`seed`/`aspectRatio` are
  * supplied by the AI SDK's typed image options; these are the remaining model-
  * advertised fields that must ride under `providerOptions.openrouter`. */
-export const OPENROUTER_WIRE_PROFILE: WireProfile = {
+const OPENROUTER_WIRE_PROFILE: WireProfile = {
   forward: ['resolution', 'quality', 'outputFormat', 'background'],
   fields: {
     outputCompression: {
@@ -114,7 +114,7 @@ export const OPENROUTER_WIRE_PROFILE: WireProfile = {
  * over bag entries of the same name. The async transport runs on the job system;
  * this bag is what it receives as `providerParams`.
  */
-export const DASHSCOPE_WIRE_PROFILE: WireProfile = {
+const DASHSCOPE_WIRE_PROFILE: WireProfile = {
   forward: ['negativePrompt', 'seed', 'style']
 }
 
@@ -127,7 +127,7 @@ export const DASHSCOPE_WIRE_PROFILE: WireProfile = {
  * 'auto'` alive: {@link buildImageRequest}'s `skipValue` treats `'auto'` as "unset",
  * but for Ark it is the value that ENABLES group images.
  */
-export const DOUBAO_WIRE_PROFILE: WireProfile = {
+const DOUBAO_WIRE_PROFILE: WireProfile = {
   fields: {
     imageResolution: { to: 'size' },
     addWatermark: { to: 'watermark' }
@@ -179,7 +179,7 @@ const outputFormatImageConfigRule: WireRule = {
  * imageParams), so emitting it here is required for the former, harmless for the
  * latter. The empty `imageConfig` is dropped by the contribute deep-merge.
  */
-export const GOOGLE_WIRE_PROFILE: WireProfile = {
+const GOOGLE_WIRE_PROFILE: WireProfile = {
   fields: {
     personGeneration: { to: 'personGeneration', map: (v) => String(v).toLowerCase() },
     aspectRatio: aspectRatioImageConfigRule,
@@ -200,14 +200,14 @@ export const GOOGLE_WIRE_PROFILE: WireProfile = {
  * `imageConfig` block (the `also` profile) so gemini-image picks up the form's
  * `aspectRatio` + `imageResolution` (1K/2K/4K — no top-level AI SDK field).
  */
-export const DMXAPI_WIRE_PROFILE: WireProfile = {
+const DMXAPI_WIRE_PROFILE: WireProfile = {
   forward: ['negativePrompt', 'seed', 'quality']
 }
 
 /** dmxapi's google-routed block: aspectRatio + `imageResolution` (a vendor-bag
  *  field, not `size`) into `imageConfig`. Delivered under the `google` key via
  *  the registration's `also`. */
-export const DMXAPI_GOOGLE_PROFILE: WireProfile = {
+const DMXAPI_GOOGLE_PROFILE: WireProfile = {
   fields: {
     aspectRatio: aspectRatioImageConfigRule,
     imageResolution: imageResolutionImageConfigRule,
@@ -223,14 +223,14 @@ export const DMXAPI_GOOGLE_PROFILE: WireProfile = {
  * `num_inference_steps` — since `size`/`seed` reach `ollamaTransport` via the
  * native AI SDK call options (`input.size`/`input.seed`), never this profile.
  */
-export const OLLAMA_WIRE_PROFILE: WireProfile = {
+const OLLAMA_WIRE_PROFILE: WireProfile = {
   fields: {
     numInferenceSteps: { to: 'steps' }
   }
 }
 
 /** MiniMax image API fields that differ from the canonical catalog names. */
-export const MINIMAX_WIRE_PROFILE: WireProfile = {
+const MINIMAX_WIRE_PROFILE: WireProfile = {
   fields: {
     addWatermark: { to: 'aigc_watermark' },
     outputFormat: { to: 'response_format' },

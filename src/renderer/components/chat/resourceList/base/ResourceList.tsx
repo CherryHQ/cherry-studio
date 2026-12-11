@@ -41,27 +41,14 @@ import { VirtualDraggableItems, VirtualItems } from './ResourceListVirtual'
 import { ResourceListPermanentDelete } from './useResourceListPermanentDelete'
 
 export type {
-  ResourceListActionMap,
-  ResourceListContextValue,
-  ResourceListDragCapabilities,
-  ResourceListFilterOption,
   ResourceListGroup,
-  ResourceListGroupHeaderClickBehavior,
   ResourceListGroupHeaderKind,
   ResourceListGroupSeed,
-  ResourceListItemAccessors,
   ResourceListItemBase,
-  ResourceListMeta,
   ResourceListReorderPayload,
   ResourceListRevealRequest,
   ResourceListSection,
-  ResourceListSortOption,
-  ResourceListState,
-  ResourceListStatus,
-  ResourceListVariantContext,
-  ResourceListView,
-  ResourceListViewGroup,
-  ResourceListViewSection
+  ResourceListStatus
 } from './ResourceListContext'
 export type { ResourceListGroupReorderPayload, ResourceListItemReorderPayload } from './ResourceListContext'
 export type { ResourceListPresentation } from './resourceListLayout'
@@ -806,7 +793,7 @@ const ResourceList = {
 }
 
 export type { ResourceListPermanentDeleteProps } from './useResourceListPermanentDelete'
-export { useResourceListPermanentDelete } from './useResourceListPermanentDelete'
+
 export {
   ResourceList,
   useResourceList,
@@ -814,7 +801,6 @@ export {
   useResourceListControlsState,
   useResourceListGroupState,
   useResourceListItemAccessors,
-  useResourceListMeta,
   useResourceListRowState,
   useResourceListView
 }

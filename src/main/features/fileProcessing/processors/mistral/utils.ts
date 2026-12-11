@@ -49,7 +49,7 @@ export async function executeExtraction(
   )
 }
 
-export function parseMistralOcrResponse(response: MistralOcrResponse) {
+function parseMistralOcrResponse(response: MistralOcrResponse) {
   return MistralOcrResponseSchema.parse(response)
 }
 

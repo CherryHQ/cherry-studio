@@ -26,7 +26,7 @@ const PUBLIC_BOOT_CONFIG_KEYS = new Set<string>(
  * Type guard: narrow UnifiedPreferenceKeyType to PreferenceKeyType.
  * Use in generic methods (get/set) where the else branch needs PreferenceKeyType narrowing.
  */
-export function isPreferenceKey(key: UnifiedPreferenceKeyType): key is PreferenceKeyType {
+function isPreferenceKey(key: UnifiedPreferenceKeyType): key is PreferenceKeyType {
   return !key.startsWith(BOOT_CONFIG_PREFIX)
 }
 

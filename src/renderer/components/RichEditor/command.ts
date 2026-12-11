@@ -62,12 +62,6 @@ export enum CommandCategory {
   SPECIAL = 'special'
 }
 
-export interface CommandSuggestion {
-  query: string
-  range: any
-  clientRect?: () => DOMRect | null
-}
-
 // Internal dynamic command registry
 const commandRegistry = new Map<string, Command>()
 
@@ -119,25 +113,6 @@ export function setCommandAvailability(id: string, isAvailable: (editor: Editor)
 }
 
 // Convenience functions for common scenarios
-export function disableCommandsWhen(commandIds: string[], condition: (editor: Editor) => boolean): void {
-  commandIds.forEach((id) => {
-    setCommandAvailability(id, (editor) => !condition(editor))
-  })
-}
-
-export function hideToolbarCommandsWhen(commandIds: string[], condition: () => boolean): void {
-  if (condition()) {
-    commandIds.forEach((id) => unregisterToolbarCommand(id))
-  } else {
-    commandIds.forEach((id) => {
-      const cmd = getCommand(id)
-      if (cmd) {
-        cmd.showInToolbar = true
-      }
-    })
-  }
-}
-
 // Default command definitions
 const DEFAULT_COMMANDS: Command[] = [
   {
@@ -475,7 +450,7 @@ function getLocalizedCommandText(cmd: Command, field: 'title' | 'description'): 
 }
 
 // Filter commands based on search query and category
-export function filterCommands(options: CommandFilterOptions = {}): Command[] {
+function filterCommands(options: CommandFilterOptions = {}): Command[] {
   const { query = '', category, enableImageInsertion = true, disabledCommands = [] } = options
 
   let filtered = getAllCommands()

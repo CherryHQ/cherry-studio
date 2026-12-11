@@ -280,7 +280,7 @@ function ownEntry<T>(record: Readonly<Record<string, T>>, key: string | undefine
   return key !== undefined && Object.hasOwn(record, key) ? record[key] : undefined
 }
 
-export function executableName(value: string, insensitive = false): string {
+function executableName(value: string, insensitive = false): string {
   const name = value.replace(/\\/g, '/').split('/').at(-1) ?? value
   return (insensitive ? name.toLowerCase() : name).replace(/\.exe$/, '')
 }

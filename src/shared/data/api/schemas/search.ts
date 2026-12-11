@@ -9,7 +9,7 @@ import * as z from 'zod'
 
 import type { AgentSessionMessageSearchRole, TopicMessageSearchRole } from '@shared/data/types/message'
 
-export type EntitySearchTarget =
+type EntitySearchTarget =
   | { type: 'assistant'; target: { assistantId: string } }
   | { type: 'agent'; target: { agentId: string } }
   | { type: 'topic'; target: { topicId: string; assistantId?: string } }
@@ -24,7 +24,7 @@ export const entitySearchTypes = [
   'session',
   'knowledge-base'
 ] as const satisfies readonly EntitySearchType[]
-export const EntitySearchTypeSchema = z.enum(entitySearchTypes)
+const EntitySearchTypeSchema = z.enum(entitySearchTypes)
 export const ENTITY_SEARCH_MAX_LIMIT_PER_TYPE = 200
 
 export const EntitySearchQuerySchema = z.strictObject({
@@ -33,7 +33,7 @@ export const EntitySearchQuerySchema = z.strictObject({
   updatedAtFrom: z.iso.datetime().optional(),
   limitPerType: z.coerce.number().int().positive().max(ENTITY_SEARCH_MAX_LIMIT_PER_TYPE).optional()
 })
-export type EntitySearchQueryParams = z.input<typeof EntitySearchQuerySchema>
+type EntitySearchQueryParams = z.input<typeof EntitySearchQuerySchema>
 export type EntitySearchQuery = z.output<typeof EntitySearchQuerySchema>
 
 export type EntitySearchItem = {
@@ -57,7 +57,7 @@ export type EntitySearchResponse = {
   groups: EntitySearchGroup[]
 }
 
-export type EntitySearchSchemas = {
+type EntitySearchSchemas = {
   '/search/entities': {
     GET: {
       query: EntitySearchQueryParams
@@ -68,23 +68,19 @@ export type EntitySearchSchemas = {
 
 export const contentSearchSourceTypes = ['topic-message', 'session-message'] as const satisfies readonly string[]
 export type ContentSearchSourceType = (typeof contentSearchSourceTypes)[number]
-export const ContentSearchSourceTypeSchema = z.enum(contentSearchSourceTypes)
+const ContentSearchSourceTypeSchema = z.enum(contentSearchSourceTypes)
 
 export const CONTENT_SEARCH_DEFAULT_LIMIT_PER_SOURCE = 50
 export const CONTENT_SEARCH_MAX_LIMIT_PER_SOURCE = 1000
 const ContentSearchCursorSchema = z.string().min(1)
 
-export const TopicMessageContentSearchFilterSchema = z.strictObject({
+const TopicMessageContentSearchFilterSchema = z.strictObject({
   topicId: z.string().min(1).optional()
 })
-export type TopicMessageContentSearchFilter = z.output<typeof TopicMessageContentSearchFilterSchema>
-
-export const SessionMessageContentSearchFilterSchema = z.strictObject({
+const SessionMessageContentSearchFilterSchema = z.strictObject({
   sessionId: z.string().min(1).optional()
 })
-export type SessionMessageContentSearchFilter = z.output<typeof SessionMessageContentSearchFilterSchema>
-
-export const ContentSearchFiltersSchema = z.strictObject({
+const ContentSearchFiltersSchema = z.strictObject({
   'topic-message': TopicMessageContentSearchFilterSchema.optional(),
   'session-message': SessionMessageContentSearchFilterSchema.optional()
 })
@@ -98,7 +94,7 @@ export const ContentSearchQuerySchema = z.strictObject({
   limitPerSource: z.coerce.number().int().positive().max(CONTENT_SEARCH_MAX_LIMIT_PER_SOURCE).optional(),
   createdAtFrom: z.iso.datetime().optional()
 })
-export type ContentSearchQueryParams = z.input<typeof ContentSearchQuerySchema>
+type ContentSearchQueryParams = z.input<typeof ContentSearchQuerySchema>
 export type ContentSearchQuery = z.output<typeof ContentSearchQuerySchema>
 
 export interface TopicMessageContentSearchItem {
@@ -124,13 +120,13 @@ export interface SessionMessageContentSearchItem {
   createdAt: string
 }
 
-export type TopicMessageContentSearchGroup = {
+type TopicMessageContentSearchGroup = {
   sourceType: 'topic-message'
   items: TopicMessageContentSearchItem[]
   nextCursor?: string
 }
 
-export type SessionMessageContentSearchGroup = {
+type SessionMessageContentSearchGroup = {
   sourceType: 'session-message'
   items: SessionMessageContentSearchItem[]
   nextCursor?: string
@@ -143,7 +139,7 @@ export type ContentSearchResponse = {
   groups: ContentSearchGroup[]
 }
 
-export type ContentSearchSchemas = {
+type ContentSearchSchemas = {
   '/search/contents': {
     GET: {
       query: ContentSearchQueryParams

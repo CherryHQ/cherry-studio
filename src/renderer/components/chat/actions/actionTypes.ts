@@ -1,7 +1,5 @@
 import type { ReactNode } from 'react'
 
-import type { MessageListItem } from '../messages/types'
-
 export type ActionSurface = 'menu' | 'toolbar' | 'shortcut'
 
 export interface ActionAvailability {
@@ -12,19 +10,19 @@ export interface ActionAvailability {
 
 export type ActionAvailabilityInput = boolean | Partial<ActionAvailability> | undefined
 
-export type ActionAvailabilityResolver<TContext> = (context: TContext) => ActionAvailabilityInput
+type ActionAvailabilityResolver<TContext> = (context: TContext) => ActionAvailabilityInput
 
 export type ActionNode<TContext> = ReactNode | ((context: TContext) => ReactNode)
 
-export type ActionText<TContext> = string | ((context: TContext) => string)
+type ActionText<TContext> = string | ((context: TContext) => string)
 
-export type ActionSurfaceSpec = ActionSurface | readonly ActionSurface[]
+type ActionSurfaceSpec = ActionSurface | readonly ActionSurface[]
 
-export type ActionChildren<TContext> =
+type ActionChildren<TContext> =
   | readonly ActionDescriptor<TContext>[]
   | ((context: TContext) => readonly ActionDescriptor<TContext>[])
 
-export interface ActionConfirm<TContext = unknown> {
+interface ActionConfirm<TContext = unknown> {
   title: ActionNode<TContext>
   description?: ActionNode<TContext>
   content?: ActionNode<TContext>
@@ -76,25 +74,4 @@ export interface ResolvedAction<TContext = unknown> {
   confirm?: ResolvedActionConfirm
   availability: ActionAvailability
   children: ResolvedAction<TContext>[]
-}
-
-export interface MessageActionContext<Meta extends Record<string, unknown> = Record<string, unknown>> {
-  message: MessageListItem
-  selectedMessageIds?: readonly string[]
-  readonly?: boolean
-  meta?: Meta
-}
-
-export interface MessageActionReference<Meta extends Record<string, unknown> = Record<string, unknown>> {
-  id: string
-  label?: ReactNode
-  icon?: ReactNode
-  disabled?: boolean
-  danger?: boolean
-  meta?: Meta
-}
-
-export interface MessageActionProvider<Meta extends Record<string, unknown> = Record<string, unknown>> {
-  id: string
-  resolve: (context: MessageActionContext<Meta>) => readonly MessageActionReference[]
 }

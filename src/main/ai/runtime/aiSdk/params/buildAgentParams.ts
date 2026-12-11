@@ -981,7 +981,7 @@ const SDK_DEFAULT_STEP_COUNT = 20
  * assistant base supplies a cap, fall back to that default — otherwise an assistant-less tool loop
  * (e.g. a `chatId`-only steer-yield request) would run unbounded.
  */
-export function composeStopWhen(
+function composeStopWhen(
   baseStopWhen: StopCondition<ToolSet> | undefined,
   featureStopConditions: StopCondition<ToolSet>[]
 ): StopCondition<ToolSet> | StopCondition<ToolSet>[] | undefined {

@@ -27,11 +27,11 @@ import {
   redactTextForModel
 } from './doctorWrites'
 
-export interface DoctorToolContext {
+interface DoctorToolContext {
   readonly sessionId: string
 }
 
-export interface DoctorToolResult {
+interface DoctorToolResult {
   [key: string]: unknown
   content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]
   isError?: boolean
@@ -76,7 +76,7 @@ const DATA_API_GET_PATHS: readonly RegExp[] = [
   /^\/mcp-servers(?:\/[^/]+)?$/
 ]
 
-export function isDataApiGetPath(path: string): boolean {
+function isDataApiGetPath(path: string): boolean {
   return DATA_API_GET_PATHS.some((pattern) => pattern.test(path))
 }
 

@@ -24,9 +24,6 @@ import type { Serializable } from '@shared/types/serializable'
 
 import type { ProviderSpecificError } from './providerSpecificError'
 
-/** i18n key used when a streaming response is paused/aborted by the user. */
-export const ERROR_I18N_KEY_STREAM_PAUSED = 'stream_paused'
-
 /**
  * Serialized error for storage and rendering.
  *
@@ -213,7 +210,7 @@ export interface SerializedAiSdkNoSuchToolError extends SerializedAiSdkError {
   readonly availableTools: string[] | null
 }
 
-export interface SerializedAiSdkProviderSpecificError extends SerializedAiSdkError {
+interface SerializedAiSdkProviderSpecificError extends SerializedAiSdkError {
   readonly provider: string
 }
 
@@ -221,7 +218,7 @@ export const isSerializedAiSdkNoSuchToolError = (error: SerializedError): error 
   return isSerializedAiSdkError(error) && 'toolName' in error && 'availableTools' in error
 }
 
-export const isSerializedAiSdkProviderSpecificError = (
+const isSerializedAiSdkProviderSpecificError = (
   error: SerializedError
 ): error is SerializedAiSdkProviderSpecificError => {
   return isSerializedAiSdkError(error) && 'provider' in error

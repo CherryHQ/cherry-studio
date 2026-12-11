@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, use } from 'react'
+import { createContext, type ReactNode } from 'react'
 
 const MandatoryGateContext = createContext(false)
 
@@ -8,8 +8,4 @@ const MandatoryGateContext = createContext(false)
  */
 export function MandatoryGateProvider({ open, children }: { open: boolean; children: ReactNode }) {
   return <MandatoryGateContext value={open}>{children}</MandatoryGateContext>
-}
-
-export function useMandatoryGateOpen(): boolean {
-  return use(MandatoryGateContext)
 }

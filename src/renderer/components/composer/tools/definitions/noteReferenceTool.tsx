@@ -14,7 +14,7 @@ import { flattenTreeToFiles } from '@renderer/services/NotesTreeService'
 
 import { NOTES_TREE_OPTIONS, noteToComposerAttachment } from './noteReference'
 
-export const NOTE_REFERENCE_LAUNCHER_ID = 'note-reference'
+const NOTE_REFERENCE_LAUNCHER_ID = 'note-reference'
 
 type NoteReferenceToolContext = ToolRenderContext<readonly ['files'], readonly ['setFiles']>
 

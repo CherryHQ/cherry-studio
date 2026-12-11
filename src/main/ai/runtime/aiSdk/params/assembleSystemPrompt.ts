@@ -77,7 +77,7 @@ export async function assembleSystemPrompt(input: AssembleSystemPromptInput): Pr
   return sections.join('\n\n')
 }
 
-export function buildWebSearchDateContext(now: Date): string {
+function buildWebSearchDateContext(now: Date): string {
   const year = now.getFullYear()
   const month = String(now.getMonth() + 1).padStart(2, '0')
   const day = String(now.getDate()).padStart(2, '0')

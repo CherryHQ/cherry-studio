@@ -443,5 +443,3 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     }
   }
 }
-
-export default AiSdkToOpenAiSse

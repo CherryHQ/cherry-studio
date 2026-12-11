@@ -11,11 +11,7 @@ import {
 } from './builtinToolPolicyRegistry'
 import type { ToolGuardInteractionState } from './toolGuards'
 
-export type {
-  BuiltinToolApproval,
-  BuiltinToolBypassApproval,
-  BuiltinToolPolicyEntry
-} from './builtinToolPolicyRegistry'
+export type { BuiltinToolPolicyEntry } from './builtinToolPolicyRegistry'
 export { CHERRY_MCP_SERVER } from './builtinToolPolicyRegistry'
 
 /** Auto-approval never authorizes another unattended delegation hop. */

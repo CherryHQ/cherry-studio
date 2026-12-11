@@ -235,7 +235,7 @@ const BUNDLED_TOOLS: Array<{
   { name: 'rg', binaries: ['rg'], versionFile: '.rg-version' }
 ]
 
-export type ManagedCliStatus = 'ready' | 'not_installed' | 'installing' | 'removing' | 'failed' | 'unknown'
+type ManagedCliStatus = 'ready' | 'not_installed' | 'installing' | 'removing' | 'failed' | 'unknown'
 
 export type ManagedCliInventoryEntry = {
   name: string

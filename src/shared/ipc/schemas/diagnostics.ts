@@ -6,10 +6,10 @@ import { DIAGNOSTIC_DESCRIPTION_MAX_BYTES, diagnosticDescriptionByteLength } fro
 
 import { defineRoute } from '../define'
 
-export const diagnosticRangeSchema = z.enum(['24h', '3d', '7d'])
+const diagnosticRangeSchema = z.enum(['24h', '3d', '7d'])
 export type DiagnosticRange = z.infer<typeof diagnosticRangeSchema>
 
-export const diagnosticUploadFailureReasonSchema = z.enum([
+const diagnosticUploadFailureReasonSchema = z.enum([
   'invalid_archive',
   'archive_too_large',
   'authentication_failed',

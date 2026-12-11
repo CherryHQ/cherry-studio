@@ -60,7 +60,7 @@ export { inputDigest } from './interactionProjection'
 export const INLINE_TEXT_LIMIT = 4096
 /** Persisted history reads use agent.parts.list (62,279 B page budget), allowing larger inline text without N+1 content reads. */
 export const PERSISTED_INLINE_TEXT_LIMIT = 16_384
-export const PERSISTED_INLINE_JSON_BYTES = 32_768
+const PERSISTED_INLINE_JSON_BYTES = 32_768
 
 export interface InlineLimit {
   maxChars: number
@@ -440,7 +440,7 @@ function dataPart(
 }
 
 /** Persisted parts get index-based IDs; live parts use stream IDs and are tombstoned once history commits. */
-export function projectPersistedParts(
+function projectPersistedParts(
   message: AgentSessionMessageEntity,
   resolveFiles = true,
   precomputedFileRefs?: Map<string, ResolvedManagedFileRef>
@@ -454,7 +454,7 @@ export function projectPersistedParts(
   )
 }
 
-export function projectMessageParts(
+function projectMessageParts(
   message: { id: string; parts: CherryMessagePart[]; modelId?: string | null },
   revision: string,
   inlineLimit: InlineLimit = DEFAULT_INLINE_LIMIT,
@@ -675,7 +675,7 @@ function toMessageMetadata(message: AgentSessionMessageEntity) {
   }
 }
 
-export function toMessage(message: AgentSessionMessageEntity): AgentMessage {
+function toMessage(message: AgentSessionMessageEntity): AgentMessage {
   return {
     ...toMessageMetadata(message),
     partIds: projectPersistedParts(message, false).map(({ part }) => part.partId)

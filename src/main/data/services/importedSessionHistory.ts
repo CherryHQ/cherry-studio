@@ -149,14 +149,7 @@ export function queueImportedHistoryTx(
     .where(eq(appStateTable.key, sessionPrefix + sessionId))
     .run()
 }
-export function completeImportedHistoryTx(tx: DbOrTx, sessionId: string, state: ImportedHistoryState): void {
-  tx.update(appStateTable)
-    .set({
-      value: sql`json_set(${appStateTable.value}, '$.initialization', json(${JSON.stringify({ ...state, status: 'ready' })}))`
-    })
-    .where(eq(appStateTable.key, sessionPrefix + sessionId))
-    .run()
-}
+
 export function deleteImportedHistoryTx(tx: DbOrTx, sessionIds: readonly string[]): void {
   for (const id of sessionIds) {
     tx.delete(appStateTable)

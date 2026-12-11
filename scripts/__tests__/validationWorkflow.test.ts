@@ -199,7 +199,12 @@ describe('CI preparation and preflight', () => {
     const setup = workflow.jobs['basic-checks'].steps.find((step: { id?: string }) => step.id === 'dependencies')
     expect(
       new Function('needs', 'cancelled', `return (${setup.if})`)(
-        { changes: { result: 'failure', outputs: { repository: 'true', types: 'true', lint: 'true', i18n: 'true' } } },
+        {
+          changes: {
+            result: 'failure',
+            outputs: { repository: 'true', types: 'true', lint: 'true', deadcode: 'true', i18n: 'true' }
+          }
+        },
         () => false
       )
     ).toBe(false)
@@ -394,7 +399,10 @@ describe('CI validation planning', () => {
       }
     }
     const steps: Record<string, { outcome?: string; conclusion?: string }> = Object.fromEntries(
-      ['repository-result', 'type-checks', 'lint-checks', 'i18n-checks'].map((id) => [id, { outcome: 'success' }])
+      ['repository-result', 'type-checks', 'lint-checks', 'deadcode-checks', 'i18n-checks'].map((id) => [
+        id,
+        { outcome: 'success' }
+      ])
     )
     expect(verify('basic', jobs, steps)).toBe(0)
     for (const id of Object.keys(steps)) {
@@ -415,7 +423,7 @@ describe('CI validation planning', () => {
     expect(verify('basic', jobs)).not.toBe(0)
     expect(verify('basic', {}, steps)).not.toBe(0)
     jobs.changes.outputs.plan = JSON.stringify(createPlan(['README.md']))
-    for (const id of ['type-checks', 'lint-checks', 'i18n-checks']) steps[id].outcome = 'skipped'
+    for (const id of ['type-checks', 'lint-checks', 'deadcode-checks', 'i18n-checks']) steps[id].outcome = 'skipped'
     expect(verify('basic', jobs, steps)).toBe(0)
     jobs.changes.outputs.plan = JSON.stringify({ tasks: ['types-node'], projects: [] })
     steps['repository-result'].outcome = 'skipped'
@@ -524,6 +532,7 @@ describe('basic checks in one runner', () => {
   it.each([
     ['types', 'type-checks'],
     ['lint', 'lint-checks'],
+    ['deadcode', 'deadcode-checks'],
     ['i18n', 'i18n-sync'],
     ['i18n', 'i18n-checks'],
     ['repository', 'repository-checks']

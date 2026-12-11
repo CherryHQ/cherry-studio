@@ -7,7 +7,7 @@ import * as z from 'zod'
  * files alone are sufficient to display history and re-runs always start
  * from the user's current draft mode, not from a frozen historical mode.
  */
-export const PaintingModeSchema = z.string().trim().min(1)
+const PaintingModeSchema = z.string().trim().min(1)
 export type PaintingMode = z.infer<typeof PaintingModeSchema>
 
 export const PaintingFilesSchema = z.strictObject({
@@ -16,7 +16,7 @@ export const PaintingFilesSchema = z.strictObject({
 })
 export type PaintingFiles = z.infer<typeof PaintingFilesSchema>
 
-export const PaintingSchema = z.strictObject({
+const PaintingSchema = z.strictObject({
   id: z.string(),
   providerId: z.string(),
   modelId: z.string().nullable().optional(),

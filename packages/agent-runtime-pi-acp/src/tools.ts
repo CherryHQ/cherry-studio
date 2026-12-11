@@ -14,7 +14,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type PiAcpToolName =
+type PiAcpToolName =
   | 'read'
   | 'write'
   | 'edit'

@@ -61,11 +61,3 @@ export class MockMainLoggerService {
 
 // Create and export the mock instance
 export const mockMainLoggerService = MockMainLoggerService.getInstance()
-
-// Mock the LoggerService module for main process
-const MainLoggerServiceMock = {
-  LoggerService: MockMainLoggerService,
-  loggerService: mockMainLoggerService
-}
-
-export default MainLoggerServiceMock

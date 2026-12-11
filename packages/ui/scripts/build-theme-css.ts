@@ -11,15 +11,10 @@ import {
 
 export {
   CHERRY_PRODUCT_COLOR_TOKENS,
-  CHERRY_PRODUCT_SURFACE_PAIRS,
-  CHERRY_PRODUCT_VARIABLE_TOKENS,
-  COMPATIBILITY_COLOR_TOKENS,
   COMPATIBILITY_SEMANTIC_COLOR_TOKENS,
   COMPATIBILITY_STATUS_COLOR_TOKENS,
   RUNTIME_THEME_INPUT_TOKENS,
-  SHADCN_COLOR_TOKENS,
-  SHADCN_SURFACE_PAIRS,
-  SHADCN_VARIABLE_TOKENS
+  SHADCN_COLOR_TOKENS
 } from './theme-contract'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -103,7 +98,7 @@ function dedupe(values: string[]): string[] {
   return [...new Set(values)]
 }
 
-export function extractTokenNames(source: string): string[] {
+function extractTokenNames(source: string): string[] {
   return dedupe([...source.matchAll(/^\s*--cs-([a-z0-9-]+)\s*:/gm)].map((match) => match[1]))
 }
 
@@ -187,7 +182,7 @@ export async function loadThemeContractInputs(stylesDir = STYLES_DIR): Promise<T
   }
 }
 
-export async function writeThemeContractCss(outputPath = THEME_OUTPUT_PATH, stylesDir = STYLES_DIR): Promise<void> {
+async function writeThemeContractCss(outputPath = THEME_OUTPUT_PATH, stylesDir = STYLES_DIR): Promise<void> {
   const inputs = await loadThemeContractInputs(stylesDir)
   const css = buildThemeContractCss(inputs)
   await fs.writeFile(outputPath, css, 'utf8')

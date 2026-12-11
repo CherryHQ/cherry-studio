@@ -20,7 +20,7 @@ import { acpPreset } from './acpPresets'
 
 export const ACP_HOST_PERMISSION_MODE_ID = 'cherry:host-permissions'
 export const ACP_NATIVE_PLAN_VALUE = 'cherry:native-plan'
-export const ACP_LAUNCH_PERMISSION_ID = 'cherry:launch-permissions'
+const ACP_LAUNCH_PERMISSION_ID = 'cherry:launch-permissions'
 export const ACP_LAUNCH_BYPASS_VALUE = 'cherry:launch-bypass'
 const acpHostPermissionChoices = [
   { value: 'default', name: 'Ask Before Acting', permissionMode: 'default' },
@@ -236,11 +236,11 @@ export function classifyAcpToolKind(tool: AcpPermissionToolLike): 'read' | 'muta
   return 'other'
 }
 
-export function getAcpToolGrantKey(tool: AcpPermissionToolLike): string | undefined {
+function getAcpToolGrantKey(tool: AcpPermissionToolLike): string | undefined {
   return (tool.name || tool.title)?.trim().toLowerCase() || undefined
 }
 
-export function extractAcpToolPaths(tool: AcpPermissionToolLike): string[] {
+function extractAcpToolPaths(tool: AcpPermissionToolLike): string[] {
   const paths: string[] = []
   for (const location of tool.locations ?? []) {
     if (typeof location.path === 'string' && location.path.trim()) {

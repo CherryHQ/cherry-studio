@@ -16,7 +16,6 @@ import {
   type EndpointConfigOverride,
   EndpointConfigOverrideSchema,
   type Provider,
-  type ProviderSettings,
   ProviderSettingsSchema
 } from '../../types/provider'
 import { ProviderBillingSchema } from '../../types/providerBilling'
@@ -160,17 +159,17 @@ export const ListProviderApiKeysQuerySchema = z.strictObject({
   /** When `true`, only enabled keys are returned. */
   enabled: z.boolean().optional()
 })
-export type ListProviderApiKeysQuery = z.infer<typeof ListProviderApiKeysQuerySchema>
+type ListProviderApiKeysQuery = z.infer<typeof ListProviderApiKeysQuerySchema>
 
-export const PROVIDER_PRESET_FIELDS = ['endpointConfigs', 'models'] as const
-export const ProviderPresetFieldSchema = z.enum(PROVIDER_PRESET_FIELDS)
+const PROVIDER_PRESET_FIELDS = ['endpointConfigs', 'models'] as const
+const ProviderPresetFieldSchema = z.enum(PROVIDER_PRESET_FIELDS)
 export type ProviderPresetField = z.infer<typeof ProviderPresetFieldSchema>
 
 /** Query parameters for the sparse provider preset projection. */
 export const ProviderPresetQuerySchema = z.strictObject({
   fields: z.union([ProviderPresetFieldSchema, z.array(ProviderPresetFieldSchema).min(1)])
 })
-export type ProviderPresetQuery = z.infer<typeof ProviderPresetQuerySchema>
+type ProviderPresetQuery = z.infer<typeof ProviderPresetQuerySchema>
 
 /**
  * Sparse provider-level registry projection. Only requested fields are present.
@@ -186,13 +185,13 @@ export const AddProviderApiKeySchema = z.strictObject({
   key: z.string().trim().min(1),
   label: z.string().optional()
 })
-export type AddProviderApiKeyDto = z.infer<typeof AddProviderApiKeySchema>
+type AddProviderApiKeyDto = z.infer<typeof AddProviderApiKeySchema>
 
 /** PUT /providers/:providerId/api-keys body */
 export const ReplaceProviderApiKeysSchema = z.strictObject({
   keys: z.array(ApiKeyEntrySchema)
 })
-export type ReplaceProviderApiKeysDto = z.infer<typeof ReplaceProviderApiKeysSchema>
+type ReplaceProviderApiKeysDto = z.infer<typeof ReplaceProviderApiKeysSchema>
 
 /** PATCH /providers/:providerId/api-keys/:keyId body */
 export const UpdateApiKeySchema = z.strictObject({
@@ -203,7 +202,6 @@ export const UpdateApiKeySchema = z.strictObject({
 export type UpdateApiKeyDto = z.infer<typeof UpdateApiKeySchema>
 
 // Re-exported for handler-side re-use
-export type { ApiKeyEntry, AuthConfig, EndpointConfig, ProviderSettings }
 
 /**
  * Provider API Schema definitions

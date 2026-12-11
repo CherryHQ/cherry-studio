@@ -46,10 +46,6 @@ function genericFallback(
   }
 }
 
-export function isBuiltinApplicationToolName(toolName: string): boolean {
-  return projectBuiltinToolCall(toolName, {}) !== undefined
-}
-
 export function projectBuiltinToolCall(
   toolName: string,
   input: unknown,

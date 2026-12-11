@@ -35,7 +35,7 @@ export type WebSearchFetchUrlsRequest = {
   urls: string[]
 }
 
-export type WebSearchPhase = 'default' | 'fetch_complete' | 'partial_failure' | 'cutoff'
+type WebSearchPhase = 'default' | 'fetch_complete' | 'partial_failure' | 'cutoff'
 
 export type WebSearchStatus = {
   phase: WebSearchPhase

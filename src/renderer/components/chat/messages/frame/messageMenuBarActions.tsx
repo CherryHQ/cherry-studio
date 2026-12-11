@@ -99,7 +99,7 @@ export interface MessageMenuBarToolbarRenderContext {
   getTranslationItems: () => MessageMenuBarTranslationItem[]
 }
 
-export type MessageMenuBarToolbarRenderer = (context: MessageMenuBarToolbarRenderContext) => ReactNode
+type MessageMenuBarToolbarRenderer = (context: MessageMenuBarToolbarRenderContext) => ReactNode
 
 export type MessageMenuBarResolvedToolbarAction = MessageMenuBarResolvedAction & {
   renderToolbar?: MessageMenuBarToolbarRenderer

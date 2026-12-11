@@ -1,4 +1,4 @@
-export type ToolType = 'builtin' | 'provider' | 'mcp'
+type ToolType = 'builtin' | 'provider' | 'mcp'
 
 /** Common shape shared by builtin/provider tools (non-MCP) when wrapped in
  *  `NormalToolResponse`. MCP tools have the richer `McpTool` shape below. */

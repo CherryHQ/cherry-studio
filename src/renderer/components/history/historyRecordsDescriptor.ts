@@ -11,7 +11,7 @@ import type {
 } from './historyRecordsTypes'
 
 /** Callback the row passes to the menu preset so a menu item can open the rename dialog. */
-export type HistoryOpenRename = (id: string, name: string) => void
+type HistoryOpenRename = (id: string, name: string) => void
 
 /** Per-row menu/action wiring produced from a mode's menu preset. */
 export interface HistoryRowActions {
@@ -30,7 +30,7 @@ export interface HistoryBulkDeleteResult {
 }
 
 /** i18n strings that differ between assistant (topic) and agent (session) modes. */
-export interface HistoryRecordsStrings {
+interface HistoryRecordsStrings {
   /** Filter-bar source field label ("Assistant" / "Agent"). */
   sourceLabel: string
   /** Keyword search placeholder. */
@@ -96,5 +96,3 @@ export interface HistoryRecordDescriptor<T> {
   onRename: (id: string, name: string) => void | Promise<void>
   strings: HistoryRecordsStrings
 }
-
-export type { HistorySourceStatus }

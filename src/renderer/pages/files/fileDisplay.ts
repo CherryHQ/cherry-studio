@@ -26,13 +26,13 @@ type ExternalFileItemFields = {
 
 type FileItemOriginFields = InternalFileItemFields | ExternalFileItemFields
 
-export type ImageFileItem = FileItemCore &
+type ImageFileItem = FileItemCore &
   FileItemOriginFields & {
     type: Extract<FileType, 'image'>
     previewUrl?: string
   }
 
-export type NonImageFileItem = FileItemCore &
+type NonImageFileItem = FileItemCore &
   FileItemOriginFields & {
     type: Exclude<FileType, 'image'>
   }

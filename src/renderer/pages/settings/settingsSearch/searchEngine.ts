@@ -5,8 +5,8 @@ import { toPinyinForms } from '@renderer/utils/pinyin'
 import type { SettingsSearchResult, SettingsSearchSection } from './types'
 import { getSettingDomId } from './types'
 
-export const SETTINGS_SEARCH_QUERY_MAX_BYTES = 2048
-export const SETTINGS_SEARCH_MAX_RESULTS = 50
+const SETTINGS_SEARCH_QUERY_MAX_BYTES = 2048
+const SETTINGS_SEARCH_MAX_RESULTS = 50
 
 // Four-tier scoring (Orca-style): section title > entry title > description > alias,
 // each tier split into exact / prefix / substring. Pinyin hits score at the owning

@@ -14,7 +14,7 @@ import {
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { CommandContextMenu, type CommandContextMenuExtraItem, type MaybePromise } from '@renderer/components/command'
 
-export interface RightPaneTab {
+interface RightPaneTab {
   key: string
   title: string
   path: string

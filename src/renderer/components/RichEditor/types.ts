@@ -68,7 +68,7 @@ export interface RichEditorProps {
   disabledCommands?: readonly string[]
 }
 
-export interface ToolbarItem {
+interface ToolbarItem {
   /** Unique identifier for the toolbar item */
   id: string
   /** Type of toolbar item */
@@ -87,7 +87,7 @@ export interface ToolbarItem {
   options?: ToolbarDropdownOption[]
 }
 
-export interface ToolbarDropdownOption {
+interface ToolbarDropdownOption {
   /** Option value */
   value: string
   /** Option label */
@@ -255,7 +255,7 @@ export interface ToolbarProps {
 
 // Command System Types for Slash Commands
 
-export enum CommandCategory {
+enum CommandCategory {
   TEXT = 'text',
   LISTS = 'lists',
   BLOCKS = 'blocks',
@@ -264,7 +264,7 @@ export enum CommandCategory {
   SPECIAL = 'special'
 }
 
-export interface Command {
+interface Command {
   /** Unique identifier for the command */
   id: string
   /** Display title for the command */
@@ -285,35 +285,4 @@ export interface Command {
   showInToolbar?: boolean
   toolbarGroup?: 'text' | 'formatting' | 'blocks' | 'media' | 'structure' | 'history'
   formattingCommand?: string // Maps to FormattingCommand for state checking
-}
-
-export interface CommandSuggestion {
-  /** Range where the suggestion was triggered */
-  range: Range
-  /** Current query text after the trigger character */
-  query: string
-  /** Text content of the suggestion */
-  text: string
-  /** Whether suggestion is active */
-  active: boolean
-}
-
-export interface CommandListProps {
-  /** List of filtered commands to display */
-  commands: Command[]
-  /** Currently selected command index */
-  selectedIndex: number
-  /** Callback when command is selected */
-  onSelect: (command: Command) => void
-  /** Callback when selection changes via keyboard */
-  onSelectionChange: (index: number) => void
-}
-
-export interface CommandFilterOptions {
-  /** Query string to filter commands */
-  query: string
-  /** Category to filter by */
-  category?: string
-  /** Current editor state for availability checks */
-  editor?: any
 }

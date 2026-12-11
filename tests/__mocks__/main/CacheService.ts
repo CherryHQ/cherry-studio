@@ -31,7 +31,7 @@ const mockBroadcastCalls: Array<{ message: CacheSyncMessage; senderWindowId?: nu
 /**
  * Mock CacheService class
  */
-export class MockMainCacheService {
+class MockMainCacheService {
   private static instance: MockMainCacheService
   private initialized = false
 

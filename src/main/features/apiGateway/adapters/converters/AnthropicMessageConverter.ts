@@ -515,5 +515,3 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
     }
   }
 }
-
-export default AnthropicMessageConverter

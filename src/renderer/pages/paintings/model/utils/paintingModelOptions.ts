@@ -3,7 +3,7 @@ import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY, parseUniqueModel
 
 import type { ModelOption } from '../types/paintingModel'
 
-export function createModelOptionFromModel(model: Model): ModelOption {
+function createModelOptionFromModel(model: Model): ModelOption {
   return {
     label: model.name || model.apiModelId || parseUniqueModelId(model.id).modelId,
     value: model.apiModelId || parseUniqueModelId(model.id).modelId,

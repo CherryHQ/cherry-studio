@@ -80,7 +80,7 @@ export type CreateModelDto = z.infer<typeof CreateModelSchema>
 export const MODELS_BATCH_MAX_ITEMS = 500
 export const MODELS_BULK_UPDATE_MAX_ITEMS = 1000
 export const MODELS_DELETE_MAX_IDS = 1000
-export const MODELS_RECONCILE_MAX_ITEMS = 5000
+const MODELS_RECONCILE_MAX_ITEMS = 5000
 
 /**
  * `POST /models` intentionally accepts arrays only.
@@ -117,7 +117,7 @@ export type UpdateModelDto = z.infer<typeof UpdateModelSchema>
  * Mirrors the row-level `PATCH /models/:uniqueModelId*` contract so callers can
  * lift one-off updates into a batch without changing field semantics.
  */
-export const BulkUpdateModelItemSchema = z.object({
+const BulkUpdateModelItemSchema = z.object({
   uniqueModelId: UniqueModelIdSchema,
   patch: UpdateModelSchema
 })
@@ -143,7 +143,7 @@ const DeleteModelsIdsQueryValueSchema = z.union([
 export const DeleteModelsQuerySchema = z.strictObject({
   ids: DeleteModelsIdsQueryValueSchema
 })
-export type DeleteModelsQuery = z.input<typeof DeleteModelsQuerySchema>
+type DeleteModelsQuery = z.input<typeof DeleteModelsQuerySchema>
 
 /**
  * `POST /providers/:providerId/models:reconcile` body.
@@ -159,7 +159,7 @@ export const ReconcileProviderModelsSchema = z.strictObject({
   toAdd: z.array(CreateModelSchema).max(MODELS_RECONCILE_MAX_ITEMS),
   toRemove: z.array(UniqueModelIdSchema).max(MODELS_RECONCILE_MAX_ITEMS)
 })
-export type ReconcileProviderModelsDto = z.infer<typeof ReconcileProviderModelsSchema>
+type ReconcileProviderModelsDto = z.infer<typeof ReconcileProviderModelsSchema>
 
 /** Query parameters for resolving raw SDK model IDs against registry presets */
 export const ResolveProviderModelsQuerySchema = z.strictObject({
@@ -168,7 +168,7 @@ export const ResolveProviderModelsQuerySchema = z.strictObject({
    */
   ids: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)])
 })
-export type ResolveProviderModelsQuery = z.infer<typeof ResolveProviderModelsQuerySchema>
+type ResolveProviderModelsQuery = z.infer<typeof ResolveProviderModelsQuerySchema>
 
 /**
  * Model API Schema definitions

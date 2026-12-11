@@ -360,7 +360,7 @@ export interface OpenClawModelConfig {
   [key: string]: unknown
 }
 
-export interface OpenClawProviderConfig {
+interface OpenClawProviderConfig {
   baseUrl: string
   apiKey: string
   api: string

@@ -7,7 +7,7 @@
 import type { Model } from '@shared/data/types/model'
 
 /** Decimal 256K: a model whose real window is 256K never overflows this boundary. */
-export const DEFAULT_AGENT_CONTEXT_WINDOW = 256_000
+const DEFAULT_AGENT_CONTEXT_WINDOW = 256_000
 
 /** The model's declared context window, or the default when it declares none. */
 export function resolveAgentContextWindow(model: Model): number {

@@ -4,7 +4,7 @@ export type FollowingReason = 'restored-bottom' | 'scroll-to-bottom' | 'user-rea
 
 export type ReadingReason = 'disclosure' | 'initializing' | 'navigation' | 'restored-anchor' | 'user-scrolled-up'
 
-export type ViewportFollowState =
+type ViewportFollowState =
   | { readonly mode: 'following'; readonly reason: FollowingReason }
   | { readonly mode: 'reading'; readonly reason: ReadingReason }
 

@@ -3,7 +3,7 @@
  * CHECK constraints in schema.ts (§4) and shape the store's write contract.
  */
 
-export type SearchUnitType = 'chunk'
+type SearchUnitType = 'chunk'
 
 /**
  * Retrieval mode for the index store's `search()` primitive. Independent of the
@@ -14,7 +14,7 @@ export type SearchUnitType = 'chunk'
 export type KnowledgeIndexSearchMode = 'vector' | 'bm25' | 'hybrid'
 
 /** One retrieval unit (chunk/section) with its offsets into the material's content. */
-export interface RebuildMaterialUnitInput {
+interface RebuildMaterialUnitInput {
   unitType: SearchUnitType
   unitIndex: number
   charStart: number

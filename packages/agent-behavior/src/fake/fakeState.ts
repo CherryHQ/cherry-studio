@@ -40,7 +40,7 @@ export type Owner = { readonly thread: ThreadId; readonly run: number }
 export type RunEnding = { readonly live: NonNullable<LiveFacts['runEnd']>['outcome']; readonly answer: RunEndFacts }
 /** A history entry with the run that wrote it; a compaction keeps the summary it was accepted with. */
 export type StoredEntry = { readonly entry: HistoryEntry; readonly run?: number; readonly summary?: string }
-export type Submission = {
+type Submission = {
   readonly input: TurnInput
   admission: StartResult | MessageResult
   state: 'queued' | 'running' | 'settled' | 'withdrawn'
@@ -196,7 +196,7 @@ export function appendInput(state: FakeState, thread: ThreadState, key: string):
   else append(thread, { kind: 'user', id, text: submission.input.text })
 }
 
-export const isIdle = (thread: ThreadState): boolean => thread.active === undefined && thread.inbox.length === 0
+const isIdle = (thread: ThreadState): boolean => thread.active === undefined && thread.inbox.length === 0
 /** The entry the thread's latest run began with: the first one that run wrote, its input (H2). */
 export const latestStart = (thread: ThreadState): ItemId | undefined =>
   thread.entries.find(({ run }) => run === thread.runs)?.entry.id
@@ -214,7 +214,7 @@ const MODEL_KINDS: ReadonlySet<HistoryEntry['kind']> = new Set([
   'marker'
 ])
 /** The entries the model sees next: the last compaction, whose summary stands for those before it, then the rest. */
-export function modelEntries(thread: ThreadState): StoredEntry[] {
+function modelEntries(thread: ThreadState): StoredEntry[] {
   const last = thread.entries.findLastIndex(({ entry }) => entry.kind === 'compaction')
   return thread.entries.slice(Math.max(last, 0)).filter(({ entry }) => MODEL_KINDS.has(entry.kind))
 }

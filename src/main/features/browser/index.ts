@@ -1,12 +1,5 @@
 export { BrowserSessionService } from './BrowserSessionService'
-export type {
-  BrowserRef,
-  BrowserSnapshot,
-  SessionOwnership,
-  SnapshotNode,
-  SnapshotOptions,
-  TabRetention
-} from './browserUse'
+
 export { BrowserSessionError } from './session/BrowserSessionError'
 export { GuestSession } from './session/GuestSession'
 export type {

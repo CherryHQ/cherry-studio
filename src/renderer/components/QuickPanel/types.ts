@@ -14,7 +14,7 @@ export interface QuickPanelInsertTextOptions {
   tokenizeVariables?: boolean
 }
 
-export interface QuickPanelInsertTokenOptions {
+interface QuickPanelInsertTokenOptions {
   /**
    * Default true — append a space after the chip, which is what a standalone pick (a skill, a
    * knowledge base) wants. Pass false when the chip sits inside surrounding text the caller is

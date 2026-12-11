@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import { defineRoute } from '../define'
 
-export const computerUseAppSchema = z.object({
+const computerUseAppSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   identity: z.string().min(1).max(512).optional()
@@ -16,7 +16,7 @@ export const computerUseAppIconSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('unavailable') })
 ])
 
-export const computerUseApprovalScopeSchema = z.enum(['always', 'session', 'reject'])
+const computerUseApprovalScopeSchema = z.enum(['always', 'session', 'reject'])
 export type ComputerUseApprovalScope = z.infer<typeof computerUseApprovalScopeSchema>
 const computerUseApprovalRequestSchema = z.object({
   approvalId: z.uuid(),

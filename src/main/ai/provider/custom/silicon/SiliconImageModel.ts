@@ -157,7 +157,3 @@ export class SiliconImageModel implements ImageModelV3 {
     }
   }
 }
-
-export function createSiliconImageModel(modelId: string, config: SiliconImageModelConfig): SiliconImageModel {
-  return new SiliconImageModel(modelId, config)
-}

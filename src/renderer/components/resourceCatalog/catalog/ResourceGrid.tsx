@@ -727,5 +727,3 @@ function VirtualizedResourceGrid({
     grid
   )
 }
-
-export default ResourceGrid

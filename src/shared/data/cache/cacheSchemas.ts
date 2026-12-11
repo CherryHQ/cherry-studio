@@ -377,7 +377,7 @@ export type SharedCacheSchema = {
   'ocr.provider.last_used_key.${providerId}': string
   // Job system: state snapshot + progress, broadcast main → all windows. TTL 60s
   // (JobManager sets ttl when calling setShared, so cache miss after a job
-  // terminates is acceptable — useJob falls back to dataApi.get).
+  // terminates is acceptable — renderer consumers fall back to GET /jobs/:id via dataApi).
   // Value is nullable: template default is `null`, replaced by JobSnapshot when
   // a concrete job exists. Renderer treats null as cache miss.
   'jobs.state.${jobId}': JobSnapshot | null

@@ -13,7 +13,7 @@ export interface DeferredToolResultRef {
 
 /** Head/tail preview carried alongside a deferred reference so the renderer
  *  can show something meaningful while (or instead of) fetching the full value. */
-export interface DeferredToolOutputExcerpt {
+interface DeferredToolOutputExcerpt {
   head: string
   tail: string
   totalChars: number

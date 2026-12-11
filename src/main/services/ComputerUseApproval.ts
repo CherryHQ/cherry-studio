@@ -8,7 +8,7 @@ import type {
   ComputerUseApprovalScope
 } from '@shared/ipc/schemas/computerUse'
 
-export interface ComputerUseApprovalContext {
+interface ComputerUseApprovalContext {
   sessionId: string
   topicId: string
   bypass: boolean

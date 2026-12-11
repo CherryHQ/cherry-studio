@@ -21,7 +21,6 @@ import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 export { FILE_EDIT_MAX_SIZE_BYTES } from '@shared/types/file'
-export type { UnsupportedFileTextReason } from '@renderer/utils/fileTextSnapshot'
 
 export const FileEditSessionContext = createContext<FileEditSessionManager | null>(null)
 

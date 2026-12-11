@@ -175,7 +175,7 @@ function endRootSpan(exec: StreamExecution, outcome: 'ok' | 'aborted' | 'error',
 }
 
 /** A single model's request inside a `send()` call. */
-export interface SendModelSpec {
+interface SendModelSpec {
   modelId: ExecutionId
   request: ManagedAiStreamRequest
   runtimeTimingSeed?: MessageRuntimeTiming
@@ -225,7 +225,7 @@ export interface StartRuntimeTurnInput {
 // Read-only snapshots so diagnostics/tests can query state without
 // poking `activeStreams`.
 
-export interface ExecutionSnapshot {
+interface ExecutionSnapshot {
   readonly modelId: ExecutionId
   readonly attemptId: number
   readonly anchorMessageId?: string

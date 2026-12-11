@@ -1,7 +1,5 @@
 export {
-  type AssistantDiffResult,
   type AssistantFormState,
-  type AssistantSaveIntent,
   diffAssistantSaveIntent,
   diffAssistantUpdate,
   initialAssistantFormState
@@ -17,10 +15,4 @@ export {
   RESOURCE_AUTO_CONFIG_SYSTEM_PROMPT,
   toFeaturedMcpId
 } from './autoConfigure'
-export {
-  type AssistantConfigMcpMode,
-  MCP_MODE_OPTIONS,
-  RESOURCE_PROMPT_POLISH_SYSTEM_PROMPT,
-  RESOURCE_TYPE_META,
-  RESOURCE_TYPE_ORDER
-} from './constants'
+export { MCP_MODE_OPTIONS, RESOURCE_PROMPT_POLISH_SYSTEM_PROMPT, RESOURCE_TYPE_META } from './constants'

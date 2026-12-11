@@ -5,7 +5,7 @@ import { createContext, use } from 'react'
  * - `embedded`: rendered inside the main window below the tab bar (the default).
  * - `window`: rendered inside a detached window below its standalone title bar.
  */
-export type WindowFrameMode = 'embedded' | 'window'
+type WindowFrameMode = 'embedded' | 'window'
 
 export interface WindowFrame {
   mode: WindowFrameMode

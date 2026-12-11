@@ -2,7 +2,7 @@ import type { MessageStatus } from '@shared/data/types/message'
 
 const TERMINAL_MESSAGE_STATUSES = new Set<MessageStatus>(['success', 'error', 'paused'])
 
-export function isTerminalMessageStatus(status: string): status is Exclude<MessageStatus, 'pending'> {
+function isTerminalMessageStatus(status: string): status is Exclude<MessageStatus, 'pending'> {
   return TERMINAL_MESSAGE_STATUSES.has(status as MessageStatus)
 }
 

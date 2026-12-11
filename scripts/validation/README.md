@@ -31,7 +31,7 @@ it does not claim that file-level affected tests cover runtime dependencies.
 
 ## Execution
 
-`--group repository|lint|types|i18n|main|renderer|packages|platform|checks|tests` restricts an
+`--group repository|lint|deadcode|types|i18n|main|renderer|packages|platform|checks|tests` restricts an
 existing plan. `--shard=N/M` forwards Vitest's built-in sharding option. `--plan --json`
 prints a machine-readable plan. `--no-tests` removes Linux and native platform tests
 from the plan. Test commands are one Vitest invocation with explicit
@@ -83,7 +83,7 @@ reopens or another PR on that head remains open. Pushes, schedules, completed ru
 reruns started after closure, and manual runs on the default or `release/v*`
 branches remain untouched.
 
-Repository, typecheck, lint and i18n groups share one dependency installation in
+Repository, typecheck, lint, deadcode and i18n groups share one dependency installation in
 `basic-checks`, with separate plan conditions and step outcomes; later groups still
 run after an earlier group fails. The classification job first checks workflows and
 formatting with the pinned tools, without installing workspace dependencies. Failed

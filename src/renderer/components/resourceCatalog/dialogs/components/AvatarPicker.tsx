@@ -42,7 +42,7 @@ const RANDOM_AVATAR_EMOJIS = [
 ]
 
 /** A random avatar emoji that differs from `current`. */
-export function pickRandomAvatarEmoji(current?: string): string {
+function pickRandomAvatarEmoji(current?: string): string {
   const pool = RANDOM_AVATAR_EMOJIS.filter((emoji) => emoji !== current)
   return pool[Math.floor(Math.random() * pool.length)]
 }

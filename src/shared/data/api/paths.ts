@@ -10,7 +10,7 @@ import type { ApiSchemas } from './schemas/apiSchemas'
  * @example '/test/items/:id' -> '/test/items/${string}'
  * @example '/topics/:id/messages' -> '/topics/${string}/messages'
  */
-export type ResolvedPath<T extends string> = T extends `${infer Prefix}/:${string}/${infer Suffix}`
+type ResolvedPath<T extends string> = T extends `${infer Prefix}/:${string}/${infer Suffix}`
   ? `${Prefix}/${string}/${ResolvedPath<Suffix>}`
   : T extends `${infer Prefix}/:${string}`
     ? `${Prefix}/${string}`
@@ -41,7 +41,7 @@ export type ApiPath = ConcreteApiPaths | TemplateApiPaths
  * Reverse lookup: from concrete path back to original template path
  * Used to determine which ApiSchema entry matches a concrete path
  */
-export type MatchApiPath<Path extends string> = {
+type MatchApiPath<Path extends string> = {
   [K in keyof ApiSchemas]: Path extends ResolvedPath<K & string> ? K : never
 }[keyof ApiSchemas]
 

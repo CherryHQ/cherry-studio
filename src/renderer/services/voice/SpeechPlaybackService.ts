@@ -24,11 +24,11 @@ import {
   voiceService
 } from './VoiceService'
 
-export const SPEECH_PLAYBACK_SOURCE_LABELS = ['message', 'selection', 'document', 'preview'] as const
+const SPEECH_PLAYBACK_SOURCE_LABELS = ['message', 'selection', 'document', 'preview'] as const
 export type SpeechPlaybackSourceLabel = (typeof SPEECH_PLAYBACK_SOURCE_LABELS)[number]
-export type SpeechPlaybackPhase = 'idle' | 'generating' | 'ready' | 'playing' | 'paused' | 'failed'
+type SpeechPlaybackPhase = 'idle' | 'generating' | 'ready' | 'playing' | 'paused' | 'failed'
 
-export interface SpeechPlaybackProgress {
+interface SpeechPlaybackProgress {
   readonly completed: number
   readonly total: number
 }

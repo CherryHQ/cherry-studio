@@ -485,5 +485,3 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
     return Object.keys(options).length > 0 ? { ...reasoning, google: options } : reasoning
   }
 }
-
-export default GeminiMessageConverter

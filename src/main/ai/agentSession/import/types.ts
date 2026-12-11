@@ -19,7 +19,7 @@ export interface ImportConversation {
   messages: ImportMessageNode[]
 }
 
-export interface ImportContext {
+interface ImportContext {
   signal: AbortSignal
   files: Record<string, string>
   saveFile(sourceId: string, entryId: string): void

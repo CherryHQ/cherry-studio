@@ -14,7 +14,7 @@ import {
   resolveAcpToolName
 } from '@cherrystudio/agent-runtime-acp/tools'
 
-export type OmpToolName =
+type OmpToolName =
   | 'read'
   | 'write'
   | 'edit'

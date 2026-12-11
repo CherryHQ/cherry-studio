@@ -6,7 +6,7 @@ import type { LanguageConfig } from '../../../code-block'
 
 export type CodeMirrorTheme = 'light' | 'dark' | 'none' | Extension
 
-export type { LanguageConfig, LanguageData } from '../../../code-block'
+export type { LanguageConfig } from '../../../code-block'
 
 export interface CodeEditorHandles {
   save?: () => void

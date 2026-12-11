@@ -7,7 +7,7 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
 
-export interface AgentConversationResources {
+interface AgentConversationResources {
   agent?: AgentEntity
   agentLoading: boolean
   model?: Model

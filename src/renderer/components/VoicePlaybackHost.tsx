@@ -7,7 +7,7 @@ import { toast } from '@renderer/services/toast'
 import { speechPlaybackService, VoiceDomainError, voiceService } from '@renderer/services/voice'
 import type { VoicePlaybackControl, VoiceSessionPhase } from '@shared/ipc/schemas/voice'
 
-export interface VoicePlaybackBarProps {
+interface VoicePlaybackBarProps {
   readonly phase: Exclude<VoiceSessionPhase, 'idle'>
   readonly source: 'playback'
   readonly availableCommands: readonly VoicePlaybackControl[]
@@ -32,7 +32,7 @@ interface ControlFailure extends FailureVersion {
   readonly generation: number
 }
 
-export function VoicePlaybackBar({
+function VoicePlaybackBar({
   phase,
   availableCommands,
   pendingCommand,

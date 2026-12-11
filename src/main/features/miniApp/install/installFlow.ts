@@ -41,12 +41,12 @@ const REVIEW_TTL_MS = 10 * 60_000
  * `{ kind: 'url', … }`, Task 28A adds `{ kind: 'builtin', … }` — same discriminated
  * shape as the update flow's `ReviewedUpdate` payload.
  */
-export type PendingInstallPayload =
+type PendingInstallPayload =
   | { kind: 'file'; zipPath: string; zipSha256: string }
   | { kind: 'url'; manifestUrl: string; origins: string[]; distribution: MiniAppDistributionManifest }
   | { kind: 'builtin'; appId: string }
 
-export interface PendingInstall {
+interface PendingInstall {
   installToken: string
   ownerId: WindowId
   /** What the consent card showed. Confirm re-derives from the source and must match. */
@@ -60,7 +60,7 @@ export interface PendingInstall {
 type MiniAppSource = MiniAppInstallSourceInfo['source']
 
 /** The app already there, as the card describes it. */
-export interface InstalledAppSummary {
+interface InstalledAppSummary {
   version: string
   source: MiniAppSource
 }
@@ -238,7 +238,7 @@ class MiniAppInstallConsentService {
 export const miniAppInstallConsentService = new MiniAppInstallConsentService()
 
 /** Function-shaped API for the flows and the later kinds. */
-export const registerPending = (input: Omit<PendingInstall, 'installToken' | 'expiresAt'>, claim: string): string =>
+const registerPending = (input: Omit<PendingInstall, 'installToken' | 'expiresAt'>, claim: string): string =>
   miniAppInstallConsentService.register(input, claim)
 export const cancelPending = (installToken: string, ownerId: WindowId | null): void =>
   miniAppInstallConsentService.cancel(installToken, ownerId)
@@ -431,7 +431,7 @@ async function confirmFromFile(
  * either differs here and is refused, or carries the identical envelope the sandbox
  * was going to enforce anyway.
  */
-export function assertManifestUnchanged(extracted: MiniAppManifest, consented: MiniAppManifest): void {
+function assertManifestUnchanged(extracted: MiniAppManifest, consented: MiniAppManifest): void {
   if (JSON.stringify(extracted) !== JSON.stringify(consented)) {
     throw new Error('Package file changed since preview; pick it again')
   }

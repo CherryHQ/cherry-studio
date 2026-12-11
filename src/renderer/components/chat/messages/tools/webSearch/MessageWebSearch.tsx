@@ -112,7 +112,7 @@ export const MessageWebSearchToolTitle = ({ toolResponse: originalResponse }: { 
   )
 }
 
-export const MessageWebSearchToolBody = ({ toolResponse }: { toolResponse: NormalToolResponse }) => {
+const MessageWebSearchToolBody = ({ toolResponse }: { toolResponse: NormalToolResponse }) => {
   const outputParse = webSearchOutputSchema.safeParse(toolResponse.response)
   if (toolResponse.status !== 'done' || !outputParse.success) return null
 

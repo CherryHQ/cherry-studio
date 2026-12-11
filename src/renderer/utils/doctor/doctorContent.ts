@@ -1,14 +1,11 @@
 import type {
   DoctorAction,
-  DoctorCheckCatalog,
   DoctorCheckId,
   DoctorCheckStatus,
   DoctorFixableCheckId,
   DoctorFixId,
   DoctorNavigateTarget
 } from '@shared/types/doctor'
-
-type DisplayedDoctorDomain = DoctorCheckCatalog[DoctorCheckId]['domain']
 type DoctorFixLabelMap = {
   readonly [Id in DoctorFixableCheckId]: Readonly<Record<DoctorFixId<Id>, DoctorFixLabelDeclaration>>
 }
@@ -21,19 +18,6 @@ type DoctorFixTargetNameResolver = (target: string) => string | undefined
 type DoctorFixLabelDeclaration =
   | string
   | ((action: DoctorFixAction, resolveTargetName: DoctorFixTargetNameResolver) => DoctorActionLabel)
-
-export const DOCTOR_DOMAIN_LABEL_KEYS = {
-  install: 'settings.doctor.domains.install',
-  permission: 'settings.doctor.domains.permission',
-  storage: 'settings.doctor.domains.storage',
-  config: 'settings.doctor.domains.config',
-  provider: 'settings.doctor.domains.provider',
-  network: 'settings.doctor.domains.network',
-  mcp: 'settings.doctor.domains.mcp',
-  runtime: 'settings.doctor.domains.runtime',
-  logs: 'settings.doctor.domains.logs'
-} as const satisfies Record<DisplayedDoctorDomain, string>
-
 export const DOCTOR_STATUS_LABEL_KEYS = {
   pending: 'settings.doctor.status.pending',
   pass: 'settings.doctor.status.pass',

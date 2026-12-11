@@ -65,7 +65,7 @@ export function holds(): Holds {
 }
 
 export const key = (label: string): Key => `contract:${label}` as Key
-export const notice = (text: string): PolicyRecord => ({ type: 'goal-notice', value: { text, level: 'info' } })
+const notice = (text: string): PolicyRecord => ({ type: 'goal-notice', value: { text, level: 'info' } })
 export const append = (thread: ThreadId, text: string, label: string): TxOp => ({
   type: 'append-record',
   thread,

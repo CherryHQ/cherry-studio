@@ -10,14 +10,14 @@ import {
   type KnowledgeItemType
 } from '@shared/data/types/knowledge'
 
-export type DataSourceStatus = 'completed' | 'processing' | 'failed'
-export type DataSourceStatusIcon = 'check' | 'loader' | 'alert'
+type DataSourceStatus = 'completed' | 'processing' | 'failed'
+type DataSourceStatusIcon = 'check' | 'loader' | 'alert'
 
-export interface DataSourceDisplayContext {
+interface DataSourceDisplayContext {
   language: string
 }
 
-export interface DataSourceIconMeta {
+interface DataSourceIconMeta {
   icon: LucideIcon
   iconClassName: string
 }
@@ -37,7 +37,7 @@ export interface KnowledgeItemRowViewModel {
   status: DataSourceStatusViewModel
 }
 
-export interface DataSourceTypeDisplayConfig<T extends KnowledgeItemType> {
+interface DataSourceTypeDisplayConfig<T extends KnowledgeItemType> {
   filterLabelKey: string
   icon: DataSourceIconMeta
   getTitle: (item: KnowledgeItemOf<T>, context: DataSourceDisplayContext) => string
@@ -60,7 +60,7 @@ const getFileSuffix = (item: KnowledgeItemOf<'file'>) => {
   return (fallbackExt || 'FILE').toLowerCase()
 }
 
-export const resolveDataSourceStatusViewModel = (status: KnowledgeItemStatus): DataSourceStatusViewModel => {
+const resolveDataSourceStatusViewModel = (status: KnowledgeItemStatus): DataSourceStatusViewModel => {
   if (status === 'completed') {
     return {
       kind: 'completed',

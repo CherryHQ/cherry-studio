@@ -39,7 +39,7 @@ export type SuccessStatusCode = (typeof SuccessStatus)[keyof typeof SuccessStatu
  * - Return data T directly (uses auto-inferred status code)
  * - Return { data, status } object (uses custom status code)
  */
-export type HandlerResult<T> = T | { data: T; status: SuccessStatusCode }
+type HandlerResult<T> = T | { data: T; status: SuccessStatusCode }
 
 /**
  * Type guard: check if result is custom status format
@@ -57,25 +57,6 @@ export function isCustomStatusResult<T>(result: unknown): result is { data: T; s
 // ============================================================================
 // Schema Constraint Types
 // ============================================================================
-
-/**
- * Constraint for a single endpoint method definition.
- * Requires `response` field, allows optional `params`, `query`, and `body`.
- */
-export type EndpointMethodConstraint = {
-  params?: Record<string, any>
-  query?: Record<string, any>
-  body?: any
-  response: any // response is required
-}
-
-/**
- * Constraint for a single API path - only allows valid HTTP methods.
- */
-export type EndpointConstraint = {
-  [Method in HttpMethod]?: EndpointMethodConstraint
-}
-
 /**
  * Validates that a schema only contains valid HTTP methods.
  * Used in AssertValidSchemas for compile-time validation.
@@ -179,7 +160,6 @@ export interface DataResponse<T = any> {
 // Import from there: ErrorCode, DataApiError, SerializedDataApiError, DataApiErrorFactory
 
 // Re-export for backwards compatibility in DataResponse
-export type { SerializedDataApiError } from './errors'
 
 // ============================================================================
 // Pagination Types
@@ -219,19 +199,11 @@ export interface CursorPaginationParams {
 /**
  * Sort parameters (independent, combine as needed)
  */
-export interface SortParams {
+interface SortParams {
   /** Field to sort by */
   sortBy?: string
   /** Sort direction */
   sortOrder?: 'asc' | 'desc'
-}
-
-/**
- * Search parameters (independent, combine as needed)
- */
-export interface SearchParams {
-  /** Search query string */
-  search?: string
 }
 
 /** Service-layer pagination convention used by main-side list queries. */
@@ -274,35 +246,10 @@ export interface CursorPaginationResponse<T> {
  */
 export type InferPaginationMode<R> =
   R extends OffsetPaginationResponse<any> ? 'offset' : R extends CursorPaginationResponse<any> ? 'cursor' : never
-
-/**
- * Infer item type from pagination response
- */
-export type InferPaginationItem<R> =
-  R extends OffsetPaginationResponse<infer T> ? T : R extends CursorPaginationResponse<infer T> ? T : never
-
 /**
  * Union type for both pagination responses
  */
 export type PaginationResponse<T> = OffsetPaginationResponse<T> | CursorPaginationResponse<T>
-
-/**
- * Type guard: check if response is offset-based
- */
-export function isOffsetPaginationResponse<T>(
-  response: PaginationResponse<T>
-): response is OffsetPaginationResponse<T> {
-  return 'page' in response && 'total' in response
-}
-
-/**
- * Type guard: check if response is cursor-based
- */
-export function isCursorPaginationResponse<T>(
-  response: PaginationResponse<T>
-): response is CursorPaginationResponse<T> {
-  return !('page' in response)
-}
 
 /**
  * Middleware interface
@@ -334,40 +281,27 @@ export interface RequestContext {
   data: Map<string, any>
 }
 
-/**
- * Base options for service operations
- */
-export interface ServiceOptions {
-  /** Database transaction to use */
-  transaction?: any
-  /** User context for authorization */
-  user?: any
-  /** Additional service-specific options */
-  metadata?: Record<string, any>
-}
-
 // ============================================================================
 // API Schema Type Utilities
 // ============================================================================
 
 // Re-export for external use
 export type { ConcreteApiPaths } from './paths'
-export type { ApiSchemas } from './schemas/apiSchemas'
 
 /**
  * All available API paths
  */
-export type ApiPaths = keyof ApiSchemas
+type ApiPaths = keyof ApiSchemas
 
 /**
  * Available HTTP methods for a specific path
  */
-export type ApiMethods<TPath extends ApiPaths> = keyof ApiSchemas[TPath] & HttpMethod
+type ApiMethods<TPath extends ApiPaths> = keyof ApiSchemas[TPath] & HttpMethod
 
 /**
  * Response type for a specific path and method
  */
-export type ApiResponse<TPath extends ApiPaths, TMethod extends string> = TPath extends keyof ApiSchemas
+type ApiResponse<TPath extends ApiPaths, TMethod extends string> = TPath extends keyof ApiSchemas
   ? TMethod extends keyof ApiSchemas[TPath]
     ? ApiSchemas[TPath][TMethod] extends { response: infer R }
       ? R
@@ -378,7 +312,7 @@ export type ApiResponse<TPath extends ApiPaths, TMethod extends string> = TPath 
 /**
  * URL params type for a specific path and method
  */
-export type ApiParams<TPath extends ApiPaths, TMethod extends string> = TPath extends keyof ApiSchemas
+type ApiParams<TPath extends ApiPaths, TMethod extends string> = TPath extends keyof ApiSchemas
   ? TMethod extends keyof ApiSchemas[TPath]
     ? ApiSchemas[TPath][TMethod] extends { params: infer P }
       ? P
@@ -400,7 +334,7 @@ export type ApiQuery<TPath extends ApiPaths, TMethod extends string> = TPath ext
 /**
  * Request body type for a specific path and method
  */
-export type ApiBody<TPath extends ApiPaths, TMethod extends string> = TPath extends keyof ApiSchemas
+type ApiBody<TPath extends ApiPaths, TMethod extends string> = TPath extends keyof ApiSchemas
   ? TMethod extends keyof ApiSchemas[TPath]
     ? ApiSchemas[TPath][TMethod] extends { body: infer B }
       ? B
@@ -494,7 +428,7 @@ type HasRequiredParams<Path extends ApiPaths, Method extends ApiMethods<Path>> =
  * - Data directly (T) - status code will be auto-inferred
  * - { data: T, status: SuccessStatusCode } - custom status code
  */
-export type ApiHandler<Path extends ApiPaths, Method extends ApiMethods<Path>> = (
+type ApiHandler<Path extends ApiPaths, Method extends ApiMethods<Path>> = (
   params: (HasRequiredParams<Path, Method> extends true
     ? { params: ApiParams<Path, Method> }
     : { params?: ApiParams<Path, Method> }) &
@@ -553,7 +487,7 @@ export type GetMethodApiPaths = {
  * (`__tests__/dataChange.types.test.ts`) so a schema change that flips a
  * path's classification surfaces as a reviewable diff.
  */
-export type CollectionGetPaths = {
+type CollectionGetPaths = {
   [K in GetMethodApiPaths]: ResponseForPath<K, 'GET'> extends
     | readonly unknown[]
     | CursorPaginationResponse<any>

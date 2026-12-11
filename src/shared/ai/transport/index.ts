@@ -20,7 +20,6 @@ export {
 export type {
   ActiveExecution,
   AiChatRequestBody,
-  AiStreamAbortRequest,
   AiStreamAdmissionReason,
   AiStreamAttachRequest,
   AiStreamAttachResponse,
@@ -43,5 +42,5 @@ export type {
   TopicStreamStatus
 } from './stream'
 export { aiStreamAdmissionReasons, isAiStreamAdmissionReason } from './stream'
-export type { TurnStateFlags } from './turnState'
-export { classifyTurn, TURN_STATE } from './turnState'
+
+export { classifyTurn } from './turnState'

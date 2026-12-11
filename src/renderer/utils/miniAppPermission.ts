@@ -9,7 +9,7 @@ import type { TFunction } from 'i18next'
  * namespace must have an entry, or a new capability ships as a bare technical name.
  */
 
-export const permissionNamespaceOf = (leaf: string): string => leaf.split('.')[0]
+const permissionNamespaceOf = (leaf: string): string => leaf.split('.')[0]
 
 const namespaceKeys = new Map([
   ['ai', { title: 'miniApp.permission.ns.ai.title', description: 'miniApp.permission.ns.ai.description' }],

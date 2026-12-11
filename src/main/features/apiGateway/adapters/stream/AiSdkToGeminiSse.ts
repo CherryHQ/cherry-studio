@@ -285,5 +285,3 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
     }
   }
 }
-
-export default AiSdkToGeminiSse

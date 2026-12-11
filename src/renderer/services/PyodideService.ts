@@ -15,14 +15,14 @@ const SERVICE_CONFIG = {
 }
 
 // 定义结果类型接口
-export interface PyodideOutput {
+interface PyodideOutput {
   result: any
   text: string | null
   error: string | null
   image?: string
 }
 
-export interface PyodideExecutionResult {
+interface PyodideExecutionResult {
   text: string
   image?: string
 }

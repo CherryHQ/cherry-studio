@@ -110,7 +110,7 @@ export interface ProviderDisplayMetadata {
   defaultChatEndpoint?: EndpointType
 }
 
-export interface ListProviderRegistryModelsOptions {
+interface ListProviderRegistryModelsOptions {
   providerId?: string
   presetProviderId?: string | null
   disabled?: boolean
@@ -466,7 +466,7 @@ export function createCustomModel(
  * synthesized preset feeds straight into `applyPresetAndOverride`, where the
  * override's modality / capability / pricing arrays already merge correctly.
  */
-export function synthesizePresetFromOverride(override: ProtoProviderModelOverride): ProtoModelConfig {
+function synthesizePresetFromOverride(override: ProtoProviderModelOverride): ProtoModelConfig {
   const capabilities = override.capabilities?.force ?? override.capabilities?.add ?? []
   return {
     id: override.modelId,

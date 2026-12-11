@@ -1,5 +1,5 @@
 /** A contract case's assertion failed: the harness broke the contract the message names. */
-export class ContractViolation extends Error {
+class ContractViolation extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'ContractViolation'

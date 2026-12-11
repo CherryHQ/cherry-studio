@@ -21,7 +21,7 @@ import {
 
 const logger = loggerService.withContext('JobScheduleService')
 
-export interface JobScheduleListFilter {
+interface JobScheduleListFilter {
   type?: string
   enabled?: boolean
   limit?: number
@@ -38,7 +38,7 @@ export interface JobScheduleListFilter {
  * maps `''` back to `null` so the external snapshot contract stays
  * `string | null`.
  */
-export class JobScheduleService {
+class JobScheduleService {
   private getDb(): DbOrTx {
     return application.get('DbService').getDb()
   }

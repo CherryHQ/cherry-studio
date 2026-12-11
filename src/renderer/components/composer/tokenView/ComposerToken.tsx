@@ -291,7 +291,7 @@ function ActiveComposerToken(props: ActiveComposerTokenProps) {
   return renderActiveComposerTokenElement(props)
 }
 
-export function SkillComposerToken(props: ComposerTokenProps) {
+function SkillComposerToken(props: ComposerTokenProps) {
   return renderActiveComposerTokenElement({
     ...props,
     icon: tokenIconByKind.skill
@@ -1031,7 +1031,7 @@ export function FileComposerToken(props: FileComposerTokenProps) {
   )
 }
 
-export function FolderComposerToken(props: ComposerTokenProps) {
+function FolderComposerToken(props: ComposerTokenProps) {
   const title = props.token.promptText ?? props.token.description ?? props.token.label
   const path = props.token.promptText ?? props.token.description
   const removeLabel = props.removeLabel ?? 'Remove'
@@ -1087,21 +1087,21 @@ export function FolderComposerToken(props: ComposerTokenProps) {
   )
 }
 
-export function KnowledgeComposerToken(props: ComposerTokenProps) {
+function KnowledgeComposerToken(props: ComposerTokenProps) {
   return renderActiveComposerTokenElement({
     ...props,
     icon: tokenIconByKind.knowledge
   })
 }
 
-export function ReferenceComposerToken(props: ComposerTokenProps) {
+function ReferenceComposerToken(props: ComposerTokenProps) {
   return renderActiveComposerTokenElement({
     ...props,
     icon: tokenIconByKind.reference
   })
 }
 
-export function QuoteComposerToken(props: ComposerTokenProps) {
+function QuoteComposerToken(props: ComposerTokenProps) {
   const quoteTooltipContent = getQuoteTooltipContent(props.token.description, props.token.promptText)
   const { t } = useTranslation()
   const sourceMessageId = props.token.sourceMessageId
@@ -1145,15 +1145,15 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
   )
 }
 
-export function PromptVariableComposerToken(props: ComposerTokenProps) {
+function PromptVariableComposerToken(props: ComposerTokenProps) {
   return <ActiveComposerToken {...props} icon={tokenIconByKind.promptVariable} colorClassName="text-info" />
 }
 
-export function WebviewAnnotationComposerToken(props: ComposerTokenProps) {
+function WebviewAnnotationComposerToken(props: ComposerTokenProps) {
   return renderActiveComposerTokenElement({ ...props, icon: tokenIconByKind.webviewAnnotation })
 }
 
-export function MessagePartComposerToken(props: ComposerTokenProps) {
+function MessagePartComposerToken(props: ComposerTokenProps) {
   return renderActiveComposerTokenElement({ ...props, icon: tokenIconByKind.messagePart })
 }
 

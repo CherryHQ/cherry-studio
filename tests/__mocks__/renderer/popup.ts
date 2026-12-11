@@ -15,10 +15,10 @@ import { vi } from 'vitest'
  */
 const makePrefab = () => vi.fn(async () => true)
 
-export const mockConfirm = makePrefab()
-export const mockError = makePrefab()
-export const mockInfo = makePrefab()
-export const mockWarning = makePrefab()
+const mockConfirm = makePrefab()
+const mockError = makePrefab()
+const mockInfo = makePrefab()
+const mockWarning = makePrefab()
 
 export const mockPopupService = {
   subscribe: vi.fn(() => () => {}),
@@ -29,7 +29,7 @@ export const mockPopupService = {
   generateInstanceId: vi.fn(() => 'popup-mock')
 }
 
-export const mockCreatePopup = vi.fn(() => ({
+const mockCreatePopup = vi.fn(() => ({
   show: vi.fn(async () => undefined),
   hide: vi.fn()
 }))

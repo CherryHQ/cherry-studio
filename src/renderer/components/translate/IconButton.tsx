@@ -3,8 +3,8 @@ import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react'
 import { NormalTooltip } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
-export type IconButtonSize = 'xs' | 'sm' | 'md'
-export type IconButtonTone = 'ghost' | 'destructive' | 'star'
+type IconButtonSize = 'xs' | 'sm' | 'md'
+type IconButtonTone = 'ghost' | 'destructive' | 'star'
 
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   ref?: Ref<HTMLButtonElement>

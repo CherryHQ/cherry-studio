@@ -100,7 +100,7 @@ function createCherryAiDefaultModelRow(): CherryAiDefaultModelRow {
 }
 
 // Exported solely for v1->v2 migration reuse; make private when migration support is dropped.
-export function ensureCherryAiDefaultProviderAndModelTx(tx: TxLike): void {
+function ensureCherryAiDefaultProviderAndModelTx(tx: TxLike): void {
   const insertedProviderCount = providerService.batchUpsertTx(tx, [createCherryAiProviderRow()])
   if (insertedProviderCount > 0) {
     logger.warn('Self-healed missing CherryAI default provider', { providerId: CHERRYAI_PROVIDER_ID })

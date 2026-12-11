@@ -218,7 +218,7 @@ export function relocationArtifactPaths(target: string, taskId: string): { workP
   }
 }
 
-export function resolveEffectivePath(value: string): string {
+function resolveEffectivePath(value: string): string {
   return resolveExistingAncestor(value).effectivePath
 }
 
@@ -242,7 +242,7 @@ export function resolveExistingAncestor(value: string): { path: string; effectiv
   return { path: cursor, effectivePath: path.join(realPath(cursor), ...missingParts) }
 }
 
-export function realPath(value: string): string {
+function realPath(value: string): string {
   return fs.realpathSync.native?.(value) ?? fs.realpathSync(value)
 }
 

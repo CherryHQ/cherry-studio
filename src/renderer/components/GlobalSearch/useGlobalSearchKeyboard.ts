@@ -9,7 +9,7 @@ import type {
 } from './globalSearchGroups'
 import type { GlobalSearchPanelMode } from './useGlobalSearchPanelData'
 
-export type GlobalSearchFooterPanelItem = {
+type GlobalSearchFooterPanelItem = {
   kind: 'footer'
   id: string
   footer: GlobalSearchPanelGroupFooter
@@ -27,7 +27,7 @@ export function getGlobalSearchFooterItemId(
 
 export const GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID = 'message-search:load-more'
 
-export type GlobalMessageSearchLoadMoreItem = {
+type GlobalMessageSearchLoadMoreItem = {
   kind: 'message-load-more'
   id: typeof GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID
 }

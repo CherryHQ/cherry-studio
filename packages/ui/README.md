@@ -432,10 +432,6 @@ Keeps drag reordering correct when the rendered list is a filtered subset of the
 
 Converts `null` to `undefined` at API boundaries.
 
-### toNullIfUndefined(value)
-
-Converts `undefined` to `null` at API boundaries.
-
 ### DIALOG_CLOSE_DURATION_MS
 
 Duration of the Dialog CSS close animation: 200 ms.

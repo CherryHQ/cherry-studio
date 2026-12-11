@@ -85,7 +85,7 @@ function getBedrockModelName(model: Model): string {
 }
 
 /** Claude only: Bedrock rejects cache checkpoints on models without prompt caching (e.g. Llama, Mistral). */
-export function isBedrockClaudeModel(model: Model): boolean {
+function isBedrockClaudeModel(model: Model): boolean {
   return VENDOR_PATTERNS.anthropic.test(getBedrockModelName(model))
 }
 

@@ -19,19 +19,7 @@ import type { PersistedAssistant } from './persistence/PersistenceBackend'
 // ── Re-export shared types for consumers ────────────────────────────
 
 export type { CherryUIMessage }
-export type {
-  AiStreamAbortRequest,
-  AiStreamAttachRequest,
-  AiStreamAttachResponse,
-  AiStreamDetachRequest,
-  AiStreamOpenRequest,
-  AiStreamOpenResponse,
-  StreamChunkPayload,
-  StreamDonePayload,
-  StreamErrorPayload,
-  TopicStreamStatus
-} from '@shared/ai/transport'
-export type { CherryUIMessageChunk } from '@shared/data/types/message'
+export type { StreamChunkPayload } from '@shared/ai/transport'
 
 // ── Timings ─────────────────────────────────────────────────────────
 //

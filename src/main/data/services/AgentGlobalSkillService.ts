@@ -30,7 +30,7 @@ import {
  * `services/skills/SkillService` builds on top of this for install /
  * uninstall / toggle, owning all FS-side effects.
  */
-export class AgentGlobalSkillService {
+class AgentGlobalSkillService {
   private get db() {
     return application.get('DbService').getDb()
   }

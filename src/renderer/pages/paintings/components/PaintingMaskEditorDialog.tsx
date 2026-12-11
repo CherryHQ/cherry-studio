@@ -661,5 +661,3 @@ export const PaintingMaskEditorDialog: FC<PaintingMaskEditorDialogProps> = ({ op
     </Dialog>
   )
 }
-
-export default PaintingMaskEditorDialog

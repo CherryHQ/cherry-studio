@@ -32,7 +32,7 @@ export const MAX_SKILL_FILES = 20_000
  * the temp directory rather than the skill.
  */
 export const MAX_ARCHIVE_SIZE = 1024 * 1024 * 1024 // 1GB
-export const MAX_ARCHIVE_ENTRIES = 50_000
+const MAX_ARCHIVE_ENTRIES = 50_000
 
 /** Export the complete package without following links outside the installed skill. */
 export async function exportSkillArchive(skillDir: string): Promise<Uint8Array> {

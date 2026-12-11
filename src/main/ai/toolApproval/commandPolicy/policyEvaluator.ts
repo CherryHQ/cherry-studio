@@ -30,7 +30,7 @@ export interface CommandPolicyInput {
   dialect: CommandDialect
   builtinRole?: string
 }
-export interface CommandPolicyHit {
+interface CommandPolicyHit {
   ruleId: string
   reasonCode: CommandPolicyRule['reasonCode']
   evidence: string
@@ -86,7 +86,7 @@ export function commandRuleLabel(reasonCode: CommandPolicyRule['reasonCode']): s
   return ruleReasons[reasonCode]()
 }
 
-export function matchesCommandSelector(selector: CommandSelector, command: CommandSemantics): boolean {
+function matchesCommandSelector(selector: CommandSelector, command: CommandSemantics): boolean {
   if (!selector.executables.includes(command.executable)) return false
   if (selector.subcommands?.some((part, index) => command.subcommands[index] !== part)) return false
   const has = (option: string) => command.options.has(canonicalOption(command, option))

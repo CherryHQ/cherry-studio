@@ -45,7 +45,7 @@ const messageInput = (text: string): TurnInput => turnInput({ type: 'subagent-me
 const refuse = <R extends JsonValue>(result: R): Step<R> => ({ ops: [], effects: [], result })
 
 /** D16: the one model the person named; several exact matches go back to the person, none is an error. */
-export function resolveModel(
+function resolveModel(
   query: string,
   candidates: readonly SubagentModelCandidate[]
 ): { readonly key: string } | { readonly text: string } {
@@ -67,7 +67,7 @@ export function resolveModel(
 }
 
 /** Why a background run cannot start now: the armed goal's budget is used up (X5), or every slot is taken (S-e). */
-export function backgroundRefusal(facts: Facts, inputs: CallInputs): string | undefined {
+function backgroundRefusal(facts: Facts, inputs: CallInputs): string | undefined {
   const goal = currentGoal(facts.history)
   if (goal?.phase === 'active' && goal.armed && budgetExceeded(goal, goalCounts(facts, goal.id).usage))
     return BUDGET_REFUSAL

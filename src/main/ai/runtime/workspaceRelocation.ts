@@ -13,7 +13,7 @@ export interface RelocatedCheckpoint {
 
 type RelocationHistoryRow = ReturnType<AgentSessionMessageService['readWorkspaceRelocationHistory']>[number]
 
-export interface RuntimeWorkspaceRelocationInput {
+interface RuntimeWorkspaceRelocationInput {
   oldPath: string
   newPath: string
   oldDataRoot: string

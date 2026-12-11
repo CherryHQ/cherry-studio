@@ -111,7 +111,7 @@ export function resolveAgentCapabilities(
 }
 
 /** Resolve this session's host-tool surface; undefined means the assistant MCP servers stay unmounted. */
-export function resolveHostTools(
+function resolveHostTools(
   agent: Pick<AgentEntity, 'type' | 'configuration'>,
   { channelLinked }: { channelLinked: boolean }
 ): { readonly tools?: readonly AssistantToolName[] } | undefined {

@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import { harnessContract } from '../../src/contract/cases'
-import { HARNESS_PORT_METHODS } from '../../src/contract/portMethods'
 import type { PortMethod } from '../../src/ports/harness'
+import { HARNESS_PORT_METHODS } from './portMethods'
 
 describe('harness contract coverage', () => {
   // Catches a port method added or renamed without a contract case, so an adapter could ship it untested (guardrail 5).

@@ -51,7 +51,7 @@ const VOICES: LocalSpeechVoice[] = [
   ['sohee', 'Sohee', 'ko-KR']
 ].map(([id, name, locale]) => ({ id, name, locale, languages: Object.keys(LANGUAGES) }))
 
-export function getQwen3TtsStatus(signal?: AbortSignal): LocalVoiceStatus {
+function getQwen3TtsStatus(signal?: AbortSignal): LocalVoiceStatus {
   checkAbort(signal)
   const { status } = application.get('LocalModelService').refreshStatus(QWEN3_TTS_BUNDLE_ID)
   switch (status) {

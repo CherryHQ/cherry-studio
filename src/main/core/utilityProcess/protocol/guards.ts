@@ -13,13 +13,13 @@ const LOG_LEVELS: ReadonlySet<string> = new Set<LogLevel>(['debug', 'info', 'war
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 
 /** Request ids are allocated by main, monotonically per generation, starting at 1. */
-export function isRequestId(value: unknown): value is number {
+function isRequestId(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= 1
 }
 
 const isOptionalRequestId = (value: unknown): boolean => value === undefined || isRequestId(value)
 
-export function isFrameIdentity(value: unknown): value is FrameIdentity & { kind: string } {
+function isFrameIdentity(value: unknown): value is FrameIdentity & { kind: string } {
   return (
     isRecord(value) &&
     value.protocol === PROTOCOL &&

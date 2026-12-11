@@ -1,4 +1,4 @@
-import type { PortMethod } from '../ports/harness'
+import type { PortMethod } from '../../src/ports/harness'
 
 /** The harness port methods at run time; `tests/contract/coverage.test.ts` checks it against `PortMethod`. */
 export const HARNESS_PORT_METHODS = [

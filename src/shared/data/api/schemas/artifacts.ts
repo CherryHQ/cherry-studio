@@ -1,14 +1,14 @@
 import * as z from 'zod'
 
-export const ARTIFACT_KINDS = ['page', 'media', 'file'] as const
-export const ArtifactKindSchema = z.enum(ARTIFACT_KINDS)
+const ARTIFACT_KINDS = ['page', 'media', 'file'] as const
+const ArtifactKindSchema = z.enum(ARTIFACT_KINDS)
 export type ArtifactKind = z.infer<typeof ArtifactKindSchema>
 
 /**
  * An output of an Agent or an Assistant: a file an Agent reported through `report_artifacts`, or an
  * image an Assistant generated.
  */
-export const ArtifactEntitySchema = z.strictObject({
+const ArtifactEntitySchema = z.strictObject({
   id: z.string(),
   /** The Agent session or Assistant topic it came from. */
   sourceId: z.string(),

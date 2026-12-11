@@ -9,7 +9,7 @@ import type { DbOrTx } from '@data/db/types'
 const DEVICE_RECEIPTS = 10_000
 const GLOBAL_RECEIPTS = 100_000
 
-export interface RemoteCommandKey {
+interface RemoteCommandKey {
   deviceId: string
   grantId: string
   commandId: string
@@ -33,7 +33,7 @@ function toReceipt(row: RemoteCommandRow): CommandReceipt {
   }
 }
 
-export class RemoteCommandService {
+class RemoteCommandService {
   private get db() {
     return application.get('DbService').getDb()
   }

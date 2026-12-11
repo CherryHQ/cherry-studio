@@ -42,7 +42,7 @@ function authorizationFor(row: ApiGatewayPairedDeviceRow): RemoteAuthorization {
   return { grants }
 }
 
-export class ApiGatewayPairedDeviceService {
+class ApiGatewayPairedDeviceService {
   private get db() {
     return application.get('DbService').getDb()
   }

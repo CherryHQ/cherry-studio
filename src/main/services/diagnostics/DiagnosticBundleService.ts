@@ -72,7 +72,7 @@ import type {
 
 const logger = loggerService.withContext('DiagnosticBundleService')
 
-export const DIAGNOSTIC_SOURCE_LIMIT_BYTES = 50 * 1024 * 1024
+const DIAGNOSTIC_SOURCE_LIMIT_BYTES = 50 * 1024 * 1024
 
 const RANGE_DURATION_MS: Record<DiagnosticRange, number> = {
   '24h': 24 * 60 * 60 * 1000,

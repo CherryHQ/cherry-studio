@@ -12,20 +12,6 @@ export type McpToolDisplayMetadata = {
   description?: string
 }
 
-export type {
-  AgentMcpServerSpec,
-  CanUseTool,
-  McpServerConfig,
-  Options,
-  PermissionMode,
-  SandboxSettings,
-  SdkBeta,
-  SdkPluginConfig,
-  SpawnedProcess,
-  SpawnOptions,
-  ThinkingConfig
-} from '@anthropic-ai/claude-agent-sdk'
-
 /**
  * Session-level settings for the Claude Code SDK. Derived from the Agent
  * SDK's `Options`; `model` / `abortController` / `prompt` / `outputFormat`

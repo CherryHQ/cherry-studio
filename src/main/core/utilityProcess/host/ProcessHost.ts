@@ -37,7 +37,7 @@ import type { ProcessAdapter, ProcessHandle } from './processAdapter'
 import { StreamRequest } from './StreamRequest'
 
 /** Consecutive infrastructure failures that open the circuit. */
-export const CIRCUIT_FAILURE_THRESHOLD = 3
+const CIRCUIT_FAILURE_THRESHOLD = 3
 
 export interface UtilityProcessHostLogger {
   debug(message: string, ...data: unknown[]): void

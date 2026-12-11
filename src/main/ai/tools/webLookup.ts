@@ -44,24 +44,24 @@ export const webLookupErrorSchema = z.object({
   userMessage: z.string().optional(),
   i18nKey: z.string().optional()
 })
-export type WebLookupError = z.infer<typeof webLookupErrorSchema>
+type WebLookupError = z.infer<typeof webLookupErrorSchema>
 export type WebLookupResult = WebSearchOutput | WebLookupError
 
 /** Transient failure (network/provider hiccup) — a retry can succeed. Covers web_search and web_fetch. */
-export const WEB_LOOKUP_ERROR_NOTE = 'Web lookup failed (network/provider error); retry or inform the user.'
+const WEB_LOOKUP_ERROR_NOTE = 'Web lookup failed (network/provider error); retry or inform the user.'
 
 /**
  * Permanent failure: no usable web-search provider for the requested capability. Retrying can never
  * succeed, so the note must steer away from a retry loop.
  */
-export const WEB_PROVIDER_NOT_CONFIGURED_NOTE =
+const WEB_PROVIDER_NOT_CONFIGURED_NOTE =
   'No usable web search provider for this capability (none configured, or the configured one does not support it). Tell the user to configure one in Settings (Web Search); do not retry — it cannot succeed until then.'
 
-export const WEB_PROVIDER_CONFIGURATION_ERROR_NOTE =
+const WEB_PROVIDER_CONFIGURATION_ERROR_NOTE =
   'The configured web search provider has a missing API key or a missing/invalid API host. Tell the user to fix it in Settings (Web Search); do not retry — it cannot succeed until then.'
 
 /** Keep the model-facing guidance generic while the internal classifier handles Fake-IP details. */
-export const WEB_NETWORK_ERROR_NOTE =
+const WEB_NETWORK_ERROR_NOTE =
   'Web access failed because of the current network environment. Tell the user to check their network connection and try again; do not retry automatically or provide configuration-specific guidance.'
 
 const WEB_NETWORK_ERROR_MESSAGE = 'Web access failed. Check your network connection and try again.'
@@ -153,7 +153,7 @@ function webLookupNote(error: WebLookupError): string {
   return WEB_LOOKUP_ERROR_NOTE
 }
 
-export function isWebLookupError(output: WebLookupResult): output is WebLookupError {
+function isWebLookupError(output: WebLookupResult): output is WebLookupError {
   // Success is always the results array; the error object is the only non-array shape. (A non-strict
   // zod object-parse would misclassify a future object-shaped success that happened to carry `error`.)
   return !Array.isArray(output)

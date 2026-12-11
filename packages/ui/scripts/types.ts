@@ -14,7 +14,7 @@ export type XastElement = {
   children: XastChild[]
 }
 
-export type XastText = {
+type XastText = {
   type: 'text'
   value: string
 }

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { SettingDivider, SettingHelpLink, SettingHelpText, SettingRow } from '@renderer/components/SettingsPrimitives'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 
-export const PADDLEOCR_DEPLOYMENT_URL = 'https://github.com/PaddlePaddle/PaddleOCR'
+const PADDLEOCR_DEPLOYMENT_URL = 'https://github.com/PaddlePaddle/PaddleOCR'
 
 export function PaddleOcrDeploymentInfo() {
   const { t } = useTranslation()

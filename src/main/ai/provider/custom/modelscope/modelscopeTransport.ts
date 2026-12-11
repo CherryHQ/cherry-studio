@@ -41,7 +41,7 @@ const longRunningDispatcher = new Agent({
 
 export const DEFAULT_MODELSCOPE_BASE_URL = 'https://api-inference.modelscope.cn'
 
-export class ModelscopeApiError extends Error {
+class ModelscopeApiError extends Error {
   constructor(
     message: string,
     public statusCode: number
@@ -51,16 +51,16 @@ export class ModelscopeApiError extends Error {
   }
 }
 
-export class ModelscopeTaskFailedError extends Error {
+class ModelscopeTaskFailedError extends Error {
   constructor(reason: string) {
     super(reason)
     this.name = 'ModelscopeTaskFailedError'
   }
 }
 
-export type ModelscopeTaskStatus = 'PENDING' | 'RUNNING' | 'SUCCEED' | 'FAILED'
+type ModelscopeTaskStatus = 'PENDING' | 'RUNNING' | 'SUCCEED' | 'FAILED'
 
-export interface ModelscopeTaskResult {
+interface ModelscopeTaskResult {
   task_id?: string
   task_status: ModelscopeTaskStatus
   output_images?: string[]

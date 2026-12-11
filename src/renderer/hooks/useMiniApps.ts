@@ -465,8 +465,6 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
   }
 }
 
-export type UseMiniAppsReturn = ReturnType<typeof useMiniApps>
-
 /**
  * Converges `/mini-apps` after the writes DataApi cannot see: install, uninstall,
  * update apply and rollback commit through IpcApi, so no mutation invalidates the

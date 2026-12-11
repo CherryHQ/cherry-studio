@@ -8,7 +8,7 @@ import { cn } from '@renderer/utils/style'
 import type { TranslateSourceLanguage } from '@shared/data/preference/preferenceTypes'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
-export type LanguageOption = {
+type LanguageOption = {
   value: TranslateSourceLanguage
   label: ReactNode
 }

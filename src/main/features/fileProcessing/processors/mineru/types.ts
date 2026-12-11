@@ -16,15 +16,15 @@ export const MineruBatchUploadDataSchema = z.object({
   headers: z.array(z.record(z.string(), z.string())).optional()
 })
 
-export const MineruTaskStateSchema = z.enum(['done', 'waiting-file', 'pending', 'running', 'failed', 'converting'])
+const MineruTaskStateSchema = z.enum(['done', 'waiting-file', 'pending', 'running', 'failed', 'converting'])
 
-export const MineruExtractProgressSchema = z.object({
+const MineruExtractProgressSchema = z.object({
   extracted_pages: z.number(),
   total_pages: z.number(),
   start_time: z.string()
 })
 
-export const MineruExtractFileResultSchema = z.object({
+const MineruExtractFileResultSchema = z.object({
   file_name: z.string().optional(),
   state: MineruTaskStateSchema,
   err_msg: z.string().optional(),
@@ -38,7 +38,7 @@ export const MineruExtractResultsDataSchema = z.object({
   extract_result: z.array(MineruExtractFileResultSchema).default([])
 })
 
-export type PreparedMineruContext = {
+type PreparedMineruContext = {
   apiHost: string
   apiKey: string
   signal?: AbortSignal
@@ -51,9 +51,5 @@ export type PreparedMineruStartContext = PreparedMineruContext & {
 }
 
 export type PreparedMineruQueryContext = PreparedMineruContext
-export type MineruTaskContext = Omit<PreparedMineruQueryContext, 'signal'> & {
-  fileId: string
-}
-
 export type MineruExtractFileResult = z.infer<typeof MineruExtractFileResultSchema>
 export type MineruExtractResultsData = z.infer<typeof MineruExtractResultsDataSchema>

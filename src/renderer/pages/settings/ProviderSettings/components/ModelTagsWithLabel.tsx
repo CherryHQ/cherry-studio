@@ -5,7 +5,7 @@ import { getModelDisplayTags, ModelTag } from '@renderer/components/tags/Model'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-export type ModelTagsWithLabelModel = Pick<
+type ModelTagsWithLabelModel = Pick<
   Model,
   'id' | 'name' | 'providerId' | 'capabilities' | 'inputModalities' | 'endpointTypes'
 > &
