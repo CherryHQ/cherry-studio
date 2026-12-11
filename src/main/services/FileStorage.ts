@@ -7,7 +7,7 @@
  * functionality through `FileManager` instead. Existing consumers should be
  * migrated off this module as part of the ongoing migration.
  */
-/* eslint-disable filepath-brand/no-as-filepath -- v1 raw-path regime: every
+/* oxlint-disable filepath-brand/no-as-filepath -- v1 raw-path regime: every
  * public method here takes a bare `string` path straight from legacy IPC or an
  * Electron dialog, with no validation layer of its own. Introducing
  * `AbsoluteFilePathSchema.parse()` would add new throw sites to a module that is
@@ -27,10 +27,10 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { assertOutsideManagedStorageMutation } from '@main/services/file'
-import { validateNotesDirectory as validateNotesDirectoryPath } from '@main/services/notesDirectory'
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding, sanitizeFilename } from '@main/utils/legacyFile'
+import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
@@ -61,7 +61,7 @@ class FileStorage {
   // (via both `ipc.ts` and the `ApiGatewayService → ApiGateway → routes
   // → KnowledgeService` chain), BEFORE `application.bootstrap()` runs
   // and builds the path registry. The previous shape used field
-  // initializers (`private storageDir = application.getPath(...)`),
+  // initializers (`private tempDir = application.getPath(...)`),
   // which threw "PATHS not initialized" at module-load time.
   //
   // Lazy getters defer the path lookup until first *access*, by which
@@ -78,24 +78,6 @@ class FileStorage {
   // these getters can become plain field initializers (or move into
   // `onInit`). Until then, keep them as getters — do NOT "simplify"
   // them back to fields.
-  private get storageDir(): string {
-    return application.getPath('feature.files.data')
-  }
-
-  /**
-   * Resolves an id that arrived from the renderer to a path inside the storage
-   * directory. `path.join` would happily normalize `..`, so an unvalidated id
-   * could read or delete any file the app can reach.
-   */
-  private resolveStoredPath(id: string): string {
-    const root = path.resolve(this.storageDir)
-    const resolved = path.resolve(root, id)
-    if (resolved === root || !resolved.startsWith(root + path.sep)) {
-      throw new Error(`Invalid stored file id: ${id}`)
-    }
-    return resolved
-  }
-
   private get tempDir(): string {
     return application.getPath('app.temp')
   }
@@ -142,27 +124,6 @@ class FileStorage {
     })
 
     return Promise.all(fileMetadataPromises)
-  }
-
-  public getFile = async (_: Electron.IpcMainInvokeEvent, filePath: string): Promise<FileMetadata | null> => {
-    if (!fs.existsSync(filePath)) {
-      return null
-    }
-
-    const stats = fs.statSync(filePath)
-    const fileType = await getFileType(filePath as AbsoluteFilePath)
-
-    return {
-      id: uuidv4(),
-      origin_name: path.basename(filePath),
-      name: path.basename(filePath),
-      path: filePath,
-      created_at: stats.birthtime.toISOString(),
-      size: stats.size,
-      ext: path.extname(filePath),
-      type: fileType,
-      count: 1
-    }
   }
 
   // Trash is unavailable in some environments (e.g. Flatpak); fall back to permanent removal.
@@ -312,7 +273,7 @@ class FileStorage {
    * @returns Promise resolving to the extracted text content
    * @throws Error if file reading fails
    */
-  private async readFileCore(filePath: string, detectEncoding: boolean = false): Promise<string> {
+  private async readFileCore(filePath: string): Promise<string> {
     const fileExtension = path.extname(filePath).toLowerCase()
 
     if (documentExts.includes(fileExtension)) {
@@ -321,6 +282,10 @@ class FileStorage {
           // Awaited, so a failure reaches the catch below like every other
           // document read here; returning the promise would settle it outside.
           return await extractLegacyDocText(filePath)
+        }
+        if (fileExtension === '.xls') {
+          const text = await tryExtractLegacyXlsText(await readFile(filePath))
+          if (text !== null) return text
         }
 
         // Delayed loading: officeparser (and the pdf stack it drags in) stays out of the boot path.
@@ -334,11 +299,7 @@ class FileStorage {
     }
 
     try {
-      if (detectEncoding) {
-        return readTextFileWithAutoEncoding(filePath)
-      } else {
-        return await fs.promises.readFile(filePath, 'utf-8')
-      }
+      return await readTextFileWithAutoEncoding(filePath)
     } catch (error) {
       logger.error('Failed to read text file:', error as Error)
       throw new Error(`Failed to read file: ${filePath}.`)
@@ -346,35 +307,15 @@ class FileStorage {
   }
 
   /**
-   * Reads and extracts content from an external file path.
-   *
-   * Similar to readFile, but operates on external file paths instead of stored files.
-   * Supports the same file formats including complex documents and text files.
-   *
-   * @param _ - Electron IPC invoke event (unused)
-   * @param filePath - Absolute path to the external file
-   * @param detectEncoding - Whether to auto-detect text file encoding (default: false)
-   * @returns Promise resolving to the extracted text content of the file
-   * @throws Error if file does not exist or reading fails
-   *
-   * @example
-   * // Read an external DOCX file
-   * const content = await readExternalFile(event, "/path/to/document.docx");
-   *
-   * @example
-   * // Read an external text file with encoding detection
-   * const content = await readExternalFile(event, "/path/to/text.txt", true);
+   * Text of the file at `filePath`: extracted from office and PDF documents, otherwise read as
+   * text in its detected encoding.
    */
-  public readExternalFile = async (
-    _: Electron.IpcMainInvokeEvent,
-    filePath: string,
-    detectEncoding: boolean = false
-  ): Promise<string> => {
+  public extractText = async (filePath: string): Promise<string> => {
     if (!fs.existsSync(filePath)) {
       throw new Error(`File does not exist: ${filePath}`)
     }
 
-    return this.readFileCore(filePath, detectEncoding)
+    return this.readFileCore(filePath)
   }
 
   public createTempFile = async (_: Electron.IpcMainInvokeEvent, fileName: string): Promise<string> => {
@@ -421,13 +362,6 @@ class FileStorage {
     }
   }
 
-  public binaryImage = async (_: Electron.IpcMainInvokeEvent, id: string): Promise<{ data: Buffer; mime: string }> => {
-    const filePath = this.resolveStoredPath(id)
-    const data = await fs.promises.readFile(filePath)
-    const mime = `image/${path.extname(filePath).slice(1)}`
-    return { data, mime }
-  }
-
   public open = async (
     _: Electron.IpcMainInvokeEvent,
     options: OpenDialogOptions
@@ -460,10 +394,6 @@ class FileStorage {
       logger.error('[IPC - Error] An error occurred opening the file:', err as Error)
       return null
     }
-  }
-
-  public validateNotesDirectory = async (_: Electron.IpcMainInvokeEvent, dirPath: string): Promise<boolean> => {
-    return validateNotesDirectoryPath(dirPath)
   }
 
   public save = async (
@@ -518,25 +448,6 @@ class FileStorage {
       logger.error('[IPC - Error] An error occurred saving the image:', error as Error)
     }
     return false
-  }
-
-  public selectFolder = async (_: Electron.IpcMainInvokeEvent, options: OpenDialogOptions): Promise<string | null> => {
-    try {
-      const result: OpenDialogReturnValue = await dialog.showOpenDialog({
-        title: t('dialog.select_folder'),
-        properties: ['openDirectory'],
-        ...options
-      })
-
-      if (!result.canceled && result.filePaths.length > 0) {
-        return result.filePaths[0]
-      }
-
-      return null
-    } catch (err) {
-      logger.error('[IPC - Error] An error occurred selecting the folder:', err as Error)
-      return null
-    }
   }
 
   /**

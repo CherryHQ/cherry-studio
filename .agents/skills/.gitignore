@@ -10,6 +10,8 @@
 !cherry-electron-dev/**
 !cherry-regression-test/
 !cherry-regression-test/**
+!cherry-settings-ui/
+!cherry-settings-ui/**
 !create-skill/
 !create-skill/**
 !docs-governance/

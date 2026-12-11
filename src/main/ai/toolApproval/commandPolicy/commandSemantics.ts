@@ -134,6 +134,7 @@ const OPTION_VALUES: Readonly<Record<string, readonly string[]>> = {
   restore: ['-s', '--source', '--pathspec-from-file', '--conflict'],
   clean: ['-e', '--exclude'],
   log: ['--format', '--pretty', '--author', '--grep', '--since', '--until', '-n', '--max-count'],
+  grep: ['-e', '-f', '-A', '-B', '-C', '-m'],
   publish: ['--tag', '--access', '--registry', '--otp', '--provenance-file']
 }
 const GIT_OPERATION_OPTIONS: Readonly<Record<string, readonly string[]>> = {
@@ -274,6 +275,10 @@ const EXEC_OPTIONS: Readonly<Record<string, readonly string[]>> = {
 // PowerShell built-in aliases whose cmdlet a rule selects; `ri` is Ruby's doc tool elsewhere.
 const POWERSHELL_ALIASES: Readonly<Record<string, string>> = { ri: 'remove-item', clc: 'clear-content' }
 
+function ownEntry<T>(record: Readonly<Record<string, T>>, key: string | undefined): T | undefined {
+  return key !== undefined && Object.hasOwn(record, key) ? record[key] : undefined
+}
+
 export function executableName(value: string, insensitive = false): string {
   const name = value.replace(/\\/g, '/').split('/').at(-1) ?? value
   return (insensitive ? name.toLowerCase() : name).replace(/\.exe$/, '')
@@ -295,8 +300,10 @@ export function resolveCommandWords(
       continue
     }
     const base = executableName(words[index], insensitive)
-    const name = (powershellAliases && POWERSHELL_ALIASES[base]) || base
-    if (!(name in WRAPPERS)) return { command: name, args: words.slice(index + 1), offset: index, elevated, wrappers }
+    const name = (powershellAliases && ownEntry(POWERSHELL_ALIASES, base)) || base
+    const wrapperOptions = ownEntry(WRAPPERS, name)
+    if (!wrapperOptions) return { command: name, args: words.slice(index + 1), offset: index, elevated, wrappers }
+    const wrapperFlags = ownEntry(WRAPPER_FLAGS, name)
     elevated ||= ['sudo', 'doas', 'pkexec'].includes(name)
     const start = index++
     let incomplete = false
@@ -307,9 +314,9 @@ export function resolveCommandWords(
         break
       }
       const option = words[index].split('=')[0]
-      const attached = option.length > 2 && !option.startsWith('--') && WRAPPERS[name].includes(option.slice(0, 2))
-      if (!attached && !WRAPPERS[name].includes(option) && !WRAPPER_FLAGS[name]?.includes(option)) incomplete = true
-      index += WRAPPERS[name].includes(option) && !words[index].includes('=') ? 2 : 1
+      const attached = option.length > 2 && !option.startsWith('--') && wrapperOptions.includes(option.slice(0, 2))
+      if (!attached && !wrapperOptions.includes(option) && !wrapperFlags?.includes(option)) incomplete = true
+      index += wrapperOptions.includes(option) && !words[index].includes('=') ? 2 : 1
     }
     if (name === 'timeout') index++
     wrappers.push({ executable: name, args: words.slice(start + 1, index), incomplete })
@@ -318,7 +325,8 @@ export function resolveCommandWords(
 }
 
 export function canonicalOption(command: CommandSemantics, option: string): string {
-  return ALIASES[command.subcommands[0]]?.[option] ?? option
+  const aliases = ownEntry(ALIASES, command.subcommands[0])
+  return (aliases && ownEntry(aliases, option)) ?? option
 }
 
 export function interpretCommand(node: ExecutableCommand): CommandSemantics | undefined {
@@ -434,7 +442,7 @@ export function interpretCommand(node: ExecutableCommand): CommandSemantics | un
     if (!hasSubcommand) result.operands.push(first)
     index++
   }
-  const valueOptions = new Set(OPTION_VALUES[result.subcommands[0]] ?? [])
+  const valueOptions = new Set(ownEntry(OPTION_VALUES, result.subcommands[0]) ?? [])
   let literal = false
   for (; index < result.args.length; index++) {
     const word = result.args[index]
@@ -490,7 +498,7 @@ export function interpretCommand(node: ExecutableCommand): CommandSemantics | un
     )
   )
     result.incomplete = true
-  const known = result.executable === 'git' ? GIT_OPERATION_OPTIONS[result.subcommands[0]] : undefined
+  const known = result.executable === 'git' ? ownEntry(GIT_OPERATION_OPTIONS, result.subcommands[0]) : undefined
   if (known && [...result.options.keys()].some((option) => !known.includes(option) && !valueOptions.has(option)))
     result.incomplete = true
   const executable = result.executable
@@ -562,7 +570,7 @@ export function interpretCommand(node: ExecutableCommand): CommandSemantics | un
 
 /** Argv that `find` or `fd` executes for each match, up to its terminator. */
 export function executedCommandWords(command: CommandSemantics): CommandWord[][] {
-  const starts = EXEC_OPTIONS[command.executable] ?? []
+  const starts = ownEntry(EXEC_OPTIONS, command.executable) ?? []
   const result: CommandWord[][] = []
   for (let index = 0; index < command.args.length; index++) {
     if (!starts.includes(command.args[index].value ?? '')) continue

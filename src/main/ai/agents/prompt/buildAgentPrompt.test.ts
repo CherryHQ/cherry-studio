@@ -12,7 +12,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { buildClaudeAgentPrompt } from '@main/ai/runtime/claudeCode/settingsBuilder'
-import { buildPiAgentPrompt } from '@main/ai/runtime/pi/piPrompt'
+import { buildPiAgentPrompt } from '@main/ai/runtime/piDurable/piPrompt'
 
 import { buildAgentPrompt } from './buildAgentPrompt'
 import { PromptBuilder } from './promptContext'
@@ -65,7 +65,7 @@ describe('Agent prompt onboarding', () => {
   it('names the config tool in the form the runtime can call during bootstrap', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)
-    agentService.createAgentWithId(id, { type: 'pi', name: 'New Agent', model, instructions: undefined })
+    agentService.createAgentWithId(id, { type: 'pi-durable', name: 'New Agent', model, instructions: undefined })
     const agent = agentService.getAgent(id)!
     const { append } = await buildAgentPrompt({
       workspacePath,
@@ -79,7 +79,7 @@ describe('Agent prompt onboarding', () => {
   })
 
   describe('bootstrap names the config tool through each runtime prompt entry point', () => {
-    const newAgent = async (type: 'claude-code' | 'pi' | 'pi-durable') => {
+    const newAgent = async (type: 'claude-code' | 'pi-durable') => {
       const id = randomUUID()
       const agentDataPath = await createAgentDataDirectory(root, id)
       agentService.createAgentWithId(id, { type, name: 'New Agent', model, instructions: undefined })
@@ -94,8 +94,8 @@ describe('Agent prompt onboarding', () => {
       expect(append).not.toContain('tools.mcp__cherry_tools__config')
     })
 
-    it('Pi calls it from a codemode script', async () => {
-      const { agent, agentDataPath } = await newAgent('pi')
+    it('Pi Durable calls it from a codemode script', async () => {
+      const { agent, agentDataPath } = await newAgent('pi-durable')
       const { append } = await buildPiAgentPrompt({
         agent,
         workspacePath,
@@ -127,11 +127,58 @@ describe('Agent prompt onboarding', () => {
     })
   })
 
+  // Catches a render_ui name the runtime cannot call, or a Pi call routed through codemode, which draws nothing.
+  describe('render_ui guidance through each runtime prompt entry point', () => {
+    const established = (type: 'claude-code' | 'pi-durable') => ({
+      type,
+      name: 'Agent',
+      instructions: 'Help.',
+      configuration: { bootstrap_completed: true },
+      modelName: null
+    })
+    const piPrompt = (genUiEnabled: boolean, disabledTools: string[] = []) =>
+      buildPiAgentPrompt({
+        agent: established('pi-durable'),
+        workspacePath,
+        agentDataPath: workspacePath,
+        channelLinked: false,
+        genUiEnabled,
+        disabledTools: new Set(disabledTools),
+        knowledgeBaseScope: []
+      })
+
+    it('Claude Code names the direct tool', async () => {
+      const { append } = await buildClaudeAgentPrompt({
+        agent: established('claude-code'),
+        cwd: workspacePath,
+        agentDataPath: workspacePath,
+        disallowedTools: [],
+        genUiEnabled: true
+      })
+
+      expect(append).toContain('## Inline UI\n`mcp__cherry-tools__render_ui` draws UI')
+      expect(append).toContain('use AskUserQuestion rather than fields and Buttons')
+    })
+
+    it('Pi Durable names the direct tool, which scripts cannot call', async () => {
+      const { append } = await piPrompt(true)
+
+      expect(append).toContain('## Inline UI\n`mcp__cherry_tools__render_ui` draws UI')
+      expect(append).not.toContain('tools.mcp__cherry_tools__render_ui')
+    })
+
+    it('leaves the section out when the switch is off or the tool is disabled', async () => {
+      for (const { blocks } of [await piPrompt(false), await piPrompt(true, ['mcp__cherry_tools__render_ui'])]) {
+        expect(blocks.some(({ key }) => key === 'gen_ui')).toBe(false)
+      }
+    })
+  })
+
   it('personalizes a new Agent with a configured role without replacing that role', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)
     agentService.createAgentWithId(id, {
-      type: 'pi',
+      type: 'pi-durable',
       name: 'Researcher',
       model,
       instructions: 'Research primary sources and cite evidence.'

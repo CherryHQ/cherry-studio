@@ -1,19 +1,62 @@
 import { setImmediate } from 'node:timers/promises'
 
+import * as z from 'zod'
+
 import { jsonModelField } from '@cherrystudio/agent-runtime-acp/profile'
-import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
+import {
+  type AcpHarnessAdapter,
+  type AcpHarnessSession,
+  updateAcpCompactionSummary
+} from '@cherrystudio/agent-runtime-acp/v1'
+import { runUsageCommand, type LaunchSpec, type SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
 
 export const openCodeModelProfile = jsonModelField('opencode-config', 'model')
 export const kiloModelProfile = jsonModelField('kilo-config', 'model')
+
+const kiloSkills = z.array(z.object({ name: z.string(), description: z.string() }))
+
+export async function readKiloSkills(launch: LaunchSpec, spawn: SpawnStdio, signal: AbortSignal) {
+  const result = await runUsageCommand(
+    { ...launch, args: ['debug', 'skill'] },
+    spawn,
+    AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    8 * 1024 * 1024
+  )
+  return result.ok ? kiloSkills.parse(JSON.parse(result.stdout)) : []
+}
+
+const openCodeMessageCommands = new Set(['automation', 'init', 'review'])
+
+const describeOpenCodeCommand: NonNullable<AcpHarnessSession['describeCommand']> = ({ name }) => {
+  if (name === 'compact') return { argsAsMessage: true }
+  if (openCodeMessageCommands.has(name)) return { submitAsMessage: true }
+  return undefined
+}
+
+const kiloMessageCommands = new Set(['handoff', 'init', 'review'])
+
+export const kiloAcpAdapter: AcpHarnessAdapter = {
+  bind: () => ({
+    describeCommand: ({ name }) => {
+      if (name === 'compact') return { argsAsMessage: true }
+      if (kiloMessageCommands.has(name)) return { submitAsMessage: true }
+      return undefined
+    }
+  })
+}
 
 export const openCodeAcpAdapter: AcpHarnessAdapter = {
   bind({ agent, sessionId, initializeMetadata }) {
     const steering = initializeMetadata?.steering
     if (!steering || typeof steering !== 'object' || !('supported' in steering) || steering.supported !== true)
-      return {}
+      return { describeCommand: describeOpenCodeCommand }
 
-    let pending: { messageId?: string; outcome?: 'completed' | 'failed' } | undefined
+    const seenCompactionIds = new Set<string>()
+    let pending:
+      | { messageId?: string; outcome?: 'completed' | 'failed' | 'cancelled'; error?: string; summary?: string }
+      | undefined
     return {
+      describeCommand: describeOpenCodeCommand,
       steer: {
         whenIdle: 'reject',
         async submit({ inputId, content }) {
@@ -44,6 +87,22 @@ export const openCodeAcpAdapter: AcpHarnessAdapter = {
         }
       },
       observeUpdate(update) {
+        if (update.sessionUpdate === 'compaction_update' || update.sessionUpdate === 'compaction_summary_chunk') {
+          if (pending && !seenCompactionIds.has(update.compactionId)) pending.messageId ??= update.compactionId
+          seenCompactionIds.add(update.compactionId)
+          if (pending?.messageId === update.compactionId) {
+            pending.summary = updateAcpCompactionSummary(pending.summary, update)
+            if (
+              update.sessionUpdate === 'compaction_update' &&
+              !pending.outcome &&
+              (update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled')
+            ) {
+              pending.outcome = update.status
+              pending.error = update.error ?? undefined
+            }
+          }
+          return
+        }
         if (!pending) return
         const marker = update._meta?.['opencode/compaction']
         if (
@@ -67,11 +126,16 @@ export const openCodeAcpAdapter: AcpHarnessAdapter = {
           await agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: '/compact' }] })
           // The ACP router can yield between notifications and the prompt response.
           await setImmediate()
-          if (operation.outcome === 'completed') return { status: 'confirmed', value: undefined }
-          if (operation.outcome === 'failed')
+          if (operation.outcome === 'completed')
+            return { status: 'confirmed', value: operation.summary ? { summary: operation.summary } : undefined }
+          if (operation.outcome === 'failed' || operation.outcome === 'cancelled')
             return {
               status: 'rejected',
-              error: { operation: 'compact', code: 'failed', message: 'OpenCode reported failed compaction' }
+              error: {
+                operation: 'compact',
+                code: operation.outcome,
+                message: operation.error ?? 'OpenCode compaction ' + operation.outcome
+              }
             }
           return {
             status: 'unknown',
@@ -95,3 +159,4 @@ export const openCodeAcpAdapter: AcpHarnessAdapter = {
 }
 
 export { readOpenCodeGoSubscriptionUsage } from './accountUsage'
+export { readOpenCodeSkills } from './openCodeSkills'

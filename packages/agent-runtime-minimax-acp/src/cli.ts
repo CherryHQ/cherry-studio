@@ -5,6 +5,7 @@ export const minimaxCli = {
   id: 'minimax',
   terminalArgs: [],
   loginArgs: ['login'],
+  externalCredentialMethods: ['minimax-code-login', 'minimax-code-login-global'],
   cliLogin: [
     {
       id: 'minimax-browser',

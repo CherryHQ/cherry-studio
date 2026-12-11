@@ -13,8 +13,15 @@ import { expect, test } from './fixtures/electron.fixture'
 
 const contentMarker = 'ISSUE_22312_CONTENT_FILTER_PROBE'
 const genericMarker = 'ISSUE_22312_GENERIC_400_PROBE'
+const safetyConfigMarker = 'ISSUE_26789_SAFETY_CONFIG_PROBE'
 const providerSentence = 'This request was blocked by our content filtering policy. Please revise your message.'
 const providerMessage = `${providerSentence}\n(request id: 202610131228436002837148268d9d6lvrPR1di`
+const safetyConfigMessage = 'Request was blocked due to safety_settings being invalid'
+const providerMessages = {
+  [contentMarker]: providerMessage,
+  [genericMarker]: 'Invalid input: temperature must be positive',
+  [safetyConfigMarker]: safetyConfigMessage
+}
 
 test.setTimeout(150_000)
 // The spec saves its own trace on success and failure alongside the HTTP evidence.
@@ -53,7 +60,7 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
   }> = []
   const server = createServer(async (request, response) => {
     let model: unknown = null
-    let marker: string | null = null
+    let marker: keyof typeof providerMessages | null = null
     let status = 200
     let body: unknown
     if (request.method === 'GET' && request.url === '/v1/models') {
@@ -64,14 +71,14 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
       const input = JSON.parse(Buffer.concat(chunks).toString()) as { model?: unknown; messages?: unknown[] }
       model = input.model
       marker =
-        [contentMarker, genericMarker].find((value) =>
+        ([contentMarker, genericMarker, safetyConfigMarker] as const).find((value) =>
           input.messages?.some((message) => JSON.stringify(message).includes(value))
         ) ?? null
       if (model === 'mock-chat' && marker) {
         status = 400
         body = {
           error: {
-            message: marker === contentMarker ? providerMessage : 'Invalid input: temperature must be positive',
+            message: providerMessages[marker],
             type: 'invalid_request_error'
           }
         }
@@ -240,7 +247,8 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
     await expect(row).toBeVisible()
     for (const [marker, artifact, expectedHeader, expectedSettings, expectedCategory] of [
       [contentMarker, 'content-filter', enUS['error.diagnosis.content'], false, 'content'],
-      [genericMarker, 'generic-400', enUS['error.diagnosis.bad_request'], true, 'bad_request']
+      [genericMarker, 'generic-400', enUS['error.diagnosis.bad_request'], true, 'bad_request'],
+      [safetyConfigMarker, 'safety-config-invalid', enUS['error.diagnosis.bad_request'], true, 'bad_request']
     ] as const) {
       activeName = artifact
       activeBlock = undefined
@@ -259,8 +267,7 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
       await expect
         .poll(() => requests.some((request) => request.marker === marker && request.status === 400))
         .toBe(true)
-      const descriptionText =
-        marker === contentMarker ? providerSentence : 'Invalid input: temperature must be positive'
+      const descriptionText = marker === contentMarker ? providerSentence : providerMessages[marker]
       const message = view.locator('[data-ui~="chat.message"]').filter({ hasText: descriptionText }).last()
       await expect(message).toBeVisible({ timeout: 30_000 })
       // ErrorBlock has no semantic token; this border scopes the header separately from the description.
@@ -282,6 +289,7 @@ test('provider content rejection diagnoses content while generic HTTP 400 retain
       await expect.soft(header).toBeVisible()
       await expect.soft(header).toHaveText(expectedHeader)
       if (marker === contentMarker) await expect.soft(header).not.toHaveText('Provider request failed (HTTP 400)')
+      if (marker === safetyConfigMarker) await expect.soft(header).not.toHaveText(enUS['error.diagnosis.content'])
       await expect.soft(description).toBeVisible()
       await expect.soft(description).toContainText(descriptionText)
       await expect.soft(settings).toHaveCount(expectedSettings ? 1 : 0)

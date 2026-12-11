@@ -15,7 +15,7 @@ export interface CliAuthOption {
   id: string
   nameKey: string
   hintKey?: string
-  kind: 'browser' | 'api-key'
+  kind: 'browser' | 'api-key' | 'terminal'
   args: readonly string[]
   autoOpenUrl?: boolean
   recommended?: boolean
@@ -38,6 +38,7 @@ export function planCliLogin(
 ): CliAuthCommandSpec | undefined {
   const method = declaration?.cliLogin?.find((option) => option.id === methodId)
   if (method) {
+    if (method.kind === 'terminal') return undefined
     if (method.kind === 'api-key') {
       const apiKey = secret?.trim()
       if (!apiKey) throw new Error('API key is required')

@@ -36,7 +36,7 @@ This information does not include your conversation content, API keys, knowledge
 
 #### (3) Information Associated with Your Account
 
-You can use the core features without signing in. Launch, update, model usage, and error reports use a randomly generated client identifier. See the Cherry Studio Privacy Policy for accounts for details about how we handle personal information in connection with your account.
+You can use the core features without signing in. If you choose to sign in to your Cherry Studio account, the information described above will be linked to your account identifier. Related records generated on this device before you signed in may also be linked to your account so we can better serve you. After you sign out, newly generated information is no longer linked to your account. See the Cherry Studio Privacy Policy for accounts for details about how we handle personal information in connection with your account.
 
 #### (4) Storage Location and Retention Periods
 
