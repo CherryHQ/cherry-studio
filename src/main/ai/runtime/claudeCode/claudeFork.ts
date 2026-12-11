@@ -26,33 +26,27 @@ async function findSession(configDir: string, sessionId: string): Promise<string
 
 export async function findClaudeRewindBoundary(configDir: string, sessionId: string, inputId: string) {
   const bytes = await readForkPrefix(await findSession(configDir, sessionId))
-  const entries = new Map<string, SessionStoreEntry>()
+  const entries = new Set<string>()
   for (const line of bytes.toString('utf8').split('\n')) {
     if (!line.trim()) continue
     const entry = JSON.parse(line) as SessionStoreEntry
     if (entry.isSidechain || !entry.uuid) continue
     if (entry.uuid === inputId && entry.type === 'user') {
-      let parent = entry.parentUuid
-      while (typeof parent === 'string') {
-        const ancestor = entries.get(parent)
-        if (!ancestor) throw new AgentSessionForkError('history_missing')
-        if (ancestor.type === 'assistant') return parent
-        if (ancestor.type === 'user') throw new AgentSessionForkError('unsupported_checkpoint')
-        entries.delete(parent)
-        parent = ancestor.parentUuid
-      }
-      return null
+      const parent = entry.parentUuid
+      if (typeof parent !== 'string') return null
+      if (!entries.has(parent)) throw new AgentSessionForkError('history_missing')
+      return parent
     }
-    entries.set(entry.uuid, entry)
+    entries.add(entry.uuid)
   }
   throw new AgentSessionForkError('history_missing')
 }
 
-export async function forkClaudeSession(input: RuntimeForkInput, beforeInputId?: string): Promise<RuntimeForkResult> {
-  return readNativeForkHistory(() => prepareClaudeFork(input, beforeInputId))
+export async function forkClaudeSession(input: RuntimeForkInput): Promise<RuntimeForkResult> {
+  return readNativeForkHistory(() => prepareClaudeFork(input))
 }
 
-async function prepareClaudeFork(input: RuntimeForkInput, beforeInputId?: string): Promise<RuntimeForkResult> {
+async function prepareClaudeFork(input: RuntimeForkInput): Promise<RuntimeForkResult> {
   const checkpoint = parseClaudeForkCheckpoint(input.checkpoint)
   const file = await findSession(checkpoint.configDir, checkpoint.runtimeSessionId)
   const bytes = await readForkPrefix(file)
@@ -64,9 +58,8 @@ async function prepareClaudeFork(input: RuntimeForkInput, beforeInputId?: string
     start = end + 1
     if (line.trim().length === 0) continue
     const entry = JSON.parse(line) as SessionStoreEntry
-    if (beforeInputId && entry.uuid === beforeInputId && entry.type === 'user' && !entry.isSidechain) break
     entries.push(entry)
-    if (!beforeInputId && entry.uuid === checkpoint.messageUuid && entry.type === 'assistant' && !entry.isSidechain) break
+    if (entry.uuid === checkpoint.messageUuid && entry.type === 'assistant' && !entry.isSidechain) break
   }
   if (end < 0) throw new AgentSessionForkError('history_missing')
   if (!bytes.subarray(0, start).equals(await readForkPrefix(file, start)))

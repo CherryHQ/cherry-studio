@@ -119,16 +119,18 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     // Env is part of the warm signature, so a traced turn asks with the OTEL vars merged in and can
     // never match a query parked without them: the mismatch cold-starts and disposes the stale park,
     // which is exactly what tracing needs (env is fixed at spawn). No trace branch required here.
-    const consumedWarmQuery = await application.get('ClaudeCodeWarmQueryManager').consume({
-      key: request.key,
-      options,
-      initializeTimeoutMs: request.initializeTimeoutMs,
-      connectionRebuildSignature: request.connectionConfig?.rebuildSignature,
-      credentialsFingerprint: request.credentialsFingerprint,
-      usageCapture: request.usageCapture,
-      knowledgeBaseIds: request.knowledgeBaseIds,
-      notificationContext: request.notificationContext
-    })
+    const consumedWarmQuery = this.context.runtimeMeta?.resumeSessionAt
+      ? undefined
+      : await application.get('ClaudeCodeWarmQueryManager').consume({
+          key: request.key,
+          options,
+          initializeTimeoutMs: request.initializeTimeoutMs,
+          connectionRebuildSignature: request.connectionConfig?.rebuildSignature,
+          credentialsFingerprint: request.credentialsFingerprint,
+          usageCapture: request.usageCapture,
+          knowledgeBaseIds: request.knowledgeBaseIds,
+          notificationContext: request.notificationContext
+        })
     this.parkedQuery = consumedWarmQuery
 
     // A matching warm process may have selected a different rotated key when

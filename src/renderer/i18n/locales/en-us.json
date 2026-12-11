@@ -1,6 +1,6 @@
 {
   "agent.rewind_context.label": "Rewind to this message",
-  "agent.rewind_context.confirm": "Open a new conversation with the context before this prompt and put the prompt back in the composer. The original conversation remains available.",
+  "agent.rewind_context.confirm": "Rewind this conversation to just before this prompt and put it back in the composer. This turn and subsequent messages will be removed.",
   "agent.rewind_context.files": "Also restore the following files in the original working directory.",
   "agent.rewind_context.apply": "Restore conversation",
   "agent.rewind_context.missing": "Unable to read the selected prompt.",

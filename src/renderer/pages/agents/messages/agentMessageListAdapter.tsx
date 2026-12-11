@@ -35,16 +35,13 @@ import { useAgentSessionCompaction } from '@renderer/hooks/agent/useAgentSession
 import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import { createEditableMessageDraft } from '@renderer/components/composer/variants/chat/messageEditingDraft'
-import { toConversationDraft } from '@renderer/components/composer/variants/agent/agentDraftCache'
-import { popup } from '@renderer/services/popup'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { popup } from '@renderer/services/popup'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { PartOverrides, type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
-import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
@@ -556,7 +553,6 @@ export function useAgentMessageListProviderValue({
           const parts =
             messagePartsAt(partsByMessageId, messageId) ?? messages.find((row) => row.id === messageId)?.parts
           if (!parts) throw new Error(t('agent.rewind_context.missing'))
-          const draft = createEditableMessageDraft(parts, messageId)
           const preview = runtimeControls?.rewindFiles
             ? await ipcApi.request('ai.agent.session.rewind_files', request).catch(() => undefined)
             : undefined
@@ -594,22 +590,16 @@ export function useAgentMessageListProviderValue({
             cancelText: t('common.cancel')
           })
           if (!confirmed || view !== rewindView.current) return
-          const id = await ipcApi.request('ai.agent.session.rewind_conversation', {
+          await ipcApi.request('ai.agent.session.rewind_conversation', {
             ...request,
             generation: request.generation || undefined,
             fileHead: includeFiles ? preview?.head : undefined
           })
-          await ipcApi.request('navigation.focus_or_open_conversation', {
-            target: { conversationType: 'agent', conversationId: id },
-            title: topic.name,
-            draft: await toConversationDraft({
-              text: draft.text,
-              tokens: draft.draftTokens,
-              files: draft.files,
-              knowledgeBaseIds: getKnowledgeBaseIdsFromParts(parts) ?? [],
-              workspaceKey: '',
-              agentId: resolvedAgentId ?? ''
-            })
+          await EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
+            topicId: topic.id,
+            messageId,
+            parts,
+            rewind: true
           })
           return
         }
@@ -648,18 +638,7 @@ export function useAgentMessageListProviderValue({
         notifyError(formatErrorMessage(error))
       }
     },
-    [
-      leafCapabilities,
-      messages,
-      partsByMessageId,
-      resolvedAgentId,
-      notifyError,
-      runtimeControls,
-      sessionId,
-      startEditing,
-      topic.name,
-      t
-    ]
+    [leafCapabilities, messages, partsByMessageId, notifyError, runtimeControls, sessionId, startEditing, topic.id, t]
   )
 
   const forkSession = useCallback(
@@ -784,7 +763,10 @@ export function useAgentMessageListProviderValue({
           }
         : undefined,
       openForkSourceSession: normalInteractionsEnabled && navigateToForkSource ? openForkSourceSession : undefined,
-      rewindFiles: normalInteractionsEnabled && (supportsFileRewind || runtimeControls?.rewindFiles) && !editBusy ? rewindFiles : undefined,
+      rewindFiles:
+        normalInteractionsEnabled && (supportsFileRewind || runtimeControls?.rewindFiles) && !editBusy
+          ? rewindFiles
+          : undefined,
       forkSession: normalInteractionsEnabled
         ? {
             label: t('agent_session_fork.label'),

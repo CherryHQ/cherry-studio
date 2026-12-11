@@ -35,7 +35,6 @@ export type ClaudeSessionOptions = Omit<
   Options,
   | 'continue'
   | 'resume'
-  | 'resumeSessionAt'
   | 'resumeDropsTurn'
   | 'forkSession'
   | 'sessionStore'

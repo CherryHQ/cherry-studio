@@ -1,6 +1,6 @@
 {
   "agent.rewind_context.label": "回到这条消息",
-  "agent.rewind_context.confirm": "将在新对话中恢复这条提问之前的上下文，并把原提问放回输入框。原对话仍可打开。",
+  "agent.rewind_context.confirm": "当前对话将回到这条提问之前。原提问会放回输入框，这一轮及后续消息将从对话中移除。",
   "agent.rewind_context.files": "同时将原工作目录中的以下文件恢复到当时的状态。",
   "agent.rewind_context.apply": "恢复对话",
   "agent.rewind_context.missing": "未能读取这条提问。",

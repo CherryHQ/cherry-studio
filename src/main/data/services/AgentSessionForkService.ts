@@ -11,7 +11,7 @@ import type { UniqueModelId } from '@shared/data/types/model'
 
 import { agentSessionContextService } from './AgentSessionContextService'
 import { agentSessionMessageService } from './AgentSessionMessageService'
-import { agentSessionPathIds, readAgentSessionPath } from './agentSessionMessageTree'
+import { agentSessionPathIds } from './agentSessionMessageTree'
 import type { AgentSessionMessageRecord } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
 
@@ -72,13 +72,7 @@ export class AgentSessionForkService {
     })
   }
 
-  private readTx(
-    tx: DbOrTx,
-    sourceSessionId: string,
-    messageId: string,
-    excludedIds: readonly string[],
-    beforeInput = false
-  ) {
+  private readTx(tx: DbOrTx, sourceSessionId: string, messageId: string, excludedIds: readonly string[]) {
     const source = tx
       .select({ session: agentSessionTable, workspace: agentWorkspaceTable, agent: agentTable })
       .from(agentSessionTable)
@@ -88,21 +82,16 @@ export class AgentSessionForkService {
       .get()
     if (!source || source.session.deletedAt || source.agent.deletedAt)
       throw new AgentSessionForkSourceError('source_missing')
-    const rows = beforeInput ? readAgentSessionPath(tx, sourceSessionId, messageId, true) : undefined
-    if (rows && (rows.at(-1)?.id !== messageId || rows.at(-1)?.role !== 'user' || rows.at(-1)?.delivery))
-      throw new AgentSessionForkSourceError('source_missing')
-    const messages: Array<AgentSessionMessageRecord & { forkAnchor?: unknown }> | undefined = rows
-      ? rows.slice(0, -1)
-      : agentSessionMessageService.readForkPrefixTx(tx, sourceSessionId, messageId, excludedIds)
+    const messages = agentSessionMessageService.readForkPrefixTx(tx, sourceSessionId, messageId, excludedIds)
     if (!messages) throw new AgentSessionForkSourceError('source_missing')
     return { ...source, messages, contexts: this.readBindingsTx(tx, sourceSessionId, messageId) }
   }
 
-  read(sourceSessionId: string, messageId: string, excludedIds: readonly string[] = [], beforeInput = false) {
+  read(sourceSessionId: string, messageId: string, excludedIds: readonly string[] = []) {
     return application
       .get('DbService')
       .getDb()
-      .transaction((tx) => this.readTx(tx, sourceSessionId, messageId, excludedIds, beforeInput))
+      .transaction((tx) => this.readTx(tx, sourceSessionId, messageId, excludedIds))
   }
 
   hasPublishedSession(sessionId: string): boolean {
@@ -124,7 +113,6 @@ export class AgentSessionForkService {
       createdAt: number
       source: ReturnType<AgentSessionForkService['read']>
       excludedIds: readonly string[]
-      beforeInput?: boolean
       messageId: string
       messages: AgentSessionMessageRecord[]
       contexts: Array<
@@ -137,7 +125,7 @@ export class AgentSessionForkService {
     }
   ): void {
     const { source } = input
-    const current = this.readTx(tx, source.session.id, input.messageId, input.excludedIds, input.beforeInput)
+    const current = this.readTx(tx, source.session.id, input.messageId, input.excludedIds)
     // Appending after the boundary is allowed. Changes to the chosen prefix, Agent, cwd or model are not.
     if (
       current.agent.type !== source.agent.type ||
@@ -207,12 +195,6 @@ export class AgentSessionForkService {
     }
     const targetContextIds = new Set(input.contexts.map((binding) => binding.id))
     for (const row of input.messages) {
-      if (input.beforeInput && row.inputContextId && targetContextIds.has(row.inputContextId) && row.nativeInputId) {
-        tx.update(agentSessionMessageTable)
-          .set({ inputContextId: row.inputContextId, nativeInputId: row.nativeInputId })
-          .where(eq(agentSessionMessageTable.id, row.id))
-          .run()
-      }
       if (row.contextId && targetContextIds.has(row.contextId)) {
         tx.update(agentSessionMessageTable)
           .set({ contextId: row.contextId })

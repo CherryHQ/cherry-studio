@@ -9,7 +9,6 @@ import { hasProductInputId, runtimeId, type SubmitResult } from '@cherrystudio/a
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
-import { resolveClaudeConfigDirectory } from '@main/ai/runtime/claudeCode/queryOptions'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as childContexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
@@ -21,6 +20,8 @@ import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions } from '@main/ai/agentSession/fork'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
+import { findClaudeRewindBoundary } from '@main/ai/runtime/claudeCode/claudeFork'
+import { resolveClaudeConfigDirectory } from '@main/ai/runtime/claudeCode/queryOptions'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -3819,28 +3820,33 @@ export class AgentSessionRuntimeService extends BaseService {
       throw new Error('Session changed. Preview the rewind again.')
     this.rewinding.add(sessionId)
     try {
-      return await this.forks.fork(sessionId, messageId, {
-        configDir,
-        nativeId: target.threadId,
-        contextId: target.contextId,
-        inputId,
-        restoreFiles: fileHead
-          ? async () => {
-              if (
-                !entry ||
-                !connection?.rewindFiles ||
-                this.currentConnection(entry) !== connection ||
-                fileHead !== agentSessionMessageService.captureHead(sessionId)
-              )
-                throw new Error('Session changed. Preview the rewind again.')
-              const result = await connection.rewindFiles!(inputId, false)
-              if (result.skipped)
-                throw new Error(
-                  `File restore skipped ${result.skipped} paths. Some files may already have been restored.`
-                )
-            }
-          : undefined
-      })
+      const head = agentSessionMessageService.captureHead(sessionId)
+      const anchor = await findClaudeRewindBoundary(configDir, target.threadId, inputId)
+      this.assertSessionEditable(sessionId, true)
+      const apply = (preview: boolean) =>
+        agentSessionMessageService.rewindClaudeConversation(
+          sessionId,
+          messageId,
+          head,
+          target.contextId,
+          target.threadId!,
+          configDir,
+          anchor,
+          preview
+        )
+      apply(true)
+      await application.get('ClaudeCodeWarmQueryManager').close(sessionId)
+      if (fileHead) {
+        if (!connection?.rewindFiles || head !== fileHead || !entry || this.currentConnection(entry) !== connection)
+          throw new Error('Session changed. Preview the rewind again.')
+        const result = await connection.rewindFiles(inputId, false)
+        if (result.skipped) throw new Error(`File restore skipped ${result.skipped} paths.`)
+      }
+      if (entry) await this.closeRuntimeConnection(this.closeConnection(entry), entry, true)
+      await this.closeSession(sessionId)
+      this.assertSessionEditable(sessionId, true)
+      apply(false)
+      return sessionId
     } finally {
       this.rewinding.delete(sessionId)
     }
