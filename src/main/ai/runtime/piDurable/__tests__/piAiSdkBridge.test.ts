@@ -693,4 +693,65 @@ describe('pipeAiSdkFullStreamToPi', () => {
     )
     expect(abortedMsg.stopReason).toBe('aborted')
   })
+
+  it('routes content-filter finish reason through Pi error path even when a tool call was streamed', async () => {
+    const stream = piAi.createAssistantMessageEventStream()
+    const parts: TextStreamPart<ToolSet>[] = [
+      { type: 'text-start', id: 'txt-1' },
+      { type: 'text-delta', id: 'txt-1', text: 'partial text' },
+      { type: 'text-end', id: 'txt-1' },
+      { type: 'tool-input-start', id: 'call-1', toolName: 'read' },
+      { type: 'tool-input-delta', id: 'call-1', delta: '{"path":"a.txt"}' },
+      { type: 'tool-call', toolCallId: 'call-1', toolName: 'read', input: { path: 'a.txt' } },
+      {
+        type: 'finish-step',
+        finishReason: 'content-filter',
+        rawFinishReason: 'content_filter',
+        response: { id: 'resp-cf', timestamp: new Date(), modelId: 'gpt-4o' },
+        usage: {
+          inputTokens: 10,
+          outputTokens: 5,
+          totalTokens: 15,
+          inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 },
+          outputTokenDetails: { reasoningTokens: 0, textTokens: 5 }
+        },
+        providerMetadata: undefined
+      },
+      {
+        type: 'finish',
+        finishReason: 'content-filter',
+        rawFinishReason: 'content_filter',
+        totalUsage: {
+          inputTokens: 10,
+          outputTokens: 5,
+          totalTokens: 15,
+          inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 },
+          outputTokenDetails: { reasoningTokens: 0, textTokens: 5 }
+        }
+      }
+    ]
+
+    const events: AssistantMessageEvent[] = []
+    const resultPromise = pipeAiSdkFullStreamToPi(
+      piAi,
+      (async function* () {
+        for (const p of parts) yield p
+      })(),
+      stream,
+      {
+        model: makePiModel(),
+        routeId: 'r',
+        requiresPlainToolReasoning: false,
+        providerOptionsKey: 'openai'
+      }
+    )
+    for await (const e of stream) events.push(e)
+    const msg = await resultPromise
+
+    expect(events.map((e) => e.type)).not.toContain('done')
+    expect(events.at(-1)).toMatchObject({ type: 'error', reason: 'error' })
+    expect(msg.stopReason).toBe('error')
+    expect(msg.rawStopReason).toBe('content_filter')
+    expect(msg.errorMessage).toContain('content_filter')
+  })
 })

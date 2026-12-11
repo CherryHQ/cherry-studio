@@ -571,6 +571,7 @@ export async function pipeAiSdkFullStreamToPi(
 
   let started = false
   let doneStopReason: Extract<StopReason, 'stop' | 'length' | 'toolUse' | 'deferred'> = 'stop'
+  let terminalErrorReason: { finishReason: 'content-filter' | 'error'; rawFinishReason?: string } | undefined
   let sawStepFinish = false
 
   const textBlocks = new Map<string, number>()
@@ -796,17 +797,27 @@ export async function pipeAiSdkFullStreamToPi(
           if (part.response.id) partial.responseId = part.response.id
           if (part.response.modelId) partial.responseModel = part.response.modelId
           partial.usage = mapAiSdkUsageToPi(part.usage)
-          doneStopReason = mapFinishReasonToPiStopReason(part.finishReason)
-          partial.stopReason = doneStopReason
           if (part.rawFinishReason !== undefined) partial.rawStopReason = part.rawFinishReason
+          if (part.finishReason === 'content-filter' || part.finishReason === 'error') {
+            terminalErrorReason = { finishReason: part.finishReason, rawFinishReason: part.rawFinishReason }
+          } else {
+            terminalErrorReason = undefined
+            doneStopReason = mapFinishReasonToPiStopReason(part.finishReason)
+            partial.stopReason = doneStopReason
+          }
           break
 
         case 'finish':
           if (!sawStepFinish) {
             partial.usage = mapAiSdkUsageToPi(part.totalUsage)
-            doneStopReason = mapFinishReasonToPiStopReason(part.finishReason)
-            partial.stopReason = doneStopReason
             if (part.rawFinishReason !== undefined) partial.rawStopReason = part.rawFinishReason
+            if (part.finishReason === 'content-filter' || part.finishReason === 'error') {
+              terminalErrorReason = { finishReason: part.finishReason, rawFinishReason: part.rawFinishReason }
+            } else {
+              terminalErrorReason = undefined
+              doneStopReason = mapFinishReasonToPiStopReason(part.finishReason)
+              partial.stopReason = doneStopReason
+            }
           }
           break
 
@@ -848,6 +859,12 @@ export async function pipeAiSdkFullStreamToPi(
         entry.ended = true
         output.push({ type: 'toolcall_end', contentIndex: entry.index, toolCall: block, partial })
       }
+    }
+
+    if (terminalErrorReason) {
+      throw new Error(
+        `Provider finish_reason: ${terminalErrorReason.rawFinishReason ?? terminalErrorReason.finishReason}`
+      )
     }
 
     if (partial.content.some((part) => part.type === 'toolCall') && doneStopReason === 'stop') {

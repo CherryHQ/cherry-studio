@@ -2,7 +2,16 @@
  * AI SDK execution and stream lifecycle. See `docs/dev/references/ai/agent-loop.md`.
  */
 
-import { type ModelMessage, stepCountIs, type ToolSet, type UIMessage, type UIMessageChunk } from 'ai'
+import {
+  type FinishReason,
+  InvalidResponseDataError,
+  type LanguageModelUsage,
+  type ModelMessage,
+  stepCountIs,
+  type ToolSet,
+  type UIMessage,
+  type UIMessageChunk
+} from 'ai'
 
 import { createAgent, createExecutor } from '@cherrystudio/ai-core'
 import type { StringKeys } from '@cherrystudio/ai-core/provider'
@@ -118,7 +127,9 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       }
       return {
         stream: (input: { messages: ModelMessage[]; abortSignal?: AbortSignal }) =>
-          executor.streamText({ ...singleStep, ...input }, params.wrapModel)
+          executor.streamText({ ...singleStep, ...input }, params.wrapModel),
+        generate: (input: ({ prompt: string } | { messages: ModelMessage[] }) & { abortSignal?: AbortSignal }) =>
+          executor.generateText({ ...singleStep, ...input }, params.wrapModel)
       }
     }
     const toolsWithHooks = wrapToolsWithExecutionHooks(params.tools, hooks)
@@ -156,6 +167,101 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         prepareStep
       }
     })
+  }
+
+  async generate(
+    input: { prompt: string } | { messages: ModelMessage[] },
+    signal?: AbortSignal,
+    mode: 'generate' | 'stream' = 'generate',
+    onTextDelta?: (delta: string) => void
+  ): Promise<{ text: string; usage: LanguageModelUsage; finishReason: FinishReason; rawFinishReason?: string }> {
+    const hooks = this.composedHooks()
+    try {
+      await safeCall('onStart', hooks.onStart)
+      signal?.throwIfAborted()
+      const execution = await this.buildExecution(hooks)
+      const generateInput =
+        'prompt' in input
+          ? { prompt: input.prompt, ...(signal && { abortSignal: signal }) }
+          : {
+              messages: routeToolResultMedia(
+                input.messages,
+                this.params.mediaCapabilities ?? ALL_MEDIA,
+                this.params.toolResultMediaCapabilities ?? this.params.mediaCapabilities ?? ALL_MEDIA
+              ),
+              ...(signal && { abortSignal: signal })
+            }
+      const result = await (async () => {
+        if (mode === 'generate') return execution.generate(generateInput)
+
+        const stream = await execution.stream({
+          messages:
+            'prompt' in generateInput ? [{ role: 'user', content: generateInput.prompt }] : generateInput.messages,
+          ...(signal && { abortSignal: signal })
+        })
+        let finished = false
+        for await (const part of stream.fullStream) {
+          signal?.throwIfAborted()
+          if (part.type === 'error') throw part.error
+          if (part.type === 'abort') throw signal?.reason ?? new Error('Model check aborted')
+          if (part.type === 'finish') finished = true
+          if (part.type === 'text-delta') onTextDelta?.(part.text)
+        }
+        signal?.throwIfAborted()
+        const [text, usage, finishReason, rawFinishReason, steps] = await Promise.all([
+          stream.text,
+          stream.usage,
+          stream.finishReason,
+          stream.rawFinishReason,
+          stream.steps
+        ])
+        if (!finished || !text.trim() || (finishReason !== 'stop' && finishReason !== 'length')) {
+          throw new InvalidResponseDataError({ message: 'Invalid response from model check', data: undefined })
+        }
+        return { text, usage, finishReason, rawFinishReason, steps }
+      })()
+      signal?.throwIfAborted()
+      const terminalError =
+        this.params.contextOwner === 'caller'
+          ? undefined
+          : resolveToolLoopTerminalError({
+              steps: result.steps,
+              stopWhen: this.params.options?.stopWhen
+            })
+      if (terminalError) throw terminalError
+      await safeCall('onFinish', hooks.onFinish)
+      return {
+        text: result.text,
+        usage: result.usage,
+        finishReason: result.finishReason,
+        ...(result.rawFinishReason === undefined ? {} : { rawFinishReason: result.rawFinishReason })
+      }
+    } catch (err) {
+      const isCancellation = signal?.aborted === true && (err === signal.reason || isAbortError(err))
+      if (isCancellation) {
+        await safeCall('onAbort', hooks.onAbort)
+        throw err
+      }
+
+      logAiFailure(logger, 'agent generate error', err, 'agent.ai_sdk.generate', classifyAiSdkFailure(err))
+      const terminalError = getTerminalModelError(err)
+      if (hooks.onError) {
+        try {
+          await hooks.onError({
+            error: terminalError instanceof Error ? terminalError : new Error(String(terminalError))
+          })
+        } catch (hookErr) {
+          logAiFailure(logger, 'hooks.onError threw; rethrowing original', hookErr, 'agent.ai_sdk.hook', {
+            source: 'application',
+            kind: 'defect',
+            reason: 'hook_failed',
+            outcome: 'failed',
+            runtime: 'ai-sdk'
+          })
+        }
+      }
+      throw terminalError
+    }
   }
 
   stream(initialMessages: UIMessage[], signal: AbortSignal): ReadableStream<UIMessageChunk> {

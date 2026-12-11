@@ -1425,35 +1425,43 @@ export class AiService extends BaseService {
       })
     }
 
-    // Same media gating as the streaming path — `runSingleStepText` hands `ModelMessage[]` to the
-    // SDK as-is, so without these the structured tool-result media the converter produces would
+    // Same media gating as the streaming path — `runSingleStepText` / `Agent.generate` hands `ModelMessage[]`
+    // to the SDK as-is, so without these the structured tool-result media the converter produces would
     // be JSON/base64-encoded or rejected on OpenAI/Ollama, diverging from `stream`.
     const mediaCapabilities = resolveMediaCapabilities(model)
+    const toolResultMediaCapabilities = resolveToolResultMediaCapabilities(
+      mediaCapabilities,
+      resolveModelTokenDialect(provider, model)
+    )
+    const generationInput = request.prompt ? { prompt: request.prompt } : { messages: messages ?? [] }
+    const effectiveMode = mode === 'stream' && model.supportsStreaming === false ? 'generate' : mode
+    const hasExecutableTools =
+      request.contextOwner !== 'caller' &&
+      Boolean(tools && Object.values(tools).some((t) => typeof t?.execute === 'function'))
+    const stepParams = {
+      providerId: sdkConfig.providerId,
+      providerSettings: sdkConfig.providerSettings,
+      modelId: sdkConfig.modelId,
+      plugins: [...plugins, usagePlugin],
+      wrapModel,
+      tools,
+      system,
+      options: wrapModel ? { ...options, maxRetries: sdkMaxRetries } : options,
+      hookParts: [this.analyticsHookPart(model, request.tokenUsageSource ?? 'chat'), ...hookParts],
+      mediaCapabilities,
+      toolResultMediaCapabilities
+    }
 
     // prompt and messages are mutually exclusive in AI SDK; preserve that.
     return this.withRuntimeActivity('ai:generate-text', () =>
-      runSingleStepText(
-        {
-          providerId: sdkConfig.providerId,
-          providerSettings: sdkConfig.providerSettings,
-          modelId: sdkConfig.modelId,
-          plugins: [...plugins, usagePlugin],
-          wrapModel,
-          tools,
-          system,
-          options: wrapModel ? { ...options, maxRetries: sdkMaxRetries } : options,
-          hookParts: [this.analyticsHookPart(model, request.tokenUsageSource ?? 'chat'), ...hookParts],
-          mediaCapabilities,
-          toolResultMediaCapabilities: resolveToolResultMediaCapabilities(
-            mediaCapabilities,
-            resolveModelTokenDialect(provider, model)
+      hasExecutableTools
+        ? new Agent({ ...stepParams, contextOwner: request.contextOwner }).generate(
+            generationInput,
+            signal,
+            effectiveMode,
+            onTextDelta
           )
-        },
-        request.prompt ? { prompt: request.prompt } : { messages: messages ?? [] },
-        signal,
-        mode === 'stream' && model.supportsStreaming === false ? 'generate' : mode,
-        onTextDelta
-      )
+        : runSingleStepText(stepParams, generationInput, signal, effectiveMode, onTextDelta)
     )
   }
 
