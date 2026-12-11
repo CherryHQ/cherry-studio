@@ -26,6 +26,7 @@ import { runLegacyUpgradeGate } from '@main/core/preboot/legacyUpgradeGate'
 import { sanitizeProcessEnv } from '@main/core/preboot/sanitizeProcessEnv'
 import { requireSingleInstance } from '@main/core/preboot/singleInstance'
 import { resolveUserDataLocation } from '@main/core/preboot/userDataLocation'
+import { completeMsixHandoff } from '@main/core/preboot/windowsMsixHandoff'
 import { MINI_APP_SCHEME_DECLARATION } from '@main/features/miniApp/runtime/protocol'
 import { watchDatabaseUpgradeWindow } from '@main/services/databaseUpgradeWindow'
 import { runDataReset } from '@main/services/dataReset'
@@ -40,7 +41,7 @@ import { versionService } from './services/VersionService'
 
 sanitizeProcessEnv()
 // should be the first to resolveUserDataLocation()
-resolveUserDataLocation()
+const msixHandoff = resolveUserDataLocation()
 requireSingleInstance()
 configureChromiumFlags()
 configureRemoteDebugging()
@@ -93,6 +94,7 @@ const startApp = async () => {
   await app.whenReady()
   // Wait for lifecycle bootstrap (all core services are now ready)
   await bootstrapPromise
+  if (msixHandoff) completeMsixHandoff(msixHandoff)
 
   // Record current version for upgrade-path tracking
   versionService.recordCurrentVersion()

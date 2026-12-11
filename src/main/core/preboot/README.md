@@ -136,9 +136,13 @@ than a subdirectory.
 
 ### Packaged Windows profile keys
 
-MSIX records the configured `userData` directory by package family so a new
-package version resolves the same profile. NSIS and portable installations
-continue to use their existing executable-derived keys.
+MSIX uses the package family to resolve the same `userData` directory after a
+package update. On first launch it looks up profiles from existing NSIS
+installations by their executable and adjacent uninstaller. It opens a
+matching profile before loading Chromium state or SQLite and saves the
+package-family mapping after startup. When the old installation is unambiguous,
+it then updates its matching desktop and Start menu shortcuts. NSIS and
+portable installations continue to use executable-derived keys.
 
 ### Development profile isolation
 
