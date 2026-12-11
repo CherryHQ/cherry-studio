@@ -11,15 +11,14 @@ import {
   type AgentResult,
   type CommandReceipt,
   type TaskMethod,
-  questionInputSchema,
+  interactionFormSchema,
   encodeAgentCommand
 } from '@cherrystudio/remote-protocol/agent'
 import { RemoteRpcError, type RemoteRpcServer } from '@cherrystudio/remote-transport'
-import { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessionMessageService'
+import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { remoteCommandService, type RemoteCommandOutcome } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
-import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
@@ -30,7 +29,6 @@ import { pageOf, queryPage } from './agentPagination'
 import {
   createSessionTx,
   getSession,
-  inputDigest,
   listAgents,
   listMessages,
   listModels,
@@ -38,6 +36,7 @@ import {
   listPersistedInteractions,
   listSessions,
   listWorkspaces,
+  readManagedFileContent,
   readPersistedContent,
   readPersistedFileContent,
   sha256,
@@ -46,17 +45,15 @@ import {
 } from './agentQueries'
 import type { AgentSubscriptions } from './agentSubscriptions'
 import { getTask, getTaskRun, listTasks, listTaskRuns, readTaskContent } from './agentTaskQueries'
+import {
+  computeInteractionDigest,
+  resolveInteractionSubmission,
+  resolveLegacyInteractionResponse
+} from './interactionProjection'
+import { isLocalNativeProviderId, verifyLocalNativeModel, type VerifiedLocalNativeModel } from './localAgentModels'
 import type { UploadOwner } from './RemoteUploads'
 
 const logger = loggerService.withContext('RemoteAgentHandlers')
-
-function withConfigPreview(interaction: AgentInteraction): AgentInteraction {
-  if (interaction.status !== 'pending') return interaction
-  const preview = previewAgentConfigChange(interaction.interactionId)
-  return preview.ok
-    ? { ...interaction, configPreview: preview, inputDigest: inputDigest([interaction.inputDigest, preview]) }
-    : interaction
-}
 
 export interface AgentAccess {
   requireAgent(): UploadOwner
@@ -96,11 +93,11 @@ export function registerAgentMethods(
     return summary
   }
 
-  const interactionsOf = (sessionId: string): AgentInteraction[] => {
+  const interactionsOf = (sessionId: string, includeForm = true): AgentInteraction[] => {
     const journal = hub.journal(sessionId)
-    const interactions = new Map(journal.interactions().map((item) => [item.interactionId, item]))
+    const interactions = new Map(journal.interactions(includeForm).map((item) => [item.interactionId, item]))
     const seen = new Set<string>()
-    for (const item of listPersistedInteractions(sessionId)) {
+    for (const item of listPersistedInteractions(sessionId, includeForm)) {
       if (seen.has(item.interactionId)) continue
       seen.add(item.interactionId)
       const live = interactions.get(item.interactionId)
@@ -164,7 +161,9 @@ export function registerAgentMethods(
         .catch(() => undefined)
       access.requireAgent()
     }
-    return listModels(params)
+    const result = await listModels(params)
+    access.requireAgent()
+    return result
   })
   on('agent.workspaces.list', ({ agentId, cursor, limit }) => listWorkspaces(agentId, cursor, limit))
   on('agent.sessions.list', (params) =>
@@ -181,13 +180,19 @@ export function registerAgentMethods(
     const method = 'agent.sessions.create'
     const key = { ...auth, commandId: params.commandId }
     let cloudRefreshFailed = false
-    if (params.model && isManagedCherryCloudModel(params.model.providerId) && !remoteCommandService.get(key)) {
-      try {
-        await application.get('CherryCloudService').syncEntitledModelsIfStale()
-      } catch {
-        cloudRefreshFailed = true
+    let verifiedLocalNative: VerifiedLocalNativeModel | undefined
+    if (params.model && !remoteCommandService.get(key)) {
+      if (isLocalNativeProviderId(params.model.providerId)) {
+        verifiedLocalNative = await verifyLocalNativeModel(params.agentId, params.model)
+        access.requireAgent()
+      } else if (isManagedCherryCloudModel(params.model.providerId)) {
+        try {
+          await application.get('CherryCloudService').syncEntitledModelsIfStale()
+        } catch {
+          cloudRefreshFailed = true
+        }
+        access.requireAgent()
       }
-      access.requireAgent()
     }
     let admission
     try {
@@ -199,7 +204,7 @@ export function registerAgentMethods(
         },
         (tx) => {
           const sessionId = randomUUID()
-          createSessionTx(tx, sessionId, params, { cloudRefreshFailed })
+          createSessionTx(tx, sessionId, params, { cloudRefreshFailed, verifiedLocalNative })
           return { status: 'applied', sessionId, result: { sessionId } }
         }
       )
@@ -224,8 +229,21 @@ export function registerAgentMethods(
   )
   on('agent.content.read', async ({ sessionId, contentId, revision, offset, maxBytes }) => {
     getSession(sessionId)
+    const journal = hub.journal(sessionId)
+    const liveFile = journal.liveFile(contentId, revision)
+    if (liveFile) {
+      const file = await readManagedFileContent(liveFile.fileEntryId, liveFile.remoteAttachment, {
+        sessionId,
+        contentId,
+        revision,
+        offset,
+        maxBytes
+      })
+      access.requireAgent()
+      return file
+    }
     const bytes =
-      hub.journal(sessionId).pins.get(`${contentId}:${revision}`) ??
+      journal.readPin(contentId, revision) ??
       subscriptions.readContent(sessionId, contentId, revision) ??
       readPersistedContent(sessionId, contentId, revision)
     const file = !bytes?.length
@@ -305,13 +323,13 @@ export function registerAgentMethods(
   })
   on('agent.interactions.list', ({ sessionId, cursor, limit }) => {
     getSession(sessionId)
-    return pageOf(interactionsOf(sessionId), cursor, limit)
+    return pageOf(interactionsOf(sessionId, false), cursor, limit)
   })
   on('agent.interactions.get', ({ sessionId, interactionId }) => {
     getSession(sessionId)
     const interaction = interactionsOf(sessionId).find((item) => item.interactionId === interactionId)
     if (!interaction) throw new RemoteRpcError('NOT_FOUND', 'Interaction not found')
-    return { interaction: withConfigPreview(interaction) }
+    return { interaction }
   })
   on('agent.interactions.respond', (params, auth) => {
     getSession(params.sessionId)
@@ -324,54 +342,52 @@ export function registerAgentMethods(
         interaction.status !== 'pending' ||
         interaction.revision !== params.expectedRevision ||
         interaction.executionId !== params.expectedExecutionId ||
-        (withConfigPreview(interaction).inputDigest !== params.inputDigest &&
-          (response.kind !== 'deny' || interaction.inputDigest !== params.inputDigest))
+        interaction.inputDigest !== params.inputDigest
       ) {
         return { status: 'rejected', error: { reason: 'CONFLICT', message: 'Interaction changed since it was read' } }
       }
       const anchorId = journal.liveInteraction(params.interactionId)?.messageId ?? interaction.executionId
-      const approved = response.kind !== 'deny'
-      let updatedInput: Record<string, unknown> | undefined
-      if (response.kind === 'answer') {
-        if (interaction.kind !== 'question')
-          return { status: 'rejected', error: { reason: 'CONFLICT', message: 'Interaction does not accept answers' } }
+      const readResource = ({ contentId, revision }: { contentId: string; revision: string }): unknown => {
         const bytes =
-          'text' in interaction.input
-            ? interaction.input.text
-            : new TextDecoder().decode(
-                journal.pins.get(`${interaction.input.ref.contentId}:${interaction.input.ref.revision}`) ??
-                  readPersistedContent(
-                    params.sessionId,
-                    interaction.input.ref.contentId,
-                    interaction.input.ref.revision
-                  )
-              )
-        const input = questionInputSchema.safeParse(JSON.parse(bytes))
-        if (
-          !input.success ||
-          Object.keys(response.answers).length !== input.data.questions.length ||
-          input.data.questions.some(
-            (question) =>
-              !Object.hasOwn(response.answers, question.question) || !response.answers[question.question].trim()
-          )
-        )
-          return { status: 'rejected', error: { reason: 'CONFLICT', message: 'Every question requires an answer' } }
-        updatedInput = { ...input.data, answers: response.answers }
-      } else if (response.kind === 'approve' && interaction.kind === 'question') {
-        return { status: 'rejected', error: { reason: 'CONFLICT', message: 'Question requires answers' } }
+          journal.pins.get(`${contentId}:${revision}`) ?? readPersistedContent(params.sessionId, contentId, revision)
+        if (!bytes) throw new RemoteRpcError('CONFLICT', 'Interaction content changed since it was read')
+        return JSON.parse(new TextDecoder().decode(bytes))
       }
-      const decision = {
-        approved,
-        ...(updatedInput ? { updatedInput } : {}),
-        ...('reason' in response ? { reason: response.reason } : {})
+      const rawInput: unknown =
+        'text' in interaction.input ? JSON.parse(interaction.input.text) : readResource(interaction.input.ref)
+      if (computeInteractionDigest(interaction.interactionId, interaction.status, rawInput) !== params.inputDigest)
+        throw new RemoteRpcError('CONFLICT', 'Interaction changed since it was read')
+      const form = interaction.form
+      const decision =
+        response.kind === 'submit'
+          ? resolveInteractionSubmission(
+              form && !('version' in form) ? interactionFormSchema.parse(readResource(form.ref)) : form,
+              rawInput,
+              response
+            )
+          : resolveLegacyInteractionResponse(interaction.kind, rawInput, response)
+      const runtime = application.get('AgentSessionRuntimeService')
+      const settled =
+        interaction.kind === 'question' && decision.approved
+          ? runtime.respondToolApproval(params.interactionId, decision, anchorId)
+          : runtime.respondToolApproval(
+              params.interactionId,
+              decision,
+              anchorId,
+              buildAgentSessionTopicId(params.sessionId)
+            )
+      if (!settled.ok && interaction.kind === 'question' && decision.approved) {
+        const message = 'The session stopped before receiving your answer'
+        agentSessionMessageService.retireAbandonedApproval(params.sessionId, params.interactionId, message)
+        return {
+          status: 'rejected',
+          error: { reason: 'NOT_FOUND', message }
+        }
       }
-      const settled = application
-        .get('AgentSessionRuntimeService')
-        .respondToolApproval(params.interactionId, decision, anchorId)
-      if (!settled.ok) {
+      if (!settled.ok && settled.reason !== 'undelivered') {
         return { status: 'rejected', error: { reason: 'NOT_FOUND', message: 'Interaction is no longer pending' } }
       }
-      const appliedApproval = approved && settled.approved !== false
+      const appliedApproval = decision.approved && (!settled.ok || settled.approved !== false)
       journal.markInteraction(params.interactionId, appliedApproval ? 'approved' : 'denied')
       return {
         status: 'applied',

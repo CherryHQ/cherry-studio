@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@data/hooks/useDataApi', () => ({
+  useDataChange: vi.fn(),
   useMutation: mocks.useMutation,
   useQuery: mocks.useQuery
 }))
@@ -65,6 +66,18 @@ describe('group hooks', () => {
 
     const { result } = renderHook(() => useGroups('assistant'))
     expect(result.current.groups).toEqual([cached])
+  })
+
+  it('returns an empty list when query data is not an array', () => {
+    mocks.useQuery.mockReturnValue({
+      data: { items: [] },
+      isLoading: false,
+      error: undefined,
+      refetch: mocks.refetch
+    })
+
+    const { result } = renderHook(() => useGroups('assistant'))
+    expect(result.current.groups).toEqual([])
   })
 
   it('reorders a group and refreshes group collections', async () => {

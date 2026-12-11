@@ -50,7 +50,7 @@ import { FEEDBACK_GITHUB_URL, FeedbackDialog, getFeedbackAgentRoute } from '../F
 
 function ControlledFeedbackDialog() {
   const [open, setOpen] = useState(true)
-  return <FeedbackDialog open={open} onOpenChange={setOpen} />
+  return <FeedbackDialog open={open} onOpenChange={setOpen} settingsLayout />
 }
 
 beforeAll(() => {
@@ -106,7 +106,7 @@ describe('FeedbackDialog', () => {
 
     await userEvent.setup().click(screen.getByRole('button', { name: /Report a problem/i }))
 
-    await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'report' }))
+    await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'report', settingsLayout: true }))
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
   })
 
@@ -137,7 +137,8 @@ describe('FeedbackDialog', () => {
     await waitFor(() =>
       expect(mocks.showDoctor).toHaveBeenCalledWith({
         initialPanel: 'report',
-        aiDiagnosis: expect.objectContaining({ scope: 'global', text: 'The proxy blocks the provider.' })
+        aiDiagnosis: expect.objectContaining({ scope: 'global', text: 'The proxy blocks the provider.' }),
+        settingsLayout: true
       })
     )
   })

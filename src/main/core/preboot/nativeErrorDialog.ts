@@ -9,11 +9,11 @@ const logger = loggerService.withContext('nativeErrorDialog')
 /** A support failure whose message is already the localized line to show. */
 class SupportActionFailure extends Error {}
 
-/** Loaded lazily: preboot dialogs can open before the app root that names the edition is readable. */
+/** Loaded lazily: preboot dialogs can open before the account store that names the region is readable. */
 async function editionDownloadUrl(): Promise<string> {
   try {
-    const { getAppEdition } = await import('@main/utils/appEdition')
-    return officialDownloadUrl(getAppEdition())
+    const { desktopRegionService } = await import('@main/services/DesktopRegionService')
+    return officialDownloadUrl(desktopRegionService.getEdition())
   } catch {
     return officialDownloadUrl('global')
   }

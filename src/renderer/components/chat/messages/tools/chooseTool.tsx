@@ -1,7 +1,11 @@
 import React, { Suspense } from 'react'
 
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
-import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
+import {
+  AGENT_DELEGATE_TOOL_NAME,
+  SESSION_CREATE_TOOL_NAME,
+  SESSION_SEND_TOOL_NAME
+} from '@shared/ai/agentSessionDelivery'
 import {
   KB_LIST_TOOL_NAME,
   KB_MANAGE_TOOL_NAME,
@@ -12,6 +16,7 @@ import {
   PROVIDER_WEB_SEARCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import { hasExternalToolInput } from '@shared/ai/externalTool'
 
 import { getAutomationReplKind } from './automation/automationRepl'
 import { MessageAutomationRepl } from './automation/MessageAutomationRepl'
@@ -26,7 +31,7 @@ const builtinToolsPrefix = 'builtin_'
 const agentMcpToolsPrefix = 'mcp__'
 const agentTools = new Set<string>(Object.values(AgentToolsType))
 const AgentExecutionTimeline = React.lazy(async () => {
-  // eslint-disable-next-line barrel/closed -- this boundary is intentionally lazy-loaded.
+  // oxlint-disable-next-line barrel/closed -- this boundary is intentionally lazy-loaded.
   const module = await import('./agent/AgentExecutionTimeline')
   return { default: module.AgentExecutionTimeline }
 })
@@ -37,6 +42,7 @@ const CHERRY_AGENT_TOOL_NAMES = new Set([
   KB_LIST_TOOL_NAME,
   KB_READ_TOOL_NAME,
   KB_MANAGE_TOOL_NAME,
+  AGENT_DELEGATE_TOOL_NAME,
   SESSION_CREATE_TOOL_NAME,
   SESSION_SEND_TOOL_NAME,
   MCP_RESOURCE_LIST_TOOL_NAME,
@@ -98,7 +104,11 @@ export function chooseTool(toolResponse: NormalToolResponse): React.ReactNode | 
     }
   }
 
-  if (isAgentTool(toolName) || toolResponse.tool.type === 'provider') {
+  if (
+    isAgentTool(toolName) ||
+    toolResponse.tool.type === 'provider' ||
+    hasExternalToolInput(toolName, toolResponse.arguments)
+  ) {
     return (
       <Suspense fallback={null}>
         <AgentExecutionTimeline toolResponse={toolResponse} />
