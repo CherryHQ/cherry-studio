@@ -189,47 +189,50 @@ describe('stripUnsupportedModelParams', () => {
     })
   })
 
-  it.each(['gemini-4-argon', 'google/gemini-4-argon', 'models/gemini-4-argon'])(
-    'removes Argon sampling and explicit cache references after overrides for %s',
-    (apiModelId) => {
-      const parameters = Object.freeze({
-        temperature: 0.5,
-        topP: 0.8,
-        top_p: 0.8,
-        topK: 40,
-        top_k: 40,
-        cachedContent: 'cachedContents/old',
-        cached_content: 'cachedContents/old',
-        maxOutputTokens: 131072,
-        continuationToken: 'resume',
-        thinkingConfig: { thinkingLevel: 'medium' },
-        metadata: { top_k: 'application data' }
-      })
-      const model = makeModel({ id: `custom::${apiModelId}`, apiModelId })
-      const cleaned = stripUnsupportedModelParams(
-        {
-          standardParams: parameters,
-          providerOptions: { google: parameters, vertex: parameters },
-          bodyParams: parameters
-        },
-        model
-      )
-      const expected = {
-        maxOutputTokens: 131072,
-        continuationToken: 'resume',
-        thinkingConfig: { thinkingLevel: 'medium' },
-        metadata: { top_k: 'application data' }
-      }
-      expect(cleaned).toEqual({
-        standardParams: expected,
-        providerOptions: { google: expected, vertex: expected },
-        bodyParams: expected
-      })
-      expect(getTemperature(makeSampling(), model, OMIT_REASONING)).toBeUndefined()
-      expect(getTopP(makeSampling({ enableTopP: true }), model, OMIT_REASONING)).toBeUndefined()
-      expect(parameters.cachedContent).toBe('cachedContents/old')
+  it.each([
+    'gemini-4-argon',
+    'google/gemini-4-argon',
+    'models/gemini-4-argon',
+    'pg-gemini-4-neon',
+    '抗截断-pg-gemini-4-neon'
+  ])('removes Gemini 4 sampling and explicit cache references after overrides for %s', (apiModelId) => {
+    const parameters = Object.freeze({
+      temperature: 0.5,
+      topP: 0.8,
+      top_p: 0.8,
+      topK: 40,
+      top_k: 40,
+      cachedContent: 'cachedContents/old',
+      cached_content: 'cachedContents/old',
+      maxOutputTokens: 131072,
+      continuationToken: 'resume',
+      thinkingConfig: { thinkingLevel: 'medium' },
+      metadata: { top_k: 'application data' }
+    })
+    const model = makeModel({ id: `custom::${apiModelId}`, apiModelId })
+    const cleaned = stripUnsupportedModelParams(
+      {
+        standardParams: parameters,
+        providerOptions: { google: parameters, vertex: parameters },
+        bodyParams: parameters
+      },
+      model
+    )
+    const expected = {
+      maxOutputTokens: 131072,
+      continuationToken: 'resume',
+      thinkingConfig: { thinkingLevel: 'medium' },
+      metadata: { top_k: 'application data' }
     }
-  )
+    expect(cleaned).toEqual({
+      standardParams: expected,
+      providerOptions: { google: expected, vertex: expected },
+      bodyParams: expected
+    })
+    expect(getTemperature(makeSampling(), model, OMIT_REASONING)).toBeUndefined()
+    expect(getTopP(makeSampling({ enableTopP: true }), model, OMIT_REASONING)).toBeUndefined()
+    expect(parameters.cachedContent).toBe('cachedContents/old')
+  })
 
   it.each([
     { temperature: false, topP: false, standard: {}, wire: {} },
@@ -474,6 +477,14 @@ describe('filterStandardParams', () => {
     const model = makeModel({ id: 'gemini::gemini-3-pro' })
     expect(filterStandardParams({ topK: 40, frequencyPenalty: 0.1 }, model)).toEqual({ frequencyPenalty: 0.1 })
   })
+
+  it.each(['pg-gemini-4-neon', '抗截断-pg-gemini-4-neon'] as const)(
+    'drops topK for prefixed Gemini 4 model %s',
+    (apiModelId) => {
+      const model = makeModel({ id: `custom::${apiModelId}`, apiModelId })
+      expect(filterStandardParams({ topK: 40, frequencyPenalty: 0.1 }, model)).toEqual({ frequencyPenalty: 0.1 })
+    }
+  )
 
   it('drops topK for Claude Opus 4.7 models', () => {
     const model = makeModel({ id: 'anthropic::claude-opus-4-7-20260101', providerId: 'anthropic' })
