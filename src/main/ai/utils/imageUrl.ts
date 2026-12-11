@@ -114,19 +114,36 @@ export function sniffBase64ImageMime(value: unknown): string | undefined {
 
 /**
  * Whether tool-result image data is safe to forward as an AI-SDK `image`
- * part. Accepts usable URLs (the SDK normalizes/downloads those) and
- * non-empty strict base64; rejects everything the wire layer would have to
- * drop — empty strings, paths, app-internal references (`cherry-media:`),
- * and non-base64 garbage that would otherwise throw mid-request.
+ * part. Accepts http(s) URLs (the SDK downloads those) and well-formed
+ * `data:` URLs plus non-empty base64; rejects everything that would throw
+ * during prompt preparation or that the wire layer would have to drop —
+ * empty strings, paths, app-internal references (`cherry-media:`), `file:`
+ * URLs (the SDK download validator only allows http(s)/data:, so a `file:`
+ * reference would throw before the wire transform ever runs), malformed
+ * `data:` URLs without a comma (the SDK throws `InvalidDataContentError`),
+ * and non-base64 garbage.
  */
 export function isUsableToolResultImageData(data: unknown): data is string {
   if (typeof data !== 'string' || data.trim().length === 0) return false
   const compact = data.replace(/\s+/g, '')
-  // Accepted URL forms flow through SDK normalization/download; anything else
-  // must at least look like base64 so relocating it cannot throw mid-request.
-  // The wire layer re-checks strictly (strict base64 + image magic) before
-  // anything reaches the provider.
-  if (ACCEPTED_IMAGE_URL_SCHEMES.has(imageUrlScheme(compact) ?? '')) return true
+  const scheme = imageUrlScheme(compact) ?? ''
+  // `data:` URLs must at least be structurally valid: the SDK throws
+  // `InvalidDataContentError` when the comma is missing, before the wire
+  // transform runs. Base64 payloads only need alphabet validity here —
+  // the wire layer re-checks strictly (strict base64 + image magic).
+  if (scheme === 'data:') {
+    const parsed = parseDataUrl(compact)
+    if (!parsed) return false
+    if (!parsed.isBase64) return true
+    return isBase64Alphabet(parsed.data)
+  }
+  // `file:` image strings cannot be supplied by the SDK prompt pipeline
+  // (`validateDownloadUrl` rejects non-http(s)/data schemes), so flag them
+  // in place instead of relocating them into a user message that would
+  // throw on every replay.
+  if (scheme === 'file:') return false
+  if (scheme === 'http:' || scheme === 'https:') return true
+  if (scheme) return false
   return isBase64Alphabet(compact)
 }
 
@@ -139,8 +156,10 @@ export type NormalizedImageUrl =
  * Classify a serialized `image_url.url` for an OpenAI-compatible wire body.
  * `keep` passes http(s)/file URLs and well-formed base64 `data:` URLs through
  * untouched; `dataUrl` carries a normalized `data:` URL for scheme-less
- * base64 image bytes; `drop` marks everything else (empty, foreign schemes,
- * paths, non-image base64, malformed `data:` payloads such as double-prefixed
+ * base64 image bytes (and for whitespace-canonicalized `data:` URLs, since
+ * strict vLLM decoders reject the original spaced payload); `drop` marks
+ * everything else (empty, foreign schemes, paths, non-image base64,
+ * malformed `data:` payloads such as double-prefixed
  * `data:…;base64,data:…` artifacts) for replacement with a text note so one
  * bad part cannot 400 the request — and, because this runs per request,
  * cannot poison later turns either.
@@ -154,9 +173,22 @@ export function normalizeImageUrlForOpenAIWire(url: unknown): NormalizedImageUrl
     const parsed = parseDataUrl(compact)
     // Non-base64 data URLs (e.g. inline SVG/XML) are left alone: payload
     // validation only applies to base64-declared payloads, whose alphabet can
-    // be checked without decoding megabytes per request.
-    if (!parsed?.isBase64) return { kind: 'keep' }
-    return isStrictBase64(parsed.data) ? { kind: 'keep' } : { kind: 'drop' }
+    // be checked without decoding megabytes per request. Canonicalize
+    // whitespace so a spaced payload does not reach a strict decoder.
+    if (!parsed?.isBase64) {
+      if (!parsed) return { kind: 'drop' }
+      return compact !== url ? { kind: 'dataUrl', url: compact } : { kind: 'keep' }
+    }
+    if (!isStrictBase64(parsed.data)) return { kind: 'drop' }
+    // Emit the compact (whitespace-free) payload the check validated:
+    // strict decoders reject interior spaces, so `keep` must not send the
+    // original spaced string. Image-magic validation stays at the
+    // scheme-less layer: `data:` attachments are already validated upstream
+    // (`materializeNativeFilePart`, `clampToolResultImages`), and re-sniffing
+    // multi-megabyte payloads per request would only add cost. LM Studio
+    // multi-image bare-base64 behavior is preserved (see `lmstudio.test.ts`).
+    if (compact !== url) return { kind: 'dataUrl', url: compact }
+    return { kind: 'keep' }
   }
   if (ACCEPTED_IMAGE_URL_SCHEMES.has(scheme)) return { kind: 'keep' }
   const mime = sniffBase64ImageMime(compact)
