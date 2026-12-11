@@ -10,6 +10,36 @@ import { useMarkdownBlockContext } from '../context'
 import { StreamingMarkdown } from '../streaming-markdown'
 
 describe('StreamingMarkdown', () => {
+  it.each([true, false])(
+    'keeps text outside a path ending in a backslash (completion: %s)',
+    (parseIncompleteMarkdown) => {
+      const source = '`C:\\dir\\` and more'
+      const { container } = render(
+        <StreamingMarkdown id="path" animated={false} parseIncompleteMarkdown={parseIncompleteMarkdown}>
+          {source}
+        </StreamingMarkdown>
+      )
+
+      expect(container.querySelector('code')?.textContent).toBe('C:\\dir\\')
+      expect(container.textContent).toBe('C:\\dir\\ and more')
+    }
+  )
+
+  it('preserves ordinary code and escaped prose backticks while streaming', () => {
+    const source = '`example` and \\`escaped\n\n```text\nexample\n```'
+    const { container } = render(
+      <StreamingMarkdown id="ordinary-code" animated={false}>
+        {source}
+      </StreamingMarkdown>
+    )
+
+    expect(Array.from(container.querySelectorAll('code'), (code) => code.textContent?.trim())).toEqual([
+      'example',
+      'example'
+    ])
+    expect(container.querySelector('p')?.textContent).toBe('example and `escaped')
+  })
+
   it.each(['initial', 'appended'] as const)('does not delay received words in a long %s paragraph', (arrival) => {
     const prefix = 'Opening paragraph.\n\n'
     const content = `${prefix}${'received '.repeat(120)}middle-marker\n\nlater-marker`

@@ -28,6 +28,8 @@ packageExtensions:
       devlop: "1.1.0"
 
 overrides:
+  # Fix trailing-backslash inline code completion in streaming Markdown (#25959).
+  "streamdown@2.5.0>remend": "1.4.0"
   # Linux x64 must stay usable without AVX/AVX2; the fork's prebuilt vec0.so requires them (#22048).
   "@aiany/sqlite-vec-linux-x64": "npm:sqlite-vec-linux-x64@0.1.9"
   picomatch: "4.0.4"
