@@ -7,6 +7,7 @@ export class PcmCapture {
   private readonly context = new AudioContext({ sampleRate: 16000 })
   readonly analyser = this.context.createAnalyser()
   private stream?: MediaStream
+  private ownsStream = true
   private source?: MediaStreamAudioSourceNode
   private node?: AudioWorkletNode
   private sending = Promise.resolve()
@@ -27,30 +28,44 @@ export class PcmCapture {
   }
 
   async start(mediaDevices: Pick<MediaDevices, 'getUserMedia'>, deviceId: string | null): Promise<void> {
+    return this.startCapture(() =>
+      mediaDevices.getUserMedia({
+        audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+        video: false
+      })
+    )
+  }
+
+  startWithStream(stream: MediaStream): Promise<void> {
+    this.ownsStream = false
+    return this.startCapture(async () => stream)
+  }
+
+  private async startCapture(getStream: () => Promise<MediaStream>): Promise<void> {
     await this.context.suspend()
     const { default: processorUrl } = await import('./pcmCaptureProcessor.ts?worker&url')
     if (this.closed) return
     await this.context.audioWorklet.addModule(processorUrl)
     if (this.closed) return
     if (this.context.sampleRate !== 16000) throw new VoiceDomainError('invalid_audio')
-    const stream = await mediaDevices.getUserMedia({
-      audio: deviceId ? { deviceId: { exact: deviceId } } : true,
-      video: false
-    })
+    const stream = await getStream()
     if (this.closed) {
-      stream.getTracks().forEach((track) => track.stop())
+      if (this.ownsStream) stream.getTracks().forEach((track) => track.stop())
       return
     }
     this.stream = stream
-    stream.getTracks().forEach((track) => {
-      track.onended = () => this.fail(new VoiceDomainError('microphone_unavailable'))
-    })
+    if (this.ownsStream) {
+      stream.getTracks().forEach((track) => {
+        track.onended = () => this.fail(new VoiceDomainError('microphone_unavailable'))
+      })
+    }
     this.node = new AudioWorkletNode(this.context, 'cherry-pcm-capture', {
       channelCount: 1,
       channelCountMode: 'explicit',
       numberOfInputs: 1,
       numberOfOutputs: 1,
-      outputChannelCount: [1]
+      outputChannelCount: [1],
+      processorOptions: { unlimited: !this.ownsStream }
     })
     this.node.onprocessorerror = () => this.fail(new VoiceDomainError('recording_failed'))
     this.node.port.onmessage = ({
@@ -129,10 +144,12 @@ export class PcmCapture {
   }
 
   private stopTracks(): void {
-    this.stream?.getTracks().forEach((track) => {
-      track.onended = null
-      track.stop()
-    })
+    if (this.ownsStream) {
+      this.stream?.getTracks().forEach((track) => {
+        track.onended = null
+        track.stop()
+      })
+    }
     this.stream = undefined
   }
 

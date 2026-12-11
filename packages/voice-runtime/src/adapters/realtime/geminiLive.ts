@@ -27,6 +27,7 @@ interface GeminiLivePart {
 }
 
 interface GeminiLiveServerMessage {
+  readonly goAway?: { readonly timeLeft?: string }
   readonly setupComplete?: Record<string, unknown>
   readonly serverContent?: {
     readonly modelTurn?: { readonly parts?: readonly GeminiLivePart[] }
@@ -70,6 +71,8 @@ export function createGeminiLiveSession(
     resolve: () => void
     reject: (error: unknown) => void
   } | null = null
+  let inputTranscript = ''
+  let outputFinal = false
   const pendingToolNames = new Map<string, string>()
 
   const emit = (event: RealtimeVoiceEvent) => {
@@ -113,6 +116,7 @@ export function createGeminiLiveSession(
       return
     }
 
+    if (!message || typeof message !== 'object') return
     if (message.error) {
       const error = new VoiceRuntimeError('protocol', message.error.message || 'Gemini Live server error.', {
         vendorId: 'gemini',
@@ -122,6 +126,14 @@ export function createGeminiLiveSession(
       emit({
         type: 'error',
         error
+      })
+      return
+    }
+
+    if (message.goAway) {
+      emit({
+        type: 'error',
+        error: new VoiceRuntimeError('network', 'Gemini Live is closing the connection.', { vendorId: 'gemini' })
       })
       return
     }
@@ -136,17 +148,17 @@ export function createGeminiLiveSession(
     if (content) {
       if (content.interrupted) {
         outputTranscript = ''
+        outputFinal = false
         emit({ type: 'barge_in', stage: 'confirmed' })
         emit({ type: 'phase', phase: 'interrupted' })
       }
-      if (content.inputTranscription?.text) {
-        emit({
-          type: 'user_transcript',
-          text: content.inputTranscription.text,
-          final: Boolean(content.inputTranscription.finished)
-        })
+      if (content.inputTranscription) {
+        inputTranscript += content.inputTranscription.text ?? ''
+        const final = Boolean(content.inputTranscription.finished)
+        if (inputTranscript) emit({ type: 'user_transcript', text: inputTranscript, final })
+        if (final) inputTranscript = ''
       }
-      for (const part of content.modelTurn?.parts ?? []) {
+      for (const part of content.interrupted ? [] : (content.modelTurn?.parts ?? [])) {
         if (part.inlineData?.data) {
           emit({ type: 'phase', phase: 'speaking' })
           emit({
@@ -160,17 +172,22 @@ export function createGeminiLiveSession(
           })
         }
       }
-      if (content.outputTranscription?.text) {
+      if (!content.interrupted && content.outputTranscription?.text) {
         outputTranscript += content.outputTranscription.text
+        outputFinal = Boolean(content.outputTranscription.finished)
         emit({
           type: 'assistant_transcript',
           delta: content.outputTranscription.text,
           fullText: outputTranscript,
-          final: Boolean(content.outputTranscription.finished)
+          final: outputFinal
         })
       }
       if (content.turnComplete) {
-        if (outputTranscript) {
+        if (inputTranscript) {
+          emit({ type: 'user_transcript', text: inputTranscript, final: true })
+          inputTranscript = ''
+        }
+        if (outputTranscript && !outputFinal) {
           emit({
             type: 'assistant_transcript',
             delta: '',
@@ -179,6 +196,7 @@ export function createGeminiLiveSession(
           })
         }
         outputTranscript = ''
+        outputFinal = false
         emit({ type: 'turn_complete' })
         emit({ type: 'phase', phase: 'listening' })
       }
@@ -229,7 +247,9 @@ export function createGeminiLiveSession(
     async connect(signal?: AbortSignal) {
       closed = false
       ready = false
+      inputTranscript = ''
       outputTranscript = ''
+      outputFinal = false
       pendingToolNames.clear()
       emit({ type: 'phase', phase: 'connecting' })
       const socket = wsFactory(wsUrl, {

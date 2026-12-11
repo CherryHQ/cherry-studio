@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "Eliberarea resurselor nu este confirmată",
   "tray.quit": "Ieșire",
   "tray.show_quick_assistant": "Asistent rapid",
-  "tray.show_window": "Afișează fereastra"
+  "tray.show_window": "Afișează fereastra",
+  "voice.realtime.interrupted_suffix": " (întrerupt)",
+  "voice.realtime.speaker_assistant": "Asistent",
+  "voice.realtime.speaker_user": "Tu",
+  "voice.realtime.transcript_summary": "Conversație vocală ({{duration}})"
 }

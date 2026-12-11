@@ -29,6 +29,7 @@ interface OpenAiRealtimeServerEvent {
   readonly call_id?: string
   readonly name?: string
   readonly arguments?: string
+  readonly item?: { readonly id?: string; readonly role?: string }
   readonly error?: { readonly message?: string; readonly code?: string }
 }
 
@@ -44,17 +45,52 @@ export interface OpenAiRealtimeProtocolDriver {
   subscribe(listener: (event: RealtimeVoiceEvent) => void): () => void
 }
 
+export function createOpenAiRealtimeSessionConfig(
+  options: Pick<OpenAiRealtimeSessionOptions, 'voiceId' | 'instructions' | 'tools'>
+) {
+  return {
+    type: 'realtime',
+    output_modalities: ['audio'],
+    audio: {
+      input: {
+        format: OPENAI_PCM_FORMAT,
+        transcription: { model: 'gpt-4o-mini-transcribe' },
+        turn_detection: { type: 'semantic_vad' }
+      },
+      output: {
+        format: OPENAI_PCM_FORMAT,
+        voice: options.voiceId ?? 'marin'
+      }
+    },
+    ...(options.instructions ? { instructions: options.instructions } : {}),
+    ...(options.tools?.length
+      ? {
+          tools: options.tools.map((tool) => ({
+            type: 'function',
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters
+          }))
+        }
+      : {})
+  }
+}
+
 /**
  * Shared JSON protocol driver for OpenAI Realtime usable over either a WebRTC DataChannel
  * or a WebSocket connection.
  */
 export function createOpenAiRealtimeProtocolDriver(
   options: Pick<OpenAiRealtimeSessionOptions, 'voiceId' | 'instructions' | 'tools'>,
-  sendJson: (payload: unknown) => void
+  sendJson: (payload: unknown) => void,
+  transport: 'ws' | 'webrtc' = 'ws'
 ): OpenAiRealtimeProtocolDriver {
   const listeners = new Set<(event: RealtimeVoiceEvent) => void>()
-  let currentAssistantItemId: string | undefined
+  let truncatableItemId: string | undefined
   let assistantTranscript = ''
+  let responseActive = false
+  let interrupted = false
+  let playing = false
 
   const emit = (event: RealtimeVoiceEvent) => {
     for (const listener of listeners) listener(event)
@@ -64,32 +100,7 @@ export function createOpenAiRealtimeProtocolDriver(
     sendSessionUpdate() {
       sendJson({
         type: 'session.update',
-        session: {
-          type: 'realtime',
-          output_modalities: ['audio'],
-          audio: {
-            input: {
-              format: OPENAI_PCM_FORMAT,
-              transcription: { model: 'gpt-4o-mini-transcribe' },
-              turn_detection: { type: 'semantic_vad' }
-            },
-            output: {
-              format: OPENAI_PCM_FORMAT,
-              voice: options.voiceId ?? 'marin'
-            }
-          },
-          ...(options.instructions ? { instructions: options.instructions } : {}),
-          ...(options.tools?.length
-            ? {
-                tools: options.tools.map((tool) => ({
-                  type: 'function',
-                  name: tool.name,
-                  description: tool.description,
-                  parameters: tool.parameters
-                }))
-              }
-            : {})
-        }
+        session: createOpenAiRealtimeSessionConfig(options)
       })
     },
     sendAudio(pcm16: Uint8Array) {
@@ -114,17 +125,25 @@ export function createOpenAiRealtimeProtocolDriver(
       emit({ type: 'phase', phase: 'thinking' })
     },
     interrupt(audioEndMs = 0) {
-      sendJson({ type: 'response.cancel' })
-      if (currentAssistantItemId) {
+      if (!interrupted) {
+        if (transport === 'webrtc') sendJson({ type: 'output_audio_buffer.clear' })
+        else if (responseActive) sendJson({ type: 'response.cancel' })
+      }
+      if (transport === 'ws' && truncatableItemId) {
         sendJson({
           type: 'conversation.item.truncate',
-          item_id: currentAssistantItemId,
+          item_id: truncatableItemId,
           content_index: 0,
           audio_end_ms: Math.max(0, Math.round(audioEndMs))
         })
+        truncatableItemId = undefined
       }
-      emit({ type: 'barge_in', stage: 'confirmed' })
-      emit({ type: 'phase', phase: 'interrupted' })
+      if (!interrupted) {
+        interrupted = true
+        playing = false
+        emit({ type: 'barge_in', stage: 'confirmed' })
+        emit({ type: 'phase', phase: 'interrupted' })
+      }
     },
     submitToolResult(callId: string, output: string) {
       sendJson({
@@ -145,12 +164,18 @@ export function createOpenAiRealtimeProtocolDriver(
         return
       }
 
+      if (!event || typeof event !== 'object') return
       switch (event.type) {
         case 'session.created':
+          if (transport === 'ws') break
+          emit({ type: 'phase', phase: 'listening' })
+          break
         case 'session.updated':
           emit({ type: 'phase', phase: 'listening' })
           break
         case 'input_audio_buffer.speech_started':
+          interrupted = true
+          playing = false
           emit({ type: 'barge_in', stage: 'confirmed' })
           emit({ type: 'phase', phase: 'listening' })
           break
@@ -158,16 +183,22 @@ export function createOpenAiRealtimeProtocolDriver(
           emit({ type: 'phase', phase: 'thinking' })
           break
         case 'response.created':
+          responseActive = true
+          interrupted = false
           assistantTranscript = ''
-          currentAssistantItemId = undefined
+          truncatableItemId = undefined
           break
         case 'response.output_item.added':
-          if (event.item_id) currentAssistantItemId = event.item_id
+          if (event.item?.role === 'assistant') {
+            truncatableItemId = event.item.id
+          }
           break
         case 'response.audio.delta':
         case 'response.output_audio.delta': {
-          if (event.item_id) currentAssistantItemId = event.item_id
-          if (!event.delta) break
+          if (event.item_id) {
+            truncatableItemId = event.item_id
+          }
+          if (!event.delta || interrupted) break
           emit({ type: 'phase', phase: 'speaking' })
           emit({
             type: 'audio',
@@ -182,7 +213,7 @@ export function createOpenAiRealtimeProtocolDriver(
         }
         case 'response.audio_transcript.delta':
         case 'response.output_audio_transcript.delta':
-          if (event.delta) {
+          if (!interrupted && event.delta) {
             assistantTranscript += event.delta
             emit({
               type: 'assistant_transcript',
@@ -194,6 +225,7 @@ export function createOpenAiRealtimeProtocolDriver(
           break
         case 'response.audio_transcript.done':
         case 'response.output_audio_transcript.done': {
+          if (interrupted) break
           const finalText = event.transcript ?? assistantTranscript
           assistantTranscript = finalText
           emit({
@@ -214,7 +246,7 @@ export function createOpenAiRealtimeProtocolDriver(
           }
           break
         case 'response.function_call_arguments.done':
-          if (event.call_id && event.name) {
+          if (!interrupted && event.call_id && event.name) {
             emit({
               type: 'tool_call',
               call: {
@@ -225,9 +257,20 @@ export function createOpenAiRealtimeProtocolDriver(
             })
           }
           break
-        case 'response.done':
-          emit({ type: 'turn_complete' })
+        case 'output_audio_buffer.started':
+          if (!interrupted) {
+            playing = true
+            emit({ type: 'phase', phase: 'speaking' })
+          }
+          break
+        case 'output_audio_buffer.stopped':
+          playing = false
           emit({ type: 'phase', phase: 'listening' })
+          break
+        case 'response.done':
+          responseActive = false
+          emit({ type: 'turn_complete' })
+          if (!playing) emit({ type: 'phase', phase: 'listening' })
           break
         case 'error':
           emit({
@@ -380,8 +423,8 @@ export function createOpenAiRealtimeSession(
     sendText(text: string) {
       driver.sendText(text)
     },
-    interrupt() {
-      driver.interrupt()
+    interrupt(audioEndMs) {
+      driver.interrupt(audioEndMs)
     },
     submitToolResult(callId: string, output: string) {
       driver.submitToolResult(callId, output)

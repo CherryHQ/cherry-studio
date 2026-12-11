@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "정리 완료 미확인",
   "tray.quit": "종료",
   "tray.show_quick_assistant": "빠른 어시스턴트",
-  "tray.show_window": "창 표시"
+  "tray.show_window": "창 표시",
+  "voice.realtime.interrupted_suffix": " (중단됨)",
+  "voice.realtime.speaker_assistant": "어시스턴트",
+  "voice.realtime.speaker_user": "나",
+  "voice.realtime.transcript_summary": "음성 대화 ({{duration}})"
 }

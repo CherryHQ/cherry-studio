@@ -2,6 +2,7 @@ export { createGeminiLiveSession, type GeminiLiveSessionOptions } from './realti
 export {
   createOpenAiRealtimeProtocolDriver,
   createOpenAiRealtimeSession,
+  createOpenAiRealtimeSessionConfig,
   createOpenAiWebRtcOfferExchange,
   type OpenAiRealtimeProtocolDriver,
   type OpenAiRealtimeSessionOptions

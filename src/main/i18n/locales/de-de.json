@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "Bereinigung nicht bestätigt",
   "tray.quit": "Beenden",
   "tray.show_quick_assistant": "Schnellassistent",
-  "tray.show_window": "Fenster anzeigen"
+  "tray.show_window": "Fenster anzeigen",
+  "voice.realtime.interrupted_suffix": " (unterbrochen)",
+  "voice.realtime.speaker_assistant": "Assistent",
+  "voice.realtime.speaker_user": "Sie",
+  "voice.realtime.transcript_summary": "Sprachgespräch ({{duration}})"
 }

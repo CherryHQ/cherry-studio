@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "尚未确认清理完成",
   "tray.quit": "退出",
   "tray.show_quick_assistant": "快捷助手",
-  "tray.show_window": "显示窗口"
+  "tray.show_window": "显示窗口",
+  "voice.realtime.interrupted_suffix": "（已打断）",
+  "voice.realtime.speaker_assistant": "助手",
+  "voice.realtime.speaker_user": "我",
+  "voice.realtime.transcript_summary": "语音通话（{{duration}}）"
 }

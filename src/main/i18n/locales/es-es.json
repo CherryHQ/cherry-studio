@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "Limpieza sin confirmar",
   "tray.quit": "Salir",
   "tray.show_quick_assistant": "Asistente rápido",
-  "tray.show_window": "Mostrar ventana"
+  "tray.show_window": "Mostrar ventana",
+  "voice.realtime.interrupted_suffix": " (interrumpido)",
+  "voice.realtime.speaker_assistant": "Asistente",
+  "voice.realtime.speaker_user": "Tú",
+  "voice.realtime.transcript_summary": "Conversación de voz ({{duration}})"
 }

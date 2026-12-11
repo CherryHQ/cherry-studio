@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "Ο καθαρισμός δεν επιβεβαιώθηκε",
   "tray.quit": "Έξοδος",
   "tray.show_quick_assistant": "Σύντομη βοήθεια",
-  "tray.show_window": "Εμφάνιση παραθύρου"
+  "tray.show_window": "Εμφάνιση παραθύρου",
+  "voice.realtime.interrupted_suffix": " (διακόπηκε)",
+  "voice.realtime.speaker_assistant": "Βοηθός",
+  "voice.realtime.speaker_user": "Εσείς",
+  "voice.realtime.transcript_summary": "Φωνητική συνομιλία ({{duration}})"
 }

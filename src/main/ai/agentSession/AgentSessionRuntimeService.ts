@@ -2191,6 +2191,76 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  /**
+   * Append a completed external conversation record (e.g., realtime voice call) to the
+   * visible Agent session timeline and passively sync it into active `pi-durable` context
+   * without triggering a text model turn.
+   */
+  async recordExternalContext(input: {
+    sessionId: string
+    requestId: string
+    displayMarkdown: string
+    modelContext: string
+    modelId?: UniqueModelId | null
+    messageSnapshot?: MessageSnapshot | null
+  }): Promise<{ messageId: string; syncedToNative: boolean } | null> {
+    if (this.isWriteQuiesced || this.isShuttingDown) return null
+    try {
+      this.assertSessionWritable(input.sessionId)
+    } catch {
+      return null
+    }
+    const activeEntry = this.entries.get(input.sessionId)
+    const head = activeEntry?.branchHead ?? agentSessionMessageService.captureHead(input.sessionId)
+    const branchContext = childContexts.resolveBranchContextTx(
+      application.get('DbService').getDb(),
+      input.sessionId,
+      head
+    ).branchContext
+    const hasNativeDurableContext = Boolean(
+      branchContext?.row.runtimeKind === 'pi-durable' &&
+      agentSessionMessageService.hasContextModelInput(input.sessionId, branchContext.row.id)
+    )
+    let syncedToNative = false
+    if (hasNativeDurableContext && branchContext) {
+      try {
+        const connection = await this.ensureSessionConnection(input.sessionId, branchContext.row)
+        if (connection?.appendReferenceContext) {
+          await connection.appendReferenceContext(input.requestId, input.modelContext)
+          syncedToNative = true
+        }
+      } catch (error) {
+        logger.warn('Failed to sync external context to durable runtime', { sessionId: input.sessionId, error })
+      }
+    }
+    const latestHead =
+      this.entries.get(input.sessionId)?.branchHead ?? agentSessionMessageService.captureHead(input.sessionId)
+    const parentId = agentSessionMessageService.branchTip(
+      input.sessionId,
+      latestHead,
+      undefined,
+      hasNativeDurableContext ? branchContext?.row.id : undefined
+    )
+    const saved = agentSessionMessageService.saveMessage(
+      {
+        sessionId: input.sessionId,
+        parentId,
+        ...(hasNativeDurableContext && branchContext ? { contextId: branchContext.row.id } : {}),
+        message: {
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: input.displayMarkdown }] },
+          ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
+          ...(input.messageSnapshot !== undefined ? { messageSnapshot: input.messageSnapshot } : {})
+        }
+      },
+      { publishDataChange: true }
+    )
+    const currentEntry = this.entries.get(input.sessionId)
+    if (currentEntry && !this.currentTurn(currentEntry)) currentEntry.branchHead = saved.id
+    return { messageId: saved.id, syncedToNative }
+  }
+
   // ── Write quiesce (backup restore) ───────────────────────────────
   // Contract shared with JobManager / AiStreamManager / ChannelManager (issues
   // #16849/#16850). Every queued, native Run handoff, receive-only and deferred launch
