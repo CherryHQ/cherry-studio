@@ -61,6 +61,10 @@ export const checkTasks = {
   skills: { group: 'repository', args: ['skills:check'] },
   knowledge: { group: 'repository', args: ['build:builtin-knowledge:check'] },
   migrations: { group: 'repository', args: ['db:migrations:check'] },
+  'model-runtime-boundaries': {
+    group: 'repository',
+    args: ['--filter', '@cherrystudio/model-runtime', 'check:boundaries']
+  },
   theme: { group: 'repository', args: ['--filter', '@cherrystudio/ui', 'theme:check'] },
   lint: { group: 'lint', args: ['lint'] },
   'types-sandbox': { group: 'types', args: ['--filter', '@cherrystudio/sandbox', 'typecheck'] },
@@ -253,7 +257,10 @@ export function createPlan(files, fullReason) {
     if (affected.includes('sandbox')) add('types-sandbox', file)
     if (affected.includes('system-speech')) add('types-system-speech', file)
     if (affected.includes('web-search')) add('types-web-search', file)
-    if (affected.includes('model-runtime')) add('types-model-runtime', file)
+    if (affected.includes('model-runtime')) {
+      add('model-runtime-boundaries', file)
+      add('types-model-runtime', file)
+    }
     if (affected.includes('file-preview')) add('types-file-preview', file)
     if (scope === 'main' || scope === 'shared') add('migrations', file)
     const inTestDirectory = file.split('/').includes('__tests__')
