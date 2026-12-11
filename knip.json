@@ -1,0 +1,244 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "rules": {
+    "files": "error",
+    "exports": "error",
+    "types": "error",
+    "nsExports": "error",
+    "nsTypes": "error",
+    "duplicates": "off",
+    "enumMembers": "off",
+    "namespaceMembers": "off",
+    "dependencies": "off",
+    "devDependencies": "off",
+    "optionalPeerDependencies": "off",
+    "unlisted": "off",
+    "binaries": "off",
+    "unresolved": "off",
+    "catalog": "off",
+    "subpaths": "off"
+  },
+  "ignoreIssues": {
+    "packages/ai-sdk-provider/**": ["files", "exports", "types", "nsExports", "nsTypes"],
+    "packages/aiCore/**": ["files", "exports", "types", "nsExports", "nsTypes"],
+    "packages/extension-table-plus/**": ["files", "exports", "types", "nsExports", "nsTypes"],
+    "packages/file-preview/**": ["files", "exports", "types", "nsExports", "nsTypes"],
+    "packages/gen-ui-protocol/**": ["files", "exports", "types", "nsExports", "nsTypes"],
+    "packages/provider-registry/**": ["files", "exports", "types", "nsExports", "nsTypes"],
+    "packages/remote-protocol/**": ["files", "exports", "types", "nsExports", "nsTypes"],
+    "packages/remote-transport/**": ["files", "exports", "types", "nsExports", "nsTypes"],
+    "packages/web-search/**": ["files", "exports", "types", "nsExports", "nsTypes"],
+    "packages/ui/src/components/icons/**": ["files", "exports", "types"],
+    "packages/agent-runtime-codex/src/protocol.ts": ["exports", "types"],
+    "src/main/core/job/jobRegistry.ts": ["types"],
+    "src/renderer/routeTree.gen.ts": ["exports", "types"]
+  },
+  "ignore": [
+    "**/dist/**",
+    "out/**",
+    "local/**",
+    "build/**",
+    "resources/**",
+    "patches/**",
+    "**/storybook-static/**",
+    "src/main/services/nutstore/sso/lib/**",
+    "src/shared/data/bootConfig/bootConfigSchemas.ts",
+    "src/shared/data/preference/preferenceSchemas.ts",
+    "src/shared/utils/codeLanguages.ts",
+    "src/shared/utils/systemProviderId.ts",
+    "scripts/data-classify/**",
+    "packages/provider-registry/compat/v*-validator.mjs"
+  ],
+  "workspaces": {
+    ".": {
+      "electron-vite": ["electron.vite.config.ts", "electron.vite.entries.config.ts"],
+      "playwright": false,
+      "entry": [
+        "src/main/main.ts!",
+        "src/preload/{preload,databaseUpgrade,simplest,webview,miniAppBridge,mcpAppGuest}.ts!",
+        "src/renderer/windows/**/entryPoint.tsx!",
+        "src/main/services/automation/utilityEntries/automationRepl.ts!",
+        "src/main/ai/localModel/runtime/utilityEntries/inference{Tts,Asr,Embedding,Ocr}.ts!",
+        "src/main/ai/voice/localAdapters/utilityEntries/voiceAudio.ts!",
+        "electron.vite.config.ts",
+        "electron.vite.entries.config.ts",
+        "electron.vite.pi.config.ts",
+        "vite.ui-icons.config.ts",
+        "i18next.config.ts",
+        "oxlint.config.mts",
+        "migrations/sqlite-drizzle.config.ts",
+        "stryker.conf.mjs",
+        "vitest.config.ts",
+        "vitest.stryker.config.mts",
+        "playwright.config.ts",
+        "playwright.regression.config.ts",
+        "scripts/**/*.{ts,tsx,mjs,js}",
+        "native/selection-panel/build*",
+        "native/external-app/build.cjs",
+        "tests/*.setup.ts",
+        "tests/helpers/**/__tests__/**/*.{ts,tsx}",
+        "tests/e2e/**/*.ts",
+        "src/**/*.{test,spec,bench}.{ts,tsx}",
+        "src/**/__tests__/**/*.{ts,tsx}",
+        "src/**/*.typecheck.{ts,tsx}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}!",
+        "!src/**/*.{test,spec,bench}.{ts,tsx}!",
+        "!src/**/__tests__/**!",
+        "!src/**/*.typecheck.{ts,tsx}!",
+        "scripts/**/*.{ts,tsx,mjs,js}",
+        "tests/**/*.{ts,tsx}"
+      ],
+      "paths": {
+        "@application": ["./src/main/core/application/Application.ts"],
+        "@main/*": ["./src/main/*"],
+        "@renderer/*": ["./src/renderer/*"],
+        "@shared/*": ["./src/shared/*"],
+        "@logger": ["./src/renderer/services/LoggerService.ts", "./src/main/core/logger/LoggerService.ts"],
+        "@data/*": ["./src/renderer/data/*", "./src/main/data/*"],
+        "@test-helpers/*": ["./tests/helpers/*"],
+        "@test-mocks/*": ["./tests/__mocks__/*"],
+        "@cherrystudio/ai-core": ["./packages/aiCore/src/index.ts"],
+        "@cherrystudio/ai-core/*": ["./packages/aiCore/src/*"],
+        "@cherrystudio/ai-core/provider": ["./packages/aiCore/src/core/providers/index.ts"],
+        "@cherrystudio/ai-core/built-in/plugins": ["./packages/aiCore/src/core/plugins/built-in/index.ts"],
+        "@cherrystudio/ai-core/contextOverflow": ["./packages/aiCore/src/contextOverflow.ts"],
+        "@cherrystudio/ai-sdk-provider": ["./packages/ai-sdk-provider/src/index.ts"],
+        "@cherrystudio/ai-sdk-provider/*": ["./packages/ai-sdk-provider/src/*"],
+        "@cherrystudio/extension-table-plus": ["./packages/extension-table-plus/src/index.ts"],
+        "@cherrystudio/provider-registry": ["./packages/provider-registry/src/index.ts"],
+        "@cherrystudio/provider-registry/data": ["./packages/provider-registry/src/bundled-catalog.ts"],
+        "@cherrystudio/provider-registry/node": ["./packages/provider-registry/src/registry-loader.ts"],
+        "@cherrystudio/protocol/domain/agent-session": ["./packages/protocol/src/domain/agentSession.ts"],
+        "@cherrystudio/protocol/ui/right-panel": ["./packages/protocol/src/ui/rightPanel.ts"],
+        "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
+        "@cherrystudio/plugin-sdk/server": ["./packages/plugin-sdk/src/server/index.ts"],
+        "@cherrystudio/plugin-sdk/ui": ["./packages/plugin-sdk/src/ui/index.ts"],
+        "@cherrystudio/plugin-sdk/ui/agent": ["./packages/plugin-sdk/src/ui/agent/index.ts"],
+        "@cherrystudio/file-preview/core": ["./packages/file-preview/src/core.ts"],
+        "@cherrystudio/file-preview/react": ["./packages/file-preview/src/react.ts"],
+        "@cherrystudio/ui": ["./packages/ui/src/index.ts"],
+        "@cherrystudio/ui/*": ["./packages/ui/src/*"],
+        "@cherrystudio/ui/icons": ["./packages/ui/src/components/icons/index.ts"],
+        "@cherrystudio/ui/icons/providers": ["./packages/ui/src/components/icons/providers/index.ts"],
+        "@cherrystudio/web-search": ["./packages/web-search/src/index.ts"],
+        "@cherrystudio/web-search/catalog": ["./packages/web-search/src/catalog.ts"],
+        "@cherrystudio/web-search/providers/zhipu": ["./packages/web-search/src/providers/zhipu.ts"],
+        "@cherrystudio/web-search/providers/tavily": ["./packages/web-search/src/providers/tavily.ts"],
+        "@cherrystudio/web-search/providers/searxng": ["./packages/web-search/src/providers/searxng.ts"],
+        "@cherrystudio/web-search/providers/exa": ["./packages/web-search/src/providers/exa.ts"],
+        "@cherrystudio/web-search/providers/exa-mcp": ["./packages/web-search/src/providers/exaMcp.ts"],
+        "@cherrystudio/web-search/providers/bocha": ["./packages/web-search/src/providers/bocha.ts"],
+        "@cherrystudio/web-search/providers/stepfun": ["./packages/web-search/src/providers/stepfun.ts"],
+        "@cherrystudio/web-search/providers/querit": ["./packages/web-search/src/providers/querit.ts"],
+        "@cherrystudio/web-search/providers/jina": ["./packages/web-search/src/providers/jina.ts"],
+        "@cherrystudio/web-search/providers/firecrawl": ["./packages/web-search/src/providers/firecrawl.ts"],
+        "@cherrystudio/web-search/providers/crawl4ai": ["./packages/web-search/src/providers/crawl4ai.ts"],
+        "@cherrystudio/web-search/providers/parallel": ["./packages/web-search/src/providers/parallel.ts"],
+        "@cherrystudio/web-search/providers/serply": ["./packages/web-search/src/providers/serply.ts"],
+        "@cherrystudio/web-search/providers/yuanbao": ["./packages/web-search/src/providers/yuanbao.ts"],
+        "@cherrystudio/web-search/providers/deepseek": ["./packages/web-search/src/providers/deepseek.ts"],
+        "@cherrystudio/web-search/providers/desearch": ["./packages/web-search/src/providers/desearch.ts"],
+        "@cherrystudio/web-search/providers/searchapi": ["./packages/web-search/src/providers/searchapi.ts"],
+        "@cherrystudio/web-search/providers/serpkite": ["./packages/web-search/src/providers/serpkite.ts"],
+        "@cherrystudio/web-search/tools/config": ["./packages/web-search/src/tools/config.ts"],
+        "@cherrystudio/web-search/tools/url-filter": ["./packages/web-search/src/tools/urlFilter.ts"],
+        "@cherrystudio/web-search/tools/content": ["./packages/web-search/src/tools/content.ts"]
+      }
+    },
+    "packages/*": {
+      "entry": [
+        "**/*.{test,spec,bench}.{ts,tsx}",
+        "**/__tests__/**/*.{ts,tsx}",
+        "tests/**/*.{ts,tsx}",
+        "scripts/**/*.{ts,tsx,mjs,js}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}!",
+        "!src/**/*.{test,spec,bench}.{ts,tsx}!",
+        "!src/**/__tests__/**!",
+        "tests/**/*.{ts,tsx}",
+        "scripts/**/*.{ts,tsx,mjs,js}"
+      ]
+    },
+    "packages/file-preview": {
+      "entry": [
+        "src/core.ts!",
+        "src/react.ts!",
+        "src/bundledUi.ts!",
+        "src/**/*.{test,spec}.{ts,tsx}",
+        "src/**/__tests__/**/*.{ts,tsx}"
+      ],
+      "project": ["src/**/*.{ts,tsx}!", "!src/**/*.{test,spec}.{ts,tsx}!", "!src/**/__tests__/**!"]
+    },
+    "packages/provider-registry": {
+      "entry": [
+        "scripts/generate-catalog.ts!",
+        "scripts/compatibilityValidatorEntry.ts!",
+        "scripts/__tests__/**/*.{ts,tsx}",
+        "scripts/check-package.mjs",
+        "scripts/checkCatalogCompatibility.ts",
+        "scripts/compatibilityPolicy.ts",
+        "scripts/createCompatibilityBaseline.ts",
+        "scripts/scopeModelRefresh.ts",
+        "scripts/upstream.ts",
+        "src/**/__tests__/**/*.{ts,tsx}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}!",
+        "!src/**/*.{test,spec,bench}.{ts,tsx}!",
+        "!src/**/__tests__/**!",
+        "scripts/generate-catalog.ts!",
+        "scripts/compatibilityValidatorEntry.ts!",
+        "scripts/__tests__/**/*.{ts,tsx}",
+        "scripts/canonicalize.ts",
+        "scripts/catalogSerialization.mjs",
+        "scripts/check-package.mjs",
+        "scripts/checkCatalogCompatibility.ts",
+        "scripts/compatibilityPolicy.ts",
+        "scripts/createCompatibilityBaseline.ts",
+        "scripts/scopeModelRefresh.ts",
+        "scripts/upstream.ts"
+      ]
+    },
+    "packages/plugin-sdk": {
+      "entry": [
+        "src/shared/index.ts!",
+        "src/server/index.ts!",
+        "src/ui/index.ts!",
+        "src/ui/agent/index.ts!",
+        "tests/**/*.{test,spec}.{ts,tsx}"
+      ],
+      "project": ["src/**/*.{ts,tsx}!", "tests/**/*.{ts,tsx}"]
+    },
+    "packages/protocol": {
+      "entry": ["src/domain/agentSession.ts!", "src/ui/rightPanel.ts!", "tests/**/*.{test,spec}.{ts,tsx}"],
+      "project": ["src/**/*.{ts,tsx}!", "tests/**/*.{ts,tsx}"]
+    },
+    "packages/ui": {
+      "entry": [
+        "scripts/**/*.{ts,tsx,mjs,js}",
+        "stories/**/*.{ts,tsx}",
+        "**/*.{test,spec}.{ts,tsx}",
+        "**/__tests__/**/*.{test,spec}.{ts,tsx}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}!",
+        "!src/**/*.{test,spec}.{ts,tsx}!",
+        "!src/**/__tests__/**!",
+        "scripts/**/*.{ts,tsx,mjs,js}",
+        "stories/**/*.{ts,tsx}"
+      ],
+      "paths": {
+        "@cherrystudio/ui": ["./src/index.ts"],
+        "@cherrystudio/ui/*": ["./src/*"],
+        "@test-mocks/*": ["../../tests/__mocks__/*"]
+      }
+    },
+    "native/system-speech": {
+      "entry": ["tests/**/*.{test,spec}.{ts,tsx}", "scripts/**/*.{js,cjs,mjs,ts}"],
+      "project": ["src/**/*.{ts,tsx}!", "tests/**/*.{ts,tsx}", "scripts/**/*.{js,cjs,mjs,ts}"]
+    }
+  }
+}

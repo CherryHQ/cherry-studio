@@ -24,7 +24,19 @@ const { values } = parseArgs({
   }
 })
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const groups = ['repository', 'lint', 'types', 'i18n', 'main', 'renderer', 'packages', 'platform', 'checks', 'tests']
+const groups = [
+  'repository',
+  'lint',
+  'deadcode',
+  'types',
+  'i18n',
+  'main',
+  'renderer',
+  'packages',
+  'platform',
+  'checks',
+  'tests'
+]
 if (values.group && !groups.includes(values.group)) throw new Error(`Unknown validation group: ${values.group}`)
 if (values.shard && !/^\d+\/\d+$/.test(values.shard)) throw new Error('Expected --shard=N/M')
 
