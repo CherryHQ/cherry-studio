@@ -452,7 +452,7 @@ export async function resolveProviderAiSdkConfig(
 async function buildCopilotConfig(ctx: BuilderContext): Promise<ProviderConfig<'github-copilot-openai-compatible'>> {
   const storedHeaders = {} // TODO: read from PreferenceService if copilot headers are persisted
   const headers = mergeHeaders(COPILOT_DEFAULT_HEADERS, storedHeaders)
-  const token = ctx.routeOnly ? '' : (await copilotService.getToken(null as any, headers)).token
+  const token = ctx.routeOnly ? '' : (await copilotService.getToken(headers)).token
 
   return {
     providerId: 'github-copilot-openai-compatible',

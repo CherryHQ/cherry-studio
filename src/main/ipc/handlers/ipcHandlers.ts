@@ -1,6 +1,7 @@
 import type { IpcRequestSchemas } from '@shared/ipc/schemas/ipcSchemas'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
+import { aesHandlers } from './aes'
 import { agentHandlers } from './agent'
 import { aiHandlers } from './ai'
 import { apiGatewayHandlers } from './apiGateway'
@@ -17,6 +18,7 @@ import { codeCliHandlers } from './codeCli'
 import { commandHandlers } from './command'
 import { computerUseHandlers } from './computerUse'
 import { conversationImportHandlers } from './conversationImport'
+import { copilotHandlers } from './copilot'
 import { deepSeekHarnessHandlers } from './deepSeekHarness'
 import { diagnosticsHandlers } from './diagnostics'
 import { doctorHandlers } from './doctor'
@@ -33,6 +35,7 @@ import { mcpHandlers } from './mcp'
 import { miniAppHandlers } from './miniApp'
 import { navigationHandlers } from './navigation'
 import { notificationHandlers } from './notification'
+import { nutstoreHandlers } from './nutstore'
 import { oauthHandlers } from './oauth'
 import { openclawHandlers } from './openclaw'
 import { ovmsHandlers } from './ovms'
@@ -67,6 +70,7 @@ import { windowHandlers } from './window'
  * exposure surface.
  */
 export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
+  ...aesHandlers,
   ...aiHandlers,
   ...agentHandlers,
   ...voiceHandlers,
@@ -83,6 +87,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...commandHandlers,
   ...conversationImportHandlers,
   ...computerUseHandlers,
+  ...copilotHandlers,
   ...deepSeekHarnessHandlers,
   ...diagnosticsHandlers,
   ...doctorHandlers,
@@ -99,6 +104,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...miniAppHandlers,
   ...navigationHandlers,
   ...notificationHandlers,
+  ...nutstoreHandlers,
   ...oauthHandlers,
   ...openclawHandlers,
   ...ovmsHandlers,

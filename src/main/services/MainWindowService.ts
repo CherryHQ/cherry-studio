@@ -532,6 +532,7 @@ export class MainWindowService extends BaseService {
       main.webContents.setZoomFactor(application.get('PreferenceService').get('app.zoom_factor'))
     })
     if (!launch) {
+      if (application.startupPanel) main.once('show', () => application.dismissStartupPanel())
       main.once('ready-to-show', () => main.show())
       return
     }

@@ -1620,13 +1620,25 @@ describe('MainWindowService', () => {
       expect(dockShowMock).not.toHaveBeenCalled()
     })
 
-    it('shows a replacement on explicit activation when tray startup never created a window', async () => {
+    it('dismisses the completed upgrade panel when a tray startup replacement becomes visible', async ({
+      onTestFinished
+    }) => {
+      const startupPanel = createMockWindow()
+      const panel = vi
+        .spyOn(applicationMock, 'startupPanel', 'get')
+        .mockReturnValue(startupPanel as unknown as Electron.BrowserWindow)
+      onTestFinished(() => panel.mockRestore())
       const { created } = await bootWith(true)
 
       const replacement = rebuildAndShow(svc, created)
+      replacement.show.mockImplementation(() => {
+        replacement.emit('show')
+      })
+      expect(applicationMock.dismissStartupPanel).not.toHaveBeenCalled()
       replacement.emit('ready-to-show')
 
       expect(replacement.show).toHaveBeenCalledOnce()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
     })
 
     it('dismisses the upgrade panel immediately when launching hidden to tray', async ({ onTestFinished }) => {
