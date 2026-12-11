@@ -27,6 +27,22 @@ export function getNormalizedExecutablePath(): string {
   return app.getPath('exe')
 }
 
+export function getUserDataLocationKey(): string {
+  const executable = getNormalizedExecutablePath()
+  if (!isWin || !process.windowsStore) return executable
+
+  // The package full name contains the version and architecture. Keep only the
+  // name and publisher ID, which form the package family shared by upgrades.
+  let directory = path.win32.dirname(executable)
+  if (path.win32.basename(directory).toLowerCase() === 'app') directory = path.win32.dirname(directory)
+  const parts = /^([a-z\d.-]+)_\d+\.\d+\.\d+\.\d+_(?:arm64|x64)_[a-z\d.-]*_([a-z\d]{13})$/i.exec(
+    path.win32.basename(directory)
+  )
+  if (!parts) return executable
+  const [, name, publisherId] = parts
+  return 'msix:' + (name + '_' + publisherId).toLowerCase()
+}
+
 export function canonicalizeUserDataPath(userDataPath: string): string {
   if (!path.isAbsolute(userDataPath)) {
     throw new Error(`userData path must be absolute: ${userDataPath}`)
@@ -62,11 +78,11 @@ export function resolveUserDataLocation(): void {
     return
   }
 
-  const exe = getNormalizedExecutablePath()
-  const resolved = bootConfigService.get('app.user_data_path')?.[exe]
+  const locationKey = getUserDataLocationKey()
+  const resolved = bootConfigService.get('app.user_data_path')?.[locationKey]
   if (resolved && isUsableDataDir(resolved)) {
     app.setPath('userData', resolved)
-    logger.info('userData set from BootConfig', { exe, resolved })
+    logger.info('userData set from BootConfig', { locationKey, resolved })
     return
   }
 

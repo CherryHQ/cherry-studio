@@ -78,7 +78,7 @@ const startApp = async () => {
 
   // The toolkit uses the executable path in development, which can exceed Windows' AUMID limit.
   // Establish the edition identity before bootstrap creates windows or notifications.
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && !process.windowsStore) {
     app.setAppUserModelId(`${getApplicationId()}${app.isPackaged ? '' : '.Development'}`)
   }
 

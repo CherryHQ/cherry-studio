@@ -18,7 +18,7 @@ import { bootConfigService } from '@main/data/bootConfig'
 import { resolveSystemLanguage, t } from '@main/i18n'
 import { getPackageEdition } from '@main/utils/appEdition'
 
-import { getNormalizedExecutablePath } from './userDataLocation'
+import { getUserDataLocationKey } from './userDataLocation'
 
 const logger = loggerService.withContext('LegacyUpgradeGate')
 
@@ -38,7 +38,7 @@ export async function runLegacyUpgradeGate(): Promise<'handled' | 'skipped'> {
     if (!profile) return 'skipped'
     if (profile.kind === 'recover') {
       const previous = bootConfigService.get('app.user_data_path')
-      bootConfigService.set('app.user_data_path', { ...previous, [getNormalizedExecutablePath()]: profile.path })
+      bootConfigService.set('app.user_data_path', { ...previous, [getUserDataLocationKey()]: profile.path })
       try {
         bootConfigService.persist()
       } catch (error) {
