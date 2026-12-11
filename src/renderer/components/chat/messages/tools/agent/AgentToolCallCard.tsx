@@ -95,8 +95,11 @@ function AgentToolCallCardContent({
   const { t } = useTranslation()
   const failed = hasError || status === 'error'
   // An oversized failure arrives as a reference; Details reads its bounded preview for the cause.
-  const { output: deferredFault } = useToolResult(failed ? deferredOutput?.$deferredToolResult : undefined)
+  const { output: deferredFault, isLoading: faultLoading } = useToolResult(
+    failed ? deferredOutput?.$deferredToolResult : undefined
+  )
   const faultOutput = output ?? deferredFault
+  const faultPending = failed && output === undefined && faultLoading
   const rawErrorText = failed ? extractToolErrorText(faultOutput) : undefined
   const toolFault = useMemo(() => {
     if (!failed) return undefined
@@ -116,6 +119,7 @@ function AgentToolCallCardContent({
             source="agent.tool"
             operation="agent.tool.call"
             recordId={toolCallId}
+            pending={faultPending}
           />
         </div>
       </div>
