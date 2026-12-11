@@ -15,7 +15,7 @@ import {
   operationIncident,
   operationSubject
 } from './AppErrorContextService'
-import { showDetailOpenFailed } from './appErrorDetailOpen'
+import { showDetailOpenFailed } from './appErrorDetailOpenFailed'
 import { errorDetailPopupService } from './ErrorDetailPopupService'
 import { toast } from './toast'
 
