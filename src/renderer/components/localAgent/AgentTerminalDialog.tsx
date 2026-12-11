@@ -2,6 +2,9 @@ import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@cherrystudio/ui'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
+import type { InlineErrorDetailInput } from '@renderer/services/AppErrorDetailService'
 import type { TerminalConfig } from '@shared/types/codeCli'
 
 import { TerminalConfigPanel } from './TerminalConfigPanel'
@@ -20,6 +23,8 @@ export interface AgentTerminalDialogProps {
   onSelectTerminal: (terminal: string) => void
   onLaunch: () => void
   launching: boolean
+  /** The last launch failure, shown in the dialog while it stays open for a retry. */
+  failure?: InlineErrorDetailInput | null
 }
 
 export const AgentTerminalDialog: FC<AgentTerminalDialogProps> = ({
@@ -35,7 +40,8 @@ export const AgentTerminalDialog: FC<AgentTerminalDialogProps> = ({
   onSelectFolder,
   onSelectTerminal,
   onLaunch,
-  launching
+  launching,
+  failure
 }) => {
   const { t } = useTranslation()
   const canLaunch = !!directory
@@ -58,6 +64,10 @@ export const AgentTerminalDialog: FC<AgentTerminalDialogProps> = ({
           onSelectFolder={onSelectFolder}
           onSelectTerminal={onSelectTerminal}
         />
+
+        {failure ? (
+          <ErrorNotice variant="inline" title={t('code.launch.error')} detail={<ErrorDetailAction {...failure} />} />
+        ) : null}
 
         <DialogFooter className="justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onClose} disabled={launching}>
