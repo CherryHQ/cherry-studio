@@ -106,9 +106,16 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
       return
 
     const errorBody = (error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)
-    const providerCeiling =
-      body.max_tokens === budget ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, errorBody) : undefined
-    const next = providerCeiling ?? lowerBudget(errorBody, wireBudget, error.message)
+    // DeepSeek's u32 repair is endpoint-scoped (official chat completions only):
+    // a relay sharing the `deepseek-flash` model id must retain the provider's
+    // original 422 instead of entering the generic wire-maximum loop (#26443).
+    const isDeepSeekMaxTokensRepair = body.max_tokens === budget && body.model === 'deepseek-flash'
+    const providerCeiling = isDeepSeekMaxTokensRepair
+      ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, errorBody)
+      : undefined
+    const next = isDeepSeekMaxTokensRepair
+      ? providerCeiling
+      : (providerCeiling ?? lowerBudget(errorBody, wireBudget, error.message))
     if (next === undefined || next <= thinkingBudget) return
     return {
       model: current.model,
