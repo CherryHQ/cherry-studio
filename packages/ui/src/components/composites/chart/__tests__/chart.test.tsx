@@ -146,7 +146,9 @@ describe('Chart pie empty state', () => {
     rerender(
       <Chart type="pie" ariaLabel="Daily spending" data={nextData} timeline={{ currentIndex: 0, frames: nextFrames }} />
     )
-    expect(getChart().getOption()).toHaveProperty('legend.0.selected', { A: false, B: false })
     expect(screen.queryByRole('status')).toBeNull()
+
+    dispatchAction({ type: 'legendUnSelect', name: 'C' })
+    expect(screen.getByRole('status')).toBeTruthy()
   })
 })
