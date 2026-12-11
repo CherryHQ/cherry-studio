@@ -466,6 +466,24 @@ describe('McpRuntimeService connection ownership', () => {
     await removed
     expect(create).not.toHaveBeenCalled()
   })
+
+  it('cleans up live connections and caches via cleanupRemovedServer after DB row is already deleted', async () => {
+    const service = new McpRuntimeService()
+    const close = vi.fn().mockResolvedValue(undefined)
+    ;(service as any).connections.set(service.getServerKey(server), { health: vi.fn(), close })
+    service.setServerStatus(server.id, 'connected')
+
+    getByIdMock.mockImplementation(() => {
+      throw new Error(`McpServer ${server.id} not found`)
+    })
+
+    await service.cleanupRemovedServer(server)
+
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(deleteServerMock).not.toHaveBeenCalled()
+    expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith(server.id)
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}` as any)).toBeUndefined()
+  })
 })
 
 describe('McpRuntimeService tools/list legacy fallback', () => {
@@ -1037,6 +1055,43 @@ describe('McpRuntimeService connect retry gate', () => {
     expect(service.getServerKey({ ...server, type: 'stdio' })).not.toBe(
       service.getServerKey({ ...server, type: 'streamableHttp' })
     )
+  })
+
+  it('invalidates server key and closes active stdio connection when cwd changes', async () => {
+    const service = new McpRuntimeService()
+    await (service as any).onInit()
+
+    const initialServer: McpServer = {
+      id: 'server-cwd-1',
+      name: 'Plugin Stdio',
+      type: 'stdio',
+      command: 'node',
+      args: ['-e', '0'],
+      cwd: '/tmp/plugin-data/v1',
+      isActive: true
+    }
+    const updatedServer: McpServer = {
+      ...initialServer,
+      cwd: '/tmp/plugin-data/v2'
+    }
+
+    expect(service.getServerKey(updatedServer)).not.toBe(service.getServerKey(initialServer))
+
+    const existing = { close: vi.fn().mockResolvedValue(undefined) }
+    ;(service as any).connections.set(service.getServerKey(initialServer), existing)
+
+    try {
+      getByIdMock.mockReturnValue(updatedServer)
+      const [onChanged] = onServerChangedMock.mock.calls.at(-1)!
+      onChanged(initialServer.id)
+
+      await vi.waitFor(() => {
+        expect(existing.close).toHaveBeenCalledTimes(1)
+      })
+      expect((service as any).connections.size).toBe(0)
+    } finally {
+      await service.stopServer(initialServer.id)
+    }
   })
 
   it('uses a distinct secret-free key when the API key changes', () => {
