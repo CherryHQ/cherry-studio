@@ -642,24 +642,42 @@ export function discardsGitWorktree(command: CommandSemantics): boolean {
   )
 }
 
+function isStdinForwardingCat(command: CommandSemantics | undefined): boolean {
+  if (!command || command.executable !== 'cat' || command.incomplete || command.elevated) return false
+  let afterDoubleDash = false
+  for (const { value } of command.args) {
+    if (value === undefined) return false
+    if (!afterDoubleDash && value === '--') {
+      afterDoubleDash = true
+      continue
+    }
+    if (value === '-') continue
+    if (!afterDoubleDash && value === '-u') continue
+    return false
+  }
+  return true
+}
+
+function followCatForwarding(pipeline: readonly ExecutableCommand[], startIndex: number): CommandSemantics | undefined {
+  let index = startIndex
+  while (index < pipeline.length) {
+    const command = interpretCommand(pipeline[index++])
+    if (!command) return undefined
+    if (!isStdinForwardingCat(command) || index === pipeline.length) return command
+  }
+  return undefined
+}
+
 /** Follow only a known byte-preserving cat stage; other programs do not prove where the body goes. */
 export function findHeredocConsumer(
   analysis: CommandAnalysis,
   heredoc: Pick<CommandHeredoc, 'owner' | 'pipeline' | 'range'>
 ): CommandSemantics | undefined {
   const pipeline = analysis.commands.filter((node) => node.pipeline === heredoc.pipeline)
-  let index = pipeline.findIndex(
+  const index = pipeline.findIndex(
     (node) => node.range.start === heredoc.owner && node.range.source === heredoc.range.source
   )
-  if (index < 0) return undefined
-  while (index < pipeline.length) {
-    const command = interpretCommand(pipeline[index++])
-    if (!command) return undefined
-    if (command.executable !== 'cat' || command.args.some(({ value }) => value !== '-' && value !== '-u'))
-      return command
-    if (index === pipeline.length) return command
-  }
-  return undefined
+  return index < 0 ? undefined : followCatForwarding(pipeline, index)
 }
 
 /** Whether `redirect` applies to `target` directly, via an enclosing compound node, or through byte-preserving `cat` stages. */
@@ -671,7 +689,16 @@ export function redirectionTargetsCommand(
   if (redirect.pipeline !== target.pipeline || redirect.range.source !== target.range.source) return false
   if (redirect.owner !== undefined) return findHeredocConsumer(analysis, redirect)?.node === target
   if (redirect.ownerRange) {
-    return target.range.start >= redirect.ownerRange.start && target.range.end <= redirect.ownerRange.end
+    if (target.range.start >= redirect.ownerRange.start && target.range.end <= redirect.ownerRange.end) return true
+    const pipeline = analysis.commands.filter(
+      (node) => node.pipeline === redirect.pipeline && node.range.source === redirect.range.source
+    )
+    const owned = pipeline.filter(
+      (node) => node.range.start >= redirect.ownerRange!.start && node.range.end <= redirect.ownerRange!.end
+    )
+    if (owned.length === 0 || !owned.every((node) => isStdinForwardingCat(interpretCommand(node)))) return false
+    const nextIndex = pipeline.indexOf(owned.at(-1)!) + 1
+    return nextIndex < pipeline.length && followCatForwarding(pipeline, nextIndex)?.node === target
   }
   return true
 }

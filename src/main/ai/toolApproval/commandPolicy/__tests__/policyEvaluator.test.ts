@@ -459,6 +459,16 @@ describe('structured command policy', () => {
     expect((await evaluate("echo ignored <<< 'rm file' | bash", 'assistant')).effect).toBe('ask')
     expect((await evaluate("cat file <<< 'rm file' | bash", 'assistant')).effect).toBe('ask')
     expect((await evaluate("cat <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("cat -- <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("cat -u -- - <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("cat -- file <<< 'rm file' | bash", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("cat -- -u <<< 'rm file' | bash", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("{ cat; } <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("(cat) <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("{ cat --; } <<< 'rm file' | cat | bash", 'assistant')).effect).toBe('deny')
+    expect((await resolveInvocationCommands("{ echo 'rm file'; cat; } <<< 'echo ok' | bash", 'bash')).complete).toBe(
+      false
+    )
     expect((await evaluate("cat <<< 'rm file' | cat | bash", 'assistant')).effect).toBe('deny')
     expect((await evaluate("echo hi | bash >/dev/null <<< 'rm file'", 'assistant')).effect).toBe('deny')
     expect((await evaluate("{ bash; } <<< 'rm file'", 'assistant')).effect).toBe('deny')
