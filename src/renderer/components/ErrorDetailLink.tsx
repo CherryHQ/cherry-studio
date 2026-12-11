@@ -27,7 +27,7 @@ export function ErrorDetailLink({
       aria-expanded={expanded}
       className={cn(
         'h-auto min-h-0 cursor-pointer gap-0.5 rounded-sm px-0 text-foreground-tertiary shadow-none dark:text-foreground-tertiary',
-        'hover:text-foreground hover:no-underline focus-visible:text-foreground group-hover:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground',
+        'hover:text-foreground hover:no-underline focus-visible:text-foreground group-hover:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground dark:group-hover:text-foreground',
         className
       )}
       onClick={onClick}>
