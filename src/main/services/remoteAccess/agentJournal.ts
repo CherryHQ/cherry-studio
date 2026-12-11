@@ -503,6 +503,10 @@ export class SessionJournal {
     const keys = new Set(parts.flatMap(({ values }) => values.map(({ part }) => part.partId)))
     for (const key of listener.projectedPartIds.keys())
       if (key.startsWith(`${messageId}:`) && !keys.has(key)) listener.projectedPartIds.delete(key)
+    for (const key of listener.slotProjectedKeys.keys())
+      if (key.startsWith(`${messageId}:`)) listener.slotProjectedKeys.delete(key)
+    for (const key of listener.placementAnchors.keys())
+      if (key.startsWith(`${messageId}:`)) listener.placementAnchors.delete(key)
     for (const key of keys)
       if (!listener.projectedPartIds.has(key)) listener.projectedPartIds.set(key, `${messageId}:view:${randomUUID()}`)
     const selected = new Set([...keys].map((key) => listener.projectedPartIds.get(key)!))
@@ -522,12 +526,18 @@ export class SessionJournal {
     }
     let after: string | null = null
     for (const { source, key, values } of parts) {
+      const slotKeys = values.map(({ part }) => part.partId)
       for (const value of values) {
         const id = listener.projectedPartIds.get(value.part.partId)!
         this.publishProjectedPart(messageId, id, value, source, after)
         after = id
       }
-      if (!values.length && after) listener.projectedPartIds.set(key, after)
+      if (slotKeys.length > 0) {
+        listener.slotProjectedKeys.set(key, new Set(slotKeys))
+      } else {
+        listener.slotProjectedKeys.delete(key)
+        if (after) listener.placementAnchors.set(key, after)
+      }
       this.observeTool(execution, source)
     }
     this.settleApprovals(execution)
@@ -551,6 +561,8 @@ export class SessionJournal {
         if (id) return
         const partId = `${messageId}:view:${randomUUID()}`
         ids.set(key, partId)
+        listener.slotProjectedKeys.set(key, new Set([key]))
+        listener.placementAnchors.delete(key)
         this.createPart(messageId, {
           partId,
           revision: this.next(),
@@ -571,23 +583,27 @@ export class SessionJournal {
       case 'part-put': {
         const nextValues = projectMessagePart(change.part, key, this.next())
         const nextKeys = new Set(nextValues.map(({ part }) => part.partId))
-        let after = ids.get(`${key}:in`)
-        for (const [mappedKey, mappedPartId] of [...ids.entries()]) {
-          if (mappedKey !== key && !mappedKey.startsWith(`${key}:`)) continue
-          if (nextKeys.has(mappedKey)) continue
-          ids.delete(mappedKey)
-          if (!this.projection.parts[mappedPartId] || [...ids.values()].includes(mappedPartId)) continue
-          this.append({
-            kind: 'part.removed',
-            payload: {
-              messageId,
-              partId: mappedPartId,
-              baseRevision: this.projection.parts[mappedPartId].revision,
-              revision: this.next(),
-              messageBaseRevision: this.projection.messages[messageId].revision,
-              messageRevision: this.next()
-            }
-          })
+        const anchor = ids.get(`${key}:in`) ?? listener.placementAnchors.get(key)
+        let after = anchor && this.projection.parts[anchor] ? anchor : undefined
+        const prevKeys = listener.slotProjectedKeys.get(key)
+        if (prevKeys) {
+          for (const mappedKey of prevKeys) {
+            if (nextKeys.has(mappedKey)) continue
+            const mappedPartId = ids.get(mappedKey)
+            ids.delete(mappedKey)
+            if (!mappedPartId || !this.projection.parts[mappedPartId]) continue
+            this.append({
+              kind: 'part.removed',
+              payload: {
+                messageId,
+                partId: mappedPartId,
+                baseRevision: this.projection.parts[mappedPartId].revision,
+                revision: this.next(),
+                messageBaseRevision: this.projection.messages[messageId].revision,
+                messageRevision: this.next()
+              }
+            })
+          }
         }
         for (const value of nextValues) {
           const partKey = value.part.partId
@@ -595,6 +611,12 @@ export class SessionJournal {
           ids.set(partKey, partId)
           this.publishProjectedPart(messageId, partId, value, change.part, after)
           after = partId
+        }
+        if (nextKeys.size > 0) {
+          listener.slotProjectedKeys.set(key, nextKeys)
+          listener.placementAnchors.delete(key)
+        } else {
+          listener.slotProjectedKeys.delete(key)
         }
         this.observeTool(execution, change.part)
         this.settleApprovals(execution)
@@ -1197,6 +1219,8 @@ class RemoteAgentListener implements StreamListener {
   readonly terminalPhase = 'cleanup' as const
   current = true
   readonly projectedPartIds = new Map<string, string>()
+  readonly slotProjectedKeys = new Map<string, Set<string>>()
+  readonly placementAnchors = new Map<string, string>()
   private projected = false
   private pending?: PendingDelta
   private pendingStartedAt = 0

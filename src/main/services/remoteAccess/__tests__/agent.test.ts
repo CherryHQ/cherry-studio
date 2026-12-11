@@ -2511,6 +2511,103 @@ describe('remote agent access', () => {
     })
   })
 
+  it('emits part.removed immediately when late-join snapshot has trailing hidden slot aliasing text part and live part-put withdraws text slot', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const textPart = { type: 'text' as const, text: 'Transient reply', state: 'done' as const }
+    const hiddenSlot = {
+      type: 'file' as const,
+      mediaType: 'application/octet-stream',
+      url: '',
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as Extract<CherryMessagePart, { type: 'file' }>
+
+    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
+    for (const listener of listeners) {
+      listener.content?.snapshot(
+        { id: answerId, role: 'assistant', partIds: ['slot-text', 'slot-img'], parts: [textPart, hiddenSlot] },
+        'messages'
+      )
+    }
+
+    const checkpoint = journal.capture()
+    const baseline = installAgentCheckpoint(checkpoint.descriptor, checkpoint.pages, {}, integrity)
+    if (!baseline.ok) throw new Error(baseline.reason)
+    expect(baseline.projection.messages[answerId].partIds).toHaveLength(1)
+
+    for (const listener of listeners) {
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-text',
+        part: hiddenSlot
+      })
+    }
+
+    const events = journal.eventsAfter(Number(baseline.cursor.seq), Infinity)
+    expect(events.some((event) => event.kind === 'part.removed')).toBe(true)
+
+    const batch: AgentEventBatch = { subscriptionId: 'test', sessionId, streamEpoch: journal.epoch, events }
+    const applied = applyAgentEvents(baseline.projection, batch, {}, integrity)
+    if (!applied.ok) throw new Error(applied.reason)
+    expect(applied.projection.messages[answerId].partIds).toHaveLength(0)
+  })
+
+  it('updates streamed terminal part-put without scanning unrelated projectedPartIds entries', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const toolPart = (stdout: string) =>
+      ({
+        type: 'dynamic-tool',
+        toolCallId: 'term-1',
+        toolName: 'Bash',
+        state: 'output-available',
+        input: { command: 'echo ok' },
+        output: stdout,
+        callProviderMetadata: {
+          cherry: {
+            tool: {
+              version: 1,
+              kind: 'core',
+              toolKey: 'bash',
+              input: { command: 'echo ok' },
+              output: { stdout }
+            }
+          }
+        }
+      }) as unknown as Extract<CherryMessagePart, { type: 'dynamic-tool' }>
+
+    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
+    for (const listener of listeners) {
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-term',
+        part: toolPart('line-1\n')
+      })
+      const ids = (listener as unknown as { projectedPartIds: Map<string, string> }).projectedPartIds
+      for (let i = 0; i < 10_000; i++) ids.set(`other:part:${i}`, `other:view:${i}`)
+      const entriesSpy = vi.spyOn(ids, 'entries')
+      const valuesSpy = vi.spyOn(ids, 'values')
+      const keysSpy = vi.spyOn(ids, 'keys')
+      const iterSpy = vi.spyOn(ids, Symbol.iterator)
+
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-term',
+        part: toolPart('line-1\nline-2\n')
+      })
+
+      expect(entriesSpy).not.toHaveBeenCalled()
+      expect(valuesSpy).not.toHaveBeenCalled()
+      expect(keysSpy).not.toHaveBeenCalled()
+      expect(iterSpy).not.toHaveBeenCalled()
+    }
+  })
+
   it('projects replacement views in order and replays removals without reviving old content', async () => {
     const journal = hub.journal(sessionId)
     await journal.startRun('hi', 'agent-1', () => {})
