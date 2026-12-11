@@ -44,7 +44,6 @@ const MCP_SERVER_MUTABLE_FIELDS = {
   sortOrder: true,
   isActive: true,
   installSource: true,
-  sourcePluginId: true,
   isTrusted: true,
   trustedAt: true,
   installedAt: true

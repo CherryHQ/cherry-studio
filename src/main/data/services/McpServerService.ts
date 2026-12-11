@@ -11,6 +11,7 @@ import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
@@ -41,6 +42,27 @@ function rowToMcpServer(row: typeof mcpServerTable.$inferSelect): McpServer {
     createdAt: timestampToISO(row.createdAt),
     updatedAt: timestampToISO(row.updatedAt)
   }
+}
+
+export interface PluginProjectedMcpServerInput {
+  readonly name: string
+  readonly type: 'stdio' | 'sse' | 'streamableHttp'
+  readonly isActive: boolean
+  readonly command?: string
+  readonly args?: readonly string[]
+  readonly env?: Readonly<Record<string, string>>
+  readonly cwd?: string
+  readonly baseUrl?: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly reference: string
+  readonly sourcePluginId: string
+}
+
+function sanitizeClientServerDto<T extends Record<string, unknown>>(dto: T): Omit<T, 'sourcePluginId'> {
+  if (!('sourcePluginId' in dto)) return dto
+  const copy = { ...dto }
+  delete copy.sourcePluginId
+  return copy
 }
 
 export class McpServerService {
@@ -152,7 +174,7 @@ export class McpServerService {
   create(dto: CreateMcpServerDto): McpServer {
     this.validateName(dto.name)
 
-    const { sortOrder, isActive, ...rest } = dto
+    const { sortOrder, isActive, ...rest } = sanitizeClientServerDto(dto)
 
     const [row] = this.db
       .insert(mcpServerTable)
@@ -207,7 +229,8 @@ export class McpServerService {
       // Names are display labels, as in create() and update(): duplicates are accepted.
       for (const dto of dtos) this.validateName(dto.name)
 
-      return dtos.map(({ sortOrder, isActive, ...rest }) => {
+      return dtos.map((dto) => {
+        const { sortOrder, isActive, ...rest } = sanitizeClientServerDto(dto)
         const [row] = tx
           .insert(mcpServerTable)
           .values({
@@ -238,7 +261,8 @@ export class McpServerService {
       const existing = rowToMcpServer(existingRow)
       this.validateName(dto.name ?? existing.name)
 
-      const updates = Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined)) as Partial<
+      const safeDto = sanitizeClientServerDto(dto)
+      const updates = Object.fromEntries(Object.entries(safeDto).filter(([, v]) => v !== undefined)) as Partial<
         typeof mcpServerTable.$inferInsert
       >
       const [row] = tx.update(mcpServerTable).set(updates).where(eq(mcpServerTable.id, id)).returning().all()
@@ -249,6 +273,96 @@ export class McpServerService {
     logger.info('Updated MCP server', { id, changes: Object.keys(dto) })
 
     return result
+  }
+
+  /** Internal-only transaction helpers for plugin-projected MCP rows (`sourcePluginId` stays off client DTOs). */
+  createPluginProjectedTx(tx: DbOrTx, input: PluginProjectedMcpServerInput): McpServer {
+    this.validateName(input.name)
+    const [row] = tx
+      .insert(mcpServerTable)
+      .values({
+        name: input.name,
+        type: input.type,
+        isActive: input.isActive,
+        command: input.command ?? null,
+        args: input.args ? [...input.args] : null,
+        env: input.env ? { ...input.env } : null,
+        cwd: input.cwd ?? null,
+        baseUrl: input.baseUrl ?? null,
+        headers: input.headers ? { ...input.headers } : null,
+        reference: input.reference,
+        installSource: 'plugin',
+        sourcePluginId: input.sourcePluginId,
+        sortOrder: 0
+      })
+      .returning()
+      .all()
+    return rowToMcpServer(row)
+  }
+
+  /** Replace all package-managed fields explicitly (setting omitted ones to NULL) while keeping user settings. */
+  updatePluginProjectedTx(tx: DbOrTx, id: string, input: PluginProjectedMcpServerInput): McpServer {
+    this.validateName(input.name)
+    const [row] = tx
+      .update(mcpServerTable)
+      .set({
+        name: input.name,
+        type: input.type,
+        isActive: input.isActive,
+        command: input.command ?? null,
+        args: input.args ? [...input.args] : null,
+        env: input.env ? { ...input.env } : null,
+        cwd: input.cwd ?? null,
+        baseUrl: input.baseUrl ?? null,
+        headers: input.headers ? { ...input.headers } : null,
+        reference: input.reference,
+        installSource: 'plugin',
+        sourcePluginId: input.sourcePluginId,
+        updatedAt: Date.now()
+      })
+      .where(eq(mcpServerTable.id, id))
+      .returning()
+      .all()
+    if (!row) {
+      throw DataApiErrorFactory.notFound('McpServer', id)
+    }
+    return rowToMcpServer(row)
+  }
+
+  restorePluginProjectedTx(tx: DbOrTx, id: string, snapshot: McpServer): McpServer {
+    const [row] = tx
+      .update(mcpServerTable)
+      .set({
+        name: snapshot.name,
+        type: snapshot.type ?? null,
+        isActive: snapshot.isActive,
+        command: snapshot.command ?? null,
+        args: snapshot.args ? [...snapshot.args] : null,
+        env: snapshot.env ? { ...snapshot.env } : null,
+        cwd: snapshot.cwd ?? null,
+        baseUrl: snapshot.baseUrl ?? null,
+        headers: snapshot.headers ? { ...snapshot.headers } : null,
+        reference: snapshot.reference ?? null,
+        installSource: snapshot.installSource ?? null,
+        sourcePluginId: snapshot.sourcePluginId ?? null,
+        updatedAt: Date.now()
+      })
+      .where(eq(mcpServerTable.id, id))
+      .returning()
+      .all()
+    if (!row) {
+      throw DataApiErrorFactory.notFound('McpServer', id)
+    }
+    return rowToMcpServer(row)
+  }
+
+  deleteTx(tx: DbOrTx, id: string): void {
+    agentService.removeMcpFromAllAgentsTx(tx, id)
+    tx.delete(mcpServerTable).where(eq(mcpServerTable.id, id)).run()
+  }
+
+  notifyChanged(id: string): void {
+    this._onChanged.fire(id)
   }
 
   /**

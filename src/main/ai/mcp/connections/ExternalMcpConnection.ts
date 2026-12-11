@@ -1,5 +1,7 @@
 import { EventEmitter } from 'events'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 
 import {
   SdkError,
@@ -17,6 +19,7 @@ import { net } from 'electron'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
+import { isOutsidePath } from '@main/utils/file'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
 import { removeEnvProxy } from '@main/utils/processRunner'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
@@ -223,6 +226,15 @@ export async function createExternalMcpConnection({
     if (launch.command.includes('bun')) removeEnvProxy(loginShellEnv)
 
     const cwd = server.cwd || server.dxtPath
+    if (server.installSource === 'plugin' && server.sourcePluginId) {
+      const pluginDataDir = path.resolve(application.getPath('feature.plugins.data', server.sourcePluginId))
+      const relCwd = cwd ? path.relative(pluginDataDir, path.resolve(cwd)) : null
+      if (relCwd !== null && !isOutsidePath(relCwd)) {
+        await fs.promises.mkdir(path.resolve(cwd!), { recursive: true })
+      } else if (serverEnv.PLUGIN_DATA && path.resolve(serverEnv.PLUGIN_DATA) === pluginDataDir) {
+        await fs.promises.mkdir(pluginDataDir, { recursive: true })
+      }
+    }
     const parameters: StdioServerParameters = {
       command: launch.command,
       args: launch.args,

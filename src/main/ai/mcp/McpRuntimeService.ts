@@ -342,6 +342,7 @@ export class McpRuntimeService extends BaseService {
           args: Array.isArray(server.args) ? server.args : [],
           registryUrl: server.registryUrl,
           dxtPath: server.dxtPath,
+          cwd: server.cwd || server.dxtPath,
           env: server.env,
           headers: server.headers
         })

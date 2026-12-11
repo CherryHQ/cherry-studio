@@ -7,6 +7,34 @@ export interface SyncPluginSkillsResult {
   readonly count: number
 }
 
+export interface PreparedPluginSkillsProjection extends SyncPluginSkillsResult {
+  commit(): Promise<void>
+  rollback(): Promise<void>
+}
+
+export async function preparePluginSkillsProjection(
+  pluginId: string,
+  skills: readonly ParsedPluginSkill[],
+  sourceUrl: string | null,
+  enabled: boolean
+): Promise<PreparedPluginSkillsProjection> {
+  const prepared = await skillService.preparePluginSkillsSync(
+    pluginId,
+    skills.map((skill) => ({
+      folderName: skill.id,
+      sourceDir: skill.absoluteDir,
+      sourceUrl
+    })),
+    enabled
+  )
+  return {
+    skillIds: prepared.skills.map((s) => s.id),
+    count: prepared.skills.length,
+    commit: () => prepared.commit(),
+    rollback: () => prepared.rollback()
+  }
+}
+
 /**
  * Projects a plugin package's discovered skills into `SkillService` (and therefore
  * `agent_global_skill` + managed `Data/Skills` + Claude mirror).
@@ -17,18 +45,13 @@ export async function syncPluginSkillsProjection(
   sourceUrl: string | null,
   enabled: boolean
 ): Promise<SyncPluginSkillsResult> {
-  const installed = await skillService.syncPluginSkills(
-    pluginId,
-    skills.map((skill) => ({
-      folderName: skill.id,
-      sourceDir: skill.absoluteDir,
-      sourceUrl
-    })),
-    enabled
-  )
-  return {
-    skillIds: installed.map((s) => s.id),
-    count: installed.length
+  const prepared = await preparePluginSkillsProjection(pluginId, skills, sourceUrl, enabled)
+  try {
+    await prepared.commit()
+    return { skillIds: prepared.skillIds, count: prepared.count }
+  } catch (error) {
+    await prepared.rollback()
+    throw error
   }
 }
 

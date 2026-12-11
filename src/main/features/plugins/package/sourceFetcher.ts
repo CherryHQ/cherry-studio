@@ -3,18 +3,36 @@ import * as path from 'node:path'
 
 import { loggerService } from '@logger'
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
-import { executeCommand } from '@main/utils/processRunner'
+import { isOutsidePath } from '@main/utils/file'
+import {
+  CommandFailedError,
+  CommandOutputLimitError,
+  crossPlatformSpawn,
+  killProcessTree
+} from '@main/utils/processRunner'
 import { fetchRemoteFile } from '@main/utils/remoteFetch'
 import { getShellEnv } from '@main/utils/shellEnv'
+import { assertNoFoldedPathCollisions } from '@main/utils/zipSafety'
 
-import { assertPluginDirectoryWithinLimits, extractPluginZip, unwrapSingleTopLevelDir } from './archive'
-import { resolveContainedPath } from './containment'
+import {
+  assertPluginDirectoryWithinLimits,
+  extractPluginZip,
+  MAX_PLUGIN_PACKAGE_FILES,
+  MAX_PLUGIN_PACKAGE_SIZE,
+  type PluginDirectoryLimits,
+  unwrapSingleTopLevelDir
+} from './archive'
+import { resolveContainedLexicalPath, resolveContainedPath, sanitizeStagedPackageTree } from './containment'
 
 const logger = loggerService.withContext('PluginSourceFetcher')
 
 const SKIPPED_COPY_DIRS = new Set(['.git', 'node_modules'])
 const MAX_DOWNLOAD_BYTES = 150 * 1024 * 1024 // 150 MB
 const GIT_CLONE_TIMEOUT_MS = 120_000
+const MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024
+const GIT_WATCHDOG_INTERVAL_MS = 50
+
+export type PluginFetchLimits = PluginDirectoryLimits
 
 export type PluginInstallSourceInput =
   | { readonly kind: 'url'; readonly target: string }
@@ -36,6 +54,20 @@ interface ParsedGitHubRepoUrl {
   readonly subpath?: string
   readonly cloneUrl: string
   readonly canonicalUrl: string
+}
+
+interface CopyBudget {
+  files: number
+  bytes: number
+  readonly maxFiles: number
+  readonly maxBytes: number
+}
+
+function resolveLimits(limits?: PluginFetchLimits): { maxBytes: number; maxFiles: number } {
+  return {
+    maxBytes: limits?.maxBytes ?? MAX_PLUGIN_PACKAGE_SIZE,
+    maxFiles: limits?.maxFiles ?? MAX_PLUGIN_PACKAGE_FILES
+  }
 }
 
 function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
@@ -99,7 +131,7 @@ function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
   }
 }
 
-async function copyLocalDirectorySafe(srcDir: string, destDir: string): Promise<void> {
+async function copyLocalDirectorySafe(srcDir: string, destDir: string, budget: CopyBudget): Promise<void> {
   await fs.promises.mkdir(destDir, { recursive: true })
   const entries = await fs.promises.readdir(srcDir, { withFileTypes: true })
   for (const entry of entries) {
@@ -112,68 +144,330 @@ async function copyLocalDirectorySafe(srcDir: string, destDir: string): Promise<
       continue
     }
     if (stat.isDirectory()) {
-      await copyLocalDirectorySafe(srcPath, destPath)
+      await copyLocalDirectorySafe(srcPath, destPath, budget)
     } else if (stat.isFile()) {
+      if (budget.files + 1 > budget.maxFiles) {
+        throw new Error(`Plugin package exceeds the ${budget.maxFiles}-file limit during staging`)
+      }
+      if (budget.bytes + stat.size > budget.maxBytes) {
+        throw new Error(`Plugin package exceeds the ${budget.maxBytes}-byte limit during staging`)
+      }
       await fs.promises.copyFile(srcPath, destPath)
       await fs.promises.chmod(destPath, stat.mode)
+      budget.files += 1
+      budget.bytes += stat.size
     }
   }
 }
 
-async function fetchViaGitClone(
+async function measureDirectoryBytes(rootDir: string): Promise<number> {
+  let total = 0
+  const walk = async (dir: string): Promise<void> => {
+    let entries: fs.Dirent[]
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name)
+      const stat = await fs.promises.lstat(fullPath).catch(() => null)
+      if (!stat || stat.isSymbolicLink()) continue
+      if (stat.isDirectory()) {
+        await walk(fullPath)
+      } else if (stat.isFile()) {
+        total += stat.size
+      }
+    }
+  }
+  await walk(rootDir)
+  return total
+}
+
+async function runBoundedGit(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  options?: {
+    readonly signal?: AbortSignal
+    readonly monitorDir?: string
+    readonly maxStagingBytes?: number
+  }
+): Promise<string> {
+  if (options?.signal?.aborted) {
+    throw new Error('Plugin fetch cancelled')
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    const child = crossPlatformSpawn('git', args, { env })
+    const stdoutChunks: Buffer[] = []
+    const stderrChunks: Buffer[] = []
+    let outputBytes = 0
+    let abortError: Error | undefined
+    let finished = false
+    let checkingDisk = false
+
+    const cleanupTimers = () => {
+      clearTimeout(timeoutId)
+      if (watchdogId) clearInterval(watchdogId)
+      options?.signal?.removeEventListener('abort', onAbort)
+    }
+
+    const terminate = (err: Error) => {
+      if (finished || abortError) return
+      abortError = err
+      killProcessTree(child)
+    }
+
+    const onAbort = () => terminate(new Error('Plugin fetch cancelled'))
+    options?.signal?.addEventListener('abort', onAbort, { once: true })
+
+    const timeoutId = setTimeout(() => {
+      terminate(new Error(`Git command timed out after ${GIT_CLONE_TIMEOUT_MS}ms`))
+    }, GIT_CLONE_TIMEOUT_MS)
+
+    const watchdogId =
+      options?.monitorDir && options.maxStagingBytes !== undefined
+        ? setInterval(() => {
+            if (checkingDisk || finished || abortError) return
+            checkingDisk = true
+            void measureDirectoryBytes(options.monitorDir!)
+              .then((bytes) => {
+                if (!finished && bytes > options.maxStagingBytes!) {
+                  terminate(
+                    new Error(
+                      `Plugin git staging (${bytes} bytes) exceeded the ${options.maxStagingBytes}-byte ceiling`
+                    )
+                  )
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                checkingDisk = false
+              })
+          }, GIT_WATCHDOG_INTERVAL_MS)
+        : undefined
+
+    const collect = (bucket: Buffer[], chunk: Buffer | string) => {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+      outputBytes += buf.length
+      if (outputBytes > MAX_GIT_OUTPUT_BYTES) {
+        terminate(new CommandOutputLimitError(MAX_GIT_OUTPUT_BYTES))
+        return
+      }
+      bucket.push(buf)
+    }
+
+    child.stdout?.on('data', (chunk) => collect(stdoutChunks, chunk))
+    child.stderr?.on('data', (chunk) => collect(stderrChunks, chunk))
+    child.on('error', (error) => {
+      if (finished) return
+      finished = true
+      cleanupTimers()
+      reject(error)
+    })
+    child.on('close', (code) => {
+      if (finished) return
+      finished = true
+      cleanupTimers()
+      if (abortError) {
+        reject(abortError)
+        return
+      }
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8')
+      const stderr = Buffer.concat(stderrChunks).toString('utf8')
+      if (code === 0) {
+        resolve(stdout)
+      } else {
+        reject(new CommandFailedError(code ?? 1, stdout, stderr))
+      }
+    })
+  })
+}
+
+async function resolveGitSubtreeOid(
+  repoGitDir: string,
+  subpath: string,
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal
+): Promise<string> {
+  const normalizedSubpath = subpath.replace(/^\/+|\/+$/g, '')
+  const output = await runBoundedGit(
+    ['--git-dir', repoGitDir, 'ls-tree', '-z', '--full-tree', 'FETCH_HEAD', '--', `:(top,literal)${normalizedSubpath}`],
+    env,
+    { signal }
+  )
+  const records = output.split('\0').filter(Boolean)
+  if (records.length !== 1) {
+    throw new Error(`Subpath "${subpath}" was not found inside repository`)
+  }
+  const tab = records[0].indexOf('\t')
+  if (tab === -1) {
+    throw new Error(`Subpath "${subpath}" was not found inside repository`)
+  }
+  const [, type, oid] = records[0].slice(0, tab).trim().split(/\s+/)
+  if (type !== 'tree' || !oid) {
+    throw new Error(`Subpath "${subpath}" is not a directory inside repository`)
+  }
+  return oid
+}
+
+export async function fetchViaGitClone(
   cloneUrl: string,
   ref: string | undefined,
   cloneDir: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: {
+    readonly subpath?: string
+    readonly limits?: PluginFetchLimits
+  }
 ): Promise<string | null> {
   if (signal?.aborted) {
     throw new Error('Plugin fetch cancelled')
   }
+
+  const { maxBytes, maxFiles } = resolveLimits(options?.limits)
+  const maxStagingBytes = maxBytes + Math.max(64 * 1024, Math.ceil(maxBytes * 0.25))
   const baseEnv = await getShellEnv(signal)
   const env: NodeJS.ProcessEnv = {
     ...baseEnv,
     ...getProxyEnvironment(),
-    GIT_TERMINAL_PROMPT: '0'
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_LFS_SKIP_SMUDGE: '1',
+    GIT_ASKPASS: '',
+    GCM_INTERACTIVE: 'never'
   }
-  const args = ['clone', '--depth', '1']
-  if (ref) {
-    args.push('--branch', ref)
-  }
-  args.push(cloneUrl, cloneDir)
 
-  await executeCommand('git', args, {
-    env,
-    timeout: GIT_CLONE_TIMEOUT_MS,
-    maxOutputBytes: 1024 * 1024
-  })
+  const stagingParent = path.dirname(cloneDir)
+  await fs.promises.mkdir(stagingParent, { recursive: true })
+  const repoGitDir = await fs.promises.mkdtemp(path.join(stagingParent, 'repo-'))
+  const objectsDir = path.join(repoGitDir, 'objects')
 
-  let commitSha: string | null = null
   try {
-    const sha = await executeCommand('git', ['-C', cloneDir, 'rev-parse', 'HEAD'], {
-      env,
-      timeout: 10_000,
-      maxOutputBytes: 4096
-    })
-    commitSha = sha.trim() || null
-  } catch {
-    commitSha = null
-  }
+    await runBoundedGit(['init', '--bare', '--quiet', repoGitDir], env, { signal })
 
-  // Strip .git metadata from staged package
-  await fs.promises.rm(path.join(cloneDir, '.git'), { recursive: true, force: true })
-  return commitSha
+    const fetchTarget = ref ?? 'HEAD'
+    const baseFetchArgs = ['--git-dir', repoGitDir, 'fetch', '--quiet', '--depth', '1', '--no-tags']
+    try {
+      await runBoundedGit([...baseFetchArgs, `--filter=blob:limit=${maxBytes + 1}`, '--', cloneUrl, fetchTarget], env, {
+        signal,
+        monitorDir: objectsDir,
+        maxStagingBytes
+      })
+    } catch (filterError) {
+      if (
+        signal?.aborted ||
+        (filterError instanceof Error && /staging.*exceeded|limit|cancelled/i.test(filterError.message))
+      ) {
+        throw filterError
+      }
+      // Fall back for hosts or local repositories with uploadpack.allowFilter disabled while keeping active disk budget enforcement
+      await fs.promises.rm(repoGitDir, { recursive: true, force: true })
+      await runBoundedGit(['init', '--bare', '--quiet', repoGitDir], env, { signal })
+      await runBoundedGit([...baseFetchArgs, '--', cloneUrl, fetchTarget], env, {
+        signal,
+        monitorDir: objectsDir,
+        maxStagingBytes
+      })
+    }
+
+    const treeOid = options?.subpath
+      ? await resolveGitSubtreeOid(repoGitDir, options.subpath, env, signal)
+      : (await runBoundedGit(['--git-dir', repoGitDir, 'rev-parse', 'FETCH_HEAD^{tree}'], env, { signal })).trim()
+
+    // Reject repositories containing filtered (oversized) blobs without downloading them
+    const missingOutput = await runBoundedGit(
+      ['--git-dir', repoGitDir, 'rev-list', '--objects', '--missing=print', treeOid],
+      env,
+      { signal }
+    )
+    if (missingOutput.split('\n').some((line) => line.startsWith('?'))) {
+      throw new Error(`Plugin package contains a file exceeding the ${maxBytes}-byte limit`)
+    }
+
+    // Verify file count, folded path collisions, and total uncompressed blob bytes before checkout
+    const treeListing = await runBoundedGit(['--git-dir', repoGitDir, 'ls-tree', '-r', '-l', '-z', treeOid], env, {
+      signal
+    })
+    const blobPaths: string[] = []
+    const gitSymlinkPaths: string[] = []
+    let totalBytes = 0
+    for (const record of treeListing.split('\0')) {
+      if (!record) continue
+      const tab = record.indexOf('\t')
+      if (tab === -1) continue
+      const header = record.slice(0, tab).trim().split(/\s+/)
+      const mode = header[0]
+      const type = header[1]
+      const sizeStr = header[3]
+      if (type !== 'blob') continue
+      const entryPath = record.slice(tab + 1)
+      if (mode === '120000') {
+        gitSymlinkPaths.push(entryPath)
+      }
+      blobPaths.push(entryPath)
+      if (blobPaths.length > maxFiles) {
+        throw new Error(`Plugin package contains ${blobPaths.length} files, exceeding the ${maxFiles}-file limit`)
+      }
+      const parsedSize = sizeStr && sizeStr !== '-' ? Number(sizeStr) : 0
+      if (Number.isFinite(parsedSize)) {
+        totalBytes += parsedSize
+        if (totalBytes > maxBytes) {
+          throw new Error(`Plugin package size (${totalBytes} bytes) exceeds the ${maxBytes}-byte limit`)
+        }
+      }
+    }
+    assertNoFoldedPathCollisions(blobPaths, 'Plugin package')
+
+    await fs.promises.mkdir(cloneDir, { recursive: true })
+    await runBoundedGit(
+      [
+        '--git-dir',
+        repoGitDir,
+        `--work-tree=${cloneDir}`,
+        '-c',
+        'core.sparseCheckout=false',
+        'read-tree',
+        '-mu',
+        treeOid
+      ],
+      env,
+      { signal }
+    )
+
+    for (const relPath of gitSymlinkPaths) {
+      const full = resolveContainedLexicalPath(cloneDir, relPath)
+      if (full) {
+        await fs.promises.rm(full, { recursive: true, force: true }).catch(() => {})
+      }
+    }
+    await sanitizeStagedPackageTree(cloneDir)
+
+    let commitSha: string | null = null
+    try {
+      const sha = await runBoundedGit(['--git-dir', repoGitDir, 'rev-parse', 'FETCH_HEAD'], env, { signal })
+      commitSha = sha.trim() || null
+    } catch {
+      commitSha = null
+    }
+    return commitSha
+  } finally {
+    await fs.promises.rm(repoGitDir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 async function fetchRemoteUrl(
   rawTarget: string,
   stagingDir: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  limits?: PluginFetchLimits
 ): Promise<FetchedPluginSource> {
   const trimmed = rawTarget.trim()
   if (!trimmed) {
     throw new Error('Plugin source URL cannot be empty')
   }
 
+  const { maxBytes } = resolveLimits(limits)
+  const downloadLimit = Math.min(MAX_DOWNLOAD_BYTES, maxBytes)
   const github = parseGitHubUrl(trimmed)
 
   // Direct remote .zip download
@@ -186,13 +480,14 @@ async function fetchRemoteUrl(
     const unpackDir = path.join(stagingDir, 'unpacked')
     await fetchRemoteFile(trimmed, zipPath, {
       maxRedirects: 5,
-      maxBytes: MAX_DOWNLOAD_BYTES,
+      maxBytes: downloadLimit,
       signal,
       headers: { 'User-Agent': 'CherryStudio-PluginInstaller' }
     })
     await extractPluginZip(zipPath, unpackDir)
     const packageRoot = await unwrapSingleTopLevelDir(unpackDir)
-    await assertPluginDirectoryWithinLimits(packageRoot)
+    await sanitizeStagedPackageTree(packageRoot)
+    await assertPluginDirectoryWithinLimits(packageRoot, limits)
     return {
       sourceKind: 'remote',
       sourceUrl: trimmed,
@@ -209,13 +504,13 @@ async function fetchRemoteUrl(
       ? `https://codeload.github.com/${github.owner}/${github.repo}/zip/${encodeURIComponent(github.ref)}`
       : `https://api.github.com/repos/${github.owner}/${github.repo}/zipball`
 
-    let repoRoot: string | null = null
+    let packageRoot: string | null = null
     let commitSha: string | null = null
 
     try {
       await fetchRemoteFile(zipUrl, archiveZipPath, {
         maxRedirects: 5,
-        maxBytes: MAX_DOWNLOAD_BYTES,
+        maxBytes: downloadLimit,
         signal,
         headers: {
           'User-Agent': 'CherryStudio-PluginInstaller',
@@ -223,11 +518,22 @@ async function fetchRemoteUrl(
         }
       })
       await extractPluginZip(archiveZipPath, unpackDir)
-      repoRoot = await unwrapSingleTopLevelDir(unpackDir)
+      const repoRoot = await unwrapSingleTopLevelDir(unpackDir)
       // GitHub zipball top-level directory is typically `owner-repo-<shortSha>`
       const dirName = path.basename(repoRoot)
       const shaMatch = /-([0-9a-f]{7,40})$/i.exec(dirName)
       if (shaMatch) commitSha = shaMatch[1]
+
+      let resolvedTarget = repoRoot
+      if (github.subpath) {
+        const sub = await resolveContainedPath(repoRoot, `./${github.subpath}`)
+        if (!sub) {
+          throw new Error(`Subpath "${github.subpath}" was not found inside repository`)
+        }
+        resolvedTarget = sub
+      }
+      await sanitizeStagedPackageTree(resolvedTarget)
+      packageRoot = resolvedTarget
     } catch (downloadError) {
       logger.warn('Direct repository archive download failed; falling back to shallow git clone', {
         url: github.canonicalUrl,
@@ -235,20 +541,14 @@ async function fetchRemoteUrl(
       })
       await fs.promises.rm(unpackDir, { recursive: true, force: true }).catch(() => {})
       const cloneDir = path.join(stagingDir, 'clone')
-      commitSha = await fetchViaGitClone(github.cloneUrl, github.ref, cloneDir, signal)
-      repoRoot = cloneDir
+      commitSha = await fetchViaGitClone(github.cloneUrl, github.ref, cloneDir, signal, {
+        subpath: github.subpath,
+        limits
+      })
+      packageRoot = cloneDir
     }
 
-    let packageRoot = repoRoot
-    if (github.subpath) {
-      const sub = await resolveContainedPath(repoRoot, `./${github.subpath}`)
-      if (!sub) {
-        throw new Error(`Subpath "${github.subpath}" was not found inside repository`)
-      }
-      packageRoot = sub
-    }
-
-    await assertPluginDirectoryWithinLimits(packageRoot)
+    await assertPluginDirectoryWithinLimits(packageRoot, limits)
     return {
       sourceKind: 'remote',
       sourceUrl: github.canonicalUrl,
@@ -258,7 +558,7 @@ async function fetchRemoteUrl(
     }
   }
 
-  // Generic HTTPS repository URL via shallow clone
+  // Generic HTTPS repository URL (or explicit URL) via bounded shallow git fetch
   let parsedUrl: URL
   try {
     parsedUrl = new URL(trimmed)
@@ -269,8 +569,8 @@ async function fetchRemoteUrl(
     throw new Error(`Unsupported plugin URL protocol: ${parsedUrl.protocol}`)
   }
   const cloneDir = path.join(stagingDir, 'clone')
-  const commitSha = await fetchViaGitClone(trimmed, undefined, cloneDir, signal)
-  await assertPluginDirectoryWithinLimits(cloneDir)
+  const commitSha = await fetchViaGitClone(trimmed, undefined, cloneDir, signal, { limits })
+  await assertPluginDirectoryWithinLimits(cloneDir, limits)
   return {
     sourceKind: 'remote',
     sourceUrl: trimmed,
@@ -280,26 +580,69 @@ async function fetchRemoteUrl(
   }
 }
 
+async function resolveCanonicalPath(targetPath: string): Promise<string> {
+  const resolved = path.resolve(targetPath)
+  const trailing: string[] = []
+  let probe = resolved
+  while (true) {
+    try {
+      const realProbe = await fs.promises.realpath(probe)
+      return trailing.length > 0 ? path.join(realProbe, ...trailing.reverse()) : realProbe
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException
+      if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') {
+        throw error
+      }
+      const parent = path.dirname(probe)
+      if (parent === probe) {
+        return resolved
+      }
+      trailing.push(path.basename(probe))
+      probe = parent
+    }
+  }
+}
+
 /**
  * Fetch a plugin source (`url`, `local_dir`, or `zip`) into an isolated `stagingDir`
- * and return the resolved package root directory ready for parsing and digesting.
+ * and return a symlink-free package root directory ready for parsing and digesting.
  */
 export async function fetchPluginSource(
   input: PluginInstallSourceInput,
   stagingDir: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  limits?: PluginFetchLimits
 ): Promise<FetchedPluginSource> {
-  await fs.promises.mkdir(stagingDir, { recursive: true })
-
   if (input.kind === 'local_dir') {
     const sourceDir = path.resolve(input.target)
     const stat = await fs.promises.stat(sourceDir)
     if (!stat.isDirectory()) {
       throw new Error(`Plugin source path is not a directory: ${sourceDir}`)
     }
+    const [realSource, canonicalStaging] = await Promise.all([
+      fs.promises.realpath(sourceDir),
+      resolveCanonicalPath(stagingDir)
+    ])
+    if (
+      !isOutsidePath(path.relative(realSource, canonicalStaging)) ||
+      !isOutsidePath(path.relative(canonicalStaging, realSource))
+    ) {
+      throw new Error('Plugin source directory cannot overlap with staging directory')
+    }
+
+    await fs.promises.mkdir(stagingDir, { recursive: true })
+    const realStaging = await fs.promises.realpath(stagingDir)
+    if (
+      !isOutsidePath(path.relative(realSource, realStaging)) ||
+      !isOutsidePath(path.relative(realStaging, realSource))
+    ) {
+      throw new Error('Plugin source directory cannot overlap with staging directory')
+    }
+
+    const { maxBytes, maxFiles } = resolveLimits(limits)
     const stagedPackage = path.join(stagingDir, 'package')
-    await copyLocalDirectorySafe(sourceDir, stagedPackage)
-    await assertPluginDirectoryWithinLimits(stagedPackage)
+    await copyLocalDirectorySafe(sourceDir, stagedPackage, { files: 0, bytes: 0, maxBytes, maxFiles })
+    await assertPluginDirectoryWithinLimits(stagedPackage, limits)
     return {
       sourceKind: 'local',
       sourceUrl: sourceDir,
@@ -309,12 +652,15 @@ export async function fetchPluginSource(
     }
   }
 
+  await fs.promises.mkdir(stagingDir, { recursive: true })
+
   if (input.kind === 'zip') {
     const zipPath = path.resolve(input.target)
     const unpackDir = path.join(stagingDir, 'unpacked')
     await extractPluginZip(zipPath, unpackDir)
     const packageRoot = await unwrapSingleTopLevelDir(unpackDir)
-    await assertPluginDirectoryWithinLimits(packageRoot)
+    await sanitizeStagedPackageTree(packageRoot)
+    await assertPluginDirectoryWithinLimits(packageRoot, limits)
     return {
       sourceKind: 'archive',
       sourceUrl: zipPath,
@@ -324,5 +670,5 @@ export async function fetchPluginSource(
     }
   }
 
-  return fetchRemoteUrl(input.target, stagingDir, signal)
+  return fetchRemoteUrl(input.target, stagingDir, signal, limits)
 }

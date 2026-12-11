@@ -106,8 +106,40 @@ export function expandPluginPlaceholders(value: string, vars: PluginPlaceholderV
 }
 
 /**
+ * Strip `.git` metadata, all symlinks (internal or escaping), and special files from a staged
+ * package tree before preview parsing and digest calculation so preview and confirm observe the
+ * exact same regular file tree that `copyDirectoryRecursive` installs.
+ */
+export async function sanitizeStagedPackageTree(rootDir: string): Promise<void> {
+  const realRoot = await fs.promises.realpath(rootDir)
+
+  const walk = async (dir: string): Promise<void> => {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name)
+      const stat = await fs.promises.lstat(fullPath)
+      if (stat.isSymbolicLink()) {
+        await fs.promises.unlink(fullPath)
+        continue
+      }
+      if (entry.name === '.git') {
+        await fs.promises.rm(fullPath, { recursive: true, force: true })
+        continue
+      }
+      if (stat.isDirectory()) {
+        await walk(fullPath)
+      } else if (!stat.isFile()) {
+        await fs.promises.rm(fullPath, { force: true })
+      }
+    }
+  }
+
+  await walk(realRoot)
+}
+
+/**
  * Compute a deterministic SHA-256 digest over all regular files in `rootDir`,
- * ignoring `.git` directories and rejecting symlinks that escape `rootDir`.
+ * ignoring `.git` directories and rejecting any symlinks (staged trees must already be sanitized).
  */
 export async function computeDirectoryDigest(rootDir: string): Promise<string> {
   const realRoot = await fs.promises.realpath(rootDir)
@@ -121,11 +153,7 @@ export async function computeDirectoryDigest(rootDir: string): Promise<string> {
       const fullPath = path.join(dir, entry.name)
       const stat = await fs.promises.lstat(fullPath)
       if (stat.isSymbolicLink()) {
-        const targetReal = await fs.promises.realpath(fullPath).catch(() => null)
-        if (!targetReal || isOutsidePath(path.relative(realRoot, targetReal))) {
-          throw new Error(`Package contains symlink escaping root: ${path.relative(realRoot, fullPath)}`)
-        }
-        continue
+        throw new Error(`Package contains unsupported symlink: ${path.relative(realRoot, fullPath)}`)
       }
       if (stat.isDirectory()) {
         await walk(fullPath)

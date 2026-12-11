@@ -10,6 +10,11 @@ export const MAX_PLUGIN_PACKAGE_FILES = 20_000
 export const MAX_PLUGIN_ARCHIVE_SIZE = 500 * 1024 * 1024 // 500 MB
 export const MAX_PLUGIN_ARCHIVE_ENTRIES = 50_000
 
+export interface PluginDirectoryLimits {
+  readonly maxBytes?: number
+  readonly maxFiles?: number
+}
+
 const IGNORED_TOP_LEVEL_ENTRIES = new Set(['__MACOSX', '.DS_Store'])
 
 /**
@@ -65,7 +70,12 @@ export async function unwrapSingleTopLevelDir(extractedDir: string): Promise<str
 /**
  * Verify that an unpacked package directory stays within file-count and total-byte ceilings.
  */
-export async function assertPluginDirectoryWithinLimits(packageDir: string): Promise<void> {
+export async function assertPluginDirectoryWithinLimits(
+  packageDir: string,
+  limits?: PluginDirectoryLimits
+): Promise<void> {
+  const maxBytes = limits?.maxBytes ?? MAX_PLUGIN_PACKAGE_SIZE
+  const maxFiles = limits?.maxFiles ?? MAX_PLUGIN_PACKAGE_FILES
   let fileCount = 0
   let totalSize = 0
 
@@ -87,10 +97,10 @@ export async function assertPluginDirectoryWithinLimits(packageDir: string): Pro
 
   await walk(packageDir)
 
-  if (totalSize > MAX_PLUGIN_PACKAGE_SIZE) {
-    throw new Error(`Plugin package size (${totalSize} bytes) exceeds the ${MAX_PLUGIN_PACKAGE_SIZE}-byte limit`)
+  if (totalSize > maxBytes) {
+    throw new Error(`Plugin package size (${totalSize} bytes) exceeds the ${maxBytes}-byte limit`)
   }
-  if (fileCount > MAX_PLUGIN_PACKAGE_FILES) {
-    throw new Error(`Plugin package contains ${fileCount} files, exceeding the ${MAX_PLUGIN_PACKAGE_FILES}-file limit`)
+  if (fileCount > maxFiles) {
+    throw new Error(`Plugin package contains ${fileCount} files, exceeding the ${maxFiles}-file limit`)
   }
 }

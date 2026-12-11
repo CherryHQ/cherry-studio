@@ -7,27 +7,32 @@ import { Mutex } from 'async-mutex'
 import { application } from '@application'
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import type { PluginInstallationRow } from '@data/db/schemas/pluginInstallation'
+import { mcpServerService } from '@data/services/McpServerService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
+import { normalizeFolderKey } from '@main/ai/skills/skillPaths'
+import { resolvePluginSkillFolderName } from '@main/ai/skills/SkillService'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { PluginCatalogItem, PluginInstallPreview, PluginInstallSourceRequest } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 
-import { computeDirectoryDigest } from './package/containment'
+import { computeDirectoryDigest, isPathWithinAnyRoot } from './package/containment'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginSource } from './package/sourceFetcher'
 import {
+  type PreparedPluginMcpProjection,
+  preparePluginMcpProjection,
   removePluginMcpProjection,
-  setPluginMcpProjectionEnabled,
-  syncPluginMcpProjection
+  setPluginMcpProjectionEnabled
 } from './projection/mcpProjector'
 import {
+  type PreparedPluginSkillsProjection,
+  preparePluginSkillsProjection,
   removePluginSkillsProjection,
-  setPluginSkillsProjectionEnabled,
-  syncPluginSkillsProjection
+  setPluginSkillsProjectionEnabled
 } from './projection/skillProjector'
 
 const logger = loggerService.withContext('PluginManagerService')
@@ -166,7 +171,7 @@ function rowToCatalogItem(row: PluginInstallationRow): PluginCatalogItem {
  */
 @Injectable('PluginManagerService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['PluginRegistryService', 'McpCatalogService'])
+@DependsOn(['PluginRegistryService', 'McpCatalogService', 'McpRuntimeService'])
 export class PluginManagerService extends BaseService {
   private readonly pluginLocks = new Map<string, Mutex>()
   private readonly pendingPreviews = new Map<string, PendingPreview>()
@@ -222,6 +227,8 @@ export class PluginManagerService extends BaseService {
           `Plugin "${parsed.id}" conflicts with a built-in plugin and cannot be overridden`
         )
       }
+
+      this.assertUniqueProjectedSkillFolders(parsed.id, parsed.skills)
 
       const digest = await computeDirectoryDigest(fetched.packageRoot)
       const existing = pluginInstallationService.getById(parsed.id)
@@ -315,8 +322,14 @@ export class PluginManagerService extends BaseService {
         const finalDataDir = application.getPath('feature.plugins.data', pluginId)
         const tmpDest = `${finalPackageDir}.tmp-${randomUUID()}`
         const backupDir = `${finalPackageDir}.bak-${randomUUID()}`
+        const previousRow = pluginInstallationService.getById(pluginId)
+        const enabled = previousRow ? previousRow.installState === 'installed-enabled' : true
         let swapped = false
         let hasBackup = false
+        let preparedSkills: PreparedPluginSkillsProjection | null = null
+        let preparedMcp: PreparedPluginMcpProjection | null = null
+        let savedRow!: ReturnType<typeof pluginInstallationService.upsertTx>
+        let finalParsed!: Awaited<ReturnType<typeof parsePluginPackage>>
 
         try {
           await copyDirectoryRecursive(entry.fetched.packageRoot, tmpDest)
@@ -329,23 +342,28 @@ export class PluginManagerService extends BaseService {
           swapped = true
 
           // Re-parse against the final installed packagePath and pluginDataDir
-          const finalParsed = await parsePluginPackage(finalPackageDir, {
+          finalParsed = await parsePluginPackage(finalPackageDir, {
             pluginDataDir: finalDataDir,
             fallbackName: entry.fetched.fallbackName
           })
 
-          if (finalParsed.mcpServers.some((server) => server.type === 'stdio')) {
-            await fs.promises.mkdir(finalDataDir, { recursive: true })
+          this.assertUniqueProjectedSkillFolders(pluginId, finalParsed.skills)
+
+          const stdioCwds = finalParsed.mcpServers.filter((s) => s.type === 'stdio').map((s) => s.cwd)
+          if (stdioCwds.length > 0) {
+            await this.ensurePluginStdioWorkingDirs(pluginId, stdioCwds)
           }
 
-          const existing = pluginInstallationService.getById(pluginId)
-          const enabled = existing ? existing.installState === 'installed-enabled' : true
-
-          await syncPluginSkillsProjection(pluginId, finalParsed.skills, entry.fetched.sourceUrl, enabled)
-          await syncPluginMcpProjection(pluginId, finalParsed.mcpServers, enabled)
+          preparedSkills = await preparePluginSkillsProjection(
+            pluginId,
+            finalParsed.skills,
+            entry.fetched.sourceUrl,
+            enabled
+          )
+          preparedMcp = preparePluginMcpProjection(pluginId, finalParsed.mcpServers, enabled)
 
           const metadataJson = JSON.stringify(serializeParsedMetadata(finalParsed))
-          const savedRow = application.get('DbService').withWriteTx((tx) =>
+          savedRow = application.get('DbService').withWriteTx((tx) =>
             pluginInstallationService.upsertTx(tx, {
               id: pluginId,
               source: entry.fetched.sourceKind,
@@ -358,30 +376,46 @@ export class PluginManagerService extends BaseService {
               metadataJson
             })
           )
-
-          if (hasBackup) {
-            await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {})
-          }
-
-          const item = rowToCatalogItem(savedRow)
-          this.broadcastStateChanged(rowToDescriptorSummary(savedRow))
-          logger.info('Installed plugin package', {
-            pluginId,
-            version: finalParsed.version,
-            skills: finalParsed.skills.length,
-            mcpServers: finalParsed.mcpServers.length
-          })
-          return item
         } catch (error) {
+          if (preparedMcp) {
+            await preparedMcp.rollback()
+          }
+          if (preparedSkills) {
+            await preparedSkills.rollback().catch((rollbackError) => {
+              logger.warn('Failed to roll back plugin skill projections', { pluginId, error: rollbackError })
+            })
+          }
           await fs.promises.rm(tmpDest, { recursive: true, force: true }).catch(() => {})
           if (swapped) {
             await fs.promises.rm(finalPackageDir, { recursive: true, force: true }).catch(() => {})
-            if (hasBackup) {
-              await fs.promises.rename(backupDir, finalPackageDir).catch(() => {})
-            }
+          }
+          if (hasBackup && !(await this.pathExists(finalPackageDir))) {
+            await fs.promises.rename(backupDir, finalPackageDir).catch(() => {})
           }
           throw error
         }
+
+        // DB transaction committed above; run post-commit finalization without rolling back committed state.
+        await preparedSkills.commit().catch((err) => {
+          logger.warn('Failed to finalize plugin skill projection after install', { pluginId, error: err })
+        })
+        await preparedMcp.commit().catch((err) => {
+          logger.warn('Failed to finalize plugin MCP projection after install', { pluginId, error: err })
+        })
+
+        if (hasBackup) {
+          await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {})
+        }
+
+        const item = rowToCatalogItem(savedRow)
+        this.broadcastStateChanged(rowToDescriptorSummary(savedRow))
+        logger.info('Installed plugin package', {
+          pluginId,
+          version: finalParsed.version,
+          skills: finalParsed.skills.length,
+          mcpServers: finalParsed.mcpServers.length
+        })
+        return item
       } finally {
         await fs.promises.rm(entry.stagingDir, { recursive: true, force: true }).catch(() => {})
       }
@@ -441,10 +475,25 @@ export class PluginManagerService extends BaseService {
       if (!existing) {
         throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
       }
+      const projectedMcps = mcpServerService.listBySourcePluginId(pluginId)
+      const stdioServers = projectedMcps.filter((server) => server.type === 'stdio')
+      const runtime = application.get('McpRuntimeService')
+      if (stdioServers.length > 0) {
+        await Promise.allSettled(stdioServers.map((server) => runtime.stopServer(server.id)))
+      }
+
       this.clearPersistedCacheEntries(pluginId)
       pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
       this.purgePluginDir('feature.plugins.cache', pluginId)
       this.purgePluginDir('feature.plugins.data', pluginId)
+
+      if (stdioServers.length > 0) {
+        await this.ensurePluginStdioWorkingDirs(
+          pluginId,
+          stdioServers.map((server) => server.cwd)
+        )
+      }
+
       this.broadcastStorageCleared(pluginId, 'data')
     })
   }
@@ -485,6 +534,32 @@ export class PluginManagerService extends BaseService {
     })
   }
 
+  private assertUniqueProjectedSkillFolders(pluginId: string, skills: ParsedPluginPackage['skills']): void {
+    const seen = new Map<string, string>()
+    for (const skill of skills) {
+      const desired = resolvePluginSkillFolderName(pluginId, skill.id)
+      const key = normalizeFolderKey(desired)
+      const prev = seen.get(key)
+      if (prev !== undefined) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION_FAILED,
+          `Plugin "${pluginId}" has colliding managed skill folder "${desired}" for "${prev}" and "${skill.id}"`
+        )
+      }
+      seen.set(key, skill.id)
+    }
+  }
+
+  private async ensurePluginStdioWorkingDirs(pluginId: string, cwds: readonly (string | undefined)[]): Promise<void> {
+    const dataDir = path.resolve(application.getPath('feature.plugins.data', pluginId))
+    await fs.promises.mkdir(dataDir, { recursive: true })
+    for (const cwd of cwds) {
+      if (cwd && isPathWithinAnyRoot(cwd, [dataDir])) {
+        await fs.promises.mkdir(path.resolve(cwd), { recursive: true })
+      }
+    }
+  }
+
   private getPluginLock(pluginId: string): Mutex {
     let lock = this.pluginLocks.get(pluginId)
     if (!lock) {
@@ -514,8 +589,7 @@ export class PluginManagerService extends BaseService {
   }
 
   private clearPersistedCacheEntries(pluginId: string): void {
-    const cacheService = application.getOptional('CacheService')
-    if (!cacheService) return
+    const cacheService = application.get('CacheService')
     const all = { ...cacheService.getPersist('plugin.persist_cache') }
     if (!(pluginId in all)) return
     delete all[pluginId]
@@ -540,10 +614,10 @@ export class PluginManagerService extends BaseService {
   }
 
   private broadcastStateChanged(summary: PluginDescriptorSummary): void {
-    application.getOptional('IpcApiService')?.broadcast('plugin.state_changed', summary)
+    application.get('IpcApiService').broadcast('plugin.state_changed', summary)
   }
 
   private broadcastStorageCleared(pluginId: string, scope: 'cache' | 'data'): void {
-    application.getOptional('IpcApiService')?.broadcast('plugin.storage_cleared', { pluginId, scope })
+    application.get('IpcApiService').broadcast('plugin.storage_cleared', { pluginId, scope })
   }
 }

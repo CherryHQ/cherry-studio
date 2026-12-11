@@ -1,0 +1,216 @@
+import { execFile, execFileSync } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { copyDirectoryRecursive } from '@main/utils/fileOperations'
+
+import { computeDirectoryDigest } from '../package/containment'
+import { parsePluginPackage } from '../package/parser'
+import { fetchPluginSource, fetchViaGitClone } from '../package/sourceFetcher'
+
+const execFileAsync = promisify(execFile)
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync(
+    'git',
+    ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args],
+    {
+      cwd,
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0'
+      }
+    }
+  )
+  return stdout
+}
+
+function writeFile(baseDir: string, relPath: string, content: string | Buffer): void {
+  const fullPath = path.join(baseDir, relPath)
+  fs.mkdirSync(path.dirname(fullPath), { recursive: true })
+  fs.writeFileSync(fullPath, content)
+}
+
+describe('sourceFetcher hardening', () => {
+  let tempRoot: string
+
+  beforeEach(() => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-source-fetcher-test-'))
+  })
+
+  afterEach(() => {
+    fs.rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  it('rejects local_dir when source and staging directories overlap before copying', async () => {
+    const sourceRoot = path.join(tempRoot, 'overlap-pkg')
+    writeFile(sourceRoot, 'plugin.json', JSON.stringify({ id: 'overlap', name: 'Overlap', version: '1.0.0' }))
+
+    // Case 1: staging inside source
+    const nestedStaging = path.join(sourceRoot, 'nested-staging')
+    await expect(fetchPluginSource({ kind: 'local_dir', target: sourceRoot }, nestedStaging)).rejects.toThrow(
+      /overlap/i
+    )
+    expect(fs.existsSync(nestedStaging)).toBe(false)
+
+    // Case 2: source inside staging
+    const outerStaging = path.join(tempRoot, 'outer-staging')
+    const innerSource = path.join(outerStaging, 'package')
+    writeFile(innerSource, 'plugin.json', JSON.stringify({ id: 'inner', name: 'Inner', version: '1.0.0' }))
+    await expect(fetchPluginSource({ kind: 'local_dir', target: innerSource }, outerStaging)).rejects.toThrow(
+      /overlap/i
+    )
+
+    // Case 3: identical directories
+    await expect(fetchPluginSource({ kind: 'local_dir', target: sourceRoot }, sourceRoot)).rejects.toThrow(/overlap/i)
+  })
+
+  it('enforces maxBytes and maxFiles during local_dir copy before exceeding budget', async () => {
+    const heavyDir = path.join(tempRoot, 'heavy-local')
+    writeFile(heavyDir, 'plugin.json', JSON.stringify({ id: 'heavy', name: 'Heavy', version: '1.0.0' }))
+    writeFile(heavyDir, 'blob.bin', Buffer.alloc(2048, 0x61))
+
+    const stagingBytes = path.join(tempRoot, 'staging-bytes')
+    await expect(
+      fetchPluginSource({ kind: 'local_dir', target: heavyDir }, stagingBytes, undefined, {
+        maxBytes: 1024,
+        maxFiles: 50
+      })
+    ).rejects.toThrow(/byte limit|size limit|bytes/i)
+    expect(fs.existsSync(path.join(stagingBytes, 'blob.bin'))).toBe(false)
+
+    const manyFilesDir = path.join(tempRoot, 'many-local')
+    for (let i = 0; i < 6; i++) {
+      writeFile(manyFilesDir, `file-${i}.txt`, `entry-${i}`)
+    }
+    const stagingFiles = path.join(tempRoot, 'staging-files')
+    await expect(
+      fetchPluginSource({ kind: 'local_dir', target: manyFilesDir }, stagingFiles, undefined, {
+        maxBytes: 100_000,
+        maxFiles: 3
+      })
+    ).rejects.toThrow(/file limit|file count|too many files/i)
+    const remainingFiles = fs.existsSync(stagingFiles) ? fs.readdirSync(stagingFiles) : []
+    expect(remainingFiles.length).toBeLessThanOrEqual(3)
+  })
+
+  it.each([true, false])(
+    'rejects git clone exceeding maxBytes or maxFiles before checkout (uploadpack.allowFilter=%s)',
+    async (allowFilter) => {
+      const originDir = path.join(tempRoot, `git-limit-origin-${String(allowFilter)}`)
+      fs.mkdirSync(originDir, { recursive: true })
+      await git(originDir, ['init'])
+      await git(originDir, ['config', 'uploadpack.allowFilter', String(allowFilter)])
+
+      writeFile(originDir, 'plugin.json', JSON.stringify({ id: 'git-heavy', name: 'Git Heavy', version: '1.0.0' }))
+      writeFile(originDir, 'large.bin', Buffer.alloc(8192, 0x78))
+      await git(originDir, ['add', '.'])
+      await git(originDir, ['commit', '-m', 'initial heavy commit'])
+
+      const originUrl = pathToFileURL(originDir).href
+
+      const cloneBytesDir = path.join(tempRoot, `clone-bytes-${String(allowFilter)}`)
+      await expect(
+        fetchViaGitClone(originUrl, undefined, cloneBytesDir, undefined, {
+          limits: { maxBytes: 1024, maxFiles: 100 }
+        })
+      ).rejects.toThrow(/size|byte|limit/i)
+      expect(fs.existsSync(path.join(cloneBytesDir, 'large.bin'))).toBe(false)
+
+      const cloneFilesDir = path.join(tempRoot, `clone-files-${String(allowFilter)}`)
+      await expect(
+        fetchViaGitClone(originUrl, undefined, cloneFilesDir, undefined, {
+          limits: { maxBytes: 10_000_000, maxFiles: 1 }
+        })
+      ).rejects.toThrow(/file count|limit|too many/i)
+      expect(fs.existsSync(path.join(cloneFilesDir, 'large.bin'))).toBe(false)
+    }
+  )
+
+  it('strips symlinks during git staging so staged preview and copied final package parse and digest identically', async () => {
+    const originDir = path.join(tempRoot, 'git-symlink-origin')
+    fs.mkdirSync(originDir, { recursive: true })
+    await git(originDir, ['init'])
+
+    writeFile(
+      originDir,
+      'plugin.json',
+      JSON.stringify(
+        {
+          id: 'symlink-pkg',
+          name: 'symlink-pkg',
+          version: '1.0.0',
+          mcpServers: {
+            helper: {
+              type: 'stdio',
+              command: 'node',
+              args: ['-e', '0'],
+              cwd: '${PLUGIN_DATA}'
+            }
+          }
+        },
+        null,
+        2
+      )
+    )
+    writeFile(
+      originDir,
+      'skills/alpha/SKILL.md',
+      '---\nname: Alpha Skill\ndescription: Clean skill\n---\nhello alpha\n'
+    )
+
+    await git(originDir, ['add', '.'])
+    const fileLinkOid = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: originDir,
+      input: 'SKILL.md',
+      encoding: 'utf8'
+    }).trim()
+    await git(originDir, ['update-index', '--add', '--cacheinfo', `120000,${fileLinkOid},skills/alpha/LINK.md`])
+    const dirLinkOid = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: originDir,
+      input: 'skills/alpha',
+      encoding: 'utf8'
+    }).trim()
+    await git(originDir, ['update-index', '--add', '--cacheinfo', `120000,${dirLinkOid},skills/alias-dir`])
+    await git(originDir, ['commit', '-m', 'add plugin with internal symlinks'])
+
+    const stagedDir = path.join(tempRoot, 'staged-git')
+    await fetchViaGitClone(pathToFileURL(originDir).href, undefined, stagedDir)
+
+    expect(fs.existsSync(path.join(stagedDir, '.git'))).toBe(false)
+    expect(fs.lstatSync(stagedDir).isDirectory()).toBe(true)
+    expect(fs.existsSync(path.join(stagedDir, 'skills', 'alpha', 'LINK.md'))).toBe(false)
+    expect(fs.existsSync(path.join(stagedDir, 'skills', 'alias-dir'))).toBe(false)
+
+    const finalDir = path.join(tempRoot, 'final-git')
+    await copyDirectoryRecursive(stagedDir, finalDir)
+
+    const stagedDigest = await computeDirectoryDigest(stagedDir)
+    const finalDigest = await computeDirectoryDigest(finalDir)
+    expect(finalDigest).toBe(stagedDigest)
+
+    const parsedStaged = await parsePluginPackage(stagedDir)
+    const parsedFinal = await parsePluginPackage(finalDir)
+    expect(parsedFinal.manifestSource).toBe(parsedStaged.manifestSource)
+    expect(parsedFinal.skills.map((s) => ({ id: s.id, name: s.name }))).toEqual(
+      parsedStaged.skills.map((s) => ({ id: s.id, name: s.name }))
+    )
+    const realStagedDir = fs.realpathSync(stagedDir)
+    const realFinalDir = fs.realpathSync(finalDir)
+    const normalizeServer = (s: (typeof parsedStaged.mcpServers)[number], rootDir: string) => ({
+      ...s,
+      cwd: s.cwd?.replace(rootDir, '<ROOT>'),
+      env: s.env
+        ? Object.fromEntries(Object.entries(s.env).map(([k, v]) => [k, v.replace(rootDir, '<ROOT>')]))
+        : undefined
+    })
+    expect(parsedFinal.mcpServers.map((s) => normalizeServer(s, realFinalDir))).toEqual(
+      parsedStaged.mcpServers.map((s) => normalizeServer(s, realStagedDir))
+    )
+  })
+})
