@@ -20,6 +20,7 @@ import { KnowledgeBaseSelector } from '@renderer/components/KnowledgeBaseSelecto
 import CustomTag from '@renderer/components/tags/CustomTag'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useAddKnowledgeItems } from '@renderer/hooks/useKnowledgeItems'
+import { toastAppError } from '@renderer/services/AppErrorDetailService'
 import { getMessageTitle } from '@renderer/services/ExportService'
 import {
   analyzeMessagesContent,
@@ -136,6 +137,14 @@ const getNoteSource = async (source: ContentSource, fallbackConversationTitle: s
   }
 
   return getMessageTitle(source.data)
+}
+
+/** Authored save checks. The name keeps them distinct from IO failures in the catch. */
+class KnowledgeSaveValidationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'KnowledgeSaveValidationError'
+  }
 }
 
 const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, open, resolve }) => {
@@ -325,7 +334,19 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
     let savedCount = 0
 
     try {
-      if (!selectedBaseId) return
+      // Validate knowledge base configuration before proceeding
+      if (!selectedBaseId) {
+        throw new KnowledgeSaveValidationError(t('chat.save.knowledge.error.no_base_selected'))
+      }
+
+      const selectedBase = bases.find((base) => base.id === selectedBaseId)
+      if (!selectedBase) {
+        throw new KnowledgeSaveValidationError(t('chat.save.knowledge.error.base_not_found'))
+      }
+
+      if (selectedBase.status !== 'completed') {
+        throw new KnowledgeSaveValidationError(t('chat.save.knowledge.error.invalid_base'))
+      }
 
       const items: KnowledgeAddItemInput[] = []
       const noteSource = await getNoteSource(source, t('chat.save.topic.knowledge.source_fallback'), sourceTitle)
@@ -333,7 +354,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
       if (isNoteMode) {
         const note = source.data
         if (!note.externalPath) {
-          throw new Error('Note external path is required for export')
+          throw new KnowledgeSaveValidationError(t('chat.save.knowledge.error.note_path_required'))
         }
 
         let content = ''
@@ -341,15 +362,16 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
           content = await readTextFile(note.externalPath)
         } catch (error) {
           logger.error('Failed to read note file:', error as Error)
-          toast.error(t('chat.save.knowledge.error.note_read_failed'))
+          toastAppError(t('chat.save.knowledge.error.note_read_failed'), error, {
+            source: 'knowledge.save',
+            operation: 'knowledge.note.read'
+          })
           resolve({ success: false, savedCount: 0 })
           return
         }
 
         if (!content || content.trim() === '') {
-          toast.error(t('chat.save.knowledge.error.note_empty'))
-          resolve({ success: false, savedCount: 0 })
-          return
+          throw new KnowledgeSaveValidationError(t('chat.save.knowledge.error.note_empty'))
         }
 
         logger.debug('Note content loaded', { contentLength: content.length })
@@ -430,9 +452,15 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
       resolve({ success: true, savedCount })
     } catch (error) {
       logger.error('save failed:', error as Error)
-      toast.error(
-        t(isConversationMode ? 'chat.save.topic.knowledge.error.save_failed' : 'chat.save.knowledge.error.save_failed')
-      )
+      const summary =
+        error instanceof KnowledgeSaveValidationError
+          ? error.message
+          : t(
+              isConversationMode
+                ? 'chat.save.topic.knowledge.error.save_failed'
+                : 'chat.save.knowledge.error.save_failed'
+            )
+      toastAppError(summary, error, { source: 'knowledge.save', operation: 'knowledge.save' })
       resolve({ success: false, savedCount: 0 })
     } finally {
       setLoading(false)

@@ -185,6 +185,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
 
   const sourceViewRef = useRef<CodeEditorHandles>(null)
   const specialViewRef = useRef<BasicPreviewHandles>(null)
+  const [previewFailed, setPreviewFailed] = useState(false)
   const latestActionContextRef = useRef({ source, stateRef: document.stateRef, language, t })
 
   useLayoutEffect(() => {
@@ -295,7 +296,9 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
   }, [codeExecutionTimeoutMinutes])
 
   const showPreviewTools =
-    Boolean(specialViewDefinition?.supportsImageActions) && (viewMode === 'special' || viewMode === 'split')
+    Boolean(specialViewDefinition?.supportsImageActions) &&
+    !previewFailed &&
+    (viewMode === 'special' || viewMode === 'split')
 
   const { previewImageReady, onImageReadyChange: handleImageReadyChange } = usePreviewImageReady(
     JSON.stringify([language, source, isStreaming, showPreviewTools]),
@@ -440,6 +443,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
           ref={specialViewDefinition.supportsImageActions ? specialViewRef : undefined}
           enableToolbar={codeImageTools}
           isStreaming={isStreaming}
+          onErrorChange={specialViewDefinition.supportsImageActions ? setPreviewFailed : undefined}
           onImageReadyChange={handleImageReadyChange}>
           {source}
         </SpecialView>
