@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Assistant, AssistantReplyLanguage } from '@shared/data/types/assistant'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 
+import type { ToolEntry } from '../../../../tools/adapters/aiSdk/types'
+
 vi.mock('@main/utils/prompt', () => ({
   replacePromptVariables: vi.fn(async (input: string) => input.replace('{{date}}', '2026-04-20'))
 }))
@@ -91,6 +93,23 @@ describe('assembleSystemPrompt', () => {
     })
     expect(withExec).toContain('tool_exec')
     expect(withExec).toContain('approval')
+    // Code-mode-only (no deferred pool): citable lookups route to direct calls
+    // without naming the uninjected tool_invoke.
+    expect(withExec).toContain('do not produce citations')
+    expect(withExec).toContain('call those directly when you need citations')
+
+    // Deferred pool + Code Mode: tool_invoke is injected, so the emitted prompt
+    // may name it as a citable route.
+    const withDeferredExec = await assembleSystemPrompt({
+      assistant: makeAssistant({ prompt: 'base' }),
+      model,
+      tools: { tool_search: {}, tool_exec: {} } as unknown as ToolSet,
+      deferredEntries: [
+        { name: 'web_search', namespace: 'web', description: 'x', defer: 'auto', tool: {} }
+      ] as unknown as ToolEntry[]
+    })
+    expect(withDeferredExec).toContain('tool_exec')
+    expect(withDeferredExec).toContain('via `tool_invoke` or directly when you need citations')
   })
 
   it('teaches only the tool_exec contract when Code Mode is on with no deferred pool', async () => {
@@ -105,6 +124,10 @@ describe('assembleSystemPrompt', () => {
     expect(out).not.toContain('tool_search')
     expect(out).not.toContain('tool_inspect')
     expect(out).not.toContain('tool_invoke')
+    // The code-mode-only prompt still routes citable lookups to direct calls
+    // (without naming the uninjected tool_invoke).
+    expect(out).toContain('do not produce citations')
+    expect(out).toContain('call those directly when you need citations')
   })
 
   describe('reply language', () => {
