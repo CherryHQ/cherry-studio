@@ -70,7 +70,7 @@ vi.mock('@renderer/hooks/useExternalOpenTargets', () => ({
 }))
 
 type Meta = { kind: 'file'; type: 'text'; size: number; createdAt: number; modifiedAt: number; mime: string }
-type Envelope = { ok: true; data: Meta | null }
+type Envelope = { ok: true; data: Meta | string | null }
 
 function textFile(size: number): Meta {
   return { kind: 'file', type: 'text', size, createdAt: 1, modifiedAt: 1, mime: 'text/plain' }
@@ -92,9 +92,12 @@ function defer<T>() {
   return { promise, resolve }
 }
 
-function installMetadata(files: Map<string, Meta>) {
+function installMetadata(files: Map<string, Meta>, readText?: (path: string) => Promise<string>) {
   const pending: Array<{ path: string; resolve: (value: Envelope) => void; promise: Promise<Envelope> }> = []
   requestMock().mockImplementation((route, input) => {
+    if (route === 'file.read_text' && readText) {
+      return readText(input?.path ?? '').then((data) => ({ ok: true, data }))
+    }
     if (route !== 'file.get_metadata') return Promise.resolve({ ok: true, data: null })
     const gate = defer<Envelope>()
     pending.push({ path: input?.path ?? '', resolve: gate.resolve, promise: gate.promise })
@@ -222,16 +225,11 @@ describe('ArtifactPane Copy Content uses the selected file', () => {
   ])('$name copies the small selected file when its sibling is missing', async (scenario) => {
     const selectedContent = `selected-body:${scenario.selected}`
     const siblingContent = `sibling-body:${scenario.sibling}`
-    const api = window.api as typeof window.api & { fs?: { readText?: (path: string) => Promise<string> } }
-    api.fs = {
-      ...api.fs,
-      readText: async (path: string) => {
-        if (path === scenario.selected) return selectedContent
-        if (path === scenario.sibling) return siblingContent
-        throw new Error(`unexpected read ${path}`)
-      }
-    }
-    const metadata = installMetadata(new Map([[scenario.selected, textFile(8)]]))
+    const metadata = installMetadata(new Map([[scenario.selected, textFile(8)]]), async (path) => {
+      if (path === scenario.selected) return selectedContent
+      if (path === scenario.sibling) return siblingContent
+      throw new Error(`unexpected read ${path}`)
+    })
     renderPreview(scenario.workspacePath, scenario.filePath)
     await waitFor(() => expect(metadata.pending.length).toBeGreaterThan(0))
     await metadata.settle()

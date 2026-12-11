@@ -10,9 +10,33 @@ import {
   messageSchema
 } from '../src/agent'
 import { checkpointItemSchema } from '../src/agent/checkpoints'
-import { connectionMethods, jsonRpcNotificationSchema, jsonRpcRequestSchema, negotiateProtocol } from '../src/index'
+import {
+  connectionMethods,
+  jsonRpcNotificationSchema,
+  jsonRpcRequestSchema,
+  negotiateProtocol,
+  p2pMethods
+} from '../src/index'
 
 describe('remote contracts', () => {
+  it('bounds P2P signaling and restricts it to direct ICE and one data channel', () => {
+    const offer = p2pMethods['p2p.offer'].params
+    const sdp = 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n'
+    expect(offer.safeParse({ sdp }).success).toBe(true)
+    expect(offer.safeParse({ sdp: sdp + 'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' }).success).toBe(false)
+    expect(offer.safeParse({ sdp: sdp + 'a=candidate:1 1 UDP 1 192.0.2.1 9 typ host\r\n' }).success).toBe(false)
+    expect(offer.safeParse({ sdp: sdp + 'a=' + '中'.repeat(12_000) }).success).toBe(false)
+
+    const exchange = p2pMethods['p2p.exchange'].result
+    const candidate = { candidate: 'candidate:1 1 UDP 1 192.0.2.1 9 typ host', sdpMid: '0', sdpMLineIndex: 0 }
+    expect(exchange.safeParse({ candidates: [candidate, null] }).success).toBe(true)
+    expect(exchange.safeParse({ candidates: Array(9).fill(candidate) }).success).toBe(false)
+    expect(
+      exchange.safeParse({ candidates: [{ ...candidate, candidate: candidate.candidate.replace('host', 'relay') }] })
+        .success
+    ).toBe(false)
+  })
+
   it('accepts explicit paged message summaries without admitting partial messages into recovery', () => {
     const method = agentMethods['agent.messages.list']
     const params = { sessionId: 's', historyRevision: '1', partsMode: 'paged' }

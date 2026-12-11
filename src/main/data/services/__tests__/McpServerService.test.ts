@@ -330,24 +330,24 @@ describe('McpServerService', () => {
       expect(dbh.db.select().from(mcpServerTable).all()).toHaveLength(2)
     })
 
-    it('rejects a name that already exists without inserting any batch rows', async () => {
+    it('accepts a name that already exists, like create and update do', async () => {
       await seedServer({ name: 'existing' })
 
-      expect(() =>
-        mcpServerService.createMany([
-          { name: 'new-server', command: 'uvx' },
-          { name: 'existing', command: 'npx' }
-        ])
-      ).toThrow(DataApiError)
+      const created = mcpServerService.createMany([
+        { name: 'new-server', command: 'uvx' },
+        { name: 'existing', command: 'npx' }
+      ])
 
+      expect(created.map((server) => server.name)).toEqual(['new-server', 'existing'])
       const rows = dbh.db.select().from(mcpServerTable).all()
-      expect(rows.map((row) => row.name)).toEqual(['existing'])
+      expect(rows.map((row) => row.name).sort()).toEqual(['existing', 'existing', 'new-server'])
     })
 
-    it('rejects duplicate names within the request without inserting any rows', () => {
-      expect(() => mcpServerService.createMany([{ name: 'duplicate' }, { name: 'duplicate' }])).toThrow(DataApiError)
+    it('accepts duplicate names within the request', () => {
+      const created = mcpServerService.createMany([{ name: 'duplicate' }, { name: 'duplicate' }])
 
-      expect(dbh.db.select().from(mcpServerTable).all()).toEqual([])
+      expect(created).toHaveLength(2)
+      expect(dbh.db.select().from(mcpServerTable).all()).toHaveLength(2)
     })
   })
 

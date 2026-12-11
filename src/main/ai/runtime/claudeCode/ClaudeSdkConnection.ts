@@ -31,6 +31,7 @@ import {
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
 import { projectRuntimeMessage } from '@main/ai/agentSession/ThreadMessageProjection'
+import { contextRuntimeBackendKey } from '@main/ai/agentSession/threadOwnership'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { collectAssistantFileAttachments } from '@main/ai/messages/assistantFileAttachments'
 import { collectFileAttachments, prepareChatMessages } from '@main/ai/messages/attachmentRouting'
@@ -80,6 +81,7 @@ import {
   type ClaudeCodeProcessDiagnostics
 } from './processExitDiagnostics'
 import { resolveClaudeConfigDirectory } from './queryOptions'
+import { expandClaudeSkillChips } from './skillChips'
 import type { McpToolDisplayMetadata, ToolApprovalEmitterHolder } from './types'
 
 const logger = loggerService.withContext('ClaudeCodeRuntimeDriver')
@@ -130,6 +132,9 @@ export abstract class ClaudeSdkConnection<
     | { state: 'attached' | 'closing'; resource: ClaudeChildResource }
   >()
   private runActive = false
+  private pendingSubmissions = 0
+  private hasPendingBackgroundResults = false
+  private pendingAdmissionContextId?: string
   private slashCommand?: {
     requestId: string
     branchHead: string
@@ -188,8 +193,9 @@ export abstract class ClaudeSdkConnection<
     const { resume, cwd, ...nativeOptions } = options
     if (!cwd) throw new Error('Claude Code workspace is unavailable')
     const config = { ...nativeOptions, cwd }
+    const runtimeBackendId = runtimeId<'backend'>(contextRuntimeBackendKey(this.context))
     this.runtime = createClaudeCodeRuntime({
-      backendId: runtimeId(this.context.backendId),
+      backendId: runtimeBackendId,
       configDir: resolveClaudeConfigDirectory(options.env),
       contextWindow,
       load: async () => config,
@@ -198,7 +204,7 @@ export abstract class ClaudeSdkConnection<
       }
     })
     const opened = resume
-      ? await this.runtime.open({ backendId: runtimeId(this.context.backendId), id: runtimeId(resume) })
+      ? await this.runtime.open({ backendId: runtimeBackendId, id: runtimeId(resume) })
       : await this.runtime.create(config)
     if (opened.status !== 'confirmed') {
       if (resume && opened.error.code === 'native-storage-missing')
@@ -241,16 +247,9 @@ export abstract class ClaudeSdkConnection<
     if (isFastSlashCommand(input)) {
       throw new Error('The /fast command is unavailable; use the host Fast control instead')
     }
+    await this.checkInput()
 
-    const sdkMessage = await toSdkUserMessage(
-      withAgentContext(input.message, input.context),
-      this.resumeToken,
-      input.systemReminder,
-      {
-        supportsAttachmentReads: this.assistantFileToolsEnabled,
-        supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-      }
-    )
+    const sdkMessage = await this.prepareSdkUserMessage(input)
     if (this.closing) throw new Error('Claude session is unavailable')
     const contextId = this.context!.id
     const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, contextId, {
@@ -259,10 +258,43 @@ export abstract class ClaudeSdkConnection<
     })
     const operation = this.handle?.claude.input?.followUp
     if (!operation) throw new Error('Claude follow-up is unavailable')
-    this.runActive = true
-    const result = await operation.submit({ inputId: draft.inputId, content: sdkMessage.message.content })
-    applyNativeSubmissionResult(this.input.sessionId, contextId, result)
-    if (result.status !== 'acknowledged') throw new Error(result.error?.message ?? result.status)
+    this.pendingSubmissions++
+    let result: Awaited<ReturnType<typeof operation.submit>>
+    try {
+      result = await operation.submit({ inputId: draft.inputId, content: sdkMessage.message.content })
+    } finally {
+      this.pendingSubmissions--
+    }
+    const admitted = applyNativeSubmissionResult(this.input.sessionId, contextId, result)
+    if (result.status === 'acknowledged') {
+      this.runActive = true
+      if (admitted) {
+        this.context = admitted
+        if (this.pendingAdmissionContextId === contextId) this.pendingAdmissionContextId = undefined
+      } else if (this.context?.id === contextId && this.context.status === 'pending') {
+        this.pendingAdmissionContextId = contextId
+      }
+      return
+    }
+    throw new Error(result.error?.message ?? result.status)
+  }
+
+  private async prepareSdkUserMessage({
+    message,
+    context,
+    systemReminder
+  }: AgentRuntimeCommand): Promise<SDKUserMessage> {
+    const promptMessage = this.localAgentProtocol
+      ? message
+      : await expandClaudeSkillChips(this.input.sessionId, message, this.spawnOptions?.skills)
+    return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
+      supportsAttachmentReads: this.assistantFileToolsEnabled,
+      supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
+    })
+  }
+
+  private get isRunActive(): boolean {
+    return this.runActive || this.pendingSubmissions > 0
   }
 
   async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
@@ -271,7 +303,7 @@ export abstract class ClaudeSdkConnection<
 
   async runSlashCommand(name: string, args: string, requestId: string, branchHead: string) {
     const executeCommand = this.handle?.claude.executeCommand
-    if (!executeCommand || this.closing || this.runActive || this.slashCommand)
+    if (!executeCommand || this.closing || this.isRunActive || this.slashCommand)
       throw new Error('Claude session is unavailable or busy')
     this.promptSuggestion.clear()
     this.currentSources.clear()
@@ -297,7 +329,7 @@ export abstract class ClaudeSdkConnection<
       inputId,
       this.runtime &&
         this.context && {
-          backendId: this.context.backendId,
+          backendId: contextRuntimeBackendKey(this.context),
           lookupInput: this.runtime.lookupInput
         }
     )
@@ -319,12 +351,15 @@ export abstract class ClaudeSdkConnection<
           const epoch = this.interruptEpoch
           const canSteer = () => !this.closing && this.handle === handle
           if (!canSteer()) return reject('closed', 'Claude session is unavailable')
+          try {
+            await this.checkInput()
+          } catch (error) {
+            // The host queues a rejected steer as the next turn, which runs the check again.
+            return reject('not-dispatched', error instanceof Error ? error.message : String(error))
+          }
           let sdkMessage: SDKUserMessage
           try {
-            sdkMessage = await toSdkUserMessage(withAgentContext(message, context), this.resumeToken, systemReminder, {
-              supportsAttachmentReads: this.assistantFileToolsEnabled,
-              supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-            })
+            sdkMessage = await this.prepareSdkUserMessage({ message, context, systemReminder })
           } catch (error) {
             return reject('not-dispatched', error instanceof Error ? error.message : String(error))
           }
@@ -360,10 +395,10 @@ export abstract class ClaudeSdkConnection<
         }
   }
 
-  async getSupportedCommands(): Promise<AgentSessionSlashCommand[] | null> {
+  async getSupportedCommands(refresh?: boolean): Promise<AgentSessionSlashCommand[] | null> {
     if (!this.handle) return null
     try {
-      const result = await this.handle.claude.supportedCommands()
+      const result = await this.handle.claude.supportedCommands(refresh)
       return result.status === 'confirmed' ? result.value.filter((command) => this.commandAllowed(command)) : null
     } catch (error) {
       logger.warn('getSupportedCommands failed', { sessionId: this.input.sessionId, error })
@@ -431,6 +466,7 @@ export abstract class ClaudeSdkConnection<
   private async closeQuery(): Promise<void> {
     this.promptSuggestion.clear()
     this.closing = true
+    this.pendingAdmissionContextId = undefined
     this.slashCommand?.receipt.reject(new Error('Claude closed before confirming the command'))
     if (this.parkedQuery) {
       await this.parkedQuery.warmQuery[Symbol.asyncDispose]()
@@ -457,6 +493,7 @@ export abstract class ClaudeSdkConnection<
     try {
       await this.teardownSession()
     } finally {
+      this.hasPendingBackgroundResults = false
       this.eventQueue.close()
     }
   }
@@ -652,7 +689,9 @@ export abstract class ClaudeSdkConnection<
       const visible = projectRuntimeMessage(source, source.parts as CherryUIMessage['parts'], metadata.decorate)
       for (const part of visible.parts) if (part.type === 'text') bufferedChars += part.text.length
     }
-    const salvaged = canSalvageClaudeOutput(surfaced, bufferedChars, batch.state?.aborted === true)
+    const salvaged =
+      !this.hasPendingBackgroundResults &&
+      canSalvageClaudeOutput(surfaced, bufferedChars, batch.state?.aborted === true)
     logAiFailure(
       logger,
       'Claude Code query failed',
@@ -676,8 +715,11 @@ export abstract class ClaudeSdkConnection<
           : event
       )
     }
-    if (control.type === 'input-boundary') {
-      this.eventQueue.push({ type: this.runActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
+    if (control.type === 'background-results') {
+      if (contextId === this.context?.id)
+        this.hasPendingBackgroundResults = control.result.status !== 'confirmed' || control.result.value.length > 0
+    } else if (control.type === 'input-boundary') {
+      this.eventQueue.push({ type: this.isRunActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
       this.runActive = true
       this.currentSources.clear()
     } else if (control.type === 'autonomous-turn-state' && control.state === 'started') {
@@ -712,8 +754,12 @@ export abstract class ClaudeSdkConnection<
         this.handle = opened.value
         await this.observeRoot(this.handle)
       }
-      if (this.context.bindingState !== 'bound' || this.context.nativeThreadId !== control.sessionId)
+      if (this.context.nativeThreadId !== control.sessionId)
         this.context = this.bindNativeContext(this.context, control.sessionId)
+      if (this.pendingAdmissionContextId === this.context.id && this.context.nativeThreadId) {
+        this.context = contexts.confirmNativeAdmission(this.context.id)?.activated ?? this.context
+        if (this.context.status === 'active') this.pendingAdmissionContextId = undefined
+      }
       this.updateResumeToken(control.sessionId)
     } else if (control.type === 'diagnostic') {
       logger.warn(control.message, { detail: control.detail })
@@ -721,6 +767,7 @@ export abstract class ClaudeSdkConnection<
       if (control.sessionId !== this.handle?.claude.sessionId) return
       if (control.terminal || control.failure) this.runActive = false
       if (control.failure) {
+        this.pendingAdmissionContextId = undefined
         const error = new ClaudeCodeResultError(control.failure)
         logAiFailure(logger, 'Claude Code result failed', error, 'agent.claude.prompt', classifyClaudeFailure(error))
         return { type: 'error', error }
@@ -747,9 +794,9 @@ export abstract class ClaudeSdkConnection<
 
   private restoreChildren(parent: ReturnType<typeof contexts.context>): void {
     for (const context of contexts.children(parent.id)) {
-      if (context.bindingState !== 'bound' || !context.nativeThreadId || !context.spawnToolCallId) continue
+      if (context.status !== 'active' || !context.nativeThreadId || !context.spawnToolCallId) continue
       void this.observeChild(
-        { backendId: runtimeId(context.backendId), id: runtimeId(context.nativeThreadId) },
+        { backendId: runtimeId(contextRuntimeBackendKey(context)), id: runtimeId(context.nativeThreadId) },
         undefined,
         context
       )
@@ -842,7 +889,7 @@ export abstract class ClaudeSdkConnection<
                   for (const control of batch.controls ?? []) {
                     if (control.type !== 'response-start' || !control.messageUuid) continue
                     await projection.flush()
-                    const productId = contexts.context(childContext.id).checkpointMapping?.child?.sources
+                    const productId = contexts.context(childContext.id).projectionState?.child?.sources
                     const ownerId = productId?.[control.messageUuid]
                     if (ownerId && !responseOwners.has(control.responseId)) {
                       responseOwners.add(control.responseId)
@@ -934,6 +981,8 @@ export abstract class ClaudeSdkConnection<
   }
 
   protected abstract disposeSettings(): void | Promise<void>
+  /** Runs before a turn or a steer is submitted; a throw keeps the input from the CLI. */
+  protected async checkInput(): Promise<void> {}
 
   protected acceptNative?(batch: ClaudeObservation): void
   protected commandAllowed(command: AgentSessionSlashCommand): boolean {
@@ -1046,10 +1095,11 @@ function applySteerReminder(content: SDKUserMessage['message']['content']): SDKU
  * Build SDK user content from a message entity. Non-image attachments are sent as
  * current local paths so the Agent decides how to inspect them with its tools. Images
  * keep the capability-aware path: supported formats become native Anthropic image
- * blocks, while first-party images use shared OCR/native-fallback routing when vision
- * is unavailable, and unlisted-extension images survive routing as file parts for the
- * path fallback. Assistant attachment handles remain an additional compatibility
- * interface; external files and images that cannot be materialized fall back to paths.
+ * blocks (and also include their local paths when available), while first-party images
+ * use shared OCR/native-fallback routing when vision is unavailable, and
+ * unlisted-extension images survive routing as file parts for the path fallback.
+ * Assistant attachment handles remain an additional compatibility interface; external
+ * files and images that cannot be materialized fall back to paths.
  *
  * **Side effect**: performs file I/O via {@link materializeNativeFilePart}.
  */
@@ -1081,7 +1131,7 @@ async function materializeUserContent(
   let preparedParts = routedParts
   let turnAttachments: ReturnType<typeof collectAssistantFileAttachments> = []
   if (supportsAttachmentReads && firstPartyFileParts.length > 0) {
-    turnAttachments = collectAssistantFileAttachments([{ id: message.id, role: 'user', parts: firstPartyFileParts }])
+    turnAttachments = collectAssistantFileAttachments([{ id: message.id, role: 'user', parts }])
   }
   if (firstPartyImageParts.length > 0) {
     const userMessage = { id: message.id, role: 'user', parts: routedParts } as CherryUIMessage
@@ -1102,16 +1152,16 @@ async function materializeUserContent(
     .map((part) => part.text)
     .join('\n')
   const images: ImageBlockParam[] = []
-  const fallbackParts: FileUIPart[] = []
+  const pathCandidates: Array<{ part: FileUIPart; required: boolean }> = []
   const unavailableParts: FileUIPart[] = []
   // A part that cannot become an image block still reaches the agent through its own path;
   // only one with nowhere to point is unavailable.
   const routeWithoutImage = (originalPart: FileUIPart): void => {
-    const target =
-      readCherryMeta(originalPart)?.fileEntryId || originalPart.url?.startsWith('file://')
-        ? fallbackParts
-        : unavailableParts
-    target.push(originalPart)
+    if (readCherryMeta(originalPart)?.fileEntryId || originalPart.url?.startsWith('file://')) {
+      pathCandidates.push({ part: originalPart, required: true })
+    } else {
+      unavailableParts.push(originalPart)
+    }
   }
 
   for (const part of [
@@ -1154,6 +1204,9 @@ async function materializeUserContent(
         type: 'image',
         source: { type: 'base64', media_type: claudeType, data: parsed.data }
       })
+      if (readCherryMeta(originalPart)?.fileEntryId || originalPart.url?.startsWith('file://')) {
+        pathCandidates.push({ part: originalPart, required: false })
+      }
       continue
     }
 
@@ -1161,7 +1214,7 @@ async function materializeUserContent(
     routeWithoutImage(originalPart)
   }
 
-  const resolvedPaths = await extractAttachmentPaths(fallbackParts)
+  const resolvedPaths = await extractAttachmentPaths(pathCandidates)
   unavailableParts.push(...resolvedPaths.unavailable)
   let textContent = appendAgentAttachmentPaths(text, resolvedPaths.files)
   if (supportsAttachmentReads) textContent = appendAttachmentManifest(textContent, turnAttachments)
@@ -1197,22 +1250,22 @@ interface ResolvedAttachmentPath {
 
 /** Resolve current managed paths so userData relocation never leaves a stale path in the prompt. */
 async function extractAttachmentPaths(
-  parts: FileUIPart[]
+  entries: Array<{ part: FileUIPart; required: boolean }>
 ): Promise<{ files: ResolvedAttachmentPath[]; unavailable: FileUIPart[] }> {
   const files: ResolvedAttachmentPath[] = []
   const unavailable: FileUIPart[] = []
-  for (const part of parts) {
+  for (const { part, required } of entries) {
     const fileEntryId = readCherryMeta(part)?.fileEntryId
     try {
       let resolved: AbsoluteFilePath
       if (readCherryMeta(part)?.remoteAttachment && part.url?.startsWith('file://')) {
         resolved = AbsoluteFilePathSchema.parse(fileURLToPath(part.url))
       } else if (fileEntryId) {
-        resolved = application.get('FileManager').getPhysicalPath(fileEntryId)
+        resolved = AbsoluteFilePathSchema.parse(application.get('FileManager').getPhysicalPath(fileEntryId))
       } else if (part.url?.startsWith('file://')) {
         resolved = AbsoluteFilePathSchema.parse(fileURLToPath(part.url))
       } else {
-        unavailable.push(part)
+        if (required) unavailable.push(part)
         continue
       }
 
@@ -1220,14 +1273,18 @@ async function extractAttachmentPaths(
       // gone. Announcing a dead path would send the agent hunting; `unverifiable` (EACCES,
       // a stalled network volume) still gets announced rather than dropped on a transient.
       if ((await probeReadable(resolved)) === 'missing') {
-        logger.warn('Attachment path no longer exists', { fileEntryId })
-        unavailable.push(part)
+        if (required) {
+          logger.warn('Attachment path no longer exists', { fileEntryId })
+          unavailable.push(part)
+        }
         continue
       }
       files.push({ filename: part.filename, path: resolved })
     } catch (error) {
-      logger.warn('Failed to resolve an attachment path', error as Error, { fileEntryId })
-      unavailable.push(part)
+      if (required) {
+        logger.warn('Failed to resolve an attachment path', error as Error, { fileEntryId })
+        unavailable.push(part)
+      }
     }
   }
   return { files, unavailable }

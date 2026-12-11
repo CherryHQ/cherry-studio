@@ -319,4 +319,170 @@ describe('ComposerFollowupQueueService', () => {
       filename: 'notes.txt'
     })
   })
+
+  it('does not drain a second queued item while the head item is still preparing attachments', async () => {
+    let resolveEntry!: (entry: { id: string }) => void
+    createInternalEntry.mockImplementationOnce(
+      () =>
+        new Promise<{ id: string }>((resolve) => {
+          resolveEntry = resolve
+        })
+    )
+
+    const first = service.enqueue({
+      topicId,
+      draft: { text: 'first with attachment', tokens: [] },
+      payload: payload({
+        text: 'first with attachment',
+        userMessageParts: [{ type: 'text', text: 'first with attachment' }],
+        attachments: [
+          {
+            fileTokenSourceId: 'source-1',
+            data: Uint8Array.from([1, 2, 3]),
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 3,
+            type: 'document'
+          }
+        ]
+      })
+    })
+    const second = service.enqueue({
+      topicId,
+      draft: { text: 'second plain text', tokens: [] },
+      payload: payload({
+        text: 'second plain text',
+        userMessageParts: [{ type: 'text', text: 'second plain text' }]
+      })
+    })
+
+    completeTurn()
+    await vi.waitFor(() => expect(createInternalEntry).toHaveBeenCalledTimes(1))
+
+    // Enqueuing a third follow-up while `first` is preparing attachments triggers maybeDrain
+    // before the stream status leaves `done`.
+    const third = service.enqueue({
+      topicId,
+      draft: { text: 'third', tokens: [] },
+      payload: payload({ text: 'third', userMessageParts: [{ type: 'text', text: 'third' }] })
+    })
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+
+    resolveEntry({ id: 'entry-1' })
+    await flush()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(dispatch.mock.calls[0]?.[1]).toMatchObject({
+      topicId,
+      userMessageParts: [
+        { type: 'text', text: 'first with attachment' },
+        expect.objectContaining({ type: 'file', filename: 'notes.txt' })
+      ]
+    })
+
+    const snapshot = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))
+    expect(snapshot?.paused).toBe(false)
+    expect(snapshot?.items.map((item) => item.id)).toEqual([second.id, third.id])
+    expect(first.id).toBeTruthy()
+  })
+
+  it('does not double-dispatch or spuriously pause when a drain trigger arrives during an in-flight dispatch', async () => {
+    let resolveDispatch!: (response: { mode: 'started' }) => void
+    dispatch.mockImplementationOnce(
+      () =>
+        new Promise<{ mode: 'started' }>((resolve) => {
+          resolveDispatch = resolve
+        })
+    )
+    dispatch.mockImplementationOnce(async () => ({ mode: 'blocked' }))
+
+    const first = service.enqueue({
+      topicId,
+      draft: { text: 'first', tokens: [] },
+      payload: payload({ text: 'first', userMessageParts: [{ type: 'text', text: 'first' }] })
+    })
+    const second = service.enqueue({
+      topicId,
+      draft: { text: 'second', tokens: [] },
+      payload: payload({ text: 'second', userMessageParts: [{ type: 'text', text: 'second' }] })
+    })
+
+    completeTurn()
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
+
+    const third = service.enqueue({
+      topicId,
+      draft: { text: 'third', tokens: [] },
+      payload: payload({ text: 'third', userMessageParts: [{ type: 'text', text: 'third' }] })
+    })
+    await Promise.resolve()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+
+    resolveDispatch({ mode: 'started' })
+    await vi.waitFor(() => {
+      const snapshot = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))
+      expect(snapshot?.items.map((item) => item.id)).toEqual([second.id, third.id])
+    })
+
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.paused).toBe(false)
+    expect(first.id).toBeTruthy()
+  })
+
+  it('refuses to remove a queued item while its dispatch is already in flight', async () => {
+    let resolveEntry!: (entry: { id: string }) => void
+    createInternalEntry.mockImplementationOnce(
+      () =>
+        new Promise<{ id: string }>((resolve) => {
+          resolveEntry = resolve
+        })
+    )
+
+    const first = service.enqueue({
+      topicId,
+      draft: { text: 'first', tokens: [] },
+      payload: payload({
+        text: 'first',
+        userMessageParts: [{ type: 'text', text: 'first' }],
+        attachments: [
+          {
+            fileTokenSourceId: 'source-1',
+            data: Uint8Array.from([1, 2, 3]),
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 3,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    completeTurn()
+    await vi.waitFor(() => expect(createInternalEntry).toHaveBeenCalledTimes(1))
+
+    expect(service.remove(topicId, first.id)).toBe(false)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toEqual([
+      expect.objectContaining({ id: first.id, sending: true })
+    ])
+
+    const second = service.enqueue({
+      topicId,
+      draft: { text: 'second', tokens: [] },
+      payload: payload({ text: 'second', userMessageParts: [{ type: 'text', text: 'second' }] })
+    })
+    await Promise.resolve()
+    expect(dispatch).not.toHaveBeenCalled()
+
+    resolveEntry({ id: 'entry-1' })
+    await flush()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items.map((item) => item.id)).toEqual([
+      second.id
+    ])
+  })
 })
