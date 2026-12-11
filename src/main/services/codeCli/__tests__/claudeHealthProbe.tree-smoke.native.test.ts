@@ -13,6 +13,7 @@ vi.mock('@main/utils/shellEnv', () => ({
 const { probeClaudeExecutable } = await import('../claudeHealthProbe')
 it.skipIf(process.platform === 'win32')(
   'reaps a real POSIX shim descendant before reporting timeout',
+  { tags: ['native/macos'], timeout: 20_000 },
   async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'probe-tree-'))
     const shim = path.join(directory, 'claude')
@@ -45,12 +46,12 @@ it.skipIf(process.platform === 'win32')(
       }
       await rm(directory, { recursive: true, force: true })
     }
-  },
-  20_000
+  }
 )
 
 it.skipIf(process.platform !== 'win32')(
   'reaps a real Windows cmd shim child before cleanup',
+  { tags: ['native/windows'], timeout: 20_000 },
   async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'probe-tree-'))
     const shim = path.join(directory, 'claude.cmd')
@@ -90,6 +91,5 @@ it.skipIf(process.platform !== 'win32')(
       }
       await rm(directory, { recursive: true, force: true })
     }
-  },
-  20_000
+  }
 )

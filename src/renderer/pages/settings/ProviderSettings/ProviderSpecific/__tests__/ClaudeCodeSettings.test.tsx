@@ -8,7 +8,13 @@ vi.mock('@renderer/services/toast', () => ({ toast: { error: mocks.error } }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => `localized:${key}` }) }))
 vi.mock('../../hooks/useCopyToClipboard', () => ({ useCopyToClipboard: () => [false, vi.fn()] }))
 vi.mock('../../primitives/ProviderSettingsPrimitives', () => ({ ProviderHelpLink: ({ children }: any) => children }))
-vi.mock('@cherrystudio/ui', () => ({ Button: ({ children, ...props }: any) => <button {...props}>{children}</button> }))
+vi.mock('@cherrystudio/ui', () => ({
+  Button: ({ children, ...props }: any) => (
+    <button type="button" {...props}>
+      {children}
+    </button>
+  )
+}))
 
 import ClaudeCodeSettings from '../ClaudeCodeSettings'
 afterEach(() => {
