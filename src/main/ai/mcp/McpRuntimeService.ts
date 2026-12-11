@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import path from 'node:path'
 
 import {
   isInputRequiredResult,
@@ -301,6 +302,31 @@ export class McpRuntimeService extends BaseService {
 
   private getServerById(serverId: string): McpServer {
     return mcpServerService.getById(serverId)
+  }
+
+  public getEffectivePackageLaunchConfig(
+    serverId: string
+  ): { command: string; args: string[]; env: Record<string, string> } | null {
+    let server: McpServer
+    try {
+      server = this.getServerById(serverId)
+    } catch {
+      return null
+    }
+    if (!server.dxtPath || mcpTransportKind(server) !== 'stdio') return null
+    const mcpDir = path.resolve(application.getPath('feature.mcp'))
+    const resolvedDxtPath = path.resolve(server.dxtPath)
+    const relative = path.relative(mcpDir, resolvedDxtPath)
+    if (relative === '' || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      return null
+    }
+    const resolved = mcpPackageService.getResolvedMcpConfig(resolvedDxtPath)
+    if (!resolved) return null
+    return {
+      command: resolved.command,
+      args: resolved.args,
+      env: { ...server.env, ...resolved.env }
+    }
   }
 
   public setServerStatus(serverId: string, state: McpRuntimeState, error?: unknown, authorizing?: boolean): void {
