@@ -1,4 +1,5 @@
 import type { RouteDef } from '../define'
+import { aesRequestSchemas } from './aes'
 import { agentRequestSchemas } from './agent'
 import { type AiEventSchemas, aiRequestSchemas } from './ai'
 import { type ApiGatewayEventSchemas, apiGatewayRequestSchemas } from './apiGateway'
@@ -65,6 +66,7 @@ import { type WindowEventSchemas, windowRequestSchemas } from './window'
  * never enter the renderer bundle (see ipc-overview.md, "zod across processes").
  */
 export const ipcRequestSchemas = {
+  ...aesRequestSchemas,
   ...aiRequestSchemas,
   ...agentRequestSchemas,
   ...voiceRequestSchemas,

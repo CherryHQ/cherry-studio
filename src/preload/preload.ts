@@ -112,10 +112,6 @@ const api = {
     read: (pathOrUrl: string, encoding?: BufferEncoding) => ipcRenderer.invoke(IpcChannel.Fs_Read, pathOrUrl, encoding),
     readText: (pathOrUrl: string): Promise<string> => ipcRenderer.invoke(IpcChannel.Fs_ReadText, pathOrUrl)
   },
-  aes: {
-    decrypt: (encryptedData: string, iv: string, secretKey: string) =>
-      ipcRenderer.invoke(IpcChannel.Aes_Decrypt, encryptedData, iv, secretKey)
-  },
   shell: {
     openExternal: async (url: string, options?: Electron.OpenExternalOptions): Promise<void> => {
       if (!resolveSafeExternalUrl(url)) throw new Error('Blocked openExternal for invalid URL')

@@ -16,7 +16,6 @@ import { IpcChannel } from '@shared/IpcChannel'
 import { fileStorage as fileManager } from './services/FileStorage'
 import FileService from './services/FileSystemService'
 import { legacyBackupManager as backupManager } from './services/LegacyBackupManager'
-import { decrypt } from './utils/aes'
 import { getHostname } from './utils/system'
 
 const logger = loggerService.withContext('IPC')
@@ -133,11 +132,6 @@ export async function registerIpc() {
   // fs
   handleGuarded(IpcChannel.Fs_Read, FileService.readFile.bind(FileService))
   handleGuarded(IpcChannel.Fs_ReadText, FileService.readTextFileWithAutoEncoding.bind(FileService))
-
-  // aes
-  handleGuarded(IpcChannel.Aes_Decrypt, (_, encryptedData: string, iv: string, secretKey: string) =>
-    decrypt(encryptedData, iv, secretKey)
-  )
 
   // MainWindow_CrashRenderProcess handler moved into MainWindowService (dev-only).
 }
