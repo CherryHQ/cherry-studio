@@ -132,26 +132,23 @@ export async function ocrPdfPagesToMarkdown(
       for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
         executionContext.signal.throwIfAborted()
 
-        const { text, rendered } = await recognizePage(
-          parser,
-          pageNumber,
-          pageCount,
-          workDir,
-          executionContext.signal,
-          ocrModelId
-        )
-        if (rendered) {
+        const result = await recognizePage(parser, pageNumber, pageCount, workDir, executionContext.signal, ocrModelId)
+        if (result !== undefined) {
           renderedCount += 1
-        }
-        if (text.length > 0) {
-          recognizedCount += 1
-          pages.push(text)
+          if (hasUnrecognizedPageText(result.lines)) {
+            pages.push(t('file_processing.notices.local_ocr_unsupported_script', { page: pageNumber }))
+          }
+          const trimmed = result.text.trim()
+          if (trimmed.length > 0) {
+            recognizedCount += 1
+            pages.push(trimmed)
+          }
         }
 
         executionContext.reportProgress(Math.round((pageNumber / pageCount) * 100))
       }
 
-      if (pages.length === 0) {
+      if (recognizedCount === 0) {
         // Returning "" here would write an empty markdown artifact that later
         // fails indexing with only "no indexable text" (#24551). Fail the
         // file-processing task instead so the knowledge item surfaces which
@@ -196,7 +193,7 @@ async function recognizePage(
   workDir: string,
   signal: AbortSignal,
   ocrModelId: LocalOcrModelBundleId
-): Promise<{ text: string; rendered: boolean }> {
+): Promise<{ text: string; lines: OcrLine[][] } | undefined> {
   const screenshot = await parser.getScreenshot({
     partial: [pageNumber],
     scale: RENDER_SCALE,
@@ -211,23 +208,14 @@ async function recognizePage(
     // empty scan. A partially renderable document still indexes the pages
     // that did render.
     logger.warn('Skipping PDF page the rasterizer could not render', { pageNumber, pageCount })
-    return { text: '', rendered: false }
+    return undefined
   }
 
   const imagePath = AbsoluteFilePathSchema.parse(path.join(workDir, `page-${pageNumber}.png`))
   await write(imagePath, await preprocessImage(Buffer.from(rendered)))
 
   try {
-    const { text, lines } = await application
-      .get('OcrInferenceService')
-      .recognize({ kind: 'path', imagePath }, signal, ocrModelId)
-    if (hasUnrecognizedPageText(lines)) {
-      // Detection found text but the model's dictionary cannot read this script, so
-      // `text` holds only the surviving digits and punctuation. Say so instead of
-      // handing the stripped fragments on as the page's content.
-      return { text: t('file_processing.notices.local_ocr_unsupported_script', { page: pageNumber }), rendered: true }
-    }
-    return { text: text.trim(), rendered: true }
+    return await application.get('OcrInferenceService').recognize({ kind: 'path', imagePath }, signal, ocrModelId)
   } finally {
     await remove(imagePath)
   }

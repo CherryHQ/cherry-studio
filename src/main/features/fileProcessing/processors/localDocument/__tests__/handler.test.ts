@@ -332,8 +332,12 @@ describe('localDocumentToMarkdownHandler', () => {
         return result
       }
 
+      function notice(page: number): string {
+        return t('file_processing.notices.local_ocr_unsupported_script', { page })
+      }
+
       describe('affected pages', () => {
-        it('replaces word-level collapse on the middle page and preserves its neighbors', async () => {
+        it('prepends a notice on word-level collapse on the middle page while preserving decoded text and neighbors', async () => {
           const page1 = latinRows.join('\n')
           const page3 = cjkRows.join('\n')
           const lines = ocrRows(clauseNumbers, 72).map((row, index) => [
@@ -349,19 +353,15 @@ describe('localDocumentToMarkdownHandler', () => {
             { text: clauseNumbers.join('\n'), lines },
             { text: page3, lines: ocrRows(cjkRows) }
           )
-          const notice = t('file_processing.notices.local_ocr_unsupported_script', { page: 2 })
 
-          expect(result).toEqual({ kind: 'markdown', markdownContent: `${page1}\n\n${notice}\n\n${page3}` })
-          for (const clause of clauseNumbers) {
-            expect(result.markdownContent).not.toContain(clause)
-          }
+          expect(result.markdownContent).toBe([page1, notice(2), clauseNumbers.join('\n'), page3].join('\n\n'))
 
           expect(t('file_processing.notices.local_ocr_unsupported_script', { page: 2 }, 'en-US')).toBe(
             "OCR notice for page 2: The selected local OCR model could not recognize this page's text; the page's script may not be supported by this model."
           )
         })
 
-        it('replaces six detected lines of fragments on the middle page and preserves both neighbors', async () => {
+        it('prepends a notice on six detected lines of fragments while preserving the readable ID and both neighbors', async () => {
           const fragments = [
             '1.7        .',
             '2.1    .',
@@ -378,33 +378,31 @@ describe('localDocumentToMarkdownHandler', () => {
             { text: page3, lines: ocrRows(cjkRows) }
           )
 
-          expect(result.markdownContent).toBe(
-            [page1, t('file_processing.notices.local_ocr_unsupported_script', { page: 2 }), page3].join('\n\n')
-          )
+          expect(result.markdownContent).toBe([page1, notice(2), fragments.join('\n'), page3].join('\n\n'))
         })
 
-        it('replaces six wide lines of low-confidence letter fragments', async () => {
+        it('prepends a notice on six wide lines of low-confidence letter fragments', async () => {
           const fragments = ['1.1 ур даа', '1.2 ур даа', '2.1 вура даы', '2.2 у ра даа', '2.3 ъура даы', '3.1 ьура дыы']
           const result = await executeScannedPdf({
             text: fragments.join('\n'),
             lines: ocrRows(fragments, 620, 49, 0.65)
           })
 
-          expect(result.markdownContent).toBe(t('file_processing.notices.local_ocr_unsupported_script', { page: 1 }))
+          expect(result.markdownContent).toBe(`${notice(1)}\n\n${fragments.join('\n')}`)
         })
 
-        it('replaces a seven-line Russian scan with six collapsed clauses under the standard bundle', async () => {
+        it('prepends a notice on a seven-line Russian scan with six collapsed clauses under the standard bundle', async () => {
           const fragments = ['1.7 .', '2.1 .', '2.2 .', '2.3 .', '.1 .', '3.2 .', 'Contract ID: RU-2026-01']
           const result = await executeScannedPdf({
             text: fragments.join('\n'),
             lines: ocrRows(fragments, 920, 47)
           })
 
-          expect(result.markdownContent).toBe(t('file_processing.notices.local_ocr_unsupported_script', { page: 1 }))
+          expect(result.markdownContent).toBe(`${notice(1)}\n\n${fragments.join('\n')}`)
           expect(recognizeMock).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'pp-ocrv6-medium')
         })
 
-        it('replaces eight wide lines of low-confidence letter fragments', async () => {
+        it('prepends a notice on eight wide lines of low-confidence letter fragments', async () => {
           const fragments = [
             '1.1 ур даа',
             '1.2 ур даа',
@@ -420,7 +418,7 @@ describe('localDocumentToMarkdownHandler', () => {
             lines: ocrRows(fragments, 620, 49, 0.65)
           })
 
-          expect(result.markdownContent).toBe(t('file_processing.notices.local_ocr_unsupported_script', { page: 1 }))
+          expect(result.markdownContent).toBe(`${notice(1)}\n\n${fragments.join('\n')}`)
         })
 
         it('pins the Cyrillic bundle across pages even if the preference changes during OCR', async () => {
@@ -445,6 +443,11 @@ describe('localDocumentToMarkdownHandler', () => {
 
         const wideFragments = [...Array<string>(7).fill('   ,   .'), ...Array<string>(7).fill('1.7.   ,')]
 
+        const shortLabels = ['Total 42', 'Tax 30', 'Fee 12', 'Due 84', 'Net 54', 'Ref 09']
+        const sparseNumericRows = Array<string>(10).fill('1.7 18.50')
+        const totalHeading = [{ text: 'TOTAL', confidence: 0.95, box: { x: 100, y: 500, width: 140, height: 42 } }]
+        const collapsedWideRows = ['1.7 .', '2.1 .', '2.2 .', '2.3 .', '.1 .', '3.2 .']
+
         it.each([
           {
             name: 'wide lines reduced to clause numbers and punctuation',
@@ -456,17 +459,54 @@ describe('localDocumentToMarkdownHandler', () => {
             text: [...clauseNumbers, 'OOO', 'PDF'].join('\n'),
             lines: [...emptyBoxes(25), ...ocrRows([...clauseNumbers, 'OOO', 'PDF'], 72)]
           },
-          { name: 'fully empty recognition output', text: '', lines: emptyBoxes(12) }
-        ])('replaces $name with a page-one notice', async ({ text, lines }) => {
+          {
+            name: 'six sparse, low-confidence wide lines of decoded short labels',
+            text: shortLabels.join('\n'),
+            lines: ocrRows(shortLabels, 620, 49, 0.65)
+          },
+          {
+            name: 'ten wide rows of decoded numeric values that trigger collapse by density',
+            text: sparseNumericRows.join('\n'),
+            lines: ocrRows(sparseNumericRows, 1200, 42)
+          },
+          {
+            name: 'a decoded TOTAL heading when seven of eight boxes collapse',
+            text: 'TOTAL',
+            lines: [...emptyBoxes(7), totalHeading]
+          },
+          {
+            name: 'a decoded TOTAL heading when six wide boxes collapse on a short page',
+            text: [...collapsedWideRows, 'TOTAL'].join('\n'),
+            lines: [...ocrRows(collapsedWideRows, 920, 47), totalHeading]
+          }
+        ])('prepends a page-one notice while preserving decoded text for $name', async ({ text, lines }) => {
           const result = await executeScannedPdf({ text, lines })
 
-          expect(result).toEqual({
-            kind: 'markdown',
-            markdownContent: t('file_processing.notices.local_ocr_unsupported_script', { page: 1 })
-          })
-          for (const clause of clauseNumbers) {
-            expect(result.markdownContent).not.toContain(clause)
+          expect(result.markdownContent).toBe(`${notice(1)}\n\n${text.trim()}`)
+        })
+
+        it.each([
+          { name: 'twelve detected boxes', lines: emptyBoxes(12) },
+          { name: 'six wide detected boxes', lines: ocrRows(Array<string>(6).fill(''), 620, 49, 0) }
+        ])(
+          'fails with the actionable zero-recognition error when $name yield no decoded text (#26073)',
+          async ({ lines }) => {
+            await expect(executeScannedPdf({ text: '', lines })).rejects.toThrow(
+              /Local OCR produced no readable text for 1 pages \(rendered 1\/1, recognized 0\/1\)/
+            )
           }
+        )
+
+        it('emits a notice for the empty middle page when its neighbors have decoded text', async () => {
+          const page1 = latinRows.join('\n')
+          const page3 = cjkRows.join('\n')
+          const result = await executeScannedPdf(
+            { text: page1, lines: ocrRows(latinRows) },
+            { text: '', lines: emptyBoxes(12) },
+            { text: page3, lines: ocrRows(cjkRows) }
+          )
+
+          expect(result.markdownContent).toBe(`${page1}\n\n${notice(2)}\n\n${page3}`)
         })
       })
 
