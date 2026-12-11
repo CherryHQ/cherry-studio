@@ -353,10 +353,14 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
               {detail && <MiniAppLogoAvatar logo={detail.logo ?? detail.logoSrc} size={40} className="shrink-0" />}
               <div className="min-w-0">
                 {/* Both lines truncate; hover shows the whole thing — a 64-char name and a 120-char id are legal. */}
-                <Tooltip content={detail?.name ?? ''} fullWidthTrigger isDisabled={!detail}>
+                <Tooltip
+                  content={detail?.name ?? ''}
+                  fullWidthTrigger
+                  classNames={{ placeholder: 'w-fit' }}
+                  isDisabled={!detail}>
                   <DialogTitle className="truncate">{detail?.name ?? t('common.loading')}</DialogTitle>
                 </Tooltip>
-                <Tooltip content={appId} fullWidthTrigger>
+                <Tooltip content={appId} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
                   <div className="truncate font-normal text-muted-foreground text-xs">{appId}</div>
                 </Tooltip>
               </div>

@@ -15,13 +15,11 @@ import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import { webviewRuntimeService } from '@renderer/services/WebviewRuntimeService'
-import { getAppEdition } from '@renderer/utils/appEdition'
 import { miniAppIdFromTabUrl, miniAppResourceKey } from '@renderer/utils/miniAppKeepAlive'
 import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import { DataApiErrorFactory, isDataApiError, toDataApiError } from '@shared/data/api/errors'
 import type { CreateMiniAppDto, UpdateMiniAppDto } from '@shared/data/api/schemas/miniApps'
 import type { MiniApp, MiniAppRegion, MiniAppStatus } from '@shared/data/types/miniApp'
-import type { AppEdition } from '@shared/types/appEdition'
 import { resolveLocalizedText } from '@shared/types/miniAppManifest'
 import { AsyncInitializer } from '@shared/utils/async'
 
@@ -32,7 +30,7 @@ import { AsyncInitializer } from '@shared/utils/async'
  *
  * - DataApi stores ALL apps (including hidden catalog entries) to preserve user preferences
  * - PRESETS_MINI_APPS is the preset data source containing region definitions
- * - This hook applies region and edition filtering only when reading for UI display
+ * - This hook applies region filtering only when reading for UI display
  * - Mutations target individual apps by appId, never touching hidden apps
  */
 
@@ -55,11 +53,6 @@ const isVisibleForRegion = (app: MiniApp, region: MiniAppRegion): boolean => {
   return app.supportedRegions.includes('Global')
 }
 
-const isVisibleForEdition = (app: MiniApp, appEdition: AppEdition): boolean => {
-  if (appEdition === 'global' || app.kind === 'app' || app.presetMiniAppId === null) return true
-  return !app.supportedRegions?.length || app.supportedRegions.includes('CN')
-}
-
 function isVisibleStatus(status: MiniAppStatus): boolean {
   return status === 'enabled' || status === 'pinned'
 }
@@ -71,10 +64,6 @@ function compareOrderKey(a: MiniApp, b: MiniApp): number {
 // Filter apps by region
 const filterByRegion = (apps: MiniApp[], region: MiniAppRegion): MiniApp[] => {
   return apps.filter((app) => isVisibleForRegion(app, region))
-}
-
-const filterByEdition = (apps: MiniApp[], appEdition: AppEdition): MiniApp[] => {
-  return apps.filter((app) => isVisibleForEdition(app, appEdition))
 }
 
 const loadUserRegion = async (): Promise<MiniAppRegion> => {
@@ -147,7 +136,6 @@ async function settleAndInvalidate(
 
 export const useMiniApps = (options: { enabled?: boolean } = {}) => {
   const queryEnabled = options.enabled ?? true
-  const appEdition = getAppEdition()
   const { data, isLoading, error, mutate: refetch } = useQuery('/mini-apps', { enabled: queryEnabled })
   const { i18n: i18nInstance } = useTranslation()
   const language = i18nInstance.language
@@ -181,17 +169,11 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
   const [detectedRegion, setDetectedRegion] = useCache('mini_app.detected_region')
 
   const effectiveRegion: MiniAppRegion =
-    appEdition === 'cn'
-      ? 'CN'
-      : miniAppRegionSetting === 'auto'
-        ? (detectedRegion ?? 'CN')
-        : miniAppRegionSetting === 'CN' || miniAppRegionSetting === 'Global'
-          ? miniAppRegionSetting
-          : 'CN'
+    miniAppRegionSetting === 'auto' ? (detectedRegion ?? 'CN') : miniAppRegionSetting === 'Global' ? 'Global' : 'CN'
 
   // Auto-detect region once per session
   useEffect(() => {
-    if (appEdition === 'cn' || !queryEnabled || miniAppRegionSetting !== 'auto' || detectedRegion) return
+    if (!queryEnabled || miniAppRegionSetting !== 'auto' || detectedRegion) return
     let cancelled = false
     detectUserRegion()
       .then((region) => {
@@ -209,7 +191,7 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
     return () => {
       cancelled = true
     }
-  }, [appEdition, detectedRegion, miniAppRegionSetting, queryEnabled, setDetectedRegion])
+  }, [detectedRegion, miniAppRegionSetting, queryEnabled, setDetectedRegion])
 
   // === Region-filtered views ===
   // Include pinned apps so they remain visible in the grid when pinned to launchpad/sidebar
@@ -217,15 +199,9 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
   const miniApps = useMemo(() => {
     const visibleApps = [...enabled, ...pinned]
     const regionFiltered = filterByRegion(visibleApps, effectiveRegion)
-    const editionFiltered = filterByEdition(regionFiltered, appEdition)
-    return editionFiltered.sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0))
-  }, [appEdition, enabled, effectiveRegion, pinned])
-  const disabledApps = useMemo(
-    () => filterByEdition(filterByRegion(disabled, effectiveRegion), appEdition),
-    [appEdition, disabled, effectiveRegion]
-  )
-  // Global keeps pinned apps across region choices; CN still enforces its edition catalog.
-  const pinnedApps = useMemo(() => filterByEdition(pinned, appEdition), [appEdition, pinned])
+    return regionFiltered.sort(compareOrderKey)
+  }, [enabled, effectiveRegion, pinned])
+  const disabledApps = useMemo(() => filterByRegion(disabled, effectiveRegion), [disabled, effectiveRegion])
 
   const { openedKeepAliveMiniApps, currentMiniAppId, miniAppShow, splitOpen, splitMiniAppId } = useMiniAppRuntime()
   const { remove: removeSidebarShortcut } = useSidebarShortcuts()
@@ -471,7 +447,7 @@ export const useMiniApps = (options: { enabled?: boolean } = {}) => {
     allApps,
     miniApps,
     disabled: disabledApps,
-    pinned: pinnedApps,
+    pinned,
     openedKeepAliveMiniApps,
     currentMiniAppId,
     miniAppShow,

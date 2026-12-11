@@ -67,7 +67,9 @@ beforeEach(() => {
 })
 
 describe('Cloud selector subscription entries', () => {
-  it('offers no header subscription before sign-in', () => {
+  // Without this a signed-out user facing an empty list has no way forward; Main signs in before the portal.
+  it('opens the subscription flow from an empty selector before sign-in', async () => {
+    const user = userEvent.setup()
     render(
       <CherryCloudModelSelector
         multiple={false}
@@ -76,10 +78,12 @@ describe('Cloud selector subscription entries', () => {
         trigger={<button type="button">Models</button>}
       />
     )
-    expect(screen.queryByRole('button', { name: 'Subscribe' })).not.toBeInTheDocument()
+    const entry = within(screen.getByTestId('model-selector-empty')).getByRole('button', { name: 'Subscribe' })
+    await user.click(entry)
+    expect(startCherryCloudSubscription).toHaveBeenCalledOnce()
   })
 
-  it('reports the empty entry view to an unsubscribed account and preserves its source when clicked', async () => {
+  it('opens the subscription flow from an empty selector for an unsubscribed account', async () => {
     plans.phase = 'signed-in'
     const user = userEvent.setup()
     render(
@@ -91,14 +95,8 @@ describe('Cloud selector subscription entries', () => {
       />
     )
     const entry = await screen.findByRole('button', { name: 'Subscribe' })
-    await waitFor(() =>
-      expect(request).toHaveBeenCalledWith('cherry_cloud.analytics.track', {
-        payload: { event: 'subscription_entry_view', source: 'selector_header' },
-        scopeId: undefined
-      })
-    )
     await user.click(entry)
-    expect(startCherryCloudSubscription).toHaveBeenCalledWith('selector_header')
+    expect(startCherryCloudSubscription).toHaveBeenCalledOnce()
   })
 
   it('keeps empty capability-only pickers free of unrelated marketing', () => {
@@ -253,8 +251,9 @@ describe('Built-in CherryAI models', () => {
     phase: 'signed-out' | 'signed-in',
     {
       loginOutcome = 'signed-in',
-      multiple = false
-    }: { loginOutcome?: 'signed-in' | 'cancelled'; multiple?: boolean } = {}
+      multiple = false,
+      forUtilityTask = false
+    }: { loginOutcome?: 'signed-in' | 'cancelled'; multiple?: boolean; forUtilityTask?: boolean } = {}
   ) => {
     plans.phase = phase
     availability.hidesEveryModel = false
@@ -278,7 +277,13 @@ describe('Built-in CherryAI models', () => {
       multiple ? (
         <CherryCloudModelSelector multiple open onSelect={onSelect} trigger={trigger} />
       ) : (
-        <CherryCloudModelSelector multiple={false} open onSelect={onSelect} trigger={trigger} />
+        <CherryCloudModelSelector
+          multiple={false}
+          open
+          onSelect={onSelect}
+          trigger={trigger}
+          forUtilityTask={forUtilityTask}
+        />
       )
     )
     return { onSelect, row: screen.getByTestId('model-selector-item-cherryai::qwen') }
@@ -287,7 +292,7 @@ describe('Built-in CherryAI models', () => {
     availability.hidesEveryModel = true
   })
 
-  // Main refuses Qwen while signed out, so the row must lead to sign-in like the DeepSeek free rows.
+  // Main refuses Qwen conversations while signed out, so the row must lead to sign-in like the DeepSeek free rows.
   it('marks Qwen as needing sign-in and selects it only once sign-in succeeds', async () => {
     const { onSelect, row } = renderQwen('signed-out')
     expect(within(row).getByText('settings.subscription.sign_in')).toBeInTheDocument()
@@ -295,6 +300,12 @@ describe('Built-in CherryAI models', () => {
     await userEvent.click(row)
     expect(request).toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith(qwen))
+  })
+
+  // Signed out, the rows already lead to sign-in; a header Subscribe link would be a second, competing prompt.
+  it('keeps the CherryAI group header free of Subscribe before sign-in', () => {
+    renderQwen('signed-out')
+    expect(screen.queryByRole('button', { name: 'Subscribe' })).not.toBeInTheDocument()
   })
 
   it('leaves the selection unchanged when sign-in is cancelled', async () => {
@@ -310,6 +321,15 @@ describe('Built-in CherryAI models', () => {
     await userEvent.click(row)
     await waitFor(() => expect(request).toHaveBeenCalledWith('cherry_cloud.login.start', undefined))
     expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  // Utility tasks (naming, translation) run Qwen signed out, so their pickers must not demand sign-in.
+  it('selects Qwen directly while signed out from a utility-task picker', async () => {
+    const { onSelect, row } = renderQwen('signed-out', { forUtilityTask: true })
+    expect(within(row).queryByText('settings.subscription.sign_in')).not.toBeInTheDocument()
+    await userEvent.click(row)
+    expect(onSelect).toHaveBeenCalledWith(qwen)
+    expect(request).not.toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
   })
 
   it('selects Qwen directly, without a sign-in mark, once signed in', async () => {

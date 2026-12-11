@@ -241,6 +241,14 @@ describe('VoiceSettings', () => {
     vi.clearAllMocks()
   })
 
+  it('shows the follow-interface recognition language label while transcription locales are still loading', () => {
+    voice.listTranscriptionLocales.mockReturnValueOnce(new Promise(() => {}))
+    render(<VoiceSettings />)
+    const languageCombobox = screen.getByRole('combobox', { name: 'Recognition language' })
+    expect(languageCombobox).toBeDisabled()
+    expect(languageCombobox).toHaveTextContent(/Follow interface/i)
+  })
+
   it('only navigates when downloading a model from Off', async () => {
     MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'off')
     const user = userEvent.setup()

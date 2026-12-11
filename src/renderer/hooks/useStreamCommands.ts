@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'r
 
 import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService, streamDispatchService } from '@renderer/services/aiTransport'
+import type { ExecutionId } from '@shared/ai/executionIdentity'
 import type { AiChatRequestBody, AiStreamOpenRequest } from '@shared/ai/transport'
-import type { UniqueModelId } from '@shared/data/types/model'
 
 export function useStreamCommands(
   topicId: string,
@@ -12,7 +12,7 @@ export function useStreamCommands(
    * `cause` is the stored error part data when available, so provider status and body survive.
    * `executionId` is the failed execution's model; absent when dispatch itself fails.
    */
-  onError?: (error: Error, cause: unknown, executionId?: UniqueModelId) => void
+  onError?: (error: Error, cause: unknown, executionId?: ExecutionId) => void
 ) {
   const errorHandler = useRef(onError)
   errorHandler.current = onError
@@ -74,7 +74,8 @@ export function useStreamCommands(
         reasoningEffort: body.reasoningEffort,
         serviceTier: body.serviceTier,
         ...(body.fastMode ? { fastMode: true } : {}),
-        ...(body.followUp ? { followUp: true } : {})
+        ...(body.followUp ? { followUp: true } : {}),
+        ...(body.oneShot ? { oneShot: true } : {})
       })
     },
     [dispatch, topicId]

@@ -14,8 +14,10 @@ export default openaiCompatible({
     official: 'https://z.ai'
   },
   presetProviderId: 'zhipu',
-  overrides: ['glm-5', 'glm-5.1', 'glm-5.2', 'glm-5.2-fast', 'glm-5.3', 'glm-5.3-flash'].map((apiModelId) => ({
-    apiModelId,
-    parameterSupport: glmSamplingParameterSupport
-  }))
+  overrides: ['glm-5', 'glm-5.1', 'glm-5.2', 'glm-5.2-fast', 'glm-5.3', 'glm-5.3-flash', 'glm-5.4'].map(
+    (apiModelId) => ({
+      apiModelId,
+      parameterSupport: glmSamplingParameterSupport
+    })
+  )
 })

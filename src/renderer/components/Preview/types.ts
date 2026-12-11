@@ -8,6 +8,12 @@ export interface BasicPreviewProps {
   isStreaming?: boolean
   /** Called with `true` when the render fails and `false` once it recovers. */
   onErrorChange?: (failed: boolean) => void
+  /**
+   * Reports whether the preview currently shows a rendered image. Previews that
+   * implement it let the toolbar hide image actions when there is nothing to act
+   * on; previews that don't are treated as always ready.
+   */
+  onImageReadyChange?: (ready: boolean) => void
 }
 
 /**

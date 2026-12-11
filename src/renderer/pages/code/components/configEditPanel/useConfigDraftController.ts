@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { CliConfigConnection, CliConfigFileDraft, CliConfigGatewayContext } from '@renderer/pages/code/cliConfig'
+import type { InlineErrorDetailInput } from '@renderer/services/AppErrorDetailService'
 import {
   cliConfigConnectionMatchesProvider,
   extractConfigFromCliConfigDraft,
@@ -9,16 +9,14 @@ import {
   gatewayExpectedModel,
   gatewayModelIdFromAddress,
   getClaudeContextModelId,
-  safeCreateUniqueModelId,
-  sanitizeCliConfigBlob,
   stripClaudeDetailedModels,
-  updateCliConfigDraftConfig,
-  validateCliConfigDraftForWrite
-} from '@renderer/pages/code/cliConfig'
-import type { InlineErrorDetailInput } from '@renderer/services/AppErrorDetailService'
+  updateCliConfigDraftConfig
+} from '@renderer/services/codeCliConfig'
 import { loggerService } from '@renderer/services/LoggerService'
 import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { CodeCli } from '@shared/types/codeCli'
+import type { CliConfigConnection, CliConfigFileDraft, CliConfigGatewayContext } from '@shared/utils/cliConfig'
+import { safeCreateUniqueModelId, sanitizeCliConfigBlob, validateCliConfigDraftForWrite } from '@shared/utils/cliConfig'
 
 import {
   createDraftSnapshot,

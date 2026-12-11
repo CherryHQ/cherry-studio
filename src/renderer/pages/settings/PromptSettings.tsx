@@ -24,7 +24,13 @@ import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { PromptEditDialog, type PromptEditFailure } from '@renderer/components/resourceCatalog/dialogs/edit'
-import { SettingsContentBody, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import {
+  SettingDivider,
+  SettingGroup,
+  SettingRow,
+  SettingsContentBody,
+  SettingsPageHeader
+} from '@renderer/components/SettingsPrimitives'
 import {
   agentAdapter,
   assistantAdapter,
@@ -33,10 +39,12 @@ import {
 } from '@renderer/hooks/resourceCatalog'
 import { toastAppError } from '@renderer/services/AppErrorDetailService'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { cn } from '@renderer/utils/style'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { Prompt, PromptBindingRelation, PromptBindingTarget, PromptVisibility } from '@shared/data/types/prompt'
 
 import { type PromptTargetOption, PromptTargetPopover } from './PromptTargetPopover'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from './settingsStyles'
 
 type PromptDialogState = { prompt: Prompt | null } | null
 type PromptFormValue = { title: string; content: string; visibility: PromptVisibility }
@@ -270,25 +278,35 @@ export function PromptSettings() {
   }, [refetchAgents, refetchAllBindings, refetchAssistants])
 
   return (
-    <SettingsContentBody className="min-h-0 flex-1 overflow-hidden pt-4" innerClassName="flex min-h-0 flex-1 flex-col">
-      <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <SettingTitle className="m-0 shrink-0">{t('settings.prompts.title')}</SettingTitle>
-          <CollapsibleSearchBar
-            value={search}
-            onSearch={setSearch}
-            placeholder={t('settings.prompts.searchPlaceholder')}
-            tooltip={t('common.search')}
-            clearLabel={t('common.clear')}
-            maxWidth={220}
-            collapsedSize={30}
-            style={{ borderRadius: 8 }}
-          />
-        </div>
-        <Button size="sm" onClick={() => openPromptDialog(null)}>
-          <Plus size={12} />
-          {t('settings.prompts.add')}
-        </Button>
+    <SettingsContentBody className="min-h-0 flex-1 overflow-hidden" innerClassName="flex min-h-0 flex-1 flex-col">
+      <SettingsPageHeader
+        title={t('settings.prompts.title')}
+        help={t('settings.prompts.description')}
+        className="mb-2"
+        actionLayout="toolbar"
+        action={
+          <>
+            <CollapsibleSearchBar
+              value={search}
+              onSearch={setSearch}
+              placeholder={t('settings.prompts.searchPlaceholder')}
+              tooltip={t('common.search')}
+              clearLabel={t('common.clear')}
+              variant="settings"
+            />
+            <Button
+              size="sm"
+              className="h-8"
+              aria-label={t('settings.prompts.add')}
+              onClick={() => openPromptDialog(null)}>
+              <Plus className="size-3.5" />
+              {t('common.add')}
+            </Button>
+          </>
+        }
+      />
+      <div className="shrink-0 px-4">
+        <SettingDivider className={settingsFlatDividerClassName} />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -319,32 +337,37 @@ export function PromptSettings() {
           />
         ) : (
           <ScrollArea contentProps={{ className: 'pb-3' }} className="min-h-0 flex-1">
-            <ReorderableList
-              items={prompts}
-              visibleItems={visiblePrompts}
-              getId={(prompt) => prompt.id}
-              onReorder={applyReorderedList}
-              onReorderError={handleReorderError}
-              disabled={savingPrompt || deletingPrompt || isReordering}
-              dragHandle
-              gap={8}
-              restrictions={{ scrollableAncestor: true }}
-              renderItem={(prompt, _index, state) => (
-                <PromptRow
-                  prompt={prompt}
-                  bindings={bindingsByPrompt.get(prompt.id) ?? []}
-                  bindingsError={bindingsError}
-                  dragHandleProps={state.dragHandleProps}
-                  isLoadingBindings={isLoadingAllBindings}
-                  isLoadingTargets={isLoadingAssistants || isLoadingAgents}
-                  onEdit={() => openPromptDialog(prompt)}
-                  onDelete={() => setDeleteTarget(prompt)}
-                  onRetry={handleRetryBindingData}
-                  targets={targetOptions}
-                  targetsError={assistantsError ?? agentsError}
-                />
-              )}
-            />
+            <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+              <ReorderableList
+                items={prompts}
+                visibleItems={visiblePrompts}
+                getId={(prompt) => prompt.id}
+                onReorder={applyReorderedList}
+                onReorderError={handleReorderError}
+                disabled={savingPrompt || deletingPrompt || isReordering}
+                dragHandle
+                gap={0}
+                restrictions={{ scrollableAncestor: true }}
+                renderItem={(prompt, _index, state) => (
+                  <div>
+                    <PromptRow
+                      prompt={prompt}
+                      bindings={bindingsByPrompt.get(prompt.id) ?? []}
+                      bindingsError={bindingsError}
+                      dragHandleProps={state.dragHandleProps}
+                      isLoadingBindings={isLoadingAllBindings}
+                      isLoadingTargets={isLoadingAssistants || isLoadingAgents}
+                      onEdit={() => openPromptDialog(prompt)}
+                      onDelete={() => setDeleteTarget(prompt)}
+                      onRetry={handleRetryBindingData}
+                      targets={targetOptions}
+                      targetsError={assistantsError ?? agentsError}
+                    />
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </div>
+                )}
+              />
+            </SettingGroup>
           </ScrollArea>
         )}
       </div>
@@ -430,18 +453,23 @@ function PromptFailureNotice({ failure }: { failure: PromptEditFailure | null })
 
 function PromptListSkeleton() {
   return (
-    <div className="space-y-2 pb-3" data-testid="prompt-settings-loading">
+    <SettingGroup
+      variant="plain"
+      className={cn(settingsFlatGroupClassName, 'mt-0 pb-3')}
+      data-testid="prompt-settings-loading">
       {Array.from({ length: 5 }, (_, index) => (
-        <div key={index} className="flex items-center gap-3 rounded-lg border border-border px-3 py-2">
-          <Skeleton className="size-6 rounded-md" />
-          <div className="min-w-0 flex-1 space-y-2">
-            <Skeleton className="h-4 w-1/3" />
-            <Skeleton className="h-3 w-full" />
-          </div>
-          <Skeleton className="h-5 w-16 rounded-full" />
+        <div key={index}>
+          <SettingRow className="flex-nowrap gap-2 py-1">
+            <div className="min-w-0 flex-1 space-y-2">
+              <Skeleton className="h-4 w-1/3" />
+              <Skeleton className="h-3 w-full" />
+            </div>
+            <Skeleton className="h-5 w-16 rounded-full" />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
         </div>
       ))}
-    </div>
+    </SettingGroup>
   )
 }
 
@@ -474,25 +502,15 @@ function PromptRow({
   const summary = getPromptSummary(prompt)
 
   return (
-    <div className="group flex items-center gap-3 rounded-lg border border-border px-3 py-2 transition-[border-color] hover:border-border-strong">
-      <Button
-        ref={dragHandleProps?.ref}
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label={t('settings.prompts.reorder', { title: prompt.title })}
-        onClick={(event) => event.stopPropagation()}
-        className="shrink-0 cursor-grab text-foreground-tertiary active:cursor-grabbing">
-        <GripVertical size={14} />
-      </Button>
+    <SettingRow className="flex-nowrap gap-2">
       <Button
         variant="ghost"
         aria-label={`${t('common.edit')} ${prompt.title}`}
         onClick={onEdit}
-        className="h-auto min-w-0 flex-1 justify-start whitespace-normal rounded-md p-0 text-left hover:bg-transparent">
+        className="h-auto min-w-0 flex-1 cursor-pointer justify-start rounded-md px-0 py-1 text-left whitespace-normal hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset">
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium text-foreground text-sm leading-5">{prompt.title}</span>
-          <span className="mt-0.5 block truncate text-muted-foreground text-xs leading-5">{summary}</span>
+          <span className="block truncate text-sm leading-5 font-medium text-foreground">{prompt.title}</span>
+          <span className="mt-0.5 block truncate text-xs leading-5 text-muted-foreground">{summary}</span>
         </span>
       </Button>
       {prompt.visibility === 'global' ? (
@@ -500,6 +518,16 @@ function PromptRow({
           {t('settings.prompts.visibility.global.badge')}
         </Badge>
       ) : null}
+      <Button
+        ref={dragHandleProps?.ref}
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t('settings.prompts.reorder', { title: prompt.title })}
+        onClick={(event) => event.stopPropagation()}
+        className="size-8 cursor-grab text-muted-foreground active:cursor-grabbing">
+        <GripVertical className="size-3.5" />
+      </Button>
       {prompt.visibility === 'restricted' ? (
         <PromptTargetPopover
           bindings={bindings}
@@ -518,8 +546,8 @@ function PromptRow({
             variant="ghost"
             size="icon-sm"
             aria-label={`${t('common.more')} ${prompt.title}`}
-            className="text-muted-foreground">
-            <MoreHorizontal size={13} />
+            className="size-8 text-muted-foreground">
+            <MoreHorizontal className="size-3.5" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -534,6 +562,6 @@ function PromptRow({
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-    </div>
+    </SettingRow>
   )
 }

@@ -175,6 +175,11 @@ vi.mock('@cherrystudio/ui', async () => {
   const { BUTTON_HANDLE_DRAG_SENSORS, DragDropRoot } =
     await import('@cherrystudio/ui/components/composites/sortable/drag-drop-root')
   const { withManagerProbe } = await import('./__mocks__/dndDriver')
+  const { ErrorBoundary, ErrorDetails, ErrorFallback } =
+    await import('@cherrystudio/ui/components/primitives/error-boundary')
+  const { formatErrorDetails } = await import('@cherrystudio/ui/utils/error-details')
+  const { useImagePreviewTransform } =
+    await import('@cherrystudio/ui/components/composites/image-preview/use-image-preview-transform')
   const SelectContext = React.createContext({ value: undefined, onValueChange: undefined })
   const PopoverContext = React.createContext({ open: false, onOpenChange: undefined })
   const ContextMenuContext = React.createContext({ open: false, onOpenChange: undefined })
@@ -200,6 +205,10 @@ vi.mock('@cherrystudio/ui', async () => {
   }
   return {
     KeyboardLayerProvider,
+    ErrorBoundary,
+    ErrorDetails,
+    ErrorFallback,
+    formatErrorDetails,
     BarVisualizer,
     createCodeHighlightPlugin,
     // Markdown — `@cherrystudio/ui` barrel re-exports composites/markdown (#16228).
@@ -388,6 +397,11 @@ vi.mock('@cherrystudio/ui', async () => {
     },
     DropdownMenuContent: ({ children }) => React.createElement('div', null, children),
     DropdownMenuSeparator: () => React.createElement('hr'),
+    DropdownMenuLabel: ({ children }) => React.createElement('div', null, children),
+    DropdownMenuPortal: ({ children }) => React.createElement(React.Fragment, null, children),
+    DropdownMenuRadioGroup: ({ children }) => React.createElement('div', { role: 'group' }, children),
+    DropdownMenuRadioItem: ({ children, disabled, value }) =>
+      React.createElement('button', { type: 'button', role: 'menuitemradio', disabled, value }, children),
     DropdownMenuSub: ({ children }) => React.createElement('div', null, children),
     DropdownMenuSubContent: ({ children }) => React.createElement('div', null, children),
     DropdownMenuSubTrigger: ({ children }) => React.createElement('div', null, children),
@@ -575,6 +589,7 @@ vi.mock('@cherrystudio/ui', async () => {
       }),
     ImagePreviewTrigger: ({ alt, dialogProps: _dialogProps, item, items: _items, ...props }) =>
       React.createElement('img', { ...props, alt: alt ?? item?.alt, src: item?.src }),
+    useImagePreviewTransform,
     Dialog: ({ children, onOpenChange, open, ...props }) =>
       open
         ? React.createElement(
@@ -587,9 +602,12 @@ vi.mock('@cherrystudio/ui', async () => {
       children,
       closeOnOverlayClick: _closeOnOverlayClick,
       guardDismiss: _guardDismiss,
+      motion: _motion,
       onEscapeKeyDown: _onEscapeKeyDown,
+      overlayClassName: _overlayClassName,
       showCloseButton = true,
       size,
+      surface: _surface,
       ...props
     }) =>
       React.createElement(
@@ -702,7 +720,15 @@ vi.mock('@cherrystudio/ui', async () => {
       }
       return React.createElement('div', triggerProps, children)
     },
-    PopoverContent: ({ children, align, onEscapeKeyDown: _onEscapeKeyDown, side, sideOffset, ...props }) => {
+    PopoverContent: ({
+      children,
+      align,
+      onEscapeKeyDown: _onEscapeKeyDown,
+      side,
+      sideOffset,
+      surface: _surface,
+      ...props
+    }) => {
       const context = React.useContext(PopoverContext)
       return context.open ? React.createElement('div', { ...props, 'data-testid': 'popover-content' }, children) : null
     },
@@ -753,6 +779,8 @@ vi.mock('@cherrystudio/ui', async () => {
     }) => React.createElement('div', { ...props, 'data-testid': 'dropzone' }, children),
     DropzoneEmptyState: ({ children }) => React.createElement(React.Fragment, null, children),
     Kbd: ({ children, ...props }) => React.createElement('kbd', { ...props }, children),
+    ControlRow: MockCherrystudioUI.ControlRow,
+    ControlSlot: MockCherrystudioUI.ControlSlot,
     Checkbox: ({ checked, onCheckedChange, ...props }) =>
       React.createElement('input', {
         ...props,
@@ -959,6 +987,8 @@ vi.mock('@cherrystudio/ui', async () => {
     CodeEditor: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'code-editor' }, children),
     Flex: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'flex' }, children),
+    FloatingSurface: ({ children, ...props }) =>
+      React.createElement('div', { ...props, 'data-slot': 'floating-surface' }, children),
     ExpandableText: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'expandable-text' }, children),
     // Add other commonly used UI components
@@ -1075,7 +1105,15 @@ vi.mock('@cherrystudio/ui', async () => {
     Popover: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'popover' }, children),
     PopoverTrigger: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'popover-trigger' }, children),
-    PopoverContent: ({ align, children, onEscapeKeyDown: _onEscapeKeyDown, side, sideOffset, ...props }) =>
+    PopoverContent: ({
+      align,
+      children,
+      onEscapeKeyDown: _onEscapeKeyDown,
+      side,
+      sideOffset,
+      surface: _surface,
+      ...props
+    }) =>
       React.createElement(
         'div',
         {
