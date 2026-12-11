@@ -2,6 +2,7 @@ import { type RefObject, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import type { SessionCustomGroupTarget } from '@renderer/components/chat/actions/sessionItemActions'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { useConversationListShortcuts } from '@renderer/components/chat/resourceList/useConversationListShortcuts'
 import {
@@ -18,11 +19,14 @@ import SessionItem, { type SessionItemMenuActions } from './SessionItem'
 interface SessionListBodyProps {
   activeSessionId: string | null
   channelTypeMap: Record<string, string>
+  customGroupTargets?: readonly SessionCustomGroupTarget[]
   displayMode: AgentSessionDisplayMode
   error?: unknown
   isDraggable: boolean
   isValidating: boolean
   listRef: RefObject<HTMLDivElement | null>
+  onCreateCustomGroup?: (session: AgentSessionEntity) => void
+  onMoveToCustomGroup?: (session: AgentSessionEntity, groupId: string | null) => void | Promise<void>
   onDeleteSession: (id: string) => Promise<void>
   onDeletePermanently: (id: string) => Promise<void>
   permanentDeleteShortcut: string
@@ -43,11 +47,14 @@ interface SessionListBodyProps {
 export function SessionListBody({
   activeSessionId,
   channelTypeMap,
+  customGroupTargets,
   displayMode,
   error,
   isDraggable,
   isValidating,
   listRef,
+  onCreateCustomGroup,
+  onMoveToCustomGroup,
   onDeleteSession,
   onDeletePermanently,
   permanentDeleteShortcut,
@@ -77,11 +84,15 @@ export function SessionListBody({
         shortcutHint={shortcutHints.get(session.id)}
         active={session.id === activeSessionId}
         channelType={channelTypeMap[session.id]}
+        customGroupTargets={customGroupTargets}
         pinned={session.pinned}
         reserveLeadingIconSlot={
-          (displayMode === 'agent' && !session.pinned) ||
-          (displayMode === 'workdir' && !session.pinned && !isSystemWorkspaceSession(session))
+          !session.pinned &&
+          !session.groupId &&
+          (displayMode === 'agent' || (displayMode === 'workdir' && !isSystemWorkspaceSession(session)))
         }
+        onCreateCustomGroup={onCreateCustomGroup}
+        onMoveToCustomGroup={onMoveToCustomGroup}
         onTogglePin={onTogglePin}
         onToggleSidebar={onToggleSidebar}
         onDelete={onDeleteSession}
@@ -101,10 +112,13 @@ export function SessionListBody({
     [
       activeSessionId,
       channelTypeMap,
+      customGroupTargets,
       deletingSessionId,
       displayMode,
+      onCreateCustomGroup,
       onDeletePermanently,
       onDeleteSession,
+      onMoveToCustomGroup,
       permanentDeleteShortcut,
       onOpenInNewTab,
       onOpenInNewWindow,

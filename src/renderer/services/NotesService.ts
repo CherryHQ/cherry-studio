@@ -96,9 +96,16 @@ export function sortTree(nodes: NotesTreeNode[], sortType: NotesSortType): Notes
 
 export async function addDir(name: string, parentPath: string): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
-  const basePath = resolved.path
+  return addDirInDirectory(name, resolved.path)
+}
+
+export async function addDirInDirectory(name: string, directory: string): Promise<{ path: string; name: string }> {
+  const basePath = normalizeDirectoryPath(directory)
+  if (!basePath) {
+    throw new Error('Target notes directory is required')
+  }
   const { safeName } = await window.api.file.checkFileName(basePath, name, false)
-  const fullPath = `${basePath}/${safeName}`
+  const fullPath = joinPath(basePath, safeName)
   await window.api.file.mkdir(fullPath)
   return { path: fullPath, name: safeName }
 }
@@ -121,7 +128,8 @@ export async function addNoteInDirectory(
   if (!basePath) {
     throw new Error('Target notes directory is required')
   }
-  let { safeName } = await window.api.file.checkFileName(basePath, name, true)
+  const title = stripMarkdownExt(name) || name
+  let { safeName } = await window.api.file.checkFileName(basePath, title, true)
   // Notes hides dotfiles. Check the visible name for collisions before writing it.
   if (safeName.startsWith('.')) {
     safeName = (await window.api.file.checkFileName(basePath, `_${safeName}`, true)).safeName
@@ -217,7 +225,8 @@ export class HiddenNoteNameError extends Error {}
 export async function renameNode(node: NotesTreeNode, newName: string): Promise<{ path: string; name: string }> {
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
-  const { safeName, exists } = await window.api.file.checkFileName(parentDir, newName, isFile)
+  const title = isFile ? stripMarkdownExt(newName) || newName : newName
+  const { safeName, exists } = await window.api.file.checkFileName(parentDir, title, isFile)
 
   if (safeName.startsWith('.')) {
     throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)

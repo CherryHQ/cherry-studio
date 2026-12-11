@@ -18,6 +18,7 @@ import type { PreparedFileMutation } from '@renderer/services/fileEdit/FileEditS
 import type { SearchMatch } from '@renderer/services/NotesSearchService'
 import {
   addDir,
+  addDirInDirectory,
   addNote,
   addNoteInDirectory,
   delNode,
@@ -497,11 +498,24 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const handleCreateFolder = useCallback(
     async (name: string, targetFolderId?: string) => {
       try {
-        const targetPath = getTargetFolderPath(targetFolderId)
-        if (!targetPath) {
-          throw new Error('No folder path selected')
+        const folderId = targetFolderId || selectedFolderId
+        let targetPath: string
+
+        if (folderId) {
+          const selectedNode = findNode(notesTree, folderId)
+          if (!selectedNode || selectedNode.type !== 'folder' || !selectedNode.externalPath) {
+            throw new Error(`Selected folder is no longer available: ${folderId}`)
+          }
+          targetPath = selectedNode.externalPath
+          await addDirInDirectory(name, targetPath)
+        } else {
+          if (!notesPath) {
+            throw new Error('No folder path selected')
+          }
+          targetPath = notesPath
+          await addDir(name, targetPath)
         }
-        await addDir(name, targetPath)
+
         setFolderExpandedByPath(targetPath, true)
         await refreshTree()
       } catch (error) {
@@ -509,7 +523,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         toast.error(t('notes.create_folder_failed'))
       }
     },
-    [getTargetFolderPath, refreshTree, setFolderExpandedByPath, t]
+    [notesPath, notesTree, refreshTree, selectedFolderId, setFolderExpandedByPath, t]
   )
 
   const createNote = useCallback(
@@ -661,6 +675,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           throw fileError
         }
 
+        if (nodeToDelete.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([nodeToDelete], prev) ? null : prev))
+        }
+
         await prepared.finish({ displacedPaths: [nodeToDelete.externalPath] })
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
@@ -760,6 +778,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         if (!metadataSynced) {
           failureReported = true
           return result
+        }
+
+        if (node.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([node], prev) ? null : prev))
         }
 
         await prepared.finish({ displacedPaths: [oldPath] })
@@ -941,6 +963,9 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return
         }
         setFolderExpandedByPath(normalizedTargetParent, true)
+        if (sourceNode.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([sourceNode], prev) ? null : prev))
+        }
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
         let nextActivePath: string | undefined

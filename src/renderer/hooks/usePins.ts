@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { EntityType } from '@shared/data/types/entityType'
 
 const logger = loggerService.withContext('usePins')
@@ -24,8 +25,12 @@ export interface UsePinsResult {
   error: Error | undefined
   /** Pinned entity ids for this entityType, in API order. */
   pinnedIds: readonly string[]
+  /** Lookup map from entityId to pin row id for reorder operations. */
+  pinIdByEntityId: ReadonlyMap<string, string>
   /** Force-refresh the pin list. */
   refetch: () => Promise<unknown>
+  /** Reorder a pinned entity relative to an anchor pin/position. */
+  reorderPin: (entityId: string, anchor: OrderRequest) => Promise<void>
   /** Toggle pin state for a given entity id. Gated no-ops resolve (logged at debug); real write errors reject. */
   togglePin: (entityId: string) => Promise<void>
 }
@@ -60,6 +65,18 @@ export function usePins(entityType: EntityType, options: UsePinsOptions = {}): U
   } = useMutation('DELETE', '/pins/:id', {
     refresh: ['/pins']
   })
+  const reorderRefreshKeys = useMemo(
+    () =>
+      entityType === 'topic'
+        ? (['/pins', '/topics'] as const)
+        : entityType === 'session'
+          ? (['/pins', '/agent-sessions'] as const)
+          : (['/pins'] as const),
+    [entityType]
+  )
+  const { trigger: reorderPinTrigger } = useMutation('PATCH', '/pins/:id/order', {
+    refresh: [...reorderRefreshKeys]
+  })
   const toggleInFlightRef = useRef(false)
 
   const pins = useMemo(
@@ -67,6 +84,7 @@ export function usePins(entityType: EntityType, options: UsePinsOptions = {}): U
     [enabled, rawPins, entityType]
   )
   const pinnedIds = useMemo(() => pins.map((pin) => pin.entityId), [pins])
+  const pinIdByEntityId = useMemo(() => new Map(pins.map((pin) => [pin.entityId, pin.id] as const)), [pins])
   const isMutating = isCreatingPin || isDeletingPin
   const error = queryError ?? createError ?? deleteError
 
@@ -78,8 +96,19 @@ export function usePins(entityType: EntityType, options: UsePinsOptions = {}): U
 
   const stateRef = useRef({ enabled, isLoading, isRefreshing, isMutating })
   const pinsRef = useRef(pins)
+  const pinIdByEntityIdRef = useRef(pinIdByEntityId)
   stateRef.current = { enabled, isLoading, isRefreshing, isMutating }
   pinsRef.current = pins
+  pinIdByEntityIdRef.current = pinIdByEntityId
+
+  const reorderPin = useCallback(
+    async (entityId: string, anchor: OrderRequest) => {
+      const pinId = pinIdByEntityIdRef.current.get(entityId)
+      if (!pinId) return
+      await reorderPinTrigger({ params: { id: pinId }, body: anchor })
+    },
+    [reorderPinTrigger]
+  )
 
   const togglePin = useCallback(
     async (entityId: string) => {
@@ -119,7 +148,9 @@ export function usePins(entityType: EntityType, options: UsePinsOptions = {}): U
     isMutating,
     error,
     pinnedIds,
+    pinIdByEntityId,
     refetch,
+    reorderPin,
     togglePin
   }
 }

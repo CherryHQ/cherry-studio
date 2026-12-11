@@ -92,8 +92,9 @@ export function SkillsSettings() {
 
   return (
     <SettingsContentBody
-      className="min-h-0 flex-1 overflow-hidden p-0 pt-7"
-      innerClassName="flex min-h-0 max-w-none flex-1 flex-col">
+      width="wide"
+      className="min-h-0 flex-1 overflow-hidden"
+      innerClassName="flex min-h-0 flex-1 flex-col">
       <Tabs variant="line" value={scope} onValueChange={setScope} className="min-h-0 flex-1">
         <TabsContent value={scope} className="mt-0 flex min-h-0 flex-1 flex-col">
           <ResourceCatalogView
@@ -108,9 +109,9 @@ export function SkillsSettings() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="text-muted-foreground"
+                      className="size-8 text-muted-foreground"
                       aria-label={t('settings.skills.settings.title')}>
-                      <Settings size={16} aria-hidden />
+                      <Settings className="size-3.5" aria-hidden />
                     </Button>
                   </DialogTrigger>
                 </Tooltip>
@@ -178,12 +179,12 @@ export function SkillsSettings() {
                       variant="ghost"
                       size="icon-sm"
                       aria-label={t('settings.skills.filterLabel')}
-                      className={cn('text-muted-foreground', enabledOnly && 'text-primary')}>
-                      <Filter size={16} aria-hidden />
+                      className={cn('size-8', enabledOnly ? 'text-primary' : 'text-muted-foreground')}>
+                      <Filter className="size-3.25" aria-hidden />
                     </Button>
                   </DropdownMenuTrigger>
                 </Tooltip>
-                <DropdownMenuContent align="start" className="min-w-44">
+                <DropdownMenuContent align="end" className="min-w-44">
                   <DropdownMenuCheckboxItem checked={enabledOnly} onCheckedChange={setEnabledOnly}>
                     {enabledOnlyLabel}
                   </DropdownMenuCheckboxItem>

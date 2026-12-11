@@ -294,9 +294,12 @@ async function ensureSnapshot(
       // Another job captured the snapshot (or the item changed) while we produced.
       return isIndexableKnowledgeItem(latest) ? latest : item
     }
-    // A deleting row's pending cleanup still unlinks its paths, so the snapshot must not claim them.
+    const latestBase = knowledgeBaseService.getById(ctx.input.baseId)
+    // A deleting row's pending cleanup still unlinks its paths, and an in-flight file
+    // processor still claims its prospective `.md` target, so the snapshot must not take either.
     const reservedPaths = collectKnowledgeReservedRelativePaths(
-      knowledgeItemService.getItemsByBaseId(ctx.input.baseId, { includeDeleting: true })
+      knowledgeItemService.getItemsByBaseId(ctx.input.baseId, { includeDeleting: true }),
+      { fileProcessorId: latestBase.fileProcessorId }
     )
     const relativePath = await spec.capture(snapshot, reservedPaths)
     const updated = knowledgeItemService.updateSnapshotRelativePath(ctx.input.itemId, spec.type, relativePath)

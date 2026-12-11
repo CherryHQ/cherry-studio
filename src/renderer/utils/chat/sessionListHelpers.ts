@@ -13,7 +13,6 @@ import {
   type ResourceListGroupResolver,
   type ResourceListItemReorderPayload,
   type ResourceListTimeBucket,
-  sortRankedResourceItems,
   withResourceListGroupIdPrefix
 } from '@renderer/utils/chat/resourceListBase'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -46,6 +45,7 @@ export type SessionDisplayGroupLabels = {
 
 export type SessionDisplayGroupOptions = {
   agentById?: ReadonlyMap<string, SessionDisplayAgent>
+  customGroupById?: ReadonlyMap<string, { id: string; name: string }>
   labels: SessionDisplayGroupLabels
   mode: AgentSessionDisplayMode
   now?: Parameters<typeof getResourceTimeBucket>[1]
@@ -57,6 +57,7 @@ export type SessionDisplaySortOptions = {
   sort?: ConversationListSort
   sortLocale?: string
   agentRankById?: ReadonlyMap<string, number>
+  customGroupRankById?: ReadonlyMap<string, number>
   mode: AgentSessionDisplayMode
   now?: Parameters<typeof getResourceTimeBucket>[1]
   workdirDisplay?: Pick<SessionWorkdirDisplayMaps, 'groupIdByPath' | 'groupIdByWorkspaceId' | 'rankByGroupId'>
@@ -87,6 +88,7 @@ const SESSION_TIME_BUCKET_RANK: Record<ResourceListTimeBucket, number> = {
 
 export const SESSION_PINNED_GROUP_ID = 'session:pinned'
 export const SESSION_PINNED_SECTION_ID = 'session:section:pinned'
+export const SESSION_CUSTOM_SECTION_ID = 'session:section:custom'
 export const SESSION_AGENT_SECTION_ID = 'session:section:agent'
 export const SESSION_WORKDIR_SECTION_ID = 'session:section:workdir'
 export const SESSION_NO_PROJECT_GROUP_ID = 'session:no-project'
@@ -94,11 +96,26 @@ export const SESSION_NO_PROJECT_SECTION_ID = 'session:section:no-project'
 export const SESSION_UNKNOWN_AGENT_GROUP_ID = 'session:agent:unknown'
 export const SESSION_NO_WORKDIR_GROUP_ID = 'session:workdir:none'
 
+const SESSION_CUSTOM_GROUP_ID_PREFIX = 'session:custom:'
 const SESSION_AGENT_GROUP_ID_PREFIX = 'session:agent:'
 const SESSION_WORKSPACE_GROUP_ID_PREFIX = 'session:workspace:'
 const SESSION_WORKDIR_GROUP_ID_PREFIX = 'session:workdir:'
 const NO_PROJECT_GROUP_RANK = Number.MAX_SAFE_INTEGER
 const UNKNOWN_GROUP_RANK = Number.MAX_SAFE_INTEGER - 1
+
+export function getSessionCustomGroupId(groupId: string): string {
+  return `${SESSION_CUSTOM_GROUP_ID_PREFIX}${groupId}`
+}
+
+export function getCustomGroupIdFromSessionGroupId(groupId: string): string | undefined {
+  if (!groupId.startsWith(SESSION_CUSTOM_GROUP_ID_PREFIX)) return undefined
+  const customGroupId = groupId.slice(SESSION_CUSTOM_GROUP_ID_PREFIX.length)
+  return customGroupId || undefined
+}
+
+export function isSessionCustomGroupId(groupId: string): boolean {
+  return getCustomGroupIdFromSessionGroupId(groupId) !== undefined
+}
 
 function withSessionGroupIdPrefix<T>(resolver: ResourceListGroupResolver<T>): ResourceListGroupResolver<T> {
   return withResourceListGroupIdPrefix('session:', resolver)
@@ -263,6 +280,7 @@ export function createSessionWorkdirLabelMap(
 
 export function createSessionDisplayGroupResolver<T extends SessionListItem>({
   agentById,
+  customGroupById,
   labels,
   mode,
   now,
@@ -273,15 +291,21 @@ export function createSessionDisplayGroupResolver<T extends SessionListItem>({
   const pinnedResolver = createPinnedGroupResolver<T>({
     isPinned: (session) => session.pinned === true,
     group: {
-      id: mode === 'workdir' ? SESSION_PINNED_GROUP_ID : 'pinned',
+      id: SESSION_PINNED_GROUP_ID,
       label: pinnedGroupLabel
     } satisfies ResourceListGroup
   })
+  const customGroupResolver: ResourceListGroupResolver<T> = (session) => {
+    if (!session.groupId) return null
+    const group = customGroupById?.get(session.groupId)
+    return group ? { id: getSessionCustomGroupId(group.id), label: group.name } : null
+  }
 
   if (mode === 'time') {
-    return withSessionGroupIdPrefix(
-      composeResourceListGroupResolvers(
-        pinnedResolver,
+    return composeResourceListGroupResolvers(
+      pinnedResolver,
+      customGroupResolver,
+      withSessionGroupIdPrefix(
         createTimeGroupResolver<T>({
           getTimestamp: (session) => session.lastActivityAt,
           labels: labels.time,
@@ -292,8 +316,10 @@ export function createSessionDisplayGroupResolver<T extends SessionListItem>({
   }
 
   if (mode === 'agent') {
-    return withSessionGroupIdPrefix(
-      composeResourceListGroupResolvers(pinnedResolver, (session) => {
+    return composeResourceListGroupResolvers(
+      pinnedResolver,
+      customGroupResolver,
+      withSessionGroupIdPrefix((session) => {
         const agentId = session.agentId
         if (!agentId) {
           return { id: 'agent:unknown', label: labels.agent.unknown }
@@ -310,7 +336,7 @@ export function createSessionDisplayGroupResolver<T extends SessionListItem>({
     )
   }
 
-  return composeResourceListGroupResolvers(pinnedResolver, (session) => {
+  return composeResourceListGroupResolvers(pinnedResolver, customGroupResolver, (session) => {
     if (isSystemWorkspaceSession(session)) {
       return { id: SESSION_NO_PROJECT_GROUP_ID, label: '' }
     }
@@ -350,52 +376,64 @@ export function sortSessionsForDisplayGroups<T extends SessionListItem>(
 ): T[] {
   const isPinned = (session: T) => session.pinned === true
   const compare = options.sort ? compareConversationListItems<T>(options.sort, options.sortLocale) : undefined
+  const customGroupCount = options.customGroupRankById?.size ?? 0
+  const getCustomGroupRank = (session: T) =>
+    session.groupId ? options.customGroupRankById?.get(session.groupId) : undefined
 
-  if (options.mode === 'time') {
-    return sortRankedResourceItems(sessions, {
-      getRank: (session) =>
-        session.pinned === true
-          ? 0
-          : SESSION_TIME_BUCKET_RANK[getResourceTimeBucket(session.lastActivityAt, options.now)],
-      isPinned,
-      compareWithinGroup: compare ?? compareResourceRecency((session) => session.lastActivityAt)
-    })
-  }
+  const offsetRank = (displayRank: number) =>
+    displayRank >= UNKNOWN_GROUP_RANK ? displayRank : displayRank + 1 + customGroupCount
 
-  if (options.mode === 'agent') {
-    return sessions
-      .map((session, index) => ({
-        session,
-        index,
-        rank: isPinned(session) ? -1 : getAgentGroupRank(session, options.agentRankById)
-      }))
-      .sort((a, b) => {
-        if (a.rank !== b.rank) return a.rank - b.rank
-        const aPinned = isPinned(a.session)
-        const bPinned = isPinned(b.session)
-        if (aPinned !== bPinned) return aPinned ? -1 : 1
-        if (aPinned && bPinned) return a.index - b.index
-        return (
-          (compare ? compare(a.session, b.session) : compareResourceOrderKey(a.session.orderKey, b.session.orderKey)) ||
-          a.index - b.index
-        )
-      })
-      .map(({ session }) => session)
-  }
+  return sessions
+    .map((session, index) => {
+      if (isPinned(session)) return { session, index, rank: 0, inCustomGroup: false }
+      const customRank = getCustomGroupRank(session)
+      if (customRank !== undefined) {
+        return { session, index, rank: 1 + customRank, inCustomGroup: true }
+      }
 
-  return sortRankedResourceItems(sessions, {
-    getRank: (session) => {
-      if (session.pinned === true) return 0
+      if (options.mode === 'time') {
+        return {
+          session,
+          index,
+          rank:
+            1 + customGroupCount + SESSION_TIME_BUCKET_RANK[getResourceTimeBucket(session.lastActivityAt, options.now)],
+          inCustomGroup: false
+        }
+      }
+
+      if (options.mode === 'agent') {
+        return {
+          session,
+          index,
+          rank: offsetRank(getAgentGroupRank(session, options.agentRankById)),
+          inCustomGroup: false
+        }
+      }
 
       const displayRank = isSystemWorkspaceSession(session)
         ? NO_PROJECT_GROUP_RANK
         : getWorkdirGroupRank(session, options.workdirDisplay)
-
-      return displayRank >= UNKNOWN_GROUP_RANK ? displayRank : displayRank + 1
-    },
-    isPinned,
-    compareWithinGroup: compare ?? ((a, b) => compareResourceOrderKey(a.orderKey, b.orderKey))
-  })
+      return {
+        session,
+        index,
+        rank: offsetRank(displayRank),
+        inCustomGroup: false
+      }
+    })
+    .sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank
+      if (a.session.pinned && b.session.pinned) return a.index - b.index
+      if (a.inCustomGroup) {
+        return compareResourceOrderKey(a.session.orderKey, b.session.orderKey) || a.index - b.index
+      }
+      const withinDelta = compare
+        ? compare(a.session, b.session)
+        : options.mode === 'time'
+          ? compareResourceRecency<T>((session) => session.lastActivityAt)(a.session, b.session)
+          : compareResourceOrderKey(a.session.orderKey, b.session.orderKey)
+      return withinDelta || a.index - b.index
+    })
+    .map(({ session }) => session)
 }
 
 export type SessionListViewOptions = {
@@ -403,6 +441,7 @@ export type SessionListViewOptions = {
   sortLocale?: string
   agentById: ReadonlyMap<string, SessionDisplayAgent>
   agentRankById: ReadonlyMap<string, number>
+  customGroups?: readonly { id: string; name: string }[]
   labels: SessionDisplayGroupLabels
   mode: AgentSessionDisplayMode
   now: SessionDisplaySortOptions['now']
@@ -411,30 +450,70 @@ export type SessionListViewOptions = {
   workspaces: readonly WorkspaceDisplaySource[]
 }
 
+export type SessionOptimisticMove =
+  | ResourceListItemReorderPayload
+  | {
+      payload: ResourceListItemReorderPayload
+      targetCustomGroupId?: string | null
+    }
+
 /** Builds the list as displayed, so rendering and event handlers cannot disagree on order. */
 export function deriveSessionListView<T extends SessionListItem>(
   items: readonly T[],
-  { agentById, agentRankById, labels, mode, now, sort, sortLocale, visibleAgentId, workspaces }: SessionListViewOptions,
-  optimisticMove?: ResourceListItemReorderPayload | null
+  {
+    agentById,
+    agentRankById,
+    customGroups = [],
+    labels,
+    mode,
+    now,
+    sort,
+    sortLocale,
+    visibleAgentId,
+    workspaces
+  }: SessionListViewOptions,
+  optimisticMove?: SessionOptimisticMove | null
 ) {
+  const customGroupById = new Map(customGroups.map((group) => [group.id, group] as const))
+  const customGroupRankById = new Map(customGroups.map((group, index) => [group.id, index] as const))
   const workdirDisplay = createSessionWorkdirDisplayMaps(items, workspaces)
-  const sorted = sortSessionsForDisplayGroups(items, { agentRankById, mode, now, sort, sortLocale, workdirDisplay })
-  const ordered = optimisticMove ? applyOptimisticSessionDisplayMove(sorted, optimisticMove) : sorted
-  const visibleItems =
+  const sorted = sortSessionsForDisplayGroups(items, {
+    agentRankById,
+    customGroupRankById,
+    mode,
+    now,
+    sort,
+    sortLocale,
+    workdirDisplay
+  })
+  const provisionalVisibleItems =
     visibleAgentId === undefined
-      ? ordered
+      ? sorted
       : visibleAgentId
-        ? ordered.filter((session) => session.agentId === visibleAgentId)
+        ? sorted.filter((session) => session.agentId === visibleAgentId)
         : []
-  const hasAgentSection = mode === 'agent' && (agentById.size > 0 || visibleItems.some((session) => !session.pinned))
+  const hasAgentSection =
+    mode === 'agent' && (agentById.size > 0 || provisionalVisibleItems.some((session) => !session.pinned))
   const groupBy = createSessionDisplayGroupResolver<T>({
     agentById,
+    customGroupById,
     labels,
     mode,
     now,
     pinnedAsSection: mode !== 'time' && (mode !== 'agent' || hasAgentSection),
     workdirDisplay
   })
+  const ordered = optimisticMove
+    ? 'payload' in optimisticMove
+      ? applyOptimisticSessionDisplayMove(sorted, optimisticMove.payload, optimisticMove.targetCustomGroupId, groupBy)
+      : applyOptimisticSessionDisplayMove(sorted, optimisticMove, undefined, groupBy)
+    : sorted
+  const visibleItems =
+    visibleAgentId === undefined
+      ? ordered
+      : visibleAgentId
+        ? ordered.filter((session) => session.agentId === visibleAgentId)
+        : []
 
   return { groupBy, items: visibleItems, workdirDisplay }
 }
@@ -472,17 +551,33 @@ export function canDropSessionItemInDisplayGroup({
   sourceGroupId: string
   targetGroupId: string
 }) {
-  // Same-group only, so allowing the pinned group cannot move a row out of it:
-  // both sides must already be pinned.
+  // Crossing the pinned boundary stays disallowed so pin/unpin remains explicit.
+  if (sourceGroupId === SESSION_PINNED_GROUP_ID || targetGroupId === SESSION_PINNED_GROUP_ID) {
+    return sourceGroupId === targetGroupId
+  }
+  if (isSessionCustomGroupId(sourceGroupId) || isSessionCustomGroupId(targetGroupId)) {
+    return true
+  }
   return (manualOrder || mode !== 'time') && sourceGroupId === targetGroupId
 }
 
 export function applyOptimisticSessionDisplayMove<T extends SessionListItem>(
   sessions: readonly T[],
-  payload: ResourceListItemReorderPayload
+  payload: ResourceListItemReorderPayload,
+  targetCustomGroupId?: string | null,
+  groupBy?: ResourceListGroupResolver<T>
 ): T[] {
   const activeIndex = sessions.findIndex((session) => session.id === payload.activeId)
   if (activeIndex < 0) return [...sessions]
+
+  const activeSession = sessions[activeIndex]
+  const movedSession =
+    targetCustomGroupId === undefined || (activeSession.groupId ?? null) === targetCustomGroupId
+      ? activeSession
+      : ({
+          ...activeSession,
+          groupId: targetCustomGroupId
+        } as T)
 
   const next = sessions.filter((session) => session.id !== payload.activeId)
   let insertIndex = next.length
@@ -492,9 +587,14 @@ export function applyOptimisticSessionDisplayMove<T extends SessionListItem>(
     if (overIndex >= 0) {
       insertIndex = payload.position === 'before' ? overIndex : overIndex + 1
     }
+  } else if (groupBy) {
+    const lastTargetIndex = next.findLastIndex((session) => groupBy(session)?.id === payload.targetGroupId)
+    if (lastTargetIndex >= 0) {
+      insertIndex = lastTargetIndex + 1
+    }
   }
 
-  next.splice(insertIndex, 0, sessions[activeIndex])
+  next.splice(insertIndex, 0, movedSession)
   return next
 }
 

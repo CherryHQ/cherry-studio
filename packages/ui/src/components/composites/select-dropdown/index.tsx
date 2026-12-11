@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, X } from 'lucide-react'
-import type { ReactNode, RefObject } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent, ReactNode, RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
 import { ScrollArea } from '@cherrystudio/ui/components/primitives/scroll-area'
@@ -17,6 +17,8 @@ export interface SelectDropdownProps<T extends { id: string }> {
   onRemove?: (id: string) => void
   removeLabel?: string
   placeholder?: string
+  /** Accessible name for the options list; falls back to the placeholder. */
+  listboxLabel?: string
   emptyText?: string
   maxHeight?: number
   virtualize?: boolean
@@ -128,6 +130,7 @@ export function SelectDropdown<T extends { id: string }>({
   onRemove,
   removeLabel,
   placeholder,
+  listboxLabel,
   emptyText,
   maxHeight = 240,
   virtualize = false,
@@ -137,6 +140,86 @@ export function SelectDropdown<T extends { id: string }>({
 }: SelectDropdownProps<T>) {
   const [open, setOpen] = useState(false)
   const selected = items.find((i) => i.id === selectedId)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const observerRef = useRef<MutationObserver | null>(null)
+
+  const getOptions = useCallback(
+    () => Array.from(listRef.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []),
+    []
+  )
+
+  const focusInitialOption = useCallback(() => {
+    const options = getOptions()
+    const target = options.find((el) => el.getAttribute('aria-selected') === 'true') ?? options[0]
+    if (!target) return false
+    target.focus({ preventScroll: true })
+    requestAnimationFrame(() => target.scrollIntoView?.({ block: 'nearest' }))
+    return true
+  }, [getOptions])
+
+  // Stable callback ref: runs once when the popup content mounts, so focus is set once per open and
+  // does not jump back when the list re-renders. A virtualized list mounts its rows after measuring,
+  // so wait for the first rendered option instead of giving up.
+  const setListNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      observerRef.current?.disconnect()
+      observerRef.current = null
+      listRef.current = node
+      if (!node || focusInitialOption()) return
+      const observer = new MutationObserver(() => {
+        if (focusInitialOption()) {
+          observer.disconnect()
+          observerRef.current = null
+        }
+      })
+      observer.observe(node, { childList: true, subtree: true })
+      observerRef.current = observer
+    },
+    [focusInitialOption]
+  )
+
+  const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const options = getOptions()
+    if (options.length === 0) return
+    const current = options.indexOf(document.activeElement as HTMLElement)
+    let next: number
+    switch (event.key) {
+      case 'ArrowDown':
+        next = current < 0 ? 0 : Math.min(current + 1, options.length - 1)
+        break
+      case 'ArrowUp':
+        next = current < 0 ? options.length - 1 : Math.max(current - 1, 0)
+        break
+      case 'Home':
+        next = 0
+        break
+      case 'End':
+        next = options.length - 1
+        break
+      case 'Delete':
+      case 'Backspace': {
+        // Removal is a keyboard action on the option itself, so the remove buttons need not be tab stops.
+        const id = options[current]?.dataset.id
+        if (onRemove && id !== undefined) {
+          event.preventDefault()
+          onRemove(id)
+        }
+        return
+      }
+      default:
+        return
+    }
+    event.preventDefault()
+    options[next]?.focus({ preventScroll: true })
+    options[next]?.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  const handleTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      setOpen(true)
+    }
+  }
 
   const renderRow = (item: T) => {
     const isSelected = selectedId === item.id
@@ -149,16 +232,21 @@ export function SelectDropdown<T extends { id: string }>({
           )}>
           <button
             type="button"
+            role="option"
+            data-id={item.id}
+            aria-selected={isSelected}
+            tabIndex={-1}
             onClick={() => {
               onSelect(item.id)
               setOpen(false)
             }}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-hidden hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-inset">
             {renderItem(item, isSelected)}
           </button>
           <button
             type="button"
             aria-label={removeLabel}
+            tabIndex={-1}
             onClick={() => onRemove(item.id)}
             className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
             <X size={10} />
@@ -169,13 +257,18 @@ export function SelectDropdown<T extends { id: string }>({
     return (
       <button
         type="button"
+        role="option"
+        data-id={item.id}
+        aria-selected={isSelected}
+        tabIndex={-1}
         onClick={() => {
           onSelect(item.id)
           setOpen(false)
         }}
         className={cn(
-          'w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-[color]',
-          isSelected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted'
+          'w-full rounded-md px-2.5 py-1.5 text-left text-sm outline-hidden transition-[color]',
+          isSelected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted focus-visible:bg-muted',
+          'focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-inset'
         )}>
         {renderItem(item, isSelected)}
       </button>
@@ -187,6 +280,7 @@ export function SelectDropdown<T extends { id: string }>({
       <PopoverTrigger asChild>
         <button
           type="button"
+          onKeyDown={handleTriggerKeyDown}
           className={cn(
             'flex h-9 w-full items-center justify-between rounded-md border bg-transparent px-3 text-sm transition-colors hover:bg-muted/30',
             open ? 'border-primary/40 ring-1 ring-primary/15' : 'border-border-subtle',
@@ -211,23 +305,25 @@ export function SelectDropdown<T extends { id: string }>({
         sideOffset={4}
         style={{ width: 'var(--radix-popover-trigger-width)' }}
         className="p-1">
-        {items.length === 0 && emptyText ? (
-          <div className="px-2.5 py-3 text-sm text-muted-foreground/45">{emptyText}</div>
-        ) : virtualize ? (
-          <VirtualRows
-            items={items}
-            itemHeight={itemHeight}
-            maxHeight={maxHeight}
-            overscan={overscan}
-            renderRow={renderRow}
-          />
-        ) : (
-          <ScrollContainer className={cn(onRemove && 'space-y-1')} maxHeight={maxHeight}>
-            {items.map((item) => (
-              <div key={item.id}>{renderRow(item)}</div>
-            ))}
-          </ScrollContainer>
-        )}
+        <div ref={setListNode} role="listbox" aria-label={listboxLabel ?? placeholder} onKeyDown={handleListKeyDown}>
+          {items.length === 0 && emptyText ? (
+            <div className="px-2.5 py-3 text-sm text-muted-foreground/45">{emptyText}</div>
+          ) : virtualize ? (
+            <VirtualRows
+              items={items}
+              itemHeight={itemHeight}
+              maxHeight={maxHeight}
+              overscan={overscan}
+              renderRow={renderRow}
+            />
+          ) : (
+            <ScrollContainer className={cn(onRemove && 'space-y-1')} maxHeight={maxHeight}>
+              {items.map((item) => (
+                <div key={item.id}>{renderRow(item)}</div>
+              ))}
+            </ScrollContainer>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   )
