@@ -46,6 +46,8 @@ Task conversations stay out of desktop ordinary Agent topic lists and recent-top
 
 A task that reuses a session reads the General Settings compression threshold when it runs. Native compaction keeps the same session. If a reused run ends with a context-limit error or the local Agent cannot restore the conversation, the next fire can start fresh. Earlier run records still open their original sessions. A scheduled Claude tool permission denial or ACP output limit is recorded as a failed run, with any reply preserved in the conversation. A run that cannot start because its reused session is busy is shown as skipped. If this was a manual catch-up for a missed task, Run now remains available.
 
+When the latest run failed, the task detail header shows its recorded failure reason on hover or keyboard focus. Opening a specific run keeps the hint scoped to that run.
+
 ## Read and command boundaries
 
 `GET /agent-tasks` accepts optional `status`: `active`, `paused`, `completed`, or `missed`, or a non-empty list of those states. Paused requests `['paused', 'missed']` and receives one combined ordering, total, and page. Omission preserves the existing unfiltered list. The service derives and filters status before counting and slicing; it still scans candidate schedules in the main process.

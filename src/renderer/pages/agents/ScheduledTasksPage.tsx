@@ -63,7 +63,10 @@ export default function ScheduledTasksPage() {
     (!notification.target.runId || notification.target.runId === runId)
       ? notification.target.result?.errorSummary
       : undefined
+  const latestRunError =
+    !runId && selectedTask?.runSummary?.status === 'failed' ? selectedTask.runSummary.error : undefined
   const runHint =
+    latestRunError ??
     resultError ??
     explicitRun?.error ??
     ((explicitRun?.status ?? selectedTask?.runSummary?.status) === 'skipped' && selectedRun?.status === 'skipped'

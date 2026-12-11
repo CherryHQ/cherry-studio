@@ -226,7 +226,8 @@ export type ScheduledTaskEntity = z.infer<typeof ScheduledTaskEntitySchema>
 export type TaskRunSummary =
   | { status: 'queued' }
   | { status: 'running' }
-  | { status: 'completed' | 'failed' | 'cancelled' | 'skipped'; finishedAt: string }
+  | { status: 'completed' | 'cancelled' | 'skipped'; finishedAt: string }
+  | { status: 'failed'; finishedAt: string; error?: string }
 export type ScheduledTaskListItem = ScheduledTaskEntity & { runSummary: TaskRunSummary | null }
 
 export const TaskRunLogEntitySchema = z.strictObject({
