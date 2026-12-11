@@ -1756,6 +1756,7 @@
   "error.claude_code_session_bus_missing": "Claude Code wymaga aktywnej magistrali sesyjnej Linuksa (session bus).",
   "error.claude_code_session_bus_missing_detail": "Ustaw zmienną DBUS_SESSION_BUS_ADDRESS w środowisku graficznym, które uruchamia Cherry Studio, a następnie zrestartuj aplikację. Claude Code nie został uruchomiony.",
   "error.content": "Treść",
+  "error.content_filtered": "Filtr treści dostawcy zablokował tę odpowiedź przed wygenerowaniem jakiejkolwiek treści. Przeformułuj wiadomość lub zmień model.",
   "error.data": "Dane",
   "error.detail": "Szczegóły błędu",
   "error.details": "Szczegóły",
