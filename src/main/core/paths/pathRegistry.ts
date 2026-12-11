@@ -263,6 +263,8 @@ export function buildPathRegistry() {
 
     // Agents
     'feature.agents.command_parser_assets': path.join(app.getAppPath(), 'out', 'main', 'assets', 'command-parsers'),
+    'feature.agents.remote_avatar_assets': path.join(app.getAppPath(), 'out', 'main', 'assets', 'remote-agent-avatars'),
+    'feature.agents.local_avatar_sources': path.join(app.getAppPath(), 'packages', 'ui', 'icons'),
     'feature.code_cli.skills.builtin': path.join(appRootResources, 'code-cli-skills'), // conditional Code Mate skill templates (read-only)
     'feature.agents.skills.builtin': path.join(appRootResources, 'skills'), // bundled skill templates (read-only)
     'feature.agents.skills': path.join(appUserDataData, 'Skills'), // installed skills storage
@@ -529,6 +531,8 @@ const NO_ENSURE = [
   'app.session.partitions',
   'feature.acp.agents',
   'feature.agents.command_parser_assets',
+  'feature.agents.remote_avatar_assets',
+  'feature.agents.local_avatar_sources',
   'feature.agents.pi.sessions',
   'feature.agents.durable.stores',
   // Namespace prefixes

@@ -4,6 +4,7 @@ import { isDataUIPart, isToolUIPart } from 'ai'
 import {
   and,
   asc,
+  count,
   desc,
   eq,
   getTableColumns,
@@ -2265,6 +2266,26 @@ export class AgentSessionMessageService {
       .limit(limit)
       .all()
     return rows.map((row) => ({ id: row.id, updatedAt: timestampToISO(row.updatedAt) }))
+  }
+
+  countSessionUserTurns(sessionId: string): number {
+    const database = application.get('DbService').getDb()
+    this.assertActiveSession(database, sessionId)
+    const head = getAgentSessionHead(database, sessionId)
+    if (!head) return 0
+
+    return database
+      .select({ total: count() })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.role, 'user'),
+          inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
+          sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+        )
+      )
+      .get()!.total
   }
 
   /**

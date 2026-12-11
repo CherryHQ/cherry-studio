@@ -43,6 +43,8 @@ import {
 import type { CompactionSummaryCapability } from '@shared/ai/compaction'
 import type { PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 
+import { CODE_CLI_TOOL_PRESETS } from './codeCliTools'
+
 export type LocalAgentProtocol = 'acp' | 'claude' | 'codex' | 'cursor'
 
 export const LocalRuntimeModelPickerCapabilitiesSchema = z.strictObject({
@@ -587,4 +589,10 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
 
 export function getLocalAgentPreset(presetId: string | undefined): LocalAgentPreset | undefined {
   return LOCAL_AGENT_PRESETS.find((preset) => preset.id === presetId)
+}
+
+export function resolveLocalAgentIconId(presetId: string | undefined): string | undefined {
+  const preset = getLocalAgentPreset(presetId)
+  if (preset) return CODE_CLI_TOOL_PRESETS.find((tool) => tool.executable === preset.executable)?.id ?? preset.id
+  return undefined
 }

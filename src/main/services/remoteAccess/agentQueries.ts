@@ -45,6 +45,7 @@ import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvai
 import { DEFAULT_PAGE, pageOf, queryPage } from './agentPagination'
 import { toMessageUsage } from './agentUsage'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
+import { resolveRemoteAgentAvatar } from './localAgentAvatars'
 import {
   isLocalAgentGatewayModelEligible,
   isLocalNativeProviderId,
@@ -582,11 +583,12 @@ export function listMessages(
   cursor?: string,
   limit?: number,
   partsMode?: 'paged'
-): { items: AgentMessageListItem[]; nextCursor: string | null } {
+): { items: AgentMessageListItem[]; nextCursor: string | null; userTurnCount?: number } {
   const session = getSession(sessionId)
   if (revisionOf(session.updatedAt) !== historyRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'History revision expired')
-  return queryPage((attemptLimit) => {
+  const userTurnCount = cursor ? undefined : notFound(() => agentSessionMessageService.countSessionUserTurns(sessionId))
+  const page = queryPage<AgentMessageListItem>((attemptLimit) => {
     const page = notFound(() =>
       agentSessionMessageService.listSessionMessages(sessionId, { cursor, limit: attemptLimit })
     )
@@ -597,6 +599,7 @@ export function listMessages(
       nextCursor: page.nextCursor ?? null
     }
   }, limit)
+  return userTurnCount === undefined ? page : { ...page, userTurnCount }
 }
 
 export async function listParts(
@@ -717,7 +720,7 @@ function effectiveLocalAgentGatewayModelId(runtime: LocalAgentRuntime): UniqueMo
   return undefined
 }
 
-export function listAgents(cursor?: string, limit?: number) {
+export async function listAgents(cursor?: string, limit?: number) {
   const { agents } = agentService.listAgents()
   const localGatewayModelIds = new Map<string, UniqueModelId>()
   for (const agent of agents) {
@@ -729,38 +732,47 @@ export function listAgents(cursor?: string, limit?: number) {
     ...localGatewayModelIds.values()
   ])
   return pageOf(
-    agents.map((agent) => {
-      const emoji = agent.configuration?.avatar?.trim() || '🤖'
-      let model: NonNullable<AgentMessage['model']> | null = null
-      if (agent.type === 'local') {
-        const runtime = agent.localRuntime
-        if (runtime?.enabled) {
-          const gatewayModelId = localGatewayModelIds.get(agent.id)
-          if (gatewayModelId) {
-            const identity = parseUniqueModelId(gatewayModelId)
-            const gatewayName = gatewayModelNames.get(gatewayModelId)?.trim() || identity.modelId
-            const summary = modelSummarySchema.safeParse({
-              ...identity,
-              name: wireLabel(gatewayName, identity.modelId, 2048)
-            })
-            model = summary.success ? summary.data : null
-          } else if (runtime.nativeModel) {
-            const summary = modelSummarySchema.safeParse({
-              providerId: localNativeProviderId(runtime.providerId),
-              modelId: runtime.nativeModel,
-              name: wireLabel(runtime.nativeModel, runtime.nativeModel, 2048)
-            })
-            model = summary.success ? summary.data : null
+    await Promise.all(
+      agents.map(async (agent) => {
+        const emoji = agent.configuration?.avatar?.trim() || '🤖'
+        let model: NonNullable<AgentMessage['model']> | null = null
+        if (agent.type === 'local') {
+          const runtime = agent.localRuntime
+          if (runtime?.enabled) {
+            const gatewayModelId = localGatewayModelIds.get(agent.id)
+            if (gatewayModelId) {
+              const identity = parseUniqueModelId(gatewayModelId)
+              const gatewayName = gatewayModelNames.get(gatewayModelId)?.trim() || identity.modelId
+              const summary = modelSummarySchema.safeParse({
+                ...identity,
+                name: wireLabel(gatewayName, identity.modelId, 2048)
+              })
+              model = summary.success ? summary.data : null
+            } else if (runtime.nativeModel) {
+              const summary = modelSummarySchema.safeParse({
+                providerId: localNativeProviderId(runtime.providerId),
+                modelId: runtime.nativeModel,
+                name: wireLabel(runtime.nativeModel, runtime.nativeModel, 2048)
+              })
+              model = summary.success ? summary.data : null
+            }
           }
+        } else {
+          const identity = toMessageModel({ modelId: agent.model })
+          const named =
+            identity && modelSummarySchema.safeParse({ ...identity, name: agent.modelName?.trim() || identity.name })
+          model = named?.success ? named.data : (identity ?? null)
         }
-      } else {
-        const identity = toMessageModel({ modelId: agent.model })
-        const named =
-          identity && modelSummarySchema.safeParse({ ...identity, name: agent.modelName?.trim() || identity.name })
-        model = named?.success ? named.data : (identity ?? null)
-      }
-      return { agentId: agent.id, name: agent.name, emoji: emoji.length <= 64 ? emoji : '🤖', model }
-    }),
+        const avatar = await resolveRemoteAgentAvatar(agent)
+        return {
+          agentId: agent.id,
+          name: agent.name,
+          emoji: emoji.length <= 64 ? emoji : '🤖',
+          model,
+          ...(avatar && { avatar })
+        }
+      })
+    ),
     cursor,
     limit
   )

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -272,7 +272,7 @@ describe('remote agent access', () => {
   const notifications: unknown[] = []
   let connection: RemoteConnection
   let sessionId: string
-  let hello: { agentInteractionFormsVersion?: number }
+  let hello: { agentInteractionFormsVersion?: number; agentAvatarsVersion?: number }
 
   const call = async (method: string, params: unknown): Promise<any> => {
     const response = (await connection.rpc.receive(
@@ -412,6 +412,55 @@ describe('remote agent access', () => {
     )
     hello = await call('connection.hello', { protocolVersions: [1] })
     await call('connection.authenticate', { deviceId: device.id })
+  })
+
+  it('counts all persisted user turns on the selected path on the first messages page', async () => {
+    const firstPage = async (partsMode?: 'paged'): Promise<AgentResult<'agent.messages.list'>> => {
+      const { session } = await call('agent.sessions.get', { sessionId })
+      return call('agent.messages.list', {
+        sessionId,
+        historyRevision: session.historyRevision,
+        limit: 1,
+        ...(partsMode && { partsMode })
+      })
+    }
+    expect(await firstPage()).toEqual({ items: [], nextCursor: null, userTurnCount: 0 })
+
+    const save = (role: 'user' | 'assistant', parentId?: string, stageFollowup?: true) =>
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        parentId,
+        stageFollowup,
+        message: { role, status: 'success', data: { parts: [{ type: 'text', text: role }] } }
+      })
+    const prefix = save('user')
+    save('assistant')
+    save('user')
+    save('assistant')
+    save('user')
+    const answer = save('assistant')
+    const sibling = save('user', prefix.id)
+    const staged = save('user', answer.id, true)
+    expect(agentSessionMessageService.stagedFollowups(sessionId)).toMatchObject([{ messageId: staged.id }])
+
+    const page = await firstPage('paged')
+    expect(page).toMatchObject({
+      items: [{ messageId: answer.id, role: 'assistant', partsMode: 'paged' }],
+      nextCursor: expect.any(String),
+      userTurnCount: 3
+    })
+    const { session } = await call('agent.sessions.get', { sessionId })
+    const next = await call('agent.messages.list', {
+      sessionId,
+      historyRevision: session.historyRevision,
+      cursor: page.nextCursor,
+      limit: 1
+    })
+    expect(next.items).toMatchObject([{ role: 'user' }])
+    expect(next).not.toHaveProperty('userTurnCount')
+
+    agentSessionMessageService.selectBranch(sessionId, sibling.id)
+    expect(await firstPage()).toMatchObject({ items: [{ messageId: sibling.id, role: 'user' }], userTurnCount: 2 })
   })
 
   it.each([0, 2])('reads tasks and results with timeoutMinutes=%i', async (timeoutMinutes) => {
@@ -2988,6 +3037,63 @@ describe('remote agent access', () => {
         ...runtime
       })
     }
+
+    it('advertises and serves Local Agent avatars under the Agent grant', async () => {
+      expect(hello.agentAvatarsVersion).toBe(1)
+      for (const presetId of ['codex', 'devin', 'qoder']) {
+        seedLocalAgent(presetId, presetId, { presetId })
+      }
+      const listed: AgentResult<'agent.agents.list'> = await call('agent.agents.list', {})
+      const byId = new Map(listed.items.map((item) => [item.agentId, item]))
+      expect(byId.get('agent-1')).toMatchObject({ emoji: '🧑🏽‍💻' })
+      expect(byId.get('agent-1')).not.toHaveProperty('avatar')
+      const digests = new Set<string>()
+      for (const id of ['codex', 'devin', 'qoder']) {
+        expect(byId.get(id)).toMatchObject({
+          emoji: '🤖',
+          avatar: { mediaType: 'image/webp', lightDigest: expect.any(String) }
+        })
+        const digest = byId.get(id)!.avatar!.lightDigest
+        digests.add(digest)
+        const image: AgentResult<'agent.avatars.read'> = await call('agent.avatars.read', { digest })
+        const bytes = Buffer.from(image.dataBase64, 'base64')
+        expect(image).toMatchObject({ digest, mediaType: 'image/webp', byteLength: bytes.length })
+        expect(bytes.toString('ascii', 8, 12)).toBe('WEBP')
+        expect(createHash('sha256').update(bytes).digest('hex')).toBe(digest)
+      }
+      expect(digests.size).toBe(3)
+      await expect(call('agent.avatars.read', { digest: '0'.repeat(64) })).rejects.toMatchObject({
+        data: { reason: 'NOT_FOUND' }
+      })
+
+      const unauthenticated = new RemoteConnection(
+        makeChannel('unpaired-phone', []),
+        new RemotePairing(),
+        new RemoteTokens(),
+        () => {},
+        hub,
+        async () => ({ desktopIdentity: 'desktop', endpoints: [] })
+      )
+      try {
+        await unauthenticated.rpc.receive(
+          { jsonrpc: '2.0', id: 'hello', method: 'connection.hello', params: { protocolVersions: [1] } },
+          undefined
+        )
+        expect(
+          await unauthenticated.rpc.receive(
+            {
+              jsonrpc: '2.0',
+              id: 'read',
+              method: 'agent.avatars.read',
+              params: { digest: byId.get('codex')!.avatar!.lightDigest }
+            },
+            undefined
+          )
+        ).toMatchObject({ error: { data: { reason: 'UNAUTHENTICATED' } } })
+      } finally {
+        unauthenticated.dispose()
+      }
+    })
 
     function seedGatewayProvider(
       providerId: string,
