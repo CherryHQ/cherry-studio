@@ -135,19 +135,21 @@ const GIT_READ_ONLY_SUBCOMMANDS = new Set([
   'version'
 ])
 
-const GIT_BRANCH_READ_ONLY_OPTIONS = new Set([
-  '-a',
+const GIT_BRANCH_READ_ONLY_SHORT_OPTIONS = new Set(['-a', '-r', '-v', '-q', '-i'])
+
+const GIT_BRANCH_READ_ONLY_LONG_OPTIONS = [
   '--all',
-  '-r',
   '--remotes',
-  '-v',
   '--verbose',
-  '-q',
+  '--no-verbose',
   '--quiet',
-  '-i',
+  '--no-quiet',
   '--ignore-case',
+  '--no-ignore-case',
   '--list',
+  '--no-list',
   '--show-current',
+  '--no-show-current',
   '--abbrev',
   '--no-abbrev',
   '--color',
@@ -159,12 +161,40 @@ const GIT_BRANCH_READ_ONLY_OPTIONS = new Set([
   '--contains',
   '--no-contains',
   '--points-at',
+  '--no-points-at',
   '--sort',
+  '--no-sort',
   '--format',
+  '--no-format',
   '--omit-empty',
+  '--no-omit-empty',
   '--recurse-submodules',
   '--no-recurse-submodules'
-])
+] as const
+
+const GIT_BRANCH_READ_ONLY_LONG_OPTION_SET = new Set<string>(GIT_BRANCH_READ_ONLY_LONG_OPTIONS)
+
+const GIT_BRANCH_NON_READ_ONLY_LONG_OPTIONS = [
+  '--delete',
+  '--no-delete',
+  '--move',
+  '--no-move',
+  '--copy',
+  '--no-copy',
+  '--force',
+  '--no-force',
+  '--track',
+  '--no-track',
+  '--set-upstream',
+  '--set-upstream-to',
+  '--no-set-upstream-to',
+  '--unset-upstream',
+  '--no-unset-upstream',
+  '--create-reflog',
+  '--no-create-reflog',
+  '--edit-description',
+  '--no-edit-description'
+] as const
 
 const GIT_GREP_PAGER_OPTION = '--open-files-in-pager'
 
@@ -205,20 +235,32 @@ function opensGrepPager(command: CommandSemantics): boolean {
   )
 }
 
-// Fail closed on unquoted Bash brace expansion, unknown options, or attached `=` on short options.
+// Match Git parse-options: exact read-only options or prefixes unambiguous across all branch options.
+function isReadOnlyGitBranchOption(option: string): boolean {
+  if (GIT_BRANCH_READ_ONLY_SHORT_OPTIONS.has(option)) return true
+  if (!option.startsWith('--') || option.length <= 2) return false
+  if (GIT_BRANCH_READ_ONLY_LONG_OPTION_SET.has(option)) return true
+  if (GIT_BRANCH_NON_READ_ONLY_LONG_OPTIONS.some((candidate) => candidate.startsWith(option))) return false
+  let matches = 0
+  for (const candidate of GIT_BRANCH_READ_ONLY_LONG_OPTIONS) {
+    if (candidate.startsWith(option)) matches++
+  }
+  return matches === 1
+}
+
+// Fail closed on dynamic/expanding arguments, unknown options, or attached `=` on short options.
 function isReadOnlyGitBranchCommand(command: CommandSemantics): boolean {
   if (command.operands.length !== 0) return false
   if (
     !command.args.every(
       (arg) =>
         arg.value !== undefined &&
-        (command.node.dialect !== 'bash' || arg.quoted || !/(^|[^\\])\{/.test(arg.raw)) &&
         !(arg.value.startsWith('-') && !arg.value.startsWith('--') && arg.value.includes('='))
     )
   ) {
     return false
   }
-  return [...command.options.keys()].every((option) => GIT_BRANCH_READ_ONLY_OPTIONS.has(option))
+  return [...command.options.keys()].every(isReadOnlyGitBranchOption)
 }
 
 function isReadOnlyGitCommand(command: CommandSemantics): boolean {
