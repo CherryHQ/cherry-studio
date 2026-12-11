@@ -318,7 +318,9 @@ describe('desktop Pi Durable connection', () => {
         if (sessionId !== input.sessionId) throw new Error('Wrong Doctor session')
         return { scope: 'global', reportRunId: 'doctor-report' }
       },
-      reportForSession: () => ({ checks: ['diagnostic-marker'] })
+      reportForSession: () => ({ checks: ['diagnostic-marker'] }),
+      // A report-only analysis has no failed message, so Doctor mounts no conversation tools.
+      incidentForSession: () => undefined
     })
     onTestFinished(() => MockApplicationUtils.resetServices())
     setScript([
