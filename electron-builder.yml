@@ -20,7 +20,14 @@ protocols:
 files:
   - "**/*"
   - "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**" # ClaudeCodeBinaryService downloads the native runtime on demand
-  - "!**/node_modules/@cursor/sdk/dist/bundled/**" # Electron uses the Node exports.
+  - "!**/node_modules/@anthropic-ai/claude-agent-sdk/browser-sdk.js"
+  - "!**/node_modules/@cursor/sdk/dist/{bundled,esm}/**" # The packaged main process loads the CommonJS entry.
+  - "!**/node_modules/@earendil-works/pi-coding-agent/dist/bundle/**" # Pi Durable imports the SDK from dist/index.js.
+  - "!**/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/assets/clankolas.png" # Terminal-only announcement.
+  - "!out/pi-acp/**" # The packaged app launches the bridge from extraResources.
+  - "!**/node_modules/@google/genai/dist/{web/**,index.cjs,index.mjs}" # Both require and import use dist/node.
+  # These OpenTelemetry packages resolve to build/src in Node, including ESM imports.
+  - "!**/node_modules/@opentelemetry/{api,api-logs,core,instrumentation,resources,sdk-trace,sdk-trace-base,semantic-conventions}/build/{esm,esnext}/**"
   - "!**/{.vscode,.yarn,.yarn-lock,.github,.cursorrules,.prettierrc}"
   - "!electron.vite.config.{js,ts,mjs,cjs}}"
   - "!electron.vite.pi.config.ts"
@@ -58,6 +65,10 @@ files:
   - "!**/{test,tests,__tests__,powered-test,coverage}/**"
   - "!**/{example,examples}/**"
   - "!**/*.{spec,test}.{js,jsx,ts,tsx}"
+  # The voice utility uses ts-ebml/lib, which requires ebml/lib/ebml.js.
+  - "!**/node_modules/ts-ebml/{lib/test.js,dist/**}"
+  - "!**/node_modules/ebml/{example.js,streamExample.js,media/test.webm,lib/ebml.*.js}"
+  - "!**/node_modules/zlibjs/bin/{*.dev.js,*.dev.min.js}"
   - "!**/*.min.*.map"
   - "!**/*.d.ts"
   - "!**/dist/es6/**"
@@ -67,16 +78,25 @@ files:
   - "!**/{LICENSE,license,LICENSE.*,*.LICENSE.txt,NOTICE.txt,README.md,readme.md,CHANGELOG.md}"
   - "!node_modules/mammoth/{mammoth.browser.js,mammoth.browser.min.js}"
   - "!**/node_modules/better-sqlite3/{bin,build,deps,src}/**"
-  - "!**/node_modules/{selection-hook,@earendil-works/pi-coding-agent}/docs/**"
+  - "!**/node_modules/{selection-hook,@earendil-works/pi-coding-agent,@earendil-works/chord,ai,@ai-sdk/gateway,undici}/docs/**"
+  - "!**/node_modules/{ts-ebml,bignumber.js}/doc/**"
+  - "!**/node_modules/@vectorstores/env/dist/index.{browser,edge-light,workerd}.js"
+  - "!**/node_modules/protobufjs/dist/**" # Node loads the root entry points and src/.
+  - "!**/node_modules/web-streams-polyfill/dist/*.{mjs,min.js}" # fetch-blob requires ponyfill.es2018.js.
+  - "!node_modules/@techstark/opencv-js/dist/opencv.js" # before-pack replaces the inline WASM with a local sibling.
   # node-gyp-build prefers build/Release over prebuilds/, so ship the prebuilds and drop the
   # host-arch rebuild — a cross-built arm64 package would otherwise load the x86-64 binary (#20530).
   - "!node_modules/selection-hook/build/**"
   - "!node_modules/selection-hook/node_modules" # we don't need what in the node_modules dir
   - "!node_modules/selection-hook/src" # we don't need source files
-  - "!node_modules/tesseract.js-core/{tesseract-core.js,tesseract-core.wasm,tesseract-core.wasm.js}" # we don't need source files
-  - "!node_modules/tesseract.js-core/{tesseract-core-lstm.js,tesseract-core-lstm.wasm,tesseract-core-lstm.wasm.js}" # we don't need source files
-  - "!node_modules/tesseract.js-core/{tesseract-core-simd.js,tesseract-core-simd.wasm,tesseract-core-simd.wasm.js}" # tesseract.js loads tesseract-core-simd-lstm (default LSTM_ONLY OEM on SIMD)
-  - "!**/node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js"
+  - "!**/node_modules/tesseract.js/{docs,dist}/**" # The Node worker and its entry point are in src.
+  # In tesseract.js 6.0.1 the Node loader compares a boolean to numeric OEM modes and selects the full core.
+  # Both full cores use standalone WASM files.
+  - "!**/node_modules/tesseract.js-core/tesseract-core{-lstm,-simd-lstm}.{js,wasm}"
+  - "!**/node_modules/tesseract.js-core/tesseract-core*.wasm.js"
+  # The inference utility process requires transformers.node.cjs and loads the native ONNX Runtime separately.
+  - "!**/node_modules/@huggingface/transformers/src/**"
+  - "!**/node_modules/@huggingface/transformers/dist/{ort-wasm-simd-threaded.jsep.mjs,transformers{,.min,.web,.web.min}.js,transformers.node{,.min}.mjs,transformers.node.min.cjs}"
   - "!node_modules/onnxruntime-web/**" # transformers.js's browser/WASM backend; local inference always runs onnxruntime-node instead
   - "!node_modules/@huggingface/transformers/node_modules/onnxruntime-web/**" # same package, nested copy
   - "!node_modules/onnxruntime-node/bin/**" # native binary is downloaded on first use (Toolchain/onnxruntime), never bundled — see OnnxRuntimeBinaryService
@@ -161,7 +181,7 @@ mac:
   # Keep unchanged renderer assets reusable across macOS ZIP updates.
   asarUnpack:
     - "out/renderer/assets/*.{wasm,ttf,woff,woff2}"
-    - "node_modules/@techstark/opencv-js/dist/opencv.js"
+    - ".opencv-*/opencv.{js,wasm}" # asarUnpack matches the staging path before the file set is relocated.
     - "node_modules/tesseract.js-core/*.wasm"
   extraFiles:
     - from: native/system-speech/dist/native/darwin-${arch}/cherry-system-speech
