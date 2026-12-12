@@ -1187,7 +1187,6 @@
   "chat.topics.copy.plain_text": "Копировать как обычный текст (удалить Markdown)",
   "chat.topics.copy.title": "Скопировать",
   "chat.topics.delete.shortcut": "Удерживайте {{key}} для мгновенного удаления",
-  "chat.topics.display.assistant": "Ассистент",
   "chat.topics.export.failed": "Экспорт не удался",
   "chat.topics.export.image": "Экспорт как изображение",
   "chat.topics.export.image_exporting_keep_page": "Экспорт изображения. Пожалуйста, оставайтесь на этой странице.",

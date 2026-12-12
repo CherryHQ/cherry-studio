@@ -11,6 +11,38 @@ const subscribe = (onStoreChange: () => void) => {
   }
 }
 
+export const startTopicRenaming = (topicId: string) => {
+  const currentIds = cacheService.get('topic.renaming') ?? []
+  if (!currentIds.includes(topicId)) {
+    cacheService.set('topic.renaming', [...currentIds, topicId])
+  }
+}
+
+export const cancelTopicRenaming = (topicId: string) => {
+  const renamingTopics = cacheService.get('topic.renaming')
+  if (renamingTopics && renamingTopics.includes(topicId)) {
+    cacheService.set(
+      'topic.renaming',
+      renamingTopics.filter((id) => id !== topicId)
+    )
+  }
+}
+
+export const finishTopicRenaming = (topicId: string) => {
+  cancelTopicRenaming(topicId)
+
+  const currentNewlyRenamed = cacheService.get('topic.newly_renamed') ?? []
+  cacheService.set('topic.newly_renamed', [...currentNewlyRenamed, topicId])
+
+  setTimeout(() => {
+    const current = cacheService.get('topic.newly_renamed') ?? []
+    cacheService.set(
+      'topic.newly_renamed',
+      current.filter((id) => id !== topicId)
+    )
+  }, 700)
+}
+
 export function useTopicRenameState(topicId: string) {
   const getSnapshot = useCallback(
     () =>

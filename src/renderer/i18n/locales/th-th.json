@@ -1169,7 +1169,6 @@
   "chat.topics.copy.plain_text": "คัดลอกเป็นข้อความธรรมดา (ลบ Markdown)",
   "chat.topics.copy.title": "คัดลอก",
   "chat.topics.delete.shortcut": "กด {{key}} ค้างเพื่อลบโดยตรง",
-  "chat.topics.display.assistant": "ผู้ช่วย",
   "chat.topics.export.failed": "ส่งออกไม่สำเร็จ",
   "chat.topics.export.image": "ส่งออกเป็นรูปภาพ",
   "chat.topics.export.image_exporting_keep_page": "กำลังส่งออกรูปภาพ โปรดอยู่ในหน้านี้",

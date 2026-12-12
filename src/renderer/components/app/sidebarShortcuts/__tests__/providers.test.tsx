@@ -212,7 +212,7 @@ describe('core sidebar shortcut providers', () => {
     expect(screen.getByRole('img', { name: 'Branded' })).toHaveStyle({ width: '18px', height: '18px' })
   })
 
-  it('batch-resolves only requested topics through one exact-id query', async () => {
+  it('batch-resolves legacy topic shortcuts through /agent-sessions', async () => {
     mocks.dataGet.mockResolvedValue({
       items: [
         { id: 'topic-2', name: 'Second' },
@@ -226,7 +226,7 @@ describe('core sidebar shortcut providers', () => {
 
     const result = await provider('core.topic').resolveMany(targets)
 
-    expect(mocks.dataGet).toHaveBeenCalledWith('/topics', {
+    expect(mocks.dataGet).toHaveBeenCalledWith('/agent-sessions', {
       query: { ids: ['topic-1', 'topic-2'], limit: 2 }
     })
     expect([...result.values()].map((item) => item.label)).toEqual(['Second', 'chat.conversation.new'])

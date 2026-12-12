@@ -1169,7 +1169,6 @@
   "chat.topics.copy.plain_text": "Düz metin olarak kopyala (Markdown'ı kaldır)",
   "chat.topics.copy.title": "Kopyala",
   "chat.topics.delete.shortcut": "Doğrudan silmek için {{key}} tuşunu basılı tutun",
-  "chat.topics.display.assistant": "Asistan",
   "chat.topics.export.failed": "Dışa aktarma başarısız oldu",
   "chat.topics.export.image": "Görsel olarak dışa aktar",
   "chat.topics.export.image_exporting_keep_page": "Görsel dışa aktarılıyor. Bu sayfada kalın.",

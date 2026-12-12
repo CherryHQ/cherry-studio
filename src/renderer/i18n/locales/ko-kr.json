@@ -1169,7 +1169,6 @@
   "chat.topics.copy.plain_text": "일반 텍스트로 복사(Markdown 제거)",
   "chat.topics.copy.title": "복사",
   "chat.topics.delete.shortcut": "{{key}}를 누른 채로 바로 삭제",
-  "chat.topics.display.assistant": "어시스턴트",
   "chat.topics.export.failed": "내보내기 실패",
   "chat.topics.export.image": "이미지로 내보내기",
   "chat.topics.export.image_exporting_keep_page": "이미지를 내보내고 있습니다. 이 페이지에 머물러 주세요.",

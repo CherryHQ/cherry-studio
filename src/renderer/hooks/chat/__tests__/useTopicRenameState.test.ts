@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@renderer/data/CacheService'
 import { installCacheApiMock } from '@renderer/data/hooks/__tests__/testUtils'
-import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
+import {
+  cancelTopicRenaming,
+  finishTopicRenaming,
+  startTopicRenaming,
+  useTopicRenameState
+} from '@renderer/hooks/chat/useTopicRenameState'
 
 vi.unmock('@renderer/data/CacheService')
 
@@ -52,5 +57,31 @@ describe('useTopicRenameState', () => {
     expect(result.current).toEqual({ isRenaming: false, isNewlyRenamed: true })
     act(() => cacheService.set('topic.renaming', ['topic-b']))
     expect(result.current).toEqual({ isRenaming: true, isNewlyRenamed: true })
+  })
+
+  it('toggles renaming and newly renamed caches through the helper functions', () => {
+    vi.useFakeTimers()
+    try {
+      const { result } = renderHook(() => useTopicRenameState('topic-a'))
+
+      act(() => startTopicRenaming('topic-a'))
+      expect(result.current).toEqual({ isRenaming: true, isNewlyRenamed: false })
+
+      act(() => cancelTopicRenaming('topic-a'))
+      expect(result.current).toEqual({ isRenaming: false, isNewlyRenamed: false })
+
+      act(() => {
+        startTopicRenaming('topic-a')
+        finishTopicRenaming('topic-a')
+      })
+      expect(result.current).toEqual({ isRenaming: false, isNewlyRenamed: true })
+
+      act(() => {
+        vi.advanceTimersByTime(700)
+      })
+      expect(result.current).toEqual({ isRenaming: false, isNewlyRenamed: false })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
