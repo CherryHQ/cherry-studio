@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { SerializedError } from '../../types/error'
 import {
   getSafeProviderErrorMessage,
+  PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
   stripClaudeCodeRejectionPrefix
 } from '../providerError'
@@ -255,6 +256,27 @@ describe('stripClaudeCodeRejectionPrefix', () => {
     ['Provider said: API Error: Request rejected (429) · x', 'Provider said: API Error: Request rejected (429) · x']
   ])('turns %j into %j', (input, expected) => {
     expect(stripClaudeCodeRejectionPrefix(input)).toBe(expected)
+  })
+})
+
+describe('stripClaudeCodeRejectionPrefix for proxy 413 errors', () => {
+  it.each([
+    'API Error: 400 ',
+    'api error: 400 ',
+    '400 ',
+    'API Error: Request rejected (400) · ',
+    'API Error: Request rejected (400) · 400 '
+  ])('cleans the synthetic %j prefix for the exact proxy error', (prefix) => {
+    expect(stripClaudeCodeRejectionPrefix(prefix + PROXY_413_ERROR_MESSAGE)).toBe(PROXY_413_ERROR_MESSAGE)
+  })
+
+  it.each([
+    'API Error: 400 Bad request',
+    '400 Bad request',
+    `API Error: 400 ${PROXY_413_ERROR_MESSAGE} extra`,
+    `API Error: 413 ${PROXY_413_ERROR_MESSAGE}`
+  ])('keeps %j intact', (message) => {
+    expect(stripClaudeCodeRejectionPrefix(message)).toBe(message)
   })
 })
 
@@ -514,5 +536,47 @@ describe('status-prefixed provider JSON messages (#25526)', () => {
         message: 'API Error: 400 {"error":{"message":"{\\"prompt\\":\\"private\\"}"}}'
       })
     ).toBe('')
+  })
+})
+
+describe('compaction summarization 400 issues diagnostics (#26256)', () => {
+  const issues = [{ code: 'custom', message: 'String must not contain null bytes', path: ['messages', 1, 'content'] }]
+  const error = { type: 'invalid_request_error' }
+
+  it.each([
+    ['Compaction failed: Summarization failed: 400', { error: { ...error, issues } }],
+    [
+      'Compaction failed: Summarization failed: 400:',
+      { error: { ...error, message: 'Bad Request', code: 'bad_request', issues } }
+    ],
+    ['Summarization failed: 400:', { error: { ...error, message: 'Bad Request', issues } }],
+    ['Compaction failed: Summarization failed: 400', { error, issues }]
+  ])('extracts the field and reason from %s %j', (prefix, payload) => {
+    const message = prefix + ' ' + JSON.stringify(payload)
+    expect(getSafeProviderErrorMessage({ message })).toBe('messages.1.content: String must not contain null bytes')
+  })
+
+  it('redacts secrets in issue messages and across the joined path and message', () => {
+    const message = (path: string[], issueMessage: string) =>
+      'Compaction failed: Summarization failed: 400: ' +
+      JSON.stringify({
+        error: { ...error, message: 'Bad Request', issues: [{ code: 'custom', path, message: issueMessage }] }
+      })
+    const joined = getSafeProviderErrorMessage({ message: message(['api_key'], 'PRIVATE_SENTINEL') })
+    expect(joined).toBe('api_key: "<redacted>"')
+    expect(joined).not.toContain('PRIVATE_SENTINEL')
+    const bearer = getSafeProviderErrorMessage({ message: message(['messages'], 'Invalid Bearer secret-token') })
+    expect(bearer).toContain('<redacted>')
+    expect(bearer).not.toContain('secret-token')
+
+    const container = getSafeProviderErrorMessage({
+      message:
+        'Compaction failed: Summarization failed: 400: ' +
+        JSON.stringify({ error: { ...error, issues: [{ message: '{"prompt":"private"}' }] } })
+    })
+    expect(container).toBe('')
+    expect(container).not.toContain('private')
+    const plainText = 'Compaction failed: Summarization failed: 400 Bad Request'
+    expect(getSafeProviderErrorMessage({ message: plainText })).toBe(plainText)
   })
 })

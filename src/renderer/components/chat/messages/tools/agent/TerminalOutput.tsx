@@ -1,6 +1,7 @@
 import Ansi from 'ansi-to-react'
 import type { ComponentPropsWithoutRef } from 'react'
 import { memo, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -17,12 +18,14 @@ interface TerminalOutputProps {
   content: string
   commandMode?: boolean
   maxHeight?: string
+  className?: string
 }
 
 export const TerminalOutput = memo(function TerminalOutput({
   content,
   commandMode = false,
-  maxHeight = '15rem'
+  maxHeight = '15rem',
+  className
 }: TerminalOutputProps) {
   const { theme } = useTheme()
   const isDark = theme !== ThemeMode.light
@@ -30,11 +33,39 @@ export const TerminalOutput = memo(function TerminalOutput({
   const colorized = useMemo(() => colorizeShellOutput(content, commandMode, palette), [content, commandMode, palette])
 
   return (
-    <TerminalContainer style={{ maxHeight }}>
+    <TerminalContainer className={className} style={{ maxHeight }}>
       <Ansi>{colorized}</Ansi>
     </TerminalContainer>
   )
 })
+
+export const TerminalMetadataBadges = ({
+  exitCode,
+  signal,
+  truncated
+}: {
+  exitCode?: number
+  signal?: string
+  truncated?: boolean
+}) => {
+  const { t } = useTranslation()
+  if (exitCode === undefined && !signal && !truncated) return null
+  return (
+    <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+      {exitCode !== undefined && (
+        <span>
+          {t('message.tools.sections.exitCode')}: {exitCode}
+        </span>
+      )}
+      {signal && (
+        <span>
+          {t('message.tools.sections.signal')}: {signal}
+        </span>
+      )}
+      {truncated && <span>{t('error.truncatedBadge')}</span>}
+    </div>
+  )
+}
 
 export const TerminalContainer = ({ className, style, ...props }: ComponentPropsWithoutRef<'div'>) => (
   <div

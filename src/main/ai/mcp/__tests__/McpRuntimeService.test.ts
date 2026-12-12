@@ -1,13 +1,23 @@
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 
-import { SdkError, SdkErrorCode, SseError, UnauthorizedError } from '@modelcontextprotocol/client'
+import { SdkError, SdkErrorCode, SseError, UnauthorizedError, type Tool } from '@modelcontextprotocol/client'
+import { createMcpHandler, Server } from '@modelcontextprotocol/server'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+
+import { fetchMcpHandler } from '../connections/__tests__/fetchMcpHandler'
+import type { createExternalMcpConnection } from '../connections/ExternalMcpConnection'
+import type { McpConnectionEvents } from '../connections/McpConnection'
 
 const mcpCatalogMock = vi.hoisted(() => ({
   clearSharedToolsCache: vi.fn(),
@@ -37,10 +47,15 @@ vi.mock('../connections/ExternalMcpConnection', () => ({
 
 const getByIdMock = vi.fn<(id: string) => McpServer>()
 const deleteServerMock = vi.fn()
+const listServersMock = vi.fn<() => { items: McpServer[] }>(() => ({ items: [] }))
+const onServerChangedMock = vi.fn<(listener: (serverId: string) => void) => { dispose: () => void }>()
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
     getById: (id: string) => getByIdMock(id),
-    delete: (id: string) => deleteServerMock(id)
+    delete: (id: string) => deleteServerMock(id),
+    findByIdOrName: (id: string) => getByIdMock(id),
+    onChanged: (listener: (serverId: string) => void) => onServerChangedMock(listener),
+    list: () => listServersMock()
   }
 }))
 
@@ -456,6 +471,492 @@ describe('McpRuntimeService connection ownership', () => {
     await removed
     expect(create).not.toHaveBeenCalled()
   })
+
+  it('cleans up live connections and caches via cleanupRemovedServer after DB row is already deleted', async () => {
+    const service = new McpRuntimeService()
+    const close = vi.fn().mockResolvedValue(undefined)
+    ;(service as any).connections.set(service.getServerKey(server), { health: vi.fn(), close })
+    service.setServerStatus(server.id, 'connected')
+
+    getByIdMock.mockImplementation(() => {
+      throw new Error(`McpServer ${server.id} not found`)
+    })
+
+    await service.cleanupRemovedServer(server)
+
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(deleteServerMock).not.toHaveBeenCalled()
+    expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith(server.id)
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}` as any)).toBeUndefined()
+  })
+
+  it('rejects removeServer for plugin-managed servers unless allowPluginManaged is set', async () => {
+    const service = new McpRuntimeService()
+    const pluginServer: McpServer = {
+      ...server,
+      id: 'plugin-srv-1',
+      name: 'Plugin MCP',
+      installSource: 'plugin',
+      sourcePluginId: 'acme-tools'
+    }
+    getByIdMock.mockReturnValue(pluginServer)
+
+    await expect(service.removeServer(pluginServer.id)).rejects.toThrow(/managed by plugin "acme-tools"/)
+    expect(deleteServerMock).not.toHaveBeenCalled()
+
+    await service.removeServer(pluginServer.id, { allowPluginManaged: true })
+    expect(deleteServerMock).toHaveBeenCalledWith(pluginServer.id)
+  })
+
+  it('removes the recorded legacy dxtPath directory even when display name differs from package name', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-runtime-dxt-cleanup-'))
+    const mcpDir = path.join(tempRoot, 'mcp')
+    const recordedDxtDir = path.join(mcpDir, 'server-manifest-name')
+    fs.mkdirSync(recordedDxtDir, { recursive: true })
+    fs.writeFileSync(path.join(recordedDxtDir, 'manifest.json'), JSON.stringify({ name: 'manifest-name' }))
+
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base = key === 'feature.mcp' ? mcpDir : path.join(tempRoot, key)
+      return filename ? path.join(base, filename) : base
+    })
+
+    try {
+      const service = new McpRuntimeService()
+      const legacyServer: McpServer = {
+        ...server,
+        id: 'legacy-dxt-1',
+        name: 'Custom Manifest Display Name',
+        type: 'stdio',
+        dxtPath: recordedDxtDir
+      }
+      getByIdMock.mockReturnValue(legacyServer)
+
+      await service.removeServer(legacyServer.id)
+
+      expect(deleteServerMock).toHaveBeenCalledWith(legacyServer.id)
+      expect(fs.existsSync(recordedDxtDir)).toBe(false)
+    } finally {
+      getPathSpy.mockRestore()
+      fs.rmSync(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps shared dxtPath directory until the last dependent row is removed', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-runtime-shared-dxt-'))
+    const mcpDir = path.join(tempRoot, 'mcp')
+    const sharedDxtDir = path.join(mcpDir, 'server-shared-pkg')
+    fs.mkdirSync(sharedDxtDir, { recursive: true })
+    fs.writeFileSync(path.join(sharedDxtDir, 'manifest.json'), JSON.stringify({ name: 'shared-pkg' }))
+
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base = key === 'feature.mcp' ? mcpDir : path.join(tempRoot, key)
+      return filename ? path.join(base, filename) : base
+    })
+
+    try {
+      const service = new McpRuntimeService()
+      const originalServer: McpServer = {
+        ...server,
+        id: 'legacy-shared-1',
+        name: 'Custom Shared Name',
+        type: 'stdio',
+        dxtPath: sharedDxtDir
+      }
+      const duplicateServer: McpServer = {
+        ...server,
+        id: 'legacy-shared-2',
+        name: 'Duplicate Shared Name',
+        type: 'stdio',
+        dxtPath: sharedDxtDir
+      }
+
+      // Removing the duplicate leaves the original row in DB -> shared files must remain on disk
+      getByIdMock.mockReturnValue(duplicateServer)
+      listServersMock.mockReturnValue({ items: [originalServer] })
+      await service.removeServer(duplicateServer.id)
+      expect(deleteServerMock).toHaveBeenCalledWith(duplicateServer.id)
+      expect(fs.existsSync(path.join(sharedDxtDir, 'manifest.json'))).toBe(true)
+
+      // Removing the last remaining owner removes the directory from disk
+      getByIdMock.mockReturnValue(originalServer)
+      listServersMock.mockReturnValue({ items: [] })
+      await service.removeServer(originalServer.id)
+      expect(deleteServerMock).toHaveBeenCalledWith(originalServer.id)
+      expect(fs.existsSync(sharedDxtDir)).toBe(false)
+    } finally {
+      listServersMock.mockReturnValue({ items: [] })
+      getPathSpy.mockRestore()
+      fs.rmSync(tempRoot, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('McpRuntimeService tools/list legacy fallback', () => {
+  const server: McpServer = {
+    id: 'fallback-server',
+    name: 'docs',
+    type: 'streamableHttp',
+    baseUrl: 'https://docs.example/mcp',
+    headers: { Authorization: 'Bearer fixture' },
+    isActive: true
+  }
+  const tool = { name: 'echo', inputSchema: { type: 'object' as const } }
+  const original = new SdkError(SdkErrorCode.InvalidResult, 'Invalid modern tools/list result')
+  const mockConnection = (era: 'modern' | 'legacy') => ({
+    era,
+    instructions: `${era} instructions`,
+    serverCapabilities: { tools: {} },
+    health: vi.fn().mockResolvedValue(undefined),
+    listTools: vi.fn<() => Promise<Tool[]>>().mockResolvedValue([tool]),
+    close: vi.fn().mockResolvedValue(undefined)
+  })
+
+  beforeEach(() => {
+    BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
+    getByIdMock.mockReturnValue(server)
+    deleteServerMock.mockReset()
+    onServerChangedMock.mockReset().mockReturnValue({ dispose: vi.fn() })
+    connectionFactoryMocks.createExternal.mockReset()
+  })
+
+  it.each([true, false])('lists and calls tools over HTTP (malformed modern list: %s)', async (malformed) => {
+    const service = new McpRuntimeService()
+    const methods: string[] = []
+    const content = [{ type: 'text' as const, text: 'echoed' }]
+    const handler = createMcpHandler(
+      () => {
+        const mcp = new Server({ name: 'dual-protocol', version: '1' }, { capabilities: { tools: {} } })
+        mcp.setRequestHandler('tools/list', async () => ({ tools: [tool] }))
+        mcp.setRequestHandler('tools/call', async () => ({ content }))
+        return mcp
+      },
+      { legacy: 'stateless' }
+    )
+    const fetch = vi.spyOn(net, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init)
+      const method = request.method === 'POST' ? (await request.clone().json()).method : request.method
+      const modern = request.headers.get('mcp-protocol-version') === '2026-07-28'
+      methods.push(`${modern ? 'modern' : 'legacy'}:${method}`)
+      const response = await fetchMcpHandler(handler, request)
+      if (!malformed || !modern || method !== 'tools/list') return response
+      const body = await response.json()
+      return Response.json({ ...body, result: { tools: [tool] } }, response)
+    })
+    const real = await vi.importActual<{ createExternalMcpConnection: typeof createExternalMcpConnection }>(
+      '../connections/ExternalMcpConnection'
+    )
+    connectionFactoryMocks.createExternal.mockImplementation(real.createExternalMcpConnection)
+    try {
+      await expect(service.listTools(server.id)).resolves.toContainEqual(tool)
+      await expect(service.callTool({ serverId: server.id, name: tool.name, args: {} })).resolves.toMatchObject({
+        content
+      })
+      expect(methods).toContain('modern:server/discover')
+      expect(methods).toContain('modern:tools/list')
+      expect(methods.filter((method) => method.endsWith(':initialize'))).toEqual(malformed ? ['legacy:initialize'] : [])
+      if (malformed) expect(methods).toContain('legacy:tools/list')
+      expect(methods).toContain(`${malformed ? 'legacy' : 'modern'}:tools/call`)
+    } finally {
+      await service.stopServer(server.id)
+      await handler.close()
+      fetch.mockRestore()
+    }
+  })
+
+  it.each(['inMemory', 'list error', 'health error'] as const)('keeps the existing path for %s', async (path) => {
+    const service = new McpRuntimeService()
+    const modern = mockConnection('modern')
+    const timeout = new SdkError(SdkErrorCode.RequestTimeout, 'tools/list timed out')
+    if (path === 'inMemory') {
+      getByIdMock.mockReturnValue({ ...server, name: BuiltinMcpServerNames.sequentialThinking, type: 'inMemory' })
+      vi.spyOn(service as any, 'createConnection').mockResolvedValue(modern)
+      modern.listTools.mockRejectedValue(original)
+      await expect(service.listTools(server.id)).rejects.toBe(original)
+      expect(connectionFactoryMocks.createExternal).not.toHaveBeenCalled()
+    } else {
+      connectionFactoryMocks.createExternal.mockResolvedValue(modern)
+      if (path === 'health error') {
+        await expect(service.listTools(server.id)).resolves.toEqual([tool])
+        modern.health.mockRejectedValue(original)
+      } else {
+        modern.listTools.mockRejectedValue(timeout)
+      }
+      await expect(service.listTools(server.id)).rejects.toBe(path === 'health error' ? original : timeout)
+      expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(1)
+    }
+    await service.stopServer(server.id)
+  })
+
+  it.each([
+    ['ConnectionClosed', new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed')],
+    ['InvalidResult', original]
+  ] as const)('preserves the original %s when stopped during tools/list', async (_code, error) => {
+    const service = new McpRuntimeService()
+    const started = createDeferred<void>()
+    const listing = createDeferred<Tool[]>()
+    let closed = false
+    const modern = {
+      ...mockConnection('modern'),
+      get era() {
+        if (closed) throw new Error('MCP client is not connected')
+        return 'modern'
+      },
+      close: vi.fn(async () => {
+        closed = true
+        listing.reject(error)
+      })
+    }
+    modern.listTools.mockImplementation(() => {
+      started.resolve()
+      return listing.promise
+    })
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(modern)
+
+    const failed = expect(service.listTools(server.id)).rejects.toBe(error)
+    await started.promise
+    await Promise.all([failed, service.stopServer(server.id)])
+
+    expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts a waiting prompt when stopped while closing the modern connection', async () => {
+    const service = new McpRuntimeService()
+    const modern = mockConnection('modern')
+    const legacy = { ...mockConnection('legacy'), getPrompt: vi.fn().mockResolvedValue({ messages: [] }) }
+    const modernCloseStarted = createDeferred<void>()
+    const modernCloseFinished = createDeferred<void>()
+    modern.listTools.mockRejectedValue(original)
+    modern.close.mockImplementation(() => {
+      modernCloseStarted.resolve()
+      return modernCloseFinished.promise
+    })
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(modern).mockResolvedValueOnce(legacy)
+
+    const failedList = expect(service.listTools(server.id)).rejects.toBe(original)
+    await modernCloseStarted.promise
+    const failedPrompt = expect(service.getPrompt({ serverId: server.id, name: 'ready' })).rejects.toMatchObject({
+      name: 'AbortError'
+    })
+    const stopped = service.stopServer(server.id)
+    modernCloseFinished.resolve()
+    await Promise.all([failedList, failedPrompt, stopped])
+
+    expect(legacy.getPrompt).not.toHaveBeenCalled()
+    expect(modern.close).toHaveBeenCalledTimes(1)
+    expect(legacy.close).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['handshake', 'list', 'no tools capability'] as const)(
+    'preserves the original error and connection after legacy failure: %s',
+    async (failure) => {
+      const service = new McpRuntimeService()
+      const modern = mockConnection('modern')
+      const legacy = mockConnection('legacy')
+      modern.listTools.mockRejectedValue(original)
+      connectionFactoryMocks.createExternal.mockResolvedValueOnce(modern)
+      if (failure === 'handshake') {
+        connectionFactoryMocks.createExternal.mockRejectedValueOnce(new Error('initialize rejected'))
+      } else {
+        if (failure === 'list') legacy.listTools.mockRejectedValue(new Error('legacy tools/list failed'))
+        connectionFactoryMocks.createExternal.mockResolvedValueOnce({
+          ...legacy,
+          serverCapabilities: failure === 'no tools capability' ? {} : legacy.serverCapabilities
+        })
+      }
+      const onChange = vi.fn()
+      const subscription = service.onToolListChanged(onChange)
+      await expect(service.listTools(server.id)).rejects.toBe(original)
+      await expect(service.listTools(server.id)).rejects.toBe(original)
+      expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(2)
+      expect(modern.close).not.toHaveBeenCalled()
+      expect(legacy.close).toHaveBeenCalledTimes(failure === 'handshake' ? 0 : 1)
+      expect(legacy.listTools).toHaveBeenCalledTimes(failure === 'list' ? 1 : 0)
+      const [{ events }] = connectionFactoryMocks.createExternal.mock.calls[0]
+      events.toolsChanged(null, [tool])
+      expect(onChange).toHaveBeenCalledWith({ serverId: server.id, tools: [tool] })
+      subscription.dispose()
+      await service.stopServer(server.id)
+    }
+  )
+
+  it('coalesces legacy handshakes and publishes the candidate only after validating a legal empty catalog', async () => {
+    const service = new McpRuntimeService()
+    const modern = mockConnection('modern')
+    const legacy = mockConnection('legacy')
+    const started = createDeferred<void>()
+    const verified = createDeferred<Tool[]>()
+    modern.listTools.mockRejectedValue(original)
+    legacy.listTools.mockImplementation(() => {
+      started.resolve()
+      return verified.promise
+    })
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(modern).mockResolvedValueOnce(legacy)
+    const onChange = vi.fn()
+    const subscription = service.onToolListChanged(onChange)
+    const first = service.listTools(server.id)
+    const concurrent = service.listTools(server.id)
+    await started.promise
+    const joined = service.listTools(server.id)
+    expect(service.getConnectedServerInstructions(server.id)?.text).toBe(modern.instructions)
+    expect(modern.close).not.toHaveBeenCalled()
+    const [modernEvents, legacyEvents] = connectionFactoryMocks.createExternal.mock.calls.map(
+      ([{ events }]) => events as McpConnectionEvents
+    )
+    modernEvents.toolsChanged(null, [tool])
+    legacyEvents.toolsChanged(null, [])
+    expect(onChange.mock.calls).toEqual([[{ serverId: server.id, tools: [tool] }]])
+    verified.resolve([])
+    await expect(Promise.all([first, concurrent, joined])).resolves.toEqual([[], [], []])
+    expect(connectionFactoryMocks.createExternal.mock.calls.map(([options]) => options.versionMode)).toEqual([
+      'auto',
+      'legacy'
+    ])
+    expect(service.getConnectedServerInstructions(server.id)?.text).toBe(legacy.instructions)
+    expect(modern.close).toHaveBeenCalledTimes(1)
+    modernEvents.toolsChanged(null, [tool])
+    legacyEvents.toolsChanged(null, [])
+    expect(onChange.mock.calls).toEqual([
+      [{ serverId: server.id, tools: [tool] }],
+      [{ serverId: server.id, tools: [] }]
+    ])
+    subscription.dispose()
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(mockConnection('modern'))
+    await service.restartServer(server.id)
+    expect(legacy.close).toHaveBeenCalledTimes(1)
+    expect(connectionFactoryMocks.createExternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ versionMode: 'auto' })
+    )
+    await service.stopServer(server.id)
+  })
+
+  it.each(['stop', 'remove', 'configuration change', 'restart', 'runtime stop'] as const)(
+    'discards a late legacy list after %s',
+    async (operation) => {
+      const service = new McpRuntimeService()
+      await (service as any).onInit()
+      const modern = mockConnection('modern')
+      const legacy = mockConnection('legacy')
+      const replacement = mockConnection('modern')
+      const verified = createDeferred<Tool[]>()
+      const started = createDeferred<void>()
+      modern.listTools.mockRejectedValue(original)
+      legacy.listTools.mockImplementation(() => {
+        started.resolve()
+        return verified.promise
+      })
+      connectionFactoryMocks.createExternal
+        .mockResolvedValueOnce(modern)
+        .mockResolvedValueOnce(legacy)
+        .mockResolvedValueOnce(replacement)
+      const failed = expect(service.listTools(server.id)).rejects.toBe(original)
+      await started.promise
+
+      let closing: Promise<void> | undefined
+      if (operation === 'configuration change') {
+        getByIdMock.mockReturnValue({ ...server, baseUrl: 'https://changed.example/mcp' })
+        onServerChangedMock.mock.calls[0][0](server.id)
+      } else if (operation === 'stop') {
+        closing = service.stopServer(server.id)
+      } else if (operation === 'remove') {
+        closing = service.removeServer(server.id)
+      } else if (operation === 'runtime stop') {
+        closing = (service as any).onStop()
+      } else {
+        closing = service.restartServer(server.id)
+      }
+
+      verified.resolve([tool])
+      await Promise.all([failed, closing])
+      await vi.waitFor(() => expect(modern.close).toHaveBeenCalledTimes(1))
+      expect(legacy.close).toHaveBeenCalledTimes(1)
+      if (operation === 'remove') {
+        expect(deleteServerMock).toHaveBeenCalledWith(server.id)
+        await expect(service.listTools(server.id)).rejects.toThrow(/removed/)
+      } else if (operation === 'runtime stop') {
+        await expect(service.listTools(server.id)).rejects.toThrow(/stopping/)
+      } else {
+        await expect(service.listTools(server.id)).resolves.toEqual([tool])
+        expect(connectionFactoryMocks.createExternal).toHaveBeenLastCalledWith(
+          expect.objectContaining({ versionMode: 'auto' })
+        )
+        await service.stopServer(server.id)
+      }
+    }
+  )
+
+  it('does not start another legacy fallback while stopping an in-flight fallback', async () => {
+    const service = new McpRuntimeService()
+    const modern = mockConnection('modern')
+    const legacy = mockConnection('legacy')
+    const started = createDeferred<void>()
+    const verified = createDeferred<Tool[]>()
+    const secondList = createDeferred<Tool[]>()
+    modern.listTools.mockRejectedValueOnce(original).mockReturnValueOnce(secondList.promise)
+    legacy.listTools.mockImplementation(() => {
+      started.resolve()
+      return verified.promise
+    })
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(modern).mockResolvedValueOnce(legacy)
+
+    const first = service.listTools(server.id)
+    const second = service.listTools(server.id)
+    const failedFirst = expect(first).rejects.toBe(original)
+    const failedSecond = expect(second).rejects.toBe(original)
+    await started.promise
+
+    const pending = (service as any).pendingConnections.get(service.getServerKey(server))
+    // Deliver the second error after the pending fallback clears and before stop closes the old connection.
+    void pending.catch(() => secondList.reject(original))
+    const stopped = service.stopServer(server.id)
+    verified.resolve([tool])
+    await Promise.all([failedFirst, failedSecond, stopped])
+    expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(2)
+
+    const nextModern = mockConnection('modern')
+    const nextLegacy = mockConnection('legacy')
+    nextModern.listTools.mockRejectedValue(original)
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(nextModern).mockResolvedValueOnce(nextLegacy)
+    await expect(service.listTools(server.id)).resolves.toEqual([tool])
+    expect(connectionFactoryMocks.createExternal.mock.calls.slice(2).map(([options]) => options.versionMode)).toEqual([
+      'auto',
+      'legacy'
+    ])
+    await service.stopServer(server.id)
+  })
+
+  it('forgets a failed fallback after a configuration change with no live connection', async () => {
+    const service = new McpRuntimeService()
+    await (service as any).onInit()
+    const modern = mockConnection('modern')
+    modern.listTools.mockRejectedValue(original)
+    connectionFactoryMocks.createExternal
+      .mockResolvedValueOnce(modern)
+      .mockRejectedValueOnce(new Error('initialize rejected'))
+    await expect(service.listTools(server.id)).rejects.toBe(original)
+    modern.health.mockRejectedValue(original)
+    await expect(service.listTools(server.id)).rejects.toBe(original)
+    expect(modern.close).toHaveBeenCalledTimes(1)
+
+    getByIdMock.mockReturnValue({ ...server, baseUrl: 'https://changed.example/mcp' })
+    const [onChanged] = onServerChangedMock.mock.calls[0]
+    onChanged(server.id)
+    getByIdMock.mockReturnValue(server)
+    onChanged(server.id)
+    const nextModern = mockConnection('modern')
+    nextModern.listTools.mockRejectedValue(original)
+    connectionFactoryMocks.createExternal
+      .mockResolvedValueOnce(nextModern)
+      .mockResolvedValueOnce(mockConnection('legacy'))
+    await expect(service.listTools(server.id)).resolves.toEqual([tool])
+    expect(connectionFactoryMocks.createExternal.mock.calls.map(([options]) => options.versionMode)).toEqual([
+      'auto',
+      'legacy',
+      'auto',
+      'legacy'
+    ])
+    await service.stopServer(server.id)
+  })
 })
 
 describe('McpRuntimeService connect retry gate', () => {
@@ -659,6 +1160,43 @@ describe('McpRuntimeService connect retry gate', () => {
     expect(service.getServerKey({ ...server, type: 'stdio' })).not.toBe(
       service.getServerKey({ ...server, type: 'streamableHttp' })
     )
+  })
+
+  it('invalidates server key and closes active stdio connection when cwd changes', async () => {
+    const service = new McpRuntimeService()
+    await (service as any).onInit()
+
+    const initialServer: McpServer = {
+      id: 'server-cwd-1',
+      name: 'Plugin Stdio',
+      type: 'stdio',
+      command: 'node',
+      args: ['-e', '0'],
+      cwd: '/tmp/plugin-data/v1',
+      isActive: true
+    }
+    const updatedServer: McpServer = {
+      ...initialServer,
+      cwd: '/tmp/plugin-data/v2'
+    }
+
+    expect(service.getServerKey(updatedServer)).not.toBe(service.getServerKey(initialServer))
+
+    const existing = { close: vi.fn().mockResolvedValue(undefined) }
+    ;(service as any).connections.set(service.getServerKey(initialServer), existing)
+
+    try {
+      getByIdMock.mockReturnValue(updatedServer)
+      const [onChanged] = onServerChangedMock.mock.calls.at(-1)!
+      onChanged(initialServer.id)
+
+      await vi.waitFor(() => {
+        expect(existing.close).toHaveBeenCalledTimes(1)
+      })
+      expect((service as any).connections.size).toBe(0)
+    } finally {
+      await service.stopServer(initialServer.id)
+    }
   })
 
   it('uses a distinct secret-free key when the API key changes', () => {

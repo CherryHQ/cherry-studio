@@ -69,29 +69,6 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: ipcRequestMock }
 }))
 
-vi.mock('@renderer/components/Selector', () => ({
-  default: ({
-    value,
-    onChange,
-    options
-  }: {
-    value: string | null
-    onChange: (value: 'system' | 'custom' | 'none') => void
-    options: Array<{ value: 'system' | 'custom' | 'none'; label: string }>
-  }) => (
-    <select
-      aria-label="settings.proxy.mode.title"
-      value={value ?? ''}
-      onChange={(event) => onChange(event.target.value as 'system' | 'custom' | 'none')}>
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-  )
-}))
-
 vi.mock('@renderer/components/ModelSelector', async () => {
   const selection = await import('@renderer/components/ModelSelector/selection')
   return {
@@ -121,6 +98,7 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
   ),
   SettingRowTitle: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   SettingsContentColumn: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+  SettingsPageHeader: ({ title }: { title: ReactNode }) => <h1>{title}</h1>,
   SettingTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>
 }))
 
@@ -240,6 +218,23 @@ describe('GeneralSettings', () => {
     expect(
       await screen.findByText('settings.proxy.test.success: settings.proxy.test.route.fallback')
     ).toBeInTheDocument()
+  })
+
+  it('opens developer tools from its search target in General with developer mode off', async () => {
+    const user = userEvent.setup()
+    const { entries } = await import('../general.search')
+    render(<GeneralSettings />)
+
+    const actionRow = (anchorId: string) => {
+      expect(entries).toContainEqual(
+        expect.objectContaining({ anchorId, groupKey: 'settings.general.sections.developer' })
+      )
+      const row = document.getElementById(`setting-general-${anchorId}`)
+      expect(row).toBeVisible()
+      return within(row!)
+    }
+    await user.click(actionRow('debug-tools').getByRole('button', { name: 'settings.about.debug.open' }))
+    expect(ipcRequestMock).toHaveBeenCalledWith('system.toggle_dev_tools')
   })
 
   it('only exposes local automation after developer mode is enabled', async () => {
@@ -861,7 +856,15 @@ describe('GeneralSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.proxy.test.action' }))
     await waitFor(() => expect(screen.getByText('settings.proxy.test.success')).toBeInTheDocument())
 
-    fireEvent.change(screen.getByLabelText('settings.proxy.mode.title'), { target: { value: 'none' } })
+    if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false
+    if (!HTMLElement.prototype.releasePointerCapture) HTMLElement.prototype.releasePointerCapture = () => {}
+    if (!HTMLElement.prototype.setPointerCapture) HTMLElement.prototype.setPointerCapture = () => {}
+    if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => {}
+
+    const proxyModeTrigger = screen.getByRole('combobox', { name: 'settings.proxy.mode.title' })
+    fireEvent.pointerDown(proxyModeTrigger)
+    fireEvent.click(proxyModeTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.proxy.mode.none' }))
     expect(screen.queryByText('settings.proxy.test.success')).not.toBeInTheDocument()
   })
 })

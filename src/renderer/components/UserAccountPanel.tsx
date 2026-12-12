@@ -1,5 +1,5 @@
-import { ChevronRight, CreditCard, Gauge, LogIn, RotateCcw, Settings } from 'lucide-react'
-import { type ReactNode, useEffect } from 'react'
+import { ChevronRight, CreditCard, Gauge, Loader2, LogIn, RotateCcw, Settings } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -7,6 +7,8 @@ import {
   AvatarImage,
   Button,
   ColFlex,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   EmojiAvatar,
   HoverCard,
   HoverCardContent,
@@ -15,14 +17,13 @@ import {
 import { usePreference } from '@data/hooks/usePreference'
 import { CherryCloudQuotaUsage } from '@renderer/components/CherryCloudQuotaUsage'
 import { CommandShortcut } from '@renderer/components/command'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useCherryCloudPlans, useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { openCherryCloudAccountPortal } from '@renderer/services/cherryCloudAccountPortal'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
-import { trackSubscriptionEntryView } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
-import { getAppEdition } from '@renderer/utils/appEdition'
 import { formatQuotaPercent, getLowestRemainingPercent } from '@renderer/utils/cherryCloudQuota'
 import { isEmoji } from '@renderer/utils/naming'
 
@@ -50,7 +51,7 @@ export function UserAccountPanel({
     isCancellingLogin,
     isAuthorizing
   } = useCherryAccountSession()
-  const isGlobalEdition = getAppEdition() === 'global'
+  const isGlobalEdition = useAppEdition() === 'global'
   const showSubscribeDot = useCherryCloudSubscribeReminder()
   const isCloudSignedIn = cloudStatus?.phase === 'signed-in'
 
@@ -105,18 +106,11 @@ export function UserAccountPanel({
   ) : (
     <span className="text-link">{t('settings.subscription.go_to_subscribe')}</span>
   )
-  const offersSubscription =
-    !subscriptionLoading && !subscriptionFailed && !paidPlanName && (!isCloudSignedIn || isPlansReady)
-  useEffect(() => {
-    if (offersSubscription) trackSubscriptionEntryView('account_panel')
-  }, [offersSubscription])
-  // The avatar dot leads here, so a click while it is still showing is credited to it as well.
-  const subscribeDetails = showSubscribeDot ? { via: 'avatar_dot' as const } : {}
   const handleSubscriptionClick = () => {
     if (cloudStatusLoadState === 'error') {
       void loadCloudStatus()
     } else if (!isCloudSignedIn) {
-      void startCherryCloudSubscription('account_panel', subscribeDetails)
+      void startCherryCloudSubscription()
     } else if (!isPlansReady && !paidPlanName) {
       void reloadPlans().catch(() => {})
     } else if (plans) {
@@ -124,7 +118,7 @@ export function UserAccountPanel({
       if (paidPlanName) {
         openSettingsTab('/settings/profile')
       } else {
-        void startCherryCloudSubscription('account_panel', subscribeDetails)
+        void startCherryCloudSubscription()
       }
     }
   }
@@ -164,13 +158,14 @@ export function UserAccountPanel({
     void openCherryCloudAccountPortal()
   }
   const subscriptionRow = (
-    <Button
-      type="button"
-      className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
+    <DropdownMenuItem
+      className="h-8 min-h-8 gap-2 py-0"
       disabled={subscriptionLoading}
-      onClick={handleSubscriptionClick}
-      size="sm"
-      variant="ghost">
+      // The click handler closes the menu itself when it navigates; retry and loading keep it open.
+      onSelect={(event) => {
+        event.preventDefault()
+        handleSubscriptionClick()
+      }}>
       {paidPlanName ? (
         <Gauge className="!text-muted-foreground size-4 shrink-0" aria-hidden />
       ) : (
@@ -190,100 +185,91 @@ export function UserAccountPanel({
         )}
         <ChevronRight className="size-4 shrink-0" aria-hidden />
       </span>
-    </Button>
+    </DropdownMenuItem>
   )
 
   return (
-    <ColFlex className="w-56 p-1.5 [&_button]:transition-[color]">
-      <ColFlex className="pb-1">
-        <Button
-          type="button"
-          variant="ghost"
-          aria-label={t('settings.general.user_name.label')}
-          className="h-auto min-h-9 w-full items-center justify-start gap-2 px-2 py-1 text-left"
-          onClick={handleOpenAccountDetails}
-          size="sm">
-          <span className="flex w-4 shrink-0 items-center justify-center">
-            {isEmoji(avatar) ? (
-              <EmojiAvatar size={20} fontSize={12} className="shrink-0">
-                {avatar}
-              </EmojiAvatar>
-            ) : (
-              <Avatar className="size-5 shrink-0 rounded-full">
-                <AvatarImage src={avatar} className="object-cover" />
-              </Avatar>
-            )}
-          </span>
-          <ColFlex className="min-w-0 flex-1 gap-0">
-            <span className="truncate font-medium text-[13px] text-foreground leading-[18px]">
-              {accountDisplayName}
+    <>
+      <DropdownMenuItem
+        aria-label={t('settings.general.user_name.label')}
+        className="h-auto min-h-9 items-center gap-2 px-2 py-1"
+        onSelect={handleOpenAccountDetails}>
+        <span className="flex w-4 shrink-0 items-center justify-center">
+          {isEmoji(avatar) ? (
+            <EmojiAvatar size={20} fontSize={12} className="shrink-0">
+              {avatar}
+            </EmojiAvatar>
+          ) : (
+            <Avatar className="size-5 shrink-0 rounded-full">
+              <AvatarImage src={avatar} className="object-cover" />
+            </Avatar>
+          )}
+        </span>
+        <ColFlex className="min-w-0 flex-1 gap-0">
+          <span className="truncate font-medium text-[13px] text-foreground leading-[18px]">{accountDisplayName}</span>
+          {cloudSubtitle && cloudSubtitle !== accountDisplayName ? (
+            <span role={cloudSubtitleRole} className="truncate text-muted-foreground text-xs leading-4">
+              {cloudSubtitle}
             </span>
-            {cloudSubtitle && cloudSubtitle !== accountDisplayName ? (
-              <span role={cloudSubtitleRole} className="truncate text-muted-foreground text-xs leading-4">
-                {cloudSubtitle}
-              </span>
-            ) : null}
-          </ColFlex>
-        </Button>
-      </ColFlex>
-      <ColFlex className="border-border-subtle gap-0.5 border-t py-1">
-        {activePaidPlan ? (
-          <HoverCard openDelay={150} closeDelay={120}>
-            <HoverCardTrigger asChild>{subscriptionRow}</HoverCardTrigger>
-            <HoverCardContent side="right" align="start" sideOffset={8} className="w-64">
-              <div className="truncate font-medium text-sm">{activePaidPlan.plan.display_name}</div>
-              <div className="mt-2 border-border border-t pt-1">
-                <CherryCloudQuotaUsage entitlement={activePaidPlan} />
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="mt-1 w-full justify-between px-0 text-muted-foreground text-xs hover:bg-transparent hover:text-foreground"
-                onClick={openUsage}>
-                {t('settings.subscription.view_usage_details')}
-                <ChevronRight className="size-3.5" aria-hidden />
-              </Button>
-            </HoverCardContent>
-          </HoverCard>
-        ) : (
-          subscriptionRow
-        )}
-        <NotificationCenterButton
-          onRequestClose={() => {
-            onNotificationsOpen?.()
-            onRequestClose?.()
-          }}
+          ) : null}
+        </ColFlex>
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      {activePaidPlan ? (
+        <HoverCard openDelay={150} closeDelay={120}>
+          <HoverCardTrigger asChild>{subscriptionRow}</HoverCardTrigger>
+          <HoverCardContent side="right" align="start" sideOffset={8} className="w-64">
+            <div className="truncate font-medium text-sm">{activePaidPlan.plan.display_name}</div>
+            <div className="mt-2 border-border border-t pt-1">
+              <CherryCloudQuotaUsage entitlement={activePaidPlan} />
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="mt-1 w-full justify-between px-0 text-muted-foreground text-xs hover:bg-transparent hover:text-foreground"
+              onClick={openUsage}>
+              {t('settings.subscription.view_usage_details')}
+              <ChevronRight className="size-3.5" aria-hidden />
+            </Button>
+          </HoverCardContent>
+        </HoverCard>
+      ) : (
+        subscriptionRow
+      )}
+      <NotificationCenterButton
+        onRequestClose={() => {
+          onNotificationsOpen?.()
+          onRequestClose?.()
+        }}
+      />
+      <AppearanceMenu onRequestClose={onRequestClose} />
+      {children}
+      {cloudHeaderAction ? (
+        <DropdownMenuItem
+          className="h-8 min-h-8 gap-2 py-0"
+          disabled={cloudHeaderAction.loading}
+          onSelect={(event) => {
+            event.preventDefault()
+            void cloudHeaderAction.onClick()
+          }}>
+          {cloudHeaderAction.loading ? (
+            <Loader2 className="!text-muted-foreground size-4 animate-spin" aria-hidden />
+          ) : (
+            cloudHeaderAction.icon
+          )}
+          {cloudHeaderAction.label}
+        </DropdownMenuItem>
+      ) : null}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem className="h-8 min-h-8 gap-2 py-0" onSelect={handleOpenSettings}>
+        <Settings className="!text-muted-foreground size-4" aria-hidden />
+        <span className="min-w-0 flex-1 text-left">{t('common.settings')}</span>
+        <CommandShortcut
+          command="app.settings.open"
+          className="ml-auto h-auto min-w-0 rounded-none bg-transparent p-0 text-[13px] shadow-none"
         />
-        <AppearanceMenu onRequestClose={onRequestClose} />
-        {children}
-        {cloudHeaderAction ? (
-          <Button
-            type="button"
-            className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
-            loading={cloudHeaderAction.loading}
-            onClick={() => void cloudHeaderAction.onClick()}
-            size="sm"
-            variant="ghost">
-            {!cloudHeaderAction.loading ? cloudHeaderAction.icon : null}
-            {cloudHeaderAction.label}
-          </Button>
-        ) : null}
-      </ColFlex>
-      <ColFlex className="border-border-subtle border-t pt-1">
-        <Button
-          className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
-          onClick={handleOpenSettings}
-          size="sm"
-          variant="ghost">
-          <Settings className="!text-muted-foreground size-4" aria-hidden />
-          <span className="min-w-0 flex-1 text-left">{t('common.settings')}</span>
-          <CommandShortcut
-            command="app.settings.open"
-            className="ml-auto h-auto min-w-0 rounded-none bg-transparent p-0 text-[13px] shadow-none"
-          />
-        </Button>
-      </ColFlex>
-    </ColFlex>
+      </DropdownMenuItem>
+    </>
   )
 }

@@ -4,7 +4,7 @@ This page shows the top 30 models on the [Arena AI](https://arena.ai/leaderboard
 
 This is Arena AI's core text battle leaderboard, which estimates relative model strength from blind human-voted matchups.
 
-> **Data updated**: 2026-11-28 16:44:09 UTC / 2026-11-29 00:44:09 CST (Beijing time)
+> **Data updated**: 2026-12-12 01:19:36 UTC / 2026-12-12 09:19:36 CST (Beijing time)
 
 {% hint style="info" %}
 A leaderboard reflects one particular evaluation and the preferences of its voters, so a high rank does not mean a model will do better on your tasks. Weigh price, speed, context, tool calling, privacy and regional availability as well.
@@ -14,7 +14,7 @@ A leaderboard reflects one particular evaluation and the preferences of its vote
 
 |   Rank | Rank Spread   | Model                                                                                                                                                            | Score                 |   Votes | Price $/M     | Context   |
 |-------:|:--------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------|--------:|:--------------|:----------|
-|      1 | 1-4           | Gemini 4 Carbon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/)                      | 1527 (±10)            |   4,255 | $2 / $10      | N/A       |
+|      1 | 1-4           | Gemini 4 Carbon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/)                      | 1527 (±10)            |   4,255 | $4 / $20      | N/A       |
 |      2 | 1-4           | Gemini 4 Argon (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/)                                    | 1520 (±5)             |  28,856 | $2 / $10      | 1M        |
 |      3 | 1-10          | Gemini 4 Neon (xHigh) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/)                         | 1512 (±8) Preliminary |   5,611 | $1.5 / $7.5   | 1M        |
 |      4 | 1-8           | Muse Wonder (Max) [<sup>1</sup>](https://research.meta.ai/blog/muse-wonder)                                                                                      | 1512 (±6)             |  17,102 | $4 / $20      | 1M        |
@@ -38,7 +38,7 @@ A leaderboard reflects one particular evaluation and the preferences of its vote
 |     22 | 14-33         | Kimi K3 (Max) [<sup>1</sup>](https://platform.kimi.ai/docs/guide/kimi-k3-quickstart)                                                                             | 1488 (±4)             |  45,111 | N/A           | N/A       |
 |     23 | 15-33         | Gemini 3.1 Pro Preview [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-3-1-pro/)                                   | 1487 (±3)             | 131,773 | $1 / $6       | 1M        |
 |     24 | 15-35         | Gemini 3 Pro [<sup>1</sup>](https://aistudio.google.com/app/prompts/new_chat?model=gemini-3-pro-preview)                                                         | 1486 (±4)             |  41,794 | $2 / $12      | 1M        |
-|     25 | 15-36         | GPT-5.6 Sol (xHigh) [<sup>1</sup>](https://openai.com/index/gpt-5-6/)                                                                                            | 1485 (±4)             |  43,730 | $4 / $20      | N/A       |
+|     25 | 15-36         | GPT-5.6 Sol (xHigh) [<sup>1</sup>](https://openai.com/index/gpt-5-6/)                                                                                            | 1485 (±4)             |  43,730 | $5 / $30      | N/A       |
 |     26 | 15-44         | Qwen3.8-Max [<sup>1</sup>](https://www.qwencloud.com/models/qwen3.8-max)                                                                                         | 1484 (±4)             |  41,147 | $2 / $6       | 1M        |
 |     27 | 14-53         | Kimi K3.1 Pro (Max) [<sup>1</sup>](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart)                                                                 | 1483 (±8)             |   7,378 | $2 / $10      | 1M        |
 |     28 | 17-47         | Gemini 3.6 Flash (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-3-6-flash-3-5-flash-lite-3-5-flash-cyber/) | 1482 (±4)             |  35,239 | $0.75 / $3.75 | 1M        |

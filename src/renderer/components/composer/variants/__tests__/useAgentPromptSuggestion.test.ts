@@ -136,7 +136,7 @@ it('cancels on user input and never resurrects the suggestion after clearing the
     () =>
       new Promise((done) => {
         resolve = done
-      }) as never
+      })
   )
   const { result, rerender } = renderHook(useAgentPromptSuggestion, { initialProps: initial })
   await complete(rerender)
@@ -157,7 +157,7 @@ it('ignores a late prediction after switching sessions', async () => {
     () =>
       new Promise((done) => {
         resolve = done
-      }) as never
+      })
   )
   const { result, rerender } = renderHook(useAgentPromptSuggestion, { initialProps: initial })
   await complete(rerender)
@@ -228,4 +228,33 @@ it('seeds the composer from an existing session prediction without generating an
   await act(() => vi.advanceTimersByTimeAsync(0))
   expect(result.current.text).toBe('run the tests')
   expect(request.mock.calls.some(([route]) => route === 'ai.text.generate')).toBe(false)
+})
+
+it('does not request predictions when supported is false and aborts when support drops', async () => {
+  const { result: unsupportedResult } = renderHook(useAgentPromptSuggestion, {
+    initialProps: { ...initial, busy: false, supported: false }
+  })
+  await act(() => vi.advanceTimersByTimeAsync(300))
+  expect(request).not.toHaveBeenCalled()
+  expect(unsupportedResult.current.text).toBe('')
+
+  let resolve!: (value: never) => void
+  request.mockImplementation(
+    () =>
+      new Promise((done) => {
+        resolve = done
+      })
+  )
+  const { result, rerender } = renderHook(
+    (props: typeof initial & { supported: boolean }) => useAgentPromptSuggestion(props),
+    { initialProps: { ...initial, supported: true } }
+  )
+  await complete(rerender as (props: typeof initial) => void, { ...initial, supported: true } as typeof initial)
+  rerender({ ...initial, busy: false, supported: false })
+  expect(request).toHaveBeenCalledWith(
+    'ai.agent.session.abort_prediction',
+    expect.objectContaining({ sessionId: 'one', requestId: expect.any(String) })
+  )
+  await act(async () => resolve({ supported: true, text: 'Late text' } as never))
+  expect(result.current.text).toBe('')
 })

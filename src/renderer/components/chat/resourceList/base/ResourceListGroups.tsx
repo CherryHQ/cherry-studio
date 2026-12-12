@@ -228,7 +228,9 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   const selected = clickBehavior === 'select-first-then-toggle' && groupState.selected
   const groupHeaderContext = { collapsed }
   const groupHeaderAction = meta.getGroupHeaderAction?.(group)
-  const groupHeaderContextMenu = meta.getGroupHeaderContextMenu?.(group)
+  const hasGroupHeaderContextMenu = meta.hasGroupHeaderContextMenu
+    ? meta.hasGroupHeaderContextMenu(group)
+    : Boolean(meta.getGroupHeaderContextMenu)
   const groupHeaderLeadingAction = meta.getGroupHeaderLeadingAction?.(group, groupHeaderContext)
   const customGroupHeaderIcon = meta.getGroupHeaderIcon?.(group, groupHeaderContext)
   const groupHeaderLabelSuffix = meta.getGroupHeaderLabelSuffix?.(group)
@@ -280,9 +282,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   )
 
   // Lazy: ContextMenuContent stays empty until right-click — stopPropagated bubbles must not reveal items.
-  const headerContextMenuItems =
-    groupHeaderContextMenu && groupHeaderContextMenu.length > 0 ? groupHeaderContextMenu : null
-  const resolveHeaderContextMenuItems = useCallback(() => headerContextMenuItems ?? [], [headerContextMenuItems])
+  const resolveHeaderContextMenuItems = useCallback(() => meta.getGroupHeaderContextMenu?.(group) ?? [], [group, meta])
 
   if (!group.label) return null
   // Type separates kinds of header, not click behaviour: rows naming a manageable entity (agent,
@@ -296,6 +296,19 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
     // The same weight an item row and the entity rail give a selected row: this header is standing
     // in for one, so it has to read identically.
     showsSelectedSurface && 'font-medium'
+  )
+  const showLabelOverflowTooltip = !groupHeaderTooltip && labelOverflow.overflowing
+  const labelSpan = (
+    <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
+      {group.label}
+    </span>
+  )
+  const groupHeaderLabel = showLabelOverflowTooltip ? (
+    <Tooltip content={group.label} placement="top" delay={500} asChild>
+      {labelSpan}
+    </Tooltip>
+  ) : (
+    labelSpan
   )
   const chevron = (
     <ChevronRight
@@ -339,9 +352,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
                 {groupHeaderIcon}
               </ResourceListLeadingSlot>
             )}
-            <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
-              {group.label}
-            </span>
+            {groupHeaderLabel}
             {groupHeaderLabelSuffix}
           </button>
           <button
@@ -377,9 +388,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
               {groupHeaderIcon}
             </ResourceListLeadingSlot>
           )}
-          <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
-            {group.label}
-          </span>
+          {groupHeaderLabel}
           {groupHeaderLabelSuffix}
           <span aria-hidden="true" className={GROUP_HEADER_CHEVRON_SLOT_CLASS}>
             {chevron}
@@ -392,9 +401,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
               {groupHeaderIcon}
             </ResourceListLeadingSlot>
           )}
-          <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
-            {group.label}
-          </span>
+          {groupHeaderLabel}
           {groupHeaderLabelSuffix}
         </div>
       )}
@@ -439,7 +446,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   return (
     <CommandFocusScope rootRef={headerRef} context={{ 'resource.focused': true }}>
       <GroupHeaderPermanentDelete group={group} />
-      {headerContextMenuItems ? (
+      {hasGroupHeaderContextMenu ? (
         <CommandContextMenu location="webcontents.context" getExtraItems={resolveHeaderContextMenuItems}>
           {header}
         </CommandContextMenu>

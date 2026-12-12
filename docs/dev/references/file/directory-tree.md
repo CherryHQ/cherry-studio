@@ -114,11 +114,9 @@ predicate. They include common dependency/build/editor directories and OS metada
 force-excluded. When `respectGitignore` is enabled, user rules are added after defaults for the
 builder predicate, then `.git` is re-applied so it cannot be unignored.
 
-The two scanners do not have perfectly symmetric opt-out semantics. `search.ts` lets ripgrep apply
-its normal ignore discovery and always supplies the default negative globs. Therefore
-`respectGitignore: false` skips the builder/chokidar `.gitignore` predicate but does not pass
-`--no-ignore` to the initial ripgrep scan. Do not document that option as a guarantee that ignored
-files appear in the initial snapshot.
+Notes, chat note references, and the knowledge base note picker set `respectGitignore: false`
+so locally ignored notes appear when the notebook opens. The initial ripgrep scan uses
+`--no-ignore` for these trees and still applies its default exclusion globs and hidden-file policy.
 
 The builder checks the predicate again after the initial scan and on every watcher event. Extension
 filtering remains a builder rule because directories must stay present even when their files are
@@ -187,10 +185,12 @@ as authority. Mutation events are sent only to the owning WebContents, not broad
 first, then pass `treeId`, `oldPath`, and a validated `newName`. The manager resolves the new path
 inside the old parent, so cross-parent moves are not expressible.
 
-When the old node still exists, the builder emits one identity-preserving `renamed` mutation and
-suppresses the following chokidar `unlink`/`add` pair for one second. If chokidar won the race and
-already removed the node, the request returns `false`; the ordinary remove/add events keep the
-tree correct but node identity is lost.
+For a successful visible rename, the builder moves the same node to the destination and emits one
+`renamed` mutation. Its path map makes the follow-up chokidar `unlink`/`add` pair leave membership
+unchanged. With `withStats`, the destination add can refresh the node's stats. The builder processes
+subsequent watcher events on either path normally, so an observed add after recreating the source
+adds a new node. If chokidar already removed the source node, the request returns `false` and
+ordinary remove/add events keep the tree correct with a new node at the destination.
 
 ## 5. Builder Sharing
 

@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next'
 import mobileAgent from '@renderer/assets/images/deviceConnections/mobile-agent.png'
 import mobileChat from '@renderer/assets/images/deviceConnections/mobile-chat.png'
 import mobileImage from '@renderer/assets/images/deviceConnections/mobile-image.png'
+import scanEn from '@renderer/assets/images/deviceConnections/scan-en.webp'
+import scanZh from '@renderer/assets/images/deviceConnections/scan-zh.webp'
 import { cn } from '@renderer/utils/style'
 
 const SLIDES = [
@@ -13,18 +15,29 @@ const SLIDES = [
   { image: mobileImage, title: 'deviceConnections.showcase.image' }
 ] as const
 
-export function MobileAppShowcase() {
-  const { t } = useTranslation()
+export function MobileAppShowcase({ isScanning }: { isScanning: boolean }) {
+  const { t, i18n } = useTranslation()
   const [selected, setSelected] = useState(0)
   const [isHovered, setIsHovered] = useState(false)
   const [isFocused, setIsFocused] = useState(false)
   const reducedMotion = useReducedMotion()
 
   useEffect(() => {
-    if (reducedMotion || isHovered || isFocused) return
+    if (isScanning || reducedMotion || isHovered || isFocused) return
     const timer = setInterval(() => setSelected((current) => (current + 1) % SLIDES.length), 5000)
     return () => clearInterval(timer)
-  }, [reducedMotion, isHovered, isFocused])
+  }, [isScanning, reducedMotion, isHovered, isFocused])
+
+  if (isScanning)
+    return (
+      <img
+        className="mx-auto w-full max-w-51 rounded-3xl border border-border"
+        width={828}
+        height={1800}
+        src={i18n?.language?.startsWith('zh') ? scanZh : scanEn}
+        alt={t('deviceConnections.setup.scan')}
+      />
+    )
 
   return (
     <section
@@ -34,7 +47,7 @@ export function MobileAppShowcase() {
       onMouseLeave={() => setIsHovered(false)}
       onFocus={() => setIsFocused(true)}
       onBlur={() => setIsFocused(false)}
-      className="relative h-100 min-w-0 rounded-xl outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset @3xl:h-auto">
+      className="relative mx-auto aspect-[828/1800] w-full max-w-51 min-w-0 rounded-xl outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset">
       <div className="absolute inset-0" aria-live="off">
         {SLIDES.map((slide, index) => (
           <img

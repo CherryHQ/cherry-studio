@@ -4,22 +4,18 @@ import { join } from 'node:path'
 import { sql } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 
-import { loggerService } from '@logger'
-
 import type { DbType } from './types'
 
-const logger = loggerService.withContext('applyMigrations')
-
-export function repairLegacyAgentSessionTrees(db: DbType, migrationsFolder: string): void {
-  if (!db.get(sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '__drizzle_migrations'`)) return
+export function repairLegacyAgentSessionTrees(db: DbType, migrationsFolder: string): number {
+  if (!db.get(sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '__drizzle_migrations'`)) return 0
   const latest = db.get<{ created_at: number }>(
     sql`SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 1`
   )
   // Journal timestamps for 0032 (tree columns) and 0039 (tree backfill).
-  if (!latest || latest.created_at < 1_793_700_436_233 || latest.created_at >= 1_794_662_249_449) return
-  if (!existsSync(join(migrationsFolder, '0039_agent_session_tree_backfill.sql'))) return
+  if (!latest || latest.created_at < 1_793_700_436_233 || latest.created_at >= 1_794_662_249_449) return 0
+  if (!existsSync(join(migrationsFolder, '0039_agent_session_tree_backfill.sql'))) return 0
 
-  const recovered = db.transaction(
+  return db.transaction(
     (tx) => {
       const sessions = tx.all<{ id: string; activeNodeId: string | null }>(sql`
         SELECT DISTINCT s.id, s.active_node_id AS activeNodeId
@@ -90,6 +86,4 @@ export function repairLegacyAgentSessionTrees(db: DbType, migrationsFolder: stri
     },
     { behavior: 'immediate' }
   )
-
-  if (recovered > 0) logger.info('Reattached legacy Agent Session messages before migration', { recovered })
 }

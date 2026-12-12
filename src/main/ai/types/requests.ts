@@ -4,6 +4,7 @@ import type { ChatTransport, streamText, ToolChoice, ToolSet, UIMessage } from '
 import type { RecordAiInvocationInput, SourceSnapshot } from '@data/services/AiUsageRecordService'
 import type { RetainedContext } from '@main/ai/messages/retainedContext'
 import type { AgentRuntimeTraceContext } from '@main/ai/observability'
+import type { ProviderExchangeAttempt } from '@main/ai/observability'
 import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
 import type { WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
@@ -29,6 +30,7 @@ export interface InProcessUsageContext {
   traceContext?: AgentRuntimeTraceContext
   /** Assistant message that owns this request: a reserved steer continuation or the active turn. */
   assistantMessageId?: string
+  providerExchangeAttempt?: ProviderExchangeAttempt
   /** Immutable source captured by the owning Agent turn. `null` means intentionally unavailable. */
   source: SourceSnapshot | null
   /** Native correlation can arrive after the provider finishes. Captured prices and credentials stay immutable. */
@@ -97,6 +99,8 @@ export interface AiChatRequest extends AiRequest {
   serviceTier?: ServiceTierSelection
   /** Whether the turn requests the provider-model pair's Fast transport. */
   fastMode?: boolean
+  /** The window shows this reply but cannot send another message, so inline UI is not offered. */
+  oneShot?: boolean
   /**
    * Knowledge bases selected for this turn. Scope is resolved by `resolveKnowledgeBaseScope`: when
    * the assistant has its own bound bases they are a ceiling — these ids may narrow that binding but

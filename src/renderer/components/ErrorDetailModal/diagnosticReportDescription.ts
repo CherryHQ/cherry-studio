@@ -1,5 +1,6 @@
 import type { SerializedError } from '@renderer/types/error'
 import type { DiagnosisContext } from '@renderer/utils/errorDiagnosis'
+import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { normalizeDiagnosticDescription } from '@shared/utils/diagnostics'
 
 export const DIAGNOSTIC_REPORT_PREFILL_MAX_BYTES = 2_048
@@ -114,9 +115,13 @@ export function buildDiagnosticReportDescription({
   location,
   localizedErrorMessage
 }: BuildDiagnosticReportDescriptionInput): string {
-  const lines = diagnosticReportFields({ diagnosisContext, error, location, localizedErrorMessage }).map(
-    ({ id, value }) => `${labels[id]}: ${value}`
-  )
+  const safeError = error ? { ...error, message: getSafeProviderErrorMessage({ message: error.message }) } : undefined
+  const lines = diagnosticReportFields({
+    diagnosisContext,
+    error: safeError,
+    location,
+    localizedErrorMessage: getSafeProviderErrorMessage({ message: localizedErrorMessage })
+  }).map(({ id, value }) => `${labels[id]}: ${value}`)
 
   return truncateUtf8(lines.join('\n'))
 }

@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-11-28-chat-context-request-footprint.zh.md)
 
+The desktop decision below was superseded by [the context usage rollback](2026-12-01-chat-context-usage-rollback.md).
+
 ## Problem
 
 Persistent Chat reuses the preceding response's token usage as a context estimate. A supplier can report cumulative usage for multiple internal inferences in one response. Replayed history can also differ from the previous prompt after a model change, branch switch, history fold, or tool-result transformation. The input meter can show an inflated count, and automatic compaction can trigger too soon.

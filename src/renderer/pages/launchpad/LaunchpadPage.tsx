@@ -18,6 +18,7 @@ import notesIcon from '@renderer/assets/images/apps/launchpad-notes.svg'
 import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
+import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import App from '@renderer/components/MiniApp/MiniApp'
@@ -32,7 +33,7 @@ import type { SidebarAppId } from '@renderer/utils/sidebar'
 import { createSidebarShortcutTarget, getSidebarMenuPath, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import type { MiniApp as MiniAppType } from '@shared/data/types/miniApp'
 
-const LAUNCHPAD_GRID_CLASS = 'grid grid-cols-[repeat(auto-fit,minmax(max(92px,calc((100%_-_40px)/6)),1fr))] gap-2 px-2'
+const LAUNCHPAD_GRID_CLASS = 'grid grid-cols-[repeat(auto-fill,minmax(max(92px,calc((100%_-_40px)/6)),1fr))] gap-2 px-2'
 const LAUNCHPAD_ITEM_CLASS = 'mx-auto w-[92px]'
 const APP_ICON_SURFACE_CLASS =
   'relative flex size-14 items-center justify-center overflow-hidden rounded-2xl bg-muted group-focus-visible:inset-ring-2 group-focus-visible:inset-ring-ring'
@@ -53,7 +54,8 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
   files: filesIcon,
   code_tools: codeToolsIcon,
   notes: notesIcon,
-  api_gateway: apiGatewayIcon
+  api_gateway: apiGatewayIcon,
+  usage: usageIcon
 }
 
 export default function LaunchpadPage() {
@@ -202,7 +204,7 @@ export default function LaunchpadPage() {
           {
             id: favorite,
             iconSrc: APP_ICON_SOURCES[favorite],
-            text: t(getSidebarIconLabelKey(favorite)),
+            text: t(favorite === 'api_gateway' ? 'launchpad.api_gateway' : getSidebarIconLabelKey(favorite)),
             menuItems: getAppContextMenuItems(favorite)
           }
         ]

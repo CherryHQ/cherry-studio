@@ -64,6 +64,8 @@ export function fixture(handlers: Partial<AgentRequestHandlersByMethod> = {}, ho
     )
     .onNotification(methods.agent.session.cancel, () => cancelled.resolve())
   if (handlers.authenticate) app.onRequest(methods.agent.authenticate, handlers.authenticate)
+  if (handlers.logout) app.onRequest(methods.agent.logout, handlers.logout)
+  if (handlers['session/resume']) app.onRequest(methods.agent.session.resume, handlers['session/resume'])
   if (handlers['session/set_mode']) app.onRequest(methods.agent.session.setMode, handlers['session/set_mode'])
   if (handlers['session/set_config_option'])
     app.onRequest(methods.agent.session.setConfigOption, handlers['session/set_config_option'])

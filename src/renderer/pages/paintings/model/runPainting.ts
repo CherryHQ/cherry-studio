@@ -1,5 +1,6 @@
 import { loggerService } from '@logger'
 import i18n from '@renderer/i18n/resolver'
+import { ipcApi } from '@renderer/ipc'
 import type { FileMetadata } from '@renderer/types/file'
 import { createPaintingGenerateError, normalizePaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import { aiErrorDetail } from '@shared/ipc/errors/ai'
@@ -59,7 +60,7 @@ export async function resolvePaintingFiles(result: GenerationResult): Promise<Fi
   } else if ('base64s' in result) {
     const entries = await Promise.all(
       result.base64s.map((b64) =>
-        window.api.file.createInternalEntry({
+        ipcApi.request('file.create_internal_entry', {
           source: 'base64',
           data: `data:image/png;base64,${b64}`,
           cleanupPolicy: 'delete_when_unreferenced'

@@ -141,8 +141,12 @@ export const skillHandlers: IpcHandlersFor<typeof skillRequestSchemas> = {
     if (!skill) throw new Error(`Skill not found: ${skillId}`)
 
     const rootPath = AbsoluteFilePathSchema.parse(skillService.getInstalledSkillDirectory(skill))
-    return skill.source === 'builtin'
-      ? { rootPath, access: 'read_only', readOnlyReason: 'builtin' }
-      : { rootPath, access: 'read_write' }
+    if (skill.source === 'builtin') {
+      return { rootPath, access: 'read_only', readOnlyReason: 'builtin' }
+    }
+    if (skill.sourcePluginId || skill.source === 'plugin') {
+      return { rootPath, access: 'read_only', readOnlyReason: 'plugin' }
+    }
+    return { rootPath, access: 'read_write' }
   }
 }
