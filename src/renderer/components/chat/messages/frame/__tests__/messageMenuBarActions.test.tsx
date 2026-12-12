@@ -697,6 +697,36 @@ describe('messageMenuBarActions', () => {
     expect(setCopied).toHaveBeenCalledWith(true)
   })
 
+  it.each([false, true])('copies Inline UI metrics with optional reply text (%s)', async (withText) => {
+    const copyText = vi.fn()
+    const context = createActionContext({
+      actions: { copyText },
+      messageParts: [
+        {
+          type: 'tool-render_ui',
+          toolCallId: 'render-1',
+          state: 'output-available',
+          input: {
+            elements: [
+              { id: 'card', type: 'Card', props: { title: 'Quarterly report' }, children: ['revenue', 'progress'] },
+              { id: 'revenue', type: 'Metric', props: { label: 'Revenue', value: '$1234' } },
+              { id: 'progress', type: 'Progress', props: { label: 'Complete', value: 65 } }
+            ]
+          },
+          output: {}
+        },
+        ...(withText ? [{ type: 'text' as const, text: 'Mock complete.' }] : [])
+      ]
+    })
+
+    await executeMessageMenuBarAction('copy', context)
+
+    const dashboard = 'Quarterly report\nRevenue: $1234\nComplete: 65%'
+    expect(copyText).toHaveBeenCalledWith(withText ? dashboard + '\n\nMock complete.' : dashboard, {
+      successMessage: 'message.copied'
+    })
+  })
+
   it('saves the original main text through the local file action', async () => {
     const saveTextFile = vi.fn()
     const context = createActionContext({
