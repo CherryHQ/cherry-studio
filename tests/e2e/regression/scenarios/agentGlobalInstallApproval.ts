@@ -57,12 +57,15 @@ export async function agentGlobalInstallApproval(app: RegressionApp, page: Page,
       expect(existsSync(sentinel), 'The pending command must not execute before approval').toBe(false)
     }
     const expandProcess = async () => {
-      const process = messages.last().getByTestId('completed-process-trigger')
+      const reply = messages.last()
+      const process = reply.getByTestId('completed-process-trigger')
       await expect(process).toBeVisible({ timeout: 90_000 })
       if ((await process.getAttribute('aria-expanded')) !== 'true') await process.click()
-      const tools = messages.last().getByTestId('child-tool-group').getByRole('button').first()
-      await expect(tools).toBeVisible()
-      if ((await tools.getAttribute('aria-expanded')) !== 'true') await tools.click()
+      const toolHistory = reply.getByTestId('tool-history-content')
+      const commandPreview = toolHistory.getByTestId('tool-command-preview')
+      await expect(commandPreview).toBeVisible()
+      await expect(commandPreview).toHaveAttribute('title', /npm install -g --help$/)
+      return toolHistory
     }
     try {
       await send()
@@ -70,9 +73,12 @@ export async function agentGlobalInstallApproval(app: RegressionApp, page: Page,
       await view.getByRole('button', { name: /^Deny/ }).click()
       await expect(preview).toBeHidden()
       await expect(pause).toBeHidden({ timeout: 120_000 })
-      await expandProcess()
+      const deniedHistory = await expandProcess()
       await expect
-        .soft(view.getByText('Denied', { exact: true }), 'The denied tool card must preserve the rejection decision')
+        .soft(
+          deniedHistory.getByText('Denied', { exact: true }),
+          'The denied tool card must preserve the rejection decision'
+        )
         .toBeVisible({ timeout: 1_000 })
       expect(existsSync(sentinel), 'Denied command must leave no sentinel after the turn finishes').toBe(false)
       await screenshot(`MP-153 ${runtime} install denied and absent`)
