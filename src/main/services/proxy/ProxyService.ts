@@ -170,6 +170,11 @@ export class ProxyService extends BaseService {
     return this.appliedKey
   }
 
+  async refreshProxy(): Promise<void> {
+    this.proxyReconciler.request()
+    await this.proxyReconciler.flush()
+  }
+
   /** Read-only view of intent vs. what is in effect, for diagnostics. */
   async getAppliedSnapshot(): Promise<ProxyAppliedSnapshot> {
     await this.proxyReconciler.flush()

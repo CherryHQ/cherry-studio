@@ -317,6 +317,23 @@ describe('ProxyService — preference wiring', () => {
     expect(appSetProxyMock).toHaveBeenCalledWith(expected)
   })
 
+  it('re-reads and applies the system proxy on demand before the next poll', async () => {
+    const manager = new ProxyService()
+    await (manager as any).onReady()
+    await manager.getAppliedSnapshot()
+    const initialReads = getSystemProxyMock.mock.calls.length
+
+    getSystemProxyMock.mockResolvedValue({ proxyUrl: 'http://system:12210', noProxy: ['localhost'] })
+    await manager.refreshProxy()
+
+    expect(getSystemProxyMock.mock.calls.length).toBeGreaterThan(initialReads)
+    expect(sessionSetProxyMock).toHaveBeenLastCalledWith({
+      mode: 'system',
+      proxyRules: 'http://system:12210',
+      proxyBypassRules: 'localhost'
+    })
+  })
+
   it('applies bare system mode when the OS proxy is unavailable', async () => {
     getSystemProxyMock.mockResolvedValue(null)
     const manager = new ProxyService()

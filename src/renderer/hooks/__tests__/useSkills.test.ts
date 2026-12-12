@@ -45,6 +45,7 @@ function stubSkillRoutes() {
   })
 }
 
+import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import type { InstalledSkill, SystemSkillCandidate } from '@shared/types/skill'
 
@@ -268,6 +269,33 @@ describe('useSkillInstall', () => {
 
     expect(skillMocks.request).toHaveBeenCalledWith('skill.install', { installSource: 'skills.sh:owner/repo/my-skill' })
     expect(invalidateMock).toHaveBeenCalledWith('/skills')
+  })
+
+  it.each([
+    "Failed to connect to 127.0.0.1 port 12210 after 0 ms: Couldn't connect to server",
+    'Failed to connect to 127.0.0.1 port 12210: Connection refused',
+    'Failed to connect to github.com port 443 via 127.0.0.1 after 1234 ms: Could not connect to server (127.0.0.1:12210)'
+  ])('includes the endpoint and the localized hint in a Git connection error', async (diagnostic) => {
+    const error = `fatal: unable to access 'https://github.com/owner/repo.git/': ${diagnostic}`
+    installSkillMock.mockResolvedValueOnce({ success: false, error })
+    const { result } = renderHook(() => useSkillInstall())
+
+    await act(async () => {
+      await expect(result.current.install('skills.sh:owner/repo/demo')).resolves.toEqual({
+        skill: null,
+        error: `${error}\n${i18n.t('error.diagnosis.network')}`
+      })
+    })
+  })
+
+  it('preserves an unrelated Git failure', async () => {
+    const error = "fatal: unable to access 'https://github.com/owner/repo.git/': The requested URL returned error: 404"
+    installSkillMock.mockResolvedValueOnce({ success: false, error })
+    const { result } = renderHook(() => useSkillInstall())
+
+    await act(async () => {
+      await expect(result.current.install('skills.sh:owner/repo/demo')).resolves.toEqual({ skill: null, error })
+    })
   })
 
   it('tracks multiple remote skill installs independently', async () => {
