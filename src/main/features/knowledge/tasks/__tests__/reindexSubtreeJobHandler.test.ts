@@ -75,6 +75,31 @@ describe('reindex-subtree job handler', () => {
     }
   )
 
+  it('preserves a file explicitly placed in a parent folder before any reindex mutation', async () => {
+    const root = createDirectoryItem('dir-1')
+    const nested = { ...createDirectoryItem('nested'), groupId: 'dir-1', data: { source: '/dir-1/nested' } }
+    const placedFile = {
+      ...createFileItem('approved-doc', 'completed'),
+      groupId: 'dir-1',
+      data: { source: '/dir-1/nested/doc.md', relativePath: 'doc.md' as PosixRelativeFilePath }
+    }
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) =>
+      options.includeRoots ? [root, nested, placedFile] : [nested, placedFile]
+    )
+    const handler = createReindexSubtreeJobHandler(
+      knowledgeLockManager as never,
+      ingestionService,
+      new FileProcessingWaitManager()
+    )
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }))).rejects.toThrow(
+      'independently added documents'
+    )
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
+    expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+    expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+    expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalled()
+  })
+
   it('rechecks a note added between activation and the reset lock', async () => {
     const root = createDirectoryItem('dir-1')
     const note = createNoteItem('late-note', 'dir-1')
