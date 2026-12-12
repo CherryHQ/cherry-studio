@@ -54,6 +54,7 @@ import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ar
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
 import { buildCodexRequestHeaders, coerceCodexRequestBody } from './codex'
+import { getCodexClientVersion } from './codexClientVersion'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
@@ -524,10 +525,11 @@ export function buildCodexFetch() {
         input,
         init: {
           ...init,
-          headers: buildCodexRequestHeaders(init?.headers, {
-            accessToken: creds.accessToken,
-            accountId: creds.accountId ?? null
-          }),
+          headers: buildCodexRequestHeaders(
+            init?.headers,
+            { accessToken: creds.accessToken, accountId: creds.accountId ?? null },
+            getCodexClientVersion()
+          ),
           body: coerceCodexRequestBody(init?.body)
         }
       }),

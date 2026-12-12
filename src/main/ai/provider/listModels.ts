@@ -53,7 +53,7 @@ import {
   getProviderAppHeaders,
   headersWithoutCredentials
 } from '../utils/provider'
-import { CODEX_CLIENT_VERSION } from './codex'
+import { refreshCodexClientVersion } from './codexClientVersion'
 import { buildCodexFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
@@ -520,9 +520,10 @@ const copilotFetcher: ModelFetcher = {
 const codexFetcher: ModelFetcher = {
   match: (p) => p.id === OPENAI_CODEX_PROVIDER_ID,
   fetch: async (provider, signal) => {
+    const clientVersion = await refreshCodexClientVersion()
     const codexFetch = buildCodexFetch()
     const response = await getFromApi({
-      url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_RESPONSES))}/models?client_version=${CODEX_CLIENT_VERSION}`,
+      url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_RESPONSES))}/models?client_version=${clientVersion}`,
       headers: mergeHeaders(getProviderAppHeaders(provider), getExtraHeaders(provider)),
       responseSchema: CodexModelsResponseSchema,
       abortSignal: signal,
