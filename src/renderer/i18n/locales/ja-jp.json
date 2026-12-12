@@ -1744,6 +1744,7 @@
   "error.diagnosis.auth": "API Key が無効です。確認して再設定してください",
   "error.diagnosis.bad_request": "プロバイダーへのリクエストに失敗しました（HTTP 400）",
   "error.diagnosis.codex_model_unsupported": "現在のアカウントまたは CLI バージョンでは、Codex でこのモデルを使用できません。モデルを切り替えるか、エージェントサービスで CLI を更新して再試行してください。",
+  "error.diagnosis.composite_key_endpoint_unsupported": "このエンドポイントは複合 API キーに対応していません。プロバイダー設定で対応するキーを使用するか、別のモデルを選択してください。",
   "error.diagnosis.content": "コンテンツがセキュリティシステムによりブロックされました。修正して再試行してください",
   "error.diagnosis.context_length": "会話が長すぎます。履歴をクリアするか、新しいチャットを開始してください。",
   "error.diagnosis.default_model_unavailable": "AI 診断をデフォルトモデルで実行できませんでした。設定でモデルを確認し、もう一度お試しください。",

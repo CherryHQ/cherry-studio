@@ -57,6 +57,25 @@ function makeCopiedRetry(
 
 describe('classifyError', () => {
   it.each([
+    makeError({
+      message:
+        'startup websocket prewarm failed: COMPOSITE_KEY_ENDPOINT_UNSUPPORTED — composite api key is not supported for this endpoint'
+    }),
+    makeApiCallAttempt({
+      statusCode: 400,
+      responseBody: JSON.stringify({
+        error: { message: 'composite api key is not supported for this endpoint' }
+      })
+    })
+  ])('points composite-key endpoint rejections to provider settings', (error) => {
+    expect(classifyError(error, 'custom-provider')).toEqual({
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.composite_key_endpoint_unsupported',
+      navTarget: '/settings/provider?id=custom-provider'
+    })
+  })
+
+  it.each([
     'Response: content-type json, empty body, 0 bytes, request-id absent, server nginx.',
     'Response: content-type json, body is JSON but not a Message, 107 bytes, request-id absent.'
   ])('provides invalid-response recovery without replacing CLI diagnostics: %s', (detail) => {

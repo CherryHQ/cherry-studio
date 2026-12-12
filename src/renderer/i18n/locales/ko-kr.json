@@ -1744,6 +1744,7 @@
   "error.diagnosis.auth": "API 키가 유효하지 않습니다. 확인 후 다시 설정하세요",
   "error.diagnosis.bad_request": "제공자 요청 실패(HTTP 400)",
   "error.diagnosis.codex_model_unsupported": "현재 계정 또는 CLI 버전에서는 Codex가 이 모델을 사용할 수 없습니다. 모델을 전환하거나 에이전트 서비스에서 CLI를 업그레이드한 후 다시 시도하세요.",
+  "error.diagnosis.composite_key_endpoint_unsupported": "이 엔드포인트는 복합 API 키를 지원하지 않습니다. 제공자 설정에서 호환되는 키를 사용하거나 다른 모델을 선택하세요.",
   "error.diagnosis.content": "안전 시스템이 콘텐츠를 차단했습니다. 수정 후 다시 시도하세요",
   "error.diagnosis.context_length": "대화가 너무 깁니다. 기록을 지우거나 새 채팅을 시작하세요",
   "error.diagnosis.default_model_unavailable": "기본 모델로 AI 진단을 실행하지 못했습니다. 설정에서 모델을 확인한 후 다시 시도하세요.",
