@@ -14,13 +14,17 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { type AgentSessionMessageRecord, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { type RuntimeForkCheckpoint, type RuntimeForkResult, RuntimeForkAnchorSchema } from '@main/ai/runtime/fork'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { t } from '@main/i18n'
 import { isOutsidePath } from '@main/utils/file'
 import type { AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
+import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { Sequencer } from '@shared/utils/async'
+import { isGatewayRoutableModel } from '@shared/utils/model'
 
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { AgentSessionRuntimeDriver } from '../../runtime/types'
@@ -41,6 +45,15 @@ function assertArtifactSource(directory: string, source: string): void {
   if (!relative || isOutsidePath(relative)) throw new Error('Unowned SDK fork artifact')
 }
 
+export interface AgentSessionForkOptions {
+  /** Override the forked session's model (e.g. for multi-model fan-out). */
+  model?: UniqueModelId
+  /** Explicit name for the forked session; defaults to the incremented `(N)` suffix. */
+  name?: string
+  /** Create a distinct fork even when another fork of the same `(sourceSessionId, messageId)` is in flight. */
+  distinct?: boolean
+}
+
 /** Owns native history publication for forks and in-place edits. */
 export class AgentSessionForkOperations {
   private readonly recoveryQueue = new Sequencer()
@@ -50,15 +63,18 @@ export class AgentSessionForkOperations {
     { sourceSessionId: string; operationId: string; promise: Promise<string>; controller: AbortController }
   >()
 
-  fork(sourceSessionId: string, messageId: string): Promise<string> {
-    const key = JSON.stringify([sourceSessionId, messageId])
-    const current = this.pending.get(key)
-    if (current) return current.promise
-    const controller = new AbortController()
+  fork(sourceSessionId: string, messageId: string, options?: AgentSessionForkOptions): Promise<string> {
     const operationId = randomUUID()
+    const dedupeDisabled = options?.distinct === true || options?.model !== undefined || options?.name !== undefined
+    const key = dedupeDisabled ? operationId : JSON.stringify([sourceSessionId, messageId])
+    if (!dedupeDisabled) {
+      const current = this.pending.get(key)
+      if (current) return current.promise
+    }
+    const controller = new AbortController()
     // Register before any asynchronous work can escape the host's backup/shutdown drain.
     const promise = Promise.resolve()
-      .then(() => this.run(sourceSessionId, messageId, operationId, controller.signal))
+      .then(() => this.run(sourceSessionId, messageId, operationId, controller.signal, options))
       .finally(() => this.pending.delete(key))
     this.pending.set(key, { sourceSessionId, operationId, promise, controller })
     return promise
@@ -269,9 +285,18 @@ export class AgentSessionForkOperations {
     sourceSessionId: string,
     messageId: string,
     operationId: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    options?: AgentSessionForkOptions
   ): Promise<string> {
     signal.throwIfAborted()
+    if (options?.model !== undefined) {
+      const parsed = parseUniqueModelId(options.model)
+      const provider = providerService.getByProviderId(parsed.providerId)
+      const model = modelService.getByKey(parsed.providerId, parsed.modelId)
+      if (!provider.isEnabled || !model.isEnabled || !isGatewayRoutableModel(model, provider)) {
+        throw new Error(`Target fork model is disabled or not routable: ${options.model}`)
+      }
+    }
     const preliminary = agentSessionForkService.read(sourceSessionId, messageId)
     const selected = preliminary.messages.find((row) => row.id === messageId)!
     const agent = agentService.getAgent(preliminary.agent.id)
@@ -381,7 +406,9 @@ export class AgentSessionForkOperations {
           messages,
           contexts,
           checkpoints: cloned.checkpoints,
-          messageId
+          messageId,
+          ...(options?.model !== undefined && { modelOverride: options.model }),
+          ...(options?.name !== undefined && { nameOverride: options.name })
         })
       })
       agentSessionService.notifyReadModelChange([resources.targetSessionId], 'membership')

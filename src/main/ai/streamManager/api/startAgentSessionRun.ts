@@ -6,6 +6,8 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import type { ServiceTierSelection } from '@shared/data/types/model'
+import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { agentChatContextProvider } from '../context/AgentChatContextProvider'
 import type { StreamListener } from '../types'
@@ -35,6 +37,9 @@ export async function startAgentSessionRun(input: {
   beforePersist?: () => void
   /** Commit caller-owned durable admission alongside the reserved messages, before activation. */
   onPersist?: (tx: DbOrTx, messages: { assistantMessageId: string; userMessageId: string }) => void
+  reasoningEffort?: ReasoningEffortOption
+  serviceTier?: ServiceTierSelection
+  fastMode?: boolean
 }): Promise<StartAgentSessionRunResult> {
   if (input.listeners.length === 0) {
     throw new Error('startAgentSessionRun requires at least one listener')
@@ -87,7 +92,10 @@ export async function startAgentSessionRun(input: {
           trigger: 'submit-message',
           topicId,
           userMessageParts: input.userParts,
-          headless: input.headless === true
+          headless: input.headless === true,
+          ...(input.reasoningEffort !== undefined && { reasoningEffort: input.reasoningEffort }),
+          ...(input.serviceTier !== undefined && { serviceTier: input.serviceTier }),
+          ...(input.fastMode !== undefined && { fastMode: input.fastMode })
         },
         {
           trustedNotifyChannels: input.trustedNotifyChannels,
