@@ -149,7 +149,13 @@ export class TerminalHost {
       if (previous && !sameContext(previous, command.context)) {
         await Promise.all(
           [...this.resources.values()].map(async (resource) => {
-            if (!sameContext(resource.state.context, previous)) return
+            if (
+              !sameContext(
+                resource.state.control.kind === 'agent' ? resource.state.control.context : resource.state.context,
+                previous
+              )
+            )
+              return
             if (resource.state.control.kind === 'user') return
             if (resource.state.control.kind === 'agent') {
               resource.state.control = { kind: 'unassigned' }
@@ -168,7 +174,13 @@ export class TerminalHost {
       this.contexts.set(command.context.contextId, { ...command.context, revision: command.nextRevision })
       await Promise.all(
         [...this.resources.values()].map(async (resource) => {
-          if (!sameContext(resource.state.context, command.context)) return
+          if (
+            !sameContext(
+              resource.state.control.kind === 'agent' ? resource.state.control.context : resource.state.context,
+              command.context
+            )
+          )
+            return
           if (resource.state.control.kind === 'user') return
           if (resource.state.control.kind === 'agent') {
             resource.state.control = { kind: 'unassigned' }

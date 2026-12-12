@@ -43,7 +43,9 @@ export interface TerminalResourceRef {
   host: TerminalHostIdentity
   id: TerminalResourceId
 }
+class HostCapacityError extends Error {}
 interface Execution {
+  reservation?: { context: TerminalLease['context']; turnId: string; cancelled: boolean }
   ref: TerminalResourceRef
   kind: TerminalLaunch['kind']
   state?: TerminalResourceState
@@ -199,6 +201,9 @@ export class TerminalService extends BaseService {
     const execution: Execution = {
       ref: { id, host: { conversationId: conversation.id, generation: terminalGeneration.parse(randomUUID()) } },
       kind: launch.kind,
+      ...(retention.kind === 'turn' && {
+        reservation: { context: input.lease.context, turnId: retention.turnId, cancelled: false }
+      }),
       output: new TerminalCapture(64 * 1024),
       ready: completion.promise
     }
@@ -228,10 +233,11 @@ export class TerminalService extends BaseService {
           outputCursor: 0
         }
         host.resources.add(id)
-        if (conversation.sealed || !this.valid(conversation, input.lease)) {
+        if (execution.reservation?.cancelled || conversation.sealed || !this.valid(conversation, input.lease)) {
           host.resources.delete(id)
           return { kind: 'rejected', reason: 'stale_context' } as const
         }
+        execution.reservation = undefined
         const receipt = await this.command(conversation, host, {
           kind: 'start',
           id,
@@ -242,6 +248,7 @@ export class TerminalService extends BaseService {
         if (receipt.kind === 'rejected' && receipt.reason !== 'outcome_unknown') host.resources.delete(id)
         return receipt
       } catch (error) {
+        if (error instanceof HostCapacityError) return { kind: 'rejected', reason: 'capacity_exceeded' } as const
         logger.warn('Terminal launch could not be confirmed', {
           error,
           conversationId: conversation.id,
@@ -287,10 +294,21 @@ export class TerminalService extends BaseService {
   async stopTurn(lease: TerminalLease, turnId: string): Promise<void> {
     const conversation = this.conversations.get(lease.conversationId)
     if (!conversation || !this.valid(conversation, lease)) return
+    for (const execution of conversation.executions.values()) {
+      const pending = execution.reservation
+      if (
+        pending &&
+        pending.turnId === turnId &&
+        pending.context.contextId === lease.context.contextId &&
+        pending.context.revision === lease.context.revision
+      )
+        pending.cancelled = true
+    }
     await Promise.all(
       this.list(lease.conversationId)
         .filter(
           (state) =>
+            !conversation.executions.get(state.id)?.reservation &&
             state.kind === 'pipe' &&
             state.context.contextId === lease.context.contextId &&
             state.retention.kind === 'turn' &&
@@ -359,6 +377,7 @@ export class TerminalService extends BaseService {
     while (conversation.host) {
       const previous = conversation.host
       if (previous.phase === 'closing' || previous.phase === 'lost') {
+        previous.retirement ??= this.retire(conversation, previous)
         await previous.retirement
         if (conversation.host === previous) throw new Error('Previous terminal Host exit remains unconfirmed')
       } else {
@@ -367,7 +386,7 @@ export class TerminalService extends BaseService {
       }
     }
     if (!this.accepting || conversation.sealed) throw new Error('Terminal conversation is closed')
-    if (this.hosts.size >= 8) throw new Error('Terminal Host capacity exceeded')
+    if (this.hosts.size >= 8) throw new HostCapacityError('Terminal Host capacity exceeded')
     const identity = { conversationId: conversation.id, generation: terminalGeneration.parse(randomUUID()) }
     const instance = application.get('UtilityProcessManager').createInstance(definition, {
       restart: 'never',
@@ -477,6 +496,7 @@ export class TerminalService extends BaseService {
       this.hosts.delete(host)
       if (conversation.host === host) conversation.host = undefined
     } catch (error) {
+      host.retirement = undefined
       logger.error('Terminal Host exit remains unconfirmed', { error, host: host.identity })
     }
   }

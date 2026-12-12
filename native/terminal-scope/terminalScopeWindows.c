@@ -120,10 +120,10 @@ int wmain(int argc, wchar_t **argv) {
   int started = 0, exited = 0, forced = 0;
   ULONGLONG disconnected_at = 0;
   for (;;) {
-    fd_set input;
-    FD_ZERO(&input); FD_SET(control, &input);
+    fd_set readable;
+    FD_ZERO(&readable); FD_SET(control, &readable);
     struct timeval timeout = { .tv_sec = 0, .tv_usec = 20000 };
-    int selected = disconnected ? 0 : select(0, &input, NULL, NULL, &timeout);
+    int selected = disconnected ? 0 : select(0, &readable, NULL, NULL, &timeout);
     if (selected > 0) {
       char request;
       if (recv(control, &request, 1, 0) != 1) disconnected = 1;
