@@ -2999,7 +2999,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "UncensoredLabs - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://uncensoredlabs.dev/v1"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://uncensoredlabs.dev/v1",
+          "modelsApiUrls": {
+            "default": "https://uncensoredlabs.dev/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://uncensoredlabs.dev/v1"
+        }
+      },
+      "id": "uncensoredlabs",
+      "metadata": {
+        "website": {
+          "apiKey": "https://uncensoredlabs.dev/dashboard/keys",
+          "docs": "https://uncensoredlabs.dev/docs",
+          "models": "https://uncensoredlabs.dev/models",
+          "official": "https://uncensoredlabs.dev"
+        }
+      },
+      "name": "UncensoredLabs"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "afcd1749ca4a3e4b"
 }
