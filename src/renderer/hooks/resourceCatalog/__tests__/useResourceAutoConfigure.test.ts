@@ -49,7 +49,7 @@ describe('useResourceAutoConfigure', () => {
         knowledgeBaseIds: ['kb-docs']
       })
     )
-    const { result } = renderHook(() => useResourceAutoConfigure('agent'))
+    const { result } = renderHook(() => useResourceAutoConfigure())
 
     const draft = await result.current.generate({
       agentType: 'claude-code',
@@ -79,7 +79,7 @@ describe('useResourceAutoConfigure', () => {
         mcpServerIds: ['preset:@cherry/python', 'preset:@cherry/dify-knowledge', 'preset:@cherry/memory']
       })
     )
-    const { result } = renderHook(() => useResourceAutoConfigure('assistant'))
+    const { result } = renderHook(() => useResourceAutoConfigure())
 
     const draft = await result.current.generate({
       agentType: 'claude-code',
@@ -98,7 +98,7 @@ describe('useResourceAutoConfigure', () => {
 
   it('installs picked featured servers once, active, and swaps in their new IDs', async () => {
     installPreset.mockResolvedValue({ id: 'mcp-python-new', name: '@cherry/python' })
-    const { result } = renderHook(() => useResourceAutoConfigure('agent'))
+    const { result } = renderHook(() => useResourceAutoConfigure())
 
     const ids = await result.current.installFeaturedMcpServers(['mcp-github', 'preset:@cherry/python'])
 
@@ -108,7 +108,7 @@ describe('useResourceAutoConfigure', () => {
 
   it('fails when a featured server cannot be installed', async () => {
     installPreset.mockRejectedValue(new Error('npm offline'))
-    const { result } = renderHook(() => useResourceAutoConfigure('agent'))
+    const { result } = renderHook(() => useResourceAutoConfigure())
 
     await expect(result.current.installFeaturedMcpServers(['preset:@cherry/python'])).rejects.toThrow('npm offline')
   })

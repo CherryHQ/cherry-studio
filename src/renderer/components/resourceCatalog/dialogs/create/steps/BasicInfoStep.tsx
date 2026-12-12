@@ -77,7 +77,6 @@ type BasicInfoStepProps = {
   fallbackAvatar: string
   modelFilter?: ModelSelectorFilter
   isModelDisabled?: ModelSelectorFilter
-  showAgentFields?: boolean
   onSettingsNavigate?: (navigate: () => void) => void
 }
 
@@ -183,7 +182,7 @@ function AvatarNameField({
 }
 
 /**
- * Step 1 (shared by assistant + agent): avatar, name, model. The entry's purpose is the description.
+ * Step 1: avatar, name, permission mode, model. The entry's purpose is the description.
  * Reuses the edit-dialog field components verbatim — field names match. Owns its
  * own emoji-picker and model-label state so selecting a model/avatar re-renders
  * only this step, never the dialog shell (keeps DialogContent's ref stable).
@@ -196,7 +195,6 @@ export function BasicInfoStep({
   fallbackAvatar,
   modelFilter,
   isModelDisabled,
-  showAgentFields = false,
   onSettingsNavigate
 }: BasicInfoStepProps) {
   useEffect(() => {
@@ -214,23 +212,13 @@ export function BasicInfoStep({
         required
       />
 
-      {showAgentFields ? (
-        <AgentRuntimeModelFields
-          form={form}
-          portalContainer={portalContainer}
-          modelFilter={modelFilter}
-          isModelDisabled={isModelDisabled}
-          onSettingsNavigate={onSettingsNavigate}
-        />
-      ) : (
-        <CreateModelField
-          form={form}
-          portalContainer={portalContainer}
-          modelFilter={modelFilter}
-          isModelDisabled={isModelDisabled}
-          onSettingsNavigate={onSettingsNavigate}
-        />
-      )}
+      <AgentRuntimeModelFields
+        form={form}
+        portalContainer={portalContainer}
+        modelFilter={modelFilter}
+        isModelDisabled={isModelDisabled}
+        onSettingsNavigate={onSettingsNavigate}
+      />
     </div>
   )
 }

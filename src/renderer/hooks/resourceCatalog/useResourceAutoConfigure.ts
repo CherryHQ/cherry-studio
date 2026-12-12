@@ -9,7 +9,6 @@ import { permissionModeCards } from '@renderer/utils/agent'
 import { fetchGenerate } from '@renderer/utils/aiGeneration'
 import {
   type AutoConfigCatalogs,
-  type AutoConfigKind,
   type AutoConfigDraft,
   buildAutoConfigInput,
   getFeaturedMcpName,
@@ -25,9 +24,8 @@ import { isBrowserMcpServer } from '@shared/utils/mcp'
 export type AutoConfigProgressView = {
   prompt: string
   promptDone: boolean
-  /** MCP servers and the permission mode (Agent) or web search (Assistant) picked so far. */
+  /** MCP servers and the permission mode picked so far. */
   tools: { done: boolean; picks: string[] }
-  /** Agent only. */
   skills: { done: boolean; picks: string[] }
 }
 
@@ -36,9 +34,9 @@ export type AutoConfigProgressView = {
  * servers that need no configuration. Generation uses the default model (as prompt polishing
  * does); agent-only models may not serve one-shot text.
  */
-export function useResourceAutoConfigure(kind: AutoConfigKind) {
+export function useResourceAutoConfigure() {
   const { t } = useTranslation()
-  const { skills, loading: skillsLoading } = useInstalledSkills(undefined, { enabled: kind === 'agent' })
+  const { skills, loading: skillsLoading } = useInstalledSkills()
   const { bases, isLoading: basesLoading } = useKnowledgeBases()
   const mcpCatalog = useBuiltinMcpCatalog()
   const { mcpServers, featured, isLoading: mcpLoading } = mcpCatalog
@@ -80,14 +78,14 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
       let streamed = ''
       const text = await fetchGenerate({
         prompt: RESOURCE_AUTO_CONFIG_SYSTEM_PROMPT,
-        content: buildAutoConfigInput({ kind, catalogs, ...input }),
+        content: buildAutoConfigInput({ catalogs, ...input }),
         throwOnError: true,
         signal,
         utilityTask: true,
         onTextDelta: onProgress
           ? (delta) => {
               streamed += delta
-              const { prompt, promptDone, tools, skills } = readAutoConfigProgress(streamed, kind)
+              const { prompt, promptDone, tools, skills } = readAutoConfigProgress(streamed)
               const permission = permissionModeCards.find((card) => card.mode === tools.permissionMode)
               onProgress({
                 prompt,
@@ -96,8 +94,7 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
                   done: tools.done,
                   picks: [
                     ...nameOf(catalogs.mcpServers, tools.mcpServerIds),
-                    ...(permission ? [t(permission.titleKey)] : []),
-                    ...(tools.enableWebSearch ? [t('library.config.dialogs.create.result.web_search')] : [])
+                    ...(permission ? [t(permission.titleKey)] : [])
                   ]
                 },
                 skills: { done: skills.done, picks: nameOf(catalogs.skills, skills.skillIds) }
@@ -105,9 +102,9 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
             }
           : undefined
       })
-      return parseAutoConfigDraft(text, { kind, agentType: input.agentType, catalogs })
+      return parseAutoConfigDraft(text, { agentType: input.agentType, catalogs })
     },
-    [catalogs, kind, t]
+    [catalogs, t]
   )
 
   /** Installs the featured servers among `ids` and returns the IDs with their real server IDs; throws on a failed install. */

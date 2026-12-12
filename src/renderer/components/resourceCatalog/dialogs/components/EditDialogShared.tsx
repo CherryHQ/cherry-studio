@@ -75,9 +75,6 @@ const PROMPT_VARIABLES: { name: string; i18n: string }[] = [
   { name: '{{username}}', i18n: 'library.config.prompt.vars.username' }
 ]
 
-export const EDIT_DIALOG_PROMPT_MIN_HEIGHT = '200px'
-export const EDIT_DIALOG_PROMPT_MAX_HEIGHT = '50vh'
-
 export function getSelectedModelId(selection: UniqueModelId | Model | undefined): UniqueModelId | null {
   if (!selection) return null
   if (typeof selection === 'string') return selection

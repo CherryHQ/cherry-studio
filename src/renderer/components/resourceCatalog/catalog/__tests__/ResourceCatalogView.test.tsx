@@ -53,10 +53,10 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
 vi.mock('@renderer/components/resourceCatalog/dialogs/create', () => {
   dialogImplementationsLoadedMock('create')
   return {
-    ResourceCreateWizard: (props: { kind: string; open: boolean; onStartConversation: (id: string) => void }) => {
+    ResourceCreateWizard: (props: { open: boolean; onStartConversation: (id: string) => void }) => {
       resourceCreateWizardMock(props)
       return props.open ? (
-        <div data-kind={props.kind} data-testid="resource-create-wizard">
+        <div data-testid="resource-create-wizard">
           <button type="button" onClick={() => props.onStartConversation('created-id')}>
             start conversation
           </button>
@@ -164,7 +164,7 @@ describe('ResourceCatalogView', () => {
     })
     rerender(<ResourceCatalogView resourceType="agent" />)
 
-    expect(await screen.findByTestId('resource-create-wizard')).toHaveAttribute('data-kind', 'agent')
+    expect(await screen.findByTestId('resource-create-wizard')).toBeInTheDocument()
 
     resourceCatalogControllerMock.mockReturnValue(inactiveController)
     rerender(<ResourceCatalogView resourceType="agent" />)
