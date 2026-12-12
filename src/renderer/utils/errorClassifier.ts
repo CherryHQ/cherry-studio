@@ -3,6 +3,7 @@ import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } fro
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
 
@@ -234,7 +235,10 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   if (authentication) {
     return {
       category: 'auth',
-      i18nKey: 'error.chat.provider_sign_in_required',
+      i18nKey:
+        authentication.providerId === SystemProviderIds.cherryin
+          ? 'error.chat.cherryin_auth_failed'
+          : 'error.chat.provider_sign_in_required',
       navTarget: `/settings/provider?id=${encodeURIComponent(authentication.providerId)}`
     }
   }

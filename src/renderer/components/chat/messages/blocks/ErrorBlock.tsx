@@ -22,6 +22,7 @@ import {
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
 import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -158,7 +159,8 @@ const MessageErrorInfo: React.FC<{
     openErrorDetail,
     navigateErrorTarget,
     notifyError,
-    renderLocalAgentUpgrade
+    renderLocalAgentUpgrade,
+    renderCherryInRecovery
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
@@ -376,6 +378,7 @@ const MessageErrorInfo: React.FC<{
 
       {/* Footer */}
       <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
+        {authentication?.providerId === SystemProviderIds.cherryin && renderCherryInRecovery?.(message.id)}
         {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
         {canDiagnose && (
           <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>

@@ -23,12 +23,14 @@ import {
 // Exercise the desktop serializer before rendering the Work error card.
 import { serializeError } from '../../../../../../main/ai/utils/serializeError'
 import { useMessageErrorActions } from '../../hooks/useMessageErrorActions'
+import { ReauthorizeCherryInButton } from '../../ReauthorizeCherryInButton'
 import type { MessageListActions, MessageListItem } from '../../types'
 
 const mocks = vi.hoisted(() => ({
   actions: {} as MessageListActions,
   i18nKeys: new Set<string>(),
   request: vi.fn(),
+  reauthorizeCherryIn: vi.fn(async () => true),
   language: 'en',
   translations: new Map<string, string>()
 }))
@@ -45,12 +47,19 @@ const codexModelRejection = {
 }
 const defaultModelId = 'custom-provider::custom-model'
 
+vi.mock('@renderer/services/oauth', () => ({ reauthorizeCherryIn: mocks.reauthorizeCherryIn }))
+
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.request } }))
 vi.mock('@renderer/i18n/resolver', () => ({ default: { t: (key: keyof typeof enUS) => enUS[key] } }))
 
 vi.mock('@cherrystudio/ui', () => ({
-  Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button type="button" {...props}>
+  Button: ({
+    children,
+    loading,
+    disabled,
+    ...props
+  }: React.ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean }) => (
+    <button type="button" disabled={disabled || loading} {...props}>
       {children}
     </button>
   )
@@ -150,6 +159,59 @@ describe('ErrorBlock', () => {
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', true)
     vi.clearAllMocks()
+  })
+
+  it('offers CherryIN sign-in alongside Settings without opening error details', async () => {
+    const openErrorDetail = vi.fn()
+    mocks.actions = {
+      openErrorDetail,
+      navigateErrorTarget: vi.fn(),
+      renderCherryInRecovery: () => <ReauthorizeCherryInButton onAuthorized={() => {}} />
+    }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={{
+          name: 'OAuthAuthenticationRequiredError',
+          message: 'Re-authorize CherryIN.',
+          stack: null,
+          statusCode: 401,
+          providerId: 'cherryin',
+          i18nKey: 'chat.provider_sign_in_required'
+        }}
+        message={{ ...message, status: 'error' }}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.chat.cherryin_auth_failed'])).toBeVisible()
+    expect(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })).toBeVisible()
+    const recovery = screen.getByRole('button', { name: enUS['error.chat.cherryin_reauthorize'] })
+    await userEvent.click(recovery)
+    expect(mocks.reauthorizeCherryIn).toHaveBeenCalledOnce()
+    expect(openErrorDetail).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['raw CherryIN 401', { providerId: 'cherryin', message: 'invalid token' }],
+    [
+      'another provider sign-in failure',
+      { providerId: OPENAI_CODEX_PROVIDER_ID, message: 'Sign in again.', i18nKey: 'chat.provider_sign_in_required' }
+    ]
+  ] as const)('omits CherryIN recovery for a %s', (_, failure) => {
+    mocks.actions = { renderCherryInRecovery: () => <ReauthorizeCherryInButton onAuthorized={() => {}} /> }
+    mocks.translations = new Map(Object.entries(enUS))
+
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={{ name: 'AI_APICallError', stack: null, statusCode: 401, ...failure }}
+        message={{ ...message, status: 'error', model: { ...message.model!, provider: failure.providerId } }}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: enUS['error.chat.cherryin_reauthorize'] })).not.toBeInTheDocument()
   })
 
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(

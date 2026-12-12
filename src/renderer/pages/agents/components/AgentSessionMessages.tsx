@@ -1,7 +1,8 @@
-import { memo, useEffect, useMemo } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
+import { ReauthorizeCherryInButton } from '@renderer/components/chat/messages/ReauthorizeCherryInButton'
 import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent'
 import type { MessageListState } from '@renderer/components/chat/messages/types'
 import type {
@@ -20,10 +21,12 @@ import { messageProjectionService } from '@renderer/services/aiTransport'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import { type Topic, TopicType } from '@renderer/types/topic'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { type NavigateToForkSource, useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
 import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
@@ -132,24 +135,43 @@ const AgentSessionMessages = ({
         : undefined,
     [activeAgent]
   )
-  const backgroundTaskAnchorMessageId = useMemo(() => {
+  const [authorizedMessageId, setAuthorizedMessageId] = useState<string | null>(null)
+  const tailAnchor = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index]
       if (message?.role !== 'assistant') continue
       const parts = messagePartsAt(partsByMessageId, message.id) ?? message.parts ?? []
-      if (parts.length > 0 || message.metadata?.status === 'pending') return message.id
+      if (!parts.length && message.metadata?.status !== 'pending') continue
+
+      const needsCherryInAuthorization = parts.some((part) => {
+        if (part.type !== 'data-error') return false
+        const { name = null, message = null, stack = null, ...data } = part.data
+        return (
+          getProviderAuthenticationFailure({ ...data, name, message, stack })?.providerId === SystemProviderIds.cherryin
+        )
+      })
+      return { messageId: message.id, needsCherryInAuthorization }
     }
     return undefined
   }, [messages, partsByMessageId])
+  const { messageId, needsCherryInAuthorization } = tailAnchor ?? {}
+  const showReauthorizeCherryIn = Boolean(needsCherryInAuthorization && messageId && authorizedMessageId !== messageId)
   const messageTail = useMemo(
     () =>
-      backgroundTaskAnchorMessageId
+      messageId
         ? {
-            messageId: backgroundTaskAnchorMessageId,
-            content: <AgentSessionBackgroundTasks sessionId={sessionId} />
+            messageId,
+            content: (
+              <>
+                {showReauthorizeCherryIn ? (
+                  <ReauthorizeCherryInButton key={messageId} onAuthorized={() => setAuthorizedMessageId(messageId)} />
+                ) : null}
+                <AgentSessionBackgroundTasks sessionId={sessionId} />
+              </>
+            )
           }
         : undefined,
-    [backgroundTaskAnchorMessageId, sessionId]
+    [messageId, sessionId, showReauthorizeCherryIn]
   )
 
   const derivedTopic = useMemo<Topic>(

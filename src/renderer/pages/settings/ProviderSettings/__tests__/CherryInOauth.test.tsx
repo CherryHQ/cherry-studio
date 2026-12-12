@@ -1,10 +1,16 @@
+import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { oauthWithCherryIn } from '@renderer/services/oauth'
+import { dataApiService } from '@data/DataApiService'
+import { ReauthorizeCherryInButton } from '@renderer/components/chat/messages/ReauthorizeCherryInButton'
+import { useProviderApiKeys, useProviderById, useProviders } from '@renderer/hooks/useProvider'
+import { clearRetiredCherryInOAuthKeys, oauthWithCherryIn, reauthorizeCherryIn } from '@renderer/services/oauth'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import type { ApiKeyEntry } from '@shared/data/types/provider'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
@@ -14,7 +20,10 @@ const useProviderMock = vi.fn()
 const ipcApiRequestMock = vi.fn()
 const oauthWithCherryInMock = vi.mocked(oauthWithCherryIn)
 
-vi.mock('@renderer/hooks/useProvider', () => ({
+vi.mock('@data/hooks/useDataApi', (importOriginal) => importOriginal())
+
+vi.mock(import('@renderer/hooks/useProvider'), async (importOriginal) => ({
+  ...(await importOriginal()),
   useProvider: (...args: any[]) => useProviderMock(...args)
 }))
 
@@ -56,9 +65,98 @@ vi.mock('@cherrystudio/ui/icons/providers', () => ({
   }
 }))
 
+const oauthA = { id: 'oauth-a', key: 'A', label: 'OAuth', isEnabled: true }
+const oauthB = { id: 'oauth-b', key: 'B', label: 'OAuth', isEnabled: true }
+const disabledOAuth = { id: 'oauth-d', key: 'D', label: 'OAuth', isEnabled: false }
+const manual = { id: 'manual-m', key: 'M', label: 'Manual', isEnabled: true }
+const apiKeysPath = '/providers/cherryin/api-keys'
+
+function mockProviderData(
+  initialKeys: Record<string, ApiKeyEntry[]>,
+  failures: { get?: string; delete?: string } = {}
+) {
+  const keys = new Map(Object.entries(initialKeys))
+  const provider = (id: string, entries = keys.get(id) ?? []) => ({
+    id,
+    name: 'CherryIN',
+    isEnabled: true,
+    apiKeys: entries.map(({ id, label, isEnabled }) => ({ id, label, isEnabled }))
+  })
+
+  mockDataApiService.get.mockImplementation(async (path) => {
+    if (path === '/providers') return Array.from(keys.keys(), (id) => provider(id))
+    const [, , id, resource] = path.split('/')
+    if (resource === 'api-keys') return { keys: keys.get(id) ?? [] }
+    if (failures.get === id) throw new Error('provider read failed')
+    return provider(id)
+  })
+
+  mockDataApiService.put.mockImplementation(async (path, { body }) => {
+    const id = path.split('/')[2]
+    keys.set(id, body.keys)
+    return provider(id)
+  })
+
+  mockDataApiService.delete.mockImplementation(async (path) => {
+    const [, , id, , keyId] = path.split('/')
+    const entries = keys.get(id) ?? []
+    if (!entries.some((entry) => entry.id === keyId) || failures.delete === keyId) {
+      throw new Error(`Could not delete API key ${keyId}`)
+    }
+    keys.set(
+      id,
+      entries.filter((entry) => entry.id !== keyId)
+    )
+  })
+
+  function mockPanel(id: string, snapshot = keys.get(id) ?? []) {
+    const deleteApiKey = vi.fn(async (keyId: string) => {
+      await dataApiService.delete(`/providers/${id}/api-keys/${keyId}`)
+    })
+    useProviderMock.mockReturnValue({
+      provider: provider(id, snapshot),
+      updateProvider: vi.fn(),
+      addApiKey: vi.fn(),
+      deleteApiKey
+    })
+    return deleteApiKey
+  }
+
+  return { keys, mockPanel }
+}
+
+function ProviderReaders() {
+  const { providers } = useProviders()
+  const { provider } = useProviderById('cherryin')
+  const { data: apiKeysData } = useProviderApiKeys('cherryin')
+  return (
+    <>
+      <output aria-label="Provider list key">{providers[0]?.apiKeys[0]?.id}</output>
+      <output aria-label="Provider entity key">{provider?.apiKeys[0]?.id}</output>
+      <output aria-label="API keys">{apiKeysData?.keys[0]?.key}</output>
+    </>
+  )
+}
+
+async function logOut(providerId: string) {
+  render(<CherryInOauth providerId={providerId} />)
+  const button = await screen.findByRole('button', { name: /退出登录|Logout/i })
+  await act(async () => {
+    fireEvent.click(button)
+  })
+}
+
+function recover(apiKeys: string) {
+  ipcApiRequestMock.mockResolvedValueOnce({ apiKeys })
+  return reauthorizeCherryIn(async (keys) => {
+    await dataApiService.put(apiKeysPath, { body: { keys } })
+  })
+}
+
 describe('CherryInOauth', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    clearRetiredCherryInOAuthKeys()
     oauthWithCherryInMock.mockReset()
     ipcApiRequestMock.mockImplementation((route: string) => {
       if (route === 'cherryin.get_balance') return Promise.resolve(DEFAULT_BALANCE)
@@ -231,23 +329,14 @@ describe('CherryInOauth', () => {
   })
 
   it('logs out and removes every OAuth-labelled key after confirmation', async () => {
-    const deleteApiKey = vi.fn().mockResolvedValue(undefined)
-
-    useProviderMock.mockReturnValue({
-      provider: {
-        id: 'cherryin',
-        name: 'CherryIN',
-        apiKeys: [
-          { id: 'oauth-1', label: 'OAuth', isEnabled: true },
-          { id: 'oauth-2', label: 'OAuth', isEnabled: true },
-          { id: 'manual-1', label: 'Manual', isEnabled: true }
-        ],
-        isEnabled: true
-      },
-      updateProvider: vi.fn(),
-      addApiKey: vi.fn(),
-      deleteApiKey
+    const { mockPanel } = mockProviderData({
+      cherryin: [
+        { ...oauthA, id: 'oauth-1' },
+        { ...oauthB, id: 'oauth-2' },
+        { ...manual, id: 'manual-1' }
+      ]
     })
+    const deleteApiKey = mockPanel('cherryin')
 
     render(<CherryInOauth providerId="cherryin" />)
 
@@ -271,22 +360,16 @@ describe('CherryInOauth', () => {
   })
 
   it('shows a warning instead of success when OAuth key cleanup partially fails', async () => {
-    const deleteApiKey = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('delete failed'))
-
-    useProviderMock.mockReturnValue({
-      provider: {
-        id: 'cherryin',
-        name: 'CherryIN',
-        apiKeys: [
-          { id: 'oauth-1', label: 'OAuth', isEnabled: true },
-          { id: 'oauth-2', label: 'OAuth', isEnabled: true }
-        ],
-        isEnabled: true
+    const { mockPanel } = mockProviderData(
+      {
+        cherryin: [
+          { ...oauthA, id: 'oauth-1' },
+          { ...oauthB, id: 'oauth-2' }
+        ]
       },
-      updateProvider: vi.fn(),
-      addApiKey: vi.fn(),
-      deleteApiKey
-    })
+      { delete: 'oauth-2' }
+    )
+    const deleteApiKey = mockPanel('cherryin')
 
     render(<CherryInOauth providerId="cherryin" />)
 
@@ -301,6 +384,105 @@ describe('CherryInOauth', () => {
     })
     expect(deleteApiKey).toHaveBeenCalledTimes(2)
     expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('deletes authoritative enabled and disabled OAuth rows despite a stale settings snapshot', async () => {
+    const { keys, mockPanel } = mockProviderData({ cherryin: [oauthB, disabledOAuth, manual] })
+    const deleteApiKey = mockPanel('cherryin', [oauthA])
+
+    await logOut('cherryin')
+
+    expect(deleteApiKey.mock.calls).toEqual([[oauthB.id], [disabledOAuth.id]])
+    expect(keys.get('cherryin')).toEqual([manual])
+    expect(toast.success).toHaveBeenCalled()
+    expect(toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('warns and leaves the table intact if the authoritative GET fails', async () => {
+    const saved = [oauthB, disabledOAuth, manual]
+    const { keys, mockPanel } = mockProviderData({ cherryin: saved }, { get: 'cherryin' })
+    mockPanel('cherryin', [oauthA])
+
+    await logOut('cherryin')
+
+    expect(dataApiService.delete).not.toHaveBeenCalled()
+    expect(keys.get('cherryin')).toEqual(saved)
+    expect(toast.warning).toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('attempts both authoritative deletes and keeps the successful deletion on partial failure', async () => {
+    const { keys, mockPanel } = mockProviderData({ cherryin: [oauthB, disabledOAuth, manual] }, { delete: oauthB.id })
+    const deleteApiKey = mockPanel('cherryin', [oauthA])
+
+    await logOut('cherryin')
+
+    expect(deleteApiKey.mock.calls).toEqual([[oauthB.id], [disabledOAuth.id]])
+    expect(keys.get('cherryin')).toEqual([oauthB, manual])
+    expect(toast.warning).toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('updates all three mounted SWR readers when the shared recovery button writes new keys', async () => {
+    const { keys } = mockProviderData({ cherryin: [oauthA] })
+    ipcApiRequestMock.mockResolvedValueOnce({ apiKeys: 'B' })
+    const onAuthorized = vi.fn()
+    render(
+      <SWRConfig value={{ provider: () => new Map(), revalidateOnFocus: false, revalidateOnReconnect: false }}>
+        <ProviderReaders />
+        <ReauthorizeCherryInButton onAuthorized={onAuthorized} />
+      </SWRConfig>
+    )
+
+    const list = screen.getByLabelText('Provider list key')
+    const entity = screen.getByLabelText('Provider entity key')
+    const entries = screen.getByLabelText('API keys')
+    await waitFor(() => {
+      expect(list).toHaveTextContent(oauthA.id)
+      expect(entity).toHaveTextContent(oauthA.id)
+      expect(entries).toHaveTextContent(oauthA.key)
+    })
+
+    await userEvent.click(screen.getByRole('button', { name: /Re-authorize CherryIN|重新授权 CherryIN/i }))
+
+    await waitFor(() => expect(onAuthorized).toHaveBeenCalledOnce())
+    const saved = keys.get('cherryin')!
+    expect(saved).toEqual([{ id: expect.any(String), key: 'B', label: 'OAuth', isEnabled: true }])
+    await waitFor(() => {
+      expect([list.textContent, entity.textContent, entries.textContent]).toEqual([saved[0].id, saved[0].id, 'B'])
+    })
+  })
+
+  it.each([
+    { name: 'successful built-in logout', providerId: 'cherryin', failure: '', canAdoptA: true },
+    { name: 'failed GET', providerId: 'cherryin', failure: 'get', canAdoptA: false },
+    { name: 'failed DELETE', providerId: 'cherryin', failure: 'delete', canAdoptA: false },
+    { name: 'successful derived-provider logout', providerId: 'custom-cherryin', failure: '', canAdoptA: false }
+  ])('controls whether a previously retired key is adopted after $name', async ({ providerId, failure, canAdoptA }) => {
+    const failures: { get?: string; delete?: string } = {}
+    const { keys, mockPanel } = mockProviderData({ cherryin: [oauthA], 'custom-cherryin': [disabledOAuth] }, failures)
+    await expect(recover('B')).resolves.toBe(true)
+    const [activeOAuth] = keys.get('cherryin')!
+    if (failure === 'get') failures.get = providerId
+    if (failure === 'delete') failures.delete = activeOAuth.id
+
+    mockPanel(providerId)
+    await logOut(providerId)
+
+    const beforeRecovery = keys.get('cherryin')
+    await expect(recover('A')).resolves.toBe(canAdoptA)
+    if (canAdoptA) {
+      expect(keys.get('cherryin')).toEqual([{ id: expect.any(String), key: 'A', label: 'OAuth', isEnabled: true }])
+    } else {
+      expect(keys.get('cherryin')).toEqual(beforeRecovery)
+    }
+    if (failure) {
+      expect(toast.warning).toHaveBeenCalled()
+      expect(toast.success).not.toHaveBeenCalled()
+    } else {
+      expect(toast.success).toHaveBeenCalled()
+      expect(toast.warning).not.toHaveBeenCalled()
+    }
   })
 
   it('refreshes the balance once after returning from top-up', async () => {

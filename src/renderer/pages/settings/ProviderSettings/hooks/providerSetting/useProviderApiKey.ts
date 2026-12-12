@@ -8,6 +8,7 @@ import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString } from '@renderer/utils/api'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import type { ApiKeysData } from './types'
 
@@ -45,15 +46,33 @@ function toEnabledApiKeyString(value: string) {
   return joinApiKeyString(parseProviderApiKeys(value))
 }
 
-export function mergeProviderApiKeyEntries(value: string, existingKeys: readonly ApiKeyEntry[]): ApiKeyEntry[] {
+export function mergeProviderApiKeyEntries(
+  value: string,
+  existingKeys: readonly ApiKeyEntry[],
+  providerId: string
+): ApiKeyEntry[] {
   const nextEnabledKeys = parseProviderApiKeys(value)
   const existingEnabledKeys = existingKeys.filter((item) => item.isEnabled)
-  const usedEntryIds = new Set<string>()
+  const existingOAuthKeyValues = new Set(
+    existingKeys.filter((item) => item.label === 'OAuth').map((item) => item.key.trim())
+  )
+  const reservedOAuthEntries = new Map<string, ApiKeyEntry>()
+  if (providerId === SystemProviderIds.cherryin) {
+    for (const key of nextEnabledKeys) {
+      const entry = existingKeys.find((item) => item.key.trim() === key)
+      if (entry) {
+        reservedOAuthEntries.set(key, entry)
+      }
+    }
+  }
+  const usedEntryIds = new Set(Array.from(reservedOAuthEntries.values(), (entry) => entry.id))
   const nextEntries: ApiKeyEntry[] = []
   let enabledCursor = 0
 
   for (const key of nextEnabledKeys) {
-    const matchedEntry = existingKeys.find((item) => !usedEntryIds.has(item.id) && item.key.trim() === key)
+    const matchedEntry =
+      reservedOAuthEntries.get(key) ??
+      existingKeys.find((item) => !usedEntryIds.has(item.id) && item.key.trim() === key)
 
     if (matchedEntry) {
       usedEntryIds.add(matchedEntry.id)
@@ -68,7 +87,13 @@ export function mergeProviderApiKeyEntries(value: string, existingKeys: readonly
     const reusableEnabledEntry = existingEnabledKeys[enabledCursor]
     if (reusableEnabledEntry) {
       usedEntryIds.add(reusableEnabledEntry.id)
-      nextEntries.push({ ...reusableEnabledEntry, key, isEnabled: true })
+      nextEntries.push(
+        providerId === SystemProviderIds.cherryin &&
+          reusableEnabledEntry.label === 'OAuth' &&
+          !existingOAuthKeyValues.has(key)
+          ? { id: reusableEnabledEntry.id, key, isEnabled: true }
+          : { ...reusableEnabledEntry, key, isEnabled: true }
+      )
       enabledCursor += 1
       continue
     }
@@ -134,9 +159,9 @@ export function useProviderApiKey(providerId: string) {
         throw new Error('API key contains characters unsupported by HTTP headers')
       }
 
-      await updateApiKeys(mergeProviderApiKeyEntries(value, apiKeysData?.keys ?? []))
+      await updateApiKeys(mergeProviderApiKeyEntries(value, apiKeysData?.keys ?? [], providerId))
     },
-    [apiKeysData, provider, updateApiKeys]
+    [apiKeysData, provider, providerId, updateApiKeys]
   )
 
   useEffect(() => {

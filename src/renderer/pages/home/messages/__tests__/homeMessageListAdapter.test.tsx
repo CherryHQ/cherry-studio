@@ -6,13 +6,15 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () =>
 })
 
 import { mockUseMutation } from '@test-mocks/renderer/useDataApi'
-import { act, render, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { type ReactNode, useEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MessageListProviderValue, MessageListRuntime } from '@renderer/components/chat/messages/types'
 import type * as MessageListItemUtils from '@renderer/components/chat/messages/utils/messageListItem'
 import { isAbortError } from '@renderer/utils/error'
+import type * as errorUtils from '@renderer/utils/error'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
@@ -111,6 +113,7 @@ vi.mock('@logger', () => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/blocks/MessagePartsContext', () => ({
+  PartsProvider: ({ children }: { children: ReactNode }) => children,
   resolvePartFromParts: vi.fn(() => undefined)
 }))
 
@@ -230,7 +233,8 @@ vi.mock('@renderer/utils/translate/translateText', () => ({
   translateText: vi.fn()
 }))
 
-vi.mock('@renderer/utils/error', () => ({
+vi.mock('@renderer/utils/error', async (importOriginal) => ({
+  ...(await importOriginal<typeof errorUtils>()),
   formatErrorMessageWithPrefix: vi.fn((error, prefix) => `${prefix}: ${String(error)}`),
   isAbortError: vi.fn(() => false)
 }))
@@ -261,12 +265,18 @@ vi.mock('@tanstack/react-router', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key
-  })
+    t: (key: string) => key,
+    i18n: { exists: () => false }
+  }),
+  Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey
 }))
 
+vi.mock('@renderer/services/oauth', () => ({ reauthorizeCherryIn: vi.fn(async () => true) }))
+
 import { dataApiService } from '@data/DataApiService'
+import ErrorBlock from '@renderer/components/chat/messages/blocks/ErrorBlock'
 import { resolvePartFromParts } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
+import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
 import type { MessageListItem } from '@renderer/components/chat/messages/types'
 import { toast } from '@renderer/services/toast'
 import type { Topic } from '@renderer/types/topic'
@@ -291,6 +301,7 @@ const createTopic = (id: string): Topic => ({
 })
 
 function MessageListAdapterHarness({
+  children,
   imageActionConsumer,
   streamingLayers,
   messages = [],
@@ -301,6 +312,7 @@ function MessageListAdapterHarness({
   partsByMessageId = {},
   topic
 }: {
+  children?: ReactNode
   imageActionConsumer?: 'capture'
   streamingLayers?: MessageListProviderValue['state']['streamingLayers']
   messages?: CherryUIMessage[]
@@ -327,7 +339,7 @@ function MessageListAdapterHarness({
     onValue?.(value)
   }, [onValue, value])
 
-  return null
+  return children ? <MessageListProvider value={value}>{children}</MessageListProvider> : null
 }
 
 describe('useHomeMessageListProviderValue topic image actions', () => {
@@ -351,6 +363,45 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
         }
       }
     })
+  })
+
+  it('keeps CherryIN recovery dismissed across row remounts and offers it on a later failure', async () => {
+    const topic = createTopic('topic-a')
+    const error = {
+      name: 'OAuthAuthenticationRequiredError',
+      message: 'Re-authorize CherryIN.',
+      stack: null,
+      statusCode: 401,
+      providerId: 'cherryin',
+      i18nKey: 'chat.provider_sign_in_required'
+    }
+    const renderReply = (id?: string, imageActionConsumer?: 'capture') => (
+      <MessageListAdapterHarness topic={topic} imageActionConsumer={imageActionConsumer}>
+        <div>
+          {id && (
+            <ErrorBlock
+              partId={`${id}-error`}
+              error={error}
+              message={{ id, role: 'assistant', topicId: topic.id, createdAt: topic.createdAt, status: 'error' }}
+            />
+          )}
+        </div>
+      </MessageListAdapterHarness>
+    )
+    const name = 'error.chat.cherryin_reauthorize'
+    const view = render(renderReply('reply-1'))
+    await userEvent.click(screen.getByRole('button', { name }))
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+
+    view.rerender(renderReply())
+    view.rerender(renderReply('reply-1'))
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+
+    view.rerender(renderReply('reply-2'))
+    expect(screen.getByRole('button', { name })).toBeVisible()
+
+    view.rerender(renderReply('reply-2', 'capture'))
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
 
   it('exposes generated image reference actions only to normal message interactions', () => {

@@ -5,11 +5,12 @@ import { Trans, useTranslation } from 'react-i18next'
 
 import { Button, Skeleton } from '@cherrystudio/ui'
 import { Cherryin } from '@cherrystudio/ui/icons/providers'
+import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { oauthCardClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
-import { CHERRYIN_API_KEY_URL, oauthWithCherryIn } from '@renderer/services/oauth'
+import { CHERRYIN_API_KEY_URL, clearRetiredCherryInOAuthKeys, oauthWithCherryIn } from '@renderer/services/oauth'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
@@ -180,7 +181,8 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
 
       void refreshHasToken()
 
-      const oauthKeys = provider?.apiKeys.filter((key) => key.label === 'OAuth') ?? []
+      const { apiKeys } = await dataApiService.get(`/providers/${providerId}`)
+      const oauthKeys = apiKeys.filter((key) => key.label === 'OAuth')
       const deleteResults = await Promise.allSettled(oauthKeys.map((key) => deleteApiKey(key.id)))
       const rejectedDeletes = deleteResults.filter((result) => result.status === 'rejected')
       if (rejectedDeletes.length > 0) {
@@ -189,6 +191,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
         return
       }
 
+      if (providerId === SystemProviderIds.cherryin) clearRetiredCherryInOAuthKeys()
       toast.success(t('settings.provider.oauth.logout_success'))
     } catch (error) {
       logger.error('Logout error:', error as Error)
@@ -196,7 +199,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
     } finally {
       setIsLoggingOut(false)
     }
-  }, [deleteApiKey, provider?.apiKeys, refreshHasToken, t])
+  }, [deleteApiKey, providerId, refreshHasToken, t])
 
   const handleTopup = useCallback(() => {
     topupInProgressRef.current = true

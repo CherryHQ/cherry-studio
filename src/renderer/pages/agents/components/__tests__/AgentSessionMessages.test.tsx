@@ -1,10 +1,19 @@
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { MessageListState } from '@renderer/components/chat/messages/types'
+import i18n from '@renderer/i18n/resolver'
+import { toast } from '@renderer/services/toast'
+
 import AgentSessionMessages from '../AgentSessionMessages'
 
-const useAgentMessageListProviderValueMock = vi.hoisted(() => vi.fn(() => ({ state: {}, actions: {}, meta: {} })))
+const useAgentMessageListProviderValueMock = vi.hoisted(() =>
+  vi.fn(({ messageTail }: Pick<MessageListState, 'messageTail'>) => ({ state: { messageTail }, actions: {}, meta: {} }))
+)
+const reauthorizeCherryInMock = vi.hoisted(() => vi.fn(async () => true))
+const tailMountState = vi.hoisted(() => ({ mounted: true }))
 const ipcRequestMock = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
 const ipcListenMock = vi.hoisted(() =>
   vi.fn<
@@ -20,7 +29,16 @@ vi.mock('@renderer/components/chat/messages/MessageList', () => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
-  MessageListProvider: ({ children }: PropsWithChildren) => <div data-testid="message-list-provider">{children}</div>
+  MessageListProvider: ({
+    children,
+    value
+  }: PropsWithChildren<{ value: ReturnType<typeof useAgentMessageListProviderValueMock> }>) => (
+    <div data-testid="message-list-provider">
+      {children}
+      {tailMountState.mounted ? value.state.messageTail?.content : null}
+    </div>
+  ),
+  useMessageListActions: () => ({})
 }))
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
@@ -39,6 +57,14 @@ vi.mock('@renderer/hooks/agent/useSession', () => ({
   })
 }))
 
+vi.mock('@renderer/hooks/agent/useAgentSessionBackgroundTasks', () => ({
+  useAgentSessionBackgroundTasks: () => [{ id: 'task-1', type: 'local_workflow', description: 'Indexing files' }]
+}))
+
+vi.mock('@renderer/services/oauth', () => ({
+  reauthorizeCherryIn: reauthorizeCherryInMock
+}))
+
 vi.mock('../../messages/agentMessageListAdapter', () => ({
   useAgentMessageListProviderValue: useAgentMessageListProviderValueMock
 }))
@@ -49,9 +75,119 @@ vi.mock('@renderer/ipc', () => ({
 
 describe('AgentSessionMessages', () => {
   beforeEach(() => {
+    tailMountState.mounted = true
     useAgentMessageListProviderValueMock.mockClear()
     ipcRequestMock.mockClear()
     ipcListenMock.mockClear()
+    reauthorizeCherryInMock.mockClear()
+  })
+
+  it.each([
+    ['managed CherryIN', 'Authentication required for provider "cherryin". Re-authorize CherryIN.', true],
+    ['manual CherryIN', 'invalid token', false],
+    ['Codex OAuth', 'Authentication required for provider "openai-codex". Sign in again.', false]
+  ])('shows recovery and preserves background tasks for %s', async (_kind, errorMessage, showRecovery) => {
+    const message = `401: ${JSON.stringify({ error: { message: errorMessage, type: 'new_api_error' } })}`
+    render(
+      <AgentSessionMessages
+        sessionId="session-1"
+        messages={[{ id: 'reply', role: 'assistant', parts: [] }]}
+        partsByMessageId={{ reply: [{ type: 'data-error', data: { message } }] }}
+        isLoading={false}
+      />
+    )
+
+    expect(screen.getByText('Indexing files')).toBeInTheDocument()
+    const name = i18n.t('error.chat.cherryin_reauthorize')
+    if (showRecovery) {
+      await userEvent.click(screen.getByRole('button', { name }))
+      expect(reauthorizeCherryInMock).toHaveBeenCalledOnce()
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+      expect(screen.getByText('Indexing files')).toBeInTheDocument()
+    } else {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+  })
+
+  it('keeps the recovery button visible when re-authorization returns false', async () => {
+    reauthorizeCherryInMock.mockResolvedValueOnce(false)
+    const message =
+      '401: {"error":{"message":"Authentication required for provider \\"cherryin\\". Re-authorize CherryIN."}}'
+    render(
+      <AgentSessionMessages
+        sessionId="session-1"
+        messages={[{ id: 'reply', role: 'assistant', parts: [] }]}
+        partsByMessageId={{ reply: [{ type: 'data-error', data: { message } }] }}
+        isLoading={false}
+      />
+    )
+
+    const name = i18n.t('error.chat.cherryin_reauthorize')
+    await userEvent.click(screen.getByRole('button', { name }))
+    expect(reauthorizeCherryInMock).toHaveBeenCalledOnce()
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(i18n.t('error.chat.cherryin_keys_unchanged'))
+    expect(toast.success).not.toHaveBeenCalled()
+    const retry = screen.getByRole('button', { name })
+    expect(retry).toBeEnabled()
+
+    await userEvent.click(retry)
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+  })
+
+  it('keeps the recovery button dismissed across tail row unmount and remount, and shows it for a new failed reply', async () => {
+    const message =
+      '401: {"error":{"message":"Authentication required for provider \\"cherryin\\". Re-authorize CherryIN."}}'
+    const view = render(
+      <AgentSessionMessages
+        sessionId="session-1"
+        messages={[{ id: 'reply-1', role: 'assistant', parts: [] }]}
+        partsByMessageId={{ 'reply-1': [{ type: 'data-error', data: { message } }] }}
+        isLoading={false}
+      />
+    )
+
+    const name = i18n.t('error.chat.cherryin_reauthorize')
+    await userEvent.click(screen.getByRole('button', { name }))
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+
+    tailMountState.mounted = false
+    view.rerender(
+      <AgentSessionMessages
+        sessionId="session-1"
+        messages={[{ id: 'reply-1', role: 'assistant', parts: [] }]}
+        partsByMessageId={{ 'reply-1': [{ type: 'data-error', data: { message } }] }}
+        isLoading={false}
+      />
+    )
+    expect(screen.queryByText('Indexing files')).not.toBeInTheDocument()
+
+    tailMountState.mounted = true
+    view.rerender(
+      <AgentSessionMessages
+        sessionId="session-1"
+        messages={[{ id: 'reply-1', role: 'assistant', parts: [] }]}
+        partsByMessageId={{ 'reply-1': [{ type: 'data-error', data: { message } }] }}
+        isLoading={false}
+      />
+    )
+    expect(screen.getByText('Indexing files')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+
+    view.rerender(
+      <AgentSessionMessages
+        sessionId="session-1"
+        messages={[
+          { id: 'reply-1', role: 'assistant', parts: [] },
+          { id: 'reply-2', role: 'assistant', parts: [] }
+        ]}
+        partsByMessageId={{
+          'reply-1': [{ type: 'data-error', data: { message } }],
+          'reply-2': [{ type: 'data-error', data: { message } }]
+        }}
+        isLoading={false}
+      />
+    )
+    expect(screen.getByRole('button', { name })).toBeVisible()
   })
 
   it('normalizes blank agent avatars before passing the assistant profile to the message list', () => {

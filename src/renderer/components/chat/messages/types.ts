@@ -467,6 +467,7 @@ export interface MessageListActions {
   openErrorDetail?: (input: MessageErrorDetailInput) => void | Promise<void>
   navigateErrorTarget?: (target: string) => void | Promise<void>
   renderLocalAgentUpgrade?: () => ReactNode
+  renderCherryInRecovery?: (messageId: string) => ReactNode
   requestTranslationLanguages?: () => void
   retryTranslationLanguages?: () => void
   translateMessage?: (messageId: string, language: TranslateLanguage, sourceText: string) => void | Promise<void>

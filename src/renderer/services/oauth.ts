@@ -1,8 +1,13 @@
+import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import i18n, { getLanguageCode } from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import type { ApiKeyEntry } from '@shared/data/types/provider'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 const logger = loggerService.withContext('oauth')
 
@@ -300,6 +305,65 @@ export const oauthWithCherryIn = async (
   })
   if (result.apiKeys) await setKey(result.apiKeys)
   return result.apiKeys
+}
+
+const retiredCherryInOAuthKeys = new Set<string>()
+
+export function clearRetiredCherryInOAuthKeys(): void {
+  retiredCherryInOAuthKeys.clear()
+}
+
+export async function reauthorizeCherryIn(updateApiKeys: (keys: ApiKeyEntry[]) => Promise<void>): Promise<boolean> {
+  let apiKeys: string
+  try {
+    apiKeys = await oauthWithCherryIn(() => undefined, { oauthServer: 'https://open.cherryin.ai' })
+  } catch (error) {
+    if (error instanceof IpcError && error.code === oauthErrorCodes.SIGN_IN_CANCELLED) return false
+    throw error
+  }
+
+  const provisionedKeys = new Set(
+    apiKeys
+      .split(',')
+      .map((key) => key.trim())
+      .filter(Boolean)
+  )
+  if (!provisionedKeys.size) return false
+
+  const path = `/providers/${SystemProviderIds.cherryin}/api-keys` as const
+  const { keys } = (await dataApiService.get(path)) as { keys: ApiKeyEntry[] }
+  const previousEnabledOAuthKeys = new Map(
+    keys.filter(({ label, isEnabled }) => label === 'OAuth' && isEnabled).map((entry) => [entry.key, entry])
+  )
+  const retainedKeys = keys.filter(({ label, isEnabled }) => label !== 'OAuth' || !isEnabled)
+  const hasEnabledReturnedManualKey = retainedKeys.some(({ key, isEnabled }) => isEnabled && provisionedKeys.has(key))
+  for (const { key } of retainedKeys) provisionedKeys.delete(key)
+
+  const remainingProvisionedKeys = Array.from(provisionedKeys).filter((key) => !retiredCherryInOAuthKeys.has(key))
+  if (!remainingProvisionedKeys.length && !hasEnabledReturnedManualKey) return false
+
+  const freshOAuthKeys = remainingProvisionedKeys.filter((key) => !previousEnabledOAuthKeys.has(key))
+  const nextOAuthKeys = freshOAuthKeys.length > 0 ? freshOAuthKeys : remainingProvisionedKeys
+  if (
+    nextOAuthKeys.length === previousEnabledOAuthKeys.size &&
+    nextOAuthKeys.every((key) => previousEnabledOAuthKeys.has(key))
+  ) {
+    return false
+  }
+
+  const nextKeys = [
+    ...nextOAuthKeys.map(
+      (key) => previousEnabledOAuthKeys.get(key) ?? { id: crypto.randomUUID(), key, label: 'OAuth', isEnabled: true }
+    ),
+    ...retainedKeys
+  ]
+  await updateApiKeys(nextKeys)
+
+  const nextKeyValues = new Set(nextKeys.map(({ key }) => key))
+  for (const key of previousEnabledOAuthKeys.keys()) {
+    if (!nextKeyValues.has(key)) retiredCherryInOAuthKeys.add(key)
+  }
+  return true
 }
 
 export const oauthWithTokenDance = async (setKey) => {

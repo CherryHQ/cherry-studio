@@ -555,6 +555,56 @@ required service tier.`
   })
 
   // Auth
+  it.each([
+    ['cherryin', 'error.chat.cherryin_auth_failed'],
+    ['openai-codex', 'error.chat.provider_sign_in_required'],
+    ['grok-cli', 'error.chat.provider_sign_in_required']
+  ])('classifies flattened OAuth rejections for %s', (providerId, i18nKey) => {
+    const message = `401: ${JSON.stringify({
+      error: { message: `Authentication required for provider "${providerId}". Sign in again.` }
+    })}`
+    expect(classifyError(makeError({ message }), providerId)).toEqual({
+      category: 'auth',
+      i18nKey,
+      navTarget: `/settings/provider?id=${providerId}`
+    })
+  })
+
+  it.each([
+    ['cherryin', 'unknown', null],
+    ['cherryai-subscription', 'unknown', null],
+    ['openai', 'unknown', null]
+  ])('classifies a flattened invalid-token response for %s', (providerId, category, navTarget) => {
+    const message =
+      '401: {"error":{"code":"","message":"invalid token (request id: redacted)","type":"new_api_error"},"type":"error"}'
+    expect(classifyError(makeError({ message }), providerId)).toEqual({
+      category,
+      i18nKey: `error.diagnosis.${category}`,
+      navTarget
+    })
+  })
+
+  it('classifies a structured CherryIN manual-key 401 as a generic auth error', () => {
+    expect(classifyError(makeError({ statusCode: 401 }), 'cherryin')).toEqual({
+      category: 'auth',
+      i18nKey: 'error.diagnosis.auth',
+      navTarget: '/settings/provider?id=cherryin'
+    })
+  })
+
+  it('classifies a structured CherryIN OAuth 401 as a re-authorization error', () => {
+    expect(
+      classifyError(
+        makeError({ statusCode: 401, i18nKey: 'chat.provider_sign_in_required', providerId: 'cherryin' }),
+        'cherryin'
+      )
+    ).toEqual({
+      category: 'auth',
+      i18nKey: 'error.chat.cherryin_auth_failed',
+      navTarget: '/settings/provider?id=cherryin'
+    })
+  })
+
   it('classifies 401 as auth', () => {
     const result = classifyError(makeError({ statusCode: 401 }))
     expect(result.category).toBe('auth')

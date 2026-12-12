@@ -10,6 +10,7 @@ import { useProviderApiKeys, useProviderMutations } from '@renderer/hooks/usePro
 import { toast } from '@renderer/services/toast'
 import { maskApiKey } from '@renderer/utils/api'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
+import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard'
 import ProviderSettingsDrawer from '../primitives/ProviderSettingsDrawer'
@@ -138,14 +139,22 @@ export default function ProviderApiKeyListDrawer({ providerId, open, onClose }: 
       return
     }
 
-    const label = draft.label.trim()
+    const originalEntry = apiKeys.find((entry) => entry.id === draft.id)
+    const draftLabel = draft.label.trim()
+    const label =
+      providerId === SystemProviderIds.cherryin &&
+      originalEntry?.label === 'OAuth' &&
+      draftLabel === 'OAuth' &&
+      originalEntry.key.trim() !== key
+        ? ''
+        : draftLabel
     const saved = await persist(() =>
       draft.isNew ? addApiKey(key, label || undefined) : updateApiKey(draft.id, { key, label })
     )
     if (saved) {
       cancelEdit()
     }
-  }, [addApiKey, cancelEdit, draft, persist, updateApiKey, validateDraft])
+  }, [addApiKey, apiKeys, cancelEdit, draft, persist, providerId, updateApiKey, validateDraft])
 
   const removeKey = useCallback(
     async (id: string) => {
