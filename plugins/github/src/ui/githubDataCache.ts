@@ -352,6 +352,10 @@ export function issueDetailCacheKey(owner: string, repo: string, number: number)
   return `${owner}/${repo}#${number}`
 }
 
+export function workspaceStatusCacheKey(workspacePath: string, sessionId?: string | null): string {
+  return `${workspacePath}\0${sessionId ?? ''}`
+}
+
 export function sessionPrListCacheKey(
   sessionId: string | null | undefined,
   workspacePath: string | null | undefined

@@ -8,7 +8,7 @@ import {
   GitPullRequestCreate,
   Loader2
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
@@ -37,7 +37,7 @@ import {
   needsDefaultBranchConfirmation,
   type OverviewGitActionButton
 } from './gitActionsLogic'
-import { workspaceStatusCache } from './githubDataCache'
+import { workspaceStatusCache, workspaceStatusCacheKey } from './githubDataCache'
 
 type StackedMode = 'commit' | 'commit_push' | 'commit_push_pr'
 
@@ -57,13 +57,14 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const sessionActions = useAgentSessionActions()
 
   const workspacePath = scope.workspacePath
+  const statusCacheKey = workspacePath ? workspaceStatusCacheKey(workspacePath, scope.sessionId) : null
   const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(() =>
-    workspacePath ? (workspaceStatusCache.get(workspacePath)?.value ?? null) : null
+    statusCacheKey ? (workspaceStatusCache.get(statusCacheKey)?.value ?? null) : null
   )
-  const [syncedWorkspacePath, setSyncedWorkspacePath] = useState<string | null | undefined>(workspacePath)
-  if (syncedWorkspacePath !== workspacePath) {
-    setSyncedWorkspacePath(workspacePath)
-    setStatus(workspacePath ? (workspaceStatusCache.get(workspacePath)?.value ?? null) : null)
+  const [syncedStatusCacheKey, setSyncedStatusCacheKey] = useState<string | null>(statusCacheKey)
+  if (syncedStatusCacheKey !== statusCacheKey) {
+    setSyncedStatusCacheKey(statusCacheKey)
+    setStatus(statusCacheKey ? (workspaceStatusCache.get(statusCacheKey)?.value ?? null) : null)
   }
   const [busy, setBusy] = useState(false)
 
@@ -76,34 +77,49 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const [prBody, setPrBody] = useState('')
   const [prDraft, setPrDraft] = useState(false)
   const [baseBranch, setBaseBranch] = useState('')
+  const baseBranchEditedRef = useRef(false)
+  const isCreatePrDialogOpenRef = useRef(false)
+  isCreatePrDialogOpenRef.current = actionDialogOpen && dialogMode === 'commit_push_pr'
+  const latestStatusCacheKeyRef = useRef<string | null>(statusCacheKey)
+  latestStatusCacheKeyRef.current = statusCacheKey
 
   // 3-button Default Branch Guard dialog (T3 UX)
   const [defaultBranchGuardAction, setDefaultBranchGuardAction] = useState<GitActionKind | null>(null)
 
   const refreshStatus = useCallback(
     async (force = false) => {
-      if (!workspacePath) {
+      if (!workspacePath || !statusCacheKey) {
         setStatus(null)
         return
       }
-      const cached = workspaceStatusCache.get(workspacePath)
+      const cached = workspaceStatusCache.get(statusCacheKey)
       if (cached) {
         setStatus(cached.value)
         if (!force && !cached.isStale) return
       }
+      const shouldForce = force || Boolean(cached?.isStale)
       try {
-        const next = await workspaceStatusCache.fetch(workspacePath, () => client.workspace.status({ workspacePath }), {
-          force: force || Boolean(cached?.isStale)
-        })
+        const next = await workspaceStatusCache.fetch(
+          statusCacheKey,
+          () => client.workspace.status({ workspacePath, sessionId: scope.sessionId, force: shouldForce }),
+          {
+            force: shouldForce
+          }
+        )
+        if (latestStatusCacheKeyRef.current !== statusCacheKey) return
         setStatus(next)
+        if (isCreatePrDialogOpenRef.current && !baseBranchEditedRef.current) {
+          setBaseBranch(next.targetBranch ?? next.defaultBranch ?? 'main')
+        }
       } catch (err) {
+        if (latestStatusCacheKeyRef.current !== statusCacheKey) return
         const code = (err as { code?: string })?.code
         if (code === PluginErrorCode.UNAVAILABLE) {
           setStatus(null)
         }
       }
     },
-    [client, workspacePath]
+    [client, scope.sessionId, statusCacheKey, workspacePath]
   )
 
   useEffect(() => {
@@ -220,10 +236,17 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       const mode: StackedMode = kind === 'create_pr' ? 'commit_push_pr' : kind === 'commit' ? 'commit' : 'commit_push'
       setDialogMode(mode)
       setDialogFeatureBranch(featureBranch)
-      setBaseBranch(status.defaultBranch ?? 'main')
+      baseBranchEditedRef.current = false
+      setBaseBranch(status.targetBranch ?? status.defaultBranch ?? 'main')
+      if (kind === 'create_pr') {
+        isCreatePrDialogOpenRef.current = true
+        void refreshStatus(true)
+      } else {
+        isCreatePrDialogOpenRef.current = false
+      }
       setActionDialogOpen(true)
     },
-    [executePull, executeStacked, sessionActions, status]
+    [executePull, executeStacked, refreshStatus, sessionActions, status]
   )
 
   const handleTriggerAction = useCallback(
@@ -440,7 +463,10 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
                       id="github-base-branch"
                       className="h-7 w-32 font-mono text-xs"
                       value={baseBranch}
-                      onChange={(e) => setBaseBranch(e.target.value)}
+                      onChange={(e) => {
+                        baseBranchEditedRef.current = true
+                        setBaseBranch(e.target.value)
+                      }}
                     />
                   </div>
                 </div>

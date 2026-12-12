@@ -105,6 +105,7 @@ export const WorkspaceGitHubStatusSchema = z.object({
   repo: z.string().optional(),
   branch: z.string().nullable(),
   defaultBranch: z.string().nullable(),
+  targetBranch: z.string().nullable().optional(),
   isDefaultBranch: z.boolean(),
   hasUpstream: z.boolean(),
   ahead: z.number().int().nonnegative(),
@@ -417,7 +418,9 @@ export const githubRpcContract = {
     status: oc
       .input(
         z.object({
-          workspacePath: z.string().min(1)
+          workspacePath: z.string().min(1),
+          sessionId: z.string().optional(),
+          force: z.boolean().optional()
         })
       )
       .output(WorkspaceGitHubStatusSchema)

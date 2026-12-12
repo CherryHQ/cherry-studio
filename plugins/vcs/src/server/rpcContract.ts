@@ -170,7 +170,12 @@ export const vcsRpcContract = {
   },
   changes: {
     status: oc.input(WorkspacePathInput).output(VcsStatusSchema),
-    resolveTargetBranch: oc.input(WorkspacePathInput).output(z.object({ branch: z.string().nullable() })),
+    resolveTargetBranch: oc
+      .input(WorkspacePathInput.extend({ sessionId: z.string().optional() }))
+      .output(z.object({ branch: z.string().nullable() })),
+    setTargetBranch: oc
+      .input(WorkspacePathInput.extend({ sessionId: z.string().min(1), targetBranch: z.string().min(1) }))
+      .output(z.object({ branch: z.string() })),
     commits: oc
       .input(
         WorkspacePathInput.extend({

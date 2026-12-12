@@ -35,7 +35,11 @@ export const githubServerPlugin = defineServerPlugin({
       },
       workspace: {
         status: os.workspace.status.handler(({ input, context }) =>
-          adapter.getWorkspaceStatus(input.workspacePath, context.signal)
+          adapter.getWorkspaceStatus(input.workspacePath, {
+            signal: context.signal,
+            sessionId: input.sessionId,
+            force: input.force
+          })
         )
       },
       pr: {

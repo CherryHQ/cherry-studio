@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import type { PluginStorageHandle } from '@cherrystudio/plugin-sdk/server'
 
 import type { VcsChangedFile, VcsProvider } from '../../contract'
 import { createGit } from '../git'
@@ -34,6 +37,38 @@ const git = createGit({
 })
 
 const byPath = (files: readonly VcsChangedFile[]) => [...files].sort((a, b) => a.path.localeCompare(b.path))
+
+function createMemoryStorage(): PluginStorageHandle {
+  const entities = new Map<string, { value: unknown; revision: number; updatedAt: number }>()
+  const entityKey = (entityType: string, entityId: string, namespace: string, key: string) =>
+    `${entityType}\0${entityId}\0${namespace}\0${key}`
+  return {
+    kv: {
+      get: async () => undefined,
+      set: async () => ({ revision: 1 }),
+      delete: async () => {},
+      list: async () => []
+    },
+    entity: {
+      get: async <T>(entityType: string, entityId: string, namespace: string, key: string) =>
+        entities.get(entityKey(entityType, entityId, namespace, key)) as
+          | { value: T; revision: number; updatedAt: number }
+          | undefined,
+      set: async <T>(entityType: string, entityId: string, namespace: string, key: string, value: T) => {
+        const k = entityKey(entityType, entityId, namespace, key)
+        const revision = (entities.get(k)?.revision ?? 0) + 1
+        entities.set(k, { value, revision, updatedAt: Date.now() })
+        return { revision }
+      },
+      delete: async (entityType, entityId, namespace, key) => {
+        entities.delete(entityKey(entityType, entityId, namespace, key))
+      },
+      listByEntity: async () => [],
+      listByEntities: async () => ({})
+    },
+    batch: async () => {}
+  }
+}
 
 describe('createGitVcsProvider', () => {
   let tmp: string
@@ -457,5 +492,57 @@ describe('createGitVcsProvider', () => {
       binaryPath: null,
       version: null
     })
+  })
+
+  it('persists session-scoped targetBranch overrides, shares across worktrees, validates refs, and falls back when deleted', async () => {
+    sh(repo, 'checkout', '-b', 'release')
+    sh(repo, 'checkout', 'main')
+    const linkedWt = path.join(tmp, 'linked-wt')
+    sh(repo, 'worktree', 'add', '-b', 'feat/wt', linkedWt, 'main')
+
+    const commonDir = await realpath(path.join(repo, '.git'))
+    const normalizedCommonDir = process.platform === 'win32' ? commonDir.toLowerCase() : commonDir
+    const expectedRepoKey = createHash('sha256').update(normalizedCommonDir).digest('hex').slice(0, 16)
+
+    const storage = createMemoryStorage()
+    await storage.entity.set('session', 'sess-a', 'worktree', expectedRepoKey, { existingField: 1 })
+
+    const p1 = createGitVcsProvider(git, { tempDir: path.join(tmp, 'tmp-1'), storage })
+    expect(await p1.setSessionTargetBranch(repo, 'sess-a', 'release')).toBe('release')
+
+    const saved = await storage.entity.get<Record<string, unknown>>('session', 'sess-a', 'worktree', expectedRepoKey)
+    expect(saved?.value).toEqual({ existingField: 1, targetBranch: 'release' })
+
+    // Reload via a second provider instance and from a linked worktree sharing commonDir.
+    const p2 = createGitVcsProvider(git, { tempDir: path.join(tmp, 'tmp-2'), storage })
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toBe('release')
+    expect(await p2.resolveTargetBranch(linkedWt, { sessionId: 'sess-a' })).toBe('release')
+
+    // Session isolation and omitted sessionId still resolve the repository default.
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-b' })).toBe('main')
+    expect(await p2.resolveTargetBranch(repo)).toBe('main')
+
+    // Invalid inputs are rejected.
+    await expect(p1.setSessionTargetBranch(repo, '   ', 'main')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    await expect(p1.setSessionTargetBranch(repo, 'sess-a', '-upload-pack=evil')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+    await expect(p1.setSessionTargetBranch(repo, 'sess-a', 'bad branch')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+    await expect(p1.setSessionTargetBranch(repo, 'sess-a', 'bad\nbranch')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+    await expect(p1.setSessionTargetBranch(repo, 'sess-a', 'does-not-exist')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+
+    // Corrupted stored targetBranch is ignored cleanly.
+    await storage.entity.set('session', 'sess-bad', 'worktree', expectedRepoKey, { targetBranch: '-bad' })
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-bad' })).toBe('main')
+
+    // Deleting the persisted target branch falls back cleanly to repo default.
+    sh(repo, 'branch', '-D', 'release')
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toBe('main')
   })
 })

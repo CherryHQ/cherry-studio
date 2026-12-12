@@ -194,7 +194,9 @@ export function GitDiffPanel({
     }
 
     void Promise.all([
-      rpc.changes.resolveTargetBranch({ workspacePath }, { signal: controller.signal }).catch(() => ({ branch: null })),
+      rpc.changes
+        .resolveTargetBranch({ workspacePath, sessionId: scope.sessionId }, { signal: controller.signal })
+        .catch(() => ({ branch: null })),
       rpc.worktree.getCurrentBranch({ workspacePath }, { signal: controller.signal }).catch(() => ({ branch: null }))
     ]).then(([targetRes, currentRes]) => {
       if (controller.signal.aborted) return
@@ -213,7 +215,7 @@ export function GitDiffPanel({
     })
 
     return () => controller.abort()
-  }, [active, rpc, workspacePath])
+  }, [active, rpc, scope.sessionId, workspacePath])
 
   // Subscribe to external file diff selection events.
   useEffect(() => {
@@ -641,6 +643,11 @@ export function GitDiffPanel({
                 onSelect={(item) => {
                   setTargetBranch(item.ref)
                   setSelection({ mode: 'branch', targetBranch: item.ref })
+                  if (scope.sessionId) {
+                    void rpc.changes
+                      .setTargetBranch({ workspacePath, sessionId: scope.sessionId, targetBranch: item.ref })
+                      .catch(() => {})
+                  }
                 }}
               />
             </div>

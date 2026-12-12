@@ -2000,4 +2000,72 @@ describe('review workflow mutations', () => {
     expect(res).toEqual({ log: 'repo A job log', truncated: false, scope: 'job' })
     expect(calls[0]).toEqual(['run', 'view', '555666', '-R', 'orgA/repoA', '--job', '777', '--log-failed'])
   })
+
+  it('keeps defaultBranch independent of session targetBranch, normalizes remote prefixes, and isolates/forces cache by sessionId', async () => {
+    const sessionTargets = new Map<string, string>([
+      ['s1', 'origin/release'],
+      ['s2', 'release/v2']
+    ])
+    let currentBranch = 'main'
+    const { provider } = createMockVcs()
+    provider.getStatus = vi.fn(async () => ({
+      head: { kind: 'branch' as const, name: currentBranch },
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      dirtyCount: 0,
+      stagedCount: 0,
+      unstagedCount: 0,
+      untrackedCount: 0,
+      hasConflicts: false
+    }))
+    provider.resolveTargetBranch = vi.fn(async (_cwd, opts) => {
+      const sid = (opts as { readonly sessionId?: string } | undefined)?.sessionId
+      return (sid ? sessionTargets.get(sid) : undefined) ?? 'main'
+    })
+
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account dev\n' }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return new CliCommandError('gh', args, 1, '', 'no pull requests found for branch')
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    // On 'main': defaultBranch is 'main', isDefaultBranch is true, while session s1 targetBranch normalizes 'origin/release' -> 'release'.
+    const s1OnMain = await adapter.getWorkspaceStatus('/repo', { sessionId: 's1' })
+    expect(s1OnMain).toMatchObject({
+      branch: 'main',
+      defaultBranch: 'main',
+      targetBranch: 'release',
+      isDefaultBranch: true
+    })
+
+    // Local slash branch ('release/v2') is preserved for s2 without stripping 'origin/'.
+    const s2Status = await adapter.getWorkspaceStatus('/repo', { sessionId: 's2' })
+    expect(s2Status).toMatchObject({
+      branch: 'main',
+      defaultBranch: 'main',
+      targetBranch: 'release/v2',
+      isDefaultBranch: true
+    })
+
+    // On 'release': defaultBranch stays 'main' and isDefaultBranch is false even though targetBranch is 'release'.
+    currentBranch = 'release'
+    sessionTargets.set('s1', 'hotfix')
+    const s1Cached = await adapter.getWorkspaceStatus('/repo', { sessionId: 's1' })
+    expect(s1Cached.targetBranch).toBe('release')
+
+    // force: true bypasses the per-session TTL cache and sees both updated branch and session targetBranch.
+    const s1Forced = await adapter.getWorkspaceStatus('/repo', { sessionId: 's1', force: true })
+    expect(s1Forced).toMatchObject({
+      branch: 'release',
+      defaultBranch: 'main',
+      targetBranch: 'hotfix',
+      isDefaultBranch: false
+    })
+  })
 })

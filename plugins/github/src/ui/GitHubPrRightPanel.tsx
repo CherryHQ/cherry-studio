@@ -194,6 +194,9 @@ export function GitHubPrRightPanel({
   const sessionActions = useAgentSessionActions()
 
   const workspacePath = scope.workspacePath
+  const panelScopeKey = `${workspacePath ?? ''}\0${scope.sessionId}`
+  const latestPanelScopeKeyRef = useRef(panelScopeKey)
+  latestPanelScopeKeyRef.current = panelScopeKey
   const [loading, setLoading] = useState(false)
   const [pluginDisabled, setPluginDisabled] = useState(false)
   const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(null)
@@ -244,7 +247,9 @@ export function GitHubPrRightPanel({
     setErrorMsg(null)
     setPluginDisabled(false)
     try {
-      const nextStatus = workspacePath ? await client.workspace.status({ workspacePath }) : null
+      const nextStatus = workspacePath
+        ? await client.workspace.status({ workspacePath, sessionId: scope.sessionId, force: true })
+        : null
       setStatus(nextStatus)
       const target = resolveSelectedPrRepoScope(selectedPr, nextStatus)
       if (target?.mode === 'repo') {
@@ -271,7 +276,7 @@ export function GitHubPrRightPanel({
     } finally {
       setLoading(false)
     }
-  }, [client, repoScope, selectedPr, workspacePath])
+  }, [client, repoScope, scope.sessionId, selectedPr, workspacePath])
 
   useEffect(() => {
     setShowCreatePrForm(false)
@@ -300,7 +305,7 @@ export function GitHubPrRightPanel({
         prTitle: createTitle.trim(),
         prBody: createBody,
         draft: createDraft,
-        baseBranch: status?.defaultBranch ?? undefined
+        baseBranch: status?.targetBranch ?? status?.defaultBranch ?? undefined
       })
       notify({ level: 'success', title: t('toast.action_success'), description: res.summary })
       setCreateTitle('')
@@ -857,7 +862,21 @@ export function GitHubPrRightPanel({
                 size="sm"
                 className="h-7 gap-1.5 text-xs"
                 disabled={submitting || Boolean(status?.hasConflicts)}
-                onClick={() => setShowCreatePrForm((prev) => !prev)}>
+                onClick={() => {
+                  const nextOpen = !showCreatePrForm
+                  setShowCreatePrForm(nextOpen)
+                  if (nextOpen && workspacePath) {
+                    const requestKey = panelScopeKey
+                    void client.workspace
+                      .status({ workspacePath, sessionId: scope.sessionId, force: true })
+                      .then((next) => {
+                        if (latestPanelScopeKeyRef.current === requestKey) {
+                          setStatus(next)
+                        }
+                      })
+                      .catch(() => {})
+                  }
+                }}>
                 <GitPullRequest className="size-3.5" />
                 <span>{t('header.menu.create_pr')}</span>
               </Button>

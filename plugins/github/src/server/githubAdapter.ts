@@ -97,9 +97,18 @@ export interface AccountIssuesQuery {
   readonly force?: boolean
 }
 
+export interface WorkspaceStatusQueryOptions {
+  readonly signal?: AbortSignal
+  readonly sessionId?: string
+  readonly force?: boolean
+}
+
 export interface GitHubAdapter {
   getAuthStatus(signal?: AbortSignal, force?: boolean): Promise<GhAuthStatus>
-  getWorkspaceStatus(workspacePath: string, signal?: AbortSignal): Promise<WorkspaceGitHubStatus>
+  getWorkspaceStatus(
+    workspacePath: string,
+    signalOrOpts?: AbortSignal | WorkspaceStatusQueryOptions
+  ): Promise<WorkspaceGitHubStatus>
   getPullRequestDetail(workspacePath: string, number?: number, signal?: AbortSignal): Promise<PullRequestDetail | null>
   listAccountIssues(input: AccountIssuesQuery, signal?: AbortSignal): Promise<AccountIssueList>
   getRepoIssueDetail(
@@ -1570,6 +1579,27 @@ function buildFeatureBranchName(slugSource: string, branchPrefix?: string): stri
   return `${normalizeBranchPrefix(branchPrefix)}${slugifyBranchSegment(slugSource)}`
 }
 
+function normalizeGitHubBaseBranch(
+  branch: string | null,
+  remoteName: string | null,
+  remotes: readonly { readonly name: string }[]
+): string | null {
+  if (!branch) return null
+  if (remoteName) {
+    const prefix = `${remoteName}/`
+    if (branch.startsWith(prefix)) {
+      return branch.slice(prefix.length) || null
+    }
+  }
+  for (const candidate of remotes) {
+    const prefix = `${candidate.name}/`
+    if (branch.startsWith(prefix)) {
+      return branch.slice(prefix.length) || null
+    }
+  }
+  return branch
+}
+
 const AUTH_CACHE_TTL_MS = 15_000
 const WORKSPACE_STATUS_CACHE_TTL_MS = 5_000
 
@@ -1810,7 +1840,12 @@ export function createGhCliGitHubAdapter(
       })
   }
 
-  async function detectRepoContext(workspacePath: string, configuredHost: string, signal?: AbortSignal) {
+  async function detectRepoContext(
+    workspacePath: string,
+    configuredHost: string,
+    signal?: AbortSignal,
+    sessionId?: string
+  ) {
     const vcs = opts.getVcsProvider()
     if (!vcs) return null
 
@@ -1821,22 +1856,28 @@ export function createGhCliGitHubAdapter(
     // Prefer origin remote if present, otherwise inspect all remotes returned by VcsProvider.
     const origin = repository.remotes.find((r) => r.name === 'origin')
     let remote: GitHubRemoteInfo | null = origin ? parseGitHubRemoteUrl(origin.url, configuredHost) : null
+    let remoteName: string | null = remote && origin ? origin.name : null
     if (!remote) {
       for (const candidateRemote of repository.remotes) {
         if (candidateRemote.name === 'origin') continue
         const parsed = parseGitHubRemoteUrl(candidateRemote.url, configuredHost)
         if (parsed) {
           remote = parsed
+          remoteName = candidateRemote.name
           break
         }
       }
     }
 
-    const [status, targetBranch] = await Promise.all([
+    const [status, defaultBranch, targetBranch] = await Promise.all([
       vcs.getStatus(repository.root, callOpts),
-      vcs.resolveTargetBranch(repository.root, callOpts)
+      vcs.resolveTargetBranch(repository.root, callOpts),
+      sessionId
+        ? vcs.resolveTargetBranch(repository.root, { ...callOpts, sessionId })
+        : Promise.resolve<string | null>(null)
     ])
     const branch = status.head.kind === 'branch' ? status.head.name : null
+    const resolvedTargetBranch = sessionId ? targetBranch : defaultBranch
 
     return {
       vcs,
@@ -1844,8 +1885,9 @@ export function createGhCliGitHubAdapter(
       isLinkedWorktree: repository.isLinkedWorktree,
       remote,
       branch,
-      defaultBranch: targetBranch,
-      isDefaultBranch: Boolean(branch && (branch === targetBranch || branch === 'main' || branch === 'master')),
+      defaultBranch,
+      targetBranch: normalizeGitHubBaseBranch(resolvedTargetBranch, remoteName, repository.remotes),
+      isDefaultBranch: Boolean(branch && (branch === defaultBranch || branch === 'main' || branch === 'master')),
       hasUpstream: status.upstream !== null,
       ahead: status.ahead,
       behind: status.behind,
@@ -1955,15 +1997,17 @@ export function createGhCliGitHubAdapter(
     workspacePath: string,
     configuredHost: string,
     ghExecutablePath: string,
-    signal?: AbortSignal
+    opts?: { readonly signal?: AbortSignal; readonly sessionId?: string }
   ): Promise<WorkspaceGitHubStatus> {
-    const repo = await detectRepoContext(workspacePath, configuredHost, signal)
+    const signal = opts?.signal
+    const repo = await detectRepoContext(workspacePath, configuredHost, signal, opts?.sessionId)
     if (!repo) {
       return {
         isGitRepo: false,
         isGitHubRepo: false,
         branch: null,
         defaultBranch: null,
+        targetBranch: null,
         isDefaultBranch: false,
         hasUpstream: false,
         ahead: 0,
@@ -1983,6 +2027,7 @@ export function createGhCliGitHubAdapter(
         isGitHubRepo: false,
         branch: repo.branch,
         defaultBranch: repo.defaultBranch,
+        targetBranch: repo.targetBranch,
         isDefaultBranch: repo.isDefaultBranch,
         hasUpstream: repo.hasUpstream,
         ahead: repo.ahead,
@@ -2062,6 +2107,7 @@ export function createGhCliGitHubAdapter(
       repo: repo.remote.repo,
       branch: repo.branch,
       defaultBranch: repo.defaultBranch,
+      targetBranch: repo.targetBranch,
       isDefaultBranch: repo.isDefaultBranch,
       hasUpstream: repo.hasUpstream,
       ahead: repo.ahead,
@@ -2082,18 +2128,24 @@ export function createGhCliGitHubAdapter(
       return cachedReadAuthStatus(settings.githubHost, settings.ghExecutablePath, signal, force)
     },
 
-    async getWorkspaceStatus(workspacePath, signal) {
+    async getWorkspaceStatus(workspacePath, signalOrOpts) {
+      const queryOpts: WorkspaceStatusQueryOptions =
+        signalOrOpts && 'aborted' in signalOrOpts ? { signal: signalOrOpts } : (signalOrOpts ?? {})
+      const { signal, sessionId, force } = queryOpts
       if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
       const settings = await getSettings()
-      const key = `${workspacePath}\0${settings.githubHost}\0${settings.ghExecutablePath.trim()}`
+      const key = `${workspacePath}\0${sessionId ?? ''}\0${settings.githubHost}\0${settings.ghExecutablePath.trim()}`
       const existing = workspaceStatusCache.get(key)
-      if (existing?.value && Date.now() < existing.expiresAt) {
+      if (!force && existing?.value && Date.now() < existing.expiresAt) {
         return existing.value
       }
-      if (existing?.inFlight) {
+      if (!force && existing?.inFlight) {
         return withAbortSignal(existing.inFlight, signal)
       }
-      const pending = computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath)
+      const pending = computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath, {
+        signal,
+        sessionId
+      })
         .then((status) => {
           if (workspaceStatusCache.get(key)?.inFlight === pending) {
             workspaceStatusCache.set(key, {

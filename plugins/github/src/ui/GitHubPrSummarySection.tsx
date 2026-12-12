@@ -14,7 +14,8 @@ import {
   sessionOverviewPrKey,
   sessionPrListCache,
   sessionPrListCacheKey,
-  workspaceStatusCache
+  workspaceStatusCache,
+  workspaceStatusCacheKey
 } from './githubDataCache'
 import { MERGED_TEXT_CLASS } from './githubVisuals'
 
@@ -88,10 +89,11 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
         const seen = new Set<string>()
 
         if (workspacePath) {
+          const shouldForce = force || Boolean(cached?.isStale)
           const status = await workspaceStatusCache.fetch(
-            workspacePath,
-            () => client.workspace.status({ workspacePath }),
-            { force: force || Boolean(cached?.isStale) }
+            workspaceStatusCacheKey(workspacePath, scope.sessionId),
+            () => client.workspace.status({ workspacePath, sessionId: scope.sessionId, force: shouldForce }),
+            { force: shouldForce }
           )
           if (status.isGitHubRepo && status.ghInstalled && status.ghAuthenticated && status.pr) {
             const entry: SessionOverviewPrEntry = {
@@ -160,7 +162,7 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
         if (!cached) setEntries([])
       }
     },
-    [boundPrRefs, cacheKey, client, workspacePath]
+    [boundPrRefs, cacheKey, client, scope.sessionId, workspacePath]
   )
 
   useEffect(() => {

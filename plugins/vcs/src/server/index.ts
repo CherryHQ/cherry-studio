@@ -27,7 +27,7 @@ export const vcsServerPlugin = defineServerPlugin({
     const git = createGit(ctx.system, process.platform, {
       getExecutableOverride: async () => (await getSettings()).gitExecutablePath || undefined
     })
-    const provider = createGitVcsProvider(git, { tempDir: path.join(ctx.paths.data, 'tmp') })
+    const provider = createGitVcsProvider(git, { tempDir: path.join(ctx.paths.data, 'tmp'), storage: ctx.storage })
     ctx.registerProvider(vcsProviderToken, provider)
     const legacyWorktreesRoot = path.join(ctx.paths.data, 'worktrees')
     const defaultWorktreesRoot = ctx.paths.home ? path.join(ctx.paths.home, 'worktrees') : legacyWorktreesRoot
@@ -84,7 +84,15 @@ export const vcsServerPlugin = defineServerPlugin({
             provider.getStatus(input.workspacePath, { signal: context.signal })
           ),
           resolveTargetBranch: osContract.changes.resolveTargetBranch.handler(async ({ input, context }) => ({
-            branch: await provider.resolveTargetBranch(input.workspacePath, { signal: context.signal })
+            branch: await provider.resolveTargetBranch(input.workspacePath, {
+              signal: context.signal,
+              sessionId: input.sessionId
+            })
+          })),
+          setTargetBranch: osContract.changes.setTargetBranch.handler(async ({ input, context }) => ({
+            branch: await provider.setSessionTargetBranch(input.workspacePath, input.sessionId, input.targetBranch, {
+              signal: context.signal
+            })
           })),
           commits: osContract.changes.commits.handler(async ({ input, context }) => [
             ...(await provider.listCommits(

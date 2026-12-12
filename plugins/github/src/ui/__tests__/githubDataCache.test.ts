@@ -7,7 +7,8 @@ import {
   sessionOverviewPrKey,
   sessionPrListCache,
   sessionPrListCacheKey,
-  workspaceStatusCache
+  workspaceStatusCache,
+  workspaceStatusCacheKey
 } from '../githubDataCache'
 
 function createMemoryStorage(): Storage {
@@ -217,5 +218,11 @@ describe('createSwrCache', () => {
 
     expect(entries).toHaveLength(2)
     expect(entries.map(sessionOverviewPrKey)).toEqual(['orgA/repoA#42', 'orgB/repoB#42'])
+  })
+
+  it('builds distinct workspaceStatusCacheKey values per session and defaults omitted sessionId cleanly', () => {
+    expect(workspaceStatusCacheKey('/workspace', 's1')).not.toBe(workspaceStatusCacheKey('/workspace', 's2'))
+    expect(workspaceStatusCacheKey('/workspace')).toBe('/workspace\0')
+    expect(workspaceStatusCacheKey('/workspace', null)).toBe('/workspace\0')
   })
 })

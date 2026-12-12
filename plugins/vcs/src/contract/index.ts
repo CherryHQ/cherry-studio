@@ -156,12 +156,16 @@ export interface VcsTreeSnapshot {
   readonly headOid: string | null
 }
 
+export interface VcsTargetBranchOptions extends CallOptions {
+  readonly sessionId?: string
+}
+
 export interface VcsProvider {
   readonly id: string
   detectRepository(cwd: string, opts?: CallOptions): Promise<VcsRepository | null>
   getStatus(cwd: string, opts?: CallOptions): Promise<VcsStatus>
   listBranches(cwd: string, opts?: CallOptions): Promise<readonly VcsBranch[]>
-  resolveTargetBranch(cwd: string, opts?: CallOptions): Promise<string | null>
+  resolveTargetBranch(cwd: string, opts?: VcsTargetBranchOptions): Promise<string | null>
   checkoutBranch(cwd: string, input: VcsCheckoutBranchInput, opts?: CallOptions): Promise<void>
   listCommits(cwd: string, input?: VcsListCommitsInput, opts?: CallOptions): Promise<readonly VcsCommit[]>
   getDiffSummary(cwd: string, scope: VcsDiffScope, opts?: CallOptions): Promise<readonly VcsChangedFile[]>
