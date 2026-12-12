@@ -871,6 +871,54 @@ describe('createRetryableWrap', () => {
     }
   })
 
+  it.each(['seconds', 'HTTP date'])(
+    'honors a long Retry-After in %s before reopening a chat stream',
+    async (format) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-12-07T12:00:00Z'))
+      try {
+        const requests: number[] = []
+        const startedAt = Date.now()
+        const retryAfter = format === 'seconds' ? '108' : new Date(startedAt + 108_000).toUTCString()
+        const model = createOpenAI({
+          apiKey: 'fixture',
+          fetch: async () => {
+            const elapsed = Date.now() - startedAt
+            requests.push(elapsed)
+            if (elapsed < 108_000) {
+              return Response.json(
+                { error: { message: 'Rate limited' } },
+                { status: 429, headers: { 'Retry-After': retryAfter } }
+              )
+            }
+            const chunk = {
+              id: 'answer',
+              created: 0,
+              model: 'gpt-4o',
+              choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }]
+            }
+            return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+              headers: { 'content-type': 'text/event-stream' }
+            })
+          }
+        }).chat('gpt-4o')
+        const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy({ maxAttempts: 3 }) })!
+        const pending = Promise.resolve(wrap(model).doStream({ prompt: [] })).then(({ stream }) =>
+          collectStream(stream)
+        )
+        void pending.catch(() => undefined)
+
+        await vi.advanceTimersByTimeAsync(107_999)
+        expect(requests).toEqual([0])
+        await vi.advanceTimersByTimeAsync(1)
+        expect(requests).toEqual([0, 108_000])
+        expect(await pending).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'ok' }))
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
   it('recovers across multiple retries when backoff_enabled is true', async () => {
     vi.useFakeTimers()
     try {
