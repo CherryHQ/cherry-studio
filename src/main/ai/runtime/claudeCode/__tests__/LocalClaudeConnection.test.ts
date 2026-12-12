@@ -60,7 +60,7 @@ afterEach(async () => {
 async function startLocalClaude(
   nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
   headless = false,
-  modelBinding?: { settingsEnv?: Record<string, string>; autoCompactWindow?: number }
+  modelBinding?: { settingsEnv?: Record<string, string>; autoCompactWindow?: number; dispose?: () => void }
 ) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
@@ -76,7 +76,7 @@ async function startLocalClaude(
     cwd,
     args: ['--verbose'],
     env: {},
-    ...(modelBinding ? { modelBinding: modelBinding as any } : {})
+    ...(modelBinding ? { modelBinding: { dispose: () => {}, ...modelBinding } as any } : {})
   })
   vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
