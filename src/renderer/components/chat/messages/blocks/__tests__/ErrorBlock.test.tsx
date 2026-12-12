@@ -263,6 +263,25 @@ describe('ErrorBlock', () => {
     }
   )
 
+  it.each(['en-US', 'zh-CN'] as const)('identifies a truncated Work compaction summary (%s)', (language) => {
+    const catalog = language === 'en-US' ? enUS : zhCN
+    const detail = 'Compaction failed: Summarization hit the token limit; the summary is incomplete'
+    mocks.language = language
+    mocks.translations = new Map(Object.entries(catalog))
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ name: 'Error', message: detail, stack: null, streamStage: 'response-stream' }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(catalog['chat.compaction.failed'], { exact: true })).toBeInTheDocument()
+    expect(screen.getByText(detail, { exact: true })).toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.stream'], { exact: true })).not.toBeInTheDocument()
+  })
+
   it('renders Groq entitlement copy and opens its provider settings', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()
