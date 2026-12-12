@@ -311,7 +311,7 @@ export const defaultMessageRenderConfig: MessageRenderConfig = {
   messageStyle: 'bubble',
   messageFont: 'system',
   fontSize: 14,
-  renderInputMessageAsMarkdown: true,
+  renderInputMessageAsMarkdown: false,
   userMessageDefaultExpanded: false,
   codeFancyBlock: true,
   thoughtAutoCollapse: true,

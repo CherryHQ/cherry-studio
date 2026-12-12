@@ -459,10 +459,6 @@ const renderParts = (
   hoistAttachments = false
 ) => render(renderPartsTree(parts, message, actions, renderConfig, history, hoistAttachments))
 
-// Composer file-token chips only render on the plain-text path. Pin the tests covering
-// that opt-out behavior to the non-markdown config now that the product default is markdown.
-const plainTextUserMessageRenderConfig = { ...defaultMessageRenderConfig, renderInputMessageAsMarkdown: false }
-
 function activateTurn(status?: Parameters<KeyedMessageActivityStore['update']>[2]): void {
   act(() => {
     activityStore.update(['msg-1'], status === 'awaiting-approval' ? ['msg-1'] : [], status)
@@ -1331,9 +1327,7 @@ describe('MessagePartsRenderer', () => {
             providerMetadata: { cherry: { fileTokenSourceId: 'missing-image' } }
           }
         ] as unknown as CherryMessagePart[],
-        msg({ role: 'user' }),
-        {},
-        plainTextUserMessageRenderConfig
+        msg({ role: 'user' })
       )
 
       expect(document.querySelector('[data-composer-token-kind="file"]')).toHaveTextContent('missing.png')
@@ -1372,9 +1366,7 @@ describe('MessagePartsRenderer', () => {
             providerMetadata: { cherry: { fileTokenSourceId: 'prompt-image' } }
           }
         ] as unknown as CherryMessagePart[],
-        msg({ role: 'user' }),
-        {},
-        plainTextUserMessageRenderConfig
+        msg({ role: 'user' })
       )
 
       expect(screen.getByText('before after')).toBeInTheDocument()
@@ -1415,9 +1407,7 @@ describe('MessagePartsRenderer', () => {
             providerMetadata: { cherry: { fileTokenSourceId: 'mixed-pdf' } }
           }
         ] as unknown as CherryMessagePart[],
-        msg({ role: 'user' }),
-        {},
-        plainTextUserMessageRenderConfig
+        msg({ role: 'user' })
       )
 
       expect(screen.getByTestId('mock-image-block')).toHaveAttribute('data-images', '["file:///tmp/photo.png"]')
@@ -1558,7 +1548,7 @@ describe('MessagePartsRenderer', () => {
         ] as unknown as CherryMessagePart[],
         msg({ role: 'user' }),
         {},
-        plainTextUserMessageRenderConfig,
+        defaultMessageRenderConfig,
         [],
         true
       )
@@ -1631,7 +1621,7 @@ describe('MessagePartsRenderer', () => {
         ] as unknown as CherryMessagePart[],
         msg({ role: 'user' }),
         { previewInputFile },
-        plainTextUserMessageRenderConfig,
+        defaultMessageRenderConfig,
         [],
         false
       )
@@ -1707,7 +1697,7 @@ describe('MessagePartsRenderer', () => {
         ] as unknown as CherryMessagePart[],
         msg({ role: 'user' }),
         { previewInputFile },
-        plainTextUserMessageRenderConfig,
+        defaultMessageRenderConfig,
         [],
         false
       )
@@ -1758,7 +1748,7 @@ describe('MessagePartsRenderer', () => {
         ] as unknown as CherryMessagePart[],
         msg({ role: 'user' }),
         { previewInputFile },
-        plainTextUserMessageRenderConfig,
+        defaultMessageRenderConfig,
         [],
         false
       )
@@ -1816,7 +1806,7 @@ describe('MessagePartsRenderer', () => {
         ] as unknown as CherryMessagePart[],
         msg({ role: 'user' }),
         { previewInputFile },
-        plainTextUserMessageRenderConfig,
+        defaultMessageRenderConfig,
         [],
         false
       )
@@ -1877,7 +1867,7 @@ describe('MessagePartsRenderer', () => {
         ] as unknown as CherryMessagePart[],
         msg({ role: 'user' }),
         { previewInputFile },
-        plainTextUserMessageRenderConfig,
+        defaultMessageRenderConfig,
         [],
         false
       )
@@ -1991,9 +1981,7 @@ describe('MessagePartsRenderer', () => {
             }
           }
         ] as unknown as CherryMessagePart[],
-        msg({ role: 'user' }),
-        {},
-        plainTextUserMessageRenderConfig
+        msg({ role: 'user' })
       )
 
       expect(latestMainTextProps(0)?.readOnlyFilePreviews.get('source-pasted-text')).toEqual({
@@ -2115,9 +2103,7 @@ describe('MessagePartsRenderer', () => {
             providerMetadata: { cherry: { fileTokenSourceId: 'license' } }
           }
         ] as unknown as CherryMessagePart[],
-        msg({ role: 'user' }),
-        {},
-        plainTextUserMessageRenderConfig
+        msg({ role: 'user' })
       )
 
       expect(document.querySelector('[data-composer-token-kind="file"]')).toHaveTextContent('LICENSE')
@@ -2157,7 +2143,7 @@ describe('MessagePartsRenderer', () => {
         ] as unknown as CherryMessagePart[],
         msg({ role: 'user' }),
         { previewFile: vi.fn(), openFile: vi.fn() },
-        plainTextUserMessageRenderConfig,
+        defaultMessageRenderConfig,
         [],
         true
       )
@@ -2258,7 +2244,7 @@ describe('MessagePartsRenderer', () => {
         ] as unknown as CherryMessagePart[],
         msg({ role: 'user' }),
         { previewFile: vi.fn(), openFile: vi.fn(), previewInputFile },
-        plainTextUserMessageRenderConfig,
+        defaultMessageRenderConfig,
         [],
         true
       )
@@ -2285,9 +2271,7 @@ describe('MessagePartsRenderer', () => {
           },
           { type: 'file', url: 'file:///doc.pdf', mediaType: 'application/pdf', filename: 'doc.pdf' }
         ] as unknown as CherryMessagePart[],
-        msg({ role: 'user' }),
-        {},
-        plainTextUserMessageRenderConfig
+        msg({ role: 'user' })
       )
 
       expect(document.querySelector('[data-composer-token-kind="file"]')).toHaveTextContent('doc.pdf')
