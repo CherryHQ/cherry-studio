@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PaintingData } from '../../model/types/paintingData'
@@ -65,5 +65,31 @@ describe('PaintingImageSkeleton', () => {
 
     expect(getByRole('status')).toBeInTheDocument()
     expect(getByRole('status').firstElementChild).not.toBeNull()
+  })
+
+  it('reserves the footer from the reveal box so handoff matches the viewer', () => {
+    // Regression (#25249 review): a height-limited image must not shrink when
+    // the reveal hands off to the viewer — both reserve the same footer space.
+    mockUseImageGenerationSupport.mockReturnValue(supportWith('size', ['1024x1024'], '1024x1024'))
+    const widthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400)
+    const heightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    try {
+      const { rerender } = render(
+        <PaintingImageSkeleton painting={makePainting()} naturalWidth={400} naturalHeight={400} />
+      )
+      const box = screen.getByTestId('painting-skeleton-surface').parentElement as HTMLElement
+      expect(box.style.width).toBe('400px')
+      expect(box.style.height).toBe('400px')
+
+      rerender(
+        <PaintingImageSkeleton painting={makePainting()} naturalWidth={400} naturalHeight={400} footerReserve={100} />
+      )
+      const reservedBox = screen.getByTestId('painting-skeleton-surface').parentElement as HTMLElement
+      expect(reservedBox.style.width).toBe('300px')
+      expect(reservedBox.style.height).toBe('300px')
+    } finally {
+      widthSpy.mockRestore()
+      heightSpy.mockRestore()
+    }
   })
 })
