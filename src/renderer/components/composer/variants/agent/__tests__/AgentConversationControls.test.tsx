@@ -12,12 +12,16 @@ import { AgentConversationControls, type AgentConversationControlsProps } from '
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
+vi.mock('@renderer/components/resourceCatalog/dialogs/edit', () => ({
+  ResourceEditDialogHost: ({ target }: { target: { id: string } }) => <div role="dialog" aria-label={target.id} />
+}))
+
 const workspace = { id: 'workspace-1', type: 'user', name: 'My workspace', path: '/projects/my-workspace' } as const
 
 function renderControls(
   workspace: AgentConversationControlsProps['workspace'],
   agent?: AgentConversationControlsProps['agent'],
-  onAvatarClick?: AgentConversationControlsProps['onAvatarClick']
+  iconOnly = false
 ) {
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
@@ -34,7 +38,7 @@ function renderControls(
         canChangeModel={false}
         onAgentChange={vi.fn()}
         onModelSelect={vi.fn()}
-        onAvatarClick={onAvatarClick}
+        iconOnly={iconOnly}
       />
     </SWRConfig>
   )
@@ -112,8 +116,8 @@ describe('locked conversation workspace', () => {
     expect(window.api.ipcApi.request).not.toHaveBeenCalled()
   })
 
-  it('renders the local CLI’s artwork on the avatar that opens the conversation profile', async () => {
-    const openProfile = vi.fn()
+  it.each([false, true])('opens the local agent editor from its CLI icon with iconOnly=%s', async (iconOnly) => {
+    const user = userEvent.setup()
     renderControls(
       workspace,
       {
@@ -127,12 +131,13 @@ describe('locked conversation workspace', () => {
         updatedAt: '2026-01-01T00:00:00.000Z',
         localRuntime: { providerId: 'codex-provider', presetId: 'codex', enabled: true, args: [], env: {} }
       },
-      openProfile
+      iconOnly
     )
 
-    const avatar = screen.getByRole('button', { name: i18n.t('chat.profile_pane.open', { name: 'Codex' }) })
-    expect(avatar.querySelector('[data-slot="cli-icon"] svg')).toBeInTheDocument()
-    await userEvent.click(avatar)
-    expect(openProfile).toHaveBeenCalledOnce()
+    const trigger = screen.getByRole('button', { name: /Codex/ })
+    const icon = trigger.querySelector('[data-slot="cli-icon"] svg')
+    expect(icon).toBeInTheDocument()
+    await user.click(icon!)
+    expect(await screen.findByRole('dialog', { name: 'local-codex' })).toBeVisible()
   })
 })

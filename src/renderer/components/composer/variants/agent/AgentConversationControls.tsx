@@ -2,18 +2,15 @@ import { Bot, ChevronDown, CircleSlash, Folder, Sparkles, TriangleAlert, X } fro
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, EmojiIcon, NormalTooltip, Tooltip } from '@cherrystudio/ui'
-import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
+import { Button, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
-import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
 import { type ResourceEditDialogTarget } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
-import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { getProviderDisplayNameById } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
 import type { LocalAgentSessionView } from '@shared/ai/localAgent'
@@ -25,7 +22,6 @@ import {
   COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
   COMPOSER_ICON_ONLY_LABEL_CLASS,
   COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
-  COMPOSER_PROFILE_AVATAR_BUTTON_CLASS,
   COMPOSER_SELECTOR_BUTTON_CLASS,
   COMPOSER_TOP_BAR_SHRINK_CLASS
 } from '../shared/ComposerControlScaffolding'
@@ -57,16 +53,13 @@ export interface AgentConversationControlsProps {
   shouldAutoSelectCreatedAgent: boolean
   side: 'top' | 'bottom'
   iconOnly?: boolean
-  agentTriggerMode: 'selector' | 'edit'
+  agentTriggerMode: 'selector' | 'edit' | 'hidden'
   canChangeModel: boolean
   onAgentChange: (agentId: string | null) => void | Promise<void>
   onModelSelect: (model: Model | undefined) => void
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   modelFilter?: ModelSelectorFilter
   onAgentDialogCloseAutoFocus?: () => void
-  /** When given, the avatar becomes its own button (the profile pane toggle); the name keeps its action. */
-  onAvatarClick?: () => void
-  avatarActive?: boolean
 }
 
 function AgentControl({
@@ -78,9 +71,7 @@ function AgentControl({
   iconOnly = false,
   agentTriggerMode,
   onAgentDialogCloseAutoFocus,
-  onAgentChange,
-  onAvatarClick,
-  avatarActive = false
+  onAgentChange
 }: Pick<
   AgentConversationControlsProps,
   | 'agent'
@@ -92,10 +83,7 @@ function AgentControl({
   | 'agentTriggerMode'
   | 'onAgentDialogCloseAutoFocus'
   | 'onAgentChange'
-  | 'onAvatarClick'
-  | 'avatarActive'
 >) {
-  const { t } = useTranslation()
   const baseTriggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
   // `side` is where menus open: the top bar's open downward.
   const triggerClassName = cn(
@@ -104,28 +92,6 @@ function AgentControl({
   )
   const labelClassName = cn('truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)
   const [agentEditDialogTarget, setAgentEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
-
-  const avatarButton =
-    onAvatarClick && agent ? (
-      <button
-        type="button"
-        aria-label={t('chat.profile_pane.open', { name: agent.name })}
-        aria-pressed={avatarActive}
-        onClick={onAvatarClick}
-        className={COMPOSER_PROFILE_AVATAR_BUTTON_CLASS}>
-        {agent.localRuntime ? (
-          <LocalAgentIcon presetId={agent.localRuntime.presetId} size={20} />
-        ) : (
-          <AssistantAvatarImage
-            src={agent.avatarSrc}
-            alt=""
-            size={20}
-            className="max-w-none rounded-full object-cover"
-            fallback={<EmojiIcon emoji={getAgentAvatarFromConfiguration(agent.configuration)} size={20} />}
-          />
-        )}
-      </button>
-    ) : null
 
   const agentTrigger = (
     <Button
@@ -142,9 +108,9 @@ function AgentControl({
         <AgentLabel
           agent={agent}
           avatarSize={20}
-          hideIcon={!!avatarButton}
+          iconOnly={iconOnly}
           classNames={{
-            name: cn('max-w-40 text-xs', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS),
+            name: 'max-w-40 text-xs',
             container: 'gap-1.5'
           }}
         />
@@ -155,18 +121,15 @@ function AgentControl({
         </>
       )}
       {agentTriggerMode === 'selector' ? (
-        // Beside the avatar, the chevron alone is the icon-only switch control.
-        <ChevronDown size={14} className={cn('text-muted-foreground', iconOnly && !avatarButton && 'hidden')} />
+        <ChevronDown size={14} aria-hidden className={cn('text-muted-foreground', iconOnly && 'hidden')} />
       ) : null}
     </Button>
   )
 
-  if (agentTriggerMode === 'edit') {
+  if (agentTriggerMode !== 'selector') {
     return (
       <>
-        {avatarButton}
-        {/* Icon-only, the avatar already stands for the Agent and its pane opens the editor. */}
-        {iconOnly && avatarButton ? null : agentTrigger}
+        {agentTriggerMode === 'edit' && agentTrigger}
         {agentEditDialogTarget ? (
           <React.Suspense fallback={null}>
             <ResourceEditDialogHost
@@ -185,19 +148,16 @@ function AgentControl({
   }
 
   return (
-    <>
-      {avatarButton}
-      <AgentSelector
-        value={agent?.id ?? null}
-        onChange={onAgentChange}
-        autoSelectOnCreate={shouldAutoSelectCreatedAgent}
-        side={side}
-        align="start"
-        mountStrategy="lazy-keep"
-        onDialogCloseAutoFocus={onAgentDialogCloseAutoFocus}
-        trigger={agentTrigger}
-      />
-    </>
+    <AgentSelector
+      value={agent?.id ?? null}
+      onChange={onAgentChange}
+      autoSelectOnCreate={shouldAutoSelectCreatedAgent}
+      side={side}
+      align="start"
+      mountStrategy="lazy-keep"
+      onDialogCloseAutoFocus={onAgentDialogCloseAutoFocus}
+      trigger={agentTrigger}
+    />
   )
 }
 
