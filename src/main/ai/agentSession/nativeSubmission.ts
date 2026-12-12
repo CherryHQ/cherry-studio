@@ -12,6 +12,20 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
+import { classifyErrorCategory, extractHttpStatus, type ErrorCategory } from '@shared/utils/errorCategory'
+
+/**
+ * Categories where an automatic retry on the next turn is safe. Mirrors
+ * `RETRYABLE_OBSERVATION_CATEGORIES` in piObservationError so a terminal
+ * provider failure (e.g. HTTP 503) keeps its retry policy instead of
+ * settling with `retryable: false`.
+ */
+const RETRYABLE_NATIVE_OUTCOME_CATEGORIES: ReadonlySet<ErrorCategory> = new Set([
+  'stream',
+  'network',
+  'server',
+  'rate_limit'
+])
 
 function submissionDraft(message: AgentSessionMessageRecord, preparedText?: string): InputDraft {
   if (preparedText !== undefined) return { inputId: runtimeId(message.id), text: preparedText }
@@ -73,17 +87,25 @@ export function nativeOutcomeTerminal(
     case 'aborted':
       return { status: 'paused' }
     case 'failed':
-    case 'unanswered':
-      return {
-        status: 'error',
-        error: Object.assign(new Error(input.error?.message ?? input.outcome), {
-          reason: input.error?.code,
-          ...(input.error?.code === 'output-truncated' && {
-            finishReason: 'length',
-            i18nKey: 'output_token_limit_reached'
-          })
+    case 'unanswered': {
+      const message = input.error?.message ?? input.outcome
+      const status = extractHttpStatus(message)
+      const category = classifyErrorCategory({ text: message, status })
+      const error = Object.assign(new Error(message), {
+        reason: input.error?.code,
+        ...(input.error?.code === 'output-truncated' && {
+          finishReason: 'length',
+          i18nKey: 'output_token_limit_reached'
         })
-      }
+      }) as Error & { statusCode?: number; providerErrorCategory?: ErrorCategory; isRetryable?: boolean }
+      if (status !== undefined) error.statusCode = status
+      // Leave `unknown` unset so downstream (`toExecutionFailure`, renderer
+      // `classifyError`) can still recover via its own status/text fallback
+      // instead of being suppressed by an explicit `unknown`.
+      if (category !== 'unknown') error.providerErrorCategory = category
+      error.isRetryable = RETRYABLE_NATIVE_OUTCOME_CATEGORIES.has(category)
+      return { status: 'error', error }
+    }
     default:
       return undefined
   }

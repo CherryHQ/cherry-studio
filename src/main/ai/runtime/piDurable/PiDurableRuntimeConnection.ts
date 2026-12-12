@@ -65,6 +65,7 @@ import { PiChildTasks } from './PiChildTasks'
 import { expandPiSkillPrompt } from './piCommandCatalog'
 import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
 import { PiMessageMetadata } from './PiMessageMetadata'
+import { isPiObservationError, PiObservationError } from './piObservationError'
 import { PiTurnUsage } from './PiTurnUsage'
 
 const logger = loggerService.withContext('PiDurableRuntimeConnection')
@@ -584,6 +585,30 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         }
   }
 
+  private observationIdentity(): { backendId?: string; nativeThreadId?: string } {
+    return {
+      backendId: this.context?.durableStoreId ?? undefined,
+      nativeThreadId: this.context?.nativeThreadId ?? this.handle?.thread.id ?? undefined
+    }
+  }
+
+  private observationFailure(
+    kind: 'gap' | 'closed' | 'diagnostic' | 'outcome',
+    reason: string,
+    causeMessage?: string
+  ): PiObservationError {
+    const failure = new PiObservationError({
+      runtime: 'pi-durable',
+      kind,
+      reason,
+      sessionId: this.input.sessionId,
+      ...this.observationIdentity(),
+      ...(causeMessage ? { causeMessage } : {})
+    })
+    logger.error('Pi durable observation interrupted', failure.toLogContext())
+    return failure
+  }
+
   private onObservation(batch: DurableObservation): void {
     const placements: string[] = []
     try {
@@ -633,11 +658,17 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           } else if (event.type === 'activity.changed') this.active = event.activity.state === 'active'
           else if (event.type === 'input.changed') this.captureInput(event.input, placements)
           else if (event.type === 'subagent.upsert' && event.subagent.child) this.attachChild(event.subagent.child.id)
-          // Durable follows each gap with a recovery snapshot; neither a gap nor a diagnostic ends native work.
-          else if (event.type === 'diagnostic' || (event.type === 'gap' && event.reason === 'disconnected'))
-            logger.warn('Durable observation fault', { sessionId: this.input.sessionId, event })
+          else if (
+            event.type === 'diagnostic' ||
+            (event.type === 'gap' && !['overflow', 'mapping-reset'].includes(event.reason))
+          )
+            throw this.observationFailure(
+              event.type === 'gap' ? 'gap' : 'diagnostic',
+              event.type === 'gap' ? event.reason : event.error.message,
+              event.type === 'gap' ? undefined : event.error.message
+            )
           else if (event.type === 'closed' && event.reason !== 'shutdown' && !this.closing)
-            throw new Error(`Durable observation ended: ${event.reason}`)
+            throw this.observationFailure('closed', event.reason)
           if (event.type === 'snapshot' || event.type === 'activity.changed') {
             const retry = projectRetryChange(this.modelRetry, event.activity.modelRetry)
             this.modelRetry = event.activity.modelRetry
@@ -690,7 +721,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         this.finishTurn(aborted ? undefined : completion.entryId, aborted, nativeRun)
       }
     } catch (error) {
-      this.fail(error)
+      this.fail(
+        isPiObservationError(error) || error instanceof Error
+          ? error
+          : this.observationFailure('diagnostic', 'unknown', String(error))
+      )
     }
   }
 
@@ -1095,16 +1130,22 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   reconcile(input: Parameters<AgentRuntimeConnection['reconcile']>[0]): Promise<AgentRuntimeReconcileResult> {
     const work = this.reconcileChain.then(async (): Promise<AgentRuntimeReconcileResult> => {
+      // Unavailable/closing connections have no desktop left to reconcile.
+      // A retained observation failure must still reconcile live policy first
+      // so disabled-tool/permission changes reach the backend before the
+      // rebuild: background children can otherwise keep running with stale
+      // policy. The existing failure check below still forces the rebuild.
+      if (!this.desktop || !this.handle || this.closing) return 'rebuild'
       try {
         const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
-        const next = await this.desktop!.reconcile(nextInput, this.active)
+        const next = await this.desktop.reconcile(nextInput, this.active)
         if (next.permissionChanged) {
-          await this.handle!.durable.permissionModeChanged()
+          await this.handle.durable.permissionModeChanged()
           await toolApprovalRegistry.reevaluate(this.input.sessionId, this.context?.id)
         }
         if (
           this.failure ||
-          next.signature !== this.desktop!.snapshot.signature ||
+          next.signature !== this.desktop.snapshot.signature ||
           input.reasoningEffort !== this.input.reasoningEffort ||
           input.serviceTier !== this.input.serviceTier ||
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
@@ -1114,7 +1155,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           nextInput.permissionModeOverride !== this.input.permissionModeOverride ||
           nextInput.headless !== this.input.headless
         ) {
-          await saveDurableRequest(this.runtime!, this.handle!.thread.id, nextInput)
+          await saveDurableRequest(this.runtime!, this.handle.thread.id, nextInput)
           this.input.permissionModeOverride = nextInput.permissionModeOverride
           this.input.headless = nextInput.headless
         }
@@ -1133,8 +1174,21 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   private fail(error: unknown) {
-    this.failure = error
-    this.events.push({ type: 'error', error })
+    const failure =
+      isPiObservationError(error) || error instanceof Error
+        ? error
+        : this.observationFailure('diagnostic', 'unknown', String(error))
+    if (!isPiObservationError(failure)) {
+      logger.error('Pi durable observation interrupted', {
+        sessionId: this.input.sessionId,
+        ...this.observationIdentity(),
+        error: failure
+      })
+    }
+    // Retain the failure so `reconcile()` reports `rebuild`: the next turn
+    // reconnects fresh instead of reusing this retired observation.
+    this.failure = failure
+    this.events.push({ type: 'error', error: failure })
     void this.close().catch((cause) => logger.error('Durable shutdown failed', { error: cause }))
   }
 
