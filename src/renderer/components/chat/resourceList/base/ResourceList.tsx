@@ -209,8 +209,8 @@ function HeaderItem({ actions, className, command, icon, label, ref, variant = '
         ref={ref}
         variant={variant}
         className={cn(
-          'group min-h-8 min-w-0 justify-start gap-1.5 rounded-lg py-1 text-sm shadow-none outline-none transition-all duration-150 hover:bg-accent/60 focus-visible:bg-accent/60 [&_svg]:size-4 [&_svg]:shrink-0',
-          icon ? 'px-1.5' : 'px-2.5',
+          'group min-h-8 min-w-0 justify-start gap-1.5 rounded-lg text-sm shadow-none outline-none transition-all duration-150 hover:bg-accent/60 focus-visible:bg-accent/60 [&_svg]:size-4 [&_svg]:shrink-0',
+          icon ? 'px-1.5 py-0.5' : 'px-2.5 py-1',
           command ? 'w-full shrink' : 'flex-1',
           className
         )}

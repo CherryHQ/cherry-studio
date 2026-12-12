@@ -12,7 +12,6 @@ import { useTabsContext } from '@renderer/hooks/tab'
 import { TabsProvider } from '../TabsProvider'
 
 const mocks = vi.hoisted(() => ({
-  emojiIconProps: [] as Array<{ emoji: string; size?: number; fontSize?: number; className?: string }>,
   emitResourceListReveal: vi.fn(),
   ipcRequest: vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined),
   macTransparentState: { value: false },
@@ -46,10 +45,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
         {children}
       </button>
     )
-  },
-  EmojiIcon: (props: { emoji: string; size?: number; fontSize?: number; className?: string }) => {
-    mocks.emojiIconProps.push(props)
-    return <span data-testid="emoji-tab-icon">{props.emoji}</span>
   },
   Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>
 }))
@@ -192,7 +187,6 @@ afterEach(() => {
   cleanup()
   MockUseCacheUtils.resetMocks()
   vi.clearAllMocks()
-  mocks.emojiIconProps.length = 0
   mocks.macTransparentState.value = false
   mocks.platformState.isMac = false
   mocks.platformState.isWin = false
@@ -359,6 +353,7 @@ describe('AppShellTabBar', () => {
     renderTabBar({ tabs: [emojiTab], activeTabId: emojiTab.id })
 
     expect(screen.getByRole('button', { name: 'Emoji' })).toHaveAttribute('title', 'Emoji')
+    expect(screen.getByText('🎉')).toHaveStyle({ fontSize: '14px' })
   })
 
   // Protect the persistent selected-tab indicator across selection and pointer closing.
