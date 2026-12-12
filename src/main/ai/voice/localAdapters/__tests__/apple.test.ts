@@ -432,7 +432,7 @@ describe('local Apple adapters', () => {
   })
 
   it('rejects an unknown model instead of treating it as Apple TTS', async () => {
-    await expect(getLocalVoiceStatus('unknown' as typeof APPLE_ASR_MODEL_ID)).rejects.toMatchObject({
+    await expect(getLocalVoiceStatus('unknown')).rejects.toMatchObject({
       reason: 'unsupported'
     })
   })

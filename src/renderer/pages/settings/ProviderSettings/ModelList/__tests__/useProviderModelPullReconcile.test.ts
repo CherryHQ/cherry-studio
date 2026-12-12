@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { useProviderModelPullReconcile } from '../useProviderModelPullReconcile'
 
@@ -15,6 +15,7 @@ const { reconcileTriggerMock } = vi.hoisted(() => ({
 }))
 const createModelsMock = vi.fn()
 const deleteModelsMock = vi.fn()
+const updateModelsMock = vi.fn()
 const enableProviderWhenModelsAvailableMock = vi.fn()
 const fetchResolvedProviderModelsMock = vi.fn()
 const resolveCreateModelEndpointTypesMock = vi.fn()
@@ -33,9 +34,11 @@ vi.mock('@renderer/hooks/useModel', () => ({
   useModelMutations: () => ({
     createModels: createModelsMock,
     deleteModels: deleteModelsMock,
+    updateModels: updateModelsMock,
     isCreating: false,
     isDeleting: false,
-    isBulkDeleting: false
+    isBulkDeleting: false,
+    isBulkUpdating: false
   }),
   useModels: (...args: any[]) => useModelsMock(...args)
 }))
@@ -46,6 +49,15 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 
 vi.mock('@renderer/pages/settings/ProviderSettings/utils/modelSync', () => ({
   fetchResolvedProviderModels: (providerId: string) => fetchResolvedProviderModelsMock(providerId),
+  hasVoiceClassification: (model: any) =>
+    Boolean(
+      model.capabilities?.some(
+        (cap: string) =>
+          cap === MODEL_CAPABILITY.AUDIO_TRANSCRIPT ||
+          cap === MODEL_CAPABILITY.AUDIO_GENERATION ||
+          cap === MODEL_CAPABILITY.REALTIME
+      )
+    ),
   resolveCreateModelEndpointTypes: (...args: any[]) => resolveCreateModelEndpointTypesMock(...args),
   toCreateModelDto: (providerId: string, model: any, endpointTypes: any) =>
     toCreateModelDtoMock(providerId, model, endpointTypes)
@@ -103,6 +115,7 @@ describe('useProviderModelPullReconcile', () => {
     MockUseDataApiUtils.mockMutationWithTrigger('POST', '/providers/:providerId/models:reconcile', reconcileTriggerMock)
     createModelsMock.mockResolvedValue([])
     deleteModelsMock.mockResolvedValue(undefined)
+    updateModelsMock.mockResolvedValue([])
     reconcileTriggerMock.mockResolvedValue([])
     enableProviderWhenModelsAvailableMock.mockResolvedValue(undefined)
     fetchResolvedProviderModelsMock.mockResolvedValue({ models: [fetchedModel] })
@@ -130,9 +143,13 @@ describe('useProviderModelPullReconcile', () => {
     expect(fetchResolvedProviderModelsMock).toHaveBeenCalledWith('openai')
   })
 
-  it('uses current discovered metadata when a saved model has the same id', async () => {
+  it('uses current discovered metadata when a saved model has the same id and refreshes legacy voice metadata', async () => {
     const saved = { ...fetchedModel, endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] }
-    const discovered = { ...fetchedModel, endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] }
+    const discovered = {
+      ...fetchedModel,
+      capabilities: [MODEL_CAPABILITY.AUDIO_TRANSCRIPT],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION]
+    }
     useModelsMock.mockReturnValue({ models: [saved] })
     fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [discovered] })
     const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
@@ -140,6 +157,15 @@ describe('useProviderModelPullReconcile', () => {
       await result.current.reloadModels()
     })
     expect(result.current.allModels).toEqual([discovered])
+    expect(updateModelsMock).toHaveBeenCalledWith([
+      {
+        uniqueModelId: saved.id,
+        patch: {
+          capabilities: [MODEL_CAPABILITY.AUDIO_TRANSCRIPT],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION]
+        }
+      }
+    ])
   })
 
   it('does not mark custom local models as stale when they are missing remotely', async () => {

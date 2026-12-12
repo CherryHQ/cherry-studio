@@ -8,6 +8,7 @@ import { useModelMutations, useModels } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
 import {
   fetchResolvedProviderModels,
+  hasVoiceClassification,
   resolveCreateModelEndpointTypes,
   toCreateModelDto
 } from '@renderer/pages/settings/ProviderSettings/utils/modelSync'
@@ -16,12 +17,61 @@ import { toast } from '@renderer/services/toast'
 import { serializeHealthCheckError } from '@renderer/utils/error'
 import { classifyError } from '@renderer/utils/errorClassifier'
 import { MODELS_BATCH_MAX_ITEMS } from '@shared/data/api/schemas/models'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import type { EndpointType as RuntimeEndpointType, Model, UniqueModelId } from '@shared/data/types/model'
 
 import { chunkArray } from '../utils/chunkArray'
 import { getModelInUseAsDefaultUniqueModelId } from './errorMessage'
 
 const logger = loggerService.withContext('ProviderModelManageDrawer')
+
+function sameStringSet(a?: readonly string[] | null, b?: readonly string[] | null): boolean {
+  const left = a ?? []
+  const right = b ?? []
+  return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+function buildVoiceMetadataPatches(
+  fetchedModels: Model[],
+  existingModels: readonly Model[],
+  provider: ReturnType<typeof useProvider>['provider']
+) {
+  const existingById = new Map(existingModels.map((model) => [model.id, model]))
+  const updates: Array<{
+    uniqueModelId: UniqueModelId
+    patch: {
+      capabilities?: Model['capabilities']
+      endpointTypes?: RuntimeEndpointType[]
+      inputModalities?: Model['inputModalities']
+      outputModalities?: Model['outputModalities']
+      supportsStreaming?: Model['supportsStreaming']
+    }
+  }> = []
+
+  for (const model of uniqueById(fetchedModels)) {
+    if (!hasVoiceClassification?.(model)) continue
+    const existing = existingById.get(model.id)
+    if (!existing) continue
+    const nextEndpointTypes = resolveCreateModelEndpointTypes(provider, model) ?? model.endpointTypes
+    const changed =
+      !sameStringSet(existing.capabilities, model.capabilities) ||
+      !sameStringSet(existing.endpointTypes, nextEndpointTypes) ||
+      !sameStringSet(existing.inputModalities, model.inputModalities) ||
+      !sameStringSet(existing.outputModalities, model.outputModalities) ||
+      existing.supportsStreaming !== model.supportsStreaming
+    if (!changed) continue
+    updates.push({
+      uniqueModelId: existing.id,
+      patch: {
+        ...(model.capabilities ? { capabilities: [...model.capabilities] } : {}),
+        ...(nextEndpointTypes ? { endpointTypes: [...nextEndpointTypes] } : {}),
+        ...(model.inputModalities ? { inputModalities: [...model.inputModalities] } : {}),
+        ...(model.outputModalities ? { outputModalities: [...model.outputModalities] } : {}),
+        ...(model.supportsStreaming !== undefined ? { supportsStreaming: model.supportsStreaming } : {})
+      }
+    })
+  }
+  return updates
+}
 
 function uniqueById(models: Model[]): Model[] {
   const result = new Map<string, Model>()
@@ -82,7 +132,8 @@ export function useProviderModelPullReconcile(providerId: string) {
   const [translateModelId] = usePreference('feature.translate.model_id')
   const { provider, enableProvider } = useProvider(providerId)
   const { models } = useModels({ providerId })
-  const { createModels, deleteModels, isCreating, isDeleting, isBulkDeleting } = useModelMutations()
+  const { createModels, deleteModels, updateModels, isCreating, isDeleting, isBulkDeleting, isBulkUpdating } =
+    useModelMutations()
   const { trigger: reconcileModels, isLoading: isReconciling } = useMutation(
     'POST',
     '/providers/:providerId/models:reconcile',
@@ -123,10 +174,10 @@ export function useProviderModelPullReconcile(providerId: string) {
     setHasLoadedCompleteRemoteModels(false)
     setLoadErrorMessage(null)
     try {
-      const { models, skippedModels = [] } = await fetchResolvedProviderModels(providerId)
+      const { models: remoteModels, skippedModels = [] } = await fetchResolvedProviderModels(providerId)
       if (!isLatestLoad()) return null
 
-      const fetched = models.filter((model) => model.name?.trim())
+      const fetched = remoteModels.filter((model) => model.name?.trim())
       if (skippedModels.length > 0) {
         toast.warning({
           title: t('settings.models.manage.models_not_listed', { count: skippedModels.length }),
@@ -135,6 +186,18 @@ export function useProviderModelPullReconcile(providerId: string) {
       }
       setFetchedModels(fetched)
       setHasLoadedCompleteRemoteModels(true)
+      const voicePatches = buildVoiceMetadataPatches(fetched, models, provider)
+      if (voicePatches.length > 0 && typeof updateModels === 'function') {
+        try {
+          await updateModels(voicePatches)
+        } catch (error) {
+          logger.warn('Failed to refresh voice metadata for existing provider models', {
+            providerId,
+            count: voicePatches.length,
+            error
+          })
+        }
+      }
       return { models: uniqueById(fetched), error: null }
     } catch (error) {
       if (!isLatestLoad()) return null
@@ -152,7 +215,7 @@ export function useProviderModelPullReconcile(providerId: string) {
     } finally {
       if (isLatestLoad()) setIsLoadingModels(false)
     }
-  }, [providerId, t])
+  }, [models, provider, providerId, t, updateModels])
 
   const openPullReconcile = useCallback(() => {
     setPullReconcileDrawerOpen(true)
@@ -165,6 +228,18 @@ export function useProviderModelPullReconcile(providerId: string) {
 
   const addModels = useCallback(
     async (nextModels: Model[]) => {
+      const voicePatches = buildVoiceMetadataPatches(nextModels, models, provider)
+      if (voicePatches.length > 0 && typeof updateModels === 'function') {
+        try {
+          await updateModels(voicePatches)
+        } catch (error) {
+          logger.warn('Failed to refresh voice metadata while adding provider models', {
+            providerId,
+            count: voicePatches.length,
+            error
+          })
+        }
+      }
       const currentIds = new Set(models.map((model) => model.id))
       const toAdd = uniqueById(nextModels).filter((model) => !currentIds.has(model.id))
       if (toAdd.length === 0) {
@@ -223,7 +298,7 @@ export function useProviderModelPullReconcile(providerId: string) {
         toast.warning(t('settings.models.manage.add_success_enable_failed'))
       }
     },
-    [createModels, enableProvider, models, provider, providerId, t]
+    [createModels, enableProvider, models, provider, providerId, t, updateModels]
   )
 
   const removeModels = useCallback(
@@ -295,7 +370,7 @@ export function useProviderModelPullReconcile(providerId: string) {
     cleanStaleModels,
     isLoadingModels,
     loadErrorMessage,
-    isApplyingPullReconcile: isCreating || isDeleting || isBulkDeleting || isReconciling,
-    isBusy: isLoadingModels || isCreating || isDeleting || isBulkDeleting || isReconciling
+    isApplyingPullReconcile: isCreating || isDeleting || isBulkDeleting || isReconciling || Boolean(isBulkUpdating),
+    isBusy: isLoadingModels || isCreating || isDeleting || isBulkDeleting || isReconciling || Boolean(isBulkUpdating)
   }
 }

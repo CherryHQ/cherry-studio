@@ -2004,6 +2004,47 @@
       "name": "MiniMax"
     },
     {
+      "authMethods": ["api-key"],
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-text-to-speech",
+      "description": "ElevenLabs - AI model provider",
+      "endpointConfigs": {
+        "openai-text-to-speech": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://api.elevenlabs.io/v1"
+        }
+      },
+      "id": "elevenlabs",
+      "metadata": {
+        "website": {
+          "apiKey": "https://elevenlabs.io/app/settings/api-keys",
+          "docs": "https://elevenlabs.io/docs/api-reference",
+          "official": "https://elevenlabs.io/"
+        }
+      },
+      "name": "ElevenLabs"
+    },
+    {
+      "availableInEditions": ["cn", "global"],
+      "defaultChatEndpoint": "openai-text-to-speech",
+      "description": "Volcengine Speech - AI model provider",
+      "endpointConfigs": {
+        "openai-text-to-speech": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://openspeech.bytedance.com"
+        }
+      },
+      "id": "volcengine-speech",
+      "metadata": {
+        "website": {
+          "apiKey": "https://console.volcengine.com/speech/service",
+          "docs": "https://docs.volcengine.com/docs/doubao-voice",
+          "official": "https://www.volcengine.com/product/doubao-voice"
+        }
+      },
+      "name": "Volcengine Speech"
+    },
+    {
       "availableInEditions": ["global"],
       "defaultChatEndpoint": "openai-chat-completions",
       "description": "Groq - AI model provider",
@@ -3001,5 +3042,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "2ca6e881ffd65155"
 }

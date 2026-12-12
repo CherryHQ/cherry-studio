@@ -8,13 +8,13 @@ import {
   TranscriptionLanguageSource,
   MAX_SPEECH_SPEED,
   MIN_SPEECH_SPEED,
-  type LocalSpeechModelId,
   type LocalVoiceModelId,
   type LocalTranscriptionModelId
 } from '@shared/ai/localVoice'
-import { TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
+import { isCloudVoiceModelId, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
 import type { TranscriptRevision, SpeechPcmChunk } from '@shared/ai/voice'
 import type { SpeechStreamEvent, SpeechStreamIdentity } from '@shared/ai/voice'
+import type { Model } from '@shared/data/types/model'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { voiceErrorCodes, type VoiceErrorReason } from '@shared/ipc/errors/voice'
 import type { voiceRequestSchemas, VoiceSessionEvent, VoiceSessionState } from '@shared/ipc/schemas/voice'
@@ -105,19 +105,19 @@ export interface StreamingTranscription extends VoiceOperation<{ text: string }>
 
 export interface ResolvedTranscriptionPreferences {
   readonly streaming?: boolean
-  readonly modelId?: LocalTranscriptionModelId
+  readonly modelId?: Model['id']
   readonly language?: InputFor<'ai.transcription.generate'>['language']
 }
 
 export interface ResolvedSpeechPreferences {
-  readonly modelId: LocalSpeechModelId
+  readonly modelId: Model['id']
   readonly voice: string
   readonly language?: string
   readonly speed: number
 }
 
 export interface SpeechPreferenceInput {
-  readonly modelId?: LocalSpeechModelId
+  readonly modelId?: Model['id']
   readonly voice?: string
   readonly language?: string
   readonly speed: number
@@ -210,11 +210,13 @@ export class VoiceService {
     const preferences = await this.readTranscriptionPreferences()
     if (isVoiceRecognitionOff(preferences.modelId)) return null
     const storedModelId = preferences.modelId.trim()
-    let modelId: LocalTranscriptionModelId | undefined
+    let modelId: Model['id'] | undefined
     if (storedModelId) {
-      if (!isTranscriptionModelId(storedModelId)) throw new VoiceDomainError('unsupported')
+      if (!isTranscriptionModelId(storedModelId) && !isCloudVoiceModelId(storedModelId))
+        throw new VoiceDomainError('unsupported')
       modelId = storedModelId
     }
+    if (modelId && isCloudVoiceModelId(modelId)) return { modelId }
     const locale = this.optionalLanguage(preferences.language)
     const language: ResolvedTranscriptionPreferences['language'] = locale
       ? { source: TranscriptionLanguageSource.Explicit, locale }
@@ -227,8 +229,13 @@ export class VoiceService {
 
   async readSpeechPreferenceInput(): Promise<SpeechPreferenceInput> {
     const preferences = await this.readSpeechPreferences()
-    const modelId = preferences.modelId.trim()
-    if (modelId && !isSpeechModelId(modelId)) throw new VoiceDomainError('unsupported')
+    const storedModelId = preferences.modelId.trim()
+    let modelId: Model['id'] | undefined
+    if (storedModelId) {
+      if (!isSpeechModelId(storedModelId) && !isCloudVoiceModelId(storedModelId))
+        throw new VoiceDomainError('unsupported')
+      modelId = storedModelId
+    }
     if (
       !Number.isFinite(preferences.speed) ||
       preferences.speed < MIN_SPEECH_SPEED ||
@@ -240,7 +247,7 @@ export class VoiceService {
     const language =
       this.optionalLanguage(preferences.language) ?? getDefaultVoiceLanguage(i18n.resolvedLanguage ?? i18n.language)
     return {
-      ...(modelId && { modelId: modelId as LocalSpeechModelId }),
+      ...(modelId && { modelId }),
       ...(voice && { voice }),
       language,
       speed: preferences.speed
@@ -260,6 +267,12 @@ export class VoiceService {
     return { modelId: resolved.modelId, voice: resolved.voice, language: resolved.language, speed: resolved.speed }
   }
 
+  resolveTranscriptionConfiguration(
+    input: InputFor<'ai.voice.transcription.resolve'> & { modelId?: LocalTranscriptionModelId }
+  ): Promise<OutputFor<'ai.voice.transcription.resolve'> & { modelId?: LocalTranscriptionModelId }>
+  resolveTranscriptionConfiguration(
+    input: InputFor<'ai.voice.transcription.resolve'>
+  ): Promise<OutputFor<'ai.voice.transcription.resolve'>>
   resolveTranscriptionConfiguration(input: InputFor<'ai.voice.transcription.resolve'>) {
     return this.invoke(() => this.ipc.request('ai.voice.transcription.resolve', input))
   }
@@ -345,7 +358,7 @@ export class VoiceService {
     return this.invoke(() => this.ipc.request('ai.voice.model.status', input))
   }
 
-  listVoices(modelId: LocalSpeechModelId): Promise<OutputFor<'ai.speech.voices.list'>> {
+  listVoices(modelId: Model['id']): Promise<OutputFor<'ai.speech.voices.list'>> {
     return this.invoke(() => this.ipc.request('ai.speech.voices.list', { modelId }))
   }
 

@@ -6,12 +6,14 @@ import { ipcApi } from '@renderer/ipc'
 import type { CreateModelDto } from '@shared/data/api/schemas/models'
 import type { ConcreteApiPaths } from '@shared/data/api/types'
 import {
+  ENDPOINT_TYPE,
   type EndpointType as RuntimeEndpointType,
   type ListedModels,
   type Model,
   parseUniqueModelId
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { isRealtimeModel, isSpeechToTextModel, isTextToSpeechModel } from '@shared/utils/model'
 import { isNewApiProvider } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('ProviderModelSync')
@@ -34,9 +36,12 @@ type ModelSyncProviderEndpointSource = Pick<Provider, 'id' | 'presetProviderId' 
 
 export function resolveCreateModelEndpointTypes(
   provider: ModelSyncProviderEndpointSource | null | undefined,
-  model: Pick<Model, 'endpointTypes'>
+  model: Pick<Model, 'endpointTypes'> & Partial<Pick<Model, 'capabilities'>>
 ): RuntimeEndpointType[] | undefined {
-  if (model.endpointTypes?.length) {
+  if (
+    model.endpointTypes?.length ||
+    (model.endpointTypes && model.capabilities && isRealtimeModel({ capabilities: model.capabilities }))
+  ) {
     return [...model.endpointTypes]
   }
 
@@ -45,6 +50,15 @@ export function resolveCreateModelEndpointTypes(
   }
 
   return provider.defaultChatEndpoint ? [provider.defaultChatEndpoint] : undefined
+}
+
+export function hasVoiceClassification(model: Model): boolean {
+  return (
+    Boolean(model.capabilities?.length) &&
+    (isRealtimeModel(model) ||
+      isSpeechToTextModel(model) ||
+      (isTextToSpeechModel(model) && model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH) === true))
+  )
 }
 
 function getRawModelId(model: Pick<Partial<Model>, 'apiModelId' | 'id'>): string {
@@ -57,8 +71,9 @@ export function toCreateModelDto(
   endpointTypes?: RuntimeEndpointType[]
 ): CreateModelDto {
   const modelId = getRawModelId(model)
+  const voice = hasVoiceClassification(model)
   const resolvedEndpointTypes = endpointTypes?.length ? endpointTypes : model.endpointTypes
-  const capabilities = !model.presetModelId && model.capabilities?.length ? model.capabilities : undefined
+  const capabilities = (!model.presetModelId || voice) && model.capabilities?.length ? model.capabilities : undefined
 
   return {
     providerId,
@@ -66,7 +81,14 @@ export function toCreateModelDto(
     name: model.name,
     group: model.group,
     ...(capabilities ? { capabilities: [...capabilities] } : {}),
-    ...(resolvedEndpointTypes?.length ? { endpointTypes: [...resolvedEndpointTypes] } : {}),
+    ...(resolvedEndpointTypes && (resolvedEndpointTypes.length || voice)
+      ? { endpointTypes: [...resolvedEndpointTypes] }
+      : {}),
+    ...(voice && {
+      inputModalities: model.inputModalities,
+      outputModalities: model.outputModalities,
+      supportsStreaming: model.supportsStreaming
+    }),
     // Discovered rather than registry-supplied for local providers — Ollama's window comes from
     // `/api/show`, and dropping it here leaves the row without one, so no `num_ctx` is ever sent.
     ...(model.contextWindow ? { contextWindow: model.contextWindow } : {})
@@ -132,11 +154,16 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
     }
 
     const merged = { ...base }
+    // The provider's voice protocol classification takes precedence over catalog defaults.
+    const voice = hasVoiceClassification(base)
     // Fetchers use the raw id when the API has no display name; only then use the registry name.
     const keepFetchedName = !!base.name && base.name !== base.apiModelId
 
     for (const field of REGISTRY_FIELDS) {
-      if (field === 'endpointTypes' && base.endpointTypes?.length) {
+      if (voice && (field === 'capabilities' || field === 'inputModalities' || field === 'outputModalities')) {
+        continue
+      }
+      if (field === 'endpointTypes' && (base.endpointTypes?.length || voice)) {
         continue
       }
       if (field === 'name' && keepFetchedName) {
