@@ -2,7 +2,6 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AiStreamOpenRequest } from '@shared/ai/transport'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 // ── Service mocks ────────────────────────────────────────────────────
 
@@ -25,11 +24,6 @@ vi.mock('@main/data/services/TemporaryChatService', () => ({
 const getAgentMock = vi.fn()
 vi.mock('@data/services/AgentService', () => ({
   agentService: { getAgent: getAgentMock }
-}))
-
-const getAssistantByIdMock = vi.fn()
-vi.mock('@data/services/AssistantService', () => ({
-  assistantDataService: { getById: getAssistantByIdMock }
 }))
 
 const getByKeyMock = vi.fn()
@@ -72,17 +66,22 @@ describe('TemporaryChatContextProvider', () => {
     appendMessageMock.mockReset()
     listMessagesMock.mockReset()
     retainAvatarMock.mockReset()
-    getAssistantByIdMock.mockReset()
     getAgentMock.mockReset()
-    getAgentMock.mockReturnValue(null)
     getByKeyMock.mockReset()
     MockMainPreferenceServiceUtils.resetMocks()
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', 'openai::gpt-4o')
 
     // sensible defaults
     hasTopicMock.mockReturnValue(true)
-    getTopicMock.mockReturnValue({ id: '1', assistantId: 'asst_1' })
-    getAssistantByIdMock.mockReturnValue({ id: 'asst_1', modelId: 'openai::gpt-4o' })
+    getTopicMock.mockReturnValue({ id: '1', assistantId: 'agent-1' })
+    getAgentMock.mockReturnValue({
+      id: 'agent-1',
+      name: 'Agent',
+      type: 'pi-durable',
+      model: 'openai::gpt-4o',
+      mcps: [],
+      knowledgeBaseIds: []
+    })
     getByKeyMock.mockReturnValue({
       id: 'openai::gpt-4o',
       providerId: 'openai',
@@ -131,12 +130,20 @@ describe('TemporaryChatContextProvider', () => {
     )
   })
 
+  it('throws when topic.assistantId does not match any unified agent', async () => {
+    getTopicMock.mockReturnValueOnce({ id: '1', assistantId: 'missing-agent' })
+    getAgentMock.mockReturnValueOnce(null)
+    await expect(provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })).rejects.toThrow(
+      /Agent not found for temporary topic: missing-agent/
+    )
+  })
+
   it('uses the default model preference when topic has no assistantId', async () => {
     getTopicMock.mockReturnValueOnce({ id: '1', assistantId: null })
 
     const prepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
 
-    expect(getAssistantByIdMock).not.toHaveBeenCalled()
+    expect(getAgentMock).not.toHaveBeenCalled()
     expect(prepared.models[0].modelId).toBe('openai::gpt-4o')
     expect(prepared.models[0].request.assistantId).toBeUndefined()
   })
@@ -146,7 +153,7 @@ describe('TemporaryChatContextProvider', () => {
 
     const prepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
 
-    expect(getAssistantByIdMock).not.toHaveBeenCalled()
+    expect(getAgentMock).not.toHaveBeenCalled()
     expect(prepared.models[0].modelId).toBe('openai::gpt-4o')
     expect(prepared.models[0].request.assistantId).toBeUndefined()
   })
@@ -229,22 +236,29 @@ describe('TemporaryChatContextProvider', () => {
 
   it('retains a captured avatar before prepareDispatch first yields', async () => {
     const fileId = '019606a0-0000-7000-8000-00000000aa05'
-    getAssistantByIdMock.mockReturnValue({
-      id: 'asst_1',
+    getAgentMock.mockReturnValue({
+      id: 'agent-1',
       name: 'Author',
-      emoji: '🌟',
+      type: 'pi-durable',
+      model: 'openai::gpt-4o',
+      mcps: [],
+      knowledgeBaseIds: [],
       avatarFileId: fileId,
-      modelId: 'openai::gpt-4o'
+      configuration: { avatar: '🌟' }
     })
     const preparing = provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
     expect(retainAvatarMock).toHaveBeenCalledWith('1', fileId)
     await preparing
   })
   it('does not retain an avatar if preparation fails before dispatch', async () => {
-    getAssistantByIdMock.mockReturnValue({
-      id: 'asst_1',
-      avatarFileId: '019606a0-0000-7000-8000-00000000aa05',
-      modelId: 'openai::gpt-4o'
+    getAgentMock.mockReturnValue({
+      id: 'agent-1',
+      name: 'Author',
+      type: 'pi-durable',
+      model: 'openai::gpt-4o',
+      mcps: [],
+      knowledgeBaseIds: [],
+      avatarFileId: '019606a0-0000-7000-8000-00000000aa05'
     })
     listMessagesMock.mockImplementation(() => {
       throw new Error('history failed')
@@ -255,11 +269,11 @@ describe('TemporaryChatContextProvider', () => {
     expect(retainAvatarMock).not.toHaveBeenCalled()
   })
 
-  it('routes tool-free oneShot and non-GenUI temporary chats through ephemeral-pi-durable, while keeping assistant/KB/GenUI chats on default path', async () => {
+  it('routes tool-free oneShot and non-GenUI temporary chats through ephemeral-pi-durable, while keeping KB/GenUI chats on default path', async () => {
     getTopicMock.mockReturnValue({ id: '1', assistantId: null })
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
 
-    // oneShot without assistant or KB -> ephemeral-pi-durable
+    // oneShot without agent or KB -> ephemeral-pi-durable
     const oneShotPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
       hasLiveStream: false
     })
@@ -267,7 +281,7 @@ describe('TemporaryChatContextProvider', () => {
       kind: 'ephemeral-pi-durable'
     })
 
-    // Non-oneShot with GenUI disabled and no assistant/KB -> ephemeral-pi-durable
+    // Non-oneShot with GenUI disabled and no agent/KB -> ephemeral-pi-durable
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', false)
     const noGenUiPrepared = await provider.prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
     expect(noGenUiPrepared.models[0].request.runtime).toEqual({
@@ -292,84 +306,9 @@ describe('TemporaryChatContextProvider', () => {
       { hasLiveStream: false }
     )
     expect(kbPrepared.models[0].request.runtime).toBeUndefined()
-
-    // Assistant-backed temporary chat with NO tools/KB/search/image/browser routes through ephemeral-pi-durable
-    getTopicMock.mockReturnValue({ id: '1', assistantId: 'asst_prompt_only' })
-    getAssistantByIdMock.mockReturnValue({
-      id: 'asst_prompt_only',
-      prompt: 'Respond succinctly.',
-      modelId: 'openai::gpt-4o',
-      mcpServerIds: [],
-      knowledgeBaseIds: [],
-      settings: {
-        ...DEFAULT_ASSISTANT_SETTINGS,
-        temperature: 0.3,
-        enableTemperature: true,
-        maxTokens: 1024,
-        enableMaxTokens: true,
-        reasoning_effort: 'medium',
-        replyLanguage: { mode: 'custom', language: 'Japanese' }
-      }
-    })
-    const promptOnlyPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
-      hasLiveStream: false
-    })
-    expect(promptOnlyPrepared.models[0].request.runtime).toEqual({
-      kind: 'ephemeral-pi-durable',
-      instructions: 'Respond succinctly.',
-      temperature: 0.3,
-      maxOutputTokens: 1024,
-      effectiveLanguage: 'Japanese'
-    })
-    expect(promptOnlyPrepared.models[0].request.reasoningEffort).toBe('medium')
-
-    // replyLanguage: { mode: 'off' } omits effectiveLanguage
-    getAssistantByIdMock.mockReturnValue({
-      id: 'asst_lang_off',
-      prompt: 'Respond succinctly.',
-      modelId: 'openai::gpt-4o',
-      mcpServerIds: [],
-      knowledgeBaseIds: [],
-      settings: {
-        ...DEFAULT_ASSISTANT_SETTINGS,
-        replyLanguage: { mode: 'off' }
-      }
-    })
-    const langOffPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
-      hasLiveStream: false
-    })
-    expect(langOffPrepared.models[0].request.runtime).toEqual({
-      kind: 'ephemeral-pi-durable',
-      instructions: 'Respond succinctly.'
-    })
-
-    // Assistant with webSearch enabled stays on default streamSdkText path
-    getAssistantByIdMock.mockReturnValue({
-      id: 'asst_search',
-      prompt: 'Search.',
-      modelId: 'openai::gpt-4o',
-      mcpServerIds: [],
-      knowledgeBaseIds: [],
-      settings: {
-        ...DEFAULT_ASSISTANT_SETTINGS,
-        enableWebSearch: true
-      }
-    })
-    const searchAssistantPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
-      hasLiveStream: false
-    })
-    expect(searchAssistantPrepared.models[0].request.runtime).toBeUndefined()
-
-    // Partial assistant mock (no settings) stays safely on default path
-    getTopicMock.mockReturnValue({ id: '1', assistantId: 'asst_1' })
-    getAssistantByIdMock.mockReturnValue({ id: 'asst_1', modelId: 'openai::gpt-4o' })
-    const assistantPrepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
-      hasLiveStream: false
-    })
-    expect(assistantPrepared.models[0].request.runtime).toBeUndefined()
   })
 
-  it('resolves unified agents ahead of legacy assistants, wiring snapshot, context window, and ephemeral-pi-durable', async () => {
+  it('wires unified agent snapshot, context window, and ephemeral-pi-durable', async () => {
     const fileId = '019606a0-0000-7000-8000-00000000aa99'
     getTopicMock.mockReturnValue({ id: '1', assistantId: 'agent-1' })
     getAgentMock.mockReturnValue({
@@ -399,7 +338,6 @@ describe('TemporaryChatContextProvider', () => {
       hasLiveStream: false
     })
 
-    expect(getAssistantByIdMock).not.toHaveBeenCalled()
     expect(retainAvatarMock).toHaveBeenCalledWith('1', fileId)
     expect(listMessagesMock).toHaveBeenCalledWith('1', 6)
     expect(prepared.models[0].modelId).toBe('openai::gpt-4o')

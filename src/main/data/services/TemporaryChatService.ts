@@ -1,10 +1,9 @@
 /**
  * TemporaryChatService — in-memory backend for temporary chats.
  *
- * A temporary chat behaves like a regular topic + message conversation but
- * never touches SQLite until the user explicitly persists it. Data lives in
- * Maps on the main process and is discarded on delete, persist, or process
- * exit.
+ * A temporary chat behaves like a regular topic + message conversation in memory
+ * and never touches SQLite. Data lives in Maps on the main process and is
+ * discarded on delete or process exit.
  *
  * Simplifications relative to the persistent topic / message API:
  * - Linear messages (no branching / siblings / activeNodeId).
@@ -12,11 +11,9 @@
  * - In-memory lifecycle only (no DB, no FTS5, no pagination).
  */
 
-import { eq, isNull } from 'drizzle-orm'
 import { v4 as uuidv4, v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
-import { topicTable } from '@data/db/schemas/topic'
 import { loggerService } from '@logger'
 import type { Disposable } from '@main/core/lifecycle'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -28,10 +25,7 @@ import type { Topic } from '@shared/data/types/topic'
 import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
 
 import { aiUsageRecordService, mergeMessageUsageProjection } from './AiUsageRecordService'
-import { messageService } from './MessageService'
-import { topicService } from './TopicService'
 import { isConversationActivityRole } from './utils/activityTime'
-import { insertWithOrderKey } from './utils/orderKey'
 
 const logger = loggerService.withContext('TemporaryChatService')
 
@@ -189,9 +183,7 @@ export class TemporaryChatService {
   /**
    * Main-process internal API — test whether a topicId is currently managed
    * by this service. Routing helpers (e.g. TemporaryChatContextProvider)
-   * use this to decide whether the topic lives in memory; after `persist()`
-   * the id survives in SQLite, so routing must fall through to the
-   * persistent path when this returns false.
+   * use this to decide whether the topic lives in memory.
    */
   hasTopic(topicId: string): boolean {
     return this.topics.has(topicId)
@@ -211,99 +203,6 @@ export class TemporaryChatService {
     // structuredClone ensures outer mutation cannot affect the store's arrays.
     // oxlint-disable-next-line no-restricted-globals -- Copy only the selected user-aligned window; callers must not mutate stored message rows.
     return structuredClone(applyMaxMessagesWindow(rows, maxMessages)).map(rowToMessage)
-  }
-
-  persist(topicId: string): { topicId: string; messageCount: number } {
-    // 1. snapshot-and-clear: take the data out of the Maps immediately so that
-    // concurrent handlers can't mutate it while the DB transaction is awaiting.
-    const topic = this.topics.get(topicId)
-    if (!topic) {
-      throw DataApiErrorFactory.notFound('TemporaryTopic', topicId)
-    }
-    const msgs = this.messages.get(topicId) ?? []
-    this.topics.delete(topicId)
-    this.messages.delete(topicId)
-
-    try {
-      const db = application.get('DbService').getDb()
-      db.transaction((tx) => {
-        // 2. Insert the topic with its original in-memory timestamps. Persisting
-        // is storage conversion, not conversation activity.
-        //
-        // `orderKey` is computed via `insertWithOrderKey` so the new persisted
-        // topic lands at the tail of the global live-topic order. The
-        // `?? undefined` pattern used for optional fields converts `null` to
-        // `undefined` so Drizzle omits the column entirely.
-        const assistantId = topic.assistantId ?? undefined
-        insertWithOrderKey(
-          tx,
-          topicTable,
-          {
-            id: topic.id,
-            name: topic.name ?? undefined,
-            assistantId,
-            lastActivityAt: topic.lastActivityAt,
-            createdAt: topic.createdAt,
-            updatedAt: topic.updatedAt
-          },
-          {
-            pkColumn: topicTable.id,
-            scope: isNull(topicTable.deletedAt)
-          }
-        )
-
-        // 3. Create the topic's virtual root, then linearize buffered messages under it:
-        // the first message hangs off the root, then parentId[i] = msgs[i-1].id.
-        const rootId = messageService.createRootMessageTx(tx, topic.id)
-        let prevId: string = rootId
-        for (const m of msgs) {
-          messageService.insertPromotedMessageTx(tx, {
-            id: m.id,
-            topicId: topic.id,
-            parentId: prevId,
-            role: m.role,
-            data: m.data,
-            status: m.status,
-            siblingsGroupId: 0,
-            modelId: m.modelId ?? undefined,
-            messageSnapshot: m.messageSnapshot ?? undefined,
-            stats: m.stats ?? undefined,
-            createdAt: m.createdAt,
-            updatedAt: m.updatedAt
-          })
-          prevId = m.id
-        }
-
-        // 4. Set activeNodeId to the last real message (still the root → no messages, leave null).
-        tx.update(topicTable)
-          .set({
-            activeNodeId: prevId !== rootId ? prevId : null,
-            lastActivityAt: topic.lastActivityAt,
-            updatedAt: topic.updatedAt
-          })
-          .where(eq(topicTable.id, topic.id))
-          .run()
-      })
-    } catch (err) {
-      // Transaction failed: restore the snapshot so the user can retry.
-      this.topics.set(topicId, topic)
-      this.messages.set(topicId, msgs)
-      throw err
-    }
-
-    this.releaseAvatars(topicId)
-    topicService.notifyReadModelChange([topicId], 'membership')
-
-    // Promotion never creates or repairs facts. Rebuild the materialized
-    // projection from the records that were captured while the chat was
-    // temporary.
-    for (const m of msgs) {
-      if (m.role !== 'assistant') continue
-      aiUsageRecordService.refreshMessageProjection({ kind: 'chat', id: m.id })
-    }
-
-    logger.info('Persisted temporary topic', { topicId, messageCount: msgs.length })
-    return { topicId, messageCount: msgs.length }
   }
 
   private assertAcceptableAppendDto(dto: CreateMessageDto): void {

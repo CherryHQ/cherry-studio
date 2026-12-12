@@ -778,11 +778,6 @@ export class MessageService {
     })
   }
 
-  insertPromotedMessageTx(tx: DbOrTx, row: typeof messageTable.$inferInsert & { id: string }): void {
-    tx.insert(messageTable).values(row).run()
-    replaceChatMessageFileRefsTx(tx, row.id, row.data, row.messageSnapshot ?? null)
-  }
-
   /**
    * Create a new sibling of an existing message.
    *
