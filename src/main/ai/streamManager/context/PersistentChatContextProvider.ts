@@ -19,7 +19,7 @@ import {
   COMPACTION_MIN_INPUT_BUDGET,
   CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER
 } from '@main/ai/constants'
-import { collectFileAttachments } from '@main/ai/messages/attachmentRouting'
+import { collectFileAttachments, collectWindowedFileAttachments } from '@main/ai/messages/attachmentRouting'
 import { collectPersistedOutputPaths } from '@main/ai/messages/persistedOutputRendering'
 import { collectRetainedContext, type RetainedContext } from '@main/ai/messages/retainedContext'
 import { providerService } from '@main/data/services/ProviderService'
@@ -40,7 +40,7 @@ import { getKnowledgeBaseIdsFromParts, hasClearContextPart } from '@shared/data/
 import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
 
 import { resolveMinContextWindow } from '../../contextBuild/resolveContextWindow'
-import { resolveInputRoom } from '../../contextBuild/resolveInputRoom'
+import { resolveHardInputCeiling, resolveInputRoom } from '../../contextBuild/resolveInputRoom'
 import { resolveOutputReservation } from '../../contextBuild/resolveOutputReservation'
 import { resolveRequestContextSettings } from '../../contextBuild/resolveRequestContextSettings'
 import { toModelMessages } from '../../messages/messageRules'
@@ -897,6 +897,48 @@ export class PersistentChatContextProvider implements ChatContextProvider {
   }
 
   /**
+   * Emergency sliding-window fallback for #25897: when the estimate still
+   * exceeds the hard ceiling (input room margined for estimator error and
+   * completion headroom) and LLM summarization cannot run or cannot find a
+   * keep boundary, drop oldest turns until it fits. Snaps to a `user` row via
+   * `planKeepBoundary` so the kept suffix never starts mid-exchange; returns
+   * null when even the newest turn plus the preserved prefix exceeds the
+   * ceiling (single-message overflow — served as-is so the failure classifies
+   * with a recovery action). Leading `system` rows are always preserved, so
+   * their cost comes out of the budget first.
+   */
+  private windowRowsToHardCeiling(
+    rows: CompactionRow[],
+    hardCeiling: number,
+    dialect: TokenDialect
+  ): CompactionRow[] | null {
+    if (this.estimateContext(rows, dialect) <= hardCeiling) return rows
+    let sysEnd = 0
+    while (sysEnd < rows.length && rows[sysEnd].role === 'system') sysEnd++
+    const sysTokens = rows.slice(0, sysEnd).reduce((s, r) => s + estimateRowTokens(r, dialect), 0)
+    const suffixBudget = hardCeiling - sysTokens
+    if (suffixBudget < 0) return null
+    const keepIdx = planKeepBoundary(rows.slice(sysEnd), suffixBudget, dialect)
+    // `planKeepBoundary` is relative to the sliced suffix; rebase to `rows`.
+    const rebased = keepIdx === null ? null : keepIdx + sysEnd
+    if (rebased === null) return null
+    const windowed = [...rows.slice(0, sysEnd), ...rows.slice(rebased)]
+    // `planKeepBoundary` keeps the newest user turn even when it alone
+    // exceeds the budget (its compaction floor). For the emergency ceiling
+    // that floor would still send an over-window prompt to the provider, so
+    // verify the full candidate (prefix + suffix) and resolve to no-window
+    // instead — the caller then serves as-is so the failure classifies with a
+    // recovery action (single-message overflow).
+    // Verify with a flat tokenx total, NOT the anchored trigger estimate: a
+    // retained assistant still carries the `contextTokens` measured against
+    // the PRE-TRIM history, so the anchor would charge the dropped prefix
+    // against the candidate and reject a fitting window (then the caller
+    // serves the original over-window history as-is).
+    if (this.estimateTotal(windowed, dialect) > hardCeiling) return null
+    return windowed
+  }
+
+  /**
    * Build the model-facing history for a turn, applying durable compaction.
    * 1. Load the full path and discard rows through the latest explicit clear-context marker.
    * 2. Preserve the remaining rows with ids/roles/compactionSummary.
@@ -947,10 +989,33 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     )
 
     // A user-drawn window, unlike a space-saving fold, must also revoke
-    // read_file / fs_read access to whatever slid out of it.
+    // read_file / fs_read access to whatever slid out of it. Handles stay
+    // stable: recomputing from the trimmed suffix alone would reassign
+    // `(2)` → base when the oldest same-named attachment drops out, so the
+    // windowed allow-list walks the FULL path (dropped rows still reserve
+    // their handles) and only emits surviving rows. A synthetic summary row
+    // (`compaction:<boundaryId>`) represents its folded prefix, so its
+    // prefix stays allow-listed while the summary survives.
     const retainedForWindow = (windowed: CompactionRow[]): RetainedContext => {
-      const servedIds = new Set(windowed.map((r) => r.id))
-      return collectRetainedContext(rawUI.filter((_, i) => servedIds.has(rawMsgs[i].id)))
+      const idToRawIndex = new Map(rawMsgs.map((m, i) => [m.id, i] as const))
+      const survivingRawIndices = new Set<number>()
+      for (const row of windowed) {
+        if (row.id.startsWith('compaction:')) {
+          const boundaryId = row.id.slice('compaction:'.length)
+          const boundaryIdx = idToRawIndex.get(boundaryId)
+          if (boundaryIdx !== undefined) {
+            for (let i = 0; i <= boundaryIdx; i++) survivingRawIndices.add(i)
+          }
+          continue
+        }
+        const idx = idToRawIndex.get(row.id)
+        if (idx !== undefined) survivingRawIndices.add(idx)
+      }
+      const survivingUI = rawUI.filter((_, i) => survivingRawIndices.has(i))
+      return {
+        fileAttachments: collectWindowedFileAttachments(rawUI, (i) => survivingRawIndices.has(i)),
+        persistedOutputPaths: collectPersistedOutputPaths(survivingUI)
+      }
     }
 
     const { contextSettings, compressionModel } = await resolveRequestContextSettings(
@@ -988,6 +1053,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     // in-loop hook so the two triggers cannot disagree on the same history.
     const dialect = resolveRowDialect(models[0])
     const trigger = Math.floor((inputRoom * contextSettings.compress.thresholdPercent) / 100)
+    const hardCeiling = resolveHardInputCeiling(inputRoom, trigger)
     if (this.estimateContext(effective, dialect) <= trigger) {
       return serve(effective)
     }
@@ -996,10 +1062,23 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     const keepIdx = planKeepBoundary(recent, Math.floor(trigger * CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER), dialect)
     // Over-budget-without-compacting edge: when everything in `recent` fits the keep
     // budget yet `effective` still exceeds the trigger (a large prior `oldSummary`),
-    // there is no boundary to snap, so we serve the marker-applied history as-is. Not a
-    // missed compaction — the in-loop `prepareStep` hook owns this case as the second
-    // safety net (see inLoopCompaction; the no-double-compact test pins the interaction).
-    if (keepIdx === null) return serve(effective)
+    // there is no boundary to snap. The in-loop `prepareStep` hook owns this case as
+    // the second safety net — but it can also no-op (single turn, estimator miss),
+    // which is exactly how a 21-token overshoot reached the provider in #25897.
+    // Apply the non-LLM hard-ceiling window here first; if even that cannot find a
+    // boundary (single-message overflow), serve as-is so the failure classifies.
+    if (keepIdx === null) {
+      const windowed = this.windowRowsToHardCeiling(effective, hardCeiling, dialect)
+      if (windowed && windowed !== effective) {
+        logger.info('context hard ceiling exceeded without compact boundary; dropped oldest turns', {
+          topicId,
+          preTokens: this.estimateContext(effective, dialect),
+          postTokens: this.estimateContext(windowed, dialect)
+        })
+        return { messages: windowed.map((r) => this.toServed(r)), retainedContext: retainedForWindow(windowed) }
+      }
+      return serve(effective)
+    }
 
     const boundary = recent[keepIdx - 1] // real row before the kept user row
 
@@ -1068,6 +1147,10 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       if (!summary) {
         logger.warn('durable compaction yielded empty summary; serving marker-applied history', { topicId })
         skip()
+        const windowed = this.windowRowsToHardCeiling(effective, hardCeiling, dialect)
+        if (windowed && windowed !== effective) {
+          return { messages: windowed.map((r) => this.toServed(r)), retainedContext: retainedForWindow(windowed) }
+        }
         return serve(effective)
       }
       messageService.setCompactionSummary(boundary.id, summary)
@@ -1076,7 +1159,28 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         summaryRow(boundary.id, summary, manifestHandles(d + keepIdx), manifestPaths(d + keepIdx)),
         ...recent.slice(keepIdx)
       ]
-      settle({ postTokens: this.estimateContext(served, dialect), foldedCount: keepIdx, summary })
+      const postTokens = this.estimateContext(served, dialect)
+      // A fold that still leaves the prompt over the hard ceiling (small-margin
+      // overshoot with an insufficient summary) must not be sent as-is — window
+      // it further before returning. Single-message overflow returns null and
+      // falls through to serve-as-is (classified downstream).
+      if (postTokens > hardCeiling) {
+        const windowed = this.windowRowsToHardCeiling(served, hardCeiling, dialect)
+        if (windowed && windowed !== served) {
+          logger.info('compacted history still over hard ceiling; dropped oldest turns', {
+            topicId,
+            preTokens,
+            postTokens,
+            ceiling: hardCeiling
+          })
+          settle({ postTokens: this.estimateContext(windowed, dialect), foldedCount: keepIdx, summary })
+          return {
+            messages: windowed.map((r) => this.toServed(r)),
+            retainedContext: retainedForWindow(windowed)
+          }
+        }
+      }
+      settle({ postTokens, foldedCount: keepIdx, summary })
       return serve(served)
     } catch (error) {
       logger.warn('durable compaction failed; serving marker-applied history', { topicId, error })
@@ -1087,6 +1191,10 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         startedAt,
         completedAt: new Date().toISOString()
       })
+      const windowed = this.windowRowsToHardCeiling(effective, hardCeiling, dialect)
+      if (windowed && windowed !== effective) {
+        return { messages: windowed.map((r) => this.toServed(r)), retainedContext: retainedForWindow(windowed) }
+      }
       return serve(effective)
     }
   }

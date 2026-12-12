@@ -120,6 +120,37 @@ export function collectFileAttachments(messages: UIMessage[] | undefined): FileA
   return refs
 }
 
+/**
+ * Windowed allow-list that preserves the full-pass handles (#25897).
+ *
+ * Recomputing `collectFileAttachments` from a trimmed suffix reassigns
+ * handles: if the first of three same-named attachments drops out, the old
+ * `(2)` handle would resolve to the third file. Walk the FULL message list
+ * in order so dropped attachments still reserve their handles, but only emit
+ * refs for surviving messages.
+ */
+export function collectWindowedFileAttachments(
+  messages: UIMessage[] | undefined,
+  isSurviving: (index: number) => boolean
+): FileAttachmentRef[] {
+  const refs: FileAttachmentRef[] = []
+  const used = new Set<string>()
+  for (let i = 0; i < (messages ?? []).length; i++) {
+    const message = (messages ?? [])[i]
+    const composerFileTokenIds = collectComposerFileTokenIds(message)
+    for (const part of message.parts ?? []) {
+      if (part.type !== 'file') continue
+      const fileEntryId = readCherryMeta(part)?.fileEntryId
+      if (!fileEntryId) continue
+      if (!isActiveManagedFilePart(part, composerFileTokenIds)) continue
+      const displayName = part.filename ?? 'file'
+      const handle = uniqueHandle(displayName.trim() || 'file', used)
+      if (isSurviving(i)) refs.push({ fileEntryId, handle, displayName })
+    }
+  }
+  return refs
+}
+
 export interface PrepareChatContext {
   /** Allow-list with unique handles (from `collectFileAttachments`) — source of the model-facing name. */
   attachments: ReadonlyArray<FileAttachmentRef>

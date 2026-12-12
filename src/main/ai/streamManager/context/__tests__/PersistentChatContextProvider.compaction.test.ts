@@ -887,6 +887,120 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     }
   })
 
+  it('2f. hard ceiling windows oldest turns when summarization fails over budget (#25897)', async () => {
+    // Window 4000 → trigger 3200, hard ceiling max(3200, 3600) = 3600.
+    // History ~5000 tokens: over both. Summarizer fails → non-LLM fallback
+    // must drop oldest turns so the provider never sees an over-window prompt.
+    const BIG = 'word '.repeat(1000)
+    const path = [
+      fakeMsg('u1', 'user', BIG),
+      fakeMsg('a1', 'assistant', BIG),
+      fakeMsg('u2', 'user', BIG),
+      fakeMsg('a2', 'assistant', BIG),
+      fakeMsg('u3', 'user', BIG)
+    ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('compressor unavailable'))
+
+    const { messages } = await makeHistory('u3')
+
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    const ids = messages.map((m) => m.id)
+    // Oldest history dropped, current question kept.
+    expect(ids).not.toContain('u1')
+    expect(ids).not.toContain('a1')
+    expect(ids).toContain('u3')
+  })
+
+  it('2g. custom 72192-token window with 72213-token history windows instead of sending as-is (#25897)', async () => {
+    // Exact issue shape: DaisyRose 27B declares 72192, prompt reaches 72213
+    // (21 over). Trigger 57753, hard ceiling 64972 — both exceeded.
+    // Summarizer fails → fallback windows to the hard ceiling.
+    const path = [
+      fakeMsg('u1', 'user', 'word '.repeat(30_000)),
+      fakeMsg('a1', 'assistant', 'word '.repeat(20_000)),
+      fakeMsg('u2', 'user', 'word '.repeat(22_213))
+    ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('compressor unavailable'))
+
+    const { messages } = await makeHistory('u2', [DEFAULT_MODEL_ID], { contextWindow: 72_192 })
+
+    const ids = messages.map((m) => m.id)
+    expect(ids).not.toContain('u1')
+    expect(ids).toContain('u2')
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+  })
+
+  it('2h. hard-ceiling window preserves raw-path handles when the oldest same-named attachment drops out (#25897)', async () => {
+    // Three same-named attachments: full pass handles are
+    // `report.pdf`, `report.pdf (2)`, `report.pdf (3)`. The ceiling drops u1,
+    // so recomputing from the suffix alone would reassign `(2)` → base and
+    // let a reference to the second file resolve to the third.
+    const BIG = 'word '.repeat(1000)
+    const withFile = (msg: Record<string, unknown>, entryId: string) => {
+      ;(msg.data as { parts: unknown[] }).parts.push({
+        type: 'file',
+        mediaType: 'text/plain',
+        url: `file:///tmp/${entryId}.pdf`,
+        filename: 'report.pdf',
+        providerMetadata: { cherry: { fileEntryId: entryId } }
+      })
+      return msg
+    }
+    const path = [
+      withFile(fakeMsg('u1', 'user', BIG), 'fe-1'),
+      fakeMsg('a1', 'assistant', BIG),
+      withFile(fakeMsg('u2', 'user', BIG), 'fe-2'),
+      fakeMsg('a2', 'assistant', BIG),
+      withFile(fakeMsg('u3', 'user', BIG), 'fe-3')
+    ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('compressor unavailable'))
+
+    const { messages, prepared } = await makeHistory('u3')
+
+    const ids = messages.map((m) => m.id)
+    expect(ids).not.toContain('u1')
+    expect(ids).toContain('u3')
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    // Survivors keep their full-pass handles, not the trimmed-suffix reassignment.
+    expect(prepared.models[0].request.retainedContext?.fileAttachments).toEqual([
+      { fileEntryId: 'fe-2', handle: 'report.pdf (2)', displayName: 'report.pdf' },
+      { fileEntryId: 'fe-3', handle: 'report.pdf (3)', displayName: 'report.pdf' }
+    ])
+  })
+
+  it('2i. hard-ceiling verification ignores the pre-trim usage anchor when summarization fails (#25897)', async () => {
+    // Window 4000 → trigger 3200, hard ceiling max(3200, 3600) = 3600.
+    // a2 is tiny but carries contextTokens = 5000 measured against the FULL
+    // history, so the anchored estimate is 5000 + u3 (~1000) = ~6000. The
+    // tokenx-fitting window [u2, a2, u3] (~2000) must still be served: the
+    // anchor describes the dropped prefix, not the candidate.
+    const BIG = 'word '.repeat(1000)
+    const path = [
+      fakeMsg('u1', 'user', BIG),
+      fakeMsg('a1', 'assistant', BIG),
+      fakeMsg('u2', 'user', BIG),
+      fakeMsgWithContextTokens('a2', 'assistant', 'ok', 5000),
+      fakeMsg('u3', 'user', BIG)
+    ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('compressor unavailable'))
+
+    const { messages } = await makeHistory('u3')
+
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    // The anchored estimate (~6000) exceeds the ceiling, but the flat total
+    // of the trimmed candidate (~2000) fits — so the window is served
+    // instead of the original over-window history.
+    expect(messages.map((m) => m.id)).toEqual(['u2', 'a2', 'u3'])
+  })
+
   it('3. existing marker, under budget → apply marker, no new summarization', async () => {
     // a1 has a compactionSummary → applyDeepestMarker replaces [u1,a1] with [summary(a1)].
     // Resulting effective = [summary(a1), u2, a2, u3] — well under 3200 token threshold.

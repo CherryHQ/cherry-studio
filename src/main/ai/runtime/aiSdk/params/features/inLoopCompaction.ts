@@ -41,7 +41,7 @@ import {
   CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER
 } from '@main/ai/constants'
 import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow'
-import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
+import { resolveHardInputCeiling, resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
 import { omitCompactedAnthropicThinking, usesAnthropicMessagesSdk } from '@main/ai/messages/anthropicThinking'
 import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
@@ -142,6 +142,69 @@ export function computeKeepRecentTurns(messages: ModelMessage[], keepBudget: num
     if (acc >= keepBudget) break
   }
   return Math.max(turns, 1)
+}
+
+/**
+ * Find the earliest `user` index whose suffix fits `budget` (#25897).
+ *
+ * Strict variant of `planKeepBoundary` for the hard-ceiling fallback: walks
+ * from the tail accumulating per-message estimates, snapping only to `user`
+ * rows so the kept suffix never starts mid-exchange (assistant/tool
+ * fragments are dropped with the older turn they belong to). Leading
+ * `system` messages are always preserved by the caller, so their cost comes
+ * out of the budget first. Returns null when no safe window exists — either
+ * the whole prompt already fits (caller checks first), the preserved prefix
+ * alone exceeds the budget, or even the newest turn plus prefix exceeds it
+ * (single-message overflow: the caller serves as-is so the failure
+ * classifies with a recovery action). Unlike the compaction planner there
+ * is deliberately no latest-user floor: returning an over-budget window
+ * would still hit the provider 400 the ceiling exists to prevent.
+ */
+export function planModelMessageKeepStart(
+  messages: ModelMessage[],
+  budget: number,
+  dialect: TokenDialect
+): number | null {
+  let sysEnd = 0
+  while (sysEnd < messages.length && messages[sysEnd].role === 'system') sysEnd++
+  const sysTokens = messages.slice(0, sysEnd).reduce((s, m) => s + estimateMessageTokens(m, dialect), 0)
+  const suffixBudget = budget - sysTokens
+  if (suffixBudget < 0) return null
+  let acc = 0
+  let keepStart: number | null = null
+  for (let i = messages.length - 1; i >= sysEnd; i--) {
+    acc += estimateMessageTokens(messages[i], dialect)
+    if (acc > suffixBudget) break
+    if (messages[i].role === 'user') keepStart = i
+  }
+  if (keepStart === null || keepStart === sysEnd) return null
+  return keepStart
+}
+
+/**
+ * Emergency sliding-window fallback for #25897: drop oldest turns until the
+ * estimate fits `hardCeiling`. Cuts only at `user` boundaries (via
+ * `planModelMessageKeepStart`) so tool-call atomicity is preserved. Returns
+ * the same array when already under budget, a new windowed array when turns
+ * were dropped, or null when even the newest turn alone exceeds the ceiling.
+ */
+export function windowModelMessagesToHardCeiling(
+  messages: ModelMessage[],
+  hardCeiling: number,
+  dialect: TokenDialect
+): ModelMessage[] | null {
+  if (estimateModelMessages(messages, dialect) <= hardCeiling) return messages
+  const keepStart = planModelMessageKeepStart(messages, hardCeiling, dialect)
+  if (keepStart === null) return null
+  let sysEnd = 0
+  while (sysEnd < messages.length && messages[sysEnd].role === 'system') sysEnd++
+  const windowed = [...messages.slice(0, sysEnd), ...messages.slice(keepStart)]
+  // The planner works in suffix estimates; re-verify the full candidate
+  // (prefix + suffix) before handing it to the provider — estimator drift
+  // must resolve to no-window (served as-is, classified downstream), never
+  // to an over-budget send.
+  if (estimateModelMessages(windowed, dialect) > hardCeiling) return null
+  return windowed
 }
 
 export const inLoopCompactionFeature: RequestFeature = {
@@ -259,6 +322,10 @@ export const inLoopCompactionFeature: RequestFeature = {
     )
     const trigger = Math.floor((inputRoom * scope.contextSettings.compress.thresholdPercent) / 100)
     const keepBudget = Math.floor(trigger * CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER)
+    // Emergency hard ceiling for #25897: the trigger starts LLM summarization,
+    // but summarization can fail, no-op, or miss the estimator — without a
+    // non-LLM fallback a 21-token overshoot still reaches the provider.
+    const hardCeiling = resolveHardInputCeiling(inputRoom, trigger)
     // The trigger/keep budgets above belong to the REQUEST model (they describe
     // the chat history it must fit), but the summarize call is issued against
     // the compressor, so its own budget must come from the compressor's window.
@@ -290,7 +357,34 @@ export const inLoopCompactionFeature: RequestFeature = {
         const candidate = foldCache
           ? [...foldCache.compactedPrefix, ...messages.slice(foldCache.consumedCount)]
           : messages
-        if (compactionDisabled) return foldCache ? { messages: candidate } : undefined
+        const applyHardCeilingFallback = (
+          messagesToWindow: ModelMessage[],
+          baseEstimate: number
+        ): { messages: ModelMessage[] } | undefined => {
+          if (baseEstimate <= hardCeiling) return undefined
+          const windowed = windowModelMessagesToHardCeiling(messagesToWindow, hardCeiling, dialect)
+          if (!windowed || windowed === messagesToWindow) return undefined
+          const windowedTokens = estimateModelMessages(windowed, dialect)
+          logger.info('context hard ceiling exceeded; dropped oldest turns (in-loop fallback)', {
+            preTokens: baseEstimate,
+            postTokens: windowedTokens,
+            ceiling: hardCeiling
+          })
+          foldCache = { consumedCount: messages.length, compactedPrefix: windowed, prefixTokens: windowedTokens }
+          return { messages: windowed }
+        }
+        if (compactionDisabled) {
+          // The LLM summarizer is off for this request, but the non-LLM
+          // hard-ceiling window stays active: a first failure can land between
+          // trigger and ceiling (foldCache still empty) and a later tool
+          // result can push the prompt over the ceiling.
+          const disabledEstimate = foldCache
+            ? foldCache.prefixTokens + estimateModelMessages(messages.slice(foldCache.consumedCount), dialect)
+            : estimatePromptTokens(messages, steps, dialect)
+          return (
+            applyHardCeilingFallback(candidate, disabledEstimate) ?? (foldCache ? { messages: candidate } : undefined)
+          )
+        }
         // Compact only when strictly over the trigger (`<=` is a no-op), matching the
         // turn-start comparison so the two paths never disagree at estimate === trigger.
         // Once a fold is active the usage anchor covers the ORIGINAL prompt and would
@@ -346,7 +440,7 @@ export const inLoopCompactionFeature: RequestFeature = {
             startedAt,
             completedAt: new Date().toISOString()
           })
-          return foldCache ? { messages: candidate } : undefined
+          return applyHardCeilingFallback(candidate, estimate) ?? (foldCache ? { messages: candidate } : undefined)
         }
         // `compactModelMessages` returns the SAME reference when there was nothing old
         // enough to summarize or the summarizer produced no text. Settling that as `done`
@@ -360,13 +454,39 @@ export const inLoopCompactionFeature: RequestFeature = {
             startedAt,
             completedAt: new Date().toISOString()
           })
-          return foldCache ? { messages: candidate } : undefined
+          return applyHardCeilingFallback(candidate, estimate) ?? (foldCache ? { messages: candidate } : undefined)
         }
         if (usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope)) {
           compacted = omitCompactedAnthropicThinking(compacted)
         }
         const completedAt = new Date().toISOString()
         const postTokens = estimateModelMessages(compacted, dialect)
+        // A fold that still leaves the prompt over the hard ceiling (small-margin
+        // overshoot with an insufficient summary) must not be sent as-is.
+        if (postTokens > hardCeiling) {
+          const windowed = windowModelMessagesToHardCeiling(compacted, hardCeiling, dialect)
+          if (windowed && windowed !== compacted) {
+            const windowedTokens = estimateModelMessages(windowed, dialect)
+            logger.info('compacted prompt still over hard ceiling; dropped oldest turns', {
+              preTokens: estimate,
+              postTokens,
+              windowedTokens,
+              ceiling: hardCeiling
+            })
+            scope.compactionSink?.(anchorId, {
+              status: 'done',
+              phase: 'in-loop',
+              startedAt,
+              completedAt,
+              durationMs: Date.parse(completedAt) - Date.parse(startedAt),
+              preTokens: estimate,
+              postTokens: windowedTokens,
+              foldedCount: Math.max(0, candidate.length - windowed.length)
+            })
+            foldCache = { consumedCount: messages.length, compactedPrefix: windowed, prefixTokens: windowedTokens }
+            return { messages: windowed }
+          }
+        }
         scope.compactionSink?.(anchorId, {
           status: 'done',
           phase: 'in-loop',
