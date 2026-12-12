@@ -157,6 +157,66 @@ describe('systemImageToTextHandler', () => {
       await fs.rm(tempDir, { recursive: true, force: true })
     }
   })
+
+  it('returns empty text when the native binding reports no readable text (#26764)', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'system-ocr-test-'))
+    try {
+      const pngPath = path.join(tempDir, 'blank.png')
+      const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'white' } })
+        .png()
+        .toBuffer()
+      await fs.writeFile(pngPath, bytes)
+
+      vi.mocked(recognize).mockRejectedValueOnce(new Error('No text recognized'))
+
+      const result = await runHandler(
+        FileInfoSchema.parse({
+          path: pngPath,
+          name: 'blank',
+          size: bytes.length,
+          ext: 'png',
+          mime: 'image/png',
+          type: FILE_TYPE.IMAGE,
+          createdAt: 1,
+          modifiedAt: 1
+        })
+      )
+
+      expect(result).toEqual({ kind: 'text', text: '' })
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('rethows genuine OCR failures instead of treating them as blank', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'system-ocr-test-'))
+    try {
+      const pngPath = path.join(tempDir, 'scan.png')
+      const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } })
+        .png()
+        .toBuffer()
+      await fs.writeFile(pngPath, bytes)
+
+      vi.mocked(recognize).mockRejectedValueOnce(new Error('Could not recognize file (0x80070005)'))
+
+      await expect(
+        runHandler(
+          FileInfoSchema.parse({
+            path: pngPath,
+            name: 'scan',
+            size: bytes.length,
+            ext: 'png',
+            mime: 'image/png',
+            type: FILE_TYPE.IMAGE,
+            createdAt: 1,
+            modifiedAt: 1
+          })
+        )
+      ).rejects.toThrow('Could not recognize file')
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true })
+    }
+  })
 })
 
 async function runHandler(file: FileInfo) {
