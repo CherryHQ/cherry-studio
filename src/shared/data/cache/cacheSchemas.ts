@@ -4,6 +4,7 @@ import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
 import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
 import type { LocalAgentSessionOverrides } from '@shared/ai/localAgent'
+import type { MediaAnalysisProgress } from '@shared/ai/mediaAnalysisProgress'
 import type { AiUsageRecordListSortBy, AiUsageRecordSortOrder } from '@shared/data/api/schemas/aiUsageRecords'
 import type { JobProgress, JobSnapshot } from '@shared/data/api/schemas/jobs'
 import type { LocalModelStatusSnapshots } from '@shared/data/presets/localModel'
@@ -147,6 +148,8 @@ export type UseCacheSchema = {
   'chat.multi_select_mode': boolean
   'chat.selected_message_ids': string[]
   'chat.web_search.searching': boolean
+  // An attached audio/video file's local pre-analysis is running, keyed by its composer token source.
+  'chat.composer.media_preparing.${fileTokenSourceId}': boolean
   // Per-topic composer draft. Renderer memory only; app restart discards it.
   'chat.composer_draft.${topicId}': CacheValueTypes.CacheChatComposerDraft
   // Unsent field values of a render_ui call, keyed by message and tool call. Renderer memory only; restart discards them.
@@ -248,6 +251,7 @@ export const DefaultUseCache: UseCacheSchema = {
   'chat.multi_select_mode': false,
   'chat.selected_message_ids': [],
   'chat.web_search.searching': false,
+  'chat.composer.media_preparing.${fileTokenSourceId}': false,
   'chat.composer_draft.${topicId}': {
     text: '',
     tokens: [],
@@ -351,6 +355,8 @@ export type SharedCacheSchema = {
   'agent.session.task_events.${sessionId}': CacheValueTypes.CacheAgentSessionTaskEvents
   'agent.session.turn_origin.${sessionId}.${messageId}': CacheValueTypes.CacheAgentSessionTurnOrigin
   'message.context.compacting.${messageId}': boolean
+  // Live audio/video analysis stage of a reply whose attachments are being prepared, main -> all windows.
+  'message.media_analysis.${messageId}': MediaAnalysisProgress | null
   'topic.stream.statuses.${topicId}': TopicStatusSnapshotEntry | null
   'composer.followups.${topicId}': ComposerFollowupQueueSnapshot
   'composer.followup_acceptance.${itemId}': ComposerFollowupAcceptance | null
@@ -447,6 +453,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'agent.session.task_events.${sessionId}': {},
   'agent.session.turn_origin.${sessionId}.${messageId}': null,
   'message.context.compacting.${messageId}': false,
+  'message.media_analysis.${messageId}': null,
   'topic.stream.statuses.${topicId}': null,
   'composer.followups.${topicId}': { items: [], paused: false },
   'composer.followup_acceptance.${itemId}': null,

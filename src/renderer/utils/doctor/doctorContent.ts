@@ -89,6 +89,7 @@ const errorCategoryKeys = new Map([
   ['dsh', 'settings.doctor.error_category.dsh'],
   ['knowledge', 'settings.doctor.error_category.knowledge'],
   ['mcp', 'settings.doctor.error_category.mcp'],
+  ['media', 'settings.doctor.error_category.media'],
   ['model', 'settings.doctor.error_category.model'],
   ['network', 'settings.doctor.error_category.network'],
   ['ocr', 'settings.doctor.error_category.ocr'],
