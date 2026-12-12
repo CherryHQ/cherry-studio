@@ -99,6 +99,20 @@ describe('classifyError', () => {
     })
   })
 
+  it('explains a GLM tool-name rejection without suggesting a connection retry', () => {
+    const error = makeError({
+      name: 'StreamError',
+      message: 'Model stream failed: GLM_TOOL_ARGUMENTS_INVALID: unknown function name',
+      streamStage: 'response-stream'
+    })
+
+    expect(classifyError(error)).toEqual({
+      category: 'bad_request',
+      i18nKey: 'error.diagnosis.unknown_tool_name',
+      navTarget: null
+    })
+  })
+
   it.each([
     [
       'stream-banner wrapper',

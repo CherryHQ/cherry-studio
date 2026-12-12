@@ -1776,6 +1776,7 @@
   "error.diagnosis.server": "Serverfehler, bitte später erneut versuchen",
   "error.diagnosis.stream": "Antwort unterbrochen, überprüfen Sie die Netzwerkstabilität oder versuchen Sie es erneut",
   "error.diagnosis.unknown": "Ein Fehler ist aufgetreten",
+  "error.diagnosis.unknown_tool_name": "Der Anbieter hat den Aufruf eines unbekannten Tools abgelehnt. Prüfe die aktivierten Tools oder versuche es mit einem anderen Modell.",
   "error.diagnosis.view_details": "Details anzeigen",
   "error.diagnostic_report.action": "Problem melden",
   "error.diagnostic_report.location": "Ort",

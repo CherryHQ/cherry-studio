@@ -1800,6 +1800,7 @@
   "error.diagnosis.server": "Ошибка сервера, повторите позже",
   "error.diagnosis.stream": "Ответ прерван, проверьте стабильность сети или повторите попытку",
   "error.diagnosis.unknown": "Произошла ошибка",
+  "error.diagnosis.unknown_tool_name": "Поставщик отклонил вызов неизвестного инструмента. Проверьте включённые инструменты или попробуйте другую модель.",
   "error.diagnosis.view_details": "Подробнее",
   "error.diagnostic_report.action": "Сообщить о проблеме",
   "error.diagnostic_report.location": "Место",

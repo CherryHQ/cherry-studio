@@ -1776,6 +1776,7 @@
   "error.diagnosis.server": "서버 오류입니다. 나중에 다시 시도하세요",
   "error.diagnosis.stream": "응답이 중단되었습니다. 네트워크 안정성을 확인하거나 다시 시도하세요",
   "error.diagnosis.unknown": "오류가 발생했습니다",
+  "error.diagnosis.unknown_tool_name": "제공자가 알 수 없는 도구 호출을 거부했습니다. 활성화된 도구를 확인하거나 다른 모델을 사용해 보세요.",
   "error.diagnosis.view_details": "상세 정보 보기",
   "error.diagnostic_report.action": "문제 신고",
   "error.diagnostic_report.location": "위치",
