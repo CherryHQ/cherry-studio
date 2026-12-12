@@ -24,7 +24,7 @@ import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQ
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
-import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
@@ -6656,6 +6656,97 @@ describe('AgentComposer', () => {
     await restore(false)
     expect(mocks.replaceDraft).toHaveBeenCalledWith({ text: 'Queued question', tokens: [] })
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('captures generated text once into an immutable draft attachment and refuses another conversation', async () => {
+    const { unmount } = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const failed = async () => {
+      throw new Error('capture failed')
+    }
+    for (let i = 0; i < 128; i++) {
+      expect(
+        await attachGeneratedText({
+          intentId: String(i),
+          topicId: 'agent-session:session-1',
+          name: 'output.txt',
+          capture: failed
+        })
+      ).toEqual({ kind: 'failed' })
+    }
+    let text = 'original output'
+    const capture = vi.fn(async () => text)
+    expect(
+      await attachGeneratedText({ intentId: 'other', topicId: 'agent-session:other', name: 'output.txt', capture })
+    ).toEqual({ kind: 'unavailable' })
+    expect(capture).not.toHaveBeenCalled()
+    let result
+    await act(async () => {
+      result = await attachGeneratedText({
+        intentId: 'capture',
+        topicId: 'agent-session:session-1',
+        name: 'output.txt',
+        capture
+      })
+    })
+    expect(result).toMatchObject({ kind: 'attached' })
+    text = 'replaced output'
+    await act(async () => {
+      await attachGeneratedText({
+        intentId: 'capture',
+        topicId: 'agent-session:session-1',
+        name: 'output.txt',
+        capture
+      })
+    })
+    expect(mocks.files).toHaveLength(1)
+    const attachment = mocks.files[0]
+    if (!('blob' in attachment) || !(attachment.blob instanceof Blob)) throw new Error('Missing captured text')
+    const capturedBlob = attachment.blob
+    const captured = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(capturedBlob)
+    })
+    expect(captured).toBe('original output')
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('cancels an unfinished generated attachment when its Composer disappears', async () => {
+    const { unmount } = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const pending = Promise.withResolvers<string>()
+    const result = attachGeneratedText({
+      intentId: 'late',
+      topicId: 'agent-session:session-1',
+      name: 'output.txt',
+      capture: () => pending.promise
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    unmount()
+    expect(await result).toEqual({ kind: 'cancelled' })
+    pending.resolve('late output')
+    await Promise.resolve()
+    expect(mocks.files).toEqual([])
   })
 
   it('attaches a file or folder from the file pane once, and only in its own session', async () => {

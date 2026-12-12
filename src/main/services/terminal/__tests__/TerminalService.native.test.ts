@@ -295,12 +295,17 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(created).toEqual([])
   })
 
-  it('starts the configured default shell rather than forcing Bash', async () => {
-    const environment = vi.spyOn(shellEnv, 'getShellEnv').mockResolvedValue({
+  it('preserves the configured user shell and toolchain environment', async () => {
+    const userEnv = {
       PATH: '/usr/bin:/bin',
       HOME: path.join(root, '.context/terminal-test-home'),
-      SHELL: '/bin/zsh'
-    })
+      SHELL: '/bin/zsh',
+      MISE_DATA_DIR: '/user/toolchain'
+    }
+    const environment = vi.spyOn(shellEnv, 'getRawShellEnv').mockResolvedValue(userEnv)
+    const managedEnvironment = vi
+      .spyOn(shellEnv, 'getShellEnv')
+      .mockResolvedValue({ ...userEnv, MISE_DATA_DIR: '/managed/toolchain' })
     try {
       const receipt = await service.createUserTerminal(
         'user-default',
@@ -319,11 +324,14 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
         id: ref.id,
         actor: { kind: 'user' },
         controlRevision: receipt.resource.controlRevision,
-        data: 'printf "USER_ZSH:%s\\n" "$ZSH_VERSION"\n'
+        data: 'printf "USER_ZSH:%s USER_TOOLCHAIN:%s\\n" "$ZSH_VERSION" "$MISE_DATA_DIR"\n'
       })
-      await expect.poll(() => Buffer.from(service.read(ref).data).toString()).toMatch(/USER_ZSH:[0-9]+\.[0-9.]+\r\n/)
+      await expect
+        .poll(() => Buffer.from(service.read(ref).data).toString())
+        .toMatch(/USER_ZSH:[0-9]+\.[0-9.]+ USER_TOOLCHAIN:\/user\/toolchain\r\n/)
     } finally {
       environment.mockRestore()
+      managedEnvironment.mockRestore()
     }
   })
 
@@ -359,12 +367,12 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
         consumedMods: 0,
         composing: false,
         unshiftedCodepoint: 0,
-        text: "printf 'RECONNECTED_INPUT\\n'\r",
+        text: "printf 'RECONNECTED_%s\\n' INPUT\r",
         repeat: false
       }
     })
     expect(sent.kind).toBe('resource')
-    await expect.poll(() => service.readText(ref).output).toMatch(/\r\nRECONNECTED_INPUT\r\n/)
+    await expect.poll(() => service.readText(ref).output).toContain('RECONNECTED_INPUT\r\n')
     await service.closeView(reopened, 'window')
   })
 
@@ -438,6 +446,41 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     await expect.poll(() => stopRequests).toBe(1)
     expect(await service.start(first)).toEqual(a)
     expect(created.length).toBe(1)
+  })
+
+  it('reports unavailable semantic reads after Host retirement without recreating execution or bypassing view ownership', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'retired-read',
+      contextId: 'runtime',
+      bindingId: 'one'
+    })
+    const receipt = await service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('printf RETIRED') })
+    if (receipt.kind !== 'resource') throw new Error('No terminal receipt')
+    await expect.poll(() => service.list(lease.conversationId)[0]?.cleanup).toBe('confirmed')
+    await expect.poll(() => stopRequests).toBe(1)
+    const view = service.openView({ host: receipt.resource.host, id: receipt.resource.id }, 'window')
+    expect(
+      await service.listBlocks(view, 'window', { cursor: null, expectedIndexRevision: null, limit: 32 })
+    ).toMatchObject({
+      kind: 'blocks',
+      blocks: [],
+      cursor: null
+    })
+    expect(
+      await service.readBlock(view, 'window', { blockId: 'old', part: 'output', consistency: { kind: 'latest' } })
+    ).toEqual({ kind: 'unavailable' })
+    expect(
+      await service.setSearch(view, 'window', { queryRevision: 1, scope: { kind: 'terminal' }, needle: 'RETIRED' })
+    ).toMatchObject({ status: 'unavailable', count: 0, matches: [] })
+    expect(
+      await service.navigateSearch(view, 'window', { queryRevision: 1, resultRevision: 0, direction: 'next' })
+    ).toBeNull()
+    await service.closeSearch(view, 'window', 1)
+    await expect(
+      service.readBlock(view, 'other-window', { blockId: 'old', part: 'output', consistency: { kind: 'latest' } })
+    ).rejects.toThrow()
+    expect(created.length).toBe(1)
+    await service.closeView(view, 'window')
   })
 
   it('waits for confirmed old Host exit before admitting its replacement', async () => {

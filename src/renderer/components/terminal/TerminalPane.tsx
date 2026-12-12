@@ -1,14 +1,18 @@
 import { TerminalSquare } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
+import { useRightPanelState } from '@renderer/components/chat/panes/Shell'
 import { ipcApi } from '@renderer/ipc'
+import { attachGeneratedText } from '@renderer/services/EventService'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { TerminalResourceState } from '@shared/types/terminal'
-import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 
 import { TerminalCanvas } from './TerminalCanvas'
+import { TerminalFindBar } from './TerminalFindBar'
 import { useTerminalResources } from './TerminalResourcesProvider'
+import { terminalTextSuffix } from './terminalText'
 
 export function TerminalPane({
   active,
@@ -20,16 +24,15 @@ export function TerminalPane({
 }) {
   const { t } = useTranslation()
   const terminal = useTerminalResources()
+  const panel = useRightPanelState()
   const resource = terminal.resources.find((item) => item.id === terminal.tabs.selectedTerminalId)
-  const cleanup = terminal.cleanupTabs.find((item) => item.id === terminal.selectedCleanupId)
   const lastTerminal = terminal.tabs.terminals
     .filter((item) => !terminal.tabs.hiddenTerminalIds.includes(item.id))
     .at(-1)
   const show = terminal.show
   useEffect(() => {
-    if (active && !terminal.tabs.selectedTerminalId && !terminal.selectedCleanupId && lastTerminal)
-      show(lastTerminal.id, lastTerminal.title)
-  }, [active, terminal.tabs.selectedTerminalId, terminal.selectedCleanupId, lastTerminal, show])
+    if (active && !terminal.tabs.selectedTerminalId && lastTerminal) show(lastTerminal.id, lastTerminal.title)
+  }, [active, terminal.tabs.selectedTerminalId, lastTerminal, show])
   return (
     <div className="flex size-full min-h-0 flex-col bg-background text-foreground">
       {terminal.error && (
@@ -37,20 +40,15 @@ export function TerminalPane({
           {terminal.error}
         </p>
       )}
-      {terminal.cleanup.data?.recoveryFailed && (
-        <p role="alert" className="px-3 py-2 text-xs text-warning">
-          {t('terminal.cleanup.protected')}
-        </p>
-      )}
-      {cleanup ? (
-        <CleanupRecord key={cleanup.id} record={cleanup} />
-      ) : resource ? (
+      {resource ? (
         <>
           {resource.kind === 'pty' && (resource.cleanup !== 'confirmed' || resource.screenAvailable) ? (
             <TerminalCanvas
               key={`${resource.host.generation}:${resource.id}`}
               resource={resource}
+              presentation={terminal.presentation(resource)}
               active={active}
+              resizeSuspended={panel.layoutAnimationPending || panel.paneResizing}
               onResource={terminal.update}
               takeControlOnAttach={terminal.claimId === resource.id}
               onAttached={terminal.clearClaim}
@@ -82,46 +80,6 @@ export function TerminalPane({
   )
 }
 
-function CleanupRecord({ record }: { record: WorkspaceUsageRecord }) {
-  const { t } = useTranslation()
-  const terminal = useTerminalResources()
-  const [status, setStatus] = useState<'confirmed' | 'unconfirmed' | 'unavailable'>('unconfirmed')
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const retry = async () => {
-    setPending(true)
-    try {
-      const result = await ipcApi.request('terminal.cleanup.retry', { id: record.id })
-      setStatus(result.status)
-      await terminal.cleanup.mutate()
-      setError(null)
-    } catch (cause) {
-      setError(String(cause))
-    } finally {
-      setPending(false)
-    }
-  }
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 text-sm">
-      <p role="status" className={status === 'confirmed' ? 'text-muted-foreground' : 'text-warning'}>
-        {t(status === 'confirmed' ? 'terminal.cleanup.confirmed' : 'terminal.cleanup.unconfirmed')}
-      </p>
-      <p className="break-all font-mono text-xs text-muted-foreground">{record.cwd}</p>
-      {status !== 'confirmed' && <p className="text-muted-foreground">{t('terminal.cleanup.protected')}</p>}
-      {error && (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
-      {status !== 'confirmed' && (
-        <Button className="self-start" variant="outline" size="sm" disabled={pending} onClick={() => void retry()}>
-          {t('terminal.retry_close')}
-        </Button>
-      )}
-    </div>
-  )
-}
-
 function TerminalOutput({
   resource,
   active,
@@ -137,6 +95,21 @@ function TerminalOutput({
 }) {
   const { t } = useTranslation()
   const [output, setOutput] = useState('')
+  const [findOpen, setFindOpen] = useState(false)
+  const [needle, setNeedle] = useState('')
+  const [selected, setSelected] = useState(0)
+  const matches = useMemo(() => {
+    if (!needle || new TextEncoder().encode(needle).length > 4096) return []
+    const text = output.replace(/[A-Z]/g, (value) => value.toLowerCase()),
+      find = needle.replace(/[A-Z]/g, (value) => value.toLowerCase())
+    const values: number[] = []
+    let start = 0
+    while ((start = text.indexOf(find, start)) !== -1 && values.length < 2000) {
+      values.push(start)
+      start += find.length
+    }
+    return values
+  }, [output, needle])
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { conversationId, generation } = resource.host
@@ -156,7 +129,11 @@ function TerminalOutput({
         if (stopped) return
         cursor = result.next
         setTruncated((old) => old || result.truncated)
-        setOutput((old) => (old + result.output).slice(-64 * 1024))
+        setOutput((old) => {
+          const retained = terminalTextSuffix(old + result.output)
+          if (retained.truncated) setTruncated(true)
+          return retained.text
+        })
       } catch (cause) {
         if (!stopped) setError(cause instanceof Error ? cause.message : String(cause))
       }
@@ -187,7 +164,80 @@ function TerminalOutput({
     }
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="relative flex min-h-0 flex-1 flex-col"
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+          event.preventDefault()
+          event.stopPropagation()
+          setFindOpen(true)
+        }
+      }}>
+      <div className="flex shrink-0 items-center gap-1 px-2 py-1">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => void navigator.clipboard.writeText(output).catch((cause) => setError(String(cause)))}>
+          {t('terminal.blocks.copy_output')}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() =>
+            void attachGeneratedText({
+              intentId: crypto.randomUUID(),
+              topicId: buildAgentSessionTopicId(conversationId),
+              name: t('terminal.blocks.attachment_name'),
+              capture: async () => {
+                if (!truncated) return output
+                const prefix = `${t('terminal.output_truncated')}\n`
+                return prefix + terminalTextSuffix(output, 64 * 1024 - new TextEncoder().encode(prefix).length).text
+              }
+            })
+              .then((result) => {
+                if (result.kind !== 'attached' && result.kind !== 'cancelled')
+                  setError(t('terminal.blocks.unavailable'))
+              })
+              .catch((cause) => setError(String(cause)))
+          }>
+          {t('terminal.blocks.attach')}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setFindOpen(true)}>
+          {t('terminal.blocks.find')}
+        </Button>
+      </div>
+      {findOpen && (
+        <TerminalFindBar
+          needle={needle}
+          target={{ kind: 'terminal', block: null }}
+          result={{
+            queryRevision: 0,
+            resultRevision: 0,
+            status:
+              new TextEncoder().encode(needle).length > 4096
+                ? 'capacity'
+                : matches.length === 2000
+                  ? 'limited'
+                  : 'caught-up',
+            count: matches.length,
+            selected: matches.length ? { index: selected % matches.length, range: null } : null,
+            matches: [],
+            highlightsLimited: matches.length === 2000,
+            partial: truncated
+          }}
+          onChange={(value) => {
+            setNeedle(value)
+            setSelected(0)
+          }}
+          onNavigate={(direction) => {
+            const next =
+              (selected + (direction === 'next' ? 1 : -1) + Math.max(1, matches.length)) % Math.max(1, matches.length)
+            setSelected(next)
+            document.getElementById(`terminal-output-${resource.id}-${next}`)?.scrollIntoView({ block: 'center' })
+          }}
+          onClose={() => setFindOpen(false)}
+        />
+      )}
       {(resource.cleanup === 'unconfirmed' || resource.process.kind === 'lost') && (
         <p role="alert" className="px-3 py-2 text-xs text-warning">
           {t('terminal.cleanup.protected')}
@@ -201,7 +251,27 @@ function TerminalOutput({
       {truncated && <p className="px-3 py-1 text-xs text-muted-foreground">{t('terminal.output_truncated')}</p>}
       <ScrollArea className="min-h-0 flex-1">
         <pre className="whitespace-pre-wrap break-all p-3 font-mono text-xs" aria-label={t('terminal.output')}>
-          {output}
+          {!needle || !matches.length ? (
+            output
+          ) : (
+            <>
+              {matches.map((index, match) => (
+                <span key={index}>
+                  {output.slice(match === 0 ? 0 : matches[match - 1] + needle.length, index)}
+                  <mark
+                    id={`terminal-output-${resource.id}-${match}`}
+                    className={
+                      match === selected % matches.length
+                        ? 'bg-warning text-warning-foreground'
+                        : 'bg-warning-subtle text-warning-subtle-foreground'
+                    }>
+                    {output.slice(index, index + needle.length)}
+                  </mark>
+                </span>
+              ))}
+              {output.slice(matches[matches.length - 1] + needle.length)}
+            </>
+          )}
         </pre>
       </ScrollArea>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3 py-2">

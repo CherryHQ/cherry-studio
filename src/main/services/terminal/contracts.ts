@@ -7,6 +7,7 @@ import type {
   UtilityProcessStreamFrame,
   UtilityProcessStreamMethod
 } from '@main/core/utilityProcess/types'
+import type { terminalBlockReadInput, terminalSearchInput } from '@shared/ipc/schemas/terminal'
 import type {
   TerminalResourceId,
   TerminalGeneration,
@@ -20,6 +21,10 @@ import type {
   TerminalCaptureRead,
   TerminalReceipt,
   TerminalViewFrame,
+  TerminalBlockRead,
+  TerminalBlockSummary,
+  TerminalSearchProjection,
+  TerminalViewLayout,
   GhosttyKeyInput,
   GhosttyMouseInput,
   GhosttyTheme
@@ -144,8 +149,19 @@ export type TerminalCommand =
       actor: TerminalActor
       controlRevision: number
       promptRevision: number
+      draftRevision: number
       commandId: string
       data: string
+    }
+  | {
+      kind: 'rerun'
+      id: TerminalResourceId
+      actor: TerminalActor
+      controlRevision: number
+      blockId: string
+      contentRevision: number
+      promptRevision: number
+      draftRevision: number
     }
   | {
       kind: 'key'
@@ -227,8 +243,44 @@ export type TerminalHostContract = {
         offset: number
         revision: number | null
         theme?: GhosttyTheme
+        layout?: TerminalViewLayout
       },
       TerminalViewFrame
+    >
+    listBlocks: UtilityProcessMethod<
+      {
+        host: TerminalHostIdentity
+        id: TerminalResourceId
+        viewId: string
+        cursor: string | null
+        expectedIndexRevision: number | null
+        limit: number
+      },
+      | { kind: 'stale' }
+      | { kind: 'blocks'; indexRevision: number; blocks: TerminalBlockSummary[]; cursor: string | null }
+    >
+    readBlock: UtilityProcessMethod<
+      { host: TerminalHostIdentity; id: TerminalResourceId; viewId: string } & z.infer<typeof terminalBlockReadInput>,
+      TerminalBlockRead
+    >
+    setSearch: UtilityProcessMethod<
+      { host: TerminalHostIdentity; id: TerminalResourceId; viewId: string } & z.infer<typeof terminalSearchInput>,
+      TerminalSearchProjection
+    >
+    navigateSearch: UtilityProcessMethod<
+      {
+        host: TerminalHostIdentity
+        id: TerminalResourceId
+        viewId: string
+        queryRevision: number
+        resultRevision: number
+        direction: 'next' | 'previous'
+      },
+      TerminalSearchProjection | null
+    >
+    closeSearch: UtilityProcessMethod<
+      { host: TerminalHostIdentity; id: TerminalResourceId; viewId: string; queryRevision: number },
+      void
     >
     detachView: UtilityProcessMethod<{ host: TerminalHostIdentity; id: TerminalResourceId; viewId: string }, void>
     link: UtilityProcessMethod<
@@ -263,6 +315,7 @@ export function snapshotTerminalResource(state: TerminalResourceState): Terminal
     retention: { ...state.retention },
     shellFacts: state.shellFacts && { ...state.shellFacts },
     command: state.command && { ...state.command },
+    editor: state.editor && { ...state.editor },
     control: snapshotTerminalControl(state.control)
   }
 }

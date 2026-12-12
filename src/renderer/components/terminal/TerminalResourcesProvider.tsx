@@ -7,9 +7,9 @@ import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { TerminalResourceState, TerminalResourceView } from '@shared/types/terminal'
-import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 
 import { useRightPanelActions } from '../chat/panes/Shell'
+import { newTerminalPresentation, type TerminalPresentation } from './terminalBlockLayout'
 
 type TerminalRef = Pick<TerminalResourceView, 'id' | 'host'>
 type TerminalCloseResult = 'closed' | 'unconfirmed' | 'rejected' | 'cancelled'
@@ -21,12 +21,20 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   const [claimId, setClaimId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [closingIds, setClosingIds] = useState<string[]>([])
+  const presentations = useRef(new Map<string, TerminalPresentation>())
+  const presentation = (ref: TerminalRef) => {
+    const key = `${ref.host.generation}:${ref.id}`
+    let value = presentations.current.get(key)
+    if (!value) {
+      value = newTerminalPresentation()
+      presentations.current.set(key, value)
+    }
+    return value
+  }
   const closes = useRef(new Map<string, Promise<TerminalCloseResult>>())
   const [closeIntents, setCloseIntents] = useState<TerminalRef[]>([])
   const [closeError, setCloseError] = useState<{ ref: TerminalRef; message: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [cleanupTabs, setCleanupTabs] = useState<WorkspaceUsageRecord[]>([])
-  const [selectedCleanupId, setSelectedCleanupId] = useState<string | null>(null)
   const [previousSessionId, setPreviousSessionId] = useState(sessionId)
   const currentSession = useRef(sessionId)
   currentSession.current = sessionId
@@ -48,8 +56,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     setCloseIntents([])
     setCloseError(null)
     setError(null)
-    setCleanupTabs([])
-    setSelectedCleanupId(null)
     observed.current = []
   }
   selectedId.current = tabs.selectedTerminalId
@@ -73,9 +79,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     },
     { refreshInterval: active || closeIntents.length ? 500 : 0, dedupingInterval: 200 }
   )
-  const cleanup = useSWR('terminal-cleanup-status', () => ipcApi.request('terminal.cleanup.status', {}), {
-    refreshInterval: active ? 2000 : 0
-  })
   const resources = data?.resources ?? []
   observed.current = resources
   useEffect(() => {
@@ -102,6 +105,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
   }, [data, setTabs])
   const finishClose = useCallback(
     (closed: TerminalRef[]) => {
+      for (const ref of closed) presentations.current.delete(`${ref.host.generation}:${ref.id}`)
       const ids = new Set<string>(closed.map((ref) => ref.id))
       const matches = (ref: TerminalRef) =>
         closed.some((item) => item.id === ref.id && item.host.generation === ref.host.generation)
@@ -154,7 +158,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
           ? [...current.terminals]
           : [...current.terminals, { id, title: `${title ?? t('terminal.title')} ${current.terminals.length + 1}` }]
       }))
-      setSelectedCleanupId(null)
       void mutate()
       panel.requestOpen('terminal', { userInitiated: true })
     },
@@ -273,13 +276,9 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
       }
     }
   }
-  const openCleanup = (record: WorkspaceUsageRecord) => {
-    setCleanupTabs((current) => (current.some((item) => item.id === record.id) ? current : [...current, record]))
-    setSelectedCleanupId(record.id)
-    panel.requestOpen('terminal', { userInitiated: true })
-  }
   return {
     sessionId,
+    presentation,
     resources,
     tabs,
     setTabs,
@@ -293,15 +292,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean) {
     claimId,
     clearClaim: () => setClaimId(null),
     error: error ?? closeError?.message ?? (loadError ? String(loadError) : null),
-    truncated: data?.truncated ?? false,
-    cleanup,
-    cleanupTabs,
-    selectedCleanupId,
-    openCleanup,
-    closeCleanup: (id: string) => {
-      setCleanupTabs((current) => current.filter((item) => item.id !== id))
-      setSelectedCleanupId((current) => (current === id ? null : current))
-    }
+    truncated: data?.truncated ?? false
   }
 }
 
