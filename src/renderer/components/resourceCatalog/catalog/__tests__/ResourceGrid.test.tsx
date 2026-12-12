@@ -1065,6 +1065,34 @@ describe('ResourceCardMenu group binding', () => {
     expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
   })
 
+  it('replaces uninstall with Manage in Plugins for plugin-managed skills', async () => {
+    const user = userEvent.setup()
+    const onManagePlugin = vi.fn()
+    const pluginSkill = createSkillResource()
+    pluginSkill.raw = {
+      ...pluginSkill.raw,
+      source: 'plugin',
+      sourcePluginId: 'acme-tools'
+    }
+
+    render(
+      <ResourceCardMenu
+        resource={pluginSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={onManagePlugin}
+        allGroups={[]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.queryByRole('menuitem', { name: /library.action.uninstall/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ }))
+    await waitFor(() => expect(onManagePlugin).toHaveBeenCalledWith('acme-tools'))
+  })
+
   it('offers archive without permanent deletion for assistant resources', async () => {
     const user = userEvent.setup()
     const resource = createAssistantResource()

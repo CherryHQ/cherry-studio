@@ -132,6 +132,149 @@ describe('OpenAiMessageConverter', () => {
     await expect(generation).rejects.toThrow('file part media type IMAGE/PNG')
   })
 
+  it.each([
+    { label: 'with filename', filename: 'report.pdf', fileData: 'data:;base64,JVBERi0xLjQKJSVFT0Y=' },
+    { label: 'without filename', fileData: 'data:;base64,JVBERi0xLjQKJSVFT0Y=' },
+    {
+      label: 'parameterized uppercase prefix',
+      filename: 'report.pdf',
+      fileData: 'DATA:;charset=UTF-8;BASE64,JVBERi0xLjQKJSVFT0Y='
+    }
+  ])(
+    'forwards media-type-less PDF data URLs ($label) to the OpenAI-compatible provider',
+    async ({ filename, fileData }) => {
+      const request = params({
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'file', file: { ...(filename ? { filename } : {}), file_data: fileData } }]
+          }
+        ]
+      })
+      let sent: unknown
+      const model = createOpenAICompatible({
+        name: 'fixture',
+        baseURL: 'https://example.test/v1',
+        fetch: async (_url, init) => {
+          sent = JSON.parse(String(init?.body))
+          return Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+          })
+        }
+      }).chatModel('fixture')
+
+      const result = await generateText({
+        model,
+        messages: await convertToModelMessages(converter.toUIMessages(request)),
+        maxRetries: 0
+      })
+
+      expect(result.text).toBe('OK')
+      expect(sent).toMatchObject({
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'file',
+                file: {
+                  ...(filename ? { filename } : {}),
+                  file_data: 'data:application/pdf;base64,JVBERi0xLjQKJSVFT0Y='
+                }
+              }
+            ]
+          }
+        ]
+      })
+    }
+  )
+
+  it('normalizes media-type-less PDF data URLs while leaving non-PDF, non-base64, and explicit non-PDF files unchanged', async () => {
+    const pdfBase64 = 'JVBERi0xLjQKJSVFT0Y='
+    const parameterizedPdf = `DATA:;charset=UTF-8;BASE64,${pdfBase64}`
+    const textUrl = 'data:;base64,SGVsbG8='
+    const nonBase64Url = 'data:,%25PDF-1.4%0A%25%25EOF'
+    const request = params({
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'file', file: { filename: 'report.pdf', file_data: parameterizedPdf } },
+            { type: 'file', file: { file_data: `data:;base64,${pdfBase64}` } },
+            { type: 'file', file: { filename: 'report.pdf', file_data: textUrl } },
+            { type: 'file', file: { file_data: textUrl } },
+            { type: 'file', file: { filename: 'notes.txt', file_data: `data:;base64,${pdfBase64}` } },
+            { type: 'file', file: { filename: 'report.pdf', file_data: nonBase64Url } }
+          ]
+        }
+      ]
+    })
+
+    expect(converter.toUIMessages(request)[0]?.parts).toEqual([
+      {
+        type: 'file',
+        filename: 'report.pdf',
+        mediaType: 'application/pdf',
+        url: `data:application/pdf;charset=UTF-8;BASE64,${pdfBase64}`
+      },
+      {
+        type: 'file',
+        filename: undefined,
+        mediaType: 'application/pdf',
+        url: `data:application/pdf;base64,${pdfBase64}`
+      },
+      {
+        type: 'file',
+        filename: 'report.pdf',
+        mediaType: 'application/pdf',
+        url: textUrl
+      },
+      {
+        type: 'file',
+        filename: undefined,
+        mediaType: 'application/octet-stream',
+        url: textUrl
+      },
+      {
+        type: 'file',
+        filename: 'notes.txt',
+        mediaType: 'text/plain',
+        url: `data:;base64,${pdfBase64}`
+      },
+      {
+        type: 'file',
+        filename: 'report.pdf',
+        mediaType: 'application/pdf',
+        url: nonBase64Url
+      }
+    ])
+
+    const model = createOpenAICompatible({
+      name: 'fixture',
+      baseURL: 'https://example.test/v1',
+      fetch: async () => {
+        throw new Error('Unexpected upstream request for a non-PDF file attachment')
+      }
+    }).chatModel('fixture')
+
+    const generation = generateText({
+      model,
+      messages: await convertToModelMessages(
+        converter.toUIMessages(
+          params({
+            messages: [
+              { role: 'user', content: [{ type: 'file', file: { filename: 'report.pdf', file_data: textUrl } }] }
+            ]
+          })
+        )
+      ),
+      maxRetries: 0
+    })
+
+    await expect(generation).rejects.toThrow(UnsupportedFunctionalityError)
+    await expect(generation).rejects.toThrow('file part media type ')
+  })
+
   it('maps a developer message to a system UIMessage instead of dropping it', () => {
     const messages = converter.toUIMessages(params({ messages: [{ role: 'developer', content: 'Be terse.' }] }))
     expect(messages).toHaveLength(1)

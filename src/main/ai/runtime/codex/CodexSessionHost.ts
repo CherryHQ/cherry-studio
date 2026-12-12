@@ -92,6 +92,14 @@ function mapCodexSubagentTaskStatus(status: CodexSubagentStatus): AgentTaskEvent
   }
 }
 
+function resolveCodexApprovalToolName(title: string, input: Record<string, unknown>, trackedToolName?: string): string {
+  if (trackedToolName) return trackedToolName
+  if (typeof input.type === 'string' && input.type.trim()) return input.type.trim()
+  if (title === 'Codex: Command') return 'commandExecution'
+  if (title === 'Codex: File change') return 'fileChange'
+  return title
+}
+
 function buildCodexCanonicalTool(
   itemId: string,
   name: string,
@@ -219,7 +227,8 @@ export class CodexSessionHost extends LocalConnection {
         {
           ...codexProcessHost,
           approve: async ({ itemId, title, input, options }, approvalSignal) => {
-            const canonicalTool = buildCodexCanonicalTool(itemId, title, input)
+            const toolName = resolveCodexApprovalToolName(title, input, this.codexTools.get(itemId)?.name)
+            const canonicalTool = buildCodexCanonicalTool(itemId, toolName, input)
             const decision = await this.approve(itemId, title, input, approvalSignal, {
               approval: { options },
               ...(canonicalTool && { canonicalTool })

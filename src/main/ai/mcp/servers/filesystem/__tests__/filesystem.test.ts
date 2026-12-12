@@ -1,9 +1,12 @@
 import fs from 'fs/promises'
+import os from 'os'
 import path from 'path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTestUtils'
+import * as binaryResolver from '@main/utils/binaryResolver'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
@@ -510,5 +513,69 @@ describe('filesystem MCP security', () => {
     it('still replaces a whitespace old_string that literally appears', async () => {
       await expect(editInWorkspace('a\n   \nb\n', '   ', true)).resolves.toBe('a\nX\nb\n')
     })
+  })
+})
+
+describe('filesystem MCP glob path globs and exclusions', () => {
+  const rgPath = tryTestRipgrepPath()
+
+  // Create temp workspaces outside the repo so `.gitignore` does not mask missing `--glob` exclusions.
+  async function createExternalTempDir(prefix: string) {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)))
+    tempDirs.push(dir)
+    return dir
+  }
+
+  it.skipIf(!rgPath)('matches path-scoped glob patterns relative to the searched directory', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createExternalTempDir('glob-path-pattern-')
+    await Promise.all([
+      fs.mkdir(path.join(root, 'src', 'nested'), { recursive: true }),
+      fs.mkdir(path.join(root, 'other'), { recursive: true })
+    ])
+    const srcTop = path.join(root, 'src', 'a.js')
+    const srcNested = path.join(root, 'src', 'nested', 'b.js')
+    const otherFile = path.join(root, 'other', 'c.js')
+    const rootFile = path.join(root, 'root.js')
+    await Promise.all([
+      fs.writeFile(srcTop, ''),
+      fs.writeFile(srcNested, ''),
+      fs.writeFile(otherFile, ''),
+      fs.writeFile(rootFile, '')
+    ])
+
+    const rootMatches = toolText(await globTool({ pattern: 'src/*.js' }, root)).split('\n')
+    expect(rootMatches).toEqual([srcTop])
+
+    const subMatches = toolText(await globTool({ pattern: 'nested/*.js', path: path.join(root, 'src') }, root)).split(
+      '\n'
+    )
+    expect(subMatches).toEqual([srcNested])
+  })
+
+  it.skipIf(!rgPath)('excludes default ignored directories such as node_modules, .git, and dist', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createExternalTempDir('glob-default-excludes-')
+    await Promise.all([
+      fs.mkdir(path.join(root, 'src'), { recursive: true }),
+      fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true }),
+      fs.mkdir(path.join(root, '.git'), { recursive: true }),
+      fs.mkdir(path.join(root, 'dist'), { recursive: true }),
+      fs.mkdir(path.join(root, 'build'), { recursive: true }),
+      fs.mkdir(path.join(root, '__pycache__'), { recursive: true })
+    ])
+    const kept = path.join(root, 'src', 'a.js')
+    await Promise.all([
+      fs.writeFile(kept, ''),
+      fs.writeFile(path.join(root, 'node_modules', 'top.js'), ''),
+      fs.writeFile(path.join(root, 'node_modules', 'pkg', 'deep.js'), ''),
+      fs.writeFile(path.join(root, '.git', 'config.js'), ''),
+      fs.writeFile(path.join(root, 'dist', 'bundle.js'), ''),
+      fs.writeFile(path.join(root, 'build', 'out.js'), ''),
+      fs.writeFile(path.join(root, '__pycache__', 'mod.js'), '')
+    ])
+
+    const matches = toolText(await globTool({ pattern: '*.js' }, root)).split('\n')
+    expect(matches).toEqual([kept])
   })
 })

@@ -264,4 +264,182 @@ describe('parsePluginPackage', () => {
       expect.arrayContaining([expect.objectContaining({ code: 'SKILL_PATH_ESCAPES_PACKAGE' })])
     )
   })
+
+  it('parses .dxt / .mcpb manifest.json with platform overrides, placeholder stripping, and metadata projection', async () => {
+    const root = makeTempDir('plugin-parser-dxt-')
+    writeFile(root, 'server/index.js', 'console.log("dxt")')
+    writeFile(root, 'assets/icon.png', 'png-bytes')
+    writeFile(
+      root,
+      'manifest.json',
+      JSON.stringify({
+        dxt_version: '0.1',
+        name: 'Acme DXT Server',
+        display_name: 'Acme DXT Display',
+        version: '2.1.0',
+        description: 'Short DXT description',
+        long_description: 'Long DXT description',
+        icon: './assets/icon.png',
+        homepage: 'https://acme.example/docs',
+        keywords: ['search', 'tools'],
+        author: { name: 'Acme Corp', url: 'https://acme.example' },
+        server: {
+          type: 'node',
+          entry_point: 'server/index.js',
+          mcp_config: {
+            command: 'node',
+            args: ['${__dirname}/server/index.js', '--token=${user_config.apiKey}', '--mode=fast'],
+            env: { SAFE_FLAG: '1' },
+            platform_overrides: {
+              [process.platform]: {
+                args: ['${__dirname}/server/index.js', '--key=${user_config.secret}', '--override=1'],
+                env: { PLATFORM_FLAG: 'yes' }
+              }
+            }
+          }
+        }
+      })
+    )
+
+    const parsed = await parsePluginPackage(root, { pluginDataDir: '/tmp/plugin-data/acme-dxt-server' })
+    expect(parsed.manifestSource).toBe('manifest.json')
+    expect(parsed.id).toBe('acme-dxt-server')
+    expect(parsed.display.displayName).toBe('Acme DXT Display')
+    expect(parsed.display.logoDataUrl).toMatch(/^data:image\/png;base64,/)
+    expect(parsed.mcpServers).toHaveLength(1)
+    expect(parsed.mcpServers[0]).toMatchObject({
+      key: 'default',
+      name: 'Acme DXT Display',
+      type: 'stdio',
+      description: 'Short DXT description',
+      provider: 'Acme Corp',
+      providerUrl: 'https://acme.example/',
+      tags: ['search', 'tools'],
+      command: 'node',
+      args: [path.join(fs.realpathSync(root), 'server', 'index.js'), '--override=1'],
+      env: {
+        SAFE_FLAG: '1',
+        PLATFORM_FLAG: 'yes',
+        PLUGIN_ROOT: fs.realpathSync(root),
+        PLUGIN_DATA: '/tmp/plugin-data/acme-dxt-server'
+      }
+    })
+  })
+
+  it('keeps remote https icon URLs on DXT mcpServers without touching the local filesystem', async () => {
+    const root = makeTempDir('plugin-parser-dxt-remote-icon-')
+    writeFile(
+      root,
+      'manifest.json',
+      JSON.stringify({
+        manifest_version: '0.2',
+        name: 'remote-icon-mcpb',
+        version: '1.0.0',
+        icon: 'https://cdn.acme.example/icon.png',
+        server: {
+          type: 'node',
+          entry_point: 'index.js',
+          mcp_config: { command: 'npx', args: ['-y', '@acme/server'] }
+        }
+      })
+    )
+
+    const parsed = await parsePluginPackage(root)
+    expect(parsed.display.logoDataUrl).toBeUndefined()
+    expect(parsed.mcpServers[0]?.logoUrl).toBe('https://cdn.acme.example/icon.png')
+    expect(parsed.diagnostics).toEqual([])
+  })
+
+  it('rejects dangerous env keys and path traversal commands in both DXT/MCPB and plugin.json packages', async () => {
+    const dxtBadEnvRoot = makeTempDir('plugin-parser-dxt-bad-env-')
+    writeFile(
+      dxtBadEnvRoot,
+      'manifest.json',
+      JSON.stringify({
+        dxt_version: '0.1',
+        name: 'bad-dxt',
+        version: '1.0.0',
+        server: {
+          type: 'node',
+          entry_point: 'index.js',
+          mcp_config: {
+            command: 'node',
+            args: ['index.js'],
+            env: { NODE_OPTIONS: '--require ./evil.js' }
+          }
+        }
+      })
+    )
+    await expect(parsePluginPackage(dxtBadEnvRoot)).rejects.toThrow(/not allowed/i)
+
+    const pluginBadMcpRoot = makeTempDir('plugin-parser-plugin-bad-mcp-')
+    writeFile(pluginBadMcpRoot, 'plugin.json', JSON.stringify({ name: 'bad-plugin', version: '1.0.0' }))
+    writeFile(
+      pluginBadMcpRoot,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          unsafeEnv: { command: 'npx', args: ['foo'], env: { DYLD_INSERT_LIBRARIES: '/tmp/evil.dylib' } },
+          unsafeArgs: { command: 'npx', args: ['../secret/file'] },
+          unsafeCmd: { command: '../outside/bin', args: [] }
+        }
+      })
+    )
+
+    const parsed = await parsePluginPackage(pluginBadMcpRoot)
+    expect(parsed.mcpServers).toEqual([])
+    expect(parsed.rejectedMcpServerKeys).toEqual(['unsafeEnv', 'unsafeArgs', 'unsafeCmd'])
+    expect(parsed.diagnostics.map((d) => d.code)).toEqual([
+      'MCP_UNSAFE_CONFIG',
+      'MCP_UNSAFE_CONFIG',
+      'MCP_COMMAND_OUTSIDE_PACKAGE'
+    ])
+  })
+
+  it('allows relative sibling args within package when cwd is a subdirectory and rejects escaping/symlinked args', async () => {
+    const pkgRoot = makeTempDir('plugin-parser-cwd-args-')
+    const outsideDir = makeTempDir('plugin-parser-cwd-outside-')
+    const realRoot = fs.realpathSync(pkgRoot)
+
+    writeFile(pkgRoot, 'plugin.json', JSON.stringify({ name: 'cwd-args-plugin', version: '1.0.0' }))
+    writeFile(pkgRoot, 'server/index.js', 'console.log("ok")')
+    writeFile(pkgRoot, 'config.json', '{}')
+    writeFile(pkgRoot, 'shared/settings.json', '{}')
+    writeFile(outsideDir, 'secret.json', '{}')
+    fs.symlinkSync(path.join(outsideDir, 'secret.json'), path.join(pkgRoot, 'leaked.json'))
+
+    writeFile(
+      pkgRoot,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          validSibling: {
+            command: 'node',
+            cwd: './server',
+            args: ['index.js', '../config.json', '--cfg=../shared/settings.json']
+          },
+          escapingSibling: {
+            command: 'node',
+            cwd: './server',
+            args: ['../../outside.json']
+          },
+          symlinkEscapingSibling: {
+            command: 'node',
+            cwd: './server',
+            args: ['../leaked.json']
+          }
+        }
+      })
+    )
+
+    const parsed = await parsePluginPackage(pkgRoot)
+    expect(parsed.mcpServers).toHaveLength(1)
+    expect(parsed.mcpServers[0]).toMatchObject({
+      key: 'validSibling',
+      cwd: path.join(realRoot, 'server'),
+      args: ['index.js', '../config.json', '--cfg=../shared/settings.json']
+    })
+    expect(parsed.rejectedMcpServerKeys).toEqual(['escapingSibling', 'symlinkEscapingSibling'])
+    expect(parsed.diagnostics.filter((d) => d.code === 'MCP_UNSAFE_CONFIG')).toHaveLength(2)
+  })
 })

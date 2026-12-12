@@ -2005,6 +2005,7 @@ export class AiService extends BaseService {
     const { provider, model, assistant } = this.getProviderAndModel(request)
     const built = await buildAgentParams({
       traceContext: request.usageContext?.traceContext,
+      providerExchangeAttempt: request.usageContext?.providerExchangeAttempt,
       request,
       signal,
       provider,

@@ -55,6 +55,12 @@ function isReasoningMessage(message: string): boolean {
   return !modelSubject || rejection.index < modelSubject.index
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
 /**
  * Classifies a 400 body as rejecting a reasoning parameter. Structured
  * envelopes win: when the provider names the rejected parameter (`error.param`
@@ -71,14 +77,26 @@ function isReasoningRejection(errorText: string): boolean {
     envelope = undefined
   }
 
+  const record =
+    envelope && typeof envelope === 'object' && !Array.isArray(envelope)
+      ? (envelope as Record<string, unknown>)
+      : undefined
+  const errorField = record?.error
   const detail =
-    envelope && typeof envelope === 'object' ? ((envelope as Record<string, unknown>).error ?? envelope) : undefined
+    (errorField && typeof errorField === 'object' && !Array.isArray(errorField)) || nonEmptyString(errorField)
+      ? errorField
+      : record
+
+  if (typeof detail === 'string') {
+    return isReasoningMessage(detail)
+  }
 
   if (detail && typeof detail === 'object') {
-    const param = (detail as Record<string, unknown>).param ?? (detail as Record<string, unknown>).parameter
-    if (typeof param === 'string') return STRUCTURED_PARAM_PATTERN.test(param)
-    const message = (detail as Record<string, unknown>).message
-    if (typeof message === 'string') {
+    const obj = detail as Record<string, unknown>
+    const param = nonEmptyString(obj.param) ?? nonEmptyString(obj.parameter)
+    if (param !== undefined) return STRUCTURED_PARAM_PATTERN.test(param)
+    const message = nonEmptyString(obj.message) ?? nonEmptyString(obj.detail)
+    if (message !== undefined) {
       return isReasoningMessage(message)
     }
   }

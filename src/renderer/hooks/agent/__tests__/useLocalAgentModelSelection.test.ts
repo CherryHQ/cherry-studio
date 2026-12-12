@@ -74,7 +74,7 @@ beforeEach(() => {
       const { targets } = input as { targets: CliConfigTarget[] }
       return {
         files: targets.map((target) => ({ target, path: `/test/${target}`, content: disk.get(target) ?? null }))
-      } as never
+      }
     }
     if (route === 'ai.local_agents.select_model') {
       const selection = input as {
@@ -90,7 +90,7 @@ beforeEach(() => {
           sourceModelId: selection.sourceModelId,
           sourceModelViaGateway: selection.sourceModelViaGateway
         }
-      } as never
+      }
     }
     throw new Error(`Unexpected route ${route}`)
   })
