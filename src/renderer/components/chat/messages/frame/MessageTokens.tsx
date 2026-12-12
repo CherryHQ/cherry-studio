@@ -1,13 +1,13 @@
-import type { FC, MouseEvent } from 'react'
+import type { FC, ReactNode } from 'react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@cherrystudio/ui'
+import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
 import { useInfiniteFlatItems, useInfiniteQuery } from '@renderer/data/hooks/useDataApi'
 
 import { isHiddenPart } from '../blocks/messagePartPresentation'
 import { useMessageParts } from '../blocks/MessagePartsContext'
-import { useMessageListActions, useMessageListMeta } from '../MessageListProvider'
+import { useMessageListMeta } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
 import { getMessageModelTokensPerSecond, getMessageTokenUsage } from './messagePerformance'
 import MessageTokenDetailsCard from './MessageTokenDetailsCard'
@@ -16,35 +16,91 @@ interface MessageTokensProps {
   message: MessageListItem
 }
 
-function UserMessageTokens({ label, onLocate }: { label: string; onLocate: () => void }) {
+function TokenDetailsPopover({
+  label,
+  children,
+  compact = false
+}: {
+  label: string
+  children: ReactNode
+  compact?: boolean
+}) {
+  const { t } = useTranslation()
+  const [mode, setMode] = useState<'closed' | 'preview' | 'pinned'>('closed')
+  const previewTimer = useRef<number | undefined>(undefined)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const contentId = useId()
+  const open = mode !== 'closed'
+
+  const clearPreviewTimer = () => window.clearTimeout(previewTimer.current)
+  useEffect(() => clearPreviewTimer, [])
+
+  const schedulePreview = (visible: boolean) => {
+    clearPreviewTimer()
+    if (mode === 'pinned' || visible === open) return
+    previewTimer.current = window.setTimeout(() => setMode(visible ? 'preview' : 'closed'), visible ? 200 : 100)
+  }
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    clearPreviewTimer()
+    setMode(nextOpen ? 'pinned' : 'closed')
+  }
+
   return (
-    <button
-      type="button"
-      className="message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
-      onClick={onLocate}>
-      {label}
-    </button>
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger
+        ref={trigger}
+        aria-describedby={mode === 'preview' ? contentId : undefined}
+        className="message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+        onPointerEnter={(event) => {
+          if (event.pointerType !== 'touch') schedulePreview(true)
+        }}
+        onPointerLeave={() => schedulePreview(false)}
+        onFocus={() => schedulePreview(true)}
+        onBlur={() => schedulePreview(false)}
+        onClick={(event) => {
+          if (mode !== 'preview') return
+          // A click on a preview pins the existing card instead of toggling it closed.
+          event.preventDefault()
+          handleOpenChange(true)
+          if (event.detail === 0) content.current?.focus({ preventScroll: true })
+        }}>
+        {label}
+      </PopoverTrigger>
+      <PopoverContent
+        ref={content}
+        aria-label={t('chat.message.token_details.usage')}
+        side="top"
+        align="end"
+        sideOffset={8}
+        collisionPadding={12}
+        className={
+          compact
+            ? 'w-fit p-3 text-xs tabular-nums'
+            : 'max-h-(--radix-popover-content-available-height) w-[28rem] max-w-(--radix-popover-content-available-width) overflow-y-auto p-0'
+        }
+        onPointerEnter={clearPreviewTimer}
+        onPointerLeave={() => schedulePreview(false)}
+        onFocus={() => handleOpenChange(true)}
+        onOpenAutoFocus={(event) => {
+          if (mode === 'preview') event.preventDefault()
+        }}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+        onEscapeKeyDown={() => {
+          if (mode === 'pinned') trigger.current?.focus({ preventScroll: true })
+        }}>
+        <div id={contentId}>{children}</div>
+      </PopoverContent>
+    </Popover>
   )
 }
 
-function AssistantMessageTokens({
-  label,
-  message,
-  showThroughput,
-  onLocate
-}: {
-  label: string
-  message: MessageListItem
-  showThroughput: boolean
-  onLocate: () => void
-}) {
+function AssistantTokenDetails({ message, showThroughput }: { message: MessageListItem; showThroughput: boolean }) {
   const [showMoreDetails, setShowMoreDetails] = useState(false)
-  const [isDetailsOpen, setIsDetailsOpen] = useState(false)
-  const [isDetailsDismissed, setIsDetailsDismissed] = useState(false)
-  const contentId = useId()
   const messageKind = useMessageListMeta().aiUsageMessageKind ?? 'chat'
   const { pages, isLoading, isRefreshing, hasNext, loadNext } = useInfiniteQuery('/ai-usage-records', {
-    enabled: isDetailsOpen && message.stats?.runtimeTiming !== undefined,
+    enabled: message.stats?.runtimeTiming !== undefined,
     query: {
       messageKind,
       messageId: message.sourceMessageId ?? message.id,
@@ -54,47 +110,10 @@ function AssistantMessageTokens({
     limit: 200
   })
   const records = useInfiniteFlatItems(pages)
-  const isDetailsVisible = isDetailsOpen && !isDetailsDismissed
   const requestedPageCountRef = useRef(1)
-  const pointerDownPositionRef = useRef<{ x: number; y: number } | undefined>(undefined)
-  const handleDetailsOpenChange = (open: boolean) => {
-    if (open && isDetailsDismissed) return
-    setIsDetailsOpen(open)
-  }
-  const handleMouseDown = (event: MouseEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return
-
-    pointerDownPositionRef.current = { x: event.clientX, y: event.clientY }
-    setIsDetailsDismissed(true)
-    setIsDetailsOpen(false)
-  }
-  const handleMouseBoundary = (event: MouseEvent<HTMLButtonElement>) => {
-    const pointerDownPosition = pointerDownPositionRef.current
-    if (!pointerDownPosition) {
-      setIsDetailsDismissed(false)
-      return
-    }
-
-    const movedDistance = Math.hypot(event.clientX - pointerDownPosition.x, event.clientY - pointerDownPosition.y)
-    if (movedDistance < 2) return
-
-    pointerDownPositionRef.current = undefined
-    setIsDetailsDismissed(false)
-  }
-  const handleLocate = (event: MouseEvent<HTMLButtonElement>) => {
-    if (event.detail === 0) {
-      setIsDetailsDismissed(true)
-      setIsDetailsOpen(false)
-    }
-    onLocate()
-  }
-  const handleBlur = () => {
-    pointerDownPositionRef.current = undefined
-    setIsDetailsDismissed(false)
-  }
 
   useEffect(() => {
-    if (!showMoreDetails || !isDetailsVisible) {
+    if (!showMoreDetails) {
       requestedPageCountRef.current = pages.length
       return
     }
@@ -102,46 +121,22 @@ function AssistantMessageTokens({
 
     requestedPageCountRef.current = pages.length + 1
     loadNext()
-  }, [hasNext, isDetailsVisible, isRefreshing, loadNext, pages.length, showMoreDetails])
+  }, [hasNext, isRefreshing, loadNext, pages.length, showMoreDetails])
 
   return (
-    <HoverCard open={isDetailsVisible} onOpenChange={handleDetailsOpenChange} openDelay={200} closeDelay={100}>
-      <HoverCardTrigger asChild>
-        <button
-          type="button"
-          aria-describedby={isDetailsVisible ? contentId : undefined}
-          className="message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
-          onBlur={handleBlur}
-          onMouseDown={handleMouseDown}
-          onMouseEnter={handleMouseBoundary}
-          onMouseLeave={handleMouseBoundary}
-          onClick={handleLocate}>
-          {label}
-        </button>
-      </HoverCardTrigger>
-      <HoverCardContent
-        id={contentId}
-        side="top"
-        align="end"
-        sideOffset={8}
-        collisionPadding={12}
-        className="w-[28rem] max-w-(--radix-hover-card-content-available-width) p-0">
-        <MessageTokenDetailsCard
-          message={message}
-          showThroughput={showThroughput}
-          records={records}
-          showMoreDetails={showMoreDetails}
-          isLoadingDetails={isLoading || isRefreshing}
-          onShowMoreDetailsChange={setShowMoreDetails}
-        />
-      </HoverCardContent>
-    </HoverCard>
+    <MessageTokenDetailsCard
+      message={message}
+      showThroughput={showThroughput}
+      records={records}
+      showMoreDetails={showMoreDetails}
+      isLoadingDetails={isLoading || isRefreshing}
+      onShowMoreDetailsChange={setShowMoreDetails}
+    />
   )
 }
 
 const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
   const { t, i18n } = useTranslation()
-  const actions = useMessageListActions()
   const parts = useMessageParts(message.id)
   const { aiUsageMessageKind } = useMessageListMeta()
   const stats = message.stats
@@ -179,10 +174,13 @@ const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
     totalTokens === undefined
       ? t(stats?.costs?.length ? 'chat.message.token_details.cost' : 'chat.message.token_details.more_details')
       : t('chat.message.token_details.tokens', { value: compactFormatter.format(totalTokens) })
-  const locateMessage = () => actions.locateMessage?.(message.id, false)
 
-  if (message.role === 'user') {
-    return <UserMessageTokens label={tokenLabel} onLocate={locateMessage} />
+  if (message.role === 'user' && totalTokens !== undefined) {
+    return (
+      <TokenDetailsPopover label={tokenLabel} compact>
+        {t('chat.message.token_details.tokens', { value: decimalFormatter.format(totalTokens) })}
+      </TokenDetailsPopover>
+    )
   }
 
   if (message.role === 'assistant') {
@@ -206,12 +204,9 @@ const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
     const label = throughputLabel ? `${tokenLabel} · ${throughputLabel}` : tokenLabel
 
     return (
-      <AssistantMessageTokens
-        label={label}
-        message={message}
-        showThroughput={showThroughput}
-        onLocate={locateMessage}
-      />
+      <TokenDetailsPopover label={label}>
+        <AssistantTokenDetails message={message} showThroughput={showThroughput} />
+      </TokenDetailsPopover>
     )
   }
 

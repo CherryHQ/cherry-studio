@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
@@ -160,9 +161,7 @@ function openDetails() {
 }
 
 function getDetailsCard() {
-  const card = document.querySelector<HTMLElement>('[data-slot="hover-card-content"]')
-  if (!card) throw new Error('Message token details card was not rendered')
-  return card
+  return screen.getByRole('dialog', { name: 'Token usage' })
 }
 
 function expandMoreDetails() {
@@ -173,11 +172,15 @@ describe('MessageTokens', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  it('renders the user message token total', () => {
-    const { container } = renderWithProvider(createMessage('user', { totalTokens: 42 }))
-    const tokenStats = container.querySelector('.message-tokens')
+  it('opens the exact user message total without navigating to the message', () => {
+    const { locateMessage } = renderWithProvider(createMessage('user', { totalTokens: 12345 }))
+    const trigger = screen.getByRole('button', { name: '12.3K Tokens' })
 
-    expect(tokenStats).toHaveTextContent('42 Tokens')
+    fireEvent.click(trigger)
+
+    expect(locateMessage).not.toHaveBeenCalled()
+    expect(getDetailsCard()).toHaveTextContent('12,345 Tokens')
+    expect(screen.queryByTestId('message-metric-speed')).not.toBeInTheDocument()
   })
 
   it('shows the compact total when throughput is unavailable', () => {
@@ -268,6 +271,15 @@ describe('MessageTokens', () => {
     expect(screen.getByRole('button', { name: 'Cost' })).toBeEnabled()
   })
 
+  it('shows an exact total for replies with no input or output breakdown', () => {
+    const { locateMessage } = renderWithProvider(createMessage('assistant', { totalTokens: 12345 }))
+
+    fireEvent.click(screen.getByRole('button', { name: '12.3K Tokens' }))
+
+    expect(getDetailsCard()).toHaveTextContent('12,345 Tokens')
+    expect(locateMessage).not.toHaveBeenCalled()
+  })
+
   it('shows the frozen model identity, provider display name, and a full local creation time', () => {
     const message = createMessage(
       'assistant',
@@ -318,6 +330,10 @@ describe('MessageTokens', () => {
     expandMoreDetails()
     expect(screen.getByTestId('message-performance-breakdown')).toHaveTextContent('Waiting4s')
     expect(screen.getByTestId('message-performance-breakdown')).toHaveTextContent('Text generation10s')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Less details' }))
+    expect(screen.queryByTestId('message-performance-breakdown')).not.toBeInTheDocument()
+    expect(getDetailsCard()).toBeVisible()
   })
 
   it('keeps reasoning and input composition available as secondary metrics', () => {
@@ -347,7 +363,7 @@ describe('MessageTokens', () => {
     expect(getDetailsCard()).not.toHaveTextContent(/Tokens\/s/)
   })
 
-  it('exposes exact read-only values when the hover-card trigger receives keyboard focus', () => {
+  it('exposes exact read-only values when the token count receives keyboard focus', () => {
     renderWithProvider(
       createMessage('assistant', {
         inputTokens: 100,
@@ -362,82 +378,71 @@ describe('MessageTokens', () => {
     void act(() => vi.advanceTimersByTime(200))
 
     const card = getDetailsCard()
-    expect(trigger).toHaveAttribute('aria-describedby', card.id)
+    expect(trigger).toHaveAttribute('aria-controls', card.id)
     expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('Reasoning25 Tokens')
     expect(within(card).queryByRole('button', { name: 'More details' })).not.toBeInTheDocument()
   })
 
-  it('dismisses pointer-opened details until the pointer deliberately re-enters while keeping locate clicks stable', () => {
-    const message = createMessage('assistant', { totalTokens: 42 })
-    const { locateMessage } = renderWithProvider(message)
-    const trigger = openDetails()
-
-    expect(trigger).toHaveAttribute('data-state', 'open')
-    act(() => trigger.focus())
-
-    fireEvent.mouseDown(trigger, { clientX: 100, clientY: 100 })
-    expect(trigger).toHaveAttribute('data-state', 'closed')
-
-    fireEvent.click(trigger, { detail: 1 })
-    void act(() => vi.advanceTimersByTime(200))
-
-    expect(trigger).toHaveAttribute('data-state', 'closed')
-    expect(trigger).toHaveFocus()
-    expect(trigger).not.toHaveAttribute('aria-describedby')
-    expect(locateMessage).toHaveBeenCalledWith(message.id, false)
+  it('opens details immediately on click and toggles them off without navigating', () => {
+    const { locateMessage } = renderWithProvider(createMessage('assistant', { inputTokens: 35, outputTokens: 7 }))
+    const trigger = screen.getByRole('button', { name: '42 Tokens' })
 
     fireEvent.pointerEnter(trigger)
-    void act(() => vi.advanceTimersByTime(200))
-    expect(trigger).toHaveAttribute('data-state', 'closed')
+    fireEvent.click(trigger)
+    expect(locateMessage).not.toHaveBeenCalled()
+    expect(getDetailsCard()).toHaveTextContent('Input35 Tokens')
+    expect(getDetailsCard()).toHaveTextContent('Output7 Tokens')
 
-    fireEvent.mouseEnter(trigger, { clientX: 100, clientY: 100 })
-    fireEvent.pointerEnter(trigger)
-    void act(() => vi.advanceTimersByTime(200))
-    expect(trigger).toHaveAttribute('data-state', 'closed')
-
-    fireEvent.mouseEnter(trigger, { clientX: 120, clientY: 100 })
-    fireEvent.pointerEnter(trigger)
-    void act(() => vi.advanceTimersByTime(200))
-    expect(trigger).toHaveAttribute('data-state', 'open')
-
-    fireEvent.mouseDown(trigger, { clientX: 120, clientY: 100 })
-    fireEvent.click(trigger, { detail: 1 })
-    expect(locateMessage).toHaveBeenCalledTimes(2)
-  })
-
-  it('keeps details open for non-primary pointer presses', () => {
-    const message = createMessage('assistant', { totalTokens: 42 })
-    const { locateMessage } = renderWithProvider(message)
-    const trigger = openDetails()
-
-    fireEvent.mouseDown(trigger, { button: 1, clientX: 100, clientY: 100 })
-    expect(trigger).toHaveAttribute('data-state', 'open')
-
-    fireEvent.mouseDown(trigger, { button: 2, clientX: 100, clientY: 100 })
-    expect(trigger).toHaveAttribute('data-state', 'open')
+    fireEvent.pointerLeave(trigger)
+    void act(() => vi.advanceTimersByTime(300))
+    expect(getDetailsCard()).toBeVisible()
+    fireEvent.click(trigger)
+    void act(() => vi.advanceTimersByTime(300))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(locateMessage).not.toHaveBeenCalled()
   })
 
-  it('closes details for keyboard activation and reopens after deliberate pointer re-entry without discarding focus', () => {
-    const message = createMessage('assistant', { totalTokens: 42 })
-    const { locateMessage } = renderWithProvider(message)
+  it('keeps the preview open after a click until the user clicks outside', async () => {
+    vi.useRealTimers()
+    const user = userEvent.setup()
+    const { locateMessage } = renderWithProvider(createMessage('assistant', { inputTokens: 42 }))
+    const trigger = screen.getByRole('button', { name: '42 Tokens' })
+    await user.hover(trigger)
+    expect(await screen.findByRole('dialog', { name: 'Token usage' })).toBeVisible()
+
+    await user.click(trigger)
+    await user.unhover(trigger)
+    expect(getDetailsCard()).toBeVisible()
+    expect(locateMessage).not.toHaveBeenCalled()
+
+    await user.click(document.body)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('dismisses the preview when the pointer leaves without clicking', () => {
+    renderWithProvider(createMessage('assistant', { inputTokens: 42 }))
     const trigger = openDetails()
-
-    act(() => trigger.focus())
-    fireEvent.click(trigger, { detail: 0 })
-    void act(() => vi.advanceTimersByTime(200))
-
-    expect(trigger).toHaveAttribute('data-state', 'closed')
-    expect(trigger).toHaveFocus()
-    expect(trigger).not.toHaveAttribute('aria-describedby')
-    expect(locateMessage).toHaveBeenCalledWith(message.id, false)
+    expect(getDetailsCard()).toBeVisible()
 
     fireEvent.pointerLeave(trigger)
-    fireEvent.mouseLeave(trigger)
-    expect(trigger).toHaveFocus()
+    void act(() => vi.advanceTimersByTime(100))
 
-    fireEvent.pointerEnter(trigger)
-    void act(() => vi.advanceTimersByTime(200))
-    expect(trigger).toHaveAttribute('data-state', 'open')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it.each(['{Enter}', ' '])('opens details with %s and dismisses with Escape without navigating', async (key) => {
+    vi.useRealTimers()
+    const user = userEvent.setup()
+    const { locateMessage } = renderWithProvider(createMessage('assistant', { inputTokens: 42 }))
+    const trigger = screen.getByRole('button', { name: '42 Tokens' })
+
+    await user.tab()
+    await user.keyboard(key)
+    expect(locateMessage).not.toHaveBeenCalled()
+    expect(getDetailsCard()).toBeVisible()
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 })
