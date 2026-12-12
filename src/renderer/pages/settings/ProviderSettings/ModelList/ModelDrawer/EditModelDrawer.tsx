@@ -44,6 +44,7 @@ import {
   getModelDrawerMode,
   getProviderChatEndpointTypes,
   inferModelPurpose,
+  MODEL_CHAT_ENDPOINT_TYPES,
   type ModelPurposeFields
 } from './modelPurpose'
 import { ModelPurposeFields as ModelPurposeFieldsControl } from './ModelPurposeFields'
@@ -128,6 +129,9 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const defaultChatEndpoint = providerChatEndpointTypes[0]
   const modelPurpose = inferModelPurpose(purposeFields)
   const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
+  const blocksImageType =
+    mode === 'purpose' &&
+    MODEL_CHAT_ENDPOINT_TYPES.some((endpointType) => endpointType === purposeFields.endpointTypes?.[0])
   const apiModelId = useMemo(() => (model ? getModelApiId(model) : ''), [model])
   const savedClassification = useMemo(() => getInitialModelClassification(model), [model])
   const hasClassificationChanges = !areModelClassificationsEqual(classification, savedClassification)
@@ -357,12 +361,16 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const handleResetClassification = useCallback(() => {
     const nextClassification = {
       ...savedClassification,
+      primaryType:
+        blocksImageType && savedClassification.primaryType === 'image'
+          ? classification.primaryType
+          : savedClassification.primaryType,
       capabilities: new Set(savedClassification.capabilities),
       inputModalities: new Set(savedClassification.inputModalities)
     }
     setClassification(nextClassification)
     autoSave({ classification: nextClassification })
-  }, [autoSave, savedClassification])
+  }, [autoSave, classification.primaryType, blocksImageType, savedClassification])
 
   if (!provider || !model) {
     return <ProviderSettingsDrawer open={open} onClose={onClose} title={t('models.edit')} />
@@ -491,6 +499,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 <ModelClassificationControls
                   value={classification}
                   hasChanges={hasClassificationChanges}
+                  disabledPrimaryTypes={blocksImageType ? ['image'] : undefined}
                   onPrimaryTypeChange={handlePrimaryTypeChange}
                   onCapabilityToggle={handleToggleCapability}
                   onInputModalityToggle={handleToggleInputModality}

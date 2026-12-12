@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
+import { isGatewayRoutableModel } from '@shared/utils/model'
 
 import AddModelDrawer from '../ModelDrawer/AddModelDrawer'
 import EditModelDrawer from '../ModelDrawer/EditModelDrawer'
@@ -433,52 +434,168 @@ describe('Model drawers', () => {
     )
   })
 
-  it('auto-saves an atomic image-generation mapping from the custom model purpose surface', async () => {
-    useProviderMock.mockReturnValue({
-      provider: {
-        id: 'custom-provider',
-        name: 'Custom Provider',
-        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-        endpointConfigs: {
-          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com' }
+  describe('custom model purpose and classification', () => {
+    const chatEndpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const chatModel: Model = {
+      id: 'custom-provider::custom-model',
+      providerId: 'custom-provider',
+      name: 'Custom Model',
+      capabilities: [],
+      endpointTypes: [chatEndpoint],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    const imagePurposes = [
+      { purpose: 'image-generation', endpoint: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, inputModalities: [] },
+      { purpose: 'image-edit', endpoint: ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, inputModalities: [MODALITY.IMAGE] }
+    ]
+    const chatRadio = () => screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.chat\.label/ })
+
+    function openDrawer(model: Model) {
+      return render(<EditModelDrawer providerId={model.providerId} open onClose={vi.fn()} model={model} />)
+    }
+
+    function savedModelsAfter(initialModel: Model) {
+      let model = initialModel
+      return updateModelMock.mock.calls.map(([, , patch]) => {
+        model = { ...model, ...patch }
+        return model
+      })
+    }
+
+    beforeEach(() => {
+      updateModelMock.mockResolvedValue(undefined)
+      useProviderMock.mockReturnValue({
+        provider: {
+          id: chatModel.providerId,
+          name: 'Custom Provider',
+          isEnabled: true,
+          defaultChatEndpoint: chatEndpoint,
+          endpointConfigs: {
+            [chatEndpoint]: { baseUrl: 'https://api.example.com' }
+          }
         }
-      }
+      })
     })
 
-    render(
-      <EditModelDrawer
-        providerId="custom-provider"
-        open
-        onClose={vi.fn()}
-        model={
-          {
-            id: 'custom-provider::image-model',
-            providerId: 'custom-provider',
-            name: 'Image Model',
+    it('blocks a new Image classification for Chat while still saving Reasoning', async () => {
+      const user = userEvent.setup()
+      const drawer = openDrawer(chatModel)
+      const imageType = screen.getByRole('button', { name: 'models.type.image' })
+
+      await user.click(imageType)
+      const writesAfterImageClick = updateModelMock.mock.calls.length
+      await user.click(screen.getByRole('button', { name: 'models.type.reasoning' }))
+
+      const savedModels = savedModelsAfter(chatModel)
+      for (const model of savedModels) {
+        expect(model.endpointTypes).toEqual([chatEndpoint])
+        expect(model.capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_GENERATION)
+        expect(isGatewayRoutableModel(model)).toBe(true)
+      }
+      expect(writesAfterImageClick).toBe(0)
+      expect(imageType).toBeDisabled()
+      expect(updateModelMock).toHaveBeenCalledWith(
+        chatModel.providerId,
+        'custom-model',
+        expect.objectContaining({ capabilities: [MODEL_CAPABILITY.REASONING] })
+      )
+      const savedModel = savedModels.at(-1)!
+      expect(savedModel.capabilities).toContain(MODEL_CAPABILITY.REASONING)
+
+      drawer.unmount()
+      openDrawer(savedModel)
+      expect(chatRadio()).toBeChecked()
+      expect(screen.getByRole('button', { name: 'models.type.text' })).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    it('preserves an existing Chat model with image capability until Text is explicitly selected', async () => {
+      const user = userEvent.setup()
+      const historicalModel = { ...chatModel, capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION], outputModalities: [] }
+      openDrawer(historicalModel)
+      expect(chatRadio()).toBeChecked()
+      expect(screen.getByRole('button', { name: 'models.type.image' })).toHaveAttribute('aria-pressed', 'true')
+      expect(updateModelMock).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: 'models.type.reasoning' }))
+      await user.click(screen.getByRole('button', { name: 'models.type.text' }))
+
+      const savedModels = savedModelsAfter(historicalModel)
+      expect(savedModels.map(isGatewayRoutableModel)).toEqual([false, true])
+      expect(savedModels[0].capabilities).toEqual(
+        expect.arrayContaining([MODEL_CAPABILITY.IMAGE_GENERATION, MODEL_CAPABILITY.REASONING])
+      )
+      expect(savedModels[1]).toMatchObject({
+        endpointTypes: [chatEndpoint],
+        capabilities: [MODEL_CAPABILITY.REASONING]
+      })
+    })
+
+    it.each(imagePurposes)(
+      'atomically switches from Chat to $purpose and back',
+      async ({ purpose, endpoint, inputModalities }) => {
+        const user = userEvent.setup()
+        openDrawer(chatModel)
+
+        await user.click(
+          screen.getByRole('radio', {
+            name: new RegExp(`settings\\.models\\.add\\.purpose\\.${purpose.replace('-', '_')}\\.label`)
+          })
+        )
+        await user.click(chatRadio())
+
+        expect(updateModelMock).toHaveBeenNthCalledWith(
+          1,
+          chatModel.providerId,
+          'custom-model',
+          expect.objectContaining({
+            endpointTypes: [endpoint],
+            capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+            inputModalities,
+            outputModalities: [MODALITY.IMAGE]
+          })
+        )
+        expect(updateModelMock).toHaveBeenNthCalledWith(
+          2,
+          chatModel.providerId,
+          'custom-model',
+          expect.objectContaining({
+            endpointTypes: [chatEndpoint],
             capabilities: [],
-            endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
-            supportsStreaming: true,
-            pricing: {
-              input: { perMillionTokens: 0, currency: 'USD' },
-              output: { perMillionTokens: 0, currency: 'USD' }
-            }
-          } as any
-        }
-      />
+            outputModalities: []
+          })
+        )
+        expect(savedModelsAfter(chatModel).map(isGatewayRoutableModel)).toEqual([false, true])
+      }
     )
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.image_generation\.label/ }))
-    })
+    it.each(imagePurposes)(
+      'resets Reasoning without restoring the saved $purpose classification after switching to Chat',
+      async ({ endpoint, inputModalities }) => {
+        const user = userEvent.setup()
+        const imageModel = {
+          ...chatModel,
+          endpointTypes: [endpoint],
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+          inputModalities,
+          outputModalities: [MODALITY.IMAGE]
+        }
+        openDrawer(imageModel)
 
-    expect(updateModelMock).toHaveBeenCalledWith(
-      'custom-provider',
-      'image-model',
-      expect.objectContaining({
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
-        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
-        outputModalities: [MODALITY.IMAGE]
-      })
+        await user.click(chatRadio())
+        await user.click(screen.getByRole('button', { name: 'models.type.reasoning' }))
+        await user.click(screen.getByRole('button', { name: 'common.reset' }))
+
+        const savedModels = savedModelsAfter(imageModel)
+        for (const model of savedModels) {
+          expect(model.endpointTypes).toEqual([chatEndpoint])
+          expect(model.capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_GENERATION)
+          expect(isGatewayRoutableModel(model)).toBe(true)
+        }
+        expect(savedModels.map((model) => model.capabilities)).toEqual([[], [MODEL_CAPABILITY.REASONING], []])
+        expect(screen.getByRole('button', { name: 'models.type.reasoning' })).toHaveAttribute('aria-pressed', 'false')
+      }
     )
   })
 
