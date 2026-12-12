@@ -24,12 +24,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { toUndefinedIfNull } from '@cherrystudio/ui/utils/index'
 
 const inputGroupVariants = cva(
-  [
-    'h-auto',
-    'rounded-md',
-    'has-[[data-slot=input-group-control]:focus-visible]:border-ring',
-    'has-[[data-slot=input-group-control]:focus-visible]:[--ring:var(--input-ring)]'
-  ],
+  ['h-auto', 'rounded-md', 'has-[[data-slot=input-group-control]:focus-visible]:border-ring'],
   {
     variants: {
       disabled: {

@@ -225,19 +225,12 @@ Keyboard focus uses two channels, both colored by `--ring`:
   `outline-hidden`, so forced colors mode draws a frame around them. Popup list items (menu items, select options,
   command items) use the `accent` highlight instead of the halo, and a checked option shows only its check mark.
 
-`--ring` is a blue of its own, derived from neither the brand color nor the user's theme color, so no theme color
-can hide focus and focus stays apart from the destructive red.
-
-Text-entry controls (text inputs, textareas, and editors) match `:focus-visible` on a click too, so their focus marks
-editing rather than keyboard navigation. They use `--input-ring`, the user's theme color with its lightness clamped
-to 3:1 contrast. The shared base layer sets `--ring` to `--input-ring` on a text-entry element while it has focus, so
-its `focus-visible:border-ring` and halo follow it, and buttons or pickers inside an editor keep the blue `--ring`. A
-frame that shows focus for a text field sets it while the field has focus, for example
-`has-[input:focus-visible]:[--ring:var(--input-ring)]`.
+`--ring` follows the user's theme color, with its lightness capped at 0.55 in the light theme and floored at 0.6 in
+the dark theme, so the focus border keeps at least 4:1 contrast on white and 3.38:1 on `#181818` for any theme color.
 
 Pointer focus, an open popup, or a pressed control shows neither the halo nor a ring-colored border. Text-entry
-controls match `:focus-visible` on click, so they show both, in `--input-ring`, while editing. Persistent states such as selected,
-checked, active, and invalid may use a border when it communicates that state.
+controls (text inputs, textareas, and editors) match `:focus-visible` on click too, so they show both while editing.
+Persistent states such as selected, checked, active, and invalid may use a border when it communicates that state.
 
 ### State and motion
 

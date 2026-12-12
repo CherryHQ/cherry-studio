@@ -15,7 +15,7 @@ export const modelSettingsListClasses = {
   toolbarDesignIcon: 'size-4 shrink-0',
   toolbarHeaderIcon: 'size-3 shrink-0',
   searchCompactWrap:
-    'flex h-8 w-[min(38vw,220px)] min-w-36 items-center gap-1 rounded-[10px] border border-border-subtle bg-background px-2.5 py-1 has-[input:focus-visible]:border-ring has-[input:focus-visible]:outline-3 has-[input:focus-visible]:[--ring:var(--input-ring)]',
+    'flex h-8 w-[min(38vw,220px)] min-w-36 items-center gap-1 rounded-[10px] border border-border-subtle bg-background px-2.5 py-1 has-[input:focus-visible]:border-ring has-[input:focus-visible]:outline-3',
   searchIconButton:
     'inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-transparent text-muted-foreground shadow-none transition-colors hover:bg-accent/40 hover:text-foreground disabled:opacity-40',
   groupToggleIconButton:

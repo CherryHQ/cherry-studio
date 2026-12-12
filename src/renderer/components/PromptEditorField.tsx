@@ -164,9 +164,7 @@ export function PromptEditorField({
           className={cn(
             'relative max-w-full min-w-0 overflow-hidden rounded-md border bg-background transition-all',
             fill && 'flex min-h-0 flex-1 flex-col',
-            hasError
-              ? 'border-error-border focus-within:border-error'
-              : 'border-border focus-within:border-ring has-[.cm-content:focus-visible]:[--ring:var(--input-ring)]',
+            hasError ? 'border-error-border focus-within:border-error' : 'border-border focus-within:border-ring',
             disabled && 'cursor-not-allowed opacity-50'
           )}>
           {/* Keeps the area's mouse-down focus forwarding from stealing these clicks. */}

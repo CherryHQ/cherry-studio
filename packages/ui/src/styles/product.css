@@ -16,9 +16,6 @@
   --border-strong: var(--cs-border-strong);
   --border-selected: var(--cs-border-selected);
   --link: var(--cs-blue-600);
-  /* Text-entry focus matches on click too, so it marks editing in the user's theme color, not the keyboard
-     blue; the lightness cap keeps any sRGB theme color at 4:1 or more on white. */
-  --input-ring: oklch(from var(--primary) min(l, 0.55) c h);
 
   /* Feedback */
   --success: var(--cs-success);
@@ -100,8 +97,6 @@
 .dark {
   /* Shared product semantics */
   --link: var(--cs-blue-400);
-  /* The lightness floor keeps any sRGB theme color at 3.38:1 or more on #181818. */
-  --input-ring: oklch(from var(--primary) max(l, 0.6) c h);
 
   /* Stable product domain: rich text and code */
   --code-block: #323232;

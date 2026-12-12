@@ -94,7 +94,7 @@ black, or the page foreground will have sufficient contrast.
 | --- | --- |
 | `--border` | Default `border-color` and divider color |
 | `--input` | Input and control border color |
-| `--ring` | Keyboard focus color: the opaque focus border, and the base-layer focus halo at 40% alpha (70% in the dark theme) |
+| `--ring` | Focus color: `--primary` with its lightness capped at 0.55 (floored at 0.6 in the dark theme), for the opaque focus border and the base-layer focus halo at 40% alpha (70% in the dark theme) |
 | `--sidebar-border` | Sidebar divider and boundary color |
 | `--sidebar-ring` | Focus ring inside the sidebar zone |
 | `--chart-1` | First categorical data series |
@@ -126,7 +126,6 @@ Stable product variables are allowed in new code when no official Shadcn role ex
 | `--border-strong` | Higher-emphasis structural `border-color` |
 | `--border-selected` | Selected-state `border-color`; focus remains `--ring` |
 | `--link` | Clickable text `color`; independent default blue, separate from `--primary` |
-| `--input-ring` | Focus color of text-entry controls, which match `:focus-visible` on click too: `--primary` with its lightness capped at 0.55 (floored at 0.6 in the dark theme) for 3:1 contrast. Focused text-entry elements and frames that show their focus set `--ring` to it |
 
 ### Feedback families
 
