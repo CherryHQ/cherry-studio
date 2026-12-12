@@ -110,11 +110,10 @@ const PARAMETER_SIZE_PATTERN = /-(\d+(?:\.\d+)?b)(?=-|$)/i
 // catalog's hyphen spelling (see colonVariantTagToHyphen) so the size stays part of the id instead of
 // being dropped; a size-agnostic word tag (`:free`) or a Bedrock revision (`:0`) is intentionally
 // excluded. Tested against the suffix WITHOUT its leading colon.
-const COLON_VARIANT_TAG_PATTERN = /^(?:\d+(?:[.x]\d+)*b(?:$|[-.])|q\d|iq\d|fp16|bf16|f16)/i
+const COLON_VARIANT_TAG_PATTERN = /^(?:\d+(?:[.x]\d+)*b(?:$|[-.])|q\d|iq\d|(?:fp8|fp16|bf16|f16)(?:$|[-.]))/i
 
-// Quantization markers denote the same logical model at a different precision
-// (e.g. `glm-4-5-fp8` is `glm-4-5`). Stripping them lets the resolver collapse
-// the redundant spellings a provider might return.
+// Strip terminal precision markers (such as `-fp8` and `:fp8`) so the resolver matches
+// different precisions of the same model to its base catalog entry.
 export const QUANTIZATION_SUFFIXES = ['-fp8', '-fp16', '-bf16', '-awq', '-int4', '-int8', '-gguf', '-gptq']
 
 // Trailing release-date stamps (`claude-sonnet-4-5-20250929`, `gpt-4o-2024-08-06`,
@@ -263,8 +262,9 @@ export function normalizeVersionSeparators(modelId: string): string {
 }
 
 export function stripQuantization(modelId: string): string {
+  const lower = modelId.toLowerCase()
   for (const suffix of QUANTIZATION_SUFFIXES) {
-    if (modelId.endsWith(suffix)) {
+    if (modelId.length > suffix.length && (lower.endsWith(suffix) || lower.endsWith(`:${suffix.slice(1)}`))) {
       return modelId.slice(0, -suffix.length)
     }
   }

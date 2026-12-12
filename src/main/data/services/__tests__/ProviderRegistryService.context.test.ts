@@ -26,6 +26,7 @@ describe('ProviderRegistryService explicit provider context', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.mocked(application.get('DbService').getDb).mockReset()
     providerRegistryService.clearCache()
   })
 
@@ -132,5 +133,66 @@ describe('ProviderRegistryService explicit provider context', () => {
     expect(miniCpm).toMatchObject({ name: 'MiniCPM-V 4.7 1B', contextWindow: 200000, maxOutputTokens: 32768 })
     expect(miniCpm.capabilities).toContain('function-call')
     expect(isVisionModel(miniCpm)).toBe(true)
+  })
+
+  describe('Ollama image model tags', () => {
+    beforeEach(() => {
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId: 'ollama',
+          presetProviderId: 'ollama',
+          name: 'Ollama',
+          isEnabled: true,
+          orderKey: 'a0'
+        })
+        .run()
+    })
+
+    it('keeps image capabilities, distinct names and raw IDs for pulled variants', () => {
+      const variants = [
+        ['x/z-image-turbo', 'Z-Image Turbo'],
+        ['x/z-image-turbo:fp8', 'X: Z-Image Turbo (fp8)'],
+        ['x/z-image-turbo:bf16', 'X: Z-Image Turbo (bf16)'],
+        ['x/flux2-klein:fp8', 'X: FLUX.2 Klein (fp8)']
+      ]
+      const models = providerRegistryService.resolveModels(
+        'ollama',
+        variants.map(([apiModelId]) => apiModelId)
+      )
+
+      expect(models).toMatchObject(
+        variants.map(([apiModelId, name]) => ({
+          id: `ollama::${apiModelId}`,
+          apiModelId,
+          name,
+          capabilities: ['image-generation'],
+          outputModalities: ['image']
+        }))
+      )
+    })
+
+    it.each([
+      ['x/z-image-turbo:fp8', ['numInferenceSteps', 'seed', 'size']],
+      ['x/flux2-klein:fp8', ['seed', 'size']]
+    ])('returns Ollama generation controls for %s', (apiModelId, fields) => {
+      const support = providerRegistryService.getImageGenerationSupport('ollama', apiModelId)
+
+      expect(support).not.toBeNull()
+      expect(Object.keys(support?.modes.generate?.supports ?? {}).sort()).toEqual(fields)
+    })
+
+    it('keeps undeclared pulls out of image generation and selects the matching GPT OSS size', () => {
+      const [qwen, gptOss, unknown] = providerRegistryService.resolveModels('ollama', [
+        'qwen2.5:7b',
+        'gpt-oss:20b',
+        'x/unknown-image:fp8'
+      ])
+
+      expect(qwen.capabilities).not.toContain('image-generation')
+      expect(gptOss.capabilities).not.toContain('image-generation')
+      expect(gptOss.presetModelId).toBe('gpt-oss-20b')
+      expect(unknown.capabilities).not.toContain('image-generation')
+    })
   })
 })
