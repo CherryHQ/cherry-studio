@@ -6826,6 +6826,7 @@
   "settings.subscription.activated": "Plan {{plan}} jest aktywny",
   "settings.subscription.card_label": "Subskrypcja",
   "settings.subscription.daily_reset": "Odnawia się codziennie o 00:00",
+  "settings.subscription.default_model_switched": "Domyślny model zmieniono na {{model}}",
   "settings.subscription.faq": "FAQ i pomoc",
   "settings.subscription.go_to_subscribe": "Subskrybuj",
   "settings.subscription.limit_daily": "Limit dzienny",

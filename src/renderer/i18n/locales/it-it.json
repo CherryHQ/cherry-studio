@@ -6728,6 +6728,7 @@
   "settings.subscription.activated": "{{plan}} è attivo",
   "settings.subscription.card_label": "Abbonamento",
   "settings.subscription.daily_reset": "Si ripristina ogni giorno alle 00:00",
+  "settings.subscription.default_model_switched": "Modello predefinito impostato su {{model}}",
   "settings.subscription.faq": "FAQ e assistenza",
   "settings.subscription.go_to_subscribe": "Abbonati",
   "settings.subscription.limit_daily": "Limite giornaliero",

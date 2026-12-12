@@ -6728,6 +6728,7 @@
   "settings.subscription.activated": "{{plan}} 활성화됨",
   "settings.subscription.card_label": "구독",
   "settings.subscription.daily_reset": "매일 00:00에 복구",
+  "settings.subscription.default_model_switched": "기본 모델이 {{model}}(으)로 변경되었습니다",
   "settings.subscription.faq": "FAQ 및 도움말",
   "settings.subscription.go_to_subscribe": "구독",
   "settings.subscription.limit_daily": "일일 한도",

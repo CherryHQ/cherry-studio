@@ -6728,6 +6728,7 @@
   "settings.subscription.activated": "{{plan}} เปิดใช้งานแล้ว",
   "settings.subscription.card_label": "การสมัครสมาชิก",
   "settings.subscription.daily_reset": "รีเซ็ตทุกวันเวลา 00:00",
+  "settings.subscription.default_model_switched": "เปลี่ยนโมเดลเริ่มต้นเป็น {{model}} แล้ว",
   "settings.subscription.faq": "คำถามที่พบบ่อยและความช่วยเหลือ",
   "settings.subscription.go_to_subscribe": "สมัครสมาชิก",
   "settings.subscription.limit_daily": "จำกัดต่อวัน",

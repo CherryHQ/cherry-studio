@@ -6826,6 +6826,7 @@
   "settings.subscription.activated": "{{plan}} активирован",
   "settings.subscription.card_label": "Подписка",
   "settings.subscription.daily_reset": "Восстанавливается ежедневно в 00:00",
+  "settings.subscription.default_model_switched": "Модель по умолчанию изменена на {{model}}",
   "settings.subscription.faq": "Вопросы и помощь",
   "settings.subscription.go_to_subscribe": "Оформить подписку",
   "settings.subscription.limit_daily": "Дневной лимит",

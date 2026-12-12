@@ -6732,6 +6732,7 @@
   "settings.subscription.activated": "{{plan}} este activ",
   "settings.subscription.card_label": "Abonament",
   "settings.subscription.daily_reset": "Se resetează zilnic la 00:00",
+  "settings.subscription.default_model_switched": "Modelul implicit a fost schimbat în {{model}}",
   "settings.subscription.faq": "Întrebări frecvente și ajutor",
   "settings.subscription.go_to_subscribe": "Abonează-te",
   "settings.subscription.limit_daily": "Limită zilnică",

@@ -6728,6 +6728,7 @@
   "settings.subscription.activated": "{{plan}} が有効になりました",
   "settings.subscription.card_label": "サブスクリプション",
   "settings.subscription.daily_reset": "毎日 00:00 にリセット",
+  "settings.subscription.default_model_switched": "デフォルトモデルを {{model}} に切り替えました",
   "settings.subscription.faq": "FAQ とヘルプ",
   "settings.subscription.go_to_subscribe": "購読する",
   "settings.subscription.limit_daily": "1日の上限",

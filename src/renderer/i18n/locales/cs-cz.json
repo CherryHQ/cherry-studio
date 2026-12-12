@@ -6732,6 +6732,7 @@
   "settings.subscription.activated": "{{plan}} je aktivní",
   "settings.subscription.card_label": "Předplatné",
   "settings.subscription.daily_reset": "Obnovuje se denně v 00:00",
+  "settings.subscription.default_model_switched": "Výchozí model byl přepnut na {{model}}",
   "settings.subscription.faq": "FAQ a nápověda",
   "settings.subscription.go_to_subscribe": "Předplatit",
   "settings.subscription.limit_daily": "Denní limit",
