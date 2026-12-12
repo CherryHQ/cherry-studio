@@ -4,7 +4,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { CHINA_NPM_REGISTRY } from '@main/utils/packageRegistry'
+import { CHINA_NPM_REGISTRY, OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
 
 const logger = loggerService.withContext('CodexClientVersion')
 
@@ -13,7 +13,7 @@ const BUILT_IN_VERSION = '0.177.3'
 const CACHE_KEY = 'codex.client_version'
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
 const REQUEST_TIMEOUT_MS = 3_000
-const REGISTRIES = ['https://registry.npmjs.org', CHINA_NPM_REGISTRY]
+const REGISTRIES = [OFFICIAL_NPM_REGISTRY, CHINA_NPM_REGISTRY]
 
 const LatestReleaseSchema = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/) })
 
