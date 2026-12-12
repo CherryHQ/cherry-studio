@@ -1216,6 +1216,34 @@
       "description": "Knowledge base id last used by the save-conversation-to-knowledge dialog; preselected on the next open when it still exists and is usable."
     },
     {
+      "targetKey": "chat.task.auto_multi_step_enabled",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Master switch for automatic multi-step tasks (v2 new, no v1 source). Off forces a pre-flight confirm before any tool task."
+    },
+    {
+      "targetKey": "chat.task.confirm_enabled",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Ask for confirmation before a task auto-runs web / MCP / subtask tools (v2 new, no v1 source)"
+    },
+    {
+      "targetKey": "chat.task.show_call_details",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the per-call token breakdown in the message details card (v2 new, no v1 source)"
+    },
+    {
+      "targetKey": "chat.task.token_budget",
+      "type": "number",
+      "defaultValue": 0,
+      "status": "classified",
+      "description": "Per-task total-token budget. 0 = unlimited (v2 new, no v1 source)"
+    },
+    {
       "targetKey": "feature.screenshot.enabled",
       "type": "boolean",
       "defaultValue": false,

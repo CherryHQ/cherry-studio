@@ -277,6 +277,14 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'chat.save.knowledge.last_base_id': string | null
     // target-key-definitions/complex/complex
+    'chat.task.auto_multi_step_enabled': boolean
+    // target-key-definitions/complex/complex
+    'chat.task.confirm_enabled': boolean
+    // target-key-definitions/complex/complex
+    'chat.task.show_call_details': boolean
+    // target-key-definitions/complex/complex
+    'chat.task.token_budget': number
+    // target-key-definitions/complex/complex
     'chat.topics.sort': PreferenceTypes.ConversationListSort
     // target-key-definitions/complex/complex
     'chat.web_search.compression.cutoff_limit': number
@@ -876,6 +884,10 @@ export const DefaultPreferences: PreferenceSchemas = {
     'chat.retry.fallback_model_ids': [],
     'chat.retry.max_attempts': 3,
     'chat.save.knowledge.last_base_id': null,
+    'chat.task.auto_multi_step_enabled': true,
+    'chat.task.confirm_enabled': true,
+    'chat.task.show_call_details': true,
+    'chat.task.token_budget': 0,
     'chat.topics.sort': { by: 'lastActivityAt', direction: 'desc' },
     'chat.web_search.compression.cutoff_limit': 2000,
     'chat.web_search.compression.method': 'cutoff',
@@ -1121,7 +1133,7 @@ export const DefaultPreferences: PreferenceSchemas = {
 
 /**
  * 生成统计:
- * - 总配置项: 357
+ * - 总配置项: 361
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

@@ -2,6 +2,8 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
+
 import type { MessageListItem } from '../../types'
 import MessageTokenDetailsCard from '../MessageTokenDetailsCard'
 
@@ -13,13 +15,21 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   useProviderDisplayName: () => 'Anthropic'
 }))
 
+const preferenceMocks = vi.hoisted(() => ({ showCallDetails: true as boolean | undefined }))
+
+vi.mock('@data/hooks/usePreference', () => ({
+  usePreference: () => [preferenceMocks.showCallDetails, vi.fn()]
+}))
+
 const translations: Record<string, string> = {
+  'chat.message.token_details.call_breakdown_value': '{{input}} in · {{output}} out · {{total}} total',
   'chat.message.token_details.cost': 'Cost',
   'chat.message.token_details.cost_billed': 'Billed by provider',
   'chat.message.token_details.cost_estimated': 'Estimated',
   'chat.message.token_details.input': 'Input',
   'chat.message.token_details.output': 'Output',
   'chat.message.token_details.tokens': '{{value}} Tokens',
+  'chat.message.token_details.unavailable': '—',
   'chat.message.token_details.usage': 'Token usage'
 }
 
@@ -168,5 +178,94 @@ describe('native-only message details', () => {
     expect(screen.getByTestId('message-metric-output')).toHaveTextContent('100 Tokens')
     expect(screen.getByTestId('message-metric-speed')).toBeInTheDocument()
     expect(screen.queryByTestId('message-metric-total')).not.toBeInTheDocument()
+  })
+})
+
+describe('call breakdown visibility', () => {
+  const records: AiUsageRecordEntry[] = [
+    {
+      id: '01970000-0000-7000-8000-000000000001',
+      requestId: 'req-1',
+      recordKind: 'invocation',
+      requestCount: 1,
+      messageKind: 'chat',
+      messageId: 'assistant-message-1',
+      providerId: 'anthropic',
+      providerName: 'Anthropic',
+      sourceType: 'assistant',
+      sourceId: null,
+      sourceName: null,
+      sourceIcon: null,
+      modelId: 'claude-sonnet-4-6',
+      modelName: 'test-model',
+      modality: 'language',
+      apiKeyId: null,
+      apiKeyLabel: null,
+      apiKeyMasked: null,
+      apiKeyAttribution: 'unknown',
+      authMethod: null,
+      inputTokens: 10,
+      outputTokens: 5,
+      totalTokens: 15,
+      reasoningTokens: null,
+      noCacheTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      imageCount: null,
+      cost: null,
+      costCurrency: null,
+      costSource: null,
+      costBreakdown: null,
+      pricingSnapshot: null,
+      timeFirstTokenMs: null,
+      timeCompletionMs: null,
+      timeThinkingMs: null,
+      createdAt: '2026-01-01T00:00:00.000Z'
+    }
+  ]
+
+  it('renders the per-call breakdown by default', () => {
+    preferenceMocks.showCallDetails = true
+    render(<MessageTokenDetailsCard message={createMessage(usage)} records={records} />)
+    expect(screen.getByTestId('message-call-breakdown')).toBeInTheDocument()
+  })
+
+  it('hides the per-call breakdown when the preference is disabled', () => {
+    preferenceMocks.showCallDetails = false
+    try {
+      render(<MessageTokenDetailsCard message={createMessage(usage)} records={records} />)
+      expect(screen.queryByTestId('message-call-breakdown')).not.toBeInTheDocument()
+      // The summary metrics stay visible; only the breakdown is gated.
+      expect(screen.getByTestId('message-primary-metrics')).toBeInTheDocument()
+    } finally {
+      preferenceMocks.showCallDetails = true
+    }
+  })
+
+  it('renders unknown per-call usage as unavailable instead of zero', () => {
+    preferenceMocks.showCallDetails = true
+    const unknown = [{ ...records[0], id: 'unknown-record', inputTokens: null, outputTokens: null, totalTokens: null }]
+    render(<MessageTokenDetailsCard message={createMessage(usage)} records={unknown} />)
+
+    const breakdown = screen.getByTestId('message-call-breakdown')
+    expect(breakdown).toHaveTextContent('— in · — out · — total')
+    expect(breakdown.textContent).not.toMatch(/0 in · 0 out · 0 total/)
+  })
+
+  it('renders partial per-call usage without presenting a partial sum as measured', () => {
+    preferenceMocks.showCallDetails = true
+    const partial = [{ ...records[0], id: 'partial-record', inputTokens: 10, outputTokens: null, totalTokens: null }]
+    render(<MessageTokenDetailsCard message={createMessage(usage)} records={partial} />)
+
+    // The known input still shows; the unknown output is unavailable, not zero.
+    expect(screen.getByTestId('message-call-breakdown')).toHaveTextContent('10 in · — out · 10 total')
+  })
+
+  it('keeps measured per-call zeros distinguishable from unknown usage', () => {
+    preferenceMocks.showCallDetails = true
+    const zeros = [{ ...records[0], id: 'zero-record', inputTokens: 0, outputTokens: 0, totalTokens: 0 }]
+    render(<MessageTokenDetailsCard message={createMessage(usage)} records={zeros} />)
+
+    expect(screen.getByTestId('message-call-breakdown')).toHaveTextContent('0 in · 0 out · 0 total')
   })
 })

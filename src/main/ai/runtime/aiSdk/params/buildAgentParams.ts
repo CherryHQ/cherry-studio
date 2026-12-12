@@ -4,8 +4,10 @@ import { omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
+import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
+import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
@@ -17,12 +19,19 @@ import { getProviderById, getProviderForCapability, isPermanentWebSearchConfigEr
 import { mergeHeaders } from '@main/utils/http'
 import {
   FS_READ_TOOL_NAME,
+  GENERATE_IMAGE_TOOL_NAME,
   KB_READ_TOOL_NAME,
   KB_SEARCH_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
+import {
+  buildTaskToolSignals,
+  describeTaskConsumptionRisk,
+  resolveTaskTokenBudget as resolveSharedTaskTokenBudget,
+  shouldRequireTaskConfirm
+} from '@shared/ai/taskTokenControl'
 import type { WebSearchCapability } from '@shared/data/preference/preferenceTypes'
 import { isCodexProviderId } from '@shared/data/presets/codex'
 import {
@@ -80,7 +89,7 @@ import {
 } from '../../../utils/options'
 import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
-import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
+import { createTokenBudgetStopCondition, createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
 import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
 import { observeChatBudgetPlugin } from '../retry/chatTokenFieldRetry'
@@ -187,9 +196,9 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     request.contextOwner !== 'caller' && !request.disableTools && canModelConsumeTools(model)
       ? await resolveRequestToolSignals(request, assistant)
       : undefined
-  const webToolRoutes =
+  const webToolPlan =
     request.contextOwner === 'caller'
-      ? NO_WEB_TOOL_ROUTES
+      ? { routes: NO_WEB_TOOL_ROUTES, clientSearchAvailable: false, clientFetchAvailable: false }
       : await resolveRequestWebToolRoutes(model, provider, assistant, {
           endpointType: resolvedEndpoint.endpointType,
           hasFunctionToolSignals: toolSignals
@@ -210,6 +219,27 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
             : false,
           reasoningEffort: request.reasoningEffort ?? assistant?.settings.reasoning_effort
         })
+  // #25333: evaluate the confirm policy even when the model cannot consume
+  // function tools (`toolSignals` undefined — e.g. a native-search model
+  // without the function-call capability). Such models can still reach
+  // provider-native web search on the first request, which would run
+  // server-side before any approval card can fire — withhold the native
+  // capability instead (AC1).
+  const taskConfirm =
+    request.contextOwner !== 'caller' && assistant
+      ? resolveTaskConfirmRequired(request, assistant, toolSignals, webToolPlan.routes, knowledgeBaseIds)
+      : { required: false, masterSwitchForced: false }
+  const taskConfirmRequired = taskConfirm.required
+  // #25333: a confirmed task must not expose provider-native web tools on the
+  // first request — native search / URL-context runs server-side before any
+  // approval card can fire. Prefer the approval-gated local tools, and fail
+  // closed to 'none' when no client backend is configured (or when the model
+  // cannot invoke local tools at all).
+  const webToolRoutes = taskConfirmRequired
+    ? gateServerWebRoutesForTaskConfirm(webToolPlan.routes, webToolPlan, {
+        canUseClientTools: toolSignals !== undefined
+      })
+    : webToolPlan.routes
   const { tools, deferredEntries, hasCitableTools, mcpToolIds, mcpResourceServerIds, mcpServerIds } = toolSignals
     ? await resolveTools(
         request,
@@ -220,7 +250,9 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
         webToolRoutes,
         toolSignals,
         hasPersistedOutputs,
-        canOffloadToolOutputs
+        canOffloadToolOutputs,
+        taskConfirmRequired,
+        taskConfirm.masterSwitchForced
       )
     : {
         tools: request.contextOwner === 'caller' && !request.disableTools ? request.callOverrides?.tools : undefined,
@@ -565,7 +597,15 @@ export async function resolveTools(
   webToolRoutes: WebToolRoutes = NO_WEB_TOOL_ROUTES,
   signals?: Awaited<ReturnType<typeof resolveRequestToolSignals>>,
   hasPersistedOutputs: boolean = false,
-  canOffloadToolOutputs: boolean = false
+  canOffloadToolOutputs: boolean = false,
+  forceTaskConfirmPrompt: boolean = false,
+  /**
+   * Master-switch (`chat.task.auto_multi_step_enabled: false`) forced the
+   * confirm: gate every executable entry, not just the high-risk set, so the
+   * "every tool task asks for confirmation first" promise holds for file
+   * reads and other low-risk tools too.
+   */
+  forceTaskConfirmAllEntries: boolean = false
 ): Promise<{
   tools: ToolSet | undefined
   deferredEntries: ToolEntry[]
@@ -598,20 +638,27 @@ export async function resolveTools(
     knowledgeBaseIds,
     webToolRoutes
   })
+  // #25333: when the task requires pre-flight confirm, force web/MCP/KB tools
+  // inline with `needsApproval`. Deferred tools would otherwise bypass the
+  // SDK native gate via `tool_invoke`; keeping them inline makes the existing
+  // approval card fire before any side-effecting call.
+  const confirmScoped = forceTaskConfirmPrompt
+    ? selected.map((entry) => forceTaskConfirmEntry(entry, forceTaskConfirmAllEntries))
+    : selected
   // Client tools (no `execute`) from assistant-less callers; merged below so
   // they share the registry/defer-exposition path.
   const clientTools = request.callOverrides?.tools
   const clientToolNames = new Set(Object.keys(clientTools ?? {}))
   // A lone fs_read has nothing to read back: no other tool can produce an
   // offloadable output mid-loop (#18084). render_ui returns only a short note.
-  const producers = selected.filter((entry) => entry.name !== GEN_UI_TOOL_NAME)
+  const producers = confirmScoped.filter((entry) => entry.name !== GEN_UI_TOOL_NAME)
   const activeEntries =
     !hasPersistedOutputs &&
     clientToolNames.size === 0 &&
     producers.length === 1 &&
     producers[0].name === FS_READ_TOOL_NAME
-      ? selected.filter((entry) => entry.name !== FS_READ_TOOL_NAME)
-      : selected
+      ? confirmScoped.filter((entry) => entry.name !== FS_READ_TOOL_NAME)
+      : confirmScoped
   let tools: ToolSet | undefined
   if (activeEntries.length > 0) {
     tools = {}
@@ -645,6 +692,46 @@ export async function resolveTools(
   }
 }
 
+const TASK_CONFIRM_TOOL_NAMES: ReadonlySet<string> = new Set([
+  WEB_SEARCH_TOOL_NAME,
+  WEB_FETCH_TOOL_NAME,
+  KB_SEARCH_TOOL_NAME,
+  KB_READ_TOOL_NAME,
+  GENERATE_IMAGE_TOOL_NAME
+])
+
+function isTaskConfirmTool(entry: ToolEntry): boolean {
+  if (entry.namespace.startsWith('mcp:')) return true
+  // Remote resource operations run under the old auto-approve rules otherwise:
+  // a resource-only server would expose reads without any confirm gate.
+  if (entry.namespace === 'mcp_resource') return true
+  if (TASK_CONFIRM_TOOL_NAMES.has(entry.name)) return true
+  if (entry.namespace === 'media') return true
+  // Browser/computer automation executes outside the model turn (persistent
+  // REPL run) once invoked — same approval requirement as the delegation
+  // policy signal that marks these tasks confirmed.
+  if (entry.namespace === 'automation') return true
+  return entry.namespace === 'web' || entry.namespace === 'kb'
+}
+
+/**
+ * Clone a tool entry so the task-confirm approval cannot mutate the
+ * process-wide registry entry. Forces inline exposition (`defer: 'never'`)
+ * with `needsApproval: true`.
+ *
+ * `gateAll` covers the master-switch promise ("every tool task asks for
+ * confirmation first, even if confirmation is disabled"): file reads and any
+ * other executable entry wait for approval too, not just the high-risk set.
+ */
+function forceTaskConfirmEntry(entry: ToolEntry, gateAll: boolean = false): ToolEntry {
+  if (!gateAll && !isTaskConfirmTool(entry)) return entry
+  return {
+    ...entry,
+    defer: 'never',
+    tool: { ...entry.tool, needsApproval: true as const }
+  }
+}
+
 async function resolveRequestWebToolRoutes(
   model: Model,
   provider: Provider,
@@ -654,8 +741,12 @@ async function resolveRequestWebToolRoutes(
     hasFunctionToolSignals: boolean
     reasoningEffort: string | undefined
   }
-): Promise<WebToolRoutes> {
-  if (!assistant) return NO_WEB_TOOL_ROUTES
+): Promise<{
+  routes: WebToolRoutes
+  clientSearchAvailable: boolean
+  clientFetchAvailable: boolean
+}> {
+  if (!assistant) return { routes: NO_WEB_TOOL_ROUTES, clientSearchAvailable: false, clientFetchAvailable: false }
 
   const preferenceService = application.get('PreferenceService')
   const clientWebToolsEnabled = assistant.settings.enableWebSearch === true
@@ -667,7 +758,7 @@ async function resolveRequestWebToolRoutes(
     : [false, false]
   const modelToolsPreferred = preferenceService.get('chat.web_search.model_tools_preferred')
 
-  return resolveWebToolRoutes(model, provider, {
+  const routes = resolveWebToolRoutes(model, provider, {
     webSearchEnabled: clientWebToolsEnabled,
     clientSearchAvailable,
     clientFetchAvailable,
@@ -676,6 +767,7 @@ async function resolveRequestWebToolRoutes(
     hasFunctionToolSignals: requestContext.hasFunctionToolSignals,
     reasoningEffort: requestContext.reasoningEffort
   })
+  return { routes, clientSearchAvailable, clientFetchAvailable }
 
   async function resolveClientWebCapabilityAvailability(capability: WebSearchCapability): Promise<boolean> {
     try {
@@ -694,6 +786,40 @@ async function resolveRequestWebToolRoutes(
       return false
     }
   }
+}
+
+/**
+ * Downgrade provider-native web routes for a task that requires pre-flight
+ * confirm (#25333). Server-side search / URL-context executes at the provider
+ * before any approval card can fire, so a confirmed task routes through the
+ * approval-gated local tools instead. Falls back to 'none' when no client
+ * backend is configured — fail closed rather than look anything up
+ * pre-approval. A model that cannot invoke local tools at all
+ * (`canUseClientTools: false`, e.g. no function-call capability) always falls
+ * back to 'none': a 'client' route would promise local tools the model can
+ * never call, while the native capability must stay withheld. Existing
+ * `reasons` are preserved untouched.
+ */
+export function gateServerWebRoutesForTaskConfirm(
+  routes: WebToolRoutes,
+  availability: { clientSearchAvailable: boolean; clientFetchAvailable: boolean },
+  options?: { canUseClientTools?: boolean }
+): WebToolRoutes {
+  const canUseClientTools = options?.canUseClientTools ?? true
+  const webSearch =
+    routes.webSearch === 'server'
+      ? canUseClientTools && availability.clientSearchAvailable
+        ? 'client'
+        : 'none'
+      : routes.webSearch
+  const webFetch =
+    routes.webFetch === 'server'
+      ? canUseClientTools && availability.clientFetchAvailable
+        ? 'client'
+        : 'none'
+      : routes.webFetch
+  if (webSearch === routes.webSearch && webFetch === routes.webFetch) return routes
+  return { ...routes, webSearch, webFetch }
 }
 
 /**
@@ -890,8 +1016,18 @@ function buildAgentOptions(
     : callerHeaders
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)
+  const tokenBudget = request.contextOwner === 'caller' ? undefined : resolveTaskTokenBudget(assistant)
+  const tokenBudgetStopWhen =
+    tokenBudget === undefined
+      ? undefined
+      : createTokenBudgetStopCondition(tokenBudget, resolveTaskBudgetPriorUsedTokens(request))
   const stopWhen =
-    request.contextOwner === 'caller' ? undefined : composeStopWhen(baseStopWhen, contributions.stopConditions)
+    request.contextOwner === 'caller'
+      ? undefined
+      : composeStopWhen(baseStopWhen, [
+          ...contributions.stopConditions,
+          ...(tokenBudgetStopWhen ? [tokenBudgetStopWhen] : [])
+        ])
   const telemetry = buildTelemetry(scope)
 
   return {
@@ -1000,4 +1136,124 @@ export function resolveToolCallLimit(assistant: Assistant | undefined): number {
   const raw = assistant.settings?.maxToolCalls
   const valid = raw !== undefined && raw >= MIN_TOOL_CALLS && raw <= MAX_TOOL_CALLS
   return valid ? raw : DEFAULT_ASSISTANT_SETTINGS.maxToolCalls
+}
+
+/**
+ * Effective per-task token budget for #25333. Assistant opt-in wins;
+ * otherwise the global `chat.task.token_budget` preference applies.
+ * 0 / missing = unlimited. Fail-open: preference read errors mean unlimited.
+ *
+ * Scope: Assistant chat turns only. Caller-owned requests (Pi Agent, API
+ * gateway) keep their existing uncapped behavior and never consult this.
+ */
+export function resolveTaskTokenBudget(assistant: Assistant | undefined): number | undefined {
+  const assistantEnabled = assistant?.settings?.enableTaskTokenBudget ?? false
+  const assistantBudget = assistant?.settings?.taskTokenBudget
+  if (assistantEnabled) {
+    const resolved = resolveSharedTaskTokenBudget({ assistantBudget })
+    if (resolved !== undefined) return resolved
+  }
+  try {
+    const globalBudget = application.get('PreferenceService').get('chat.task.token_budget') as unknown
+    return resolveSharedTaskTokenBudget({
+      assistantBudget: assistantEnabled ? assistantBudget : undefined,
+      globalBudget: typeof globalBudget === 'number' ? globalBudget : undefined
+    })
+  } catch {
+    return assistantEnabled ? resolveSharedTaskTokenBudget({ assistantBudget }) : undefined
+  }
+}
+
+/**
+ * Whether this request must force per-tool approval cards before any
+ * web / MCP / delegation call (#25333 pre-flight confirm).
+ * Fail-open: preference read errors preserve the current auto behavior.
+ *
+ * Returns `{ required }` plus `masterSwitchForced` when the master switch
+ * (`chat.task.auto_multi_step_enabled: false`) forced the confirm — the
+ * caller then gates the full executable scope, not just the high-risk set.
+ *
+ * Scope: Assistant chat turns only. Caller-owned requests (Pi Agent, API
+ * gateway) and assistant-less calls never force confirm — they run under the
+ * caller's own permission rules. Temporary topics cannot resume an approval
+ * (`continue-conversation` is unsupported there), so the gates are mounted
+ * only where the turn can actually resume.
+ *
+ * `toolSignals` is undefined when the model cannot consume function tools
+ * (or tools are disabled) — the policy still evaluates then, with empty
+ * local-tool signals, so a provider-native server route on its own can
+ * require confirm. Withholding happens in `gateServerWebRoutesForTaskConfirm`.
+ */
+export function resolveTaskConfirmRequired(
+  request: BuildAgentParamsInput['request'],
+  assistant: Assistant | undefined,
+  toolSignals: Awaited<ReturnType<typeof resolveRequestToolSignals>> | undefined,
+  webToolRoutes: WebToolRoutes,
+  knowledgeBaseIds: readonly string[]
+): { required: boolean; masterSwitchForced: boolean } {
+  const notRequired = { required: false, masterSwitchForced: false }
+  if (request.contextOwner === 'caller' || !assistant) return notRequired
+  if (isTemporaryConversation(request.conversation.topicId)) return notRequired
+  try {
+    const preferenceService = application.get('PreferenceService')
+    const confirmEnabled = preferenceService.get('chat.task.confirm_enabled') as unknown
+    const autoMultiStepEnabled = preferenceService.get('chat.task.auto_multi_step_enabled') as unknown
+    const autoMultiStepOn = typeof autoMultiStepEnabled === 'boolean' ? autoMultiStepEnabled : true
+    const signals = buildTaskToolSignals({
+      webSearchRoute: webToolRoutes.webSearch,
+      webFetchRoute: webToolRoutes.webFetch,
+      mcpToolCount: toolSignals?.mcpToolIds.size ?? 0,
+      mcpResourceServerCount: toolSignals?.mcpResourceServerIds.size ?? 0,
+      hasKnowledgeBase: (toolSignals?.hasAnyKnowledgeBase ?? false) && knowledgeBaseIds.length > 0,
+      hasFileTools: false,
+      hasDelegation: toolSignals?.browserEnabled === true || toolSignals?.computerUseEnabled === true,
+      maxToolCalls: resolveToolCallLimit(assistant)
+    })
+    const required = shouldRequireTaskConfirm(signals, {
+      confirmEnabled: typeof confirmEnabled === 'boolean' ? confirmEnabled : true,
+      autoMultiStepEnabled: autoMultiStepOn,
+      assistantConfirmEnabled: assistant.settings?.enableTaskConfirm
+    })
+    // The master switch promises "every tool task asks for confirmation
+    // first": when it forces the confirm, the full executable scope (not just
+    // the high-risk set) must wait for approval.
+    const masterSwitchForced = required && !autoMultiStepOn && describeTaskConsumptionRisk(signals).level !== 'none'
+    return { required, masterSwitchForced }
+  } catch (error) {
+    logger.warn('Failed to resolve task-confirm policy; allowing auto tools', { error })
+    return notRequired
+  }
+}
+
+/**
+ * Temporary topics (Quick Assistant, temporary chat) have no persistent
+ * anchor and reject `continue-conversation`, so an approval pause there could
+ * never resume. Fail-open: an unreadable registry means "not temporary".
+ */
+function isTemporaryConversation(topicId: string | undefined): boolean {
+  if (!topicId) return false
+  try {
+    return temporaryChatService.hasTopic(topicId)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Tokens already recorded against this task's message by earlier streams.
+ * Approval resumes with a fresh stream whose `steps` start empty; seeding the
+ * budget stop with the persisted usage projection keeps the cap task-wide.
+ * Fail-open: unreadable usage means starting from zero.
+ */
+function resolveTaskBudgetPriorUsedTokens(request: BuildAgentParamsInput['request']): number {
+  const messageId = request.messageId
+  if (!messageId || request.contextOwner === 'caller') return 0
+  try {
+    const projection = aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })
+    const total = projection.totalTokens ?? (projection.inputTokens ?? 0) + (projection.outputTokens ?? 0)
+    return Number.isFinite(total) && total > 0 ? Math.floor(total) : 0
+  } catch (error) {
+    logger.warn('Failed to read prior task token usage; starting budget from zero', { error })
+    return 0
+  }
 }
