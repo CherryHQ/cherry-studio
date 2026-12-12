@@ -59,8 +59,7 @@ export function createCheckFileProcessingResultJobHandler(
           jobId: ctx.jobId,
           fileProcessingTaskId,
           processorId: task.processorId,
-          taskStatus: task.status,
-          error: task.error
+          taskStatus: task.status
         })
         markItemFailed(itemId, `File processing task ${fileProcessingTaskId} ${task.status}: ${task.error}`)
         reportKnowledgeProgress(ctx, 100, { stage: 'failed' })

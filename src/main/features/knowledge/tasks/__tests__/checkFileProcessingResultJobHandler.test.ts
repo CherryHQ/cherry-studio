@@ -120,8 +120,7 @@ describe('check-file-processing-result job handler', () => {
       jobId: 'job-1',
       fileProcessingTaskId: TASK_ID,
       processorId: 'doc2x',
-      taskStatus: 'failed',
-      error: pageLimitError
+      taskStatus: 'failed'
     })
     expect(knowledgeItemUpdateIndexedRelativePathMock).not.toHaveBeenCalled()
     expect(ingestionService.scheduleIndexing).not.toHaveBeenCalled()
