@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "アップロードした画像",
   "agent.import.missing_file": "エクスポートに添付ファイルがありません: {{name}}",
   "agent.session.attachment.audio_unsupported": "このエージェントは音声入力に対応していません。音声を削除するか、別のエージェントを選択してください。",
+  "agent.session.attachment.image_path_only": "次の画像はファイルパスのみ渡されました。",
   "agent.session.attachment.image_unsupported": "このエージェントは画像入力に対応していません。画像を削除するか、別のエージェントを選択してください。",
   "agent.session.attachment.unavailable": "添付ファイルを読み取れません：{{name}}。ファイルを再度添付してください。",
   "agent.session.claude.runtime_unavailable": "Claude Agent の準備ができていません。ダウンロードの完了を待つか、再試行してください。",

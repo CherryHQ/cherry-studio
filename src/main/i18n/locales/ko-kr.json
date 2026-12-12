@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "업로드한 이미지",
   "agent.import.missing_file": "내보내기 파일에 첨부 파일이 없습니다: {{name}}",
   "agent.session.attachment.audio_unsupported": "이 에이전트는 오디오 입력을 지원하지 않습니다. 오디오를 제거하거나 다른 에이전트를 선택하세요.",
+  "agent.session.attachment.image_path_only": "다음 이미지의 파일 경로만 전달되었습니다.",
   "agent.session.attachment.image_unsupported": "이 에이전트는 이미지 입력을 지원하지 않습니다. 이미지를 제거하거나 다른 에이전트를 선택하세요.",
   "agent.session.attachment.unavailable": "첨부 파일을 읽을 수 없습니다: {{name}}. 파일을 다시 첨부하세요.",
   "agent.session.claude.runtime_unavailable": "Claude 에이전트가 아직 준비되지 않았습니다. 다운로드가 완료될 때까지 기다리거나 다시 시도하세요.",

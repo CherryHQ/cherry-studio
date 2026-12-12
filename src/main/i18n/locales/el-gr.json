@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Μεταφορτωμένη εικόνα",
   "agent.import.missing_file": "Το συνημμένο λείπει από την εξαγωγή: {{name}}",
   "agent.session.attachment.audio_unsupported": "Αυτός ο πράκτορας δεν υποστηρίζει είσοδο ήχου. Αφαιρέστε τον ήχο ή επιλέξτε άλλον πράκτορα.",
+  "agent.session.attachment.image_path_only": "Για αυτές τις εικόνες δόθηκαν μόνο οι διαδρομές των αρχείων.",
   "agent.session.attachment.image_unsupported": "Αυτός ο πράκτορας δεν υποστηρίζει είσοδο εικόνων. Αφαιρέστε την εικόνα ή επιλέξτε άλλον πράκτορα.",
   "agent.session.attachment.unavailable": "Δεν είναι δυνατή η ανάγνωση του συνημμένου: {{name}}. Επισυνάψτε ξανά το αρχείο.",
   "agent.session.claude.runtime_unavailable": "Το Claude Agent δεν είναι έτοιμο. Περιμένετε να ολοκληρωθεί η λήψη ή δοκιμάστε ξανά.",

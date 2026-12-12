@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Imagen subida",
   "agent.import.missing_file": "Archivo adjunto no disponible en la exportación: {{name}}",
   "agent.session.attachment.audio_unsupported": "Este agente no admite entradas de audio. Elimina el audio o elige otro agente.",
+  "agent.session.attachment.image_path_only": "Solo se proporcionaron las rutas de archivo de estas imágenes.",
   "agent.session.attachment.image_unsupported": "Este agente no admite imágenes. Elimine la imagen o elija otro agente.",
   "agent.session.attachment.unavailable": "No se puede leer el archivo adjunto: {{name}}. Vuelva a adjuntarlo.",
   "agent.session.claude.runtime_unavailable": "Claude Agent aún no está listo. Espera a que termine la descarga o vuelve a intentarlo.",

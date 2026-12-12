@@ -5,7 +5,8 @@ import {
   type InboxItem,
   type InboxState,
   type JsonObject,
-  type TaskId
+  type TaskId,
+  type UserInput
 } from '@earendil-works/pi-durable'
 
 import { productInputId } from './inputLookup'
@@ -26,7 +27,7 @@ type EditHold = { token: string; owner: string }
 export type DurableFollowupChange =
   | { type: 'begin-edit'; inputId: string; revision: number; hold: EditHold; isOwnerLive: (owner: string) => boolean }
   | { type: 'cancel-edit'; inputId: string; hold: EditHold }
-  | { type: 'edit'; inputId: string; revision: number; hold: EditHold; content: string; parts: string }
+  | { type: 'edit'; inputId: string; revision: number; hold: EditHold; content: UserInput; parts: string }
   | { type: 'reorder'; before: string[]; after: string[] }
   | { type: 'withdraw'; inputId: string }
   | { type: 'steer'; inputId: string; activeInputId: string; replyId: string }

@@ -3,10 +3,13 @@ import { fileURLToPath } from 'node:url'
 
 import { application } from '@application'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
-export async function validateEditedInput(parts: CherryMessagePart[]): Promise<void> {
+export async function validateEditedInput(
+  parts: CherryMessagePart[],
+  fileAlreadyValidated?: (part: FileUIPart) => boolean
+): Promise<void> {
   if (!parts.some((part) => part.type === 'file' || (part.type === 'text' && part.text.trim())))
     throw new AgentSessionEditError('input_unsupported')
   for (const part of parts) {
@@ -17,6 +20,7 @@ export async function validateEditedInput(parts: CherryMessagePart[]): Promise<v
     }
     if (part.type === 'data-knowledge-scope') continue
     if (part.type !== 'file' || !part.url) throw new AgentSessionEditError('input_unsupported')
+    if (fileAlreadyValidated?.(part)) continue
     try {
       const id = readCherryMeta(part)?.fileEntryId
       if (id) await application.get('FileManager').readChunk(id, 0, 1)

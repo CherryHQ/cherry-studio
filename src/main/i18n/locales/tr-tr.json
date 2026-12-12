@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Yüklenen görsel",
   "agent.import.missing_file": "Dışa aktarımda ek bulunamadı: {{name}}",
   "agent.session.attachment.audio_unsupported": "Bu aracı ses girişini desteklemiyor. Ses dosyasını kaldırın veya başka bir aracı seçin.",
+  "agent.session.attachment.image_path_only": "Bu görseller için yalnızca dosya yolları iletildi.",
   "agent.session.attachment.image_unsupported": "Bu ajan görüntü girişini desteklemiyor. Görüntüyü kaldırın veya başka bir ajan seçin.",
   "agent.session.attachment.unavailable": "Ek okunamıyor: {{name}}. Lütfen dosyayı yeniden ekleyin.",
   "agent.session.claude.runtime_unavailable": "Claude Agent henüz hazır değil. İndirmenin bitmesini bekleyin veya tekrar deneyin.",

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { awaitWithContext, BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { copyJson } from '@earendil-works/chord/json'
 import {
   getCurrentTools,
   createModels,
@@ -16,6 +17,7 @@ import {
   createRegistry,
   defineExtension,
   defineTool,
+  InboxDoc,
   MemoryStorage,
   StorageRequestError,
   type ConversationId
@@ -119,6 +121,33 @@ function current(events: ObservationPayload[]) {
 }
 
 describe('Pi Durable runtime contract', () => {
+  it('retains native image content in a staged follow-up before placement', async () => {
+    const { runtime, faux } = await setup()
+    const provider = blocked()
+    faux.setResponses([provider.step])
+    const handle = confirmed(await runtime.create(sessionOptions))
+    await handle.durable.submitTurn(draft('Active'))
+    await provider.reached
+    const input = {
+      ...draft('Review the screenshot at /workspace/screenshot.png'),
+      images: [{ type: 'image' as const, mimeType: 'image/png', data: 'c2NyZWVuc2hvdA==' }]
+    }
+    expect(await handle.durable.submitStagedFollowup(input)).toMatchObject({
+      status: 'acknowledged',
+      facts: ['accepted', 'queued']
+    })
+    const items = await runtime.durable.commit(
+      async (tx) => copyJson((await tx.doc(InboxDoc, Number(handle.thread.id) as ConversationId))?.items ?? []),
+      BACKGROUND_CONTEXT
+    )
+    expect(items).toEqual([
+      expect.objectContaining({
+        content: [{ type: 'text', text: input.text }, ...input.images],
+        entry: { kind: 'cherry.user-input', data: { cherryInputId: input.inputId } }
+      })
+    ])
+  })
+
   it.each([
     [new Error('Storage is read-only'), ' — Storage is read-only'],
     [new Error('[SQLITE_BUSY] database is locked'), ' — [SQLITE_BUSY] database is locked'],

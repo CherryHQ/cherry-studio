@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "รูปภาพที่อัปโหลด",
   "agent.import.missing_file": "ไม่พบไฟล์แนบในไฟล์ส่งออก: {{name}}",
   "agent.session.attachment.audio_unsupported": "เอเจนต์นี้ไม่รองรับเสียงเข้า โปรดนำเสียงออกหรือเลือกเอเจนต์อื่น",
+  "agent.session.attachment.image_path_only": "ส่งเฉพาะพาธไฟล์สำหรับรูปภาพต่อไปนี้",
   "agent.session.attachment.image_unsupported": "เอเจนต์นี้ไม่รองรับภาพเข้า โปรดนำภาพออกหรือเลือกเอเจนต์อื่น",
   "agent.session.attachment.unavailable": "อ่านไฟล์แนบไม่ได้: {{name}} โปรดแนบไฟล์อีกครั้ง",
   "agent.session.claude.runtime_unavailable": "Claude Agent ยังไม่พร้อม รอดาวน์โหลดเสร็จหรือลองอีกครั้ง",

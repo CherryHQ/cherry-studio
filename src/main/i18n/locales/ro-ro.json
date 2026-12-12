@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Imagine încărcată",
   "agent.import.missing_file": "Atașament indisponibil în export: {{name}}",
   "agent.session.attachment.audio_unsupported": "Acest agent nu acceptă intrări audio. Eliminați fișierul audio sau alegeți alt agent.",
+  "agent.session.attachment.image_path_only": "Pentru aceste imagini au fost trimise doar căile către fișiere.",
   "agent.session.attachment.image_unsupported": "Acest agent nu acceptă imagini. Eliminați imaginea sau alegeți alt agent.",
   "agent.session.attachment.unavailable": "Atașamentul nu poate fi citit: {{name}}. Atașați din nou fișierul.",
   "agent.session.claude.runtime_unavailable": "Claude Agent nu este încă pregătit. Așteptați finalizarea descărcării sau încercați din nou.",

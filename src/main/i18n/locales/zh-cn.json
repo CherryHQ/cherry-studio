@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "上传的图片",
   "agent.import.missing_file": "导出包中缺少附件：{{name}}",
   "agent.session.attachment.audio_unsupported": "此智能体不支持音频输入，请移除音频或选择其他智能体。",
+  "agent.session.attachment.image_path_only": "本轮仅提供了这些图片的文件路径。",
   "agent.session.attachment.image_unsupported": "此智能体不支持图片输入。请移除图片或选择其他智能体。",
   "agent.session.attachment.unavailable": "无法读取附件：{{name}}。请重新添加文件。",
   "agent.session.claude.runtime_unavailable": "Claude Agent 尚未就绪，请等待下载完成或重试。",

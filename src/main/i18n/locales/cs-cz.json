@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Nahraný obrázek",
   "agent.import.missing_file": "Příloha v exportu není dostupná: {{name}}",
   "agent.session.attachment.audio_unsupported": "Tento agent nepodporuje zvukový vstup. Odstraňte zvuk nebo vyberte jiného agenta.",
+  "agent.session.attachment.image_path_only": "U těchto obrázků byly předány pouze cesty k souborům.",
   "agent.session.attachment.image_unsupported": "Tento agent nepodporuje obrazový vstup. Odstraňte obrázek nebo vyberte jiného agenta.",
   "agent.session.attachment.unavailable": "Nelze přečíst přílohu: {{name}}. Přiložte soubor znovu.",
   "agent.session.claude.runtime_unavailable": "Claude Agent ještě není připraven. Počkejte na dokončení stahování nebo to zkuste znovu.",

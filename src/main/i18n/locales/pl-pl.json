@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Przesłany obraz",
   "agent.import.missing_file": "Brak załącznika w eksporcie: {{name}}",
   "agent.session.attachment.audio_unsupported": "Ten agent nie obsługuje wejścia dźwiękowego. Usuń dźwięk lub wybierz innego agenta.",
+  "agent.session.attachment.image_path_only": "Dla tych obrazów przekazano tylko ścieżki do plików.",
   "agent.session.attachment.image_unsupported": "Ten agent nie obsługuje obrazów. Usuń obraz lub wybierz innego agenta.",
   "agent.session.attachment.unavailable": "Nie można odczytać załącznika: {{name}}. Załącz plik ponownie.",
   "agent.session.claude.runtime_unavailable": "Agent Claude nie jest gotowy. Poczekaj na zakończenie pobierania lub spróbuj ponownie.",
