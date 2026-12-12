@@ -1,6 +1,10 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { act, renderHook } from '@testing-library/react'
+import { act, render, renderHook, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
+
+import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
+import i18n from '@renderer/i18n/resolver'
 
 import { type RightPanelCapability, RightPanelProvider, useRightPanelState } from '../../Shell'
 import { PROFILE_PANE_ID, useProfilePaneToggle } from '../useProfilePane'
@@ -51,5 +55,31 @@ describe('conversation profile pane', () => {
 
   it('offers no toggle when the conversation has no profile pane', () => {
     expect(renderProfileToggle([]).current.profile).toBeNull()
+  })
+
+  it('opens and closes the profile from the welcome avatar before any reply', async () => {
+    const user = userEvent.setup()
+    function EmptyConversation() {
+      const panel = useRightPanelState()
+      return (
+        <>
+          <ConversationGreeting profileName="Default Assistant" avatar="😆" title="Start a conversation" />
+          {panel.presentationOpen && panel.activePanelId === PROFILE_PANE_ID && <div>Profile is open</div>}
+        </>
+      )
+    }
+
+    render(
+      <RightPanelProvider capabilities={[profileCapability]} scope={scope}>
+        <EmptyConversation />
+      </RightPanelProvider>
+    )
+    const avatar = screen.getByRole('button', {
+      name: i18n.t('chat.profile_pane.open', { name: 'Default Assistant' })
+    })
+    await user.click(avatar)
+    expect(screen.getByText('Profile is open')).toBeVisible()
+    await user.click(avatar)
+    expect(screen.queryByText('Profile is open')).not.toBeInTheDocument()
   })
 })

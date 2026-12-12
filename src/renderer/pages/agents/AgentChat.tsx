@@ -849,6 +849,7 @@ const AgentChatSessionCenter = ({
                 ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc)
                 : undefined
             }
+            profileName={activeAgent?.name}
             title={homeWelcomeText ?? ''}
           />
         </div>

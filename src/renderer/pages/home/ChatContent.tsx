@@ -430,6 +430,7 @@ const ChatContentInner: FC<InnerProps> = ({
           <ConversationGreeting
             avatar={assistant?.avatarSrc ?? assistant?.emoji}
             fallbackEmoji={assistant?.emoji}
+            profileName={assistant?.name}
             title={t('chat.home.welcome_title')}
           />
         </div>
