@@ -1,12 +1,23 @@
 import type { CustomToolDefinition } from '@shared/data/preference/preferenceTypes'
 
+export type BinaryVerificationFailure = {
+  stage: 'after_install' | 'after_prune'
+  reason: 'no_active_installation' | 'no_runnable_shim' | 'unverified_installation' | 'missing_runtime_dependency'
+}
+
 /** Transient main-owned operation state, shared across renderer windows. */
 export type BinaryOperation =
   | { status: 'installing' }
   | { status: 'removing' }
   // `targetVersion` is retained only for a failed one-shot update so Retry can
   // repeat the same targeted install instead of a name-only no-op.
-  | { status: 'failed'; action: 'install' | 'remove'; error: string; targetVersion?: string }
+  | {
+      status: 'failed'
+      action: 'install' | 'remove'
+      error: string
+      targetVersion?: string
+      verification?: BinaryVerificationFailure
+    }
 
 export type BinaryOperations = Record<string, BinaryOperation>
 

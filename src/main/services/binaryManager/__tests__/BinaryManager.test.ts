@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as LifecycleModule from '@main/core/lifecycle'
 import { LOCAL_CLI_AGENT_PRESETS } from '@shared/ai/localAgent'
 import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE } from '@shared/data/presets/codeCliTools'
+import { binaryRequestSchemas } from '@shared/ipc/schemas/binary'
 
 const mockCreateRequire = vi.hoisted(() => vi.fn())
 const mockBitness = vi.hoisted(() => vi.fn(async (): Promise<32 | 64 | null> => null))
@@ -2555,14 +2556,14 @@ describe('BinaryManager', () => {
     })
 
     it.each([
-      ['inactive', 'fd', 'fd', 'mise 未报告有效安装'],
-      ['shim', 'fd', 'fd', '无法将任何可执行垫片解析为可运行的目标'],
-      ['ownership', 'fd', 'fd', '无法验证解析出的可执行文件属于当前有效的 mise 安装'],
-      ['dependency', 'mydsh', 'npm:@deepseek-ai/dsh', '缺少必需的运行时依赖'],
-      ['prune', 'fd', 'fd', 'mise 未报告有效安装']
+      ['inactive', 'fd', 'fd', 'mise 未报告有效安装', 'no_active_installation'],
+      ['shim', 'fd', 'fd', '无法将任何可执行垫片解析为可运行的目标', 'no_runnable_shim'],
+      ['ownership', 'fd', 'fd', '无法验证解析出的可执行文件属于当前有效的 mise 安装', 'unverified_installation'],
+      ['dependency', 'mydsh', 'npm:@deepseek-ai/dsh', '缺少必需的运行时依赖', 'missing_runtime_dependency'],
+      ['prune', 'fd', 'fd', 'mise 未报告有效安装', 'no_active_installation']
     ])(
       'localizes the %s verification failure returned and retained for the dependency card',
-      async (failure, name, tool, reason) => {
+      async (failure, name, tool, reason, reasonCode) => {
         const service = makeService()
         let pruned = false
         const getPreference = mockPreferenceService.get.getMockImplementation()!
@@ -2610,14 +2611,19 @@ describe('BinaryManager', () => {
             : `工具已安装但无法运行：${name}。${reason}`
         const request = { name, ...(failure === 'prune' ? { targetVersion: '10.0.0' } : {}) }
 
-        await expect(service.installByName(request)).rejects.toThrow(message)
+        await expect(service.installByName(request)).rejects.toHaveProperty('message', message)
 
-        expect((await service.getToolSnapshots([name]))[name].operation).toEqual({
+        const snapshots = await service.getToolSnapshots([name])
+        expect(snapshots[name].operation).toEqual({
           status: 'failed',
           action: 'install',
           error: message,
-          ...(failure === 'prune' ? { targetVersion: '10.0.0' } : {})
+          ...(failure === 'prune' ? { targetVersion: '10.0.0' } : {}),
+          verification: { stage: failure === 'prune' ? 'after_prune' : 'after_install', reason: reasonCode }
         })
+        expect(binaryRequestSchemas['binary.get_tool_snapshots'].output.parse(snapshots)[name].operation).toEqual(
+          snapshots[name].operation
+        )
       }
     )
 
@@ -2733,12 +2739,16 @@ describe('BinaryManager', () => {
 
       // Without the retained target, a name-only Retry would hit the applied
       // no-op and silently clear the failure without re-attempting the update.
-      expect((await service.getToolSnapshots(['fd'])).fd.operation).toEqual({
+      const snapshots = await service.getToolSnapshots(['fd'])
+      expect(snapshots.fd.operation).toStrictEqual({
         status: 'failed',
         action: 'install',
         error: diagnostic,
         targetVersion: '11.0.0'
       })
+      expect(binaryRequestSchemas['binary.get_tool_snapshots'].output.parse(snapshots).fd.operation).toStrictEqual(
+        snapshots.fd.operation
+      )
     })
 
     it('skips the managed install when an absent fixed tool is already on the system PATH', async () => {
@@ -3566,6 +3576,30 @@ describe('BinaryManager', () => {
           action: 'install',
           error: expect.stringContaining('network down')
         }
+      })
+    })
+
+    it('resolves Custom Add and keeps its definition and verification details when there is no runnable shim', async () => {
+      const service = makeService()
+      const definition = { name: 'mytool', tool: 'npm:mytool' }
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls' && args.length > 2) {
+          return { stdout: JSON.stringify({ [definition.tool]: [{ version: '1.0.0', active: true }] }), stderr: '' }
+        }
+        if (args[0] === 'ls') return { stdout: '{}', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(service.addCustomTool(definition)).resolves.toBeUndefined()
+
+      expect(manifestRef.value).toEqual([definition])
+      const { mytool } = await service.getToolSnapshots([definition.name])
+      expect(mytool.definition).toEqual(definition)
+      expect(mytool.operation).toEqual({
+        status: 'failed',
+        action: 'install',
+        error: 'Tool installed but not runnable: mytool. No executable shim could be resolved to a runnable target',
+        verification: { stage: 'after_install', reason: 'no_runnable_shim' }
       })
     })
 

@@ -52,7 +52,8 @@ import type {
   BinaryRemoveRequest,
   BinaryRemoveResult,
   BinaryToolInstalledSizes,
-  BinaryToolSnapshot
+  BinaryToolSnapshot,
+  BinaryVerificationFailure
 } from '@shared/types/binary'
 import { Semaphore } from '@shared/utils/async'
 
@@ -257,6 +258,15 @@ type FixedToolDefinition = {
 type InstallableToolDefinition = CustomToolDefinition &
   Pick<FixedToolDefinition, 'npmAllowBuilds' | 'pipDependencies' | 'latestVersionPrefix'>
 type MiseInstallEntry = { version?: string; active?: boolean; install_path?: string; installed?: boolean }
+
+class BinaryVerificationError extends Error {
+  constructor(
+    message: string,
+    readonly verification: BinaryVerificationFailure
+  ) {
+    super(message)
+  }
+}
 
 // One build's env and the facts derived from it, so no caller can pair them
 // with another build's — see the `isolatedEnv` field comment.
@@ -1427,19 +1437,26 @@ export class BinaryManager extends BaseService {
   }
 
   /** Reports which installation check failed, using the same facts as the tool snapshot. */
-  private async getRecipeRunnabilityFailure(name: string, tool: string): Promise<string | undefined> {
+  private async getRecipeRunnabilityFailure(
+    name: string,
+    tool: string
+  ): Promise<{ reason: BinaryVerificationFailure['reason']; message: string } | undefined> {
     const { stdout } = await this.runMise(['ls', '--json', tool])
     const entries = this.parseMiseEntries(stdout)
     const activeEntry = entries.find((entry) => entry.active)
-    if (!activeEntry) return t('binary.verification.no_active_installation')
+    if (!activeEntry) {
+      return { reason: 'no_active_installation', message: t('binary.verification.no_active_installation') }
+    }
 
     const runnable = await this.resolveRunnableShim(name, tool)
-    if (!runnable) return t('binary.verification.no_runnable_shim')
+    if (!runnable) {
+      return { reason: 'no_runnable_shim', message: t('binary.verification.no_runnable_shim') }
+    }
     if (!(await this.isWithinInstall(activeEntry, runnable.canonical))) {
-      return t('binary.verification.unverified_installation')
+      return { reason: 'unverified_installation', message: t('binary.verification.unverified_installation') }
     }
     if (!this.hasRequiredRuntimeDependencies(tool, runnable.canonical)) {
-      return t('binary.verification.missing_runtime_dependency')
+      return { reason: 'missing_runtime_dependency', message: t('binary.verification.missing_runtime_dependency') }
     }
     return undefined
   }
@@ -2088,7 +2105,12 @@ export class BinaryManager extends BaseService {
     // actually applied the request; the value itself is not consumed.
     await this.installWithMise(definition, targetVersion, definitions)
     const failure = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
-    if (failure) throw new Error(t('binary.verification.after_install', { name: definition.name, reason: failure }))
+    if (failure) {
+      throw new BinaryVerificationError(
+        t('binary.verification.after_install', { name: definition.name, reason: failure.message }),
+        { stage: 'after_install', reason: failure.reason }
+      )
+    }
 
     // Only explicit updates clean versions no longer referenced by mise.
     if (targetVersion) {
@@ -2104,7 +2126,10 @@ export class BinaryManager extends BaseService {
       await this.runMise(['reshim'])
       const failureAfterPruning = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
       if (failureAfterPruning) {
-        throw new Error(t('binary.verification.after_prune', { name: definition.name, reason: failureAfterPruning }))
+        throw new BinaryVerificationError(
+          t('binary.verification.after_prune', { name: definition.name, reason: failureAfterPruning.message }),
+          { stage: 'after_prune', reason: failureAfterPruning.reason }
+        )
       }
     }
   }
@@ -2167,7 +2192,9 @@ export class BinaryManager extends BaseService {
 
   private async installByNameImpl(name: string, targetVersion: string | undefined): Promise<void> {
     const outcome = await this.mutationMutex.runExclusive(
-      async (): Promise<{ kind: 'done' } | { kind: 'reject' | 'failed'; error: string }> => {
+      async (): Promise<
+        { kind: 'done' } | { kind: 'reject' | 'failed'; error: string; verification?: BinaryVerificationFailure }
+      > => {
         try {
           const definition = this.resolveDefinition(name)
           if (!definition) return { kind: 'reject', error: `Unknown tool: ${name}` }
@@ -2217,7 +2244,11 @@ export class BinaryManager extends BaseService {
           await this.applyDefinition(definition, targetVersion, definitions)
           return { kind: 'done' }
         } catch (err) {
-          return { kind: 'failed', error: err instanceof Error ? err.message : String(err) }
+          return {
+            kind: 'failed',
+            error: err instanceof Error ? err.message : String(err),
+            ...(err instanceof BinaryVerificationError ? { verification: err.verification } : {})
+          }
         }
       }
     )
@@ -2233,7 +2264,8 @@ export class BinaryManager extends BaseService {
         status: 'failed',
         action: 'install',
         error: outcome.error,
-        ...(targetVersion ? { targetVersion } : {})
+        ...(targetVersion ? { targetVersion } : {}),
+        ...(outcome.verification ? { verification: outcome.verification } : {})
       })
       throw new Error(outcome.error)
     }
@@ -2289,7 +2321,7 @@ export class BinaryManager extends BaseService {
     let persisted = false
     try {
       const result = await this.mutationMutex.runExclusive(
-        async (): Promise<{ ok: true } | { ok: false; error: string }> => {
+        async (): Promise<{ ok: true } | { ok: false; error: string; verification?: BinaryVerificationFailure }> => {
           // Re-validate against the current custom registry under the lock.
           this.validateCustomDefinition(definition, this.getCustomDefinitions())
           // Persist-first: the definition is durable before any backend command
@@ -2344,13 +2376,24 @@ export class BinaryManager extends BaseService {
             await this.applyDefinition(definition, undefined, definitions)
             return { ok: true }
           } catch (err) {
-            return { ok: false, error: err instanceof Error ? err.message : String(err) }
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+              ...(err instanceof BinaryVerificationError ? { verification: err.verification } : {})
+            }
           }
         }
       )
       this.setOperation(
         definition.name,
-        result.ok ? null : { status: 'failed', action: 'install', error: result.error }
+        result.ok
+          ? null
+          : {
+              status: 'failed',
+              action: 'install',
+              error: result.error,
+              ...(result.verification ? { verification: result.verification } : {})
+            }
       )
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
