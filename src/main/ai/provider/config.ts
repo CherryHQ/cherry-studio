@@ -62,6 +62,7 @@ import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
 import { transformLmStudioRequestBody } from './lmstudio'
+import { normalizeOpenAICompatibleImageUrls } from './openaiCompatibleImageUrls'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
 import { transformZhipuRequestBody } from './zhipuWebSearch'
 
@@ -298,7 +299,8 @@ export async function resolveProviderAiSdkConfig(
       match: (p, id) => id === 'openai-compatible' && matchesPreset(p, 'zhipu'),
       build: withSelectedApiKey((ctx) => {
         const config = buildOpenAICompatibleConfig(ctx)
-        config.providerSettings.transformRequestBody = transformZhipuRequestBody
+        config.providerSettings.transformRequestBody = (body: Record<string, any>) =>
+          transformZhipuRequestBody(normalizeOpenAICompatibleImageUrls(body))
         return config
       })
     },
@@ -309,7 +311,8 @@ export async function resolveProviderAiSdkConfig(
       match: (p, id) => id === 'openai-compatible' && matchesPreset(p, SystemProviderIds.lmstudio),
       build: withSelectedApiKey((ctx) => {
         const config = buildOpenAICompatibleConfig(ctx)
-        config.providerSettings.transformRequestBody = transformLmStudioRequestBody
+        config.providerSettings.transformRequestBody = (body: Record<string, any>) =>
+          transformLmStudioRequestBody(normalizeOpenAICompatibleImageUrls(body))
         return config
       })
     },
@@ -923,7 +926,16 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
       ...commonOptions,
       name: ctx.actualProvider.id,
       includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
-      ...(isDirectGroqChat && { transformRequestBody: stripGroqReasoningHistory })
+      // Last-line wire safety for strict servers (vLLM rejects any `image_url`
+      // whose scheme is not http(s), data or file with HTTP 400, and a bad
+      // reference replayed from history would fail every later turn too):
+      // normalize scheme-less base64 to `data:` URLs and replace anything
+      // else with a text note instead of sending it. Composed with the
+      // Groq reasoning-history strip so both transforms apply.
+      transformRequestBody: (body: Record<string, any>) => {
+        const normalized = normalizeOpenAICompatibleImageUrls(body)
+        return isDirectGroqChat ? stripGroqReasoningHistory(normalized) : normalized
+      }
     }
   }
 }

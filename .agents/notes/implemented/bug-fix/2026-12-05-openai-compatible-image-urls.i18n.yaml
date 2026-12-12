@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-openai-compatible-image-urls.md
+2026-12-05-openai-compatible-image-urls.md: 32dc2447ed02ecf1339f3fe3280480559f6f083e
+2026-12-05-openai-compatible-image-urls.zh.md: 367dbc29f848030d92eb42aa830a2f2d0bf94513
