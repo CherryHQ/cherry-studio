@@ -22,6 +22,7 @@ import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt } from './durablePrompt'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
+import { resolvePiCompactionSettings } from './piCompactionSettings'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
@@ -188,7 +189,8 @@ export async function prepareDurableDesktop(
       extensions: installed.filter((extension) => extension.name !== childDesktopName),
       tools: { remove: disabledTools },
       cwd,
-      instructions: prompt.instructions
+      instructions: prompt.instructions,
+      compaction: resolvePiCompactionSettings(snapshot.model)
     }
     const isGenUiTool = (name: string) => {
       const tool = mcp.metadata.get(name)

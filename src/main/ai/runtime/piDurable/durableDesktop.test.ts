@@ -411,6 +411,10 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     const manage = 'mcp__cherry_tools__kb_manage'
     const desktop = await prepareDurableDesktop(input, () => {})
     try {
+      expect(desktop.agentConfig.compaction).toEqual({
+        reserveTokens: expect.any(Number),
+        keepRecentTokens: expect.any(Number)
+      })
       expect(desktop.agentConfig.tools).toMatchObject({
         remove: expect.arrayContaining(reads.map((name) => expect.objectContaining({ name })))
       })
