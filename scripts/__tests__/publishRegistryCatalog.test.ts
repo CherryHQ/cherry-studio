@@ -196,6 +196,20 @@ describe('publishRegistryCatalog', () => {
       pricing: { input: { perMillionTokens: 0.06 } }
     })
     expect(variants).toContainEqual(expect.objectContaining({ apiModelId: 'nvidia/nemotron-3.5-lightning-free' }))
+    const qwenId = 'qwen/qwen3.5-35b-a3b'
+    const qwen = overrides.filter(
+      (offer: { providerId: string; apiModelId?: string }) =>
+        offer.providerId === 'cherryin' && (offer.apiModelId === qwenId || offer.apiModelId === `${qwenId}(free)`)
+    )
+    expect(qwen).toMatchObject([
+      { apiModelId: qwenId },
+      {
+        apiModelId: `${qwenId}(free)`,
+        inputModalities: ['text', 'image'],
+        pricing: { input: { perMillionTokens: 0 } }
+      }
+    ])
+    expect(qwen[0].pricing.input.perMillionTokens).toBeGreaterThan(0)
     expect(overrides).not.toContainEqual(
       expect.objectContaining({ providerId: 'cherryin', apiModelId: 'qwen/qwen3.5-4b(free)' })
     )

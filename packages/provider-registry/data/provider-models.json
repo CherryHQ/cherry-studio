@@ -4664,6 +4664,7 @@
         "contextWindow": 128000
       },
       "modelId": "deepseek-v3-2",
+      "name": "DeepSeek V3.2 (Free)",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
@@ -4731,6 +4732,7 @@
         "contextWindow": 128000
       },
       "modelId": "deepseek-v3-2",
+      "name": "DeepSeek V3.2 (Free, Agent)",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
@@ -59170,5 +59172,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "73b4dd755165e3b6"
+  "version": "01bb9ea5184c9a8d"
 }

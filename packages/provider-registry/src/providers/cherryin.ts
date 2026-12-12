@@ -169,6 +169,7 @@ const freeOffers = [
   {
     apiModelId: 'deepseek/deepseek-v3.2(free)',
     modelId: 'deepseek-v3-2',
+    name: 'DeepSeek V3.2 (Free)',
     limits: { contextWindow: 128_000 },
     endpointTypes: [...anthropicFirst],
     reasoningContracts: { 'openai-chat-completions': { wire: deepSeekThinkingWire } }
@@ -176,6 +177,7 @@ const freeOffers = [
   {
     apiModelId: 'agent/deepseek-v3.2(free)',
     modelId: 'deepseek-v3-2',
+    name: 'DeepSeek V3.2 (Free, Agent)',
     limits: { contextWindow: 128_000 },
     endpointTypes: [...anthropicFirst],
     reasoningContracts: { 'openai-chat-completions': { wire: deepSeekThinkingWire } }

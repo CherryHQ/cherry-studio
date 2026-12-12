@@ -257,6 +257,11 @@ is non-null. This is read-only provenance, not a persisted field or a comparison
 against current catalog prices. Automatic provider billing defaults use it to
 preserve user-owned model prices.
 
+When an offer sets both input and output prices to zero or changes the token
+currency, the desktop uses that offer's prices without inheriting cache rates
+or tiers from the base model. The effective input limit cannot exceed the
+offer's context window.
+
 CherryIN catalog prices apply to the exact API model ID. Its published price
 replaces the base model price. The catalog leaves flat rates blank for routes
 with time, modality, or cache-duration rules. The desktop can estimate eligible
