@@ -229,7 +229,6 @@ describe('desktop Pi Durable connection', () => {
 
   beforeEach(async () => {
     driver = new PiDurableRuntimeDriver()
-    terminalService = await createTestTerminalService()
     vi.mocked(getShellEnv).mockReset()
     mocks.interaction.mockReturnValue({ currentTurn: 'interactive', userResponse: 'stream' })
     mocks.delegated.mockClear()
@@ -241,6 +240,7 @@ describe('desktop Pi Durable connection', () => {
         mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
+    terminalService = await createTestTerminalService()
     const agentId = uuid()
     const workspaceId = uuid()
     input = { sessionId: uuid(), agentId, modelId: modelId }

@@ -155,6 +155,12 @@ export const defaultServiceInstances = {
     drainInFlight: vi.fn(async () => ({ stragglerIds: [] })),
     listActiveWork: vi.fn(() => [])
   },
+  AgentWorkspaceStorageService: {
+    isRelocationBlocked: vi.fn(() => false),
+    acquireUsage: vi.fn(async () => crypto.randomUUID()),
+    releaseUsage: vi.fn(async () => {}),
+    markUsageUnconfirmed: vi.fn()
+  },
   TerminalService: {
     reopenConversation: vi.fn(async () => {}),
     closeConversation: vi.fn(async () => []),

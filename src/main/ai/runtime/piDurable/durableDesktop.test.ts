@@ -15,6 +15,7 @@ import { ExecutionError } from '@earendil-works/pi-durable/env'
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { setupTestDatabase } from '@test-helpers/db'
+import { createTestTerminalService } from '@test-helpers/terminal'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -121,7 +122,9 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     const hostRewrite = vi.mocked(rtkRewrite)
     let desktop: Awaited<ReturnType<typeof prepareDurableDesktop>>
 
-    beforeEach(() => {
+    let terminal: Awaited<ReturnType<typeof createTestTerminalService>>
+    beforeEach(async () => {
+      terminal = await createTestTerminalService()
       hostRewrite.mockReset().mockResolvedValue(candidate)
     })
 
@@ -154,6 +157,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
 
     afterEach(async () => {
       await desktop?.close()
+      await terminal._doStop()
     })
 
     function runBash(args: JsonValue) {
@@ -163,7 +167,9 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         .flatMap((extension) => extension.tools ?? [])
         .find((tool) => tool.name === 'bash')!
       let output = ''
-      const api: Pick<ToolExecutionApi, 'env' | 'output' | 'retainedOutput'> = {
+      const api: Pick<ToolExecutionApi, 'env' | 'output' | 'retainedOutput' | 'callId' | 'conversationId'> = {
+        callId: crypto.randomUUID(),
+        conversationId: 1 as ToolExecutionApi['conversationId'],
         env: desktop.environment,
         output: (chunk) => {
           output += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString()
