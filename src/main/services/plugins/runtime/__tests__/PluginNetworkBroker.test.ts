@@ -608,10 +608,12 @@ describe('PluginNetworkBroker', () => {
       })
       expect((frames[0] as { headers: Record<string, string> }).headers['set-cookie']).toBeUndefined()
       const chunkFrames = frames.slice(1) as Array<{ type: 'chunk'; data: string }>
-      expect(chunkFrames).toHaveLength(3)
-      expect(Buffer.from(chunkFrames[0].data, 'base64').byteLength).toBe(32 * 1024)
-      expect(Buffer.from(chunkFrames[1].data, 'base64').byteLength).toBe(32 * 1024)
-      expect(Buffer.from(chunkFrames[2].data, 'base64').byteLength).toBe(6 * 1024)
+      expect(chunkFrames.length).toBeGreaterThanOrEqual(3)
+      for (const frame of chunkFrames) {
+        expect(Buffer.from(frame.data, 'base64').byteLength).toBeLessThanOrEqual(32 * 1024)
+      }
+      const assembled = Buffer.concat(chunkFrames.map((frame) => Buffer.from(frame.data, 'base64')))
+      expect(assembled).toEqual(Buffer.alloc(70 * 1024, 0x42))
 
       // Concurrency quota + abortPlugin closes active hanging stream sockets immediately
       let hangStreamsReady = 0
@@ -732,6 +734,97 @@ describe('PluginNetworkBroker', () => {
       await new Promise<void>((resolve) => socksServer.close(() => resolve()))
       await httpsTarget.close()
       tlsCerts.cleanup()
+    }
+  })
+
+  it('handles HEAD/204 Content-Length > cap, private proxy DNS precheck blocking, stream sink errors without CANCELLED clobber, and async prep abort', async () => {
+    const server = await startHttpServer((req, res) => {
+      if (req.url === '/head-big') {
+        res.writeHead(200, { 'content-length': String(100 * 1024 * 1024) })
+        res.end()
+        return
+      }
+      if (req.url === '/no-content') {
+        res.writeHead(204, { 'content-length': String(100 * 1024 * 1024) })
+        res.end()
+        return
+      }
+      if (req.url === '/stream-data') {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.end('hello-stream')
+        return
+      }
+      res.writeHead(200).end('ok')
+    })
+
+    let proxyKey = 'direct||'
+    let releasePolicy!: () => void
+    let delayPolicy = false
+    const broker = new PluginNetworkBroker({
+      proxyService: {
+        get appliedProxyKey() {
+          return proxyKey
+        },
+        createScopedDispatcher: (opts) =>
+          createScopedProxyDispatcher({ endpoint: null, bypassRules: [], options: opts })
+      },
+      resolvePluginPolicy: async () => {
+        if (delayPolicy) {
+          await new Promise<void>((resolve) => {
+            releasePolicy = resolve
+          })
+        }
+        return {
+          grants: [
+            { kind: 'connection-origin', origin: server.url },
+            { kind: 'connection-origin', origin: 'https://intranet.local' }
+          ]
+        }
+      },
+      dnsLookupFn: ((_host: string, _opts: unknown, cb: any) => {
+        cb(null, [{ address: '127.0.0.1', family: 4 }])
+      }) as typeof dns.lookup,
+      maxResponseBytes: 1024
+    })
+
+    try {
+      // HEAD and 204 skip Content-Length size enforcement cleanly.
+      const headRes = await broker.fetch({ pluginId: 'plugin.alpha', url: `${server.url}/head-big`, method: 'HEAD' })
+      expect(headRes.status).toBe(200)
+      expect(headRes.body.byteLength).toBe(0)
+
+      const noContentRes = await broker.fetch({ pluginId: 'plugin.alpha', url: `${server.url}/no-content` })
+      expect(noContentRes.status).toBe(204)
+
+      // Non-loopback private origin under upstream proxy runs DNS precheck and blocks resolved 127.0.0.1.
+      proxyKey = 'fixed_servers|http://127.0.0.1:8888|'
+      await expect(broker.fetch({ pluginId: 'plugin.alpha', url: 'https://intranet.local/api' })).rejects.toMatchObject(
+        { code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' }
+      )
+      proxyKey = 'direct||'
+
+      // Upstream/sink failure inside stream() preserves true error classification instead of CANCELLED.
+      await expect(
+        broker.stream(
+          { pluginId: 'plugin.alpha', url: `${server.url}/stream-data` },
+          {
+            push: async () => {
+              throw new PluginError(PluginErrorCode.INTERNAL, 'sink exploded')
+            }
+          }
+        )
+      ).rejects.toMatchObject({ code: PluginErrorCode.INTERNAL, message: expect.stringContaining('sink exploded') })
+
+      // abortPlugin during async policy resolution aborts promptly and releases concurrency slot.
+      delayPolicy = true
+      const abortedFetch = broker.fetch({ pluginId: 'plugin.alpha', url: `${server.url}/ok` })
+      await new Promise((r) => setTimeout(r, 15))
+      broker.abortPlugin('plugin.alpha')
+      releasePolicy?.()
+      await expect(abortedFetch).rejects.toMatchObject({ code: PluginErrorCode.CANCELLED })
+    } finally {
+      await broker.dispose()
+      await server.close()
     }
   })
 })

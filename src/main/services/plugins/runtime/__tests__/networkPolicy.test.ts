@@ -12,6 +12,7 @@ import {
   isAllowedHttpMethod,
   isAllowedManifestUrl,
   isBlockedIpAddress,
+  isIpAllowedForProfile,
   type NetworkDestinationGrant,
   validateHttpMethod,
   validateRequestHeaders
@@ -95,10 +96,12 @@ describe('networkPolicy', () => {
         new Headers([
           ['content-type', 'application/json'],
           ['x-request-id', 'req-1'],
+          ['x-hop-secret', 'drop-via-connection'],
+          ['x-another-hop', 'drop-too'],
           ['set-cookie', 'sid=secret'],
           ['set-cookie2', 'sid2=secret'],
           ['proxy-authenticate', 'Basic'],
-          ['connection', 'keep-alive'],
+          ['connection', 'keep-alive, X-Hop-Secret, x-another-hop'],
           ['transfer-encoding', 'chunked'],
           ['upgrade', 'websocket']
         ])
@@ -107,6 +110,11 @@ describe('networkPolicy', () => {
         'content-type': 'application/json',
         'x-request-id': 'req-1'
       })
+
+      expect(isIpAllowedForProfile('127.0.0.1', { allowPrivateIp: true })).toBe(false)
+      expect(isIpAllowedForProfile('169.254.169.254', { allowPrivateIp: true })).toBe(false)
+      expect(isIpAllowedForProfile('192.168.1.10', { allowPrivateIp: true })).toBe(true)
+      expect(isIpAllowedForProfile('127.0.0.1', { allowLoopbackHost: true, allowPrivateIp: true })).toBe(true)
     })
   })
 

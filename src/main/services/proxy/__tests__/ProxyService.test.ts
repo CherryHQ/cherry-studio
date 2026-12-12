@@ -665,4 +665,21 @@ describe('ProxyService — connection test', () => {
       error: 'unreachable'
     })
   })
+
+  it('canonicalizes socks:// upstream URLs with credentials and exposes atomic nodeRoutingSnapshot', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.mode', 'custom')
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.url', 'socks://alice:s3cr3t@127.0.0.1:1080')
+
+    const manager = new ProxyService()
+    const before = manager.getNodeRoutingSnapshot()
+    expect(before.version).toBe(0)
+
+    const resolvedUrl = await manager.resolveActiveUpstreamProxyUrl()
+    expect(resolvedUrl).toBe('socks5://alice:s3cr3t@127.0.0.1:1080')
+
+    const after = manager.getNodeRoutingSnapshot()
+    expect(after.version).toBeGreaterThan(0)
+    expect(after.upstreamProxyUrl).toBe('socks5://alice:s3cr3t@127.0.0.1:1080')
+    expect(after.endpoint).toMatchObject({ kind: 'socks', version: 5, port: 1080 })
+  })
 })

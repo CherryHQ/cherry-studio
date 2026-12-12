@@ -223,16 +223,28 @@ export function validateRequestHeaders(headers: Readonly<Record<string, string>>
   return normalized
 }
 
-/** Strips `set-cookie`, `set-cookie2`, `proxy-*`, and hop-by-hop headers from upstream responses. */
+/** Strips `set-cookie`, `set-cookie2`, `proxy-*`, `Connection`, and `Connection`-nominated hop-by-hop headers (RFC 9110 §7.6.1). */
 export function filterResponseHeaders(
   headers: Headers | Readonly<Record<string, string>> | Iterable<readonly [string, string]>
 ): Record<string, string> {
-  const entries: Iterable<readonly [string, string]> =
+  const entries: Array<readonly [string, string]> = Array.from(
     Symbol.iterator in headers ? (headers as Iterable<readonly [string, string]>) : Object.entries(headers)
+  )
+  const nominated = new Set<string>()
+  for (const [rawName, value] of entries) {
+    if (rawName.toLowerCase() !== 'connection' || typeof value !== 'string') continue
+    for (const token of value.split(',')) {
+      const cleaned = token.trim().toLowerCase()
+      if (cleaned && HTTP_HEADER_NAME_RE.test(cleaned)) {
+        nominated.add(cleaned)
+      }
+    }
+  }
+
   const filtered: Record<string, string> = {}
   for (const [rawName, value] of entries) {
     const lower = rawName.toLowerCase()
-    if (UNFORWARDED_RESPONSE_HEADERS.has(lower) || lower.startsWith('proxy-')) continue
+    if (UNFORWARDED_RESPONSE_HEADERS.has(lower) || nominated.has(lower) || lower.startsWith('proxy-')) continue
     filtered[lower] = value
   }
   return filtered
@@ -263,7 +275,8 @@ export function isBlockedIpAddress(ip: string): boolean {
   return BLOCKED_IPV6_CIDR_RANGES.some(([rangeAddr, bits]) => ipv6.match(rangeAddr, bits))
 }
 
-function isAllowedAddressUnderPolicy(
+/** Checks whether a resolved or literal IP address is permitted under the target profile policy. */
+export function isIpAllowedForProfile(
   address: string,
   options: { readonly allowLoopbackHost?: boolean; readonly allowPrivateIp?: boolean }
 ): boolean {
@@ -323,7 +336,7 @@ export function createSafeDnsLookup(options: SafeDnsLookupOptions = {}): DnsLook
 
       const addresses = Array.isArray(address) ? address.map((entry) => entry.address) : [address]
 
-      if (addresses.some((value) => !isAllowedAddressUnderPolicy(value, policy))) {
+      if (addresses.some((value) => !isIpAllowedForProfile(value, policy))) {
         callback(
           new PluginError(
             PluginErrorCode.PERMISSION_DENIED,

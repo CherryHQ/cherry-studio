@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from '@renderer/services/toast'
 import type { PreferenceKeyType } from '@shared/data/preference/preferenceTypes'
 
-import { PluginCustomCaSettings } from '../PluginCustomCaSettings'
+import { MAX_CUSTOM_CA_FILES, PluginCustomCaSettings } from '../PluginCustomCaSettings'
 
 const { ipcRequestMock, fileSelectMock } = vi.hoisted(() => ({
   ipcRequestMock: vi.fn(),
@@ -34,7 +34,8 @@ describe('PluginCustomCaSettings', () => {
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setMultiplePreferenceValues({
       'feature.plugins.custom_ca.enabled': false,
-      'feature.plugins.custom_ca.cert_paths': []
+      'feature.plugins.custom_ca.cert_paths': [],
+      'feature.plugins.custom_ca.pinned_fingerprints': []
     })
     mockUsePreference.mockImplementation(((key: PreferenceKeyType) => {
       const [initial] = defaultPreferenceImplementation(key)
@@ -59,7 +60,7 @@ describe('PluginCustomCaSettings', () => {
     vi.spyOn(toast, 'error').mockImplementation(() => '')
   })
 
-  it('defaults to disabled without making IPC requests and persists adding, inspecting, removing, and clearing CA files', async () => {
+  it('requires explicit confirmation with full certificate details before persisting paths and pinned fingerprints', async () => {
     render(<PluginCustomCaSettings />)
 
     const toggle = screen.getByRole('switch', { name: 'settings.plugins.custom_ca.title' })
@@ -86,40 +87,81 @@ describe('PluginCustomCaSettings', () => {
     })
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.cert_paths')).toEqual([])
 
-    // Valid certificate file -> persists path and displays subject metadata
+    const fullFingerprint =
+      'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99'
+    // Valid certificate file -> shows confirmation panel with full details WITHOUT persisting yet
     fileSelectMock.mockResolvedValueOnce([{ path: '/etc/ssl/corp-root.pem' }])
     ipcRequestMock.mockResolvedValueOnce({
       filePath: '/etc/ssl/corp-root.pem',
       certificates: [
         {
           subject: 'CN=Corp Root CA',
-          issuer: 'CN=Corp Root CA',
+          issuer: 'CN=Corp Issuer CA',
           validTo: 'Dec 31 23:59:59 2030 GMT',
-          fingerprint256: 'AA:BB:CC:DD:EE:FF:00:11:22:33',
-          isCa: true
+          fingerprint256: fullFingerprint,
+          isCa: false
         }
       ]
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.plugins.custom_ca.add' }))
     await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'settings.plugins.custom_ca.confirm_title' })).toBeInTheDocument()
+    })
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.cert_paths')).toEqual([])
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.pinned_fingerprints')).toEqual([])
+    expect(screen.getByText(/CN=Corp Root CA/)).toBeInTheDocument()
+    expect(screen.getByText(/CN=Corp Issuer CA/)).toBeInTheDocument()
+    expect(screen.getByText(new RegExp(fullFingerprint))).toBeInTheDocument()
+    expect(screen.getByText('settings.plugins.custom_ca.not_ca_warning')).toBeInTheDocument()
+
+    // Cancel discards pending inspection without persisting
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+    expect(screen.queryByRole('region', { name: 'settings.plugins.custom_ca.confirm_title' })).not.toBeInTheDocument()
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.cert_paths')).toEqual([])
+
+    // Select again and Confirm -> persists BOTH cert_paths and full pinned_fingerprints
+    fileSelectMock.mockResolvedValueOnce([{ path: '/etc/ssl/corp-root.pem' }])
+    ipcRequestMock.mockResolvedValueOnce({
+      filePath: '/etc/ssl/corp-root.pem',
+      certificates: [
+        {
+          subject: 'CN=Corp Root CA',
+          issuer: 'CN=Corp Issuer CA',
+          validTo: 'Dec 31 23:59:59 2030 GMT',
+          fingerprint256: fullFingerprint,
+          isCa: true
+        }
+      ]
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.plugins.custom_ca.add' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'settings.plugins.custom_ca.confirm_add' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.plugins.custom_ca.confirm_add' }))
+
+    await waitFor(() => {
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.cert_paths')).toEqual([
         '/etc/ssl/corp-root.pem'
       ])
     })
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.pinned_fingerprints')).toEqual([
+      fullFingerprint
+    ])
     expect(screen.getByText('/etc/ssl/corp-root.pem')).toBeInTheDocument()
-    expect(screen.getByText(/CN=Corp Root CA/)).toBeInTheDocument()
+    expect(screen.getByText(new RegExp(fullFingerprint))).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'common.clear' })).toBeEnabled()
 
-    // Remove button removes individual path; Clear button clears remaining list
+    // Remove button removes both path and exclusive fingerprint
     fireEvent.click(
       screen.getByRole('button', { name: 'settings.plugins.custom_ca.remove:{"path":"/etc/ssl/corp-root.pem"}' })
     )
     await waitFor(() => {
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.cert_paths')).toEqual([])
     })
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.pinned_fingerprints')).toEqual([])
 
-    // Add again and verify Clear button empties all paths
+    // Add again and verify Clear button empties all paths & fingerprints
     fileSelectMock.mockResolvedValueOnce([{ path: '/etc/ssl/corp-2.crt' }])
     ipcRequestMock.mockResolvedValueOnce({
       filePath: '/etc/ssl/corp-2.crt',
@@ -135,6 +177,10 @@ describe('PluginCustomCaSettings', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'settings.plugins.custom_ca.add' }))
     await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'settings.plugins.custom_ca.confirm_add' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.plugins.custom_ca.confirm_add' }))
+    await waitFor(() => {
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.cert_paths')).toEqual([
         '/etc/ssl/corp-2.crt'
       ])
@@ -143,6 +189,26 @@ describe('PluginCustomCaSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.clear' }))
     await waitFor(() => {
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.cert_paths')).toEqual([])
+    })
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.pinned_fingerprints')).toEqual([])
+  })
+
+  it('enforces the MAX_CUSTOM_CA_FILES (16) limit before opening file selection', async () => {
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.plugins.custom_ca.enabled': true,
+      'feature.plugins.custom_ca.cert_paths': Array.from(
+        { length: MAX_CUSTOM_CA_FILES },
+        (_, i) => `/etc/ssl/ca-${i}.pem`
+      ),
+      'feature.plugins.custom_ca.pinned_fingerprints': ['AA:BB']
+    })
+
+    render(<PluginCustomCaSettings />)
+    fireEvent.click(screen.getByRole('button', { name: 'settings.plugins.custom_ca.add' }))
+
+    expect(fileSelectMock).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith({
+      title: 'settings.plugins.custom_ca.max_files:{"max":16}'
     })
   })
 })

@@ -11,13 +11,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { pluginStorageService } from '@data/services/PluginStorageService'
+import { CallBackServer } from '@main/ai/mcp/oauth/callback'
 import { BaseService } from '@main/core/lifecycle'
 import { createScopedProxyDispatcher } from '@main/services/proxy/NodeProxyBackend'
 
 import {
   collectHostInternalLoopbackPorts,
   inspectCustomCaFile,
-  loadTlsTrustPolicyFromFiles
+  loadTlsTrustPolicyFromFiles,
+  MAX_CUSTOM_CA_FILES
 } from '../hostBoundaryResolvers'
 import { PluginHostService } from '../PluginHostService'
 import { DEFAULT_TLS_TRUST_POLICY, extractPemCertificates } from '../pure/certValidation'
@@ -156,12 +158,52 @@ describe('hostBoundaryResolvers & PluginHostService wiring', () => {
     expect(() => inspectCustomCaFile(path.join(dir, 'missing.pem'))).toThrow(PluginError)
     mkdirSync(path.join(dir, 'subdir'))
     expect(() => inspectCustomCaFile(path.join(dir, 'subdir'))).toThrow(PluginError)
+
+    // Pinned fingerprints must match all loaded certificates; empty or mismatched pins fail closed.
+    const unpinnedLoad = loadTlsTrustPolicyFromFiles({
+      enabled: true,
+      certPaths: [combinedPath],
+      pinnedFingerprints: []
+    })
+    expect(unpinnedLoad.policy).toEqual(DEFAULT_TLS_TRUST_POLICY)
+    expect(unpinnedLoad.errors[0]).toMatch(/confirmation/i)
+
+    const partialPinLoad = loadTlsTrustPolicyFromFiles({
+      enabled: true,
+      certPaths: [combinedPath],
+      pinnedFingerprints: [inspected.certificates[0].fingerprint256]
+    })
+    expect(partialPinLoad.policy).toEqual(DEFAULT_TLS_TRUST_POLICY)
+    expect(partialPinLoad.errors[0]).toMatch(/unconfirmed/i)
+
+    const fullPinLoad = loadTlsTrustPolicyFromFiles({
+      enabled: true,
+      certPaths: [combinedPath],
+      pinnedFingerprints: inspected.certificates.map((c) => c.fingerprint256)
+    })
+    expect(fullPinLoad.policy.mode).toBe('append-custom-ca')
+
+    // Exceeding MAX_CUSTOM_CA_FILES (16) fails closed rather than silently truncating.
+    const tooManyPaths: string[] = []
+    for (let i = 0; i <= MAX_CUSTOM_CA_FILES; i++) {
+      const p = path.join(dir, `extra-${i}.pem`)
+      writeFileSync(p, ca1.caPem, 'utf8')
+      tooManyPaths.push(p)
+    }
+    const overLimitLoad = loadTlsTrustPolicyFromFiles({
+      enabled: true,
+      certPaths: tooManyPaths
+    })
+    expect(overLimitLoad.policy).toEqual(DEFAULT_TLS_TRUST_POLICY)
+    expect(overLimitLoad.errors[0]).toMatch(/too many/i)
   })
 
   it('hot-reloads TLS trust policy in PluginHostService from PreferenceService changes without restart', async () => {
     const dir = makeTempDir()
     const storageDir = path.join(dir, 'storage')
     const creds = generateSelfSignedCert(dir, { prefix: 'live' })
+    const inspected = inspectCustomCaFile(creds.caPath)
+    const caFingerprint = inspected.certificates[0].fingerprint256
 
     const server = https.createServer({ key: creds.key, cert: creds.cert }, (_req, res) => {
       res.writeHead(200, { 'content-type': 'text/plain' })
@@ -177,6 +219,7 @@ describe('hostBoundaryResolvers & PluginHostService wiring', () => {
 
     let caEnabled = false
     let caPaths: string[] = []
+    let pinnedFingerprints: string[] = []
     const subscribers = new Set<() => void>()
 
     const container = application.getContainer()
@@ -186,6 +229,7 @@ describe('hostBoundaryResolvers & PluginHostService wiring', () => {
           get: (key: string) => {
             if (key === 'feature.plugins.custom_ca.enabled') return caEnabled
             if (key === 'feature.plugins.custom_ca.cert_paths') return caPaths
+            if (key === 'feature.plugins.custom_ca.pinned_fingerprints') return pinnedFingerprints
             return undefined
           },
           subscribeMultipleChanges: (_keys: readonly string[], listener: () => void) => {
@@ -217,9 +261,14 @@ describe('hostBoundaryResolvers & PluginHostService wiring', () => {
     // Initially default disabled -> rejects custom CA cert.
     await expect(host.networkBroker.fetch({ pluginId: 'plugin.ca', url: `${origin}/ok` })).rejects.toThrow()
 
-    // Flip PreferenceService custom CA settings and notify -> hot-reloads without restarting service.
+    // Enabled without matching pinned fingerprint -> stays fail-closed.
     caEnabled = true
     caPaths = [creds.caPath]
+    for (const notify of subscribers) notify()
+    await expect(host.networkBroker.fetch({ pluginId: 'plugin.ca', url: `${origin}/ok` })).rejects.toThrow()
+
+    // Pin the inspected fingerprint and notify -> hot-reloads without restarting service.
+    pinnedFingerprints = [caFingerprint]
     for (const notify of subscribers) notify()
 
     const res = await host.networkBroker.fetch({ pluginId: 'plugin.ca', url: `${origin}/ok` })
@@ -232,15 +281,27 @@ describe('hostBoundaryResolvers & PluginHostService wiring', () => {
     await expect(host.networkBroker.fetch({ pluginId: 'plugin.ca', url: `${origin}/ok` })).rejects.toThrow()
   })
 
-  it('collects live ApiGateway, MainNetworkDevtools, and IoC loopback ports and blocks plugin access to them', async () => {
+  it('collects live ApiGateway, conditional MainNetworkDevtools, TraceBridge, OAuth callback, and IoC loopback ports', async () => {
     const dir = makeTempDir()
+    const { EventEmitter } = await import('node:events')
+    const oauthServer = new CallBackServer({ port: 0, path: '/oauth/callback', events: new EventEmitter() })
+    const rawOAuthServer = await oauthServer.getServer
+    const oauthPort = (rawOAuthServer.address() as AddressInfo).port
+    cleanups.push(() => oauthServer.close())
+
     const container = application.getContainer()
+    vi.spyOn(application, 'getOptional').mockImplementation((name: string) => {
+      if (name === 'MainNetworkDevtoolsService') {
+        return { getListeningPort: () => 38997 } as any
+      }
+      return undefined
+    })
     vi.spyOn(application, 'get').mockImplementation((name: string) => {
       if (name === 'ApiGatewayService') {
         return { getListeningPorts: () => [23333, 48888] } as any
       }
-      if (name === 'MainNetworkDevtoolsService') {
-        return { getListeningPort: () => 38997 } as any
+      if (name === 'ClaudeCodeTraceBridgeService') {
+        return { getListeningPort: () => 43188 } as any
       }
       if (name === 'PreferenceService') {
         return {
@@ -255,7 +316,15 @@ describe('hostBoundaryResolvers & PluginHostService wiring', () => {
     expect(collected.has(23333)).toBe(true)
     expect(collected.has(48888)).toBe(true)
     expect(collected.has(38997)).toBe(true)
+    expect(collected.has(43188)).toBe(true)
+    expect(collected.has(oauthPort)).toBe(true)
     expect(collected.has(51234)).toBe(true)
+
+    // When conditional MainNetworkDevtoolsService is absent (production build), getOptional returns undefined safely.
+    vi.mocked(application.getOptional).mockReturnValueOnce(undefined)
+    const collectedWithoutDevtools = collectHostInternalLoopbackPorts()
+    expect(collectedWithoutDevtools.has(23333)).toBe(true)
+    expect(collectedWithoutDevtools.has(38997)).toBe(false)
 
     const host = new PluginHostService({
       storageDir: path.join(dir, 'storage'),

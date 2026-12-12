@@ -23,24 +23,56 @@ export interface ValidatedCustomCa {
   readonly isCa: boolean
 }
 
+export const MAX_CUSTOM_CA_FILES = 16
+
 const BEGIN_CERT_MARKER = '-----BEGIN CERTIFICATE-----'
-const PEM_CERT_BLOCK_RE = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g
+const END_CERT_MARKER = '-----END CERTIFICATE-----'
+const PEM_BOUNDARY_RE = /-----(BEGIN|END) ([A-Z0-9 ]+)-----/g
 
 /**
  * Extracts individual PEM certificate blocks from a certificate file or bundle string.
- * Rejects files containing zero valid PEM certificate blocks.
+ * Rejects empty files, non-CERTIFICATE PEM blocks (such as private keys), or unbalanced/nested markers.
  */
 export function extractPemCertificates(rawText: string): string[] {
-  const matches = rawText.match(PEM_CERT_BLOCK_RE)
-  if (!matches || matches.length === 0) {
+  const blocks: string[] = []
+  let openStart = -1
+  PEM_BOUNDARY_RE.lastIndex = 0
+
+  let match: RegExpExecArray | null
+  while ((match = PEM_BOUNDARY_RE.exec(rawText)) !== null) {
+    const [, boundaryKind, label] = match
+    if (label !== 'CERTIFICATE') {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Custom CA file contains disallowed PEM block "${label}"`)
+    }
+    if (boundaryKind === 'BEGIN') {
+      if (openStart !== -1) {
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Custom CA file contains nested CERTIFICATE blocks')
+      }
+      openStart = match.index
+    } else {
+      if (openStart === -1) {
+        throw new PluginError(
+          PluginErrorCode.INVALID_ARGUMENT,
+          'Custom CA file contains unmatched END CERTIFICATE marker'
+        )
+      }
+      blocks.push(rawText.slice(openStart, match.index + match[0].length).trim())
+      openStart = -1
+    }
+  }
+
+  if (openStart !== -1) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Custom CA file contains unclosed BEGIN CERTIFICATE block')
+  }
+  if (blocks.length === 0) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Custom CA file contains no PEM CERTIFICATE blocks')
   }
-  return matches.map((block) => block.trim())
+  return blocks
 }
 
 /**
  * Parses and validates a single PEM-encoded X.509 certificate for custom CA trust.
- * Rejects malformed PEMs, multi-certificate bundles, and expired or not-yet-valid certificates.
+ * Rejects malformed PEMs, multi-certificate or unbalanced bundles, and expired or not-yet-valid certificates.
  */
 export function validateCustomCaPem(pem: string, now: Date = new Date()): ValidatedCustomCa {
   const trimmed = pem.trim()
@@ -48,8 +80,11 @@ export function validateCustomCaPem(pem: string, now: Date = new Date()): Valida
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Custom CA PEM is empty')
   }
 
-  const markerCount = trimmed.split(BEGIN_CERT_MARKER).length - 1
-  if (markerCount !== 1) {
+  const beginCount = trimmed.split(BEGIN_CERT_MARKER).length - 1
+  const endCount = trimmed.split(END_CERT_MARKER).length - 1
+  const beginIndex = trimmed.indexOf(BEGIN_CERT_MARKER)
+  const endIndex = trimmed.indexOf(END_CERT_MARKER)
+  if (beginCount !== 1 || endCount !== 1 || beginIndex === -1 || endIndex <= beginIndex) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Custom CA PEM must contain exactly one CERTIFICATE block')
   }
 

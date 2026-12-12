@@ -134,6 +134,26 @@ export function resolveProxyConfig({
   }
 }
 
+function canonicalizeUpstreamProxyUrl(
+  trimmedUrl: string | undefined,
+  endpoint: ProxyEndpoint | null
+): string | undefined {
+  if (!trimmedUrl || !endpoint) return undefined
+  if (endpoint.kind === 'http') {
+    return endpoint.url.replace(/\/$/, '')
+  }
+  const normalizedRaw = trimmedUrl.replace(/^socks:/i, 'socks5:')
+  return new URL(normalizedRaw).toString().replace(/\/$/, '')
+}
+
+export interface NodeRoutingSnapshot {
+  readonly version: number
+  readonly key: string
+  readonly endpoint: ProxyEndpoint | null
+  readonly bypassRules: readonly string[]
+  readonly upstreamProxyUrl?: string
+}
+
 export interface ProxyAppliedSnapshot {
   readonly mode: ProxyMode
   readonly hasConfiguredUrl: boolean
@@ -152,9 +172,12 @@ export class ProxyService extends BaseService {
   private desiredKey: string | null = null
   private systemProxyReadFailed = false
   private nodeProxyController: NodeProxyController | null = null
-  private activeProxyEndpoint: ProxyEndpoint | null = null
-  private activeBypassRules: string[] = []
-  private activeUpstreamProxyUrl: string | undefined
+  private nodeRoutingSnapshot: NodeRoutingSnapshot = {
+    version: 0,
+    key: 'uninitialized',
+    endpoint: null,
+    bypassRules: []
+  }
   private proxyTestQueue: Promise<void> = Promise.resolve()
 
   // Latest-wins reconciler: rapid proxy-preference toggles (or system-proxy changes) collapse
@@ -176,14 +199,30 @@ export class ProxyService extends BaseService {
     return this.appliedKey
   }
 
+  /** Atomic versioned Node routing snapshot updated immediately after `NodeProxyController.configure()`. */
+  getNodeRoutingSnapshot(): NodeRoutingSnapshot {
+    return this.nodeRoutingSnapshot
+  }
+
+  /** Awaits any in-flight proxy reconciliation (and triggers one on cold start) before returning Node routing. */
+  async ensureNodeRoutingReady(): Promise<NodeRoutingSnapshot> {
+    await this.proxyReconciler.flush()
+    if (this.nodeRoutingSnapshot.version === 0) {
+      this.proxyReconciler.request()
+      await this.proxyReconciler.flush()
+    }
+    return this.nodeRoutingSnapshot
+  }
+
   /**
    * Builds an isolated `SelectiveDispatcher` honoring the active proxy, bypass rules,
    * optional `connect.lookup` on direct sockets, and strict TLS custom CA trust policy.
    */
   createScopedDispatcher(options?: ScopedDispatcherOptions): Dispatcher {
+    const snapshot = this.nodeRoutingSnapshot
     return createScopedProxyDispatcher({
-      endpoint: this.activeProxyEndpoint,
-      bypassRules: this.activeBypassRules,
+      endpoint: snapshot.endpoint,
+      bypassRules: snapshot.bypassRules,
       options,
       logger
     })
@@ -191,8 +230,8 @@ export class ProxyService extends BaseService {
 
   /** Resolves the active upstream proxy URL (after any in-flight proxy apply settles) for Bucket 2..k. */
   async resolveActiveUpstreamProxyUrl(): Promise<string | undefined> {
-    await this.proxyReconciler.flush()
-    return this.activeUpstreamProxyUrl
+    const snapshot = await this.ensureNodeRoutingReady()
+    return snapshot.upstreamProxyUrl
   }
 
   /** Read-only view of intent vs. what is in effect, for diagnostics. */
@@ -371,9 +410,15 @@ export class ProxyService extends BaseService {
       }
     }
     const endpoint = normalizeProxyEndpoint(trimmedUrl)
-    this.activeProxyEndpoint = endpoint
-    this.activeBypassRules = normalizedBypassRules
-    this.activeUpstreamProxyUrl = endpoint ? trimmedUrl : undefined
+    const upstreamProxyUrl = canonicalizeUpstreamProxyUrl(trimmedUrl, endpoint)
+    const nextVersion = this.nodeRoutingSnapshot.version + 1
+    this.nodeRoutingSnapshot = {
+      version: nextVersion,
+      key: `${proxyConfigKey(config)}#v${nextVersion}`,
+      endpoint,
+      bypassRules: normalizedBypassRules,
+      ...(upstreamProxyUrl !== undefined ? { upstreamProxyUrl } : {})
+    }
 
     await this.setSessionsProxy(config)
   }

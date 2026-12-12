@@ -11,7 +11,9 @@ import { PluginError } from '@cherrystudio/plugin-sdk'
 import {
   buildTlsTrustPolicy,
   DEFAULT_TLS_TRUST_POLICY,
+  extractPemCertificates,
   getTlsTrustPolicyKey,
+  MAX_CUSTOM_CA_FILES,
   validateCustomCaPem
 } from '../pure/certValidation'
 
@@ -118,5 +120,17 @@ describe('certValidation', () => {
 
     expect(getTlsTrustPolicyKey(DEFAULT_TLS_TRUST_POLICY)).toBe('default')
     expect(getTlsTrustPolicyKey(policy)).toContain('append-custom-ca:')
+  })
+
+  it('strictly validates balanced CERTIFICATE PEM blocks and exports MAX_CUSTOM_CA_FILES = 16', () => {
+    expect(MAX_CUSTOM_CA_FILES).toBe(16)
+    expect(() =>
+      extractPemCertificates(`-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n${validCaPem}`)
+    ).toThrow(PluginError)
+    expect(() => extractPemCertificates(`-----BEGIN CERTIFICATE-----\n${validCaPem}`)).toThrow(PluginError)
+    expect(() => extractPemCertificates(`-----END CERTIFICATE-----`)).toThrow(PluginError)
+    expect(() => extractPemCertificates(`${validCaPem}\n-----BEGIN CERTIFICATE-----\ntruncated`)).toThrow(PluginError)
+    expect(() => validateCustomCaPem(`${validCaPem}\n-----END CERTIFICATE-----`)).toThrow(PluginError)
+    expect(extractPemCertificates(`comment line\n${validCaPem}\n${nonCaLeafPem}`)).toHaveLength(2)
   })
 })

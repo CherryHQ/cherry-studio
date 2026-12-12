@@ -10,6 +10,8 @@ import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsS
 import { toast } from '@renderer/services/toast'
 import type { PluginCustomCaInspection } from '@shared/ipc/schemas/plugin'
 
+export const MAX_CUSTOM_CA_FILES = 16
+
 interface InspectedEntryState {
   readonly inspection?: PluginCustomCaInspection
   readonly error?: string
@@ -19,11 +21,17 @@ export function PluginCustomCaSettings() {
   const { t } = useTranslation()
   const [rawEnabled, setEnabled] = usePreference('feature.plugins.custom_ca.enabled')
   const [rawCertPaths, setCertPaths] = usePreference('feature.plugins.custom_ca.cert_paths')
+  const [rawPinnedFingerprints, setPinnedFingerprints] = usePreference('feature.plugins.custom_ca.pinned_fingerprints')
   const enabled = rawEnabled === true
   const certPaths = useMemo(() => (Array.isArray(rawCertPaths) ? rawCertPaths : []), [rawCertPaths])
+  const pinnedFingerprints = useMemo(
+    () => (Array.isArray(rawPinnedFingerprints) ? rawPinnedFingerprints : []),
+    [rawPinnedFingerprints]
+  )
   const [inspections, setInspections] = useState<Record<string, InspectedEntryState>>({})
   const inspectionsRef = useRef(inspections)
   inspectionsRef.current = inspections
+  const [pendingInspection, setPendingInspection] = useState<PluginCustomCaInspection | null>(null)
   const [selecting, setSelecting] = useState(false)
 
   useEffect(() => {
@@ -53,20 +61,23 @@ export function PluginCustomCaSettings() {
   }, [enabled, certPaths])
 
   const handleAddCertificate = async () => {
+    if (certPaths.length >= MAX_CUSTOM_CA_FILES) {
+      toast.error({
+        title: t('settings.plugins.custom_ca.max_files', { max: MAX_CUSTOM_CA_FILES })
+      })
+      return
+    }
+
     setSelecting(true)
     try {
       const selected = await window.api.file.select({
         filters: [{ name: t('settings.plugins.custom_ca.file_filter'), extensions: ['pem', 'crt', 'cer'] }]
       })
       const filePath = selected?.[0]?.path?.trim()
-      if (!filePath) return
+      if (!filePath || certPaths.includes(filePath)) return
 
       const inspection = await ipcApi.request('plugin.tls.inspect_ca_file', { filePath })
-      setInspections((prev) => ({ ...prev, [filePath]: { inspection } }))
-
-      if (!certPaths.includes(filePath)) {
-        await setCertPaths([...certPaths, filePath])
-      }
+      setPendingInspection(inspection)
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err)
       toast.error({
@@ -77,12 +88,51 @@ export function PluginCustomCaSettings() {
     }
   }
 
+  const handleConfirmPendingCertificate = async () => {
+    if (!pendingInspection) return
+    const { filePath, certificates } = pendingInspection
+    if (!certPaths.includes(filePath) && certPaths.length >= MAX_CUSTOM_CA_FILES) {
+      toast.error({
+        title: t('settings.plugins.custom_ca.max_files', { max: MAX_CUSTOM_CA_FILES })
+      })
+      setPendingInspection(null)
+      return
+    }
+
+    const nextPaths = certPaths.includes(filePath) ? certPaths : [...certPaths, filePath]
+    const nextPinned = Array.from(new Set([...pinnedFingerprints, ...certificates.map((cert) => cert.fingerprint256)]))
+    setInspections((prev) => ({ ...prev, [filePath]: { inspection: pendingInspection } }))
+    await setPinnedFingerprints(nextPinned)
+    await setCertPaths(nextPaths)
+    setPendingInspection(null)
+  }
+
+  const handleCancelPendingCertificate = () => {
+    setPendingInspection(null)
+  }
+
   const handleRemoveCertificate = async (targetPath: string) => {
-    await setCertPaths(certPaths.filter((item) => item !== targetPath))
+    const nextPaths = certPaths.filter((item) => item !== targetPath)
+    const removedFps = new Set(
+      inspectionsRef.current[targetPath]?.inspection?.certificates.map((c) => c.fingerprint256)
+    )
+    const keptOtherFps = new Set<string>()
+    for (const remainingPath of nextPaths) {
+      const certs = inspectionsRef.current[remainingPath]?.inspection?.certificates ?? []
+      for (const cert of certs) {
+        keptOtherFps.add(cert.fingerprint256)
+      }
+    }
+    const nextPinned =
+      nextPaths.length === 0 ? [] : pinnedFingerprints.filter((fp) => !removedFps.has(fp) || keptOtherFps.has(fp))
+    await setPinnedFingerprints(nextPinned)
+    await setCertPaths(nextPaths)
   }
 
   const handleClearCertificates = async () => {
-    if (certPaths.length === 0) return
+    setPendingInspection(null)
+    if (certPaths.length === 0 && pinnedFingerprints.length === 0) return
+    await setPinnedFingerprints([])
     await setCertPaths([])
   }
 
@@ -127,6 +177,45 @@ export function PluginCustomCaSettings() {
               </Button>
             </div>
           </SettingRow>
+          {pendingInspection && (
+            <div
+              role="region"
+              aria-label={t('settings.plugins.custom_ca.confirm_title')}
+              className="mb-2 flex flex-col gap-2 rounded-md border border-border px-3 py-2.5 text-xs">
+              <div className="space-y-0.5">
+                <div className="font-medium text-foreground">{t('settings.plugins.custom_ca.confirm_title')}</div>
+                <div className="text-muted-foreground">{t('settings.plugins.custom_ca.confirm_description')}</div>
+                <div className="break-all font-mono text-foreground">{pendingInspection.filePath}</div>
+              </div>
+              <div className="flex flex-col gap-2">
+                {pendingInspection.certificates.map((cert) => (
+                  <div
+                    key={cert.fingerprint256}
+                    className="space-y-0.5 rounded border border-border-subtle px-2.5 py-2 text-muted-foreground">
+                    <div className="font-medium text-foreground">{cert.subject}</div>
+                    <div>{t('settings.plugins.custom_ca.issuer', { issuer: cert.issuer })}</div>
+                    <div>{t('settings.plugins.custom_ca.expires', { date: cert.validTo })}</div>
+                    <div className="break-all font-mono">
+                      {t('settings.plugins.custom_ca.fingerprint', { fingerprint: cert.fingerprint256 })}
+                    </div>
+                    {!cert.isCa && (
+                      <div className="font-medium text-destructive">
+                        {t('settings.plugins.custom_ca.not_ca_warning')}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <Button variant="outline" size="sm" className="h-7" onClick={handleCancelPendingCertificate}>
+                  {t('common.cancel')}
+                </Button>
+                <Button size="sm" className="h-7" onClick={() => void handleConfirmPendingCertificate()}>
+                  {t('settings.plugins.custom_ca.confirm_add')}
+                </Button>
+              </div>
+            </div>
+          )}
           {certPaths.length > 0 && (
             <div
               className="flex flex-col gap-2 pb-2"
@@ -134,24 +223,31 @@ export function PluginCustomCaSettings() {
               aria-label={t('settings.plugins.custom_ca.files_title')}>
               {certPaths.map((filePath) => {
                 const entry = inspections[filePath]
-                const firstCert = entry?.inspection?.certificates?.[0]
-                const count = entry?.inspection?.certificates?.length ?? 0
+                const certs = entry?.inspection?.certificates ?? []
 
                 return (
                   <div
                     key={filePath}
                     role="listitem"
                     className="flex items-start justify-between gap-3 rounded-md border border-border-subtle px-3 py-2 text-xs">
-                    <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="min-w-0 flex-1 space-y-1">
                       <div className="truncate font-mono text-foreground" title={filePath}>
                         {filePath}
                       </div>
-                      {firstCert && (
-                        <div className="truncate text-muted-foreground">
-                          {firstCert.subject} · {t('settings.plugins.custom_ca.expires', { date: firstCert.validTo })} ·{' '}
-                          {firstCert.fingerprint256.slice(0, 23)}…{count > 1 ? ` (+${count - 1})` : ''}
+                      {certs.map((cert) => (
+                        <div key={cert.fingerprint256} className="space-y-0.5 text-muted-foreground">
+                          <div>
+                            {cert.subject} · {t('settings.plugins.custom_ca.issuer', { issuer: cert.issuer })} ·{' '}
+                            {t('settings.plugins.custom_ca.expires', { date: cert.validTo })}
+                          </div>
+                          <div className="break-all font-mono">
+                            {t('settings.plugins.custom_ca.fingerprint', { fingerprint: cert.fingerprint256 })}
+                          </div>
+                          {!cert.isCa && (
+                            <div className="text-destructive">{t('settings.plugins.custom_ca.not_ca_warning')}</div>
+                          )}
                         </div>
-                      )}
+                      ))}
                       {entry?.error && <div className="text-destructive">{entry.error}</div>}
                     </div>
                     <Button

@@ -1,5 +1,6 @@
 import type EventEmitter from 'events'
 import http from 'http'
+import type { AddressInfo } from 'net'
 import { URL } from 'url'
 
 import { UnauthorizedError } from '@modelcontextprotocol/client'
@@ -11,10 +12,18 @@ import type { OAuthCallbackServerOptions } from './types'
 
 const logger = loggerService.withContext('Mcp:OAuthCallbackServer')
 
+const activeOAuthCallbackPorts = new Set<number>()
+
+/** Returns currently listening local OAuth callback server ports. */
+export function getActiveOAuthCallbackPorts(): ReadonlySet<number> {
+  return activeOAuthCallbackPorts
+}
+
 export class CallBackServer {
   private server: Promise<http.Server>
   private events: EventEmitter
   private authCallback?: URLSearchParams
+  private boundPort?: number
 
   constructor(options: OAuthCallbackServerOptions) {
     const { port, path, events } = options
@@ -102,7 +111,16 @@ export class CallBackServer {
 
     return new Promise<http.Server>((resolve, reject) => {
       server.listen(port, '127.0.0.1', () => {
-        logger.info(`OAuth callback server listening on 127.0.0.1:${port}`)
+        const address = server.address() as AddressInfo | null
+        const boundPort = address && typeof address.port === 'number' ? address.port : port
+        if (Number.isInteger(boundPort) && boundPort >= 1 && boundPort <= 65535) {
+          this.boundPort = boundPort
+          activeOAuthCallbackPorts.add(boundPort)
+          server.once('close', () => {
+            activeOAuthCallbackPorts.delete(boundPort)
+          })
+        }
+        logger.info(`OAuth callback server listening on 127.0.0.1:${boundPort}`)
         resolve(server)
       })
 
@@ -118,6 +136,9 @@ export class CallBackServer {
 
   async close(): Promise<void> {
     const server = await this.server.catch(() => undefined)
+    if (this.boundPort !== undefined) {
+      activeOAuthCallbackPorts.delete(this.boundPort)
+    }
     if (!server?.listening) return
     await new Promise<void>((resolve, reject) => {
       server.close((error) => {

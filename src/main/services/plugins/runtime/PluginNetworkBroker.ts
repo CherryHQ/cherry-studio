@@ -13,7 +13,7 @@ import { toSanitizedPluginError } from './pure/errorMapping'
 import {
   createSafeDnsLookup,
   filterResponseHeaders,
-  isBlockedIpAddress,
+  isIpAllowedForProfile,
   isLoopbackHost,
   matchDestinationGrant,
   type NetworkDestinationGrant,
@@ -43,6 +43,7 @@ export interface PluginNetworkPolicyContext {
 
 export interface PluginNetworkRequest {
   readonly pluginId: string
+  readonly generation?: number
   readonly url: string
   readonly method?: string
   readonly headers?: Readonly<Record<string, string>>
@@ -60,9 +61,14 @@ export interface PluginNetworkFetchResponse {
 }
 
 export interface PluginNetworkBrokerOptions {
-  readonly proxyService: Pick<ProxyService, 'appliedProxyKey' | 'createScopedDispatcher'>
+  readonly proxyService: Pick<ProxyService, 'appliedProxyKey' | 'createScopedDispatcher'> & {
+    readonly getNodeRoutingSnapshot?: () => { readonly key: string }
+  }
   readonly getTlsPolicy?: () => TlsTrustPolicy
-  readonly resolvePluginPolicy: (pluginId: string) => Promise<PluginNetworkPolicyContext> | PluginNetworkPolicyContext
+  readonly resolvePluginPolicy: (
+    pluginId: string,
+    generation?: number
+  ) => Promise<PluginNetworkPolicyContext> | PluginNetworkPolicyContext
   readonly resolveConnection?: (
     pluginId: string,
     connectionId: string
@@ -110,6 +116,8 @@ function isHostNotFoundError(err: unknown): boolean {
   return code === 'ENOTFOUND' || code === 'EAI_AGAIN'
 }
 
+const BODYLESS_STATUS_CODES = new Set([204, 205, 304])
+
 /**
  * Host-side Path A egress broker built on `undici` + `ProxyService.createScopedDispatcher`.
  * Enforces destination allowlists, zero-TOCTOU DNS/SSRF blocking, host-only credential injection,
@@ -150,6 +158,11 @@ export class PluginNetworkBroker {
     this.activeControllers.delete(pluginId)
   }
 
+  /** Re-enables the broker after a prior `onStop()` disposal across service restarts. */
+  reopen(): void {
+    this.disposed = false
+  }
+
   /** Aborts all active requests and closes all cached dispatchers. */
   async dispose(): Promise<void> {
     this.disposed = true
@@ -163,10 +176,11 @@ export class PluginNetworkBroker {
 
   /** Executes a buffered HTTP(S) request enforcing a 5 MiB response cap. */
   async fetch(request: PluginNetworkRequest): Promise<PluginNetworkFetchResponse> {
-    const { response, abortController, secretValues, cleanup } = await this.executeRequest(request)
+    const { response, finalMethod, abortController, secretValues, cleanup } = await this.executeRequest(request)
     try {
+      const expectsNoBody = finalMethod === 'HEAD' || BODYLESS_STATUS_CODES.has(response.status)
       const contentLengthHeader = response.headers.get('content-length')
-      if (contentLengthHeader !== null) {
+      if (!expectsNoBody && contentLengthHeader !== null) {
         const declaredLength = Number(contentLengthHeader)
         if (Number.isFinite(declaredLength) && declaredLength > this.maxResponseBytes) {
           abortController.abort(new PluginError(PluginErrorCode.QUOTA_EXCEEDED, 'Response exceeds size cap'))
@@ -176,7 +190,7 @@ export class PluginNetworkBroker {
 
       const chunks: Uint8Array[] = []
       let totalBytes = 0
-      if (response.body) {
+      if (!expectsNoBody && response.body) {
         for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
           totalBytes += chunk.byteLength
           if (totalBytes > this.maxResponseBytes) {
@@ -185,6 +199,8 @@ export class PluginNetworkBroker {
           }
           chunks.push(chunk)
         }
+      } else {
+        await response.body?.cancel().catch(() => undefined)
       }
 
       return {
@@ -201,8 +217,9 @@ export class PluginNetworkBroker {
 
   /** Streams an HTTP(S) response in 32 KiB chunks into `sink` under credit backpressure. */
   async stream(request: PluginNetworkRequest, sink: RpcStreamSink): Promise<void> {
-    const { response, abortController, secretValues, cleanup } = await this.executeRequest(request)
+    const { response, finalMethod, abortController, secretValues, cleanup } = await this.executeRequest(request)
     try {
+      const expectsNoBody = finalMethod === 'HEAD' || BODYLESS_STATUS_CODES.has(response.status)
       await pushWithAbort(
         sink,
         {
@@ -213,7 +230,7 @@ export class PluginNetworkBroker {
         abortController.signal
       )
 
-      if (response.body) {
+      if (!expectsNoBody && response.body) {
         for await (const rawChunk of response.body as AsyncIterable<Uint8Array>) {
           if (abortController.signal.aborted) {
             throw abortController.signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Stream aborted')
@@ -234,12 +251,15 @@ export class PluginNetworkBroker {
             )
           }
         }
+      } else {
+        await response.body?.cancel().catch(() => undefined)
       }
     } catch (err) {
+      const normalized = this.normalizeBrokerError(err, abortController.signal, secretValues)
       if (!abortController.signal.aborted) {
-        abortController.abort(err)
+        abortController.abort(normalized)
       }
-      throw this.normalizeBrokerError(err, abortController.signal, secretValues)
+      throw normalized
     } finally {
       cleanup()
     }
@@ -247,6 +267,7 @@ export class PluginNetworkBroker {
 
   private async executeRequest(request: PluginNetworkRequest): Promise<{
     readonly response: UndiciResponse
+    readonly finalMethod: string
     readonly abortController: AbortController
     readonly secretValues: readonly string[]
     readonly cleanup: () => void
@@ -264,58 +285,6 @@ export class PluginNetworkBroker {
       throw new PluginError(PluginErrorCode.QUOTA_EXCEEDED, `Request body exceeds ${this.maxRequestBytes} byte cap`, {
         outcome: 'not-dispatched'
       })
-    }
-
-    const policyContext = await this.options.resolvePluginPolicy(request.pluginId)
-    const grants: NetworkDestinationGrant[] = [...policyContext.grants]
-    const injectedHeaders: Record<string, string> = {}
-    const secretValues: string[] = []
-
-    if (request.connectionId !== undefined) {
-      const connection = await this.options.resolveConnection?.(request.pluginId, request.connectionId)
-      if (!connection) {
-        throw new PluginError(
-          PluginErrorCode.PERMISSION_DENIED,
-          `Connection "${request.connectionId}" is unavailable for plugin "${request.pluginId}"`,
-          { outcome: 'not-dispatched' }
-        )
-      }
-      let requestOrigin: string
-      let connectionOrigin: string
-      try {
-        requestOrigin = new URL(request.url).origin
-        connectionOrigin = new URL(connection.baseUrl).origin
-      } catch {
-        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid request or connection URL', {
-          outcome: 'not-dispatched'
-        })
-      }
-      if (requestOrigin !== connectionOrigin) {
-        throw new PluginError(
-          PluginErrorCode.PERMISSION_DENIED,
-          'Request origin does not match configured connection origin',
-          { outcome: 'not-dispatched' }
-        )
-      }
-      grants.push({
-        kind: 'connection-origin',
-        origin: connectionOrigin,
-        connectionId: request.connectionId
-      })
-      for (const [k, v] of Object.entries(connection.headers)) {
-        injectedHeaders[k.toLowerCase()] = v
-        secretValues.push(v)
-      }
-    }
-
-    const internalPorts = this.options.getInternalLoopbackPorts?.()
-    const initialGrant = matchDestinationGrant(request.url, grants, internalPorts)
-    if (!initialGrant) {
-      throw new PluginError(
-        PluginErrorCode.PERMISSION_DENIED,
-        'Destination URL is not permitted by plugin network policy',
-        { outcome: 'not-dispatched' }
-      )
     }
 
     const releaseSlot = this.acquireConcurrencySlot(request.pluginId)
@@ -355,8 +324,72 @@ export class PluginNetworkBroker {
       releaseSlot()
     }
 
+    const secretValues: string[] = []
     try {
-      const response = await this.dispatchWithRedirects({
+      if (abortController.signal.aborted) {
+        throw abortController.signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Network request cancelled')
+      }
+
+      const policyContext = await this.options.resolvePluginPolicy(request.pluginId, request.generation)
+      if (abortController.signal.aborted) {
+        throw abortController.signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Network request cancelled')
+      }
+
+      const grants: NetworkDestinationGrant[] = [...policyContext.grants]
+      const injectedHeaders: Record<string, string> = {}
+
+      if (request.connectionId !== undefined) {
+        const connection = await this.options.resolveConnection?.(request.pluginId, request.connectionId)
+        if (abortController.signal.aborted) {
+          throw abortController.signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Network request cancelled')
+        }
+        if (!connection) {
+          throw new PluginError(
+            PluginErrorCode.PERMISSION_DENIED,
+            `Connection "${request.connectionId}" is unavailable for plugin "${request.pluginId}"`,
+            { outcome: 'not-dispatched' }
+          )
+        }
+        let requestOrigin: string
+        let connectionOrigin: string
+        try {
+          requestOrigin = new URL(request.url).origin
+          connectionOrigin = new URL(connection.baseUrl).origin
+        } catch {
+          throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid request or connection URL', {
+            outcome: 'not-dispatched'
+          })
+        }
+        if (requestOrigin !== connectionOrigin) {
+          throw new PluginError(
+            PluginErrorCode.PERMISSION_DENIED,
+            'Request origin does not match configured connection origin',
+            { outcome: 'not-dispatched' }
+          )
+        }
+        // Prepend explicit connection-origin grant so connection calls take precedence over manifest-host grants.
+        grants.unshift({
+          kind: 'connection-origin',
+          origin: connectionOrigin,
+          connectionId: request.connectionId
+        })
+        for (const [k, v] of Object.entries(connection.headers)) {
+          injectedHeaders[k.toLowerCase()] = v
+          secretValues.push(v)
+        }
+      }
+
+      const internalPorts = this.options.getInternalLoopbackPorts?.()
+      const initialGrant = matchDestinationGrant(request.url, grants, internalPorts)
+      if (!initialGrant) {
+        throw new PluginError(
+          PluginErrorCode.PERMISSION_DENIED,
+          'Destination URL is not permitted by plugin network policy',
+          { outcome: 'not-dispatched' }
+        )
+      }
+
+      const { response, finalMethod } = await this.dispatchWithRedirects({
         initialUrl: request.url,
         initialGrant,
         initialMethod: method,
@@ -365,11 +398,10 @@ export class PluginNetworkBroker {
         secretValues,
         bodyBytes,
         grants,
-        internalPorts,
         redirectMode: request.redirect ?? 'error',
         signal: abortController.signal
       })
-      return { response, abortController, secretValues, cleanup }
+      return { response, finalMethod, abortController, secretValues, cleanup }
     } catch (err) {
       cleanup()
       throw this.normalizeBrokerError(err, abortController.signal, secretValues)
@@ -385,10 +417,9 @@ export class PluginNetworkBroker {
     readonly secretValues: readonly string[]
     readonly bodyBytes: Uint8Array | undefined
     readonly grants: readonly NetworkDestinationGrant[]
-    readonly internalPorts: ReadonlySet<number> | readonly number[] | undefined
     readonly redirectMode: 'error' | 'manual'
     readonly signal: AbortSignal
-  }): Promise<UndiciResponse> {
+  }): Promise<{ readonly response: UndiciResponse; readonly finalMethod: string }> {
     let currentUrl = params.initialUrl
     let currentGrant = params.initialGrant
     let currentMethod = params.initialMethod
@@ -398,8 +429,8 @@ export class PluginNetworkBroker {
     const initialOrigin = new URL(params.initialUrl).origin
 
     for (let hop = 0; hop <= this.maxRedirects; hop += 1) {
-      await this.precheckProxyDnsIfApplicable(currentUrl, currentGrant)
-      const dispatcher = this.getOrCreateDispatcher(this.resolveLookupProfile(currentGrant))
+      await this.precheckDestinationAndProxyDns(currentUrl, currentGrant, params.signal)
+      const dispatcher = this.getOrCreateDispatcher(this.resolveLookupProfile(currentGrant), params.signal)
       const combinedHeaders = { ...activeSanitizedHeaders, ...activeInjectedHeaders }
 
       let response: UndiciResponse
@@ -421,13 +452,13 @@ export class PluginNetworkBroker {
       }
 
       if (params.redirectMode !== 'manual' || !REDIRECT_STATUS_CODES.has(response.status)) {
-        return response
+        return { response, finalMethod: currentMethod }
       }
 
       const location = response.headers.get('location')
       await response.body?.cancel().catch(() => undefined)
       if (!location) {
-        return response
+        return { response, finalMethod: currentMethod }
       }
 
       if (hop >= this.maxRedirects) {
@@ -441,7 +472,8 @@ export class PluginNetworkBroker {
         throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid redirect Location URL')
       }
 
-      const nextGrant = matchDestinationGrant(nextUrl, params.grants, params.internalPorts)
+      const liveInternalPorts = this.options.getInternalLoopbackPorts?.()
+      const nextGrant = matchDestinationGrant(nextUrl, params.grants, liveInternalPorts)
       if (!nextGrant) {
         throw new PluginError(
           PluginErrorCode.PERMISSION_DENIED,
@@ -485,37 +517,65 @@ export class PluginNetworkBroker {
     }
   }
 
-  /**
-   * Best-effort local DNS pre-check protecting the proxy branch (when an upstream proxy handles
-   * TCP connection), tolerating `ENOTFOUND`/`EAI_AGAIN` for proxy-only corporate DNS.
-   */
-  private async precheckProxyDnsIfApplicable(url: string, grant: NetworkDestinationGrant): Promise<void> {
-    const proxyKey = this.options.proxyService.appliedProxyKey
-    if (!proxyKey || proxyKey.startsWith('direct|')) return
-
+  private async precheckDestinationAndProxyDns(
+    url: string,
+    grant: NetworkDestinationGrant,
+    signal: AbortSignal
+  ): Promise<void> {
     const profile = this.resolveLookupProfile(grant)
-    if (profile !== 'public') return
+    const policyOptions = {
+      allowLoopbackHost: profile === 'loopback-and-private',
+      allowPrivateIp: profile === 'private' || profile === 'loopback-and-private'
+    }
 
     const hostname = new URL(url).hostname
-    if (isIP(hostname.replace(/^\[|\]$/g, '')) !== 0) {
-      if (isBlockedIpAddress(hostname)) {
-        throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Destination IP address is blocked by network policy')
+    const stripped = hostname.replace(/^\[|\]$/g, '')
+    if (isIP(stripped) !== 0) {
+      if (!isIpAllowedForProfile(stripped, policyOptions)) {
+        throw new PluginError(
+          PluginErrorCode.PERMISSION_DENIED,
+          'Destination IP address is blocked by network policy',
+          {
+            outcome: 'not-dispatched'
+          }
+        )
       }
       return
     }
 
+    const proxyKey =
+      this.options.proxyService.getNodeRoutingSnapshot?.().key ??
+      this.options.proxyService.appliedProxyKey ??
+      'uninitialized'
+    if (!proxyKey || proxyKey === 'uninitialized' || proxyKey.startsWith('direct|')) return
+
     const lookup = this.options.dnsLookupFn ?? dns.lookup
     try {
       const addresses = await new Promise<readonly dns.LookupAddress[]>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Network request cancelled'))
+          return
+        }
+        let settled = false
+        const onAbort = () => {
+          if (settled) return
+          settled = true
+          reject(signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Network request cancelled'))
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
         lookup(hostname, { all: true }, (err, res) => {
+          signal.removeEventListener('abort', onAbort)
+          if (settled) return
+          settled = true
           if (err) reject(err)
           else resolve(Array.isArray(res) ? res : [{ address: res, family: 4 }])
         })
       })
-      if (addresses.some((entry) => isBlockedIpAddress(entry.address))) {
+      if (addresses.some((entry) => !isIpAllowedForProfile(entry.address, policyOptions))) {
         throw new PluginError(
           PluginErrorCode.PERMISSION_DENIED,
-          'Resolved destination IP address is blocked by network policy'
+          'Resolved destination IP address is blocked by network policy',
+          { outcome: 'not-dispatched' }
         )
       }
     } catch (err) {
@@ -526,9 +586,21 @@ export class PluginNetworkBroker {
     }
   }
 
-  private getOrCreateDispatcher(profile: LookupProfile): Dispatcher {
+  private getOrCreateDispatcher(profile: LookupProfile, signal: AbortSignal): Dispatcher {
+    if (this.disposed) {
+      throw new PluginError(PluginErrorCode.UNAVAILABLE, 'PluginNetworkBroker has been disposed', {
+        outcome: 'not-dispatched'
+      })
+    }
+    if (signal.aborted) {
+      throw signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Network request cancelled')
+    }
+
     const tlsPolicy = this.options.getTlsPolicy?.() ?? DEFAULT_TLS_TRUST_POLICY
-    const proxyKey = this.options.proxyService.appliedProxyKey ?? 'uninitialized'
+    const proxyKey =
+      this.options.proxyService.getNodeRoutingSnapshot?.().key ??
+      this.options.proxyService.appliedProxyKey ??
+      'uninitialized'
     const versionKey = `${proxyKey}|${getTlsTrustPolicyKey(tlsPolicy)}`
 
     const cached = this.dispatcherCache.get(profile)
@@ -546,6 +618,15 @@ export class PluginNetworkBroker {
       lookup,
       tlsPolicy
     })
+
+    if (this.disposed || signal.aborted) {
+      void nextDispatcher.close().catch(() => undefined)
+      throw this.disposed
+        ? new PluginError(PluginErrorCode.UNAVAILABLE, 'PluginNetworkBroker has been disposed', {
+            outcome: 'not-dispatched'
+          })
+        : (signal.reason ?? new PluginError(PluginErrorCode.CANCELLED, 'Network request cancelled'))
+    }
 
     this.dispatcherCache.set(profile, { versionKey, dispatcher: nextDispatcher })
     if (cached) {

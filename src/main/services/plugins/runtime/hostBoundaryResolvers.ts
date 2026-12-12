@@ -8,11 +8,13 @@ import { app } from 'electron'
 import { application } from '@application'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { loggerService } from '@logger'
+import { getActiveOAuthCallbackPorts } from '@main/ai/mcp/oauth/callback'
 
 import {
   buildTlsTrustPolicy,
   DEFAULT_TLS_TRUST_POLICY,
   extractPemCertificates,
+  MAX_CUSTOM_CA_FILES,
   type TlsTrustPolicy,
   type ValidatedCustomCa,
   validateCustomCaPem
@@ -21,7 +23,7 @@ import {
 const logger = loggerService.withContext('PluginHostBoundary')
 
 export const MAX_CUSTOM_CA_FILE_BYTES = 512 * 1024 // 512 KiB
-export const MAX_CUSTOM_CA_FILES = 16
+export { MAX_CUSTOM_CA_FILES }
 
 export interface CustomCaFileInspection {
   readonly filePath: string
@@ -107,6 +109,7 @@ export function inspectCustomCaFile(filePath: string, now: Date = new Date()): C
 export function loadTlsTrustPolicyFromFiles(input: {
   readonly enabled: boolean
   readonly certPaths: readonly string[]
+  readonly pinnedFingerprints?: readonly string[]
   readonly bundleOutputPath?: string
   readonly now?: Date
 }): LoadedTlsTrustPolicy {
@@ -125,7 +128,6 @@ export function loadTlsTrustPolicyFromFiles(input: {
     if (!trimmed || seenPaths.has(trimmed)) continue
     seenPaths.add(trimmed)
     uniquePaths.push(trimmed)
-    if (uniquePaths.length >= MAX_CUSTOM_CA_FILES) break
   }
 
   if (uniquePaths.length === 0) {
@@ -133,6 +135,14 @@ export function loadTlsTrustPolicyFromFiles(input: {
       policy: DEFAULT_TLS_TRUST_POLICY,
       certificates: [],
       errors: []
+    }
+  }
+
+  if (uniquePaths.length > MAX_CUSTOM_CA_FILES) {
+    return {
+      policy: DEFAULT_TLS_TRUST_POLICY,
+      certificates: [],
+      errors: [`Too many custom CA certificate files (${uniquePaths.length} > ${MAX_CUSTOM_CA_FILES})`]
     }
   }
 
@@ -154,6 +164,25 @@ export function loadTlsTrustPolicyFromFiles(input: {
       policy: DEFAULT_TLS_TRUST_POLICY,
       certificates: [],
       errors
+    }
+  }
+
+  // When pinned fingerprints are supplied, fail closed unless every loaded certificate matches an explicitly confirmed fingerprint.
+  if (input.pinnedFingerprints !== undefined) {
+    const pinnedSet = new Set(
+      input.pinnedFingerprints.filter((fp): fp is string => typeof fp === 'string' && fp.trim().length > 0)
+    )
+    const unpinned = certificates.filter((cert) => !pinnedSet.has(cert.fingerprint256))
+    if (pinnedSet.size === 0 || unpinned.length > 0) {
+      return {
+        policy: DEFAULT_TLS_TRUST_POLICY,
+        certificates: [],
+        errors: [
+          pinnedSet.size === 0
+            ? 'Custom CA certificates require explicit fingerprint confirmation'
+            : `Unconfirmed custom CA fingerprint(s): ${unpinned.map((cert) => cert.fingerprint256).join(', ')}`
+        ]
+      }
     }
   }
 
@@ -210,10 +239,15 @@ export function createPreferenceTlsPolicyProvider(options?: { readonly bundleOut
       const enabled = prefService.get('feature.plugins.custom_ca.enabled') === true
       const rawPaths = prefService.get('feature.plugins.custom_ca.cert_paths')
       const certPaths = Array.isArray(rawPaths) ? rawPaths.filter((p): p is string => typeof p === 'string') : []
+      const rawPinned = prefService.get('feature.plugins.custom_ca.pinned_fingerprints')
+      const pinnedFingerprints = Array.isArray(rawPinned)
+        ? rawPinned.filter((fp): fp is string => typeof fp === 'string')
+        : []
 
       const loaded = loadTlsTrustPolicyFromFiles({
         enabled,
         certPaths,
+        pinnedFingerprints,
         bundleOutputPath: options?.bundleOutputPath
       })
 
@@ -234,7 +268,11 @@ export function createPreferenceTlsPolicyProvider(options?: { readonly bundleOut
     const prefService = application.get('PreferenceService')
     reload()
     unsubscribe = prefService.subscribeMultipleChanges(
-      ['feature.plugins.custom_ca.enabled', 'feature.plugins.custom_ca.cert_paths'],
+      [
+        'feature.plugins.custom_ca.enabled',
+        'feature.plugins.custom_ca.cert_paths',
+        'feature.plugins.custom_ca.pinned_fingerprints'
+      ],
       () => {
         reload()
       }
@@ -272,10 +310,26 @@ export function collectHostInternalLoopbackPorts(
   }
 
   try {
-    const devtools = application.get('MainNetworkDevtoolsService')
-    addValidPort(ports, devtools.getListeningPort())
+    const devtools =
+      typeof application.getOptional === 'function'
+        ? application.getOptional('MainNetworkDevtoolsService')
+        : application.get('MainNetworkDevtoolsService')
+    if (devtools) {
+      addValidPort(ports, devtools.getListeningPort())
+    }
   } catch {
     // MainNetworkDevtoolsService is dev-only and optional.
+  }
+
+  try {
+    const traceBridge = application.get('ClaudeCodeTraceBridgeService')
+    addValidPort(ports, traceBridge.getListeningPort())
+  } catch {
+    // ClaudeCodeTraceBridgeService may be inactive or unavailable in unit environments.
+  }
+
+  for (const port of getActiveOAuthCallbackPorts()) {
+    addValidPort(ports, port)
   }
 
   try {
