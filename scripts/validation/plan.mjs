@@ -47,6 +47,7 @@ export const testProjects = [
   'agent-runtime-cursor',
   'agent-runtime-claude-code',
   'ai-sdk-provider',
+  'cherry-avatar',
   'remote-protocol',
   'remote-transport',
   'gen-ui-protocol',
@@ -102,6 +103,7 @@ export const checkTasks = {
   'types-system-speech': { group: 'types', args: ['--filter', '@cherrystudio/system-speech', 'typecheck'] },
   'types-web-search': { group: 'types', args: ['--filter', '@cherrystudio/web-search', 'typecheck'] },
   'types-file-preview': { group: 'types', args: ['--filter', '@cherrystudio/file-preview', 'typecheck'] },
+  'types-cherry-avatar': { group: 'types', args: ['--filter', '@cherrystudio/cherry-avatar', 'typecheck'] },
   'i18n-catalog': { group: 'i18n', args: ['i18n:check'] },
   'i18n-unused': { group: 'i18n', args: ['i18n:unused:check'] },
   'i18n-hardcoded': { group: 'i18n', args: ['i18n:hardcoded:strict'] }
@@ -130,6 +132,7 @@ const consumers = {
   'agent-runtime-cursor': ['agent-runtime-cursor', 'main'],
   'agent-runtime-claude-code': ['agent-runtime-claude-code'],
   'ai-sdk-provider': ['ai-sdk-provider', 'aiCore', 'main', 'preload', 'renderer'],
+  'cherry-avatar': ['cherry-avatar', 'shared', 'main', 'renderer'],
   ui: ['ui', 'file-preview', 'renderer'],
   'file-preview': ['file-preview', 'renderer'],
   'provider-registry': ['provider-registry', 'shared', 'scripts', 'main', 'preload', 'renderer'],
@@ -248,6 +251,7 @@ export function createPlan(files, fullReason) {
     if (affected.includes('system-speech')) add('types-system-speech', file)
     if (affected.includes('web-search')) add('types-web-search', file)
     if (affected.includes('file-preview')) add('types-file-preview', file)
+    if (affected.includes('cherry-avatar')) add('types-cherry-avatar', file)
     if (scope === 'main' || scope === 'shared') add('migrations', file)
     const inTestDirectory = file.split('/').includes('__tests__')
     const testFile = inTestDirectory || /\.(?:test|spec)\.tsx?$/.test(file)

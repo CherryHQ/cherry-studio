@@ -132,7 +132,8 @@ export default defineConfig({
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
             '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
-            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+            '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts')
           }
         },
         test: {
@@ -152,7 +153,8 @@ export default defineConfig({
             '@shared': resolve('src/shared'),
             '@cherrystudio/ai-core/contextOverflow': resolve('packages/aiCore/src/contextOverflow.ts'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
-            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+            '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts')
           }
         },
         test: {
@@ -175,7 +177,8 @@ export default defineConfig({
             '@cherrystudio/provider-registry/node': resolve('packages/provider-registry/src/registry-loader'),
             '@cherrystudio/provider-registry': resolve('packages/provider-registry/src'),
             '@cherrystudio/web-search/catalog': resolve('packages/web-search/src/catalog.ts'),
-            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts')
+            '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+            '@cherrystudio/cherry-avatar': resolve('packages/cherry-avatar/src/index.ts')
           }
         },
         test: {
@@ -242,6 +245,7 @@ export default defineConfig({
         ['agent-runtime-cursor', 'tests'],
         ['agent-runtime-claude-code', 'tests'],
         ['ai-sdk-provider', 'src'],
+        ['cherry-avatar', 'src'],
         ['remote-protocol', 'tests'],
         ['remote-transport', 'tests'],
         ['gen-ui-protocol', 'tests']

@@ -1,0 +1,26 @@
+{
+  "name": "@cherrystudio/cherry-avatar",
+  "version": "0.1.0",
+  "description": "Platform-independent animated Cherry IP vector avatars (shapes, palettes, spring motion engine, and message-state derivation) for desktop and mobile.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/cherry-avatar"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "test": "pnpm --workspace-root exec vitest run --project cherry-avatar",
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/cherry-avatar/tsconfig.json"
+  }
+}
