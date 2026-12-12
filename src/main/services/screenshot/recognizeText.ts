@@ -1,19 +1,20 @@
 import { application } from '@application'
 import { loggerService } from '@logger'
-import type { OcrLine } from '@main/ai/localModel'
+import { type OcrLine, resolveSelectedOcrModelId } from '@main/ai/localModel'
 import { isMac, isWin } from '@main/core/platform'
 import type { OcrRecognitionResult, OcrTextLine } from '@shared/ipc/schemas/screenshot'
 
 const logger = loggerService.withContext('ScreenshotOcr')
 
 export function isScreenshotOcrAvailable(): boolean {
-  return isMac || isWin || application.get('LocalModelService').isDefaultModelReady('ocr')
+  return isMac || isWin || application.get('LocalModelService').isModelReady(resolveSelectedOcrModelId())
 }
 
 export async function recognizeScreenshotText(
   imageBytes: Uint8Array,
   size: { width: number; height: number }
 ): Promise<OcrRecognitionResult> {
+  let ocrModelId: ReturnType<typeof resolveSelectedOcrModelId>
   if (isMac || isWin) {
     try {
       // Keep a broken native binding from preventing screenshot capture at startup.
@@ -32,13 +33,17 @@ export async function recognizeScreenshotText(
         }))
       }
     } catch (error) {
-      if (!application.get('LocalModelService').isDefaultModelReady('ocr')) throw error
+      ocrModelId = resolveSelectedOcrModelId()
+      if (!application.get('LocalModelService').isModelReady(ocrModelId)) throw error
       logger.warn('System OCR failed; falling back to the local model', error as Error)
     }
+  } else {
+    ocrModelId = resolveSelectedOcrModelId()
+    if (!application.get('LocalModelService').isModelReady(ocrModelId)) return { status: 'unavailable' }
   }
-
-  if (!application.get('LocalModelService').isDefaultModelReady('ocr')) return { status: 'unavailable' }
-  const result = await application.get('OcrInferenceService').recognize({ kind: 'bytes', imageBytes })
+  const result = await application
+    .get('OcrInferenceService')
+    .recognize({ kind: 'bytes', imageBytes }, undefined, ocrModelId)
   return { status: 'ok', lines: result.lines.filter((words) => words.length > 0).map(mergePaddleLine) }
 }
 

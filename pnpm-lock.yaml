@@ -296,7 +296,7 @@ patchedDependencies:
   ollama-ai-provider-v2@3.3.1: cdb5584635d0af18825b289f32f904dd939cca73d2a799115ee5737e651e1ff2
   onnxruntime-node@1.25.1: 7a18bfdf39cbd83c60197c06e5f5c5b2b46d265d7483ed3d80ec3ad499d99cef
   pi-acp@0.0.34: a1ceb1038c5a3d651f092651036884fea7b34401e390598b116bca48980e760b
-  ppu-paddle-ocr@6.0.0: 462a2a1d24fd9bdf645bed35f34c90d24b40389443b802018f77b85911f08096
+  ppu-paddle-ocr@6.0.0: 8f039d5532cd992623b50f689d29b011f59bfb44983bc647b799b2534547f454
   rtf.js@3.0.9: 82e4f72df148ddd2284cdc02177c38fb09fa4b12174e52fb83b3b922afd810fd
   sherpa-onnx-node@2.0.3: 380ddce2d05bd3d869bace1d0e0693123daab82f8a68dff93f2ced8eddc74df8
   streamdown@2.5.0: ffcb53da69f07309f6f7d09dfd3ecfb56b258d57818cd5db25a2b28f116d1867
@@ -417,7 +417,7 @@ importers:
         version: 1.25.1(patch_hash=7a18bfdf39cbd83c60197c06e5f5c5b2b46d265d7483ed3d80ec3ad499d99cef)
       ppu-paddle-ocr:
         specifier: 6.0.0
-        version: 6.0.0(patch_hash=462a2a1d24fd9bdf645bed35f34c90d24b40389443b802018f77b85911f08096)
+        version: 6.0.0(patch_hash=8f039d5532cd992623b50f689d29b011f59bfb44983bc647b799b2534547f454)
       quickjs-wasi:
         specifier: 3.6.2
         version: 3.6.2
@@ -30950,7 +30950,7 @@ snapshots:
       '@napi-rs/canvas': 0.1.97
       '@techstark/opencv-js': 4.10.0-release.1
 
-  ppu-paddle-ocr@6.0.0(patch_hash=462a2a1d24fd9bdf645bed35f34c90d24b40389443b802018f77b85911f08096):
+  ppu-paddle-ocr@6.0.0(patch_hash=8f039d5532cd992623b50f689d29b011f59bfb44983bc647b799b2534547f454):
     dependencies:
       ppu-ocv: 3.3.0
     optionalDependencies:

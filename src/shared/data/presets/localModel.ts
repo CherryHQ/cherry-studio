@@ -52,6 +52,7 @@ export type LocalModelCapability = (typeof LOCAL_MODEL_CAPABILITIES)[number]
 export const LOCAL_MODEL_BUNDLE_IDS = [
   'qwen3-embedding-0.6b',
   'pp-ocrv6-medium',
+  'pp-ocrv6-medium-cyrillic',
   'funasr-nano-int8',
   'qwen3-asr-1.7b-8bit',
   'qwen3-tts-0.6b-customvoice-8bit',
@@ -75,3 +76,13 @@ export const DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY = {
   asr: 'funasr-nano-int8',
   tts: 'qwen3-tts-0.6b-customvoice-8bit'
 } as const satisfies Record<LocalModelCapability, LocalModelBundleId>
+
+export const LOCAL_OCR_MODEL_BUNDLE_IDS = [
+  DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.ocr,
+  'pp-ocrv6-medium-cyrillic'
+] as const satisfies readonly LocalModelBundleId[]
+export type LocalOcrModelBundleId = (typeof LOCAL_OCR_MODEL_BUNDLE_IDS)[number]
+
+export function resolveLocalOcrBundleId(value: unknown): LocalOcrModelBundleId {
+  return LOCAL_OCR_MODEL_BUNDLE_IDS.find((id) => id === value) ?? DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY.ocr
+}

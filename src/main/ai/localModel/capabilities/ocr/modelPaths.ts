@@ -1,5 +1,12 @@
 import path from 'node:path'
 
+import { application } from '@application'
+import {
+  type LocalModelBundleId,
+  type LocalOcrModelBundleId,
+  resolveLocalOcrBundleId
+} from '@shared/data/presets/localModel'
+
 import { bundleFile, getModelBundle } from '../../catalog/catalog'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import type { OcrModelPaths } from './protocol'
@@ -10,8 +17,13 @@ import type { OcrModelPaths } from './protocol'
  * model catalog; this module derives the absolute paths the OCR processor works with.
  */
 
-export function resolveOcrModelPaths(): OcrModelPaths {
-  const bundle = getModelBundle('pp-ocrv6-medium')
+export function resolveSelectedOcrModelId(): LocalOcrModelBundleId {
+  return resolveLocalOcrBundleId(application.get('PreferenceService').get('feature.local_model.ocr.model_id'))
+}
+
+export function resolveOcrModelPaths(modelId: LocalModelBundleId): OcrModelPaths {
+  const bundle = getModelBundle(modelId)
+  if (bundle.capability !== 'ocr') throw new Error(`Model bundle ${modelId} does not support OCR`)
   const dir = localModelStorageService.resolveInstalledDir(bundle)
   const artifactsReady = bundle.requires.every((id) => localModelStorageService.isArtifactReady(id))
   if (!dir || !artifactsReady) throw new Error('the local OCR model is not fully downloaded')
@@ -19,6 +31,7 @@ export function resolveOcrModelPaths(): OcrModelPaths {
   return {
     detection: filePath('detection'),
     recognition: filePath('recognition'),
-    charactersDictionary: filePath('dictionary')
+    charactersDictionary: filePath('dictionary'),
+    recognitionWidthPadding: bundle.runtime?.recognitionWidthPadding
   }
 }

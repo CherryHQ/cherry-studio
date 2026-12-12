@@ -11,6 +11,8 @@ import type { ShortcutBinding } from '@shared/utils/shortcut'
 
 import type { PreferenceSchemas } from './preferenceSchemas'
 
+export type { LocalOcrModelBundleId } from '@shared/data/presets/localModel'
+
 export type { ConversationListSort } from '../types/conversationList'
 
 /** DB-backed preferences only (stored in SQLite) */

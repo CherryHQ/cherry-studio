@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { isSupportedSystemMock, isLocalModelReadyMock } = vi.hoisted(() => ({
   isSupportedSystemMock: vi.fn(() => true),
-  isLocalModelReadyMock: vi.fn(() => true)
+  isLocalModelReadyMock: vi.fn<(id: string) => boolean>(() => true)
 }))
 
 vi.mock('@application', async () => {
@@ -10,7 +10,7 @@ vi.mock('@application', async () => {
   const result = mockApplicationFactory()
   const originalGet = result.application.get.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
-    if (name === 'LocalModelService') return { isDefaultModelReady: isLocalModelReadyMock }
+    if (name === 'LocalModelService') return { isModelReady: isLocalModelReadyMock }
     return originalGet(name)
   })
   return result
@@ -208,10 +208,30 @@ describe('resolveProcessorConfig', () => {
     expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
       'File processor local-document needs the local ocr model to be downloaded first'
     )
-    expect(isLocalModelReadyMock).toHaveBeenCalledWith('ocr')
+    expect(isLocalModelReadyMock).toHaveBeenCalledWith('pp-ocrv6-medium')
   })
 
   it('accepts a local model processor once its model is ready', () => {
+    isLocalModelReadyMock.mockImplementation((id) => id === 'pp-ocrv6-medium')
+
+    expect(resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toEqual(
+      expect.objectContaining({ id: 'local-document' })
+    )
+  })
+
+  it('rejects when only the unselected standard bundle is installed', () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.ocr.model_id', 'pp-ocrv6-medium-cyrillic')
+    isLocalModelReadyMock.mockImplementation((id) => id === 'pp-ocrv6-medium')
+
+    expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
+      'File processor local-document needs the local ocr model to be downloaded first'
+    )
+    expect(isLocalModelReadyMock).toHaveBeenCalledWith('pp-ocrv6-medium-cyrillic')
+  })
+
+  it('accepts a local processor when only the selected Cyrillic bundle is ready', () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.ocr.model_id', 'pp-ocrv6-medium-cyrillic')
+    isLocalModelReadyMock.mockImplementation((id) => id === 'pp-ocrv6-medium-cyrillic')
     expect(resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toEqual(
       expect.objectContaining({ id: 'local-document' })
     )

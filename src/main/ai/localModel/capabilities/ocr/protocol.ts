@@ -7,6 +7,7 @@ export interface OcrModelPaths {
   detection: string
   recognition: string
   charactersDictionary: string
+  recognitionWidthPadding?: { minWidth: number; widthScale: number }
 }
 
 /** One recognized text run with its box in the source image's pixel space. */

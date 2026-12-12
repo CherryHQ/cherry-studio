@@ -1,8 +1,10 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
+import { fileURLToPath } from 'node:url'
 
 import { net } from 'electron'
 
@@ -36,6 +38,7 @@ export async function withMirrorFallback<T>(
 ): Promise<T> {
   let lastError: unknown
   for (const url of urls) {
+    signal.throwIfAborted()
     try {
       return await attempt(url)
     } catch (error) {
@@ -62,12 +65,25 @@ export async function streamToFileVerified(
   options: { sha256: string; signal: AbortSignal; onProgress?: (fraction: number) => void }
 ): Promise<void> {
   const { sha256, signal, onProgress } = options
-  const response = await net.fetch(url, { signal })
-  if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`)
-
-  const total = Number(response.headers.get('content-length')) || 0
-  const hash = crypto.createHash('sha256')
+  signal.throwIfAborted()
   const target = AbsoluteFilePathSchema.parse(dest)
+  await ensureDir(AbsoluteFilePathSchema.parse(path.dirname(dest)))
+
+  let source: Readable
+  let total: number
+  if (url.startsWith('file:')) {
+    const file = fileURLToPath(url)
+    total = (await fs.promises.stat(file)).size
+    source = fs.createReadStream(file)
+  } else {
+    const response = await net.fetch(url, { signal })
+    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`)
+    total = Number(response.headers.get('content-length')) || 0
+    // Electron exposes the DOM stream type, while Readable.fromWeb expects Node's.
+    source = Readable.fromWeb(response.body as unknown as NodeWebReadableStream<Uint8Array>)
+  }
+
+  const hash = crypto.createHash('sha256')
   let received = 0
   const meter = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
@@ -78,20 +94,17 @@ export async function streamToFileVerified(
     }
   })
 
-  await ensureDir(AbsoluteFilePathSchema.parse(path.dirname(dest)))
   const writer = createPreparedAtomicWriteStream(target, async (prepared) => {
     const digest = hash.digest('hex')
     if (digest !== sha256) {
       await prepared.abort()
       throw new Error(`sha256 mismatch for ${url}: expected ${sha256}, got ${digest}`)
     }
+    signal.throwIfAborted()
     await prepared.commit()
   })
 
-  // net.fetch's body is the DOM ReadableStream; Readable.fromWeb wants the
-  // node:stream/web flavour — same runtime object, divergent lib types.
-  const webStream = response.body as unknown as NodeWebReadableStream<Uint8Array>
-  await pipeline(Readable.fromWeb(webStream), meter, writer, { signal })
+  await pipeline(source, meter, writer, { signal })
   onProgress?.(1)
 }
 

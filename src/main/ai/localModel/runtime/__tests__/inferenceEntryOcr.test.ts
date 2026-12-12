@@ -26,6 +26,9 @@ export class PaddleOcrService {
 
   async recognize(image) {
     const text = new TextDecoder().decode(image)
+    if (text === 'inspect-recognition-options') {
+      return { text: JSON.stringify({ recognition: this.options.recognition }), lines: [] }
+    }
     // Sentinel for an engine result that carries no boxes at all (nothing detected).
     if (text === 'no-lines') return { text, confidence: 0 }
     return {
@@ -114,6 +117,17 @@ describe('OCR entry recognize', () => {
 
     expect(result.lines).toEqual([])
     expect(result.text).toBe('no-lines')
+  })
+
+  it('rebuilds with the requested width padding and passes no recognition override for the standard path', async () => {
+    const source = { kind: 'bytes', imageBytes: bytes('inspect-recognition-options') } as const
+    const recognitionWidthPadding = { minWidth: 640, widthScale: 1.5 }
+
+    const standard = await ocr.recognize({ modelPaths: MODEL_PATHS, source })
+    const padded = await ocr.recognize({ modelPaths: { ...MODEL_PATHS, recognitionWidthPadding }, source })
+
+    expect(JSON.parse(standard.text)).toEqual({})
+    expect(JSON.parse(padded.text)).toEqual({ recognition: { widthPadding: recognitionWidthPadding } })
   })
 
   it('fails a path source that does not exist instead of recognizing an empty image', async () => {

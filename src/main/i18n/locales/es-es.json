@@ -273,6 +273,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU no completó el procesamiento del documento (estado: {{status}}). Compruebe el servidor e inténtelo de nuevo.",
   "file_processing.errors.open_mineru_unreachable": "No se pudo conectar con Open MinerU. Compruebe que el servidor esté en ejecución y que la dirección sea correcta.",
   "file_processing.errors.pdf_page_limit_exceeded": "Este PDF supera el límite de {{maxPages}} páginas del servicio actual de análisis de documentos. Divide el PDF manualmente y vuelve a añadirlo.",
+  "file_processing.notices.local_ocr_unsupported_script": "Aviso de OCR para la página {{page}}: El modelo de OCR local seleccionado no pudo reconocer el texto de esta página, quizá porque no admite su sistema de escritura.",
   "knowledge.source.invalid_url": "Introduce una URL válida que empiece por http:// o https://.",
   "local_agent.configuration_required": "Configure un modelo y una clave API en el terminal del agente e inténtelo de nuevo.",
   "local_agent.host_required": "{{agent}} requiere que {{host}} esté instalado y disponible en PATH.",

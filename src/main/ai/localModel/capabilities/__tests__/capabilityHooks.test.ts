@@ -28,4 +28,37 @@ describe('OCR capability removal', () => {
       MockMainPreferenceServiceUtils.getPreferenceValue('feature.file_processing.default_document_to_markdown')
     ).toBeNull()
   })
+
+  it('preserves both processor defaults when removing an unselected bundle', async () => {
+    const imageKey = 'feature.file_processing.default_image_to_text'
+    const documentKey = 'feature.file_processing.default_document_to_markdown'
+    MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+      [imageKey]: 'local-paddleocr',
+      [documentKey]: 'local-document',
+      'feature.local_model.ocr.model_id': 'pp-ocrv6-medium-cyrillic'
+    })
+
+    await capabilityHooksFor('ocr', 'pp-ocrv6-medium').afterRemove?.()
+
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(imageKey)).toBe('local-paddleocr')
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(documentKey)).toBe('local-document')
+  })
+
+  it('preserves the model preference and an unrelated processor when removing the selected bundle', async () => {
+    const imageKey = 'feature.file_processing.default_image_to_text'
+    const documentKey = 'feature.file_processing.default_document_to_markdown'
+    const modelKey = 'feature.local_model.ocr.model_id'
+    const selected = 'pp-ocrv6-medium-cyrillic'
+    MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+      [imageKey]: 'system',
+      [documentKey]: 'local-document',
+      [modelKey]: selected
+    })
+
+    await capabilityHooksFor('ocr', selected).afterRemove?.()
+
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(imageKey)).toBe('system')
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(documentKey)).toBeNull()
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(modelKey)).toBe(selected)
+  })
 })

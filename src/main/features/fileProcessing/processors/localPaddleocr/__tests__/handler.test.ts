@@ -1,3 +1,4 @@
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { FileProcessorMerged } from '@shared/data/presets/fileProcessing'
@@ -14,7 +15,7 @@ vi.mock('@application', async () => {
   const originalGet = result.application.get.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
     if (name === 'OcrInferenceService') return { recognize: recognizeMock }
-    if (name === 'LocalModelService') return { isDefaultModelReady: isLocalModelReadyMock }
+    if (name === 'LocalModelService') return { isModelReady: isLocalModelReadyMock }
     return originalGet(name)
   })
   return result
@@ -49,6 +50,7 @@ const config = { id: 'local-paddleocr', type: 'builtin', capabilities: [] } as u
 describe('localPaddleocrImageToTextHandler', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     isLocalModelReadyMock.mockReturnValue(true)
   })
 
@@ -65,7 +67,26 @@ describe('localPaddleocrImageToTextHandler', () => {
       kind: 'text',
       text: 'hello world'
     })
-    expect(recognizeMock).toHaveBeenCalledWith({ kind: 'path', imagePath: '/tmp/input.png' }, signal)
+    expect(recognizeMock).toHaveBeenCalledWith({ kind: 'path', imagePath: '/tmp/input.png' }, signal, 'pp-ocrv6-medium')
+  })
+
+  it('recognizes text using the selected Cyrillic bundle', async () => {
+    const modelId = 'pp-ocrv6-medium-cyrillic'
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.ocr.model_id', modelId)
+    isLocalModelReadyMock.mockImplementation((id) => id === modelId)
+    const prepared = await localPaddleocrImageToTextHandler.prepare(imageFile, config)
+    if (prepared.mode !== 'background') {
+      throw new Error('Expected local PaddleOCR handler to prepare a background task')
+    }
+
+    recognizeMock.mockResolvedValueOnce({ text: '1.7 Настоящий договор', lines: [] })
+    const signal = new AbortController().signal
+
+    await expect(prepared.execute({ signal, reportProgress: vi.fn() })).resolves.toEqual({
+      kind: 'text',
+      text: '1.7 Настоящий договор'
+    })
+    expect(recognizeMock).toHaveBeenCalledWith({ kind: 'path', imagePath: '/tmp/input.png' }, signal, modelId)
   })
 
   it('rejects non-image files', () => {
@@ -83,7 +104,7 @@ describe('localPaddleocrImageToTextHandler', () => {
     expect(() => localPaddleocrImageToTextHandler.prepare(imageFile, config)).toThrow(
       'Local PaddleOCR model is not downloaded'
     )
-    expect(isLocalModelReadyMock).toHaveBeenCalledWith('ocr')
+    expect(isLocalModelReadyMock).toHaveBeenCalledWith('pp-ocrv6-medium')
   })
 
   it('throws if the prepare signal is already aborted', () => {
