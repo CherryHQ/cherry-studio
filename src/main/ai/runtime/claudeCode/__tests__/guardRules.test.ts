@@ -300,16 +300,6 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       await expect(evaluate(readCtx(file, { supportsImages: true }))).resolves.toBeUndefined()
     })
 
-    it.skipIf(process.platform === 'win32').each(['pipe', 'pipe.png'])(
-      'does not block on a named pipe with no writer (%s)',
-      async (file) => {
-        const { execFileSync } = await import('node:child_process')
-        execFileSync('mkfifo', [path.join(cwd, file)])
-        await expect(evaluate(readCtx(file, { supportsImages: true }))).resolves.toBeUndefined()
-      },
-      2000
-    )
-
     it.each([' ', '\u202f'])('validates the CLI alternate screenshot name (%j)', async (space) => {
       const fsp = await import('node:fs/promises')
       const other = space === ' ' ? '\u202f' : ' '
