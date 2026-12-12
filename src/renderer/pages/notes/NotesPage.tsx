@@ -939,6 +939,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return
         }
 
+        if (sourceNode.children && findNode(sourceNode.children, targetNodeId)) {
+          return
+        }
+
         const rootPath = normalizePathValue(notesPath)
         const sourceParentNode = findParent(notesTree, sourceNodeId)
         const targetParentNode = position === 'inside' ? targetNode : findParent(notesTree, targetNodeId)
