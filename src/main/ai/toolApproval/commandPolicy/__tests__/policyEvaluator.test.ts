@@ -531,4 +531,86 @@ describe('structured command policy', () => {
       expect.arrayContaining(['privilege-escalation', 'inline-interpreter'])
     )
   })
+
+  it('consumes shell option operands, handles -s before -c, and recognizes zsh --emulate', async () => {
+    expect((await evaluate("bash -o errexit <<'EOF'\nrm file\nEOF", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("bash --rcfile /dev/null <<'EOF'\nrm file\nEOF", 'assistant')).effect).toBe('deny')
+    const errexitResolved = await resolveInvocationCommands("bash -o errexit <<'EOF'\necho ok\nEOF", 'bash')
+    expect(errexitResolved.complete).toBe(true)
+    expect(errexitResolved.commands.map((cmd) => cmd.executable)).toContain('echo')
+    expect((await resolveInvocationCommands("bash --unknown-opt <<'EOF'\necho ok\nEOF", 'bash')).complete).toBe(false)
+
+    expect((await evaluate("bash - <<'EOF'\nrm file\nEOF", 'assistant')).effect).toBe('deny')
+    const bashDashDynamic = await resolveInvocationCommands('bash - "$@" <<\'EOF\'\nrm file\nEOF', 'bash')
+    expect(bashDashDynamic.complete).toBe(false)
+    expect(bashDashDynamic.commands.map((cmd) => cmd.executable)).toContain('rm')
+    expect((await evaluate('bash - "$@" <<\'EOF\'\nrm file\nEOF', 'assistant')).effect).toBe('deny')
+
+    const bashDashScript = await resolveInvocationCommands("bash - script.sh <<'EOF'\nrm file\nEOF", 'bash')
+    expect(bashDashScript.commands.map((cmd) => cmd.executable)).not.toContain('rm')
+    expect((await evaluate("bash - script.sh <<'EOF'\nrm file\nEOF", 'assistant')).effect).not.toBe('deny')
+
+    expect((await evaluate("bash -s -c 'echo ok' <<< 'rm file'", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("zsh --emulate sh -c 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await resolveInvocationCommands("zsh --emulate=sh -c 'echo ok'", 'bash')).complete).toBe(false)
+    const zshNoGlobalRcs = await resolveInvocationCommands("zsh --no-globalrcs -c 'echo ok'", 'bash')
+    expect(zshNoGlobalRcs.complete).toBe(true)
+    expect(zshNoGlobalRcs.commands.map((cmd) => cmd.executable)).toContain('echo')
+    expect((await evaluate("zsh --no-globalrcs -c 'rm file'", 'assistant')).effect).toBe('deny')
+
+    const fishLc = await resolveInvocationCommands("fish -lc 'echo ok'", 'bash')
+    expect(fishLc.commands.some((cmd) => Boolean(cmd.inline))).toBe(true)
+    expect((await evaluate("fish -lc 'rm -rf /tmp/victim'", 'assistant')).effect).toBe('deny')
+
+    const nodeTrace = await resolveInvocationCommands(
+      "node --trace-uncaught <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF",
+      'bash'
+    )
+    expect(nodeTrace.commands.some((cmd) => Boolean(cmd.inline))).toBe(true)
+    expect(
+      (await evaluate("node --trace-uncaught <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF", 'assistant')).effect
+    ).toBe('deny')
+
+    expect((await evaluate("pwsh -NoProfile -Command - <<'EOF'\nrm file\nEOF", 'assistant')).effect).toBe('deny')
+  })
+
+  it('treats Node CA booleans, optional inspector flags, and Ruby -W with script files as file mode', async () => {
+    for (const command of [
+      "node --use-bundled-ca app.js <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF",
+      "node --use-openssl-ca app.js <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF",
+      "node --inspect app.js <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF",
+      "node --inspect-brk app.js <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF",
+      "node --inspect=127.0.0.1:9229 app.js <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF",
+      "ruby -W report.rb <<'EOF'\nputs 1\nEOF",
+      "ruby -W2 report.rb <<'EOF'\nputs 1\nEOF",
+      "ruby -v <<'EOF'\nputs 1\nEOF"
+    ]) {
+      const resolved = await resolveInvocationCommands(command, 'bash')
+      expect(resolved.complete).toBe(true)
+      expect(resolved.commands.some((cmd) => Boolean(cmd.inline))).toBe(false)
+      const decision = await evaluate(command, 'assistant')
+      expect(decision.effect).toBe('allow')
+      expect(decision.hits.map((hit) => hit.ruleId)).not.toContain('inline-interpreter')
+    }
+  })
+
+  it('classifies post-terminator stdin markers, Ruby -v continuations, and Perl -v exits', async () => {
+    for (const command of [
+      "python3 -- - <<'EOF'\nprint(1)\nEOF",
+      "node -- - <<'EOF'\nconsole.log(1)\nEOF",
+      "ruby -- - <<'EOF'\nputs 1\nEOF",
+      "perl -- - <<'EOF'\nprint 1\nEOF",
+      "ruby -v -e 'puts 1'",
+      "ruby -v - <<'EOF'\nputs 1\nEOF"
+    ]) {
+      const resolved = await resolveInvocationCommands(command, 'bash')
+      expect(resolved.commands.some((cmd) => Boolean(cmd.inline))).toBe(true)
+      expect((await evaluate(command, 'assistant')).hits.map((hit) => hit.ruleId)).toContain('inline-interpreter')
+    }
+
+    for (const command of ['python3 -- script.py', "ruby -v <<< 'puts 1'", "perl -v -e 'print 1'"]) {
+      const resolved = await resolveInvocationCommands(command, 'bash')
+      expect(resolved.commands.some((cmd) => Boolean(cmd.inline))).toBe(false)
+    }
+  })
 })

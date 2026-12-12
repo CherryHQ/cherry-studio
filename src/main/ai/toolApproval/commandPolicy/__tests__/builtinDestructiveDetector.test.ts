@@ -389,4 +389,42 @@ describe('detectBuiltinDestructiveCommand scripts', () => {
       'permanent file deletion'
     )
   })
+
+  it('uses shared interpreter mode classification for -s before -c, zsh --emulate, -- -, and pwsh -Command -', () => {
+    expect(detectBuiltinDestructiveCommand("bash -s -c 'echo ok' <<'EOF'\nrm -rf /tmp/victim\nEOF")).toBeUndefined()
+    expect(detectBuiltinDestructiveCommand("zsh --emulate sh -c 'rm -rf /tmp/victim'")).toBe('permanent file deletion')
+    expect(detectBuiltinDestructiveCommand("zsh --no-globalrcs -c 'rm -rf /tmp/victim'")).toBe(
+      'permanent file deletion'
+    )
+    expect(detectBuiltinDestructiveCommand("fish -lc 'rm -rf /tmp/victim'")).toBe('permanent file deletion')
+    expect(detectBuiltinDestructiveCommand('bash - "$@" <<\'EOF\'\nrm -rf /tmp/victim\nEOF')).toBe(
+      'permanent file deletion'
+    )
+    expect(
+      detectBuiltinDestructiveCommand("node --trace-uncaught <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF")
+    ).toBe('scripted permanent file deletion')
+    expect(detectBuiltinDestructiveCommand("python3 -- - <<'EOF'\nimport os; os.remove('victim')\nEOF")).toBe(
+      'scripted permanent file deletion'
+    )
+    expect(detectBuiltinDestructiveCommand("node -- - <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF")).toBe(
+      'scripted permanent file deletion'
+    )
+    expect(detectBuiltinDestructiveCommand("pwsh -NoProfile -Command - <<'EOF'\nRemove-Item victim\nEOF")).toBe(
+      'permanent Windows file deletion'
+    )
+    expect(detectBuiltinDestructiveCommand("bash - <<'EOF'\nrm -rf /tmp/victim\nEOF")).toBe('permanent file deletion')
+    expect(detectBuiltinDestructiveCommand("bash - script.sh <<'EOF'\nrm -rf /tmp/victim\nEOF")).toBeUndefined()
+    expect(
+      detectBuiltinDestructiveCommand("node --use-bundled-ca app.js <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF")
+    ).toBeUndefined()
+    expect(
+      detectBuiltinDestructiveCommand("node --use-openssl-ca app.js <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF")
+    ).toBeUndefined()
+    expect(
+      detectBuiltinDestructiveCommand("node --inspect app.js <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF")
+    ).toBeUndefined()
+    expect(
+      detectBuiltinDestructiveCommand("node --inspect-brk app.js <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF")
+    ).toBeUndefined()
+  })
 })

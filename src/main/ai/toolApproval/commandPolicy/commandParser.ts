@@ -350,6 +350,20 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
                 .filter((child) => child.type !== 'command_argument_sep') ?? [])
         if (name) {
           const words = [name, ...arguments_].map((part) => decodeWord(part, dialect, source))
+          // tree-sitter-bash drops a bare `-` argument immediately before `heredoc_redirect`.
+          const next = node.nextSibling
+          if (
+            dialect === 'bash' &&
+            node.parent?.type === 'redirected_statement' &&
+            next?.type === 'heredoc_redirect' &&
+            next.startIndex > node.endIndex
+          ) {
+            const gap = text.slice(node.endIndex, next.startIndex)
+            if (/^\s+-\s*$/.test(gap)) {
+              const start = node.endIndex + gap.indexOf('-')
+              words.push({ raw: '-', value: '-', quoted: false, range: { start, end: start + 1, source } })
+            }
+          }
           if (words[0].value === undefined) diagnostic('dynamic-executable', words[0].range)
           result.commands.push({
             id: result.commands.length,

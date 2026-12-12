@@ -1,5 +1,5 @@
 import { parseCommandSyntax } from './commandParser'
-import { discardsGitWorktree, interpretCommand } from './commandSemantics'
+import { classifyInterpreterExecution, discardsGitWorktree, interpretCommand } from './commandSemantics'
 import { parseShellCommand, resolveCommand, type ShellCommand, type ShellHeredoc } from './shellCommandParser'
 
 const MAX_ANALYSIS_DEPTH = 4
@@ -349,21 +349,6 @@ function detectNodeDeletion(code: string): string | undefined {
   return NODE_DELETION.test(stripScriptLiterals(code, 'javascript')) ? 'scripted permanent file deletion' : undefined
 }
 
-function optionValue(args: readonly string[], flags: readonly string[]): string | undefined {
-  for (let index = 0; index < args.length; index++) {
-    if (flags.includes(args[index]) && args[index + 1] !== undefined) return args[index + 1]
-  }
-  return undefined
-}
-
-/** Shell code flag, including combined short flags such as `bash -lc '…'`. */
-function shellCodeArgument(args: readonly string[]): string | undefined {
-  for (let index = 0; index < args.length; index++) {
-    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(args[index]) && args[index + 1] !== undefined) return args[index + 1]
-  }
-  return undefined
-}
-
 function decodePowerShellBase64(value: string | undefined): string | undefined {
   if (!value) return undefined
   try {
@@ -379,12 +364,12 @@ function powershellCommand(args: readonly string[]): string | undefined {
     if (flag === '-encodedcommand' || flag === '-enc' || flag === '-ec') {
       return decodePowerShellBase64(args[index + 1])
     }
-    if (flag === '-command' || flag === '-c') return args[index + 1]
+    if (flag === '-command' || flag === '-c') return args[index + 1] === '-' ? undefined : args[index + 1]
   }
   let index = 0
   while (index < args.length && args[index].startsWith('-')) {
     const flag = args[index].toLowerCase()
-    if (flag === '-file') return undefined
+    if (flag === '-file' || flag === '-f') return undefined
     index += POWERSHELL_VALUE_FLAGS.has(flag) ? 2 : 1
   }
   return index < args.length ? args.slice(index).join(' ') : undefined
@@ -523,18 +508,25 @@ function analyzeArgv(argv: readonly string[] | undefined, depth: number): string
   return resolved === undefined ? undefined : reasonForCommand({ ...resolved, substitutions: [] }, depth + 1)
 }
 
-function reasonForNestedCommand(name: string, args: readonly string[], depth: number): string | undefined {
+function reasonForNestedCommand(
+  name: string,
+  args: readonly string[],
+  depth: number,
+  argValues: readonly (string | undefined)[] = args
+): string | undefined {
   if (depth >= MAX_ANALYSIS_DEPTH) return undefined
-  if (SHELLS.has(name)) return analyzeNested(shellCodeArgument(args), depth)
-  if (PYTHON.has(name)) {
-    const code = optionValue(args, ['-c'])
-    return code === undefined ? undefined : detectPythonDeletion(code)
+  const mode = classifyInterpreterExecution(name, argValues)
+  if (mode) {
+    if (mode.kind === 'inline') {
+      const code = mode.encoded ? decodePowerShellBase64(mode.code) : mode.code
+      if (SHELLS.has(name)) return analyzeNested(code, depth)
+      if (PYTHON.has(name)) return code === undefined ? undefined : detectPythonDeletion(code)
+      if (NODE.has(name)) return code === undefined ? undefined : detectNodeDeletion(code)
+      if (POWERSHELL.has(name)) return analyzeNested(code, depth, true)
+    }
+    if (POWERSHELL.has(name) && mode.kind === 'file') return analyzeNested(powershellCommand(args), depth, true)
+    return undefined
   }
-  if (NODE.has(name)) {
-    const code = optionValue(args, ['-e', '--eval', '-p', '--print'])
-    return code === undefined ? undefined : detectNodeDeletion(code)
-  }
-  if (POWERSHELL.has(name)) return analyzeNested(powershellCommand(args), depth, true)
   if (CMD.has(name)) return analyzeNested(cmdCommand(args), depth)
   if (name === 'ssh') return analyzeNested(sshCommand(args), depth)
   if (name === 'su' || name === 'runuser') return analyzeNested(suCommand(args), depth)
@@ -549,7 +541,7 @@ function reasonForCommand(command: ShellCommand, depth: number): string | undefi
   if (UNIX_DELETION.has(name)) return 'permanent file deletion'
   if (WINDOWS_DELETION.has(name)) return 'permanent Windows file deletion'
 
-  const scripted = reasonForNestedCommand(name, args, depth)
+  const scripted = reasonForNestedCommand(name, args, depth, command.argValues ?? args)
   if (scripted) return scripted
 
   if (name === 'find' && findDeletes(args)) return 'recursive find deletion'
@@ -566,19 +558,8 @@ function reasonForCommand(command: ShellCommand, depth: number): string | undefi
 }
 
 /** Whether an interpreter with these arguments executes its standard input as code. */
-function readsStandardInput(name: string, args: readonly string[]): boolean {
-  if (!SHELLS.has(name) && !PYTHON.has(name) && !NODE.has(name)) return false
-  for (const arg of args) {
-    if (arg === '-') continue
-    if (arg.startsWith('-')) {
-      if (SHELLS.has(name) && /^-[A-Za-z]*c[A-Za-z]*$/.test(arg)) return false
-      if (PYTHON.has(name) && arg === '-c') return false
-      if (NODE.has(name) && ['-e', '--eval', '-p', '--print'].includes(arg)) return false
-      continue
-    }
-    return false
-  }
-  return true
+function readsStandardInput(name: string, args: readonly (string | undefined)[]): boolean {
+  return classifyInterpreterExecution(name, args)?.kind === 'stdin'
 }
 
 /**
@@ -653,10 +634,11 @@ function reasonForHeredoc(heredoc: ShellHeredoc, depth: number): string | undefi
   const command = heredoc.consumer
   if (command) {
     if (DATABASES.has(command.command) && SQL_DESTRUCTIVE.test(heredoc.body)) return 'destructive database operation'
-    if (readsStandardInput(command.command, command.args)) {
+    if (readsStandardInput(command.command, command.argValues ?? command.args)) {
       if (SHELLS.has(command.command)) return analyze(heredoc.body, depth + 1)
       if (PYTHON.has(command.command)) return detectPythonDeletion(heredoc.body)
       if (NODE.has(command.command)) return detectNodeDeletion(heredoc.body)
+      if (POWERSHELL.has(command.command)) return analyze(heredoc.body, depth + 1, true)
     }
   }
   // An unquoted delimiter (`<<EOF`) still evaluates expansions while `cat` ships the prose body.
