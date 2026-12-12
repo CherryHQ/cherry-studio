@@ -26,6 +26,7 @@ export interface ImagePreviewDialogProps {
   labels?: Partial<ImagePreviewLabels>
   onActiveIndexChange?: (index: number) => void
   onActionError?: ImagePreviewActionErrorHandler
+  onCloseAutoFocus?: React.ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   onOpenChange: (open: boolean) => void
   open: boolean
   overlayClassName?: string
@@ -50,6 +51,7 @@ export function ImagePreviewDialog({
   labels,
   onActiveIndexChange,
   onActionError,
+  onCloseAutoFocus,
   onOpenChange,
   open,
   overlayClassName,
@@ -120,6 +122,7 @@ export function ImagePreviewDialog({
           className
         )}
         data-testid="image-preview-dialog"
+        onCloseAutoFocus={onCloseAutoFocus}
         onKeyDown={(event) => {
           if (!hasMultipleItems) {
             return
