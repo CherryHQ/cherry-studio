@@ -24,7 +24,14 @@ export const McpServerTypeSchema = z.enum(['stdio', 'sse', 'streamableHttp', 'in
 export type McpServerType = z.infer<typeof McpServerTypeSchema>
 
 /** MCP Server install source */
-export const McpServerInstallSourceSchema = z.enum(['builtin', 'manual', 'ai_assisted', 'protocol', 'unknown'])
+export const McpServerInstallSourceSchema = z.enum([
+  'builtin',
+  'manual',
+  'ai_assisted',
+  'protocol',
+  'plugin',
+  'unknown'
+])
 export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
 
 export const McpSkillPermissionSchema = z.enum(['auto', 'prompt', 'disabled'])
@@ -53,6 +60,8 @@ export const McpServerSchema = z.strictObject({
   baseUrl: z.string().optional(),
   /** Command to start the server */
   command: z.string().optional(),
+  /** Working directory for stdio MCP server subprocesses */
+  cwd: z.string().optional(),
   /** Registry URL */
   registryUrl: z.string().optional(),
   /** Arguments passed to the command */
@@ -97,6 +106,8 @@ export const McpServerSchema = z.strictObject({
   isActive: z.boolean(),
   /** Install source */
   installSource: McpServerInstallSourceSchema.optional(),
+  /** Owning plugin ID when projected from an installed plugin package */
+  sourcePluginId: z.string().optional(),
   /** Whether the server is trusted */
   isTrusted: z.boolean().optional(),
   /** Timestamp when trusted */

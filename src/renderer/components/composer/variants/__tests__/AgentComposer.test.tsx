@@ -38,7 +38,6 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { FileUIPart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
-import { IpcChannel } from '@shared/IpcChannel'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 
@@ -119,7 +118,7 @@ const mocks = vi.hoisted(() => ({
   shortcutOptions: new Map<string, Record<string, unknown> | undefined>(),
   topicFulfilled: false,
   markTopicSeen: vi.fn(),
-  ipcListeners: new Map<string, (_event: unknown, payload: unknown) => void>(),
+  ipcListeners: new Map<string, (payload: unknown) => void>(),
   ipcOn: vi.fn(),
   sessionLayout: undefined as string | undefined,
   runtimeHostProps: undefined as
@@ -331,8 +330,12 @@ vi.mock('@renderer/ipc', () => ({
     }, [event, callback])
   },
   ipcApi: {
-    request: (route: string, input: unknown) => mocks.ipcApiRequest(route, input),
-    on: vi.fn(() => () => {})
+    request: (route: string, input: unknown) => {
+      if (route === 'file.create_internal_entry') return mocks.createInternalEntry(input)
+      if (route === 'file.get_physical_path') return mocks.getPhysicalPath(input)
+      return mocks.ipcApiRequest(route, input)
+    },
+    on: (event: string, listener: (payload: unknown) => void) => mocks.ipcOn(event, listener)
   }
 }))
 
@@ -937,9 +940,7 @@ describe('AgentComposer', () => {
       file: {
         ...window.api.file,
         listDirectory: mocks.listDirectory,
-        listDirectoryEntries: mocks.listDirectoryEntries,
-        createInternalEntry: mocks.createInternalEntry,
-        getPhysicalPath: mocks.getPhysicalPath
+        listDirectoryEntries: mocks.listDirectoryEntries
       }
     }
     mocks.updateModel.mockReset()
@@ -991,7 +992,7 @@ describe('AgentComposer', () => {
     mocks.shortcutOptions.clear()
     mocks.ipcListeners.clear()
     mocks.ipcOn.mockReset()
-    mocks.ipcOn.mockImplementation((channel: string, listener: (_event: unknown, payload: unknown) => void) => {
+    mocks.ipcOn.mockImplementation((channel: string, listener: (payload: unknown) => void) => {
       mocks.ipcListeners.set(channel, listener)
       return () => mocks.ipcListeners.delete(channel)
     })
@@ -3524,6 +3525,7 @@ describe('AgentComposer', () => {
     }
     MockUseCacheUtils.setSharedCacheValue('agent.session.context_usage.session-1', {
       modelId: 'minimax::MiniMax-M3',
+      sessionId: 'session-1',
       result: {
         status: 'confirmed',
         value: {
@@ -3561,6 +3563,7 @@ describe('AgentComposer', () => {
 
     MockUseCacheUtils.setSharedCacheValue('agent.session.context_usage.session-1', {
       modelId: 'openai::gpt-4o',
+      sessionId: 'session-1',
       result: {
         status: 'confirmed',
         value: {
@@ -6569,11 +6572,11 @@ describe('AgentComposer', () => {
     )
 
     await waitFor(() => {
-      expect(mocks.ipcOn).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, expect.any(Function))
+      expect(mocks.ipcOn).toHaveBeenCalledWith('window.quote_received', expect.any(Function))
     })
 
     act(() => {
-      mocks.ipcListeners.get(IpcChannel.App_QuoteToMain)?.({}, 'Selected message text')
+      mocks.ipcListeners.get('window.quote_received')?.('Selected message text')
     })
 
     expect(mocks.insertToken).toHaveBeenCalledWith(

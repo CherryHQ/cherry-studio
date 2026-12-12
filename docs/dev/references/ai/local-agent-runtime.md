@@ -35,15 +35,15 @@ sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/data/services/AgentProviderService.ts
   - src/main/data/db/schemas/agentProvider.ts
-  - src/main/services/codeCli
-  - src/main/services/LocalAgentAuthService.ts
+  - src/main/services/cliHost
+  - src/main/services/localRuntime
   - src/main/services/localAgentCredentials.ts
   - src/main/ai/mcp/LocalAgentMcpBridgeService.ts
   - src/main/services/deepSeekHarness
   - src/main/services/OpenClawService.ts
   - src/main/features/apiGateway/proxyStream.ts
-  - src/renderer/pages/code/components/LocalAgentDirectory.tsx
-  - src/renderer/pages/code/CodeCliPage.tsx
+  - src/renderer/pages/localAgents/components/LocalAgentDirectory.tsx
+  - src/renderer/pages/localAgents/LocalAgentsPage.tsx
 ---
 
 # Local Agent Runtime
@@ -349,7 +349,7 @@ the running service in a separate action. External services are open-only.
 ## Installation and connection
 
 The [preset catalog](../../../../src/shared/data/presets/localAgents.ts) and
-[installation recipes](../../../../src/main/services/codeCli/installRecipe.ts)
+[installation recipes](../../../../src/main/services/cliHost/installRecipe.ts)
 own executable names, arguments and package sources.
 
 - Discovery favors system commands and user-directory entries over legacy mise

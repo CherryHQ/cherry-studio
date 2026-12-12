@@ -5040,6 +5040,7 @@ describe('Sessions', () => {
             params: { id: SESSION_GROUP_A.id }
           })
         )
+        await vi.waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('Deleted successfully'))
 
         // Context menu Move to Group + Remove from Group
         fireEvent.contextMenu(screen.getByText('Regular session'))

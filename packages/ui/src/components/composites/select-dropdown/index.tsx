@@ -140,6 +140,7 @@ export function SelectDropdown<T extends { id: string }>({
 }: SelectDropdownProps<T>) {
   const [open, setOpen] = useState(false)
   const selected = items.find((i) => i.id === selectedId)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const observerRef = useRef<MutationObserver | null>(null)
 
@@ -157,15 +158,14 @@ export function SelectDropdown<T extends { id: string }>({
     return true
   }, [getOptions])
 
-  // Stable callback ref: runs once when the popup content mounts, so focus is set once per open and
-  // does not jump back when the list re-renders. A virtualized list mounts its rows after measuring,
-  // so wait for the first rendered option instead of giving up.
+  // Runs on mount and whenever `open` toggles (including reopens on a retained exiting node),
+  // but stays stable across ordinary rerenders while open so focus never jumps back.
   const setListNode = useCallback(
     (node: HTMLDivElement | null) => {
       observerRef.current?.disconnect()
       observerRef.current = null
       listRef.current = node
-      if (!node || focusInitialOption()) return
+      if (!node || !open || focusInitialOption()) return
       const observer = new MutationObserver(() => {
         if (focusInitialOption()) {
           observer.disconnect()
@@ -175,7 +175,7 @@ export function SelectDropdown<T extends { id: string }>({
       observer.observe(node, { childList: true, subtree: true })
       observerRef.current = observer
     },
-    [focusInitialOption]
+    [focusInitialOption, open]
   )
 
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -221,6 +221,12 @@ export function SelectDropdown<T extends { id: string }>({
     }
   }
 
+  const selectOption = (id: string) => {
+    triggerRef.current?.focus({ preventScroll: true })
+    setOpen(false)
+    onSelect(id)
+  }
+
   const renderRow = (item: T) => {
     const isSelected = selectedId === item.id
     if (onRemove) {
@@ -236,10 +242,7 @@ export function SelectDropdown<T extends { id: string }>({
             data-id={item.id}
             aria-selected={isSelected}
             tabIndex={-1}
-            onClick={() => {
-              onSelect(item.id)
-              setOpen(false)
-            }}
+            onClick={() => selectOption(item.id)}
             className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-hidden hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-inset">
             {renderItem(item, isSelected)}
           </button>
@@ -261,10 +264,7 @@ export function SelectDropdown<T extends { id: string }>({
         data-id={item.id}
         aria-selected={isSelected}
         tabIndex={-1}
-        onClick={() => {
-          onSelect(item.id)
-          setOpen(false)
-        }}
+        onClick={() => selectOption(item.id)}
         className={cn(
           'w-full rounded-md px-2.5 py-1.5 text-left text-sm outline-hidden transition-[color]',
           isSelected ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted focus-visible:bg-muted',
@@ -279,6 +279,7 @@ export function SelectDropdown<T extends { id: string }>({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           onKeyDown={handleTriggerKeyDown}
           className={cn(
@@ -303,6 +304,12 @@ export function SelectDropdown<T extends { id: string }>({
       <PopoverContent
         align="start"
         sideOffset={4}
+        onEscapeKeyDown={() => {
+          if (open) triggerRef.current?.focus({ preventScroll: true })
+        }}
+        // Focus returns synchronously on Escape and selection; suppress Radix's deferred
+        // unmount autofocus so a queued setTimeout(0) cannot steal focus after a quick reopen.
+        onCloseAutoFocus={(event) => event.preventDefault()}
         style={{ width: 'var(--radix-popover-trigger-width)' }}
         className="p-1">
         <div ref={setListNode} role="listbox" aria-label={listboxLabel ?? placeholder} onKeyDown={handleListKeyDown}>

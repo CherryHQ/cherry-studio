@@ -1,0 +1,693 @@
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { mcpServerService } from '@data/services/McpServerService'
+import { pluginInstallationService } from '@data/services/PluginInstallationService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
+import { resolvePluginSkillFolderName, skillService } from '@main/ai/skills/SkillService'
+import { BaseService } from '@main/core/lifecycle'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import type { McpServer } from '@shared/data/types/mcpServer'
+
+import { PluginManagerService } from '../PluginManagerService'
+import { syncPluginSkillsProjection } from '../projection/skillProjector'
+
+function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function writeFile(baseDir: string, relPath: string, content: string): void {
+  const full = path.join(baseDir, relPath)
+  fs.mkdirSync(path.dirname(full), { recursive: true })
+  fs.writeFileSync(full, content, 'utf-8')
+}
+
+function createSamplePackage(
+  rootDir: string,
+  options?: { version?: string; extraSkill?: boolean; dropFirstSkill?: boolean }
+): void {
+  writeFile(
+    rootDir,
+    'plugin.json',
+    JSON.stringify({
+      name: 'acme-tools',
+      version: options?.version ?? '1.0.0',
+      description: 'Acme toolkit plugin',
+      extensions: {
+        'com.cherryai.studio': {
+          displayName: 'Acme Tools',
+          developerName: 'Acme Corp',
+          category: 'Developer Tools'
+        }
+      }
+    })
+  )
+  if (!options?.dropFirstSkill) {
+    writeFile(rootDir, 'skills/lint/SKILL.md', '---\nname: acme-lint\ndescription: Run Acme linter\n---\n# Lint\n')
+  }
+  if (options?.extraSkill) {
+    writeFile(
+      rootDir,
+      'skills/deploy/SKILL.md',
+      '---\nname: acme-deploy\ndescription: Deploy Acme app\n---\n# Deploy\n'
+    )
+  }
+  writeFile(rootDir, 'bin/mcp.js', 'console.log("mcp")')
+  writeFile(
+    rootDir,
+    'mcp.json',
+    JSON.stringify({
+      mcpServers: {
+        docs: {
+          type: 'streamable-http',
+          url: 'https://docs.acme.example/mcp'
+        },
+        runner: {
+          command: './bin/mcp.js',
+          args: ['--data', '${PLUGIN_DATA}'],
+          cwd: './bin'
+        }
+      }
+    })
+  )
+}
+
+describe('PluginManagerService (SQLite integration)', () => {
+  setupTestDatabase()
+  let tempRoot: string
+  let manager: PluginManagerService
+  let registry: PluginRegistryService
+  let stopServerSpy: ReturnType<typeof vi.fn>
+  let removeServerSpy: ReturnType<typeof vi.fn>
+  let cleanupRemovedServerSpy: ReturnType<typeof vi.fn>
+  let clearToolsCacheSpy: ReturnType<typeof vi.fn>
+  let broadcastSpy: ReturnType<typeof vi.fn>
+  let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
+
+  beforeEach(async () => {
+    BaseService.resetInstances()
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manager-test-'))
+    persistStore = {}
+    stopServerSpy = vi.fn().mockResolvedValue(undefined)
+    removeServerSpy = vi.fn(async (id: string) => {
+      mcpServerService.delete(id)
+    })
+    cleanupRemovedServerSpy = vi.fn().mockResolvedValue(undefined)
+    clearToolsCacheSpy = vi.fn()
+    broadcastSpy = vi.fn()
+
+    registry = new PluginRegistryService()
+    manager = new PluginManagerService()
+
+    const container = application.getContainer()
+    const resolveService = (name: string) => {
+      if (name === 'PluginRegistryService') return registry
+      if (name === 'PluginManagerService') return manager
+      if (name === 'McpRuntimeService') {
+        return {
+          stopServer: stopServerSpy,
+          removeServer: removeServerSpy,
+          cleanupRemovedServer: cleanupRemovedServerSpy
+        }
+      }
+      if (name === 'McpCatalogService') {
+        return { clearSharedToolsCache: clearToolsCacheSpy }
+      }
+      if (name === 'IpcApiService') {
+        return { broadcast: broadcastSpy }
+      }
+      if (name === 'CacheService') {
+        return {
+          getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
+          setPersist: (key: string, val: typeof persistStore) => {
+            if (key === 'plugin.persist_cache') persistStore = val
+          }
+        }
+      }
+      if (name === 'PreferenceService') {
+        return {
+          get: (key: string) => {
+            if (key === 'agent.skills.external_export.enabled') return false
+            if (key === 'feature.plugins.disabled_ids') return []
+            return undefined
+          },
+          set: vi.fn()
+        }
+      }
+      return container.get(name)
+    }
+
+    vi.spyOn(application, 'get').mockImplementation((name: string) => resolveService(name) as any)
+    vi.spyOn(application, 'getOptional').mockImplementation((name: string) => {
+      throw new Error(`[ServiceContainer] Service '${name}' is not conditional — use get('${name}').`)
+    })
+    vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base =
+        key === 'feature.plugins.packages'
+          ? path.join(tempRoot, 'packages')
+          : key === 'feature.plugins.staging'
+            ? path.join(tempRoot, 'staging')
+            : key === 'feature.plugins.data'
+              ? path.join(tempRoot, 'plugin-data')
+              : key === 'feature.plugins.cache'
+                ? path.join(tempRoot, 'plugin-cache')
+                : key === 'feature.plugins.user_assets'
+                  ? path.join(tempRoot, 'user-assets')
+                  : key === 'feature.agents.skills'
+                    ? path.join(tempRoot, 'skills')
+                    : key === 'feature.agents.claude.skills'
+                      ? path.join(tempRoot, 'claude-skills')
+                      : key === 'external.agents.skills'
+                        ? path.join(tempRoot, 'external-skills')
+                        : path.join(tempRoot, key)
+      return filename ? path.join(base, filename) : base
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    fs.rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  it('installs a local plugin package, projects skills and MCP servers with final paths, toggles enabled, clears data, and uninstalls cleanly', async () => {
+    const sourcePkg = path.join(tempRoot, 'source-acme')
+    createSamplePackage(sourcePkg, { version: '1.0.0' })
+
+    // 1. Preview
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1')
+    expect(preview.pluginId).toBe('acme-tools')
+    expect(preview.isUpgrade).toBe(false)
+    expect(preview.skills).toHaveLength(1)
+    expect(preview.mcpServers).toHaveLength(2)
+
+    // Cross-window confirm must be rejected
+    await expect(manager.confirmInstall(preview.previewId, 'win-other')).rejects.toThrow(/different window/i)
+
+    // 2. Confirm install
+    const installed = await manager.confirmInstall(preview.previewId, 'win-1')
+    expect(installed.id).toBe('acme-tools')
+    expect(installed.display.displayName).toBe('Acme Tools')
+    expect(installed.installState).toBe('installed-enabled')
+
+    // DB row exists and staging dir is cleaned up (without packagePath or metadataJson columns)
+    const dbRow = pluginInstallationService.getById('acme-tools')
+    expect(dbRow).not.toBeNull()
+    expect('packagePath' in dbRow!).toBe(false)
+    expect('metadataJson' in dbRow!).toBe(false)
+    expect(dbRow?.version).toBe('1.0.0')
+    expect(fs.existsSync(path.join(tempRoot, 'staging', preview.previewId))).toBe(false)
+
+    // Warm catalog & fresh cold-start manager reconstruct metadata from disk
+    const warmCatalog = await manager.listCatalog()
+    const warmEntry = warmCatalog.find((entry) => entry.id === 'acme-tools')
+    expect(warmEntry?.display.displayName).toBe('Acme Tools')
+    expect(warmEntry?.skills).toHaveLength(1)
+    expect(warmEntry?.mcpServers).toHaveLength(2)
+
+    BaseService.resetInstances()
+    const coldManager = new PluginManagerService()
+    const coldCatalog = await coldManager.listCatalog()
+    const coldEntry = coldCatalog.find((entry) => entry.id === 'acme-tools')
+    expect(coldEntry?.display.displayName).toBe('Acme Tools')
+    expect(coldEntry?.skills).toHaveLength(1)
+    expect(coldEntry?.mcpServers).toHaveLength(2)
+
+    // Projected Skill exists with sourcePluginId and enabled state
+    const projectedSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
+    expect(projectedSkills).toHaveLength(1)
+    expect(projectedSkills[0]).toMatchObject({
+      source: 'plugin',
+      sourcePluginId: 'acme-tools',
+      isGlobalEnabled: true
+    })
+
+    // Projected MCP servers point at FINAL installed packagePath & pluginDataDir (not staging)
+    const projectedMcps = mcpServerService.listBySourcePluginId('acme-tools')
+    expect(projectedMcps).toHaveLength(2)
+    const stdioServer = projectedMcps.find((s) => s.type === 'stdio')!
+    const expectedPkgDir = fs.realpathSync(path.join(tempRoot, 'packages', 'acme-tools'))
+    const expectedDataDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
+    expect(stdioServer.installSource).toBe('plugin')
+    expect(stdioServer.sourcePluginId).toBe('acme-tools')
+    expect(stdioServer.isActive).toBe(true)
+    expect(stdioServer.cwd).toBe(path.join(expectedPkgDir, 'bin'))
+    expect(stdioServer.env?.PLUGIN_ROOT).toBe(expectedPkgDir)
+    expect(stdioServer.env?.PLUGIN_DATA).toBe(expectedDataDir)
+    expect(stdioServer.args).toEqual(['--data', expectedDataDir])
+
+    // 3. Disable cascades to projected skills and MCP servers
+    await manager.setEnabled('acme-tools', false)
+    expect(pluginInstallationService.getById('acme-tools')?.installState).toBe('installed-disabled')
+    expect(agentGlobalSkillService.listBySourcePluginId('acme-tools')[0].isGlobalEnabled).toBe(false)
+    expect(mcpServerService.listBySourcePluginId('acme-tools').every((s) => !s.isActive)).toBe(true)
+    expect(stopServerSpy).toHaveBeenCalledTimes(2)
+
+    // 4. Upgrade preserves disabled state, adds new skill, removes stale skill
+    const sourcePkgV2 = path.join(tempRoot, 'source-acme-v2')
+    createSamplePackage(sourcePkgV2, { version: '1.1.0', extraSkill: true, dropFirstSkill: true })
+    const upgradePreview = await manager.previewInstall({ kind: 'local_dir', target: sourcePkgV2 }, 'win-1')
+    expect(upgradePreview.isUpgrade).toBe(true)
+    expect(upgradePreview.existingVersion).toBe('1.0.0')
+    const upgraded = await manager.confirmInstall(upgradePreview.previewId, 'win-1')
+    expect(upgraded.version).toBe('1.1.0')
+    expect(upgraded.installState).toBe('installed-disabled')
+    const upgradedSkills = agentGlobalSkillService.listBySourcePluginId('acme-tools')
+    expect(upgradedSkills.map((s) => s.name)).toEqual(['acme-deploy'])
+    expect(upgradedSkills[0].isGlobalEnabled).toBe(false)
+    const upgradedCatalog = await manager.listCatalog()
+    const upgradedEntry = upgradedCatalog.find((entry) => entry.id === 'acme-tools')
+    expect(upgradedEntry?.version).toBe('1.1.0')
+    expect(upgradedEntry?.skills.map((s) => s.name)).toEqual(['acme-deploy'])
+
+    // 5. Clear Data purges plugin_kv & data dir while preserving packages/ and user-assets/
+    pluginStorageService.setKv('acme-tools', 'state.key', 'value')
+    writeFile(path.join(tempRoot, 'plugin-data', 'acme-tools'), 'state.json', '{}')
+    writeFile(path.join(tempRoot, 'user-assets', 'acme-tools'), 'export.txt', 'keep me')
+    await manager.clearData('acme-tools')
+    expect(pluginStorageService.getKv('acme-tools', 'state.key')).toBeUndefined()
+    expect(fs.existsSync(path.join(tempRoot, 'plugin-data', 'acme-tools', 'state.json'))).toBe(false)
+    expect(fs.existsSync(path.join(tempRoot, 'plugin-data', 'acme-tools'))).toBe(true)
+    expect(fs.readdirSync(path.join(tempRoot, 'plugin-data', 'acme-tools'))).toHaveLength(0)
+    expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools', 'plugin.json'))).toBe(true)
+    expect(fs.existsSync(path.join(tempRoot, 'user-assets', 'acme-tools', 'export.txt'))).toBe(true)
+
+    // 6. Uninstall removes DB row, skills, MCP servers, and package dir
+    await manager.uninstall('acme-tools')
+    expect(pluginInstallationService.getById('acme-tools')).toBeNull()
+    expect(agentGlobalSkillService.listBySourcePluginId('acme-tools')).toHaveLength(0)
+    expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
+    expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools'))).toBe(false)
+    expect(removeServerSpy).toHaveBeenCalledTimes(2)
+    expect((await manager.listCatalog()).some((entry) => entry.id === 'acme-tools')).toBe(false)
+  })
+
+  it('rejects confirmInstall when staged files are modified after preview (digest pin)', async () => {
+    const sourcePkg = path.join(tempRoot, 'source-tamper')
+    createSamplePackage(sourcePkg)
+
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1')
+    const stagedManifest = path.join(tempRoot, 'staging', preview.previewId, 'package', 'plugin.json')
+    fs.appendFileSync(stagedManifest, '\n')
+
+    await expect(manager.confirmInstall(preview.previewId, 'win-1')).rejects.toThrow(/changed since preview/i)
+    expect(pluginInstallationService.getById('acme-tools')).toBeNull()
+  })
+
+  it('rolls back first skill, MCP servers, package dir, and install row on multi-skill ownership or DB failure', async () => {
+    // Part A: pre-existing user skill owns the second skill's managed folder -> nothing installed
+    const foreignSource = path.join(tempRoot, 'source-foreign')
+    createSamplePackage(foreignSource, { extraSkill: true })
+    const foreignManagedFolder = resolvePluginSkillFolderName('acme-tools', 'deploy')
+    writeFile(
+      path.join(tempRoot, 'skills', foreignManagedFolder),
+      'SKILL.md',
+      '---\nname: User Owned\ndescription: Pre-existing\n---\nuser content\n'
+    )
+
+    const foreignPreview = await manager.previewInstall({ kind: 'local_dir', target: foreignSource }, 'win-1')
+    await expect(manager.confirmInstall(foreignPreview.previewId, 'win-1')).rejects.toThrow(
+      /conflicts with an existing library directory|already owned by another source/i
+    )
+    const firstManagedFolder = resolvePluginSkillFolderName('acme-tools', 'lint')
+    expect(fs.existsSync(path.join(tempRoot, 'skills', firstManagedFolder))).toBe(false)
+    expect(fs.existsSync(path.join(tempRoot, 'skills', foreignManagedFolder, 'SKILL.md'))).toBe(true)
+    expect(fs.readFileSync(path.join(tempRoot, 'skills', foreignManagedFolder, 'SKILL.md'), 'utf8')).toContain(
+      'user content'
+    )
+    expect(agentGlobalSkillService.listBySourcePluginId('acme-tools')).toHaveLength(0)
+    expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
+    expect(pluginInstallationService.getById('acme-tools')).toBeNull()
+    expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools'))).toBe(false)
+
+    // Remove the blocking user skill and test mid-transaction failure after 1st skill insertTx
+    fs.rmSync(path.join(tempRoot, 'skills', foreignManagedFolder), { recursive: true, force: true })
+    const origInsertTx = agentGlobalSkillService.insertTx.bind(agentGlobalSkillService)
+    const insertSpy = vi
+      .spyOn(agentGlobalSkillService, 'insertTx')
+      .mockImplementationOnce(origInsertTx)
+      .mockImplementationOnce(() => {
+        throw new Error('simulated second skill DB insert failure')
+      })
+
+    try {
+      const txFailPreview = await manager.previewInstall({ kind: 'local_dir', target: foreignSource }, 'win-1')
+      await expect(manager.confirmInstall(txFailPreview.previewId, 'win-1')).rejects.toThrow(
+        /simulated second skill DB insert failure/
+      )
+      expect(fs.existsSync(path.join(tempRoot, 'skills', firstManagedFolder))).toBe(false)
+      expect(fs.existsSync(path.join(tempRoot, 'skills', foreignManagedFolder))).toBe(false)
+      expect(agentGlobalSkillService.listBySourcePluginId('acme-tools')).toHaveLength(0)
+      expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
+      expect(pluginInstallationService.getById('acme-tools')).toBeNull()
+      expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools'))).toBe(false)
+    } finally {
+      insertSpy.mockRestore()
+    }
+  })
+
+  it('restores v1 package dir, skills, MCP rows, and DB state if upgrade rename or DB tx fails', async () => {
+    const v1Dir = path.join(tempRoot, 'source-rollback-v1')
+    createSamplePackage(v1Dir, { version: '1.0.0' })
+    const previewV1 = await manager.previewInstall({ kind: 'local_dir', target: v1Dir }, 'win-1')
+    await manager.confirmInstall(previewV1.previewId, 'win-1')
+
+    const v1SkillsBefore = agentGlobalSkillService.listBySourcePluginId('acme-tools')
+    const v1McpBefore = mcpServerService.listBySourcePluginId('acme-tools')
+
+    // Case A: replacement rename fails after old package dir moved to backupDir -> backup restored
+    const v2Dir = path.join(tempRoot, 'source-rollback-v2')
+    createSamplePackage(v2Dir, { version: '2.0.0', extraSkill: true })
+    const previewV2RenameFail = await manager.previewInstall({ kind: 'local_dir', target: v2Dir }, 'win-1')
+    const origRename = fs.promises.rename.bind(fs.promises)
+    const finalPackageDir = path.join(tempRoot, 'packages', 'acme-tools')
+    const renameSpy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (oldPath, newPath) => {
+      const oldStr = String(oldPath)
+      const newStr = String(newPath)
+      if (newStr === finalPackageDir && oldStr.includes('.tmp-')) {
+        throw new Error('simulated replacement rename failure')
+      }
+      return origRename(oldPath, newPath)
+    })
+
+    try {
+      await expect(manager.confirmInstall(previewV2RenameFail.previewId, 'win-1')).rejects.toThrow(
+        /simulated replacement rename failure/
+      )
+      expect(fs.existsSync(path.join(finalPackageDir, 'plugin.json'))).toBe(true)
+      expect(JSON.parse(fs.readFileSync(path.join(finalPackageDir, 'plugin.json'), 'utf8')).version).toBe('1.0.0')
+      expect(pluginInstallationService.getById('acme-tools')?.version).toBe('1.0.0')
+      expect(agentGlobalSkillService.listBySourcePluginId('acme-tools')).toHaveLength(v1SkillsBefore.length)
+      expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(v1McpBefore.length)
+    } finally {
+      renameSpy.mockRestore()
+    }
+
+    // Case B: v2 DB upsert throws after staging skills & MCP -> v1 intact everywhere
+    const previewV2DbFail = await manager.previewInstall({ kind: 'local_dir', target: v2Dir }, 'win-1')
+    const upsertSpy = vi.spyOn(pluginInstallationService, 'upsertTx').mockImplementationOnce(() => {
+      throw new Error('simulated upgrade upsertTx failure')
+    })
+
+    try {
+      await expect(manager.confirmInstall(previewV2DbFail.previewId, 'win-1')).rejects.toThrow(
+        /simulated upgrade upsertTx failure/
+      )
+      expect(JSON.parse(fs.readFileSync(path.join(finalPackageDir, 'plugin.json'), 'utf8')).version).toBe('1.0.0')
+      expect(pluginInstallationService.getById('acme-tools')?.version).toBe('1.0.0')
+      const secondSkillFolder = resolvePluginSkillFolderName('acme-tools', 'deploy')
+      expect(fs.existsSync(path.join(tempRoot, 'skills', secondSkillFolder))).toBe(false)
+      expect(agentGlobalSkillService.listBySourcePluginId('acme-tools')).toHaveLength(v1SkillsBefore.length)
+      expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(v1McpBefore.length)
+    } finally {
+      upsertSpy.mockRestore()
+    }
+  })
+
+  it('rejects colliding normalized skill folder names in previewInstall and syncPluginSkills before any write', async () => {
+    const collideDir = path.join(tempRoot, 'source-collide')
+    createSamplePackage(collideDir, { dropFirstSkill: true })
+    writeFile(
+      path.join(collideDir, 'skills', 'foo.bar'),
+      'SKILL.md',
+      '---\nname: Foo Dot Bar\ndescription: First\n---\nfirst\n'
+    )
+    writeFile(
+      path.join(collideDir, 'skills', 'foo_bar'),
+      'SKILL.md',
+      '---\nname: Foo Underscore Bar\ndescription: Second\n---\nsecond\n'
+    )
+
+    await expect(manager.previewInstall({ kind: 'local_dir', target: collideDir }, 'win-1')).rejects.toThrow(/collid/i)
+    expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools'))).toBe(false)
+
+    await expect(
+      syncPluginSkillsProjection(
+        'acme-tools',
+        [
+          {
+            id: 'foo.bar',
+            name: 'Foo Dot Bar',
+            description: 'First',
+            relativeDir: './skills/foo.bar',
+            absoluteDir: path.join(collideDir, 'skills', 'foo.bar')
+          },
+          {
+            id: 'foo_bar',
+            name: 'Foo Underscore Bar',
+            description: 'Second',
+            relativeDir: './skills/foo_bar',
+            absoluteDir: path.join(collideDir, 'skills', 'foo_bar')
+          }
+        ],
+        null,
+        true
+      )
+    ).rejects.toThrow(/collid/i)
+    const normalizedFolder = resolvePluginSkillFolderName('acme-tools', 'foo.bar')
+    expect(fs.existsSync(path.join(tempRoot, 'skills', normalizedFolder))).toBe(false)
+    expect(agentGlobalSkillService.listBySourcePluginId('acme-tools')).toHaveLength(0)
+  })
+
+  it('clears removed headers on remote MCP server upgrade while preserving server id and clears custom stdio cwd subdirs', async () => {
+    const v1Dir = path.join(tempRoot, 'source-remote-v1')
+    createSamplePackage(v1Dir, { version: '1.0.0' })
+    const manifestV1 = JSON.parse(fs.readFileSync(path.join(v1Dir, 'plugin.json'), 'utf8'))
+    manifestV1.mcpServers = {
+      remoteApi: {
+        type: 'streamable-http',
+        url: 'https://mcp.example.com/v1',
+        headers: { Authorization: 'Bearer secret-v1-token' }
+      },
+      localRoot: {
+        type: 'stdio',
+        command: 'node',
+        args: ['-e', '0'],
+        cwd: '${PLUGIN_DATA}'
+      },
+      localWork: {
+        type: 'stdio',
+        command: 'node',
+        args: ['-e', '0'],
+        cwd: '${PLUGIN_DATA}/work'
+      }
+    }
+    writeFile(v1Dir, 'plugin.json', JSON.stringify(manifestV1, null, 2))
+
+    const p1 = await manager.previewInstall({ kind: 'local_dir', target: v1Dir }, 'win-1')
+    await manager.confirmInstall(p1.previewId, 'win-1')
+
+    const serversV1 = mcpServerService.listBySourcePluginId('acme-tools')
+    const remoteBefore = serversV1.find((s) => s.baseUrl === 'https://mcp.example.com/v1')
+    expect(remoteBefore?.headers).toEqual({ Authorization: 'Bearer secret-v1-token' })
+    const pluginDataDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
+    const workDataDir = path.join(pluginDataDir, 'work')
+    expect(fs.existsSync(pluginDataDir)).toBe(true)
+    expect(fs.existsSync(workDataDir)).toBe(true)
+
+    // Clear Data removes existing contents and recreates both root and /work empty directories
+    writeFile(pluginDataDir, 'root-state.txt', 'x')
+    writeFile(workDataDir, 'work-state.txt', 'y')
+    await manager.clearData('acme-tools')
+    expect(fs.existsSync(path.join(pluginDataDir, 'root-state.txt'))).toBe(false)
+    expect(fs.existsSync(path.join(workDataDir, 'work-state.txt'))).toBe(false)
+    expect(fs.existsSync(pluginDataDir)).toBe(true)
+    expect(fs.existsSync(workDataDir)).toBe(true)
+    expect(fs.readdirSync(workDataDir)).toHaveLength(0)
+
+    // Upgrade v2 drops headers from remoteApi -> preserved server id, headers undefined
+    const v2Dir = path.join(tempRoot, 'source-remote-v2')
+    createSamplePackage(v2Dir, { version: '2.0.0' })
+    const manifestV2 = JSON.parse(fs.readFileSync(path.join(v2Dir, 'plugin.json'), 'utf8'))
+    manifestV2.mcpServers = {
+      remoteApi: {
+        type: 'streamable-http',
+        url: 'https://mcp.example.com/v2'
+      },
+      localRoot: manifestV1.mcpServers.localRoot,
+      localWork: manifestV1.mcpServers.localWork
+    }
+    writeFile(v2Dir, 'plugin.json', JSON.stringify(manifestV2, null, 2))
+
+    const p2 = await manager.previewInstall({ kind: 'local_dir', target: v2Dir }, 'win-1')
+    await manager.confirmInstall(p2.previewId, 'win-1')
+
+    const serversV2 = mcpServerService.listBySourcePluginId('acme-tools')
+    const remoteAfter = serversV2.find((s) => s.baseUrl === 'https://mcp.example.com/v2')
+    expect(remoteAfter?.id).toBe(remoteBefore?.id)
+    expect(remoteAfter?.headers).toBeUndefined()
+  })
+
+  it('degrades gracefully when installed package directory is unreadable and recovers without stale cache', async () => {
+    const sourcePkg = path.join(tempRoot, 'source-missing-dir')
+    createSamplePackage(sourcePkg, { version: '1.0.0' })
+
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1')
+    await manager.confirmInstall(preview.previewId, 'win-1')
+
+    const installedPkgDir = path.join(tempRoot, 'packages', 'acme-tools')
+    fs.rmSync(installedPkgDir, { recursive: true, force: true })
+
+    BaseService.resetInstances()
+    const coldManager = new PluginManagerService()
+    const degradedCatalog = await coldManager.listCatalog()
+    const degradedEntry = degradedCatalog.find((entry) => entry.id === 'acme-tools')
+    expect(degradedEntry).toBeDefined()
+    expect(degradedEntry?.display.displayName).toBe('Acme Tools')
+    expect(degradedEntry?.skills).toEqual([])
+    expect(degradedEntry?.mcpServers).toEqual([])
+    expect(degradedEntry?.diagnostics).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        code: 'PACKAGE_UNREADABLE'
+      })
+    )
+
+    // Restoring package files recovers full metadata because fallback was not cached
+    createSamplePackage(installedPkgDir, { version: '1.0.0' })
+    const recoveredCatalog = await coldManager.listCatalog()
+    const recoveredEntry = recoveredCatalog.find((entry) => entry.id === 'acme-tools')
+    expect(recoveredEntry?.display.displayName).toBe('Acme Tools')
+    expect(recoveredEntry?.skills).toHaveLength(1)
+    expect(recoveredEntry?.mcpServers).toHaveLength(2)
+    expect(recoveredEntry?.diagnostics?.some((d) => d.code === 'PACKAGE_UNREADABLE')).toBe(false)
+
+    // Removing the package directory again still lets uninstall clean up cleanly
+    fs.rmSync(installedPkgDir, { recursive: true, force: true })
+    await manager.uninstall('acme-tools')
+    expect(pluginInstallationService.getById('acme-tools')).toBeNull()
+  })
+
+  it('serializes cold catalog reads with upgrade publication and rollback so rejected v2 skills never leak', async () => {
+    const v1Dir = path.join(tempRoot, 'source-cold-race-v1')
+    createSamplePackage(v1Dir, { version: '1.0.0' })
+    const p1 = await manager.previewInstall({ kind: 'local_dir', target: v1Dir }, 'win-1')
+    await manager.confirmInstall(p1.previewId, 'win-1')
+
+    // Clear in-memory metadata cache to simulate a cold catalog before Settings > Plugins opens
+    ;(manager as any).metadataCache.clear()
+
+    const v2Dir = path.join(tempRoot, 'source-cold-race-v2')
+    createSamplePackage(v2Dir, { version: '2.0.0', extraSkill: true })
+    const p2 = await manager.previewInstall({ kind: 'local_dir', target: v2Dir }, 'win-1')
+
+    const swapped = createDeferred<void>()
+    const proceed = createDeferred<void>()
+    const origPrepare = skillService.preparePluginSkillsSync.bind(skillService)
+    const prepareSpy = vi
+      .spyOn(skillService, 'preparePluginSkillsSync')
+      .mockImplementationOnce(async (pluginId, desired, enabled) => {
+        swapped.resolve(undefined)
+        await proceed.promise
+        return origPrepare(pluginId, desired, enabled)
+      })
+    const insertSpy = vi.spyOn(agentGlobalSkillService, 'insertTx').mockImplementationOnce(() => {
+      throw new Error('simulated v2 skill DB failure')
+    })
+
+    try {
+      const confirmPromise = manager.confirmInstall(p2.previewId, 'win-1')
+      const expectRejected = expect(confirmPromise).rejects.toThrow(/simulated v2 skill DB failure/)
+
+      // Pause after packages/acme-tools has been swapped to v2 on disk
+      await swapped.promise
+
+      let coldSettled = false
+      const coldPromise = manager.listCatalog().then((res) => {
+        coldSettled = true
+        return res
+      })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(coldSettled).toBe(false)
+
+      proceed.resolve(undefined)
+      await expectRejected
+
+      const coldCatalog = await coldPromise
+      const coldEntry = coldCatalog.find((entry) => entry.id === 'acme-tools')
+      expect(coldEntry?.version).toBe('1.0.0')
+      expect(coldEntry?.skills.map((s) => s.name)).toEqual(['acme-lint'])
+
+      const afterCatalog = await manager.listCatalog()
+      const afterEntry = afterCatalog.find((entry) => entry.id === 'acme-tools')
+      expect(afterEntry?.version).toBe('1.0.0')
+      expect(afterEntry?.skills.map((s) => s.name)).toEqual(['acme-lint'])
+    } finally {
+      insertSpy.mockRestore()
+      prepareSpy.mockRestore()
+    }
+  })
+
+  it('deletes stale MCP servers atomically with plugin_installation and rolls back cleanly if commit fails', async () => {
+    const v1Dir = path.join(tempRoot, 'source-atomic-mcp-v1')
+    createSamplePackage(v1Dir, { version: '1.0.0' })
+    const p1 = await manager.previewInstall({ kind: 'local_dir', target: v1Dir }, 'win-1')
+    await manager.confirmInstall(p1.previewId, 'win-1')
+
+    const v1Servers = mcpServerService.listBySourcePluginId('acme-tools')
+    expect(v1Servers).toHaveLength(2)
+    const docsV1 = v1Servers.find((s) => s.reference === 'plugin:acme-tools:docs')!
+    const runnerV1 = v1Servers.find((s) => s.reference === 'plugin:acme-tools:runner')!
+    expect(docsV1).toBeDefined()
+    expect(runnerV1).toBeDefined()
+
+    // Part A: v2 drops `docs`; DB row is already deleted before post-commit cleanup even if runtime cleanup fails
+    const v2Dir = path.join(tempRoot, 'source-atomic-mcp-v2')
+    createSamplePackage(v2Dir, { version: '2.0.0' })
+    writeFile(
+      v2Dir,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          runner: {
+            command: './bin/mcp.js',
+            args: ['--data', '${PLUGIN_DATA}'],
+            cwd: './bin'
+          }
+        }
+      })
+    )
+    let rowsSeenDuringCleanup: McpServer[] = []
+    cleanupRemovedServerSpy.mockImplementationOnce(async () => {
+      rowsSeenDuringCleanup = mcpServerService.listBySourcePluginId('acme-tools')
+      throw new Error('simulated post-commit cleanup error')
+    })
+
+    const p2 = await manager.previewInstall({ kind: 'local_dir', target: v2Dir }, 'win-1')
+    const upgraded = await manager.confirmInstall(p2.previewId, 'win-1')
+    expect(upgraded.version).toBe('2.0.0')
+    expect(cleanupRemovedServerSpy).toHaveBeenCalledTimes(1)
+    expect(cleanupRemovedServerSpy).toHaveBeenCalledWith(expect.objectContaining({ id: docsV1.id, name: docsV1.name }))
+    expect(rowsSeenDuringCleanup.map((s) => s.id)).toEqual([runnerV1.id])
+    expect(mcpServerService.listBySourcePluginId('acme-tools').map((s) => s.id)).toEqual([runnerV1.id])
+
+    // Part B: v3 drops `runner` too, but upsertTx fails -> SQLite rolls back stale delete atomically
+    const v3Dir = path.join(tempRoot, 'source-atomic-mcp-v3')
+    createSamplePackage(v3Dir, { version: '3.0.0' })
+    writeFile(v3Dir, 'mcp.json', JSON.stringify({ mcpServers: {} }))
+    const p3 = await manager.previewInstall({ kind: 'local_dir', target: v3Dir }, 'win-1')
+    const upsertSpy = vi.spyOn(pluginInstallationService, 'upsertTx').mockImplementationOnce(() => {
+      throw new Error('simulated upsertTx failure on drop')
+    })
+
+    try {
+      await expect(manager.confirmInstall(p3.previewId, 'win-1')).rejects.toThrow(/simulated upsertTx failure on drop/)
+      expect(cleanupRemovedServerSpy).toHaveBeenCalledTimes(1)
+      expect(pluginInstallationService.getById('acme-tools')?.version).toBe('2.0.0')
+      expect(mcpServerService.listBySourcePluginId('acme-tools').map((s) => s.id)).toEqual([runnerV1.id])
+    } finally {
+      upsertSpy.mockRestore()
+    }
+  })
+})

@@ -1,6 +1,8 @@
+import { ipcApi } from '@renderer/ipc'
 import type { FileMetadata } from '@renderer/types/file'
+import { createFileEntryHandle } from '@shared/utils/file'
 
-type PaintingFileRef = Pick<FileMetadata, 'id' | 'name'>
+type PaintingFileRef = Pick<FileMetadata, 'id'>
 
 const SVG_SOURCE_CACHE_LIMIT = 16
 const svgSourceCache = new Map<string, Promise<string>>()
@@ -27,7 +29,9 @@ export function paintingFileFormatLabel(file: Pick<FileMetadata, 'ext'> | undefi
 export function readPaintingSvgSource(file: PaintingFileRef): Promise<string> {
   const cached = svgSourceCache.get(file.id)
   if (cached) return cached
-  const pending = window.api.file.binaryImage(file.name).then(({ data }) => new TextDecoder().decode(data))
+  const pending = ipcApi
+    .request('file.read', { handle: createFileEntryHandle(file.id), options: { mode: 'full', encoding: 'binary' } })
+    .then(({ content }) => new TextDecoder().decode(content))
   // A failed read must stay retryable rather than pin a rejected promise.
   pending.catch(() => svgSourceCache.delete(file.id))
   svgSourceCache.set(file.id, pending)

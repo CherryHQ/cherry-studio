@@ -17,6 +17,10 @@
     "./cli": {
       "types": "./dist/cli.d.mts",
       "default": "./dist/cli.mjs"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.mts",
+      "default": "./dist/tools.mjs"
     }
   },
   "scripts": {

@@ -63,19 +63,19 @@ export async function buildFilePartsForAttachments(attachments: ComposerAttachme
   return Promise.all(
     attachments.map(async (attachment, index) => {
       const entry = attachment.blob
-        ? await window.api.file.createInternalEntry({
+        ? await ipcApi.request('file.create_internal_entry', {
             source: 'bytes',
             data: new Uint8Array(await attachment.blob.arrayBuffer()),
             name: attachment.origin_name || attachment.name,
             ext: attachment.ext.replace(/^\./, '') || null,
             cleanupPolicy: 'delete_when_unreferenced'
           })
-        : await window.api.file.createInternalEntry({
+        : await ipcApi.request('file.create_internal_entry', {
             source: 'path',
             path: paths[index]!,
             cleanupPolicy: 'delete_when_unreferenced'
           })
-      const physicalPath = await window.api.file.getPhysicalPath({ id: entry.id })
+      const physicalPath = await ipcApi.request('file.get_physical_path', { id: entry.id })
       const metadata = await ipcApi.request('file.get_metadata', createFilePathHandle(physicalPath))
       if (metadata === null) {
         // The physical file was just created by createInternalEntry above, so an
