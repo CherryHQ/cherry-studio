@@ -267,6 +267,8 @@
   "dialog.select_folder": "Klasör Seç",
   "dialog.word_document": "Word Belgesi",
   "file_processing.errors.document_size_limit_exceeded": "Geçerli belge ayrıştırma hizmeti, dosyaların {{maxSize}} boyutundan küçük olmasını gerektiriyor. Bu dosyayı sıkıştırın veya bölün, ardından yeniden ekleyin.",
+  "file_processing.errors.local_ocr_no_readable_text": "Yerel OCR, {{pageCount}} sayfalık belgede okunabilir metin tanıyamadı (görüntüye dönüştürülen: {{renderedCount}}/{{pageCount}}, metin tanınan: {{recognizedCount}}/{{pageCount}}). Taranan belge boş olabilir, kontrastı çok düşük olabilir, el yazısı içerebilir veya desteklenmeyen bir dilde olabilir. Sayfalarda okunabilir metin varsa yerel OCR modelini yeniden indirin (Ayarlar → Yerel Modeller → OCR) ve belgeyi yeniden dizine ekleyin. Not: Sistem OCR dil ayarları, PaddleOCR modelini kullanan yerel belge ayrıştırmayı etkilemez.",
+  "file_processing.errors.local_ocr_render_failed": "Yerel OCR, PDF dosyasındaki {{pageCount}} sayfanın hiçbirini görüntüye dönüştüremediği için tanınacak içerik yoktu. Dosya bozuk olabilir veya desteklenmeyen bir kodlama kullanıyor olabilir. Dosya normal açılıyorsa yerel OCR modelini yeniden indirin (Ayarlar → Yerel Modeller → OCR) ve belgeyi yeniden dizine ekleyin.",
   "file_processing.errors.open_mineru_endpoint_changed": "Open MinerU sunucu adresi değişti. Yeni sunucuyu kullanmak için belgeyi yeniden işlemeyi deneyin.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU geçersiz veya desteklenmeyen bir yanıt döndürdü.",
   "file_processing.errors.open_mineru_request_failed": "Open MinerU isteği başarısız oldu (HTTP {{status}}). Sunucu adresini ve API anahtarını kontrol edin.",
