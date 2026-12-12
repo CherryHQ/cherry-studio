@@ -11,10 +11,13 @@ export interface SidebarNavigationSnapshot {
   agentId?: string
 }
 
+export type SidebarOpenMode = 'current' | 'new-tab' | 'new-window'
+
 export interface SidebarActivationGateway {
   openWorkspace(
     destination: {
       url: string
+      newTabUrl?: string
       title: string
       icon?: string
       conversation?: ConversationNavigationTarget
@@ -28,7 +31,7 @@ export interface SidebarActivationGateway {
       /** Pending activation request, independent of conversation identity. */
       metadata?: { agentPinPending?: boolean }
     },
-    options?: { inNewTab?: boolean }
+    mode?: SidebarOpenMode
   ): void
 }
 

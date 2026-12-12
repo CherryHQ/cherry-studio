@@ -2,8 +2,13 @@ import { isDev, isLinux, isMac, isWin } from '@main/core/platform'
 import { type WindowOptions, WindowType, type WindowTypeMetadata } from '@main/core/window/types'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
+// Match the renderer's --app-top-chrome-height at 100% zoom.
+export const MAIN_TITLE_BAR_HEIGHT = 40
+
 // Matches the renderer's sub-window title bar (TITLE_BAR_HEIGHT_PX = 37.5px), rounded down to whole DIPs.
 const SUB_WINDOW_TITLE_BAR_HEIGHT = 37
+
+export const SUB_WINDOW_DEFAULT_CONTENT_SIZE = { width: 1000, height: 720 } as const
 
 /**
  * Default window configuration.
@@ -74,13 +79,13 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       platformOverrides: {
         mac: {
           titleBarStyle: 'hidden',
-          trafficLightPosition: { x: 13, y: 16 },
-          // WCO height; consumed by renderer's env(titlebar-area-height)
-          titleBarOverlay: { height: 42 }
+          // Center the 14 DIP traffic lights in the tab bar.
+          trafficLightPosition: { x: 13, y: (MAIN_TITLE_BAR_HEIGHT - 14) / 2 },
+          titleBarOverlay: { height: MAIN_TITLE_BAR_HEIGHT }
         },
         win: {
           titleBarStyle: 'hidden',
-          titleBarOverlay: { height: 44 }
+          titleBarOverlay: { height: MAIN_TITLE_BAR_HEIGHT }
         }
         // linux: WCO vs system frame honors `app.use_system_title_bar`, icon is nativeImage
         //        → both injected via args.options
@@ -216,8 +221,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     // preload omitted → defaults to 'preload.js' (full API preload).
     showMode: 'manual',
     windowOptions: {
-      width: 800,
-      height: 600,
+      ...SUB_WINDOW_DEFAULT_CONTENT_SIZE,
       minWidth: 400,
       minHeight: 300,
       useContentSize: true,

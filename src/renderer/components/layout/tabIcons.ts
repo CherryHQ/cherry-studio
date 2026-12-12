@@ -1,4 +1,5 @@
 import {
+  Bot,
   Code,
   Clock,
   FileSearch,
@@ -41,6 +42,7 @@ export const ROUTE_ICONS: Record<string, IconComponent> = {
   '/app/file-preview': ScanSearch,
   '/app/files': Folder,
   '/app/code': Code,
+  '/app/local-agents': Bot,
   '/app/notes': NotepadText,
   '/app/release-notes': Sparkles,
   '/settings': Settings

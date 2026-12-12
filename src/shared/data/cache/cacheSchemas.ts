@@ -502,6 +502,7 @@ export type RendererPersistCacheSchema = {
   'ui.global_search.recent_items': CacheValueTypes.GlobalSearchRecentEntry[]
   'ui.sidebar.docked_tabs': CacheValueTypes.Tab[]
   'ui.sidebar.width': number
+  'ui.sidebar.last_visible_width': number
   'ui.chat.sidebar.width': number
   'ui.chat.artifact_pane.width': number
   // Right-pane width for the topic/session list tab. Separate from the artifact pane's key so a
@@ -594,6 +595,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.tab.active_tab_id': '',
   'ui.global_search.recent_items': [],
   'ui.sidebar.docked_tabs': [],
+  'ui.sidebar.last_visible_width': 50,
   'ui.sidebar.width': 50, // keep in sync with SIDEBAR_ICON_WIDTH (renderer Sidebar/constants.ts)
   'ui.chat.sidebar.width': 275,
   'ui.chat.artifact_pane.width': 280,

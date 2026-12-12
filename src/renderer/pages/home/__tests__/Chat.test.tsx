@@ -1,4 +1,5 @@
-import { act, render } from '@testing-library/react'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { act, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -45,10 +46,6 @@ const topic: Topic = {
   pinned: false,
   isNameManuallyEdited: false
 }
-
-vi.mock('@data/hooks/usePreference', () => ({
-  usePreference: () => ['message-style', vi.fn()]
-}))
 
 vi.mock('@logger', () => ({
   loggerService: {
@@ -117,6 +114,7 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
       id: 'provider::model',
       providerId: 'provider',
       apiModelId: 'model',
+      capabilities: [],
       name: 'Model'
     },
     isModelPending: assistantContextMock.isModelPending,
@@ -127,6 +125,7 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
 }))
 
 vi.mock('@renderer/hooks/useProvider', () => ({
+  getProviderDisplayName: (provider?: { name: string }) => provider?.name,
   useProviders: (_query?: unknown, options?: { enabled?: boolean }) => ({
     providers: options?.enabled === false ? [] : [{ id: 'provider', name: 'Provider' }]
   })
@@ -156,16 +155,12 @@ vi.mock('@renderer/services/EventService', () => ({
   }
 }))
 
-vi.mock('@renderer/components/composer/variants/chat/ChatConversationControls', () => ({
-  ChatConversationControls: ({ assistantName, model, providers }: any) => {
-    const provider = providers.find((currentProvider: any) => currentProvider.id === model?.providerId)
-    return (
-      <div data-testid="chat-conversation-controls">
-        {assistantName}
-        {model && provider ? `${model.name} | ${provider.name}` : null}
-      </div>
-    )
-  }
+vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', () => ({
+  CherryCloudModelSelector: ({ trigger }: { trigger: ReactNode }) => trigger
+}))
+
+vi.mock('@renderer/components/resourceCatalog/selectors', () => ({
+  AssistantSelector: ({ trigger }: { trigger: ReactNode }) => trigger
 }))
 
 vi.mock('react-hotkeys-hook', () => ({
@@ -235,12 +230,30 @@ vi.mock('../components/TopicRightPane', () => {
 describe('Chat', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockUsePreferenceUtils.resetMocks()
     conversationShellProps.current = null
     chatContentProps.current = null
     assistantContextMock.isLoading = false
     assistantContextMock.isModelPending = false
     commandHandlers.clear()
     activeTabMock.current = true
+  })
+
+  it('hides only the assistant beside the assistant list and restores it when collapsed', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
+    const view = render(<Chat activeTopic={topic} sidebarOpen />)
+    const bar = within(screen.getByTestId('chat-navbar'))
+    expect(bar.queryByText('Assistant')).not.toBeInTheDocument()
+    expect(bar.getByRole('button')).toHaveTextContent('Model | Provider')
+
+    view.rerender(<Chat activeTopic={topic} sidebarOpen={false} />)
+    expect(bar.getByRole('button', { name: /Assistant/ })).toHaveTextContent('😀')
+  })
+
+  it('keeps the assistant switcher beside the time list', () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'time')
+    render(<Chat activeTopic={topic} sidebarOpen />)
+    expect(screen.getByRole('button', { name: /Assistant/ })).toBeEnabled()
   })
 
   it('clears the active topic once the confirmation is accepted', async () => {

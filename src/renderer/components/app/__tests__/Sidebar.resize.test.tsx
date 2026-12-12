@@ -9,6 +9,7 @@ import Sidebar from '../Sidebar'
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useCache')
 
+vi.mock('@renderer/hooks/tab', () => ({ useTabs: () => ({ activeTab: null, updateTab: vi.fn() }) }))
 vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
   useSidebarShortcuts: () => ({ shortcuts: [], remove: vi.fn(), reorder: vi.fn() })
 }))
@@ -33,6 +34,21 @@ afterEach(() => {
 })
 
 describe('app Sidebar continuous resize', () => {
+  it('remembers the width before a drag that hides the sidebar', () => {
+    cacheService.setPersist('ui.sidebar.width', 170)
+    cacheService.setPersist('ui.sidebar.last_visible_width', 50)
+    const { container } = render(<Sidebar />)
+    const resizeHandle = container.querySelector<HTMLElement>('.cursor-col-resize')!
+
+    fireEvent.mouseDown(resizeHandle, { clientX: 170 })
+    fireEvent.mouseMove(document, { clientX: 35 })
+    fireEvent.mouseMove(document, { clientX: 6 })
+    fireEvent.mouseUp(document)
+
+    expect(cacheService.getPersist('ui.sidebar.width')).toBe(0)
+    expect(cacheService.getPersist('ui.sidebar.last_visible_width')).toBe(170)
+  })
+
   it.each([
     { name: 'hidden through icon width', startWidth: 0, firstMove: 25, previewWidth: 50 },
     { name: 'hidden through an intermediate preview', startWidth: 0, firstMove: 80, previewWidth: 80 },

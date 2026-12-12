@@ -36,6 +36,13 @@ it('uses the same glyph for the gateway tab and Launchpad tile', () => {
   expect(tabIcon.container.querySelector('svg path')).toHaveAttribute('d', tilePath)
 })
 
+it('uses the settings robot glyph for the Agents tab', () => {
+  const tab: Tab = { id: 'local-agents', type: 'route', url: '/app/local-agents?id=codex', title: 'Agents' }
+  const { container } = render(<TabIcon tab={tab} size={16} />)
+
+  expect(container.querySelector('svg.lucide-bot')).toBeInTheDocument()
+})
+
 it('shows the website favicon and falls back to a globe when it is missing or fails to load', () => {
   vi.stubGlobal('Image', TestImage)
   const tab: Tab = { id: 'browser', type: 'route', url: '/app/browser?url=https://example.com', title: 'Example' }

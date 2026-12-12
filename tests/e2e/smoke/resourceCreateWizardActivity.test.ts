@@ -4,7 +4,7 @@ import { type ElectronApplication, type Page } from '@playwright/test'
 
 import { startMockChatServer } from '../../helpers/http/mockChatServer'
 import { selectVisibleModel } from '../regression/helpers/models'
-import { selectSidebarApp } from '../regression/helpers/navigation'
+import { resizeGlobalSidebar, selectSidebarApp } from '../regression/helpers/navigation'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
 
@@ -123,6 +123,7 @@ test('agent wizard preserves its draft and Knowledge step across Activity re-sho
     )
     await page.reload()
     await selectSidebarApp(page, 'Work')
+    await resizeGlobalSidebar(page, 6)
     const view = uiLocator(page, 'agent.view').filter({ visible: true })
     const addAgent = view.getByRole('button', { name: 'Add Agent', exact: true })
     const tabBar = uiLocator(page, 'app.tab-bar')

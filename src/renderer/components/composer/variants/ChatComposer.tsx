@@ -2066,6 +2066,7 @@ const ChatComposerInner = ({
     <>
       {speedControlModel ? (
         <ModelSpeedControl
+          mutedTrigger
           model={speedControlModel}
           reasoningEffort={reasoningEffort}
           reasoningSummary={assistant?.settings.reasoning_summary}
@@ -2136,7 +2137,6 @@ const ChatComposerInner = ({
         <ComposerSurface
           focusOnTabActivation
           markdownLivePreview={renderInputMessageAsMarkdown}
-          showAiDisclaimer
           voiceTarget={{ targetId: `composer:chat:${streamScopeKey}`, sourceEntityId: streamScopeKey }}
           text={text}
           onTextChange={handleTextChange}

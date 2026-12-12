@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,7 +9,6 @@ import { cacheService } from '@data/CacheService'
 
 const { mocks, updateState } = vi.hoisted(() => ({
   mocks: {
-    openSettingsTab: vi.fn(),
     showSearchPopup: vi.fn(),
     showUpdatePopup: vi.fn()
   },
@@ -33,10 +32,6 @@ vi.unmock('@data/hooks/useCache')
 
 vi.mock('@renderer/hooks/useAppUpdateState', () => ({
   useAppUpdateState: () => ({ appUpdateState: updateState, updateAppUpdateState: vi.fn() })
-}))
-
-vi.mock('@renderer/services/mainWindowNavigation', () => ({
-  openSettingsTab: mocks.openSettingsTab
 }))
 
 vi.mock('@renderer/components/GlobalSearch/GlobalSearchPopup', () => ({
@@ -71,6 +66,9 @@ vi.mock('react-i18next', () => ({
 vi.mock('../../WindowControls', () => ({
   WindowControls: () => null
 }))
+
+vi.mock('../../UserAccountPanel', () => ({ UserAccountPanel: () => <div>Account actions</div> }))
+vi.mock('../HelpMenu', () => ({ HelpMenu: () => null }))
 
 import { AppUpdateButton, ShellTabBarActions } from '../ShellTabBarActions'
 
@@ -135,14 +133,25 @@ describe('ShellTabBarActions', () => {
     expect(screen.queryByRole('button', { name: 'Found new version' })).not.toBeInTheDocument()
   })
 
-  it('opens settings from the right action area when the sidebar is hidden', async () => {
+  it('opens the account menu from the right action area when the sidebar is hidden', async () => {
     cacheService.setPersist('ui.sidebar.width', 0)
     const user = userEvent.setup()
     render(<ShellTabBarActions />)
 
-    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    const trigger = screen.getByRole('button', { name: 'Account menu' })
+    expect(within(trigger).getByRole('img')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument()
+    await user.click(trigger)
+    expect(within(screen.getByRole('menu', { name: 'Account menu' })).getByText('Account actions')).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu', { name: 'Account menu' })).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+  })
 
-    expect(mocks.openSettingsTab).toHaveBeenCalledWith()
+  it.each([50, 170])('leaves the account menu to the sidebar at width %s', (width) => {
+    cacheService.setPersist('ui.sidebar.width', width)
+    render(<ShellTabBarActions />)
+
     expect(screen.queryByRole('button', { name: 'Account menu' })).not.toBeInTheDocument()
   })
 })

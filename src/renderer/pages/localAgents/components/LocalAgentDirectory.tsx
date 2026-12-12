@@ -53,6 +53,7 @@ import { loggerService } from '@renderer/services/LoggerService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsiteFromLink } from '@renderer/services/website'
 import { classifyLocalAgentError } from '@renderer/utils/agent/localAgentError'
 import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
@@ -158,10 +159,12 @@ function missingChatExecutable(detection?: LocalAgentDetection, config?: LocalAg
 }
 
 export function LocalAgentDirectory({
+  routePath = '/settings/local-agents',
   renderCliConfig,
   renderDetails = (props) => <LocalAgentDetails key={props.preset?.id ?? props.agent?.id ?? 'custom-new'} {...props} />,
   getRowMenuItems
 }: {
+  routePath?: '/app/local-agents' | '/settings/local-agents'
   getRowMenuItems?: (id: string, tool: CodeCli | undefined, name: string) => readonly CommandContextMenuExtraItem[]
   renderCliConfig?: (tool: string) => ReactNode
   renderDetails?: (props: ComponentProps<typeof LocalAgentDetails>) => ReactNode
@@ -207,14 +210,14 @@ export function LocalAgentDirectory({
   const navigateToSelection = useCallback(() => {
     if (pendingSelection) {
       setSelected(pendingSelection)
-      void navigate({ to: '/settings/local-agents', search: { id: pendingSelection }, replace: true })
+      void navigate({ to: routePath, search: { id: pendingSelection }, replace: true })
     }
     setPendingSelection(undefined)
-  }, [navigate, pendingSelection])
+  }, [navigate, pendingSelection, routePath])
   const cancelNavigation = useCallback(() => {
     setPendingSelection(undefined)
-    void navigate({ to: '/settings/local-agents', search: { id: selected }, replace: true })
-  }, [navigate, selected])
+    void navigate({ to: routePath, search: { id: selected }, replace: true })
+  }, [navigate, routePath, selected])
   const detectionRequest = useRef(0)
   const refresh = useCallback(async (manual = false) => {
     const request = ++detectionRequest.current
@@ -319,7 +322,7 @@ export function LocalAgentDirectory({
       if (entry?.id === agent.id) {
         setSelected('claude')
         setPendingSelection(undefined)
-        void navigate({ to: '/settings/local-agents', search: { id: 'claude' }, replace: true })
+        void navigate({ to: routePath, search: { id: 'claude' }, replace: true })
       }
       await Promise.allSettled([refetch(), refetchArchivedAgents()])
       toast.success(t('common.archived', { name: agent.name }))
@@ -592,7 +595,7 @@ export function LocalAgentDirectory({
                 await Promise.all([refetch(), refetchArchivedAgents()])
                 setPendingSelection(undefined)
                 setSelected(id)
-                void navigate({ to: '/settings/local-agents', search: { id }, replace: true })
+                void navigate({ to: routePath, search: { id }, replace: true })
                 if (refreshInstallations) await refresh()
               }
             })
@@ -1138,7 +1141,11 @@ export function LocalAgentDetails({
               <LocalAgentIcon presetId={preset?.id} size={26} variant="card" />
               <h1 className="truncate text-[15px] leading-tight font-semibold text-foreground">
                 {preset ? (
-                  <a className="text-inherit no-underline" href={preset.helpUrl} target="_blank" rel="noreferrer">
+                  <a
+                    className="text-inherit no-underline"
+                    href={preset.helpUrl}
+                    onClick={openExternalWebsiteFromLink}
+                    onAuxClick={openExternalWebsiteFromLink}>
                     {displayName}
                   </a>
                 ) : (
@@ -1182,7 +1189,10 @@ export function LocalAgentDetails({
                   variant="link"
                   size="sm"
                   className="px-1 text-muted-foreground hover:text-foreground focus-visible:text-foreground">
-                  <a href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL} target="_blank" rel="noreferrer">
+                  <a
+                    href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
+                    onClick={openExternalWebsiteFromLink}
+                    onAuxClick={openExternalWebsiteFromLink}>
                     {t('settings.about.feedback.button')}
                     <ArrowUpRight className="size-3" aria-hidden />
                   </a>

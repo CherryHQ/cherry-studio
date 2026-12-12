@@ -146,7 +146,7 @@ export default function MarketplacePage() {
     )
   }
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background" data-testid="marketplace-page">
+    <div className="flex h-full min-h-0 flex-col" data-testid="marketplace-page">
       <div className="flex min-h-0 w-full flex-1 gap-6 px-4 pt-4">
         <aside className="w-36 shrink-0 pt-1 lg:w-44" aria-label={t('marketplace.resource_types')}>
           <h2 className="text-foreground-tertiary mb-3 px-3 text-xs">{t('marketplace.resource_types')}</h2>

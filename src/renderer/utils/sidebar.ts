@@ -98,7 +98,7 @@ const SIDEBAR_APP_DEFINITIONS = [
   },
   {
     id: 'code_tools',
-    routePrefix: '/settings/local-agents'
+    routePrefix: '/app/local-agents'
   },
   {
     id: 'notes',
@@ -159,6 +159,7 @@ export function isSidebarAppId(value: string): value is SidebarAppId {
 
 export const SIDEBAR_SHORTCUT_PROVIDER_IDS = {
   APP: 'core.app',
+  LAUNCHPAD: 'core.launchpad',
   MINI_APP: 'core.mini-app',
   AGENT: 'core.agent',
   ASSISTANT: 'core.assistant',
@@ -343,7 +344,14 @@ export function removeSidebarShortcut(
 ): SidebarShortcutItem[] {
   const id = createSidebarShortcutId(target)
   const items = normalizeSidebarShortcutItems(values)
+  if (isLaunchpadSidebarShortcut(target)) return items
   return items.filter((item) => !isSidebarShortcutItem(item) || item.id !== id)
+}
+
+export function isLaunchpadSidebarShortcut(target: SidebarShortcutTarget): boolean {
+  return (
+    target.locator.providerId === SIDEBAR_SHORTCUT_PROVIDER_IDS.LAUNCHPAD && target.locator.resourceId === 'launchpad'
+  )
 }
 
 export function reorderSidebarShortcuts(

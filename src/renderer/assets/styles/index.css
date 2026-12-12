@@ -14,7 +14,6 @@
 @import './font.css';
 @import './markdown.css' layer(app);
 @import './scrollbar.css' layer(app);
-@import './container.css' layer(app);
 @import './animation.css' layer(app);
 @import './richtext.css' layer(app);
 @import './responsive.css' layer(app);

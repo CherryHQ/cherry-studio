@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 import {
   createSidebarShortcutId,
@@ -16,7 +17,7 @@ import type { SiteMiniApp } from '@shared/data/types/miniApp'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
-  openSettingsTab: vi.fn(),
+  openWorkspace: vi.fn(),
   pinnedMiniApps: [] as any[],
   openedMiniApps: [] as any[],
   reorderMiniAppsByStatus: vi.fn(() => Promise.resolve()),
@@ -55,6 +56,10 @@ vi.mock('@data/hooks/usePreference', () => ({
 
 vi.mock('@renderer/components/icons/SvgIcon', () => ({
   OpenClawSidebarIcon: (props: React.ComponentProps<'svg'>) => <svg aria-hidden="true" {...props} />
+}))
+
+vi.mock('@renderer/components/app/sidebarShortcuts', () => ({
+  useSidebarActivationGateway: () => ({ openWorkspace: mocks.openWorkspace })
 }))
 
 vi.mock('@renderer/components/command', () => ({
@@ -119,8 +124,6 @@ vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
   })
 }))
 
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettingsTab }))
-
 vi.mock('@renderer/services/toast', () => ({
   toast: {
     error: mocks.toastError
@@ -143,7 +146,7 @@ vi.mock('react-i18next', () => ({
           'title.marketplace': 'Marketplace',
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
-          'code.title': 'Code',
+          'code.title': 'Agents',
           'launchpad.api_gateway': 'Unified Gateway',
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
@@ -212,6 +215,26 @@ describe('LaunchpadPage', () => {
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
   })
 
+  it('opens a Launchpad app in a new tab without navigating away from Launchpad', async () => {
+    const user = userEvent.setup()
+    render(<LaunchpadPage />)
+
+    await user.click(screen.getByTestId('menu-launchpad.open-in-new-tab.api_gateway'))
+    expect(mocks.openWorkspace).toHaveBeenCalledWith({ url: '/app/api-gateway', title: 'Unified Gateway' }, 'new-tab')
+    expect(mocks.navigate).not.toHaveBeenCalled()
+  })
+
+  it('disables new tabs but still allows new windows in a detached Launchpad', () => {
+    render(
+      <WindowFrameContext value={{ mode: 'window' }}>
+        <LaunchpadPage />
+      </WindowFrameContext>
+    )
+
+    expect(screen.getByTestId('menu-launchpad.open-in-new-tab.api_gateway')).toBeDisabled()
+    expect(screen.getByTestId('menu-launchpad.open-in-new-window.api_gateway')).toBeEnabled()
+  })
+
   it('opens the usage page from its launchpad tile', async () => {
     render(<LaunchpadPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Usage' }))
@@ -245,7 +268,7 @@ describe('LaunchpadPage', () => {
           'Mini Apps',
           'Knowledge',
           'Files',
-          'Code',
+          'Agents',
           'Notes',
           'OpenClaw'
         ].includes(label ?? '')
@@ -278,14 +301,13 @@ describe('LaunchpadPage', () => {
     expect(mocks.setSidebarFavorites).not.toHaveBeenCalled()
   })
 
-  it('opens Agent Services settings from CodeMate without replacing the launchpad tab', async () => {
+  it('opens the standalone Agent Services page in the current launchpad tab', async () => {
     const user = userEvent.setup()
     render(<LaunchpadPage />)
 
-    await user.click(screen.getByRole('button', { name: 'Code' }))
+    await user.click(screen.getByRole('button', { name: 'Agents' }))
 
-    expect(mocks.openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/local-agents')
-    expect(mocks.navigate).not.toHaveBeenCalled()
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({ to: '/app/local-agents' })
   })
 
   it.each([

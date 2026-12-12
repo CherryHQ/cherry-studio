@@ -1,3 +1,5 @@
+import { Plus } from 'lucide-react'
+
 import { renderAgentEntityIcon, renderAssistantEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { CLI_TOOLS } from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
@@ -14,6 +16,7 @@ import { miniAppIdFromTabUrl } from '@renderer/utils/miniAppKeepAlive'
 import {
   getSidebarApp,
   getSidebarMenuPath,
+  isLaunchpadSidebarShortcut,
   isSidebarAppId,
   SIDEBAR_SHORTCUT_PROVIDER_IDS,
   tabBelongsToApp
@@ -22,6 +25,7 @@ import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 
+import { LAUNCHPAD_URL } from '../../layout/launchpadTab'
 import { SidebarIcon } from '../sidebarIcons'
 import type { ResolvedShortcut, SidebarShortcutProvider } from './types'
 
@@ -85,6 +89,13 @@ function isActiveResourceUrl(url: string, pathname: string, param: string, resou
   return parsed.pathname === pathname && parsed.searchParams.get(param) === resourceId
 }
 
+function isActiveLocalAgentUrl(url: string, param: 'id' | 'tool', resourceId: string): boolean {
+  return (
+    isActiveResourceUrl(url, '/settings/local-agents', param, resourceId) ||
+    isActiveResourceUrl(url, '/app/local-agents', param, resourceId)
+  )
+}
+
 function collectionSubscription(
   endpoint: Parameters<typeof dataApiService.onDataChanged>[0]
 ): NonNullable<SidebarShortcutProvider['subscribe']> {
@@ -123,7 +134,7 @@ const appProvider: SidebarShortcutProvider = {
         renderIcon: ({ glyphSize, active }) => (
           <SidebarIcon icon={id} active={active} size={glyphSize} strokeWidth={1.6} />
         ),
-        supportsNewTab: id !== 'code_tools'
+        supportsNewTab: true
       })
     }
     return result
@@ -411,7 +422,7 @@ const codeCliProvider: SidebarShortcutProvider = {
       (tool) => ({
         label: i18n.t(tool.label),
         renderIcon: renderLocalAgentShortcutIcon({ cliId: tool.value }),
-        supportsNewTab: false
+        supportsNewTab: true
       })
     )
   },
@@ -420,16 +431,16 @@ const codeCliProvider: SidebarShortcutProvider = {
     if (!this.validate(target)) return
     const tool = CODE_CLI_TOOL_BY_ID.get(target.locator.resourceId)
     if (!tool) return
-    const isActiveToolUrl = (url: string) => isActiveResourceUrl(url, '/settings/local-agents', 'tool', tool.value)
+    const isActiveToolUrl = (url: string) => isActiveLocalAgentUrl(url, 'tool', tool.value)
     gateway.openWorkspace({
       url: `/settings/local-agents?tool=${encodeURIComponent(tool.value)}`,
+      newTabUrl: `/app/local-agents?tool=${encodeURIComponent(tool.value)}`,
       title: i18n.t(tool.label),
       matchesCurrent: isActiveToolUrl,
       matchesTab: isActiveToolUrl
     })
   },
-  isActive: (target, navigation) =>
-    isActiveResourceUrl(navigation.url, '/settings/local-agents', 'tool', target.locator.resourceId)
+  isActive: (target, navigation) => isActiveLocalAgentUrl(navigation.url, 'tool', target.locator.resourceId)
 }
 
 const localAgentProvider: SidebarShortcutProvider = {
@@ -443,7 +454,7 @@ const localAgentProvider: SidebarShortcutProvider = {
       (preset) => ({
         label: preset.name,
         renderIcon: renderLocalAgentShortcutIcon({ presetId: preset.id }),
-        supportsNewTab: false
+        supportsNewTab: true
       })
     )
     const customTargets = targets.filter((target) => !presets.has(createSidebarShortcutId(target)))
@@ -455,7 +466,7 @@ const localAgentProvider: SidebarShortcutProvider = {
       (agent) => ({
         label: agent.name,
         renderIcon: renderLocalAgentShortcutIcon({ presetId: agent.localRuntime?.presetId }),
-        supportsNewTab: false
+        supportsNewTab: true
       })
     )
     return new Map([...presets, ...custom])
@@ -472,20 +483,39 @@ const localAgentProvider: SidebarShortcutProvider = {
     if (!this.validate(target)) return
     const resource = (await this.resolveMany([target])).get(createSidebarShortcutId(target))
     if (!resource) return
-    const matches = (url: string) => isActiveResourceUrl(url, '/settings/local-agents', 'id', target.locator.resourceId)
+    const matches = (url: string) => isActiveLocalAgentUrl(url, 'id', target.locator.resourceId)
     gateway.openWorkspace({
       url: `/settings/local-agents?id=${encodeURIComponent(target.locator.resourceId)}`,
+      newTabUrl: `/app/local-agents?id=${encodeURIComponent(target.locator.resourceId)}`,
       title: resource.label,
       matchesCurrent: matches,
       matchesTab: matches
     })
   },
-  isActive: (target, navigation) =>
-    isActiveResourceUrl(navigation.url, '/settings/local-agents', 'id', target.locator.resourceId)
+  isActive: (target, navigation) => isActiveLocalAgentUrl(navigation.url, 'id', target.locator.resourceId)
 }
 
 export const CORE_SIDEBAR_SHORTCUT_PROVIDERS: readonly SidebarShortcutProvider[] = [
   appProvider,
+  {
+    id: SIDEBAR_SHORTCUT_PROVIDER_IDS.LAUNCHPAD,
+    validate: (target) => isLaunchpadSidebarShortcut(target) && target.activationId === undefined,
+    async resolveMany(targets) {
+      return new Map(
+        targets.map((target) => [
+          createSidebarShortcutId(target),
+          {
+            label: i18n.t('title.launchpad'),
+            renderIcon: ({ glyphSize }) => <Plus size={glyphSize} strokeWidth={1.6} />,
+            supportsNewTab: true
+          }
+        ])
+      )
+    },
+    activate: (_target, gateway) => gateway.openWorkspace({ url: LAUNCHPAD_URL, title: i18n.t('title.launchpad') }),
+    subscribe: (_targets, invalidate) => languageSubscription(invalidate),
+    isActive: (_target, navigation) => navigation.url === LAUNCHPAD_URL
+  },
   miniAppProvider,
   agentProvider,
   assistantProvider,

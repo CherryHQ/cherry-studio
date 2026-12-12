@@ -1,5 +1,6 @@
 import { arrayMove } from '@dnd-kit/helpers'
 import { useNavigate } from '@tanstack/react-router'
+import { ExternalLink } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -19,14 +20,16 @@ import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
 import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
+import { type SidebarActivationGateway, useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
+import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import App from '@renderer/components/MiniApp/MiniApp'
 import { useLaunchpadAppOrder } from '@renderer/hooks/useLaunchpadAppOrder'
 import { useMiniApps } from '@renderer/hooks/useMiniApps'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
+import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { getSidebarIconLabelKey } from '@renderer/i18n/label'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
@@ -61,6 +64,8 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
 export default function LaunchpadPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const { openWorkspace } = useSidebarActivationGateway()
+  const canOpenTabs = useWindowFrame().mode === 'embedded'
   const [defaultPaintingProvider] = usePreference('feature.paintings.default_provider')
   const {
     pinned,
@@ -139,11 +144,6 @@ export default function LaunchpadPage() {
 
   const openLaunchpadItem = (favorite: SidebarAppId) => {
     if (shouldSuppressLaunchClick(favorite)) return
-    if (favorite === 'code_tools') {
-      openSettingsTab('/settings/local-agents')
-      return
-    }
-
     // Launchpad opens each app at its base entry (chat -> new conversation,
     // agents -> new session). Resuming the last-used instance is the sidebar's
     // job, not the launcher's.
@@ -177,12 +177,37 @@ export default function LaunchpadPage() {
     [setPinned]
   )
 
+  const getOpenMenuItems = useCallback(
+    (
+      destination: Parameters<SidebarActivationGateway['openWorkspace']>[0],
+      id: string
+    ): CommandContextMenuExtraItem[] => [
+      {
+        type: 'item',
+        id: `launchpad.open-in-new-tab.${id}`,
+        label: t('common.open_in_new_tab'),
+        icon: <ExternalLink size={14} />,
+        enabled: canOpenTabs,
+        onSelect: () => openWorkspace(destination, 'new-tab')
+      },
+      {
+        type: 'item',
+        id: `launchpad.open-in-new-window.${id}`,
+        label: t('tab.open_in_new_window'),
+        icon: <OpenInNewWindowIcon size={14} />,
+        onSelect: () => openWorkspace(destination, 'new-window')
+      }
+    ],
+    [canOpenTabs, openWorkspace, t]
+  )
+
   const getAppContextMenuItems = useCallback(
-    (favorite: SidebarAppId): CommandContextMenuExtraItem[] => {
+    (favorite: SidebarAppId, url: string, title: string): CommandContextMenuExtraItem[] => {
       const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.APP, favorite)
       const pinned = isPinned(target)
 
       return [
+        ...getOpenMenuItems({ url, title }, favorite),
         {
           type: 'item',
           id: `launchpad.${pinned ? 'unpin-from-sidebar' : 'pin-to-sidebar'}.${favorite}`,
@@ -192,20 +217,22 @@ export default function LaunchpadPage() {
         }
       ]
     },
-    [isPinned, pinToSidebar, t, unpinFromSidebar]
+    [getOpenMenuItems, isPinned, pinToSidebar, t, unpinFromSidebar]
   )
 
   const appMenuItems = useMemo(
     () =>
       orderedAppIds.flatMap((favorite) => {
-        if (!getSidebarMenuPath(favorite, defaultPaintingProvider)) return []
+        const url = getSidebarMenuPath(favorite, defaultPaintingProvider)
+        if (!url) return []
+        const title = t(favorite === 'api_gateway' ? 'launchpad.api_gateway' : getSidebarIconLabelKey(favorite))
 
         return [
           {
             id: favorite,
             iconSrc: APP_ICON_SOURCES[favorite],
-            text: t(favorite === 'api_gateway' ? 'launchpad.api_gateway' : getSidebarIconLabelKey(favorite)),
-            menuItems: getAppContextMenuItems(favorite)
+            text: title,
+            menuItems: getAppContextMenuItems(favorite, url, title)
           }
         ]
       }),
@@ -285,6 +312,14 @@ export default function LaunchpadPage() {
         onHide={hideMiniApp}
         onRemoveCustom={removeCustomMiniApp}
         onToggleSidebarFavorite={toggleMiniApp}
+        extraMenuItems={getOpenMenuItems(
+          {
+            url: `/app/mini-app/${encodeURIComponent(app.appId)}`,
+            title: app.nameKey ? t(app.nameKey) : app.name,
+            icon: app.logoSrc ?? app.logo
+          },
+          `mini-app.${app.appId}`
+        )}
         isPinned
         isSidebarFavorite={miniAppFavoriteIdSet.has(app.appId)}
         isOpened={openedMiniAppIdSet.has(app.appId)}
@@ -294,7 +329,7 @@ export default function LaunchpadPage() {
   )
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div className="flex h-full min-h-0 flex-col">
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-180 flex-col gap-5 py-12.5">
           <section className="flex flex-col gap-2">

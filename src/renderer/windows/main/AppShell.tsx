@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 
+import Sidebar from '@renderer/components/app/Sidebar'
 import { isMarkdownFilePreview, useOpenFilePreviewTab } from '@renderer/components/FilePreview'
+import {
+  createRecentRouteEntryFromTab,
+  recordGlobalSearchRecentEntry
+} from '@renderer/components/GlobalSearch/globalSearchGroups'
+import GlobalSearchPopup, { preloadGlobalSearchPanel } from '@renderer/components/GlobalSearch/GlobalSearchPopup'
+import { AppShellTabBar } from '@renderer/components/layout/AppShellTabBar'
+import { TabRouter } from '@renderer/components/layout/TabRouter'
+import MiniAppTabsPool from '@renderer/components/MiniApp/MiniAppTabsPool'
+import { NotificationCenterProvider } from '@renderer/components/NotificationCenter'
+import { ResourceViewSourceProvider } from '@renderer/components/ResourceViewSourceProvider'
 import { useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
 import { useTabs } from '@renderer/hooks/tab'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
@@ -15,15 +26,6 @@ import { cn } from '@renderer/utils/style'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MIN_WINDOW_HEIGHT, SECOND_MIN_WINDOW_WIDTH } from '@shared/utils/window'
-
-import Sidebar from '../app/Sidebar'
-import { createRecentRouteEntryFromTab, recordGlobalSearchRecentEntry } from '../GlobalSearch/globalSearchGroups'
-import GlobalSearchPopup, { preloadGlobalSearchPanel } from '../GlobalSearch/GlobalSearchPopup'
-import MiniAppTabsPool from '../MiniApp/MiniAppTabsPool'
-import { NotificationCenterProvider } from '../NotificationCenter'
-import { ResourceViewSourceProvider } from '../ResourceViewSourceProvider'
-import { AppShellTabBar } from './AppShellTabBar'
-import { TabRouter } from './TabRouter'
 
 // Routes whose pages stay usable below the global minimum window width.
 const isCompactMinWidthRoute = (url?: string): boolean =>
@@ -257,7 +259,7 @@ const AppShellContent = () => {
       <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col pr-1.5 pb-1.5', isSettingsTabActive && 'pl-1.5')}>
         <main
           data-ui="app.content"
-          className="relative min-h-0 flex-1 overflow-hidden rounded-[12px] border-[0.5px] border-border bg-background">
+          className="relative min-h-0 flex-1 overflow-hidden rounded-[12px] border-[0.5px] border-border bg-(--shell-content-surface)">
           {/* Route Tabs: Only render non-dormant tabs */}
           <ResourceViewSourceProvider>
             {tabs
@@ -297,7 +299,7 @@ const AppShellContent = () => {
         data-ui="app.shell"
         className={cn(
           'flex h-screen w-screen flex-row overflow-hidden text-foreground',
-          isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar'
+          isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
         )}>
         {!isSettingsTabActive && <Sidebar isFullscreen={isFullscreen} />}
         {contentColumn}
@@ -310,13 +312,13 @@ const AppShellContent = () => {
       data-ui="app.shell"
       className={cn(
         'relative flex h-screen w-screen flex-row overflow-hidden text-foreground',
-        isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar'
+        isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
       )}>
       {!isFullscreen && (
         <div
           aria-hidden="true"
           data-testid="macos-traffic-light-drag-region"
-          className="pointer-events-none absolute top-0 left-0 h-11 w-[env(titlebar-area-x)] [-webkit-app-region:drag]"
+          className="pointer-events-none absolute top-0 left-0 h-(--app-top-chrome-height) w-[env(titlebar-area-x)] [-webkit-app-region:drag]"
         />
       )}
       {!isSettingsTabActive && (
@@ -325,7 +327,7 @@ const AppShellContent = () => {
             <div
               aria-hidden="true"
               data-testid="macos-traffic-light-spacer"
-              className="h-11 shrink-0 [-webkit-app-region:drag]"
+              className="h-(--app-top-chrome-height) shrink-0 [-webkit-app-region:drag]"
             />
           )}
           <Sidebar isFullscreen={isFullscreen} />

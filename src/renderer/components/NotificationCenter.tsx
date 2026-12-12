@@ -393,7 +393,7 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
         className="pointer-events-none fixed z-50 overflow-hidden rounded-[12px]"
         style={{
           left: 'var(--notification-left, 0px)',
-          top: 'max(44px, env(titlebar-area-height, 0px))',
+          top: 'var(--app-top-chrome-height)',
           bottom: '6px',
           right: '6px'
         }}

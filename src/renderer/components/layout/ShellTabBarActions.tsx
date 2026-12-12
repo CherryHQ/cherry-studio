@@ -1,16 +1,19 @@
-import { CircleArrowUp, Search, Settings } from 'lucide-react'
+import { CircleArrowUp, Search } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button, DropdownMenuTrigger, Tooltip } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
+import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { CommandTooltip } from '@renderer/components/command'
 import GlobalSearchPopup, { preloadGlobalSearchPanel } from '@renderer/components/GlobalSearch/GlobalSearchPopup'
-import { getSidebarLayout } from '@renderer/components/Sidebar'
+import { getSidebarLayout, UserAvatar } from '@renderer/components/Sidebar'
 import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import useAvatar from '@renderer/hooks/useAvatar'
 
 import { WindowControls } from '../WindowControls'
+import { UserAccountMenu } from './UserAccountMenu'
 
 const logger = loggerService.withContext('ShellTabBarActions')
 
@@ -49,6 +52,28 @@ export function AppUpdateButton({ placement = 'bottom' }: { placement?: 'top' | 
   )
 }
 
+function TabBarAccountMenu() {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [userName] = usePreference('app.user.name')
+  const avatar = useAvatar()
+
+  return (
+    <UserAccountMenu open={open} onOpenChange={setOpen} align="end">
+      <DropdownMenuTrigger asChild data-notification-anchor="left" data-navigation-account="tabs">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('sidebar.account_menu')}
+          className="shell-navigation-item size-8 rounded-full">
+          <UserAvatar user={{ name: userName || t('settings.profile.title'), avatar }} className="size-6" />
+        </Button>
+      </DropdownMenuTrigger>
+    </UserAccountMenu>
+  )
+}
+
 export function ShellTabBarActions() {
   const { t } = useTranslation()
   const [sidebarWidth] = usePersistCache('ui.sidebar.width')
@@ -75,19 +100,7 @@ export function ShellTabBarActions() {
             <Search size={16} strokeWidth={1.8} />
           </Button>
         </CommandTooltip>
-        {sidebarLayout === 'hidden' && (
-          <CommandTooltip command="app.settings.open" label={t('settings.title')} placement="bottom" delay={800}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={t('settings.title')}
-              onClick={() => openSettingsTab()}
-              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground">
-              <Settings size={16} strokeWidth={1.8} />
-            </Button>
-          </CommandTooltip>
-        )}
+        {sidebarLayout === 'hidden' && <TabBarAccountMenu />}
       </div>
 
       <WindowControls />

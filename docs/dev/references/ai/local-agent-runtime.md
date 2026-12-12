@@ -48,11 +48,14 @@ sources:
 
 # Local Agent Runtime
 
-Settings → Agent Services manages local CLI installation, sign-in, models and
-configuration. The launchpad, sidebar shortcuts and legacy `/app/code` URLs open
-the same settings tab and preserve the selected Agent. The conversation sidebar
-shows enabled Agents. Local refers to the CLI process, which may call a remote
-model. A Cherry model provider is optional.
+Agent Services manages local CLI installation, sign-in, models and configuration.
+Open it as a standalone page from Launchpad or its pinned app shortcut, or open
+it from Settings. Individual tool and agent shortcuts open the selected entry
+in Settings, or on the standalone page when opened in a new tab. Legacy
+`/app/code` URLs still open Settings. Login, help and feedback links use the
+system browser. The conversation sidebar shows
+enabled Agents. Local refers to the CLI process, which may call a remote model.
+A Cherry model provider is optional.
 
 Each preset has a stable Agent ID. Custom ACP Agents have independent IDs.
 For a standalone item in the services list, Delete archives the Agent and its

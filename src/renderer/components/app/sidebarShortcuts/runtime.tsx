@@ -12,18 +12,23 @@ import {
 
 import { useQuery, useDataChange } from '@renderer/data/hooks/useDataApi'
 import { useTabs } from '@renderer/hooks/tab'
+import i18n from '@renderer/i18n/resolver'
+import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { toast } from '@renderer/services/toast'
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
 import type { SidebarShortcutItem, SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { createSidebarShortcutId } from '@shared/data/preference/preferenceTypes'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
 
+import { LAUNCHPAD_URL, openLaunchpadInNewTab, openLaunchpadInTab } from '../../layout/launchpadTab'
 import type { SidebarShortcutRegistry } from './registry'
 import type {
   SidebarActivationGateway,
   ResolvedShortcut,
   SidebarNavigationSnapshot,
+  SidebarOpenMode,
   SidebarShortcutProvider,
   SidebarShortcutResolution
 } from './types'
@@ -272,12 +277,30 @@ export function useSidebarActivationGateway(): SidebarActivationGateway {
   const { activeTab, tabs, openTab, setActiveTab, updateTab } = useTabs()
 
   const openWorkspace = useCallback<SidebarActivationGateway['openWorkspace']>(
-    (destination, options) => {
-      if (isSettingsPath(destination.url)) {
-        openRoute(destination.url)
+    (destination, mode = 'current') => {
+      if (mode === 'new-window') {
+        void ipcApi
+          .request('tab.detach', {
+            id: crypto.randomUUID(),
+            url: destination.url,
+            title: destination.title,
+            icon: destination.icon,
+            metadata: destination.metadata,
+            type: 'route'
+          })
+          .catch(() => toast.error(i18n.t('common.error')))
         return
       }
-      if (!options?.inNewTab) {
+      if (mode === 'current') {
+        if (destination.url === LAUNCHPAD_URL) {
+          if (activeTab?.isPinned && activeTab.url !== LAUNCHPAD_URL) openLaunchpadInNewTab(destination.title, openTab)
+          else openLaunchpadInTab(activeTab, destination.title, updateTab)
+          return
+        }
+        if (isSettingsPath(destination.url)) {
+          openRoute(destination.url)
+          return
+        }
         if (activeTab && destination.matchesCurrent?.(activeTab.url)) return
         const existing = destination.conversation
           ? (activeTab && findConversationTab([activeTab], destination.conversation)) ||
@@ -302,7 +325,7 @@ export function useSidebarActivationGateway(): SidebarActivationGateway {
           return
         }
       }
-      openTab(destination.url, {
+      openTab(destination.newTabUrl ?? destination.url, {
         forceNew: true,
         title: destination.title,
         icon: destination.icon,
@@ -338,10 +361,10 @@ export function useSidebarShortcutActivation() {
       provider: SidebarShortcutProvider,
       target: SidebarShortcutTarget,
       resource: ResolvedShortcut,
-      inNewTab = false
+      mode: SidebarOpenMode = 'current'
     ) => {
       const request = new AbortController()
-      if (!inNewTab) {
+      if (mode === 'current') {
         pending.current?.abort()
         pending.current = request
       }
@@ -356,7 +379,7 @@ export function useSidebarShortcutActivation() {
                 title: resource.label,
                 icon: resource.tabIcon ?? destination.icon
               },
-              { inNewTab }
+              mode
             )
           }
         })

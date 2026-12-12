@@ -1181,6 +1181,18 @@ describe('local agent settings navigation', () => {
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex'))
   })
 
+  it.each(['/app/local-agents', '/settings/local-agents'] as const)(
+    'keeps the agent directory on %s when selecting Codex',
+    async (routePath) => {
+      render(<LocalAgentDirectory routePath={routePath} />)
+
+      await userEvent.click(screen.getByRole('button', { name: /^Codex ·/ }))
+
+      expect(navigation.navigate).toHaveBeenCalledWith({ to: routePath, search: { id: 'codex' }, replace: true })
+      expect(screen.getByRole('heading', { name: 'Codex' })).toBeVisible()
+    }
+  )
+
   it('keeps a dirty draft on cancellation and follows a retried link only after discard', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<LocalAgentDirectory />)

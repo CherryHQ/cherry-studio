@@ -31,6 +31,7 @@ type AppItem = {
 
 const uiMocks = vi.hoisted(() => ({
   isMac: false,
+  isWin: false,
   sortableCalls: [] as any[],
   contextMenuOpenChange: undefined as ((open: boolean) => void) | undefined
 }))
@@ -39,6 +40,9 @@ vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
   ...(await importOriginal()),
   get isMac() {
     return uiMocks.isMac
+  },
+  get isWin() {
+    return uiMocks.isWin
   }
 }))
 
@@ -132,6 +136,7 @@ const INTERMEDIATE_WIDTH = SIDEBAR_ICON_WIDTH + 30
 
 afterEach(() => {
   uiMocks.isMac = false
+  uiMocks.isWin = false
   vi.useRealTimers()
   uiMocks.sortableCalls.length = 0
   uiMocks.contextMenuOpenChange = undefined
@@ -288,43 +293,42 @@ describe('Sidebar resize handle', () => {
     expect(onAccountClick).toHaveBeenCalledOnce()
   })
 
-  it.each([
-    { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
-    { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
-    { name: 'floating', width: 0, isFloating: true }
-  ])('moves the macOS $name account entry between footer and fullscreen header', ({ width, isFloating }) => {
-    uiMocks.isMac = true
-    const props = {
-      width,
-      setWidth: vi.fn(),
-      entries,
-      user: { name: 'User' },
-      isFloating,
-      actions: <button type="button">Settings</button>
-    }
-    const { rerender } = render(<Sidebar {...props} />)
+  describe.each(['macOS', 'Windows'] as const)('%s account placement', (platform) => {
+    it.each([
+      { name: 'icon', width: SIDEBAR_ICON_WIDTH, isFloating: false },
+      { name: 'full', width: SIDEBAR_FULL_THRESHOLD, isFloating: false },
+      { name: 'floating', width: 0, isFloating: true }
+    ])('keeps the $name account entry after navigation and settings', ({ width, isFloating }) => {
+      uiMocks.isMac = platform === 'macOS'
+      uiMocks.isWin = platform === 'Windows'
+      const props = {
+        width,
+        setWidth: vi.fn(),
+        entries,
+        user: { name: 'User' },
+        isFloating,
+        actions: <button type="button">Settings</button>
+      }
+      const { rerender } = render(<Sidebar {...props} />)
 
-    const accountButton = screen.getByRole('button', { name: 'User' })
-    for (const name of ['Chat', 'Settings']) {
-      expect(
-        screen.getByRole('button', { name }).compareDocumentPosition(accountButton) & Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy()
-    }
+      const expectFooterAccount = () => {
+        const accountButton = screen.getByRole('button', { name: 'User' })
+        for (const name of ['Chat', 'Settings']) {
+          expect(
+            screen.getByRole('button', { name }).compareDocumentPosition(accountButton) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+          ).toBeTruthy()
+        }
+      }
 
-    rerender(<Sidebar {...props} isFullscreen />)
-    expect(screen.getAllByRole('button', { name: 'User' })).toHaveLength(1)
-    expect(
-      screen
-        .getByRole('button', { name: 'User' })
-        .compareDocumentPosition(screen.getByRole('button', { name: 'Chat' })) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
-
-    rerender(<Sidebar {...props} />)
-    expect(
-      screen
-        .getByRole('button', { name: 'Settings' })
-        .compareDocumentPosition(screen.getByRole('button', { name: 'User' })) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
+      expectFooterAccount()
+      if (platform === 'macOS') {
+        rerender(<Sidebar {...props} isFullscreen />)
+        expectFooterAccount()
+        rerender(<Sidebar {...props} />)
+        expectFooterAccount()
+      }
+    })
   })
 
   it('exposes account menu state and restores focus to its macOS footer trigger', async () => {
@@ -457,6 +461,24 @@ describe('Sidebar resize handle', () => {
     await user.click(screen.getByRole('button', { name: 'Remove from Sidebar' }))
 
     expect(onRemove).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the floating sidebar visible and inert until its exit finishes', async () => {
+    vi.useFakeTimers()
+    const props = { width: 0, setWidth: vi.fn(), entries, isFloating: true }
+    const { rerender } = render(<Sidebar {...props} />)
+    const shortcut = screen.getByRole('button', { name: 'Chat' })
+
+    rerender(<Sidebar {...props} floatingOpen={false} />)
+
+    expect(shortcut).toBeVisible()
+    expect(shortcut.closest('[inert]')).not.toBeNull()
+
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync()
+    })
+
+    expect(shortcut).not.toBeInTheDocument()
   })
 
   it('keeps the floating sidebar open while a context menu is open', () => {

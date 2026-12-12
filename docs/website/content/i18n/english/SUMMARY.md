@@ -115,6 +115,7 @@
         * [SearXNG Local Deployment and Configuration](pre-basic/websearch/searxng.md)
       * [Doc Parsing](pre-basic/settings/doc-process.md)
       * [OCR](pre-basic/settings/ocr.md)
+      * [Local Tools](pre-basic/settings/env-dependencies.md)
     * **Appearance & Productivity**
       * [Display Settings](pre-basic/settings/display.md)
         * [Custom CSS](pre-basic/personalization-settings/custom-css.md)
@@ -125,7 +126,6 @@
       * [Device Connections](pre-basic/settings/device-connections.md)
     * **System**
       * [General Settings](pre-basic/settings/general.md)
-      * [Environment Dependencies](pre-basic/settings/env-dependencies.md)
   * [Data Settings](pre-basic/data-settings/README.md)
     * [WebDAV Backup](pre-basic/data-settings/webdav.md)
     * [S3 Compatible Storage Backup](pre-basic/data-settings/s3-compatible.md)

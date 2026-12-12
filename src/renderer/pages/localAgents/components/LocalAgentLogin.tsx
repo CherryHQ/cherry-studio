@@ -38,6 +38,7 @@ import {
 } from '@cherrystudio/ui'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsiteFromLink } from '@renderer/services/website'
 import { classifyLocalAgentError } from '@renderer/utils/agent/localAgentError'
 import {
   getLocalAgentPreset,
@@ -757,7 +758,10 @@ export function LocalAgentLogin({
               )}
               {authPrompt?.url && (
                 <Button asChild variant="outline" className="w-full justify-center gap-2">
-                  <a href={authPrompt.url} target="_blank" rel="noreferrer">
+                  <a
+                    href={authPrompt.url}
+                    onClick={openExternalWebsiteFromLink}
+                    onAuxClick={openExternalWebsiteFromLink}>
                     <ArrowUpRight className="size-4" />
                     {t('local_agents.auth_open_browser')}
                   </a>
@@ -977,7 +981,7 @@ export function LocalAgentLogin({
             )}
             {helpUrl && !method && !busy && (
               <Button asChild variant="ghost" size="sm">
-                <a href={helpUrl} target="_blank" rel="noreferrer">
+                <a href={helpUrl} onClick={openExternalWebsiteFromLink} onAuxClick={openExternalWebsiteFromLink}>
                   {t('local_agents.login_help')}
                   <ArrowUpRight className="size-3.5" />
                 </a>

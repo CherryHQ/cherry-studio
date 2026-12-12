@@ -217,6 +217,7 @@ import { shell } from 'electron'
 import { screen } from 'electron'
 
 import { type OpenWindowArgs, WindowType, type WindowOptions } from '@main/core/window/types'
+import { mergeWindowOptions } from '@main/core/window/windowRegistry'
 import type * as ExternalUrlSafety from '@main/utils/externalUrlSafety'
 import { isSafeExternalUrl } from '@main/utils/externalUrlSafety'
 import { HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX, HTML_ARTIFACT_PREVIEW_PARTITION } from '@shared/utils/htmlArtifact'
@@ -1654,6 +1655,19 @@ describe('MainWindowService', () => {
         expect(windowManagerMock.open).not.toHaveBeenCalled()
       }
     )
+
+    it.each(['macOS', 'Windows', 'Linux'])('aligns native controls with the main tab bar on %s', (platform) => {
+      platformState.isMac = platform === 'macOS'
+      platformState.isWin = platform === 'Windows'
+      platformState.isLinux = platform === 'Linux'
+
+      svc.showMainWindow()
+
+      const [type, args] = windowManagerMock.open.mock.calls[0]
+      const options = mergeWindowOptions(type, args?.options)
+      expect(options.titleBarOverlay).toMatchObject({ height: 40 })
+      if (platform === 'macOS') expect(options.trafficLightPosition?.y).toBe(13)
+    })
 
     it('provides screen fitting for fresh main window construction', () => {
       vi.mocked(screen.getDisplayMatching).mockReturnValue({

@@ -20,31 +20,32 @@ export type AgentLabelProps = {
     avatar?: string
     name?: string
   }
-  hideIcon?: boolean
+  iconOnly?: boolean
 }
 
-export const AgentLabel = ({ agent, avatarSize = 24, classNames, hideIcon }: AgentLabelProps) => {
+export const AgentLabel = ({ agent, avatarSize = 24, classNames, iconOnly }: AgentLabelProps) => {
   const { t } = useTranslation()
   const emoji = getAgentAvatarFromConfiguration(agent?.configuration)
 
   return (
     <div
       data-ui="agent.composer.label"
-      className={cn('flex w-full items-center gap-2 truncate', classNames?.container)}>
-      {!hideIcon &&
-        (agent?.localRuntime ? (
-          <LocalAgentIcon presetId={agent.localRuntime.presetId} size={avatarSize} className={classNames?.avatar} />
-        ) : (
-          <AssistantAvatarImage
-            src={agent?.avatarSrc}
-            alt=""
-            size={avatarSize}
-            className={cn('rounded-full object-cover', classNames?.avatar)}
-            fallback={<EmojiIcon emoji={emoji} className={classNames?.avatar} size={avatarSize} />}
-          />
-        ))}
-      <span className={cn('truncate', 'text-foreground', classNames?.name)}>{agent?.name ?? ''}</span>
-      {agent?.localRuntime && (
+      className={cn('flex items-center gap-2 truncate', iconOnly ? 'w-max shrink-0' : 'w-full', classNames?.container)}>
+      {agent?.localRuntime ? (
+        <LocalAgentIcon presetId={agent.localRuntime.presetId} size={avatarSize} className={classNames?.avatar} />
+      ) : (
+        <AssistantAvatarImage
+          src={agent?.avatarSrc}
+          alt=""
+          size={avatarSize}
+          className={cn('shrink-0 rounded-full object-cover', classNames?.avatar)}
+          fallback={<EmojiIcon emoji={emoji} className={classNames?.avatar} size={avatarSize} />}
+        />
+      )}
+      <span className={cn('truncate text-foreground', iconOnly && 'sr-only', classNames?.name)}>
+        {agent?.name ?? ''}
+      </span>
+      {agent?.localRuntime && !iconOnly && (
         <span className="rounded bg-muted px-1 text-xs text-muted-foreground">{t('local_agents.badge')}</span>
       )}
     </div>

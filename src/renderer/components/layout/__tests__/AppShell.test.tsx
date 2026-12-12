@@ -137,8 +137,7 @@ vi.mock('../TabRouter', () => ({
 }))
 
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
-
-import { AppShell } from '../AppShell'
+import { AppShell } from '@renderer/windows/main/AppShell'
 
 function ShellWithCommands() {
   return (

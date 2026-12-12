@@ -14,18 +14,21 @@ import type * as SidebarFooterModule from '../../Sidebar/SidebarFooter'
 
 const mocks = vi.hoisted(() => ({
   isMac: false,
+  isWin: false,
   hasUnread: false,
   activate: vi.fn(),
   edition: 'cn' as 'cn' | 'global',
   registryResolve: vi.fn(),
   remove: vi.fn(),
   reorder: vi.fn(),
+  setSidebarWidth: vi.fn(),
+  lastVisibleWidth: 50,
+  setLastVisibleWidth: vi.fn(),
   resolutions: [] as any[],
   sidebarWidth: 170,
   subscribePromptSeen: true,
   shortcuts: [] as any[],
-  showUpdatePopup: vi.fn(),
-  openSettingsTab: vi.fn()
+  showUpdatePopup: vi.fn()
 }))
 
 vi.unmock('@cherrystudio/ui')
@@ -34,6 +37,9 @@ vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
   ...(await importOriginal()),
   get isMac() {
     return mocks.isMac
+  },
+  get isWin() {
+    return mocks.isWin
   }
 }))
 
@@ -42,15 +48,17 @@ vi.mock('@renderer/hooks/useAppEdition', () => ({
 }))
 
 vi.mock('@data/hooks/useCache', () => ({
-  usePersistCache: (key: string) => [
-    key === 'ui.cherry_cloud.subscribe_prompt_seen' ? mocks.subscribePromptSeen : mocks.sidebarWidth,
-    vi.fn()
-  ],
+  usePersistCache: (key: string) =>
+    key === 'ui.sidebar.last_visible_width'
+      ? [mocks.lastVisibleWidth, mocks.setLastVisibleWidth]
+      : [
+          key === 'ui.cherry_cloud.subscribe_prompt_seen' ? mocks.subscribePromptSeen : mocks.sidebarWidth,
+          mocks.setSidebarWidth
+        ],
   useCache: () => [{ available: false, downloaded: false, info: null }, vi.fn()]
 }))
 vi.mock('@data/hooks/usePreference', () => ({ usePreference: () => ['User', vi.fn()] }))
 vi.mock('@renderer/hooks/useAvatar', () => ({ default: () => null }))
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettingsTab }))
 vi.mock('@renderer/hooks/useMiniAppPopup', () => ({ useMiniAppPopup: () => ({ openSmartMiniApp: vi.fn() }) }))
 vi.mock('@renderer/hooks/useOpenReleaseNotes', () => ({ useOpenReleaseNotes: () => vi.fn() }))
 vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
@@ -94,10 +102,13 @@ vi.mock('../../Sidebar', async () => {
     getSidebarDisplayWidth: constants.getSidebarDisplayWidth,
     getSidebarLayout: constants.getSidebarLayout,
     normalizeSidebarWidth: constants.normalizeSidebarWidth,
+    isSidebarAccountInFooter: constants.isSidebarAccountInFooter,
+    SIDEBAR_ICON_WIDTH: constants.SIDEBAR_ICON_WIDTH,
     Sidebar: ({
       width = 170,
       entries,
       isFloating = false,
+      floatingOpen = true,
       onEntriesReorder,
       onHoverChange,
       actions,
@@ -114,6 +125,7 @@ vi.mock('../../Sidebar', async () => {
         contextMenuItems: Array<{ id: string; label: string; enabled?: boolean; onSelect: () => void }>
       }>
       isFloating?: boolean
+      floatingOpen?: boolean
       onEntriesReorder: (event: { oldIndex: number; newIndex: number }) => void
       onHoverChange?: (visible: boolean) => void
       actions?: ReactNode | ((layout: 'full' | 'icon', onOverlayOpenChange?: (open: boolean) => void) => ReactNode)
@@ -121,6 +133,8 @@ vi.mock('../../Sidebar', async () => {
       user?: { name: string; avatar?: string; indicator?: ReactNode; onClick?: () => void }
       userAction?: ReactNode | ((layout: 'full' | 'icon', onOverlayOpenChange?: (open: boolean) => void) => ReactNode)
     }) => {
+      if (isFloating && !floatingOpen) return null
+
       const shellLayout = constants.getSidebarLayout(width)
       // The real dock passes its visible band through. A hidden dock's flyout is a full sheet.
       const footerLayout = !isFloating && shellLayout === 'icon' ? 'icon' : 'full'
@@ -166,6 +180,7 @@ vi.mock('../../Sidebar', async () => {
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 import Sidebar from '../Sidebar'
+import { CORE_SIDEBAR_SHORTCUT_PROVIDERS } from '../sidebarShortcuts/providers'
 
 function shortcut(providerId: string, resourceId: string, fallbackLabel?: string): SidebarShortcutItem {
   const target = createSidebarShortcutTarget(providerId, resourceId)
@@ -183,12 +198,74 @@ describe('app Sidebar', () => {
     mocks.hasUnread = false
     vi.clearAllMocks()
     mocks.isMac = false
+    mocks.isWin = false
     mocks.shortcuts = []
     mocks.resolutions = []
     mocks.sidebarWidth = 170
     mocks.subscribePromptSeen = true
     mocks.registryResolve.mockReturnValue({ activate: mocks.activate })
+    mocks.activate.mockResolvedValue(undefined)
     mocks.reorder.mockResolvedValue(undefined)
+  })
+
+  it('reorders Launchpad with other shortcuts and offers no remove action for it', async () => {
+    const launchpad = shortcut('core.launchpad', 'launchpad')
+    const marketplace = shortcut('core.app', 'marketplace')
+    mocks.shortcuts = [marketplace, launchpad]
+    mocks.resolutions = mocks.shortcuts.map((item) => ({
+      status: 'resolved',
+      shortcut: item,
+      resource: { label: item.target.locator.resourceId, renderIcon: () => null }
+    }))
+    const user = userEvent.setup()
+    render(<Sidebar />)
+
+    const entry = screen.getByRole('listitem', { name: 'launchpad' })
+    expect(within(entry).queryByRole('button', { name: 'launchpad.unpin_from_sidebar' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'reorder' }))
+    expect(mocks.reorder).toHaveBeenCalledWith([launchpad, marketplace])
+  })
+
+  it('activates Launchpad through the shortcuts list and dismisses the floating sidebar', async () => {
+    const launchpad = shortcut('core.launchpad', 'launchpad')
+    const resource = { label: 'title.launchpad', renderIcon: () => null }
+    mocks.shortcuts = [launchpad]
+    mocks.resolutions = [{ status: 'resolved', shortcut: launchpad, resource }]
+    mocks.sidebarWidth = 0
+    const user = userEvent.setup()
+    render(<Sidebar />)
+    fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
+
+    const floating = screen.getByTestId('floating-sidebar')
+    await user.click(within(floating).getByRole('button', { name: 'title.launchpad' }))
+
+    expect(mocks.activate).toHaveBeenCalledWith(expect.anything(), launchpad.target, resource, 'current')
+    expect(floating).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [170, 'sidebar', 'tabs', 0],
+    [0, 'tabs', 'sidebar', 170]
+  ])('switches the navigation mode from an account menu at sidebar width %s', async (width, current, next, target) => {
+    mocks.sidebarWidth = width
+    mocks.lastVisibleWidth = 170
+    const user = userEvent.setup()
+    render(<Sidebar />)
+    if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
+    const sidebar = screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar')
+    await user.click(within(sidebar).getByRole('button', { name: 'User' }))
+    act(() => screen.getByRole('menuitem', { name: 'sidebar.navigation_mode' }).focus())
+    await user.keyboard('{ArrowRight}')
+
+    const currentMode = await screen.findByRole('menuitemradio', { name: `sidebar.navigation_mode.${current}` })
+    expect(currentMode).toHaveAttribute('aria-checked', 'true')
+    await user.click(screen.getByRole('menuitemradio', { name: `sidebar.navigation_mode.${next}` }))
+
+    await waitFor(() => expect(mocks.setSidebarWidth).toHaveBeenCalledWith(target))
+    if (next === 'tabs') expect(mocks.setLastVisibleWidth).toHaveBeenCalledWith(width)
+    // Let the mode switch hand off focus before the next test mounts its account menu.
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument()
   })
 
   it.each([50, 170, 0])('dismisses the account menu on window blur at sidebar width %s', async (width) => {
@@ -215,35 +292,20 @@ describe('app Sidebar', () => {
     { isMac: true, isFullscreen: true, width: 50 },
     { isMac: true, isFullscreen: true, width: 0 }
   ])(
-    'opens settings directly on macOS=$isMac fullscreen=$isFullscreen at sidebar width $width',
+    'keeps the account menu as the settings entry on macOS=$isMac fullscreen=$isFullscreen at sidebar width $width',
     async ({ isMac, isFullscreen, width }) => {
       mocks.isMac = isMac
+      mocks.isWin = !isMac
       mocks.sidebarWidth = width
       const user = userEvent.setup()
       render(<Sidebar isFullscreen={isFullscreen} />)
       if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
       const sidebar = screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar')
-      const settings = within(sidebar).getByRole('button', { name: 'settings.title' })
-
-      expect(settings).toBeVisible()
-      await user.click(settings)
-
-      expect(mocks.openSettingsTab).toHaveBeenCalledWith()
-      expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument()
+      expect(within(sidebar).queryByRole('button', { name: 'settings.title' })).not.toBeInTheDocument()
+      await user.click(within(sidebar).getByRole('button', { name: 'User' }))
+      expect(screen.getByLabelText('sidebar.account_menu')).toBeVisible()
     }
   )
-
-  it('shows the same standalone settings action as other platforms when macOS enters fullscreen', () => {
-    mocks.isMac = true
-    const view = render(<Sidebar />)
-    expect(screen.queryByRole('button', { name: 'settings.title' })).not.toBeInTheDocument()
-
-    view.rerender(<Sidebar isFullscreen />)
-    expect(screen.getByRole('button', { name: 'settings.title' })).toBeVisible()
-
-    view.rerender(<Sidebar />)
-    expect(screen.queryByRole('button', { name: 'settings.title' })).not.toBeInTheDocument()
-  })
 
   it('shows unread state on the account trigger without clearing it when opening the menu', async () => {
     mocks.hasUnread = true
@@ -455,6 +517,47 @@ describe('app Sidebar', () => {
     await waitFor(() =>
       expect(within(dialog).getByRole('button', { name: /settings.about.feedback.diagnostics.title/ })).toHaveFocus()
     )
+  })
+
+  it('starts dismissing the floating sidebar before shortcut activation finishes', async () => {
+    const user = userEvent.setup()
+    const target = shortcut('core.app', 'scheduled_tasks')
+    mocks.sidebarWidth = 0
+    mocks.shortcuts = [target]
+    mocks.resolutions = [
+      { status: 'resolved', shortcut: target, resource: { label: 'Scheduled Tasks', renderIcon: () => null } }
+    ]
+    mocks.activate.mockReturnValueOnce(new Promise<void>(() => {}))
+    render(<Sidebar />)
+
+    fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
+    const floating = screen.getByTestId('floating-sidebar')
+    await user.click(within(floating).getByRole('button', { name: 'Scheduled Tasks' }))
+
+    expect(mocks.activate).toHaveBeenCalledOnce()
+    expect(floating).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [170, 'core.app', 'scheduled_tasks'],
+    [50, 'core.launchpad', 'launchpad'],
+    [0, 'core.app', 'scheduled_tasks']
+  ] as const)('opens a shortcut in a new tab from the menu at sidebar width %s', async (width, providerId, id) => {
+    const user = userEvent.setup()
+    const item = shortcut(providerId, id)
+    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === providerId)!
+    const resource = (await provider.resolveMany([item.target])).get(item.id)
+    mocks.sidebarWidth = width
+    mocks.registryResolve.mockReturnValue(provider)
+    mocks.shortcuts = [item]
+    mocks.resolutions = [{ status: 'resolved', shortcut: item, resource }]
+    render(<Sidebar />)
+    if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
+
+    const sidebar = within(screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar'))
+    expect(sidebar.getByRole('button', { name: 'tab.open_in_new_window' })).toBeVisible()
+    await user.click(sidebar.getByRole('button', { name: 'common.open_in_new_tab' }))
+    expect(mocks.activate).toHaveBeenCalledWith(provider, item.target, resource, 'new-tab')
   })
 
   it('keeps a missing resource in place, disables activation, and allows removal', () => {

@@ -8,6 +8,7 @@ import { validateSender } from '@main/core/security/validateSender'
 import { syncTitleBarOverlayWithTheme } from '@main/core/window/titleBarOverlay'
 import type { WindowOptions } from '@main/core/window/types'
 import { WindowType } from '@main/core/window/types'
+import { SUB_WINDOW_DEFAULT_CONTENT_SIZE } from '@main/core/window/windowRegistry'
 import { openTabInMainWindow } from '@main/services/mainWindowNavigation'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import type { WindowId } from '@shared/ipc/types'
@@ -24,10 +25,6 @@ const logger = loggerService.withContext('SubWindowService')
 // Windows reads the taskbar icon from the exe manifest. So we only materialize
 // one on Linux and only pass it through on Linux; the field is omitted otherwise.
 const linuxIcon = isLinux ? nativeImage.createFromPath(iconPath) : undefined
-
-/** Default content-size cache for SubWindow (must match windowRegistry width/height) */
-const SUB_WINDOW_DEFAULT_WIDTH = 800
-const SUB_WINDOW_DEFAULT_HEIGHT = 600
 
 /**
  * After Tab_MoveWindow, ignore `resize` bursts briefly so DPI rounding noise is not written back
@@ -138,7 +135,7 @@ export class SubWindowService extends BaseService {
       if (state) {
         state.lastMoveAt = Date.now()
       }
-      const { width, height } = state ?? { width: SUB_WINDOW_DEFAULT_WIDTH, height: SUB_WINDOW_DEFAULT_HEIGHT }
+      const { width, height } = state ?? SUB_WINDOW_DEFAULT_CONTENT_SIZE
       win.setContentBounds({ x, y, width, height })
     } else {
       win.setPosition(x, y)
@@ -151,7 +148,7 @@ export class SubWindowService extends BaseService {
    * by the `.once('closed')` listener in createWindow — do not attach one here too.
    */
   private trackWindowSize(win: BrowserWindow) {
-    this.windowState.set(win.id, { width: SUB_WINDOW_DEFAULT_WIDTH, height: SUB_WINDOW_DEFAULT_HEIGHT, lastMoveAt: 0 })
+    this.windowState.set(win.id, { ...SUB_WINDOW_DEFAULT_CONTENT_SIZE, lastMoveAt: 0 })
 
     win.on('ready-to-show', () => {
       if (!win.isDestroyed()) {

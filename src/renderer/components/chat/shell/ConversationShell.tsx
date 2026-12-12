@@ -73,8 +73,8 @@ export default function ConversationShell({
       id={id}
       data-ui="chat.view"
       className={cn(
-        'relative flex h-full min-h-0 flex-1 overflow-hidden bg-background',
-        !isWindow && 'rounded-tl-[10px] rounded-bl-[10px]',
+        'relative flex h-full min-h-0 flex-1 overflow-hidden',
+        isWindow ? 'bg-background' : 'rounded-tl-[10px] rounded-bl-[10px]',
         className
       )}>
       <QuickPanelProvider>
@@ -93,7 +93,7 @@ export default function ConversationShell({
             overlay={overlay}
             centerId={centerId}
             centerRef={centerRef}
-            centerClassName={centerClassName}
+            centerClassName={cn(!isWindow && 'bg-transparent', centerClassName)}
             onPaneCollapse={onPaneCollapse}
             onPaneAutoCollapseChange={onPaneAutoCollapseChange}
             paneManualToggle={paneManualToggle}

@@ -40,7 +40,7 @@ describe('core sidebar shortcut providers', () => {
     ['core.app', 'files', 'workspace', '/app/files'],
     ['core.app', 'api_gateway', 'workspace', '/app/api-gateway'],
     ['core.app', 'usage', 'workspace', '/app/usage'],
-    ['core.app', 'code_tools', 'workspace', '/settings/local-agents'],
+    ['core.app', 'code_tools', 'workspace', '/app/local-agents'],
     ['core.mini-app', 'mini app/one', 'workspace', '/app/mini-app/mini%20app%2Fone'],
     ['core.agent', 'agent/one', 'workspace', '/app/agents?agentId=agent%2Fone'],
     ['core.assistant', 'assistant/one', 'workspace', '/app/chat?assistantId=assistant%2Fone'],
@@ -143,6 +143,18 @@ describe('core sidebar shortcut providers', () => {
     expect(CORE_SIDEBAR_SHORTCUT_PROVIDERS.some((candidate) => candidate.id === providerId)).toBe(false)
   })
 
+  it.each([
+    ['core.code-cli', CodeCli.OPENAI_CODEX, 'tool'],
+    ['core.local-agent', 'cortex-code', 'id']
+  ])('highlights %s only for the matching manager selection on either route', (providerId, resourceId, param) => {
+    const target = createSidebarShortcutTarget(providerId, resourceId)
+    const shortcut = provider(providerId)
+    for (const path of ['/app/local-agents', '/settings/local-agents']) {
+      expect(shortcut.isActive?.(target, { url: `${path}?${param}=${resourceId}` })).toBe(true)
+      expect(shortcut.isActive?.(target, { url: `${path}?${param}=unrelated` })).toBe(false)
+    }
+  })
+
   it('opens an ACP preset manager without requiring installation or a saved Agent', async () => {
     const target = createSidebarShortcutTarget('core.local-agent', 'cortex-code')
     const shortcutProvider = provider('core.local-agent')
@@ -195,7 +207,7 @@ describe('core sidebar shortcut providers', () => {
       'code.cli_tools.claude_code',
       'code.cli_tools.openai_codex'
     ])
-    expect([...result.values()].every((item) => item.supportsNewTab === false)).toBe(true)
+    expect([...result.values()].every((item) => item.supportsNewTab === true)).toBe(true)
     expect(mocks.dataGet).not.toHaveBeenCalled()
   })
 

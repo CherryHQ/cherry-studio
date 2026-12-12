@@ -4,7 +4,7 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as UI from '@cherrystudio/ui'
 import { useTabsContext } from '@renderer/hooks/tab'
@@ -201,6 +201,10 @@ afterEach(() => {
 })
 
 describe('AppShellTabBar', () => {
+  beforeEach(() => {
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+  })
+
   it('does not mount a separate notification entry in the focused settings tab bar', () => {
     renderTabBar({
       tabs: [createTab('settings', { url: '/settings/notifications' })],
@@ -233,7 +237,6 @@ describe('AppShellTabBar', () => {
           reorderTabs={vi.fn()}
           pinTab={vi.fn()}
           unpinTab={vi.fn()}
-          openTab={vi.fn()}
           closeTabs={vi.fn()}
           {...props}
           closeTab={closeTab}
@@ -295,12 +298,59 @@ describe('AppShellTabBar', () => {
     expect(within(screen.getByRole('button', { name: 'A' })).getByText('⌃2')).toBeVisible()
   })
 
-  it('keeps the account avatar out of the tab bar when the sidebar is hidden', () => {
-    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
-    renderTabBar({ tabs: [createTab('home')] })
+  it('keeps tabs accessible across layouts and shows the Launchpad button only when the sidebar is hidden', async () => {
+    MockUseCacheUtils.setPersistCacheValue('ui.tab.pinned_tabs', [createTab('home', { isPinned: true })])
+    MockUseCacheUtils.setPersistCacheValue('ui.tab.normal_tabs', [createTab('files')])
+    MockUseCacheUtils.setPersistCacheValue('ui.tab.active_tab_id', 'home')
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 50)
+    function TabBar() {
+      return <AppShellTabBar {...useTabsContext()} />
+    }
+    const { result, rerender } = renderHook(useTabsContext, {
+      wrapper: ({ children }) => (
+        <TabsProvider>
+          {children}
+          <TabBar />
+        </TabsProvider>
+      )
+    })
+    const strip = within(screen.getByTestId('app-shell-tab-strip'))
+    expect(strip.queryByRole('button', { name: 'Launchpad' })).not.toBeInTheDocument()
+    expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
 
-    expect(screen.queryByRole('button', { name: 'sidebar.account_menu' })).not.toBeInTheDocument()
-    expect(screen.getByTestId('app-shell-tab-strip').querySelector('[data-tab-id="home"]')).toBeVisible()
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+    rerender()
+
+    const launchpad = strip.getByRole('button', { name: 'Launchpad' })
+    const user = userEvent.setup()
+    await user.click(launchpad)
+    expect(launchpad).not.toHaveAttribute('aria-current')
+    const firstLaunchpadId = result.current.activeTabId
+    expect(firstLaunchpadId).not.toBe('home')
+    expect(result.current.activeTab?.url).toBe('/app/launchpad')
+    expect(result.current.tabs.map((tab) => tab.id)).toEqual(['home', 'files', firstLaunchpadId])
+
+    await user.click(launchpad)
+    const secondLaunchpadId = result.current.activeTabId
+    expect(secondLaunchpadId).not.toBe(firstLaunchpadId)
+    expect(result.current.activeTab?.url).toBe('/app/launchpad')
+    expect(result.current.tabs.map((tab) => tab.id)).toEqual(['home', 'files', firstLaunchpadId, secondLaunchpadId])
+
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 170)
+    rerender()
+
+    expect(launchpad).not.toBeInTheDocument()
+    expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
+    expect(result.current.activeTabId).toBe(secondLaunchpadId)
+    strip.getByRole('button', { name: 'Chat' }).focus()
+    await user.keyboard('{Enter}')
+    expect(result.current.activeTabId).toBe('home')
+
+    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
+    rerender()
+
+    expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
+    expect(result.current.activeTabId).toBe('home')
   })
 
   it('names an icon-only pinned tab after its title, not its emoji', () => {
@@ -309,33 +359,6 @@ describe('AppShellTabBar', () => {
     renderTabBar({ tabs: [emojiTab], activeTabId: emojiTab.id })
 
     expect(screen.getByRole('button', { name: 'Emoji' })).toHaveAttribute('title', 'Emoji')
-  })
-
-  it('appends a fresh launchpad from the plus button while a middle tab is active', async () => {
-    const user = userEvent.setup()
-    MockUseCacheUtils.setPersistCacheValue('ui.tab.normal_tabs', [createTab('home'), createTab('a'), createTab('b')])
-    MockUseCacheUtils.setPersistCacheValue('ui.tab.active_tab_id', 'a')
-    function TabBar() {
-      return <AppShellTabBar {...useTabsContext()} />
-    }
-    const { result } = renderHook(useTabsContext, {
-      wrapper: ({ children }) => (
-        <TabsProvider>
-          {children}
-          <TabBar />
-        </TabsProvider>
-      )
-    })
-
-    for (const count of [4, 5]) {
-      act(() => result.current.setActiveTab('a'))
-      await user.click(screen.getByTestId('app-shell-tab-strip').querySelector('[data-launchpad-button]')!)
-
-      expect(result.current.tabs).toHaveLength(count)
-      expect(result.current.tabs.slice(0, 3).map((tab) => tab.id)).toEqual(['home', 'a', 'b'])
-      expect(result.current.tabs.at(-1)?.url).toBe('/app/launchpad')
-      expect(result.current.activeTabId).toBe(result.current.tabs.at(-1)?.id)
-    }
   })
 
   // Protect the persistent selected-tab indicator across selection and pointer closing.
@@ -926,8 +949,7 @@ describe('AppShellTabBar', () => {
         closeTabs: vi.fn(),
         reorderTabs: vi.fn(),
         pinTab: vi.fn(),
-        unpinTab: vi.fn(),
-        openTab: vi.fn()
+        unpinTab: vi.fn()
       }
 
       const { rerender } = render(<AppShellTabBar {...baseProps} closeTab={staleCloseTab} />)
@@ -970,7 +992,6 @@ describe('AppShellTabBar', () => {
           reorderTabs={vi.fn()}
           pinTab={vi.fn()}
           unpinTab={vi.fn()}
-          openTab={vi.fn()}
         />
       )
 

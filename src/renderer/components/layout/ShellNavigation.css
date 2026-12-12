@@ -1,5 +1,20 @@
 @layer app {
+  .shell-navigation-surface {
+    background-color: color-mix(in srgb, var(--sidebar) 96%, var(--sidebar-foreground));
+  }
+
+  [data-ui~='app.shell'] {
+    --shell-content-surface: var(--background);
+
+    /* Keep the tab and pane on one surface without adding an opaque layer over macOS vibrancy. */
+    &.shell-navigation-surface {
+      --shell-content-surface: color-mix(in srgb, var(--background) 60%, var(--card));
+    }
+  }
+
   .shell-navigation {
+    --shell-tab-height: 30px;
+    --shell-tab-top: calc((var(--app-top-chrome-height) - var(--shell-tab-height)) / 2);
     --app-nav-foreground: color-mix(in oklab, var(--muted-foreground) 88%, var(--sidebar-foreground));
     --app-nav-hover-surface: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
     --app-nav-active-surface: color-mix(in srgb, var(--sidebar-foreground) 12%, transparent);
@@ -29,6 +44,103 @@
   .shell-navigation-item[data-active='true'] {
     color: var(--app-nav-active-foreground);
     background-color: var(--app-nav-active-surface);
+  }
+
+  .shell-navigation[data-ui~='app.tab-bar'] {
+    --shell-tab-gap: var(--shell-tab-top);
+    --shell-tab-radius: 12px;
+    --shell-tab-join: 10px;
+  }
+
+  /* A translucent tab can't hide a border underneath it. Draw the two exposed segments instead. */
+  [data-ui~='app.shell']:has(.shell-tab[data-active='true']) {
+    main[data-ui~='app.content'] {
+      border-top: 0;
+    }
+
+    [data-ui~='app.tab-bar']::before,
+    [data-ui~='app.tab-bar']::after {
+      content: '';
+      position: absolute;
+      position-anchor: --active-shell-tab;
+      z-index: 1;
+      top: 100%;
+      height: 12px;
+      border: 0.5px solid transparent;
+      border-top-color: var(--border);
+      pointer-events: none;
+    }
+
+    [data-ui~='app.tab-bar']::before {
+      left: 0;
+      right: calc(anchor(left, 100%) + var(--shell-tab-join));
+      border-right: 0;
+      border-top-left-radius: min(12px, var(--tab-inset, 12px));
+    }
+
+    [data-ui~='app.tab-bar']::after {
+      left: calc(anchor(right, 0px) + var(--shell-tab-join));
+      right: 0.375rem;
+      border-left: 0;
+      border-top-right-radius: 12px;
+    }
+  }
+
+  /* Reserve the edge on every tab so changing selection never reallocates the strip width. */
+  .shell-tab {
+    border-width: 0.5px 0.5px 0;
+  }
+
+  /* Extend the surface to the pane without moving the icon or title. */
+  .shell-tab[data-active='true'] {
+    anchor-name: --active-shell-tab;
+    top: calc(var(--shell-tab-top) / 2);
+    height: calc(var(--shell-tab-height) + var(--shell-tab-top));
+    padding-bottom: var(--shell-tab-top);
+    border-radius: var(--shell-tab-radius) var(--shell-tab-radius) 0 0;
+    /* Stop each side's stroke where its curve takes over. A flush left edge runs all the way down. */
+    --tab-stroke: linear-gradient(var(--border) 0 0);
+    --tab-left-join: min(var(--tab-inset, var(--shell-tab-join)), var(--shell-tab-join));
+    background:
+      var(--tab-stroke) top left / 50% calc(100% - var(--tab-left-join)) no-repeat border-box border-area,
+      var(--tab-stroke) top right / 50% calc(100% - var(--shell-tab-join)) no-repeat border-box border-area,
+      var(--shell-content-surface);
+  }
+
+  .shell-tab[data-active='true']::before,
+  .shell-tab[data-active='true']::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    right: calc(100% + 0.5px);
+    pointer-events: none;
+    width: var(--shell-tab-radius);
+    height: var(--shell-tab-radius);
+    background-color: inherit;
+    border: inherit;
+    border-color: var(--border);
+    border-right: 0;
+    border-top-left-radius: 100%;
+    corner-shape: scoop;
+  }
+
+  .shell-tab[data-active='true']::after {
+    right: auto;
+    left: calc(100% + 0.5px);
+    transform: scaleX(-1);
+  }
+
+  /* The first tab and the pane share a straight left edge when clear of the window controls. */
+  [data-ui~='app.shell']:has(.shell-tab:first-child[data-active='true']) {
+    --tab-inset: max(0px, env(titlebar-area-x, 0px) - var(--sidebar-width, 0px));
+
+    .shell-tab:first-child::before {
+      clip-path: inset(0 0 0 calc(100% - var(--tab-inset)));
+    }
+
+    main[data-ui~='app.content'] {
+      border-top-left-radius: min(12px, var(--tab-inset));
+    }
   }
 
   .shell-navigation-item:focus-visible {

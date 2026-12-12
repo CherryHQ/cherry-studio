@@ -22,7 +22,7 @@ If you want to create a "custom mini app that can call Cherry AI," use **Local M
 {% step %}
 ### Open the Launchpad
 
-Click `+` in the top tab bar to open the **Launchpad**.
+Open [Launchpad](../../../cherrystudio/preview/launchpad.md).
 {% endstep %}
 
 {% step %}
@@ -61,7 +61,7 @@ Click `☰` in the top right of the **Mini Apps** page to open **Mini App Displa
 
 Cherry Studio mini apps support the following operations:
 
-* **Add to Launchpad**: Right-click a mini app icon and select **Add to Launchpad** to open it quickly from the `+` entry
+* **Add to Launchpad**: Right-click a mini app icon and select **Add to Launchpad** to open it quickly from the Launchpad
 * **Add to Sidebar**: Pin frequently used mini apps to the left sidebar for one-click access; right-click a mini app icon to select **Add to Sidebar** or **Remove from Sidebar**
 * **Keep Alive**: Prevent the mini app window from being destroyed immediately when switching away, so you don't need to log in or reload again when returning
 * **Add Website**: Click `+` in the top right of the page, enter the name, URL, and Logo in **Website**, and it will be added to the grid
