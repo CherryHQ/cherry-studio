@@ -3632,7 +3632,7 @@ describe('ComposerSurface', () => {
       })
     })
 
-    expect(onTextChange).toHaveBeenCalledWith('hello')
+    expect(onTextChange).toHaveBeenCalledWith('hello', [])
     expect(onTokensChange).not.toHaveBeenCalled()
   })
 
@@ -5301,7 +5301,9 @@ describe('ComposerSurface', () => {
       })
     })
 
-    expect(onTextChange).toHaveBeenCalledWith(serializedText)
+    expect(onTextChange).toHaveBeenCalledWith(serializedText, [
+      expect.objectContaining({ id: skillToken.id, textOffset: 0 })
+    ])
     mocks.setContent.mockClear()
 
     rerender(

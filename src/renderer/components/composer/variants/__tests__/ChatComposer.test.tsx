@@ -5,7 +5,9 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { Editor } from '@tiptap/core'
 import {
+  Activity,
   Children,
   type ComponentType,
   Fragment,
@@ -15,7 +17,7 @@ import {
   useEffect
 } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
@@ -27,9 +29,11 @@ import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import en from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
+import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type * as SharedModelUtils from '@shared/utils/model'
@@ -3219,6 +3223,146 @@ describe('ChatComposer', () => {
     })
   })
 
+  it.each(['input', 'compositionend', 'Shift+Enter'] as const)(
+    'keeps restored quote and reference chips when text is appended before the rich editor loads (%s)',
+    async (event) => {
+      const createRange = document.createRange.bind(document)
+      const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
+        const range = createRange()
+        range.getBoundingClientRect = () => new DOMRect()
+        range.getClientRects = () => [] as unknown as DOMRectList
+        return range
+      })
+      onTestFinished(() => rangeSpy.mockRestore())
+      mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+      const text = 'quoted context\nreferenced context'
+      const tokens: ComposerSerializedToken[] = [
+        {
+          id: 'quote-1',
+          kind: 'quote',
+          label: 'Selected quote',
+          promptText: 'quoted context',
+          sourceMessageId: 'source-message',
+          index: 0,
+          textOffset: 0
+        },
+        {
+          id: 'reference-1',
+          kind: 'reference',
+          label: 'Referenced note',
+          promptText: 'referenced context',
+          index: 1,
+          textOffset: 'quoted context\n'.length
+        }
+      ]
+      vi.mocked(cacheService.get).mockImplementation((key: string) =>
+        key === 'chat.composer_draft.topic-1' ? { text, tokens, files: [] } : undefined
+      )
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      const view = render(
+        <QuickPanelProvider>
+          <ChatComposer topic={topic} onSend={onSend} />
+        </QuickPanelProvider>
+      )
+
+      // Dispatch before the runtime import resolves to reproduce typing into the loading fallback.
+      const input = screen.getByRole<HTMLTextAreaElement>('textbox')
+      if (event === 'Shift+Enter') {
+        input.setSelectionRange(text.length, text.length)
+        fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', shiftKey: true })
+        expect(input).toHaveValue(`${text}\n`)
+      } else if (event === 'compositionend') {
+        fireEvent.compositionStart(input)
+        fireEvent.compositionEnd(input, { target: { value: `${text}\nFollow up` } })
+      } else {
+        fireEvent.change(input, { target: { value: `${text}\nFollow up` } })
+      }
+
+      expect(await screen.findByText('Selected quote')).toBeVisible()
+      expect(screen.getByText('Referenced note')).toBeVisible()
+      fireEvent.keyDown(view.container.querySelector<HTMLElement>('.tiptap')!, { key: 'Enter', code: 'Enter' })
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+      expect(onSend.mock.calls[0][1].userMessageParts).toContainEqual(
+        expect.objectContaining({
+          type: 'text',
+          text: event === 'Shift+Enter' ? expect.stringContaining(text) : `${text}\nFollow up`,
+          providerMetadata: {
+            cherry: {
+              composer: { version: 1, tokens: tokens.map((token) => expect.objectContaining(token)) }
+            }
+          }
+        })
+      )
+    }
+  )
+
+  it('keeps knowledge instructions out of the draft and sent text after rebuilding an editor restored with a file', async ({
+    onTestFinished
+  }) => {
+    const createRange = document.createRange.bind(document)
+    const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
+      const range = createRange()
+      range.getBoundingClientRect = () => new DOMRect()
+      range.getClientRects = () => [] as unknown as DOMRectList
+      return range
+    })
+    onTestFinished(() => rangeSpy.mockRestore())
+    mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+    const knowledgeBase = { id: 'kb-1', name: 'Knowledge One' } as KnowledgeBase
+    mocks.knowledgeBases = [knowledgeBase]
+    const file = { name: 'doc.pdf', origin_name: 'doc.pdf', path: '/tmp/doc.pdf', fileTokenSourceId: 'source-1' }
+    vi.mocked(cacheService.get).mockImplementation((key: string) =>
+      key === 'chat.composer_draft.topic-1'
+        ? {
+            text: 'hello',
+            files: [file],
+            tokens: [{ id: 'file:source-1', kind: 'file', label: 'doc.pdf', index: 0, textOffset: 5 }]
+          }
+        : undefined
+    )
+
+    const onSend = vi.fn<(text: string, options?: { userMessageParts?: CherryMessagePart[] }) => Promise<void>>()
+    onSend.mockResolvedValue(undefined)
+    const composer = (mode: 'visible' | 'hidden') => (
+      <QuickPanelProvider>
+        <Activity mode={mode}>
+          <ChatComposer topic={topic} onSend={onSend} />
+        </Activity>
+      </QuickPanelProvider>
+    )
+    const view = render(composer('visible'))
+    const getEditorElement = () => view.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')
+    const fileChip = '[data-composer-token-kind="file"]'
+    const knowledgeChip = '[data-composer-token-kind="knowledge"]'
+    await waitFor(() => expect(getEditorElement()?.querySelector(fileChip)).toBeInTheDocument())
+
+    mocks.files = []
+    view.rerender(composer('visible'))
+    await waitFor(() => expect(getEditorElement()?.querySelector(fileChip)).not.toBeInTheDocument())
+
+    mocks.selectedKnowledgeBases = [knowledgeBase]
+    view.rerender(composer('visible'))
+    await waitFor(() => expect(getEditorElement()?.querySelector(knowledgeChip)).toBeInTheDocument())
+
+    for (let trip = 0; trip < 2; trip++) {
+      const editor = getEditorElement()!.editor
+      view.rerender(composer('hidden'))
+      await waitFor(() => expect(editor.isDestroyed).toBe(true))
+      view.rerender(composer('visible'))
+      await waitFor(() => {
+        const textbox = getEditorElement()!
+        expect(textbox.querySelectorAll(knowledgeChip)).toHaveLength(1)
+        expect(textbox).not.toHaveTextContent('The user attached knowledge base')
+      })
+    }
+
+    fireEvent.keyDown(getEditorElement()!, { key: 'Enter', code: 'Enter' })
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+    const parts = onSend.mock.calls[0][1]?.userMessageParts ?? []
+    expect(getComposerTextFromParts(parts).trim()).toBe('#kb-1# hello')
+    expect(parts).toContainEqual({ type: 'data-knowledge-scope', data: { baseIds: ['kb-1'] } })
+  })
+
   it('persists the live draft with knowledge tokens, ids, and current files', async () => {
     const knowledgeBase = { id: 'base-1', name: 'Base 1' } as KnowledgeBase
     mocks.knowledgeBases = [knowledgeBase]
@@ -4695,7 +4839,7 @@ describe('ChatComposer', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       status: 'success'
     }
-    render(
+    const { container } = render(
       <QuickPanelProvider>
         <MessageEditingProvider>
           <StartEditingOnMount message={message} parts={[{ type: 'text', text: 'saved text' }]} />
@@ -4703,8 +4847,12 @@ describe('ChatComposer', () => {
         </MessageEditingProvider>
       </QuickPanelProvider>
     )
-    const editor = await screen.findByRole('textbox')
-    await user.click(editor)
+    const editor = await waitFor(() => {
+      const editable = container.querySelector<HTMLElement>('.tiptap[contenteditable="true"]')
+      expect(editable).toBeInTheDocument()
+      return editable!
+    })
+    act(() => editor.focus())
     const target = voiceTargetManager.captureCurrent()
     expect(target).not.toBeNull()
     await user.click(await screen.findByRole('button', { name: 'common.save' }))
