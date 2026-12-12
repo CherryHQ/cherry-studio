@@ -21,10 +21,9 @@ import {
   type CommandSemantics,
   discardsGitWorktree,
   executedCommandWords,
-  findHeredocConsumer,
   interpretCommand,
   isStdinForwardingCat,
-  redirectionTargetsCommand,
+  resolveCommandStdin,
   sharesPipeline
 } from './commandSemantics'
 import { commandPolicySchema, type CommandPolicyRule, type CommandSelector } from './policySchema'
@@ -50,7 +49,6 @@ export interface CommandPolicyDecision {
 const logger = loggerService.withContext('CommandPolicy')
 const defaultSnapshot = commandPolicySchema.safeParse(bundledPolicy)
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash'])
-const OUTPUT_REDIRECT_OPERATORS = new Set(['>', '>>', '>|', '>&', '&>', '&>>'])
 const INTERPRETERS = new Set([
   ...SHELLS,
   'node',
@@ -101,8 +99,17 @@ export function matchesCommandSelector(selector: CommandSelector, command: Comma
   )
 }
 
-function isOutputOnlyRedirection(redirection: CommandRedirection): boolean {
-  return OUTPUT_REDIRECT_OPERATORS.has(redirection.operator) && !/^0+[<>]/.test(redirection.raw.trimStart())
+function interpreterLanguage(executable: string): string {
+  if (SHELLS.has(executable)) return 'bash'
+  return executable === 'pwsh' ? 'powershell' : executable
+}
+
+function readsStdinScript(command: CommandSemantics): boolean {
+  return (
+    !command.inline &&
+    INTERPRETERS.has(command.executable) &&
+    !command.args.some(({ value }) => value !== undefined && value !== '-' && !value.startsWith('-'))
+  )
 }
 
 function appendSource(
@@ -164,62 +171,43 @@ function appendSource(
     analysis.commands.push(node)
     visit(node)
   }
-  const shells = commands.filter(
-    (command) => command.node.range.source === source && SHELLS.has(command.executable) && !command.inline
-  )
-  const directStdinCommands = new Set<ExecutableCommand>()
-  for (const heredoc of parsed.heredocs) {
-    const resolved = findHeredocConsumer(parsed, heredoc)
-    const consumer = resolved && commands.find(({ node }) => node === resolved.node)
-    if (
-      !consumer ||
-      !INTERPRETERS.has(consumer.executable) ||
-      consumer.args.some(({ value }) => value !== undefined && value !== '-' && !value.startsWith('-'))
-    )
-      continue
-    if (heredoc.owner === consumer.node.range.start) directStdinCommands.add(consumer.node)
-    consumer.inline = {
-      language: SHELLS.has(consumer.executable)
-        ? 'bash'
-        : consumer.executable === 'pwsh'
-          ? 'powershell'
-          : consumer.executable,
-      code: heredoc.body,
-      word: { raw: heredoc.body, value: heredoc.body, quoted: heredoc.quoted, range: heredoc.range }
+  for (const command of commands.filter((c) => c.node.range.source === source && readsStdinScript(c))) {
+    const resolved = resolveCommandStdin(parsed, command.node)
+    const language = interpreterLanguage(command.executable)
+    for (const entry of resolved.inlineSources) {
+      const inline =
+        entry.kind === 'heredoc'
+          ? {
+              code: entry.heredoc.body,
+              word: {
+                raw: entry.heredoc.body,
+                value: entry.heredoc.body,
+                quoted: entry.heredoc.quoted,
+                range: entry.heredoc.range
+              },
+              origin: entry.heredoc.range
+            }
+          : entry.redirect.target?.value !== undefined
+            ? { code: entry.redirect.target.value, word: entry.redirect.target, origin: entry.redirect.range }
+            : undefined
+      if (!inline) continue
+      command.inline = { language, code: inline.code, word: inline.word }
+      if (language === 'bash' || language === 'powershell')
+        commands.push(...appendSource(analysis, inline.code, language, depth + 1, inline.origin))
     }
-    if (consumer.inline.language === 'bash' || consumer.inline.language === 'powershell')
-      commands.push(...appendSource(analysis, heredoc.body, consumer.inline.language, depth + 1, heredoc.range))
-  }
-  for (const command of shells) {
-    const pipelineRedirects = parsed.redirections.filter((redirect) =>
-      redirectionTargetsCommand(parsed, redirect, command.node)
+    const stagePeers = commands.filter(
+      (other) => other !== command && other.node.range.source === source && sharesPipeline(other.node, command.node)
     )
-    let hasUnresolvedInput = false
-    for (const redirect of pipelineRedirects) {
-      if (redirect.operator === '<<<') {
-        if (redirect.owner === command.node.range.start) directStdinCommands.add(command.node)
-        if (redirect.target?.value !== undefined) {
-          command.inline = { language: 'bash', code: redirect.target.value, word: redirect.target }
-          commands.push(...appendSource(analysis, redirect.target.value, 'bash', depth + 1, redirect.range))
-        } else {
-          hasUnresolvedInput = true
-        }
-      } else if (!isOutputOnlyRedirection(redirect)) {
-        hasUnresolvedInput = true
-      }
-    }
-    const upstream = commands.filter(
-      (other) =>
-        other !== command &&
-        other.node.range.end <= command.node.range.start &&
-        sharesPipeline(other.node, command.node)
+    const hasBlockedUpstream = stagePeers.some(
+      (other) => other.node.range.end <= command.node.range.start && !isStdinForwardingCat(other)
     )
     if (
-      hasUnresolvedInput ||
-      (!command.inline && commands.some((other) => other !== command && sharesPipeline(other.node, command.node))) ||
-      (command.inline &&
-        !directStdinCommands.has(command.node) &&
-        upstream.some((other) => !isStdinForwardingCat(other)))
+      resolved.hasUnresolved ||
+      (!command.inline &&
+        stagePeers.some(
+          (other) => SHELLS.has(command.executable) || other.node.range.start < command.node.range.start
+        )) ||
+      (command.inline && !resolved.direct && hasBlockedUpstream)
     ) {
       analysis.diagnostics.push({ reason: 'unresolved-interpreter-input', range: command.node.range })
     }
