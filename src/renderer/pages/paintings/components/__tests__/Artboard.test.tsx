@@ -371,6 +371,12 @@ describe('Artboard', () => {
   })
 
   describe('prompt bar', () => {
+    const hasExactText =
+      (expected: string) =>
+      (_content: string, element: Element | null): boolean =>
+        element?.textContent === expected &&
+        Array.from(element.children).every((child) => child.textContent !== expected)
+
     it('shows the recorded model with the requested size alongside returned pixels', () => {
       mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
       render(
@@ -383,7 +389,7 @@ describe('Artboard', () => {
 
       loadDisplayedImage(4096, 2048)
 
-      expect(screen.getByText('Flux Schnell · 1024×1024 → 4096×2048')).toBeVisible()
+      expect(screen.getByText(hasExactText('Flux Schnell · 1024×1024 → 4096×2048'))).toBeVisible()
     })
 
     it('shows matching requested and returned sizes only once without an arrow', () => {
@@ -398,7 +404,7 @@ describe('Artboard', () => {
 
       loadDisplayedImage(4096, 2048)
 
-      expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+      expect(screen.getByText(hasExactText('Flux Schnell · 4096×2048'))).toBeVisible()
       expect(screen.queryByText(/→/)).toBeNull()
     })
 
@@ -414,7 +420,7 @@ describe('Artboard', () => {
 
       loadDisplayedImage(4096, 2048)
 
-      expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+      expect(screen.getByText(hasExactText('Flux Schnell · 4096×2048'))).toBeVisible()
       expect(screen.queryByText(/→/)).toBeNull()
     })
 
@@ -450,7 +456,7 @@ describe('Artboard', () => {
       )
       loadDisplayedImage(4096, 2048)
 
-      expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+      expect(screen.getByText(hasExactText('Flux Schnell · 4096×2048'))).toBeVisible()
       expect(screen.queryByRole('button', { name: '' })).not.toBeInTheDocument()
       expect(screen.queryByRole('dialog', { name: 'common.prompt' })).not.toBeInTheDocument()
     })
@@ -534,6 +540,34 @@ describe('Artboard', () => {
 
       expect(tabEvent.defaultPrevented).toBe(false)
       expect(screen.queryByRole('dialog', { name: 'common.prompt' })).not.toBeInTheDocument()
+    })
+
+    it('protects the prompt slot and Auto size suffix for portrait output', () => {
+      const prompt = 'a portrait'
+      const sizeSuffix = 'Auto → 864×1536'
+      const metadataLabel = `Flux Schnell · ${sizeSuffix}`
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 864 / 1536, sizeLabel: 'Auto' })
+      render(
+        <Artboard
+          painting={makePainting({ prompt })}
+          isLoading={false}
+          outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
+        />
+      )
+      loadDisplayedImage(864, 1536)
+
+      const metadata = screen.getByText(hasExactText(metadataLabel))
+      expect(metadata).toBeVisible()
+      expect(metadata).toHaveAttribute('title', metadataLabel)
+      expect(metadata.textContent).toBe(metadataLabel)
+
+      // In #27359, Auto portrait metadata collapsed the prompt button and overflowed the image edge.
+      expect(screen.getByRole('button', { name: prompt }).parentElement).toHaveClass('min-w-5')
+      expect(metadata).not.toHaveClass('shrink-0')
+      expect(metadata).toHaveClass('min-w-0', 'overflow-hidden')
+      const suffix = Array.from(metadata.children).find((child) => child.textContent?.includes(sizeSuffix))
+      expect(suffix).toHaveClass('shrink-0', 'whitespace-pre')
+      expect(screen.getByText('Flux Schnell')).toHaveClass('min-w-0', 'truncate')
     })
   })
 

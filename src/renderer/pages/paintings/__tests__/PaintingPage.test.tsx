@@ -252,6 +252,11 @@ function loadDisplayedImage(width: number, height: number) {
 }
 
 describe('PaintingPage showcase', () => {
+  const hasExactText =
+    (expected: string) =>
+    (_content: string, element: Element | null): boolean =>
+      element?.textContent === expected && Array.from(element.children).every((child) => child.textContent !== expected)
+
   beforeEach(() => {
     mocks.activeTab = false
     mocks.cancel.mockReset()
@@ -319,13 +324,13 @@ describe('PaintingPage showcase', () => {
     ]
     render(<PaintingPage />)
     loadDisplayedImage(4096, 2048)
-    expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+    expect(screen.getByText(hasExactText('Flux Schnell · 4096×2048'))).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: 'paintings.prompt_dock.expand' }))
     await user.click(screen.getByRole('button', { name: 'select model B' }))
 
     expect(screen.getByTestId('painting-composer')).toHaveAttribute('data-model-id', 'model-b')
-    expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+    expect(screen.getByText(hasExactText('Flux Schnell · 4096×2048'))).toBeVisible()
     expect(screen.queryByText(/Composer Model B/)).not.toBeInTheDocument()
   })
 
