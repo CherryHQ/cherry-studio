@@ -32,7 +32,6 @@ export interface HistoryRecordsController<T> {
   toggleSelection: (id: string, checked: boolean, selectRange?: boolean) => void
   toggleSelectAll: (checked: boolean) => void
   handleBulkDelete: () => Promise<void>
-  handleBulkMove: (targetId: string) => Promise<void>
   handleTogglePin: (item: T) => Promise<void>
 }
 
@@ -59,7 +58,6 @@ export function useHistoryRecordsController<T>({
     sources,
     onBulkDelete,
     onActiveRecordChange,
-    onBulkMove,
     onTogglePin
   } = descriptor
 
@@ -185,20 +183,6 @@ export function useHistoryRecordsController<T>({
     }
   }, [activeRecordId, getId, onActiveRecordChange, onBulkDelete, selectedDeletableIds, timeSorted])
 
-  const handleBulkMove = useCallback(
-    async (targetId: string) => {
-      const ids = selectedIds
-      if (ids.length === 0 || !onBulkMove) return
-
-      const movedIds = await onBulkMove(targetId, ids)
-      if (!movedIds) return
-
-      const movedIdSet = new Set(movedIds)
-      setSelectedIds((current) => current.filter((id) => !movedIdSet.has(id)))
-    },
-    [onBulkMove, selectedIds]
-  )
-
   return {
     searchText,
     setSearchText,
@@ -216,7 +200,6 @@ export function useHistoryRecordsController<T>({
     toggleSelection,
     toggleSelectAll,
     handleBulkDelete,
-    handleBulkMove,
     handleTogglePin
   }
 }

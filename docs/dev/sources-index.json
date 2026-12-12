@@ -195,7 +195,7 @@
     },
     {
       "path": "docs/dev/references/chat/message-tree.md",
-      "sources": ["src/main/data/db/schemas/message.ts","src/main/data/services/MessageService.ts","src/renderer/components/chat/flow"]
+      "sources": ["src/main/data/db/schemas/message.ts","src/main/data/services/MessageService.ts"]
     },
     {
       "path": "docs/dev/references/chat/README.md",

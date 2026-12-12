@@ -2,12 +2,10 @@ import { lazy, type ReactNode, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Skeleton } from '@cherrystudio/ui'
-import type { Topic as RendererTopic } from '@renderer/types/topic'
 
 import type { HistoryRecordsMode } from './historyRecordsTypes'
 
 const AgentHistoryRecords = lazy(() => import('./AgentHistoryRecords'))
-const AssistantHistoryRecords = lazy(() => import('./AssistantHistoryRecords'))
 
 function HistoryRecordsLoading({ toolbarLeading }: { toolbarLeading?: ReactNode }) {
   const { t } = useTranslation()
@@ -25,29 +23,17 @@ function HistoryRecordsLoading({ toolbarLeading }: { toolbarLeading?: ReactNode 
   )
 }
 
-interface HistoryRecordsViewBaseProps {
+interface HistoryRecordsViewProps {
   mode: HistoryRecordsMode
   open: boolean
   activeRecordId?: string | null
   onClose: () => void
+  onRecordSelect?: (sessionId: string) => void
+  onActiveRecordChange?: (sessionId: string | null) => void
+  /** Active while History is permanently deleting `id`; `null` after that attempt settles. */
+  onLocalPermanentDeletePendingChange?: (id: string | null) => void
   toolbarLeading?: ReactNode
 }
-
-type HistoryRecordsViewProps =
-  | (HistoryRecordsViewBaseProps & {
-      mode: 'assistant'
-      onRecordSelect?: (topic: RendererTopic) => void
-      onActiveRecordChange?: (topic: RendererTopic | null) => void
-      /** Active while History is permanently deleting `id`; `null` after that attempt settles. */
-      onLocalPermanentDeletePendingChange?: (id: string | null) => void
-    })
-  | (HistoryRecordsViewBaseProps & {
-      mode: 'agent'
-      onRecordSelect?: (sessionId: string) => void
-      onActiveRecordChange?: (sessionId: string | null) => void
-      /** Active while History is permanently deleting `id`; `null` after that attempt settles. */
-      onLocalPermanentDeletePendingChange?: (id: string | null) => void
-    })
 
 const HistoryRecordsView = (props: HistoryRecordsViewProps) => {
   if (!props.open) return null
@@ -55,25 +41,14 @@ const HistoryRecordsView = (props: HistoryRecordsViewProps) => {
   return (
     <div className="flex min-h-0 flex-1 bg-card [-webkit-app-region:none]" data-testid="history-records-view">
       <Suspense fallback={<HistoryRecordsLoading toolbarLeading={props.toolbarLeading} />}>
-        {props.mode === 'assistant' ? (
-          <AssistantHistoryRecords
-            activeRecordId={props.activeRecordId}
-            onClose={props.onClose}
-            onRecordSelect={props.onRecordSelect}
-            onActiveRecordChange={props.onActiveRecordChange}
-            onLocalPermanentDeletePendingChange={props.onLocalPermanentDeletePendingChange}
-            toolbarLeading={props.toolbarLeading}
-          />
-        ) : (
-          <AgentHistoryRecords
-            activeRecordId={props.activeRecordId}
-            onClose={props.onClose}
-            onRecordSelect={props.onRecordSelect}
-            onActiveRecordChange={props.onActiveRecordChange}
-            onLocalPermanentDeletePendingChange={props.onLocalPermanentDeletePendingChange}
-            toolbarLeading={props.toolbarLeading}
-          />
-        )}
+        <AgentHistoryRecords
+          activeRecordId={props.activeRecordId}
+          onClose={props.onClose}
+          onRecordSelect={props.onRecordSelect}
+          onActiveRecordChange={props.onActiveRecordChange}
+          onLocalPermanentDeletePendingChange={props.onLocalPermanentDeletePendingChange}
+          toolbarLeading={props.toolbarLeading}
+        />
       </Suspense>
     </div>
   )

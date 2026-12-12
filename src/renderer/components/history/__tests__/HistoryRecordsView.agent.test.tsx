@@ -118,24 +118,6 @@ vi.mock('@renderer/components/resourceCatalog/selectors', () => ({
         ))}
       </div>
     )
-  },
-  AssistantSelector: ({ additionalItems = [], onChange, trigger, value }: any) => {
-    const assistants = hookMocks.useAssistants()?.assistants ?? []
-    const items = [
-      ...assistants.map((assistant: { id: string; name: string }) => ({ id: assistant.id, name: assistant.name })),
-      ...additionalItems
-    ]
-
-    return (
-      <div>
-        {trigger}
-        {items.map((item: { id: string; name: string }) => (
-          <button type="button" key={item.id} aria-pressed={item.id === value} onClick={() => onChange(item.id)}>
-            {item.name}
-          </button>
-        ))}
-      </div>
-    )
   }
 }))
 

@@ -1,11 +1,10 @@
 /**
- * Topic data layer — three tiers in one module:
+ * Topic data layer — two tiers in one module:
  *
  *  1. Pure / non-React helpers — `mapApiTopicToRendererTopic`,
  *     `getTopicById` and topic-rename cache helpers.
  *  2. DataApi tier — raw SQLite-backed queries/mutations
  *     (`useTopics` / `useTopicById` / `useTopicMutations` / `useTopicAutoRenameSync`).
- *  3. Composed hook — `useActiveTopic`.
  *
  * Returns the canonical {@link Topic} entity straight from SQLite. The
  * transitional {@link mapApiTopicToRendererTopic} helper bridges to the v1
@@ -31,10 +30,8 @@ import {
 import { loggerService } from '@logger'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic as RendererTopic } from '@renderer/types/topic'
 import { conversationListSortQuery, getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
-import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { CreateTopicDto, DeleteTopicsResult, UpdateTopicDto } from '@shared/data/api/schemas/topics'
 import type { ConversationListSort } from '@shared/data/types/conversationList'
@@ -523,99 +520,4 @@ export function useTopicAutoRenameSync() {
   const invalidate = useInvalidateCache()
 
   useIpcOn('ai.topic.auto_renamed', ({ topicId }) => void invalidate(['/topics', `/topics/${topicId}`]))
-}
-
-// ─── Tier 3: composed hook ────────────────────────────────────────────────
-
-export type ActiveTopicSource = 'query' | 'pending' | 'none'
-
-export interface UseActiveTopicOptions {
-  /** Optimistic / pending Topic (e.g. just-created temp topic not yet in list) */
-  initialTopic?: RendererTopic
-  /** External source of truth for active topic id (HomePage drives from URL). */
-  activeTopicId: string | null
-  /** Write back when initialTopic or setActiveTopic fires. */
-  setActiveTopicId: (id: string | null) => void
-}
-
-export function useActiveTopic({ initialTopic, activeTopicId, setActiveTopicId }: UseActiveTopicOptions) {
-  // Resolve the active topic by id (like `useActiveSession`) rather than scanning the
-  // loadAll `/topics` list. The entry route chooses the id without waiting for topic
-  // history pagination; this hook then loads only that active row while the rail keeps
-  // its own loadAll source.
-  const {
-    topic: apiActiveTopic,
-    isLoading: isActiveTopicQueryLoading,
-    error
-  } = useTopicById(activeTopicId || undefined)
-  // NOT_FOUND is authoritative even if SWR still exposes cached data or a matching optimistic
-  // topic. Otherwise cross-window deletion can strand HomePage on a stale active topic.
-  const isNotFound = isDataApiNotFoundError(error)
-  const queryTopic = useMemo<RendererTopic | undefined>(
-    () =>
-      !isNotFound && activeTopicId && apiActiveTopic?.id === activeTopicId
-        ? mapApiTopicToRendererTopic(apiActiveTopic)
-        : undefined,
-    [activeTopicId, apiActiveTopic, isNotFound]
-  )
-  // Holds the last Topic object passed to setActiveTopic, used as fallback while the
-  // by-id query for the newly-selected topic is still resolving.
-  const [pendingTopic, setPendingTopic] = useState<RendererTopic | undefined>(() => initialTopic ?? undefined)
-  const hasAppliedInitialTopicRef = useRef(false)
-
-  useEffect(() => {
-    if (!initialTopic) return
-    setPendingTopic((prev) => prev ?? initialTopic)
-    if (hasAppliedInitialTopicRef.current) return
-
-    hasAppliedInitialTopicRef.current = true
-    if (activeTopicId !== initialTopic.id) setActiveTopicId(initialTopic.id)
-  }, [activeTopicId, initialTopic, setActiveTopicId])
-
-  const activeTopic = useMemo<RendererTopic | undefined>(() => {
-    if (isNotFound) return undefined
-    if (!activeTopicId) return pendingTopic
-    if (queryTopic) return queryTopic
-    if (pendingTopic?.id === activeTopicId) return pendingTopic
-    return undefined
-  }, [activeTopicId, isNotFound, pendingTopic, queryTopic])
-
-  // Where the active topic resolved from. 'query' = persisted (fetched by id);
-  // 'pending' = optimistic / temporary topic not yet persisted. Mirrors
-  // `useActiveSession`'s `sessionSource` so callers can gate "last used" writes
-  // to persisted topics only.
-  const topicSource: ActiveTopicSource = useMemo(() => {
-    if (!activeTopic) return 'none'
-    if (queryTopic?.id === activeTopic.id) return 'query'
-    if (pendingTopic?.id === activeTopic.id) return 'pending'
-    return 'none'
-  }, [activeTopic, pendingTopic, queryTopic])
-
-  const setActiveTopic = useCallback(
-    (next: RendererTopic) => {
-      setActiveTopicId(next.id)
-      setPendingTopic(next)
-    },
-    [setActiveTopicId]
-  )
-
-  // Clear the active topic entirely. Both `activeTopicId` and the in-memory `pendingTopic`
-  // fallback must be reset, otherwise `activeTopic` would keep resolving to the stale pending
-  // object. Used by post-delete replacement paths that must not strand the view on a topic that
-  // was just deleted when creating its replacement fails.
-  const clearActiveTopic = useCallback(() => {
-    setPendingTopic(undefined)
-    setActiveTopicId(null)
-  }, [setActiveTopicId])
-
-  useEffect(() => {
-    if (activeTopic) {
-      void EventEmitter.emit(EVENT_NAMES.CHANGE_TOPIC, activeTopic)
-    }
-  }, [activeTopic])
-
-  // Mirror `useActiveSession`: once the topic resolves (from the by-id query or the
-  // pending fallback) we are no longer loading, even while a background revalidation runs.
-  const isLoading = !activeTopic && isActiveTopicQueryLoading
-  return { activeTopic, setActiveTopic, clearActiveTopic, isLoading, error, topicSource }
 }
