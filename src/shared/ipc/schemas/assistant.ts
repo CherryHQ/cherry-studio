@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { CherryIpOutfitIdSchema } from '@shared/avatar/cherryIpPresets'
+import { CherryIpColorIdSchema, CherryIpOutfitIdSchema } from '@shared/avatar/cherryIpPresets'
 import { AssistantIdSchema } from '@shared/data/types/assistant'
 
 import { defineRoute } from '../define'
@@ -13,7 +13,11 @@ export const assistantRequestSchemas = {
       avatar: z.discriminatedUnion('kind', [
         z.strictObject({ kind: z.literal('image'), data: ImageBytesSchema }),
         z.strictObject({ kind: z.literal('emoji'), emoji: z.emoji() }),
-        z.strictObject({ kind: z.literal('preset'), preset: CherryIpOutfitIdSchema }),
+        z.strictObject({
+          kind: z.literal('preset'),
+          preset: CherryIpOutfitIdSchema,
+          color: CherryIpColorIdSchema.optional()
+        }),
         z.strictObject({ kind: z.literal('default') })
       ])
     }),

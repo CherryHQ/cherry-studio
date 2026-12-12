@@ -1,20 +1,29 @@
-import { Check, Dices } from 'lucide-react'
+import { Dices } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { type UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CHERRY_IP_OUTFITS, CherryIpAvatar, pickRandomCherryIpOutfit } from '@renderer/components/Avatar/CherryIpAvatar'
+import {
+  CHERRY_IP_COLORS,
+  CHERRY_IP_OUTFITS,
+  CherryIpAvatar,
+  pickRandomCherryIpOutfit
+} from '@renderer/components/Avatar/CherryIpAvatar'
 import { AvatarPicker } from '@renderer/components/resourceCatalog/dialogs/components/AvatarPicker'
 import { prepareAvatarImage } from '@renderer/components/resourceCatalog/dialogs/components/prepareAvatarImage'
 import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
 import { blobToDataUrl } from '@renderer/utils/image'
 import {
+  CHERRY_IP_COLOR_IDS,
   CHERRY_IP_OUTFIT_IDS,
+  type CherryIpColorId,
   type CherryIpOutfitId,
-  parseCherryIpAvatar,
+  DEFAULT_CHERRY_IP_COLOR,
+  DEFAULT_CHERRY_IP_OUTFIT,
+  parseCherryIpAvatarSpec,
   tagCherryIpAvatar
 } from '@shared/avatar/cherryIpPresets'
 
@@ -48,7 +57,9 @@ export function CreateAvatarPicker({
   const [avatar, avatarImage] = useWatch({ control: form.control, name: ['avatar', 'avatarImage'] })
   const mountedRef = useRef(true)
   const isZh = i18n?.language?.toLowerCase().startsWith('zh') ?? false
-  const selectedPreset = avatarImage ? undefined : parseCherryIpAvatar(avatar)
+  const parsedSpec = parseCherryIpAvatarSpec(avatar)
+  const selectedPreset = parsedSpec?.outfit
+  const selectedColor: CherryIpColorId = parsedSpec?.color ?? DEFAULT_CHERRY_IP_COLOR
 
   useEffect(() => {
     mountedRef.current = true
@@ -79,9 +90,13 @@ export function CreateAvatarPicker({
     }
   }
 
-  const selectPreset = (outfit: CherryIpOutfitId, keepOpen = false) => {
-    form.setValue('avatar', tagCherryIpAvatar(outfit), { shouldDirty: true })
+  const selectAvatar = (value: string) => {
+    form.setValue('avatar', value, { shouldDirty: true, shouldTouch: true })
     form.setValue('avatarImage', null, { shouldDirty: true })
+  }
+
+  const selectPreset = (outfit: CherryIpOutfitId, keepOpen = false, color: CherryIpColorId = selectedColor) => {
+    selectAvatar(tagCherryIpAvatar(outfit, color))
     if (!keepOpen) setOpen(false)
   }
 
@@ -91,12 +106,10 @@ export function CreateAvatarPicker({
       emoji={avatar || fallbackAvatar}
       imageSrc={avatarImage?.previewUrl}
       selectedPreset={selectedPreset}
+      selectedColor={selectedColor}
       open={open}
       onOpenChange={setOpen}
-      onEmojiChange={(emoji) => {
-        form.setValue('avatar', emoji, { shouldDirty: true })
-        form.setValue('avatarImage', null, { shouldDirty: true })
-      }}
+      onEmojiChange={selectAvatar}
       onPresetSelect={selectPreset}
       onUpload={(file) => void upload(file)}
       onReset={() => {
@@ -113,49 +126,69 @@ export function CreateAvatarPicker({
   return (
     <div className="flex w-full flex-col items-center gap-2">
       {picker}
-      <div className="flex w-full items-center gap-1.5 rounded-xl border border-border/70 bg-muted/30 px-2 py-1.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {CHERRY_IP_OUTFIT_IDS.map((outfitId) => {
-            const meta = CHERRY_IP_OUTFITS[outfitId]
-            const label = isZh ? meta.nameZh : meta.nameEn
-            const selected = selectedPreset === outfitId
-            return (
-              <Tooltip key={outfitId} content={label}>
+      <div className="flex w-full flex-col gap-2 rounded-xl border border-border/70 bg-muted/30 px-2.5 py-2">
+        <div className="flex w-full items-center justify-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-center gap-1.5 py-0.5">
+            {CHERRY_IP_OUTFIT_IDS.map((outfitId) => {
+              const meta = CHERRY_IP_OUTFITS[outfitId]
+              const label = isZh ? meta.nameZh : meta.nameEn
+              const selected = !avatarImage && selectedPreset === outfitId
+              return (
                 <button
+                  key={outfitId}
                   type="button"
                   disabled={display.disabled || pending}
                   aria-label={label}
                   aria-pressed={selected}
-                  onClick={() => selectPreset(outfitId)}
+                  onClick={() => selectPreset(outfitId, false, selectedColor)}
                   className={cn(
-                    'relative shrink-0 rounded-[26%] p-0.5 transition-all hover:scale-105',
-                    selected
-                      ? 'ring-2 ring-primary ring-offset-1 ring-offset-background'
-                      : 'opacity-85 hover:opacity-100'
+                    'relative shrink-0 cursor-pointer rounded-xl p-1 transition-all hover:bg-muted',
+                    selected ? 'bg-muted ring-1 ring-border-strong' : 'opacity-85 hover:opacity-100'
                   )}>
-                  <CherryIpAvatar outfit={outfitId} size={30} shape="square" animated={false} />
-                  {selected ? (
-                    <span className="absolute -right-0.5 -bottom-0.5 flex size-3.5 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                      <Check className="size-2" aria-hidden />
-                    </span>
-                  ) : null}
+                  <CherryIpAvatar outfit={outfitId} color={selectedColor} size={30} shape="square" animated={false} />
                 </button>
+              )
+            })}
+          </div>
+          <Tooltip content={t('library.config.dialogs.create.avatar_random')}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              disabled={display.disabled || pending}
+              aria-label={t('library.config.dialogs.create.avatar_random')}
+              onClick={() => selectPreset(pickRandomCherryIpOutfit(selectedPreset))}
+              className="size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
+              <Dices className="size-3.5" aria-hidden />
+            </Button>
+          </Tooltip>
+        </div>
+        <div
+          className="flex items-center justify-center gap-2.5 border-t border-border/60 pt-2"
+          role="group"
+          aria-label={isZh ? '头像配色' : 'Avatar color'}>
+          {CHERRY_IP_COLOR_IDS.map((colorId) => {
+            const colorMeta = CHERRY_IP_COLORS[colorId]
+            const colorLabel = isZh ? colorMeta.nameZh : colorMeta.nameEn
+            const isColorSelected = selectedColor === colorId
+            return (
+              <Tooltip key={colorId} content={colorLabel}>
+                <button
+                  type="button"
+                  disabled={display.disabled || pending}
+                  aria-label={colorLabel}
+                  aria-pressed={isColorSelected}
+                  onClick={() => selectPreset(selectedPreset ?? DEFAULT_CHERRY_IP_OUTFIT, false, colorId)}
+                  style={{ backgroundColor: colorMeta.swatch }}
+                  className={cn(
+                    'size-5 cursor-pointer rounded-full transition-transform hover:scale-110',
+                    isColorSelected && 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
+                  )}
+                />
               </Tooltip>
             )
           })}
         </div>
-        <Tooltip content={t('library.config.dialogs.create.avatar_random')}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            disabled={display.disabled || pending}
-            aria-label={t('library.config.dialogs.create.avatar_random')}
-            onClick={() => selectPreset(pickRandomCherryIpOutfit(selectedPreset))}
-            className="size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
-            <Dices className="size-3.5" aria-hidden />
-          </Button>
-        </Tooltip>
       </div>
     </div>
   )

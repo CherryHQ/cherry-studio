@@ -71,6 +71,7 @@ export function renderAssistantEntityIcon(
       src={assistant.avatarSrc}
       alt=""
       size={size}
+      animated={false}
       className="rounded-full object-cover"
       fallback={renderFallbackAssistantIcon(assistant.emoji, size, fallbackGlyphSize)}
     />
@@ -104,6 +105,7 @@ export function renderAgentEntityIcon(
       src={agent?.avatarSrc}
       alt=""
       size={size}
+      animated={false}
       className="rounded-full object-cover"
       fallback={<EmojiIcon emoji={agentEmoji} size={size} />}
     />

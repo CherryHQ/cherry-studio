@@ -41,6 +41,7 @@ import {
   getToolCitationExport
 } from '@renderer/utils/message/find'
 import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+import { isCherryIpAvatar } from '@shared/avatar/cherryIpPresets'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
@@ -227,7 +228,7 @@ const getRoleText = async (
     return '🤖 System'
   } else {
     // Prefer the frozen producing author (survives rename/delete); fall back to the generic label.
-    const emoji = author?.emoji || '🤖'
+    const emoji = author?.emoji && !isCherryIpAvatar(author.emoji) ? author.emoji : '🤖'
     const authorLabel = author?.name || 'Assistant'
     let assistantText = `${emoji} `
     if (showModelNameInMarkdown && modelName) {

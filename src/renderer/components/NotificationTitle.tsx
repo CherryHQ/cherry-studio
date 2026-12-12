@@ -1,5 +1,5 @@
-import { EmojiIcon } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
+import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { DEFAULT_ASSISTANT_EMOJI } from '@shared/data/presets/defaultAssistant'
 import type { NotificationRecord } from '@shared/data/types/notification'
@@ -11,7 +11,7 @@ function NotificationIdentity({ name, emoji }: { name: string; emoji: string }) 
     <span
       className="flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground"
       title={name}>
-      <EmojiIcon emoji={emoji} size={14} className="shrink-0" />
+      <AvatarGlyph emoji={emoji} size={14} className="shrink-0" />
       <span className="truncate">{name}</span>
     </span>
   )

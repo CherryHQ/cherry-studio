@@ -1,7 +1,14 @@
-import { memo, type ReactNode, useEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef } from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CHERRY_IP_OUTFIT_IDS, type CherryIpOutfitId } from '@shared/avatar/cherryIpPresets'
+import { useTheme } from '@renderer/hooks/useTheme'
+import {
+  CHERRY_IP_OUTFIT_IDS,
+  type CherryIpColorId,
+  type CherryIpOutfitId,
+  DEFAULT_CHERRY_IP_COLOR
+} from '@shared/avatar/cherryIpPresets'
+import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
 export const CHERRY_IP_STATES = [
   'idle',
@@ -42,119 +49,198 @@ export interface CherryIpOutfitMeta {
 }
 
 export const CHERRY_IP_OUTFITS: Record<CherryIpOutfitId, CherryIpOutfitMeta> = {
-  // Tech & Internet Professions
-  pm: { id: 'pm', nameZh: '产品经理', nameEn: 'PM', tagZh: '挂绳工牌 · 休闲西装领', tagEn: 'Lanyard badge & blazer' },
-  designer: {
-    id: 'designer',
-    nameZh: 'UI 设计师',
-    nameEn: 'Designer',
-    tagZh: '极简黑高领 · 触控笔',
-    tagEn: 'Turtleneck & stylus'
+  sprout: {
+    id: 'sprout',
+    nameZh: '双叶小芽',
+    nameEn: 'Sprout',
+    tagZh: '头顶双叶轻摆 · 小脚交替起落',
+    tagEn: 'Swaying twin leaves & tiny steps'
   },
-  ailab: {
-    id: 'ailab',
-    nameZh: 'AI 研究员',
-    nameEn: 'AI Lab',
-    tagZh: '额头护目镜 · 实验白褂',
-    tagEn: 'Goggles & lab coat'
+  flame: {
+    id: 'flame',
+    nameZh: '卷卷火苗',
+    nameEn: 'Ember',
+    tagZh: '一簇弯弯的火苗 · 随速度拉长',
+    tagEn: 'Curled flame that stretches with speed'
   },
-  analyst: {
-    id: 'analyst',
-    nameZh: '数据分析',
-    nameEn: 'Analyst',
-    tagZh: '金丝圆镜 · 衬衫领带',
-    tagEn: 'Round glasses & tie'
+  whale: {
+    id: 'whale',
+    nameZh: '喷水小鲸',
+    nameEn: 'Splash',
+    tagZh: '鲸尾上下轻拍 · 水花错落跳动',
+    tagEn: 'Flapping tail & bouncing water drops'
   },
-  growth: {
-    id: 'growth',
-    nameZh: '运营增长',
-    nameEn: 'Growth',
-    tagZh: '活力橙棒球帽 · 潮领',
-    tagEn: 'Orange cap & collar'
+  orbit: {
+    id: 'orbit',
+    nameZh: '星环小豆',
+    nameEn: 'Orbit',
+    tagZh: '一圈倾斜的星环 · 绕着脸轻摇',
+    tagEn: 'Tilted planetary ring swaying gently'
   },
-  qa: { id: 'qa', nameZh: '测试工程师', nameEn: 'QA', tagZh: '警戒发带 · 绿色对勾', tagEn: 'Caution band & check' },
-  secops: {
-    id: 'secops',
-    nameZh: '运维安全',
-    nameEn: 'SecOps',
-    tagZh: '安全盾牌帽 · 战术立领',
-    tagEn: 'Shield cap & zip collar'
+  spirit: {
+    id: 'spirit',
+    nameZh: '灵动飘尾',
+    nameEn: 'Spirit',
+    tagZh: '非对称圆顶 · 灵动小缺口尾',
+    tagEn: 'Asymmetric dome & playful notched tail'
   },
-  creator: {
-    id: 'creator',
-    nameZh: '自媒体博主',
-    nameEn: 'Creator',
-    tagZh: '主播麦 · 撞色潮卫衣',
-    tagEn: 'Streamer mic & hoodie'
+  ghost: {
+    id: 'ghost',
+    nameZh: '波浪幽灵',
+    nameEn: 'Ghost',
+    tagZh: '经典拱顶 · 三瓣飘动裙摆',
+    tagEn: 'Classic dome & three-wave skirt'
   },
-  support: {
-    id: 'support',
-    nameZh: '智能客服',
-    nameEn: 'Support',
-    tagZh: '天蓝耳麦 · 温柔领结',
-    tagEn: 'Headset & ribbon bow'
+  spark: {
+    id: 'spark',
+    nameZh: '四角星灵',
+    nameEn: 'AI Spark',
+    tagZh: '胖圆星芒 · AI 灵感符号',
+    tagEn: 'Plump four-point AI spark'
   },
-  founder: {
-    id: 'founder',
-    nameZh: '创业者',
-    nameEn: 'Founder',
-    tagZh: '深灰西装 · 红领带口袋巾',
-    tagEn: 'Suit & red tie'
+  mochi: {
+    id: 'mochi',
+    nameZh: '麻薯软糖',
+    nameEn: 'Mochi Gum',
+    tagZh: 'Q 弹布丁梯形 · 软萌果冻感',
+    tagEn: 'Bouncy pudding silhouette'
   },
-  // Enterprise & Cross-Industry Roles
-  legal: { id: 'legal', nameZh: '法务', nameEn: 'Legal', tagZh: '黑法袍白双领 · 金天平', tagEn: 'Robe & scales pin' },
-  hr: { id: 'hr', nameZh: '招聘 HR', nameEn: 'Recruiter', tagZh: '柔紫西装 · 丝巾绿徽章', tagEn: 'Blazer & silk bow' },
-  procurement: {
-    id: 'procurement',
-    nameZh: '采购',
-    nameEn: 'Procurement',
-    tagZh: '工装马甲 · 橙色清单标',
-    tagEn: 'Utility vest & clipboard'
+  visor: {
+    id: 'visor',
+    nameZh: '机甲小豆',
+    nameEn: 'Bot Pod',
+    tagZh: '胶囊机身 · 悬浮双耳信号灯',
+    tagEn: 'Capsule pod & antenna beacon'
   },
-  finance: {
-    id: 'finance',
-    nameZh: '财务',
-    nameEn: 'Finance',
-    tagZh: '墨绿马甲 · 半框镜金夹',
-    tagEn: 'Emerald vest & browline'
+  fox: {
+    id: 'fox',
+    nameZh: '极简小狐',
+    nameEn: 'Minimal Kit',
+    tagZh: '尖耳与摇摆扁平尾',
+    tagEn: 'Pointed ears & wagging tail'
   },
-  sales: {
-    id: 'sales',
-    nameZh: '销售 BD',
-    nameEn: 'Sales',
-    tagZh: '宝蓝西装 · 金领带星章',
-    tagEn: 'Blue suit & gold tie'
+  cloud: {
+    id: 'cloud',
+    nameZh: '云朵精灵',
+    nameEn: 'Cloud Puff',
+    tagZh: '五瓣蓬松云团',
+    tagEn: 'Fluffy five-lobe cloud puff'
+  }
+}
+
+export interface CherryIpColorMeta {
+  id: CherryIpColorId
+  nameZh: string
+  nameEn: string
+  swatch: string
+  body: string
+  eye: string
+  prop: string
+  blush: string
+  darkBody?: string
+  darkEye?: string
+}
+
+export const CHERRY_IP_COLORS: Record<CherryIpColorId, CherryIpColorMeta> = {
+  cherry: {
+    id: 'cherry',
+    nameZh: '樱桃红',
+    nameEn: 'Cherry',
+    swatch: '#F43F5E',
+    body: '#F43F5E',
+    eye: '#FFFDF7',
+    prop: '#FB7185',
+    blush: '#FF9EB5'
   },
-  doctor: {
-    id: 'doctor',
-    nameZh: '医疗健康',
-    nameEn: 'Doctor',
-    tagZh: '白大褂 · 挂脖听诊器',
-    tagEn: 'Lab coat & stethoscope'
+  cobalt: {
+    id: 'cobalt',
+    nameZh: '钴蓝',
+    nameEn: 'Cobalt',
+    swatch: '#3B6EF6',
+    body: '#3B6EF6',
+    eye: '#FFFFFF',
+    prop: '#60A5FA',
+    blush: '#93C5FD'
   },
-  // Classic & Fun Outfits
-  coder: { id: 'coder', nameZh: '极客', nameEn: 'Coder', tagZh: '粗框眼镜 · 卫衣抽绳', tagEn: 'Glasses & hoodie' },
-  none: { id: 'none', nameZh: '原版素体', nameEn: 'Classic', tagZh: '纯净樱桃造型', tagEn: 'Classic cherry' },
-  astro: { id: 'astro', nameZh: '宇航员', nameEn: 'Astro', tagZh: '太空头盔 · 宇航领环', tagEn: 'Space helmet' },
-  artist: { id: 'artist', nameZh: '画家', nameEn: 'Artist', tagZh: '鹅黄贝雷帽 · 领巾', tagEn: 'Beret & scarf' },
-  chef: { id: 'chef', nameZh: '大厨', nameEn: 'Chef', tagZh: '白高帽 · 小领结', tagEn: 'Toque & bow tie' },
-  wizard: { id: 'wizard', nameZh: '魔法师', nameEn: 'Mage', tagZh: '星空巫师帽 · 披风', tagEn: 'Wizard hat & cape' },
-  detective: {
-    id: 'detective',
-    nameZh: '侦探',
-    nameEn: 'Sherlock',
-    tagZh: '卡其猎鹿帽 · 翻领',
-    tagEn: 'Deerstalker cap'
+  ink: {
+    id: 'ink',
+    nameZh: '极简黑',
+    nameEn: 'Ink',
+    swatch: '#18181B',
+    body: '#18181B',
+    eye: '#FFFFFF',
+    prop: '#F43F5E',
+    blush: '#FB7185',
+    darkBody: '#F3F4F6',
+    darkEye: '#18181B'
   },
-  pirate: { id: 'pirate', nameZh: '海盗', nameEn: 'Pirate', tagZh: '船长帽 · 红领巾', tagEn: 'Captain hat' },
-  royal: { id: 'royal', nameZh: '小国王', nameEn: 'Royal', tagZh: '三尖皇冠 · 绒边披风', tagEn: 'Crown & cape' },
-  ninja: { id: 'ninja', nameZh: '忍者', nameEn: 'Ninja', tagZh: '银牌护额 · 飘带', tagEn: 'Headband & ribbon' },
-  music: { id: 'music', nameZh: '音乐人', nameEn: 'Music', tagZh: '头戴耳机 · 薄荷耳罩', tagEn: 'Headphones' },
-  cool: { id: 'cool', nameZh: '潮酷墨镜', nameEn: 'Cool', tagZh: '半透墨镜 · 金链', tagEn: 'Shades & chain' },
-  kitty: { id: 'kitty', nameZh: '小猫咪', nameEn: 'Kitty', tagZh: '猫耳发箍 · 小铃铛', tagEn: 'Cat ears & bell' },
-  frog: { id: 'frog', nameZh: '小青蛙', nameEn: 'Frog', tagZh: '青蛙眼罩 · 绿围嘴', tagEn: 'Frog headband' },
-  bot: { id: 'bot', nameZh: '机器人', nameEn: 'Bot', tagZh: '信号天线 · 科技领', tagEn: 'Antenna & LEDs' },
-  imp: { id: 'imp', nameZh: '小恶魔', nameEn: 'Imp', tagZh: '尖尖恶魔角 · 蝙蝠领', tagEn: 'Horns & bat collar' }
+  emerald: {
+    id: 'emerald',
+    nameZh: '薄荷绿',
+    nameEn: 'Emerald',
+    swatch: '#10B981',
+    body: '#10B981',
+    eye: '#FFFFFF',
+    prop: '#34D399',
+    blush: '#6EE7B7'
+  },
+  amber: {
+    id: 'amber',
+    nameZh: '琥珀橙',
+    nameEn: 'Amber',
+    swatch: '#F59E0B',
+    body: '#F59E0B',
+    eye: '#FFFFFF',
+    prop: '#FBBF24',
+    blush: '#FDE68A'
+  },
+  violet: {
+    id: 'violet',
+    nameZh: '电光紫',
+    nameEn: 'Violet',
+    swatch: '#8B5CF6',
+    body: '#8B5CF6',
+    eye: '#FFFFFF',
+    prop: '#A78BFA',
+    blush: '#C4B5FD'
+  },
+  cyan: {
+    id: 'cyan',
+    nameZh: '晴空青',
+    nameEn: 'Cyan',
+    swatch: '#06B6D4',
+    body: '#06B6D4',
+    eye: '#FFFFFF',
+    prop: '#22D3EE',
+    blush: '#67E8F9'
+  },
+  pink: {
+    id: 'pink',
+    nameZh: '蜜桃粉',
+    nameEn: 'Pink',
+    swatch: '#EC4899',
+    body: '#EC4899',
+    eye: '#FFFFFF',
+    prop: '#F472B6',
+    blush: '#FBCFE8'
+  }
+}
+
+interface ResolvedPalette {
+  body: string
+  eye: string
+  prop: string
+  blush: string
+}
+
+function resolvePalette(color: CherryIpColorId, isDark: boolean): ResolvedPalette {
+  const meta = CHERRY_IP_COLORS[color] ?? CHERRY_IP_COLORS[DEFAULT_CHERRY_IP_COLOR]
+  return {
+    body: isDark && meta.darkBody ? meta.darkBody : meta.body,
+    eye: isDark && meta.darkEye ? meta.darkEye : meta.eye,
+    prop: meta.prop,
+    blush: meta.blush
+  }
 }
 
 export function pickRandomCherryIpOutfit(current?: CherryIpOutfitId): CherryIpOutfitId {
@@ -162,9 +248,15 @@ export function pickRandomCherryIpOutfit(current?: CherryIpOutfitId): CherryIpOu
   return pool[Math.floor(Math.random() * pool.length)]
 }
 
-// =========================================================================
-// 1. Unified 4-Segment Closed Cubic Bezier Geometry Engine (Classic Flat)
-// =========================================================================
+// ============================================================================
+// Core geometry, palettes & closed-form spring motion (from minimal-face.html)
+// ============================================================================
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+const GLOBAL_STIFFNESS = 200
+const GLOBAL_DAMPING = 16
+const GLOBAL_ENERGY = 1.0
+
 function makeOval(rx: number, ry: number): number[] {
   const k = 0.55228
   const kx = rx * k
@@ -178,7 +270,7 @@ function makePill(rx: number, ry: number, sq = 0.88): number[] {
   return [0, -ry, kx, -ry, rx, -ky, rx, 0, rx, ky, kx, ry, 0, ry, -kx, ry, -rx, ky, -rx, 0, -rx, -ky, -kx, -ry]
 }
 
-function pathFrom24(p: number[], ox = 0, oy = 0, sx = 1, sy = 1): string {
+function pathFrom24(p: readonly number[], ox = 0, oy = 0, sx = 1, sy = 1): string {
   const x = (i: number) => (p[i] * sx + ox).toFixed(2)
   const y = (i: number) => (p[i] * sy + oy).toFixed(2)
   return (
@@ -190,797 +282,743 @@ function pathFrom24(p: number[], ox = 0, oy = 0, sx = 1, sy = 1): string {
   )
 }
 
-const CLASSIC_BODY = [
-  100, 74, 122, 58, 156, 76, 156, 114, 156, 148, 126, 164, 100, 158, 74, 164, 44, 148, 44, 114, 44, 76, 78, 58
+const FLAT_SMILE_ARC = [
+  0, -10, 8.5, -10, 14, -2.5, 12, 4, 10.5, 7.5, 5.5, -2.5, 0, -2.5, -5.5, -2.5, -10.5, 7.5, -12, 4, -14, -2.5, -8.5, -10
 ]
+const FLAT_SLEEP_ARC = [
+  0, 0.5, 5.5, 0.5, 9.5, -4, 11, -1.5, 12.5, 1.5, 7, 6.5, 0, 6.5, -7, 6.5, -12.5, 1.5, -11, -1.5, -9.5, -4, -5.5, 0.5
+]
+const FLAT_WEDGE_L = [2, -4, 9, 0, 15, 5, 13, 9, 9, 13, -3, 12, -8, 6, -14, 0, -13, -7, -9, -9, -6, -10, -2, -7]
+const FLAT_WEDGE_R = [-2, -4, 2, -7, 6, -10, 9, -9, 13, -7, 14, 0, 8, 6, 3, 12, -9, 13, -13, 9, -15, 5, -9, 0]
 
-function deformBody(sx: number, sy: number, skewX = 0, liftBottom = 0): number[] {
-  const out: number[] = []
-  for (let i = 0; i < CLASSIC_BODY.length; i += 2) {
-    const dx = CLASSIC_BODY[i] - 100
-    const dy = CLASSIC_BODY[i + 1] - 114
-    out.push(100 + dx * sx + dy * skewX, 114 + dy * sy + (dy > 0 ? liftBottom : 0))
-  }
-  return out
+interface ExtraElementSpec {
+  tag: 'path' | 'rect' | 'line' | 'circle'
+  attrs: Record<string, string | number>
 }
 
-// =========================================================================
-// 2. Eight Task-Progress Morph States (from cherryIP/index.html)
-// =========================================================================
-interface MorphStateSpec {
+interface ShapeSpec {
+  eyeOffset: readonly [number, number]
+  personality: readonly [number, number]
+  path: (wave: number, stretch: number, lag: number, tuck: number) => string
+  extra?: (pal: ResolvedPalette, wave: number, stretch: number, lag: number, tuck: number) => ExtraElementSpec[]
+}
+
+const SHAPES: Record<CherryIpOutfitId, ShapeSpec> = {
+  sprout: {
+    eyeOffset: [-12, 13],
+    personality: [0.96, 1.26],
+    path(wave, stretch, _lag, tuck) {
+      const x = stretch * 7
+      const foot = (1 - tuck) * wave * 3
+      const top = 58 + tuck * 4
+      return `M${100 + x} ${top} C${138 + x} ${top} 160 85 160 121 Q160 148 135 153 C137 ${170 - foot} 111 ${172 - foot} 110 156 Q100 157 90 156 C88 ${172 + foot} 62 ${170 + foot} 65 153 Q40 148 40 121 C40 85 ${62 + x} ${top} ${100 + x} ${top}Z`
+    },
+    extra(pal, wave, stretch, lag, tuck) {
+      const bend = 7 * wave + 0.42 * lag - 14 * stretch
+      const shift = 7 * stretch
+      const d =
+        'M98 72 Q96 63 95 56 C77 57 58 47 56 32 Q55 26 61 26 C79 26 95 35 99 49 C103 29 119 19 137 19 Q144 19 143 25 C140 44 125 55 103 56 Q103 65 107 72Z'
+      return [
+        {
+          tag: 'path',
+          attrs: { d, fill: pal.body, transform: `translate(${shift} ${tuck * 4}) rotate(${bend} 100 64)` }
+        }
+      ]
+    }
+  },
+  flame: {
+    eyeOffset: [-11, 16],
+    personality: [0.84, 1.22],
+    path(wave, stretch, lag, tuck) {
+      const bend = wave * 6 + 0.47 * lag - 13 * stretch
+      const h = tuck * 14
+      const r = wave * 3
+      return `M${107 + bend} ${27 + h} C${87 + bend} ${34 + h} ${73 + bend * 0.6} 55 72 77 Q${61 + r} 75 ${57 + r} ${61 + h * 0.7} Q${55 + r} ${56 + h * 0.7} ${51 + r} ${62 + h * 0.7} C44 73 37 91 37 108 C37 144 64 166 100 166 C137 166 163 144 163 111 Q163 90 ${151 - r} 78 Q${148 - r} 74 ${145 - r} 80 Q${141 - r} 89 134 90 C136 69 ${108 + bend} ${58 + h} ${113 + bend} ${33 + h} Q${115 + bend} ${24 + h} ${107 + bend} ${27 + h}Z`
+    }
+  },
+  whale: {
+    eyeOffset: [1, 11],
+    personality: [1.15, 1.18],
+    path(wave, stretch, lag) {
+      const tx = stretch * 6
+      const f = wave * 3.8 + lag * 0.28
+      return `M${111 + tx} 54 C${149 + tx} 53 171 82 171 112 C171 145 144 161 109 161 C68 161 37 ${139 + f} 30 ${106 + f} Q29 ${100 + f} 35 ${103 + f} Q51 ${115 + f} 59 93 C67 69 ${86 + tx} 55 ${111 + tx} 54Z`
+    },
+    extra(pal, wave, stretch, lag, tuck) {
+      const dy = wave * 3.8 + lag * 0.28
+      const y = wave * 3.1
+      return [
+        {
+          tag: 'path',
+          attrs: {
+            fill: pal.body,
+            transform: `translate(0 ${dy}) rotate(${wave * 8 + stretch * 9} 41 116)`,
+            d: 'M38 119 Q39 108 32 104 C18 100 12 87 14 76 Q15 72 19 73 Q32 75 38 87 Q43 74 55 71 Q59 70 59 75 C60 91 50 101 44 103 Q41 107 48 118Z'
+          }
+        },
+        {
+          tag: 'path',
+          attrs: {
+            d: 'M104 47C93 46 81 42 83 34C85 26 98 30 104 47Z',
+            fill: pal.prop,
+            transform: `translate(${stretch * 6} ${y + 3 * tuck})`
+          }
+        },
+        {
+          tag: 'path',
+          attrs: {
+            d: 'M112 46C111 27 126 17 132 26C138 35 126 41 112 46Z',
+            fill: pal.prop,
+            transform: `translate(${stretch * 6} ${-y + 3 * tuck})`
+          }
+        }
+      ]
+    }
+  },
+  orbit: {
+    eyeOffset: [-13, -4],
+    personality: [1.23, 0.85],
+    path(wave, _stretch, lag, tuck) {
+      const w = wave * 3.4 + lag * 0.12
+      const lift = tuck * 3
+      return `M45 105 A55 55 0 1 1 155 105 Q155 109 154 112 C126 ${124 - w} 82 ${132 + w} 50 128 Q45 117 45 105Z M62 ${145 + lift} Q107 ${147 + w} 148 132 C132 163 88 170 62 ${145 + lift}Z`
+    },
+    extra(pal, wave, _stretch, lag) {
+      const w = wave * 3.4 + lag * 0.12
+      const d = `M61 98 C33 108 18 ${120 + w} 24 ${131 + w * 0.6} C36 ${151 + w} 153 ${132 - w} 174 ${109 - w} C187 ${95 - w} 169 88 143 89`
+      return [
+        {
+          tag: 'path',
+          attrs: { d, fill: 'none', stroke: pal.body, 'stroke-width': 9.5, 'stroke-linecap': 'round' }
+        }
+      ]
+    }
+  },
+  spirit: {
+    eyeOffset: [0, 0],
+    personality: [1, 1.14],
+    path(wave, stretchX, tailLag, tuck) {
+      const tx = stretchX * 10
+      const w1 = wave * 6.5
+      const w2 = Math.cos(wave * 1.1) * 3.5
+      const notchX = 67 - tuck * 6 + tailLag * 0.55
+      const notchY = 135 + tuck * 12 + w1 * 0.55
+      const tailTipX = 32 + tuck * 10 + tailLag * 1.1 - stretchX * 12
+      const tailTipY = 114 + tuck * 6 + w1 * 0.85
+      const bellyY = 166 - tuck * 4 - w1 * 0.35
+      return (
+        `M ${(96 + tx * 0.6).toFixed(1)} 42 ` +
+        `C ${(142 + tx).toFixed(1)} 42, ${(168 + tx).toFixed(1)} 74, ${(164 + tx * 0.7).toFixed(1)} ${(114 - w2 * 0.4).toFixed(1)} ` +
+        `C ${(160 + tx * 0.3).toFixed(1)} ${(140 + w2 * 0.5).toFixed(1)}, 142 ${(162 - w1 * 0.25).toFixed(1)}, 106 ${bellyY.toFixed(1)} ` +
+        `C 82 ${(168 - tuck * 4 + w1 * 0.3).toFixed(1)}, ${(65 - tuck * 3 + tailLag * 0.3).toFixed(1)} ${(160 + w1 * 0.4).toFixed(1)}, ${(58 + tailLag * 0.4).toFixed(1)} ${(146 + tuck * 6 + w1 * 0.45).toFixed(1)} ` +
+        `C ${(65 + tailLag * 0.45).toFixed(1)} ${(142 + tuck * 8 + w1 * 0.4).toFixed(1)}, ${(69 + tailLag * 0.5).toFixed(1)} ${(138 + tuck * 10 + w1 * 0.5).toFixed(1)}, ${notchX.toFixed(1)} ${notchY.toFixed(1)} ` +
+        `C ${(52 + tailLag * 0.8 - stretchX * 8).toFixed(1)} ${(148 + tuck * 4 + w1 * 0.9).toFixed(1)}, ${tailTipX.toFixed(1)} ${(138 + tuck * 2 + w1 * 0.9).toFixed(1)}, ${tailTipX.toFixed(1)} ${tailTipY.toFixed(1)} ` +
+        `C ${(32 + tailLag * 0.4).toFixed(1)} 72, ${(58 + tx * 0.3).toFixed(1)} 42, ${(96 + tx * 0.6).toFixed(1)} 42 Z`
+      )
+    }
+  },
+  ghost: {
+    eyeOffset: [-12, -2],
+    personality: [1.09, 1.1],
+    path(wave, stretchX, tailLag, tuck) {
+      const tx = stretchX * 8
+      const tl = tailLag * 0.85
+      const w = wave * 5.2 * (1 - tuck * 0.6)
+      const hem = 158 - tuck * 8
+      return (
+        `M ${(100 + tx * 0.5).toFixed(1)} 38 ` +
+        `C ${(142 + tx).toFixed(1)} 38, ${(160 + tx * 0.6).toFixed(1)} 68, ${(160 + tx * 0.3).toFixed(1)} 110 ` +
+        `C ${(160 + tl * 0.4).toFixed(1)} 136, ${(164 + tl * 0.7).toFixed(1)} ${(hem - 4 + w * 0.4).toFixed(1)}, ${(154 + tl * 0.7).toFixed(1)} ${(hem + w * 0.6).toFixed(1)} ` +
+        `C ${(142 + tl * 0.6).toFixed(1)} ${(hem + 8 + w).toFixed(1)}, ${(132 + tl * 0.5).toFixed(1)} ${(hem - 10 - w * 0.5).toFixed(1)}, ${(120 + tl * 0.5).toFixed(1)} ${(hem - 8 - w * 0.4).toFixed(1)} ` +
+        `C ${(110 + tl * 0.5).toFixed(1)} ${(hem - 6 - w * 0.3).toFixed(1)}, ${(108 + tl * 0.5).toFixed(1)} ${(hem + 10 - w * 0.7).toFixed(1)}, ${(100 + tl * 0.5).toFixed(1)} ${(hem + 10 - w * 0.7).toFixed(1)} ` +
+        `C ${(92 + tl * 0.5).toFixed(1)} ${(hem + 10 - w * 0.7).toFixed(1)}, ${(90 + tl * 0.5).toFixed(1)} ${(hem - 6 + w * 0.3).toFixed(1)}, ${(80 + tl * 0.5).toFixed(1)} ${(hem - 8 + w * 0.4).toFixed(1)} ` +
+        `C ${(68 + tl * 0.6).toFixed(1)} ${(hem - 10 + w * 0.5).toFixed(1)}, ${(58 + tl * 0.7).toFixed(1)} ${(hem + 8 - w).toFixed(1)}, ${(46 + tl * 0.8).toFixed(1)} ${(hem - w * 0.6).toFixed(1)} ` +
+        `C ${(36 + tl * 0.7).toFixed(1)} ${(hem - 4 - w * 0.4).toFixed(1)}, ${(40 + tl * 0.3).toFixed(1)} 136, ${(40 + tx * 0.1).toFixed(1)} 110 ` +
+        `C ${(40 + tx * 0.2).toFixed(1)} 68, ${(58 + tx * 0.4).toFixed(1)} 38, ${(100 + tx * 0.5).toFixed(1)} 38 Z`
+      )
+    }
+  },
+  spark: {
+    eyeOffset: [-12, 4],
+    personality: [0.89, 1.1],
+    path(wave, stretchX, tailLag, tuck) {
+      const tx = stretchX * 8
+      const w = wave * 3.0 * (1 - tuck * 0.6)
+      const tl = tailLag * 0.4
+      const k = 1 - tuck * 0.1
+      return (
+        `M ${(90 + tx * 0.5).toFixed(1)} ${(42 - w * 0.5).toFixed(1)} ` +
+        `C ${(95 + tx * 0.6).toFixed(1)} ${(31 - w).toFixed(1)}, ${(105 + tx * 0.6).toFixed(1)} ${(31 - w).toFixed(1)}, ${(110 + tx * 0.5).toFixed(1)} ${(42 - w * 0.5).toFixed(1)} ` +
+        `C ${(121 + tx * 0.3).toFixed(1)} 67, 136 81, ${(160 + w * k + tx * 0.4).toFixed(1)} 92 ` +
+        `C ${(171 + w * k + tx * 0.4).toFixed(1)} 97, ${(171 + w * k + tx * 0.4).toFixed(1)} 107, ${(160 + w * k + tx * 0.3).toFixed(1)} 112 ` +
+        `C 136 123, 121 137, ${(110 + tl).toFixed(1)} ${(162 + w * 0.5).toFixed(1)} ` +
+        `C ${(105 + tl).toFixed(1)} ${(173 + w).toFixed(1)}, ${(95 + tl).toFixed(1)} ${(173 + w).toFixed(1)}, ${(90 + tl).toFixed(1)} ${(162 + w * 0.5).toFixed(1)} ` +
+        `C 79 137, 64 123, ${(40 - w * k + tl * 0.4).toFixed(1)} 112 ` +
+        `C ${(29 - w * k + tl * 0.4).toFixed(1)} 107, ${(29 - w * k + tl * 0.4).toFixed(1)} 97, ${(40 - w * k + tl * 0.4).toFixed(1)} 92 ` +
+        `C 64 81, 79 67, ${(90 + tx * 0.5).toFixed(1)} ${(42 - w * 0.5).toFixed(1)} Z`
+      )
+    }
+  },
+  mochi: {
+    eyeOffset: [-12, 8],
+    personality: [1.13, 1.3],
+    path(wave, stretchX, tailLag, tuck) {
+      const tx = stretchX * 9 + wave * 3.6 + tailLag * 0.35
+      const topY = 50 + tuck * 6
+      const botY = 164 - tuck * 2
+      const spread = tuck * 3
+      return (
+        `M ${(100 + tx * 0.7).toFixed(1)} ${topY.toFixed(1)} ` +
+        `C ${(134 + tx * 0.8).toFixed(1)} ${topY.toFixed(1)}, ${(152 + tx * 0.6).toFixed(1)} 68, ${(160 + spread + tx * 0.2).toFixed(1)} 114 ` +
+        `C ${(166 + spread + tx * 0.1).toFixed(1)} 148, ${(148 + spread).toFixed(1)} ${botY.toFixed(1)}, 100 ${botY.toFixed(1)} ` +
+        `C ${(52 - spread).toFixed(1)} ${botY.toFixed(1)}, ${(34 - spread).toFixed(1)} 148, ${(40 - spread + tx * 0.2).toFixed(1)} 114 ` +
+        `C ${(48 + tx * 0.6).toFixed(1)} 68, ${(66 + tx * 0.8).toFixed(1)} ${topY.toFixed(1)}, ${(100 + tx * 0.7).toFixed(1)} ${topY.toFixed(1)} Z`
+      )
+    }
+  },
+  visor: {
+    eyeOffset: [-12, 4],
+    personality: [1.05, 0.75],
+    path(_wave, stretchX, _tailLag, tuck) {
+      const tx = stretchX * 7
+      const yTop = 52 + tuck * 3
+      const yBot = 156 - tuck * 2
+      const rx = 44
+      const xL = 44 + tx * 0.2
+      const xR = 156 + tx * 0.4
+      return (
+        `M ${(xL + rx).toFixed(1)} ${yTop.toFixed(1)} ` +
+        `L ${(xR - rx).toFixed(1)} ${yTop.toFixed(1)} ` +
+        `C ${xR.toFixed(1)} ${yTop.toFixed(1)}, ${xR.toFixed(1)} ${(yTop + rx).toFixed(1)}, ${xR.toFixed(1)} ${((yTop + yBot) / 2).toFixed(1)} ` +
+        `C ${xR.toFixed(1)} ${(yBot - rx).toFixed(1)}, ${xR.toFixed(1)} ${yBot.toFixed(1)}, ${(xR - rx).toFixed(1)} ${yBot.toFixed(1)} ` +
+        `L ${(xL + rx).toFixed(1)} ${yBot.toFixed(1)} ` +
+        `C ${xL.toFixed(1)} ${yBot.toFixed(1)}, ${xL.toFixed(1)} ${(yBot - rx).toFixed(1)}, ${xL.toFixed(1)} ${((yTop + yBot) / 2).toFixed(1)} ` +
+        `C ${xL.toFixed(1)} ${(yTop + rx).toFixed(1)}, ${xL.toFixed(1)} ${yTop.toFixed(1)}, ${(xL + rx).toFixed(1)} ${yTop.toFixed(1)} Z`
+      )
+    },
+    extra(pal, wave, _stretchX, tailLag): ExtraElementSpec[] {
+      const bob = Number((wave * 2.8).toFixed(1))
+      const ant = (tailLag * 0.7 + wave * 3.5).toFixed(1)
+      const spin = `rotate(${ant} 100 52)`
+      return [
+        { tag: 'rect', attrs: { x: 26, y: 88 + bob, width: 12, height: 32, rx: 6, fill: pal.body, opacity: 0.88 } },
+        {
+          tag: 'rect',
+          attrs: { x: 162, y: 88 - bob, width: 12, height: 32, rx: 6, fill: pal.body, opacity: 0.88 }
+        },
+        {
+          tag: 'line',
+          attrs: {
+            x1: 100,
+            y1: 52,
+            x2: 100,
+            y2: 36,
+            stroke: pal.body,
+            'stroke-width': 5.5,
+            'stroke-linecap': 'round',
+            transform: spin
+          }
+        },
+        { tag: 'circle', attrs: { cx: 100, cy: 32, r: 6.5, fill: pal.prop, transform: spin } }
+      ]
+    }
+  },
+  fox: {
+    eyeOffset: [-12, 10],
+    personality: [0.91, 1.27],
+    path(wave, stretchX) {
+      const tx = stretchX * 7
+      const earW = wave * 2.4
+      return (
+        `M ${(50 + tx * 0.3).toFixed(1)} ${(44 + earW).toFixed(1)} ` +
+        `Q ${(74 + tx * 0.3).toFixed(1)} 56, ${(84 + tx * 0.3).toFixed(1)} 68 ` +
+        `Q ${(100 + tx * 0.3).toFixed(1)} 64, ${(116 + tx * 0.3).toFixed(1)} 68 ` +
+        `Q ${(126 + tx * 0.4).toFixed(1)} 56, ${(150 + tx * 0.5).toFixed(1)} ${(44 - earW).toFixed(1)} ` +
+        `C ${(164 + tx * 0.4).toFixed(1)} 72, ${(164 + tx * 0.2).toFixed(1)} 114, 152 138 ` +
+        `C 138 162, 62 162, 48 138 ` +
+        `C 36 114, ${(36 + tx * 0.2).toFixed(1)} 72, ${(50 + tx * 0.3).toFixed(1)} ${(44 + earW).toFixed(1)} Z`
+      )
+    },
+    extra(pal, wave, _stretchX, tailLag) {
+      const wag = (tailLag * 0.9 + wave * 6).toFixed(1)
+      return [
+        {
+          tag: 'path',
+          attrs: {
+            d: 'M 48 136 C 18 138, 12 108, 30 96 C 36 112, 46 122, 54 128 Z',
+            fill: pal.body,
+            opacity: '0.86',
+            transform: `rotate(${wag}, 50, 134)`
+          }
+        }
+      ]
+    }
+  },
+  cloud: {
+    eyeOffset: [-12, 6],
+    personality: [1.2, 0.96],
+    path(wave, stretchX, tailLag, tuck) {
+      const tx = stretchX * 7
+      const w = wave * 2.8 * (1 - tuck * 0.5)
+      return (
+        `M ${(68 + tx * 0.3).toFixed(1)} ${(68 - w * 0.4).toFixed(1)} ` +
+        `C ${(72 + tx * 0.5).toFixed(1)} ${(38 - w).toFixed(1)}, ${(128 + tx * 0.5).toFixed(1)} ${(38 - w).toFixed(1)}, ${(132 + tx * 0.4).toFixed(1)} ${(68 - w * 0.4).toFixed(1)} ` +
+        `C ${(162 + tx * 0.4 + w).toFixed(1)} 68, ${(174 + tx * 0.3 + w).toFixed(1)} 104, ${(154 + tx * 0.2).toFixed(1)} 124 ` +
+        `C ${(164 + tx * 0.1).toFixed(1)} 148, 136 164, 114 156 ` +
+        `C 104 166, 96 166, 86 156 ` +
+        `C 64 164, 36 148, ${(46 + tailLag * 0.2).toFixed(1)} 124 ` +
+        `C ${(26 - w + tailLag * 0.3).toFixed(1)} 104, ${(38 - w + tx * 0.2).toFixed(1)} 68, ${(68 + tx * 0.3).toFixed(1)} ${(68 - w * 0.4).toFixed(1)} Z`
+      )
+    }
+  }
+}
+
+interface FlatStateSpec {
   sx: number
   sy: number
-  skewX: number
-  lift: number
   tilt: number
-  offsetY: number
-  eyeLPos: [number, number]
-  eyeRPos: [number, number]
-  eyeL: number[]
-  eyeR: number[]
-  blush: number
-  xMarks: number
-  blink: boolean
+  offY: number
+  stretch: number
+  tuck: number
+  canBlink: boolean
 }
 
-const SMILE_ARC = [
-  0, -9, 7.5, -9, 13.5, -2.5, 11.5, 3.5, 10, 6.5, 5.5, -2.2, 0, -2.2, -5.5, -2.2, -10, 6.5, -11.5, 3.5, -13.5, -2.5,
-  -7.5, -9
-]
-const WEDGE_L = [
-  2, -3, 8, 0, 13, 4, 11.5, 7, 8.5, 10.5, -2, 10, -7, 5, -12, 0, -11.5, -6, -8.5, -7.5, -5.5, -8.5, -2, -5.5
-]
-const WEDGE_R = [
-  -2, -3, 2, -5.5, 5.5, -8.5, 8.5, -7.5, 11.5, -6, 12, 0, 7, 5, 2, 10, -8.5, 10.5, -11.5, 7, -13, 4, -8, 0
-]
+const FLAT_STATES: Record<CherryIpState, FlatStateSpec> = {
+  idle: { sx: 1, sy: 1, tilt: 0, offY: 0, stretch: 0, tuck: 0, canBlink: true },
+  thinking: { sx: 0.989, sy: 1.014, tilt: -6.7, offY: -2.7, stretch: -0.12, tuck: 0.12, canBlink: true },
+  searching: { sx: 1.012, sy: 0.991, tilt: 0, offY: -1.6, stretch: 0, tuck: 0, canBlink: true },
+  running: { sx: 1.055, sy: 0.963, tilt: 7, offY: -1, stretch: 0.55, tuck: 0, canBlink: false },
+  paused: { sx: 0.986, sy: 1.01, tilt: 0, offY: 2.8, stretch: 0, tuck: 0.72, canBlink: false },
+  success: { sx: 1.012, sy: 0.995, tilt: -1, offY: 0, stretch: 0, tuck: 0.04, canBlink: false },
+  error: { sx: 1.012, sy: 0.992, tilt: 6.5, offY: 3, stretch: -0.12, tuck: 0.24, canBlink: false },
+  sleeping: { sx: 1.051, sy: 0.94, tilt: -4.4, offY: 5, stretch: -0.1, tuck: 0.67, canBlink: false }
+}
 
-// Cute Bot digital eyes ("萌宠电眼"): rounded-square glowing eyes, O — thinking wink, X X error eyes & rosy blush.
-const MORPH_STATES: Record<CherryIpState, MorphStateSpec> = {
+interface BotEyeSpec {
+  blush: number
+  eL: readonly number[]
+  eR: readonly number[]
+  pL: readonly [number, number]
+  pR: readonly [number, number]
+  xMarks: number
+}
+
+const BOT_EYES: Record<CherryIpState, BotEyeSpec> = {
   idle: {
-    sx: 1.03,
-    sy: 0.98,
-    skewX: 0,
-    lift: 0,
-    tilt: 0,
-    offsetY: 0,
-    eyeLPos: [82, 115],
-    eyeRPos: [118, 115],
-    eyeL: makePill(8.2, 10.6, 0.94),
-    eyeR: makePill(8.2, 10.6, 0.94),
     blush: 0.3,
-    xMarks: 0,
-    blink: true
+    eL: makePill(8.6, 11.6, 0.83),
+    eR: makePill(8.6, 11.6, 0.83),
+    pL: [95, 98],
+    pR: [129, 96],
+    xMarks: 0
   },
   thinking: {
-    sx: 0.99,
-    sy: 1.03,
-    skewX: -0.05,
-    lift: 0,
-    tilt: -8,
-    offsetY: -3,
-    eyeLPos: [88, 110],
-    eyeRPos: [119, 108],
-    eyeL: makePill(8.8, 11.2, 0.92),
-    eyeR: makePill(9.5, 3.6, 0.9),
     blush: 0.2,
-    xMarks: 0,
-    blink: true
+    eL: makePill(9.2, 11.8, 0.92),
+    eR: makePill(9.8, 4.5, 0.84),
+    pL: [96, 92],
+    pR: [129, 90],
+    xMarks: 0
   },
   searching: {
-    sx: 1.01,
-    sy: 1.0,
-    skewX: 0,
-    lift: 0,
-    tilt: 2,
-    offsetY: -2,
-    eyeLPos: [83, 113],
-    eyeRPos: [117, 113],
-    eyeL: makePill(9.4, 8.2, 0.94),
-    eyeR: makePill(9.4, 8.2, 0.94),
     blush: 0.2,
-    xMarks: 0,
-    blink: true
+    eL: makePill(9.4, 10, 0.79),
+    eR: makePill(9.4, 10, 0.79),
+    pL: [94, 97],
+    pR: [128, 96],
+    xMarks: 0
   },
-  running: {
-    sx: 1.05,
-    sy: 0.96,
-    skewX: -0.09,
-    lift: -2,
-    tilt: 10,
-    offsetY: -2,
-    eyeLPos: [99, 115],
-    eyeRPos: [128, 113],
-    eyeL: WEDGE_L,
-    eyeR: WEDGE_R,
-    blush: 0,
-    xMarks: 0,
-    blink: false
-  },
+  running: { blush: 0, eL: FLAT_WEDGE_L, eR: FLAT_WEDGE_R, pL: [100, 99], pR: [132, 97], xMarks: 0 },
   paused: {
-    sx: 0.97,
-    sy: 1.02,
-    skewX: 0,
-    lift: 0,
-    tilt: 0,
-    offsetY: 1,
-    eyeLPos: [88, 117],
-    eyeRPos: [112, 117],
-    eyeL: makePill(4.6, 12.6, 0.92),
-    eyeR: makePill(4.6, 12.6, 0.92),
     blush: 0,
-    xMarks: 0,
-    blink: false
+    eL: makePill(5.0, 13.5, 0.92),
+    eR: makePill(5.0, 13.5, 0.92),
+    pL: [99, 99],
+    pR: [123, 99],
+    xMarks: 0
   },
-  success: {
-    sx: 1.06,
-    sy: 0.95,
-    skewX: 0,
-    lift: -3,
-    tilt: -3,
-    offsetY: -6,
-    eyeLPos: [82, 113],
-    eyeRPos: [118, 113],
-    eyeL: SMILE_ARC,
-    eyeR: SMILE_ARC,
-    blush: 0.55,
-    xMarks: 0,
-    blink: false
-  },
-  error: {
-    sx: 1.02,
-    sy: 0.98,
-    skewX: 0.06,
-    lift: 2,
-    tilt: 11,
-    offsetY: 4,
-    eyeLPos: [84, 116],
-    eyeRPos: [116, 116],
-    eyeL: makeOval(1, 1),
-    eyeR: makeOval(1, 1),
-    blush: 0,
-    xMarks: 1,
-    blink: false
-  },
-  sleeping: {
-    sx: 1.08,
-    sy: 0.92,
-    skewX: 0,
-    lift: 4,
-    tilt: -5,
-    offsetY: 5,
-    eyeLPos: [83, 123],
-    eyeRPos: [117, 123],
-    eyeL: makePill(10.5, 3.2, 0.9),
-    eyeR: makePill(10.5, 3.2, 0.9),
-    blush: 0.35,
-    xMarks: 0,
-    blink: false
+  success: { blush: 0.6, eL: FLAT_SMILE_ARC, eR: FLAT_SMILE_ARC, pL: [94, 97], pR: [128, 95], xMarks: 0 },
+  error: { blush: 0, eL: makeOval(1, 1), eR: makeOval(1, 1), pL: [95, 98], pR: [127, 98], xMarks: 1 },
+  sleeping: { blush: 0.35, eL: FLAT_SLEEP_ARC, eR: FLAT_SLEEP_ARC, pL: [94, 105], pR: [126, 105], xMarks: 0 }
+}
+
+const clamp = (n: number, a = 0, b = 1) => Math.max(a, Math.min(b, n))
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+const smooth = (a: number, b: number, x: number) => {
+  const u = clamp((x - a) / (b - a))
+  return u * u * (3 - 2 * u)
+}
+const pulse = (t: number, a: number, b: number, c: number, d: number) => smooth(a, b, t) * (1 - smooth(c, d, t))
+const waveAt = (t: number, period: number) => Math.sin((t * Math.PI * 2) / period)
+const bell = (t: number, a: number, b: number, c: number) => pulse(t, a, b, b, c)
+const phase = (t: number, p: number) => t - p * Math.floor(t / p)
+const round = (n: number) => +n.toFixed(3)
+const blendPoints = (a: readonly number[], b: readonly number[], p: number) => a.map((n, i) => mix(n, b[i], p))
+
+function settle(t: number, rate = 1): number {
+  if (t <= 0) return 0
+  const z = clamp(0.76 + (GLOBAL_DAMPING - 16) * 0.023, 0.56, 0.985)
+  const w = Math.sqrt(GLOBAL_STIFFNESS) * rate
+  const h = Math.sqrt(1 - z * z)
+  const p = w * t
+  if (p * z > 8) return 1
+  return 1 - Math.exp(-z * p) * (Math.cos(p * h) + (z * Math.sin(p * h)) / h)
+}
+
+function jump(t: number, start: number, duration: number): number {
+  const u = clamp((t - start) / duration)
+  return 4 * u * (1 - u)
+}
+
+function eyelid(t: number): number {
+  return pulse(t, 0, 0.055, 0.074, 0.187)
+}
+
+function glance(t: number): number {
+  const p = phase(t, 8.6)
+  return (
+    0.87 * pulse(p, 1.22, 1.38, 2.02, 2.27) -
+    0.72 * pulse(p, 4.65, 4.81, 5.17, 5.39) +
+    0.48 * pulse(p, 5.4, 5.57, 6.04, 6.26)
+  )
+}
+
+function sweep(t: number): number {
+  const p = phase(t, 2.22)
+  return (
+    -0.92 * pulse(p, 0.045, 0.235, 0.57, 0.78) +
+    pulse(p, 0.56, 0.79, 1.23, 1.51) -
+    0.35 * pulse(p, 1.34, 1.56, 1.75, 1.96)
+  )
+}
+
+const STILL_TIME: Record<CherryIpState, number> = {
+  idle: 0.2,
+  thinking: 0.69,
+  searching: 0.92,
+  running: 0.43,
+  paused: 1,
+  success: 0.55,
+  error: 1,
+  sleeping: 1.7
+}
+
+interface Pose {
+  x: number
+  y: number
+  tilt: number
+  sx: number
+  sy: number
+  stretch: number
+  tuck: number
+  wave: number
+  lag: number
+  gx: number
+  gy: number
+  lw: number
+  rw: number
+  lh: number
+  rh: number
+  blush: number
+  cross: number
+  lx: number
+  ly: number
+  rx: number
+  ry: number
+  left: readonly number[]
+  right: readonly number[]
+}
+
+type ScalarPoseKey = Exclude<keyof Pose, 'left' | 'right'>
+
+const SCALAR_KEYS: readonly ScalarPoseKey[] = [
+  'x',
+  'y',
+  'tilt',
+  'sx',
+  'sy',
+  'stretch',
+  'tuck',
+  'wave',
+  'lag',
+  'gx',
+  'gy',
+  'lw',
+  'rw',
+  'lh',
+  'rh',
+  'blush',
+  'cross',
+  'lx',
+  'ly',
+  'rx',
+  'ry'
+]
+const FAST_KEYS = new Set<ScalarPoseKey>(['gx', 'gy', 'lh', 'rh', 'lw', 'rw', 'lx', 'ly', 'rx', 'ry', 'cross'])
+
+interface RigRuntime {
+  shape: CherryIpOutfitId
+  state: CherryIpState
+  numericSize: number
+  trackMouse: boolean
+  age: number
+  elapsed: number
+  idleTime: number
+  nextBlink: number
+  blinkStart: number
+  doubleBlink: boolean
+  touch: number
+  pop: number
+  focusX: number
+  focusY: number
+  headX: number
+  headY: number
+  cursorX: number
+  cursorY: number
+  cursorClientX: number
+  cursorClientY: number
+  cursorDirty: boolean
+  cursorAge: number
+  dirty: boolean
+  from: Pose | null
+  lastPose: Pose | null
+}
+
+function computePose(rig: RigRuntime, staticFrame: boolean): Pose {
+  const state = rig.state
+  const st = FLAT_STATES[state]
+  const eyes = BOT_EYES[state]
+  const [pace, flex] = SHAPES[rig.shape].personality
+  const t = staticFrame ? STILL_TIME[state] : rig.age
+  const time = staticFrame ? 0 : rig.elapsed / pace
+  const en = staticFrame ? 1 : GLOBAL_ENERGY * (rig.numericSize < 32 ? 0.76 : 1)
+  const breath = waveAt(time, 3.85)
+  const slow = waveAt(time - 0.17, 3.85)
+
+  let x = 0
+  let y = 0
+  let angle = 0
+  let squash = 0
+  let wave = 0
+  let lag = 0
+  let gx = 0
+  let gy = 0
+  let lw = 1
+  let rw = 1
+  let lh = 1
+  let rh = 1
+  let stretch = st.stretch
+  const tuck = st.tuck
+  const a = staticFrame ? 99 : rig.touch
+  const pop = staticFrame ? 99 : rig.pop
+
+  if (state === 'idle') {
+    const u = staticFrame ? 0 : rig.idleTime
+    const gaze = glance(u)
+    const head = glance(u - 0.105)
+    const look = rig.trackMouse && !staticFrame ? 1 - smooth(1.3, 1.94, rig.cursorAge) : 0
+    const eyeX = mix(gaze, rig.focusX, look)
+    const eyeY = mix(-0.32 * Math.abs(gaze), rig.focusY, look)
+    const headX = mix(head, rig.headX, look)
+    const headY = mix(0, rig.headY, look)
+    gx = eyeX * 10.7
+    gy = eyeY * 7.6
+    x = headX * 3.5
+    y = -1.95 * breath + headY * 1.8
+    angle = headX * 4.4 + 0.58 * slow
+    squash = -0.012 * breath
+    wave = 0.34 * slow + headX * 0.29
+    lag = -4.1 * (eyeX - headX)
+    const lift = bell(u, 0, 0.12, 0.36)
+    gy -= lift * 2
+    lh += lift * 0.12
+    rh += lift * 0.12
+    const dip = bell(a, 0, 0.087, 0.16)
+    const flight = jump(a, 0.103, 0.355)
+    const land = bell(a, 0.415, 0.48, 0.65)
+    const wink = pulse(a, 0.112, 0.197, 0.339, 0.484)
+    y += 4 * dip - 11.6 * flight + 3.2 * land
+    angle += -3 * dip + 8.2 * flight - 1.7 * land
+    squash += 0.088 * dip - 0.051 * flight + 0.064 * land
+    gx *= 1 - wink
+    gy *= 1 - wink
+    lh += 0.16 * wink
+    rh *= 1 - 0.86 * wink
+    rw += 0.21 * wink
+    wave += 0.95 * bell(a, 0.22, 0.39, 0.55) - 0.56 * bell(a, 0.43, 0.56, 0.78)
+  } else if (state === 'thinking') {
+    const p = phase(t, 3.72)
+    const reconsider = pulse(p, 1.34, 1.55, 2.51, 2.77)
+    const follow = pulse(p, 1.43, 1.75, 2.61, 2.96)
+    const focus = bell(p, 2.9, 3.07, 3.38)
+    gx = 5.5 - 11.4 * reconsider
+    gy = -3.1 + 1.78 * focus
+    y = -1.4 * breath + 2.55 * focus
+    angle = 8.9 * follow - 1.8 * focus
+    lh -= 0.45 * reconsider
+    rh += 1.48 * reconsider
+    wave = 0.27 * slow + 0.6 * follow
+    lag = 3.1 * follow
+    x = -2.8 * follow
+  } else if (state === 'searching') {
+    const eye = sweep(t)
+    const head = sweep(t - 0.096)
+    const tail = sweep(t - 0.205)
+    gx = eye * 12.4
+    gy = -1 - 2.75 * eye
+    x = head * 8.3
+    y = -2.8 * Math.abs(head) + 0.7 * slow
+    angle = 5 * head
+    stretch = head * 0.23
+    lag = (tail - head) * 9
+    squash = 0.038 * Math.abs(eye - head)
+    wave = (head - tail) * 0.72 + 0.16 * slow
+    const narrow = clamp(Math.abs(eye - head))
+    lh = 1.04 - 0.42 * narrow
+    rh = lh
+    lw = 1 + 0.085 * narrow
+    rw = lw
+  } else if (state === 'running') {
+    const p = phase(t, 1.36)
+    const load = bell(p, 0, 0.12, 0.26)
+    const dash = pulse(p, 0.13, 0.32, 0.44, 0.79)
+    const next = bell(p, 0.72, 0.89, 1.19)
+    x = 4.6 * dash + 2.5 * next - 3.3 * load
+    y = -3.7 * dash - 2.4 * next + 1.7 * load
+    angle = 2.6 * dash + 1.4 * next - 3.25 * load
+    stretch += 0.32 * dash + 0.13 * next - 0.31 * load
+    squash = 0.043 * load + 0.022 * dash + 0.013 * next - 0.022 * bell(p, 0.49, 0.63, 0.81)
+    wave = -0.68 * load + 0.86 * bell(p, 0.25, 0.45, 0.71) + 0.45 * bell(p, 0.78, 1, 1.32)
+    lag = -2.8 - 4.9 * dash - 2 * next
+    gx = 1.8 * dash
+    lh = 1 - 0.15 * load + 0.085 * next
+    rh = lh
+  } else if (state === 'paused') {
+    const brake = bell(t, 0.04, 0.15, 0.34)
+    squash = 0.045 * brake
+    y = 2.8 * brake
+    angle = -1.9 * brake
+    wave = -0.42 * brake
+  } else if (state === 'success') {
+    const pre = bell(t, 0, 0.105, 0.18)
+    const leap = jump(t, 0.125, 0.414)
+    const impact = bell(t, 0.49, 0.558, 0.68)
+    const rebound = jump(t, 0.59, 0.21)
+    const rest = bell(t, 0.765, 0.818, 0.965)
+    y = 5.4 * pre - 18.5 * leap + 4.4 * impact - 3.1 * rebound + rest
+    squash =
+      0.105 * pre -
+      0.086 * bell(t, 0.119, 0.205, 0.343) +
+      0.025 * leap +
+      0.093 * impact -
+      0.023 * rebound +
+      0.013 * rest
+    angle = 3.4 * pre - 6.3 * leap + 2.65 * impact - 1.3 * rebound
+    wave = -0.46 * pre + 0.98 * bell(t, 0.22, 0.406, 0.58) - 0.79 * impact + 0.32 * rebound
+    lag = 6.2 * leap - 3 * impact
+    lw = 1 + 0.11 * leap
+    rw = lw
+    if (t > 1) y -= 0.66 * breath * smooth(1, 1.55, t)
+  } else if (state === 'error') {
+    const recoil = bell(t, 0.012, 0.126, 0.324)
+    const shake =
+      waveAt(Math.max(0, t - 0.066), 0.217) *
+      Math.exp(-Math.max(0, t - 0.125) * 7.5) *
+      smooth(0.02, 0.117, t) *
+      (1 - smooth(0.49, 0.65, t))
+    x = 5.8 * shake
+    angle = 4.2 * shake
+    y = -3.1 * recoil
+    wave = -0.48 * shake
+    squash = -0.045 * recoil
+  } else if (state === 'sleeping') {
+    const p = phase(t, 4.6)
+    const inhale = pulse(p, 0.36, 2.06, 2.19, 4.29)
+    const nod = bell(t, 0.13, 0.42, 0.83)
+    squash = 0.059 * (0.4 - inhale) + 0.033 * nod
+    y = 1.4 - 4.35 * inhale + 2.8 * nod
+    angle = -1.8 * nod + 1.5 * inhale
+    wave = 0.4 * inhale - 0.19
+    gy = 1.3 - 1.3 * inhale
+  }
+
+  const enter = bell(pop, 0, 0.108, 0.32)
+  y -= 4.8 * enter
+  squash -= 0.041 * enter
+  wave += 0.59 * bell(pop, 0.08, 0.21, 0.47)
+
+  const delta = clamp(squash * en, -0.14, 0.16)
+  return {
+    x: x * en,
+    y: st.offY + y * en,
+    tilt: st.tilt + angle * en,
+    sx: st.sx * (1 + delta),
+    sy: st.sy / (1 + delta),
+    stretch,
+    tuck,
+    wave: clamp(wave * en * flex, -1.58, 1.58),
+    lag: clamp(lag * en, -16, 16),
+    gx: gx * clamp(0.63 + 0.37 * en, 0.74, 1.12),
+    gy: gy * en,
+    lw,
+    rw,
+    lh,
+    rh,
+    blush: eyes.blush,
+    cross: eyes.xMarks,
+    lx: eyes.pL[0],
+    ly: eyes.pL[1],
+    rx: eyes.pR[0],
+    ry: eyes.pR[1],
+    left: eyes.eL,
+    right: eyes.eR
   }
 }
 
-const STIFFNESS = 200
-const DAMPING = 16
-
-type ArrSpring = { val: number[]; vel: number[]; target: number[] }
-type NumSpring = { val: number; vel: number; target: number }
-type PropKey = 'thinking' | 'searching' | 'running' | 'success' | 'error' | 'sleeping'
-const PROP_KEYS: readonly PropKey[] = ['thinking', 'searching', 'running', 'success', 'error', 'sleeping']
-
-function makeArrSpring(arr: number[]): ArrSpring {
-  return { val: arr.slice(), vel: arr.map(() => 0), target: arr.slice() }
-}
-
-function makeNumSpring(v: number): NumSpring {
-  return { val: v, vel: 0, target: v }
-}
-
-function stepArr(s: ArrSpring, dt: number, k: number, d: number) {
-  const decay = Math.exp(-d * dt)
-  for (let i = 0; i < s.val.length; i++) {
-    s.vel[i] = (s.vel[i] + (s.target[i] - s.val[i]) * k * dt) * decay
-    s.val[i] += s.vel[i] * dt
+function blendPose(from: Pose, to: Pose, t: number, state: CherryIpState): Pose {
+  const speed = state === 'sleeping' ? 0.61 : state === 'paused' ? 1.24 : 1
+  const face = clamp(settle(t, speed * 1.66))
+  const body = settle(t - 0.035, speed * 1.1)
+  const tail = settle(t - 0.075, speed * 0.98)
+  const out: Record<string, unknown> = {}
+  for (const key of SCALAR_KEYS) {
+    const f = FAST_KEYS.has(key) ? face : key === 'lag' || key === 'wave' ? tail : body
+    out[key] = mix(from[key], to[key], f)
   }
+  out.left = blendPoints(from.left, to.left, face)
+  out.right = blendPoints(from.right, to.right, face)
+  return out as unknown as Pose
 }
 
-function stepNum(s: NumSpring, dt: number, k: number, d: number) {
-  s.vel = (s.vel + (s.target - s.val) * k * dt) * Math.exp(-d * dt)
-  s.val += s.vel * dt
-}
-
-// =========================================================================
-// 3. Fifteen Collectible Flat Outfits (Pure Flat 2D · Zero Eye Obstruction)
-// =========================================================================
-interface OutfitLayers {
-  back?: ReactNode
-  front?: ReactNode
-  hat?: ReactNode
-}
-
-function renderOutfitLayers(outfit: CherryIpOutfitId): OutfitLayers {
-  switch (outfit) {
-    case 'none':
-      return {}
-    case 'coder':
-      return {
-        front: (
-          <>
-            <path
-              d="M 42 138 C 54 154 146 154 158 138 C 163 145 160 157 148 162 C 130 169 70 169 52 162 C 40 157 37 145 42 138 Z"
-              fill="#2D3748"
-            />
-            <path d="M 74 152 Q 100 168 126 152 L 118 164 Q 100 171 82 164 Z" fill="#1E293B" />
-            <line x1={90} y1={155} x2={90} y2={171} stroke="#4ADE80" strokeWidth={4} strokeLinecap="round" />
-            <line x1={110} y1={155} x2={110} y2={171} stroke="#4ADE80" strokeWidth={4} strokeLinecap="round" />
-            <g>
-              <rect x={60} y={100} width={35} height={29} rx={10} fill="none" stroke="#1E293B" strokeWidth={5.5} />
-              <rect x={105} y={100} width={35} height={29} rx={10} fill="none" stroke="#1E293B" strokeWidth={5.5} />
-              <line x1={95} y1={113} x2={105} y2={113} stroke="#1E293B" strokeWidth={5.5} />
-            </g>
-          </>
-        )
+function syncExtraGroup(group: SVGGElement, specs: ExtraElementSpec[] | undefined): void {
+  if (!specs || specs.length === 0) {
+    while (group.firstChild) group.removeChild(group.firstChild)
+    return
+  }
+  while (group.children.length > specs.length) {
+    group.removeChild(group.lastChild!)
+  }
+  for (let i = 0; i < specs.length; i += 1) {
+    const spec = specs[i]
+    let node = group.children[i] as SVGElement | undefined
+    if (!node || node.tagName.toLowerCase() !== spec.tag) {
+      const created = document.createElementNS(SVG_NS, spec.tag)
+      if (node) group.replaceChild(created, node)
+      else group.appendChild(created)
+      node = created
+    }
+    for (const [key, val] of Object.entries(spec.attrs)) {
+      const strVal = String(val)
+      if (node.getAttribute(key) !== strVal) {
+        node.setAttribute(key, strVal)
       }
-    case 'astro':
-      return {
-        back: <circle cx={100} cy={106} r={71} fill="#BAE6FD" opacity={0.32} />,
-        front: (
-          <>
-            <circle cx={100} cy={106} r={71} fill="none" stroke="#7DD3FC" strokeWidth={5.5} />
-            <path
-              d="M 47 70 A 62 62 0 0 1 78 48"
-              fill="none"
-              stroke="#FFFFFF"
-              strokeWidth={5.5}
-              strokeLinecap="round"
-              opacity={0.88}
-            />
-            <path d="M 54 152 Q 100 165 146 152 L 143 166 Q 100 178 57 166 Z" fill="#CBD5E1" />
-            <rect x={87} y={158} width={26} height={14} rx={4} fill="#FFFFFF" />
-          </>
-        )
-      }
-    case 'artist':
-      return {
-        hat: (
-          <>
-            <path d="M 39 84 C 34 58 68 38 102 48 C 110 51 108 63 95 70 C 75 79 51 91 39 84 Z" fill="#F59E0B" />
-            <rect x={64} y={40} width={7} height={10} rx={3.5} fill="#D97706" transform="rotate(-24 67 45)" />
-          </>
-        ),
-        front: (
-          <>
-            <path d="M 56 145 Q 100 166 144 145 L 136 160 Q 100 175 64 160 Z" fill="#1E293B" />
-            <path d="M 93 162 L 78 180 L 91 181 L 101 166 Z" fill="#1E293B" />
-            <path d="M 107 162 L 122 180 L 109 181 L 99 166 Z" fill="#1E293B" />
-            <line x1={83} y1={174} x2={91} y2={175} stroke="#FFFDF7" strokeWidth={2.8} strokeLinecap="round" />
-            <line x1={109} y1={175} x2={117} y2={174} stroke="#FFFDF7" strokeWidth={2.8} strokeLinecap="round" />
-          </>
-        )
-      }
-    case 'chef':
-      return {
-        hat: (
-          <g transform="rotate(-14 74 64)">
-            <circle cx={52} cy={39} r={16} fill="#E2E8F0" />
-            <circle cx={74} cy={29} r={19} fill="#E2E8F0" />
-            <circle cx={95} cy={39} r={15} fill="#E2E8F0" />
-            <rect x={49} y={46} width={49} height={22} rx={6} fill="#CBD5E1" />
-            <rect x={49} y={61} width={49} height={7} rx={3.5} fill="#94A3B8" opacity={0.45} />
-          </g>
-        ),
-        front: (
-          <>
-            <path d="M 100 163 L 80 153 L 80 173 Z M 100 163 L 120 153 L 120 173 Z" fill="#1E293B" />
-            <circle cx={100} cy={163} r={5.5} fill="#0F172A" />
-          </>
-        )
-      }
-    case 'wizard':
-      return {
-        hat: (
-          <g transform="rotate(-12 86 64)">
-            <ellipse cx={84} cy={70} rx={52} ry={11} fill="#312E81" />
-            <path d="M 54 68 Q 64 30 80 14 Q 98 28 112 64 Z" fill="#3730A3" />
-            <path d="M 58 59 Q 84 53 108 57 L 110 64 Q 84 60 56 66 Z" fill="#FBBF24" />
-            <path d="M 82 31 Q 82 38 89 38 Q 82 38 82 45 Q 82 38 75 38 Q 82 38 82 31 Z" fill="#FDE047" />
-          </g>
-        ),
-        front: <path d="M 46 148 Q 100 164 154 148 L 160 163 L 124 172 L 100 163 L 76 172 L 40 163 Z" fill="#3730A3" />
-      }
-    case 'detective':
-      return {
-        hat: (
-          <g transform="rotate(-14 78 62)">
-            <path d="M 42 66 Q 76 28 110 66 Z" fill="#B48453" />
-            <path d="M 33 67 Q 76 57 119 67 Q 76 76 33 67 Z" fill="#8C6239" />
-            <circle cx={76} cy={40} r={4.5} fill="#6D4A28" />
-          </g>
-        ),
-        front: (
-          <>
-            <path d="M 52 146 Q 100 164 148 146 L 142 164 Q 100 175 58 164 Z" fill="#B48453" />
-            <path d="M 80 155 L 100 166 L 120 155 L 112 172 L 100 166 L 88 172 Z" fill="#7C532D" />
-          </>
-        )
-      }
-    case 'pirate':
-      return {
-        hat: (
-          <g transform="rotate(-11 82 60)">
-            <path d="M 34 68 C 46 34 114 34 124 68 Q 80 56 34 68 Z" fill="#1E293B" />
-            <path d="M 42 64 Q 80 54 118 64" fill="none" stroke="#F59E0B" strokeWidth={4.5} strokeLinecap="round" />
-            <line x1={73} y1={45} x2={85} y2={55} stroke="#FFFDF7" strokeWidth={3.5} strokeLinecap="round" />
-            <line x1={85} y1={45} x2={73} y2={55} stroke="#FFFDF7" strokeWidth={3.5} strokeLinecap="round" />
-          </g>
-        ),
-        front: (
-          <>
-            <path d="M 54 146 Q 100 165 146 146 L 138 162 Q 100 175 62 162 Z" fill="#B91C1C" />
-            <circle cx={100} cy={162} r={5} fill="#FBBF24" />
-          </>
-        )
-      }
-    case 'royal':
-      return {
-        hat: (
-          <g transform="rotate(-13 78 58)">
-            <path d="M 52 68 L 48 36 L 67 52 L 78 30 L 89 52 L 108 36 L 104 68 Z" fill="#FBBF24" />
-            <rect x={52} y={62} width={52} height={8} rx={3} fill="#F59E0B" />
-            <circle cx={78} cy={52} r={4} fill="#EF4444" />
-            <circle cx={61} cy={56} r={3} fill="#3B82F6" />
-            <circle cx={95} cy={56} r={3} fill="#3B82F6" />
-          </g>
-        ),
-        front: (
-          <>
-            <path d="M 48 146 Q 100 165 152 146 L 146 165 Q 100 177 54 165 Z" fill="#991B1B" />
-            <path d="M 54 148 Q 100 165 146 148" fill="none" stroke="#FFFDF7" strokeWidth={6} strokeLinecap="round" />
-          </>
-        )
-      }
-    case 'ninja':
-      return {
-        back: (
-          <>
-            <path d="M 145 86 Q 168 78 176 92 Q 164 98 147 94 Z" fill="#1E293B" />
-            <path d="M 148 94 Q 170 96 173 110 Q 160 110 146 102 Z" fill="#334155" />
-          </>
-        ),
-        front: (
-          <>
-            <path d="M 47 93 Q 100 84 153 93 L 151 103 Q 100 94 49 103 Z" fill="#1E293B" />
-            <rect x={84} y={84} width={32} height={13} rx={4} fill="#CBD5E1" />
-            <circle cx={100} cy={90.5} r={2.5} fill="#475569" />
-            <path d="M 52 144 Q 100 158 148 144 C 141 160 120 168 100 164 C 80 168 59 160 52 144 Z" fill="#1E293B" />
-          </>
-        )
-      }
-    case 'music':
-      return {
-        back: (
-          <path
-            d="M 40 112 C 36 44 164 44 160 112"
-            fill="none"
-            stroke="#1E293B"
-            strokeWidth={8.5}
-            strokeLinecap="round"
-          />
-        ),
-        front: (
-          <>
-            <rect x={28} y={94} width={19} height={38} rx={9.5} fill="#1E293B" />
-            <rect x={31} y={101} width={7} height={24} rx={3.5} fill="#34D399" />
-            <rect x={153} y={94} width={19} height={38} rx={9.5} fill="#1E293B" />
-            <rect x={162} y={101} width={7} height={24} rx={3.5} fill="#34D399" />
-          </>
-        )
-      }
-    case 'cool':
-      return {
-        front: (
-          <>
-            <g>
-              <rect
-                x={58}
-                y={100}
-                width={38}
-                height={27}
-                rx={8}
-                fill="#0F172A"
-                fillOpacity={0.45}
-                stroke="#0F172A"
-                strokeWidth={5}
-              />
-              <rect
-                x={104}
-                y={100}
-                width={38}
-                height={27}
-                rx={8}
-                fill="#0F172A"
-                fillOpacity={0.45}
-                stroke="#0F172A"
-                strokeWidth={5}
-              />
-              <line x1={96} y1={110} x2={104} y2={110} stroke="#0F172A" strokeWidth={5} />
-              <line
-                x1={65}
-                y1={106}
-                x2={73}
-                y2={114}
-                stroke="#FFFFFF"
-                strokeWidth={3}
-                strokeLinecap="round"
-                opacity={0.65}
-              />
-              <line
-                x1={111}
-                y1={106}
-                x2={119}
-                y2={114}
-                stroke="#FFFFFF"
-                strokeWidth={3}
-                strokeLinecap="round"
-                opacity={0.65}
-              />
-            </g>
-            <path d="M 64 152 Q 100 172 136 152" fill="none" stroke="#FBBF24" strokeWidth={5.5} strokeLinecap="round" />
-            <circle cx={100} cy={164} r={5} fill="#F59E0B" />
-          </>
-        )
-      }
-    case 'kitty':
-      return {
-        hat: (
-          <>
-            <path d="M 48 84 L 44 46 L 78 66 Z" fill="#334155" />
-            <path d="M 52 77 L 50 55 L 70 67 Z" fill="#FDA4AF" />
-            <path d="M 152 84 L 156 46 L 122 66 Z" fill="#334155" />
-            <path d="M 148 77 L 150 55 L 130 67 Z" fill="#FDA4AF" />
-          </>
-        ),
-        front: (
-          <>
-            <path d="M 60 151 Q 100 166 140 151" fill="none" stroke="#334155" strokeWidth={7} strokeLinecap="round" />
-            <circle cx={100} cy={162} r={8} fill="#FBBF24" />
-            <circle cx={100} cy={164} r={2.2} fill="#92400E" />
-          </>
-        )
-      }
-    case 'frog':
-      return {
-        hat: (
-          <>
-            <path d="M 46 82 Q 100 58 154 82" fill="none" stroke="#22C55E" strokeWidth={11} strokeLinecap="round" />
-            <circle cx={66} cy={61} r={15} fill="#22C55E" />
-            <circle cx={66} cy={61} r={9} fill="#FFFFFF" />
-            <circle cx={68} cy={61} r={4.5} fill="#1E293B" />
-            <circle cx={134} cy={61} r={15} fill="#22C55E" />
-            <circle cx={134} cy={61} r={9} fill="#FFFFFF" />
-            <circle cx={132} cy={61} r={4.5} fill="#1E293B" />
-          </>
-        ),
-        front: <path d="M 64 150 Q 100 164 136 150 C 132 169 116 176 100 176 C 84 176 68 169 64 150 Z" fill="#4ADE80" />
-      }
-    case 'bot':
-      return {
-        hat: (
-          <>
-            <line x1={72} y1={68} x2={56} y2={34} stroke="#94A3B8" strokeWidth={5.5} strokeLinecap="round" />
-            <circle cx={56} cy={32} r={8.5} fill="#38BDF8" />
-            <circle cx={53} cy={29} r={2.5} fill="#FFFFFF" opacity={0.8} />
-          </>
-        ),
-        front: (
-          <>
-            <rect x={58} y={151} width={84} height={17} rx={8.5} fill="#475569" />
-            <circle cx={82} cy={159.5} r={3.5} fill="#38BDF8" />
-            <circle cx={100} cy={159.5} r={3.5} fill="#4ADE80" />
-            <circle cx={118} cy={159.5} r={3.5} fill="#FBBF24" />
-          </>
-        )
-      }
-    case 'imp':
-      return {
-        hat: (
-          <>
-            <path d="M 56 76 C 42 58 44 36 58 32 C 56 46 66 58 76 66 Z" fill="#6D28D9" />
-            <path d="M 144 76 C 158 58 156 36 142 32 C 144 46 134 58 124 66 Z" fill="#6D28D9" />
-          </>
-        ),
-        front: (
-          <path
-            d="M 48 148 Q 100 164 152 148 L 154 166 Q 138 158 126 172 Q 112 160 100 174 Q 88 160 74 172 Q 62 158 46 166 Z"
-            fill="#4C1D95"
-          />
-        )
-      }
-    case 'pm':
-      return {
-        front: (
-          <>
-            <path d="M 48 145 Q 100 163 152 145 L 146 165 Q 100 176 54 165 Z" fill="#334155" />
-            <path
-              d="M 72 150 L 100 164 L 128 150"
-              fill="none"
-              stroke="#2563EB"
-              strokeWidth={5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <rect x={87} y={161} width={26} height={18} rx={3.5} fill="#FFFFFF" stroke="#CBD5E1" strokeWidth={1.5} />
-            <rect x={92} y={166} width={16} height={3.5} rx={1.5} fill="#2563EB" />
-            <rect x={92} y={172} width={10} height={2.5} rx={1} fill="#94A3B8" />
-          </>
-        )
-      }
-    case 'designer':
-      return {
-        hat: (
-          <g transform="rotate(-36 56 64)">
-            <rect x={48} y={26} width={9} height={52} rx={4.5} fill="#F8FAFC" stroke="#CBD5E1" strokeWidth={1.5} />
-            <path d="M 48.5 76 L 52.5 88 L 56.5 76 Z" fill="#94A3B8" />
-            <rect x={48} y={34} width={9} height={4} fill="#38BDF8" />
-          </g>
-        ),
-        front: (
-          <>
-            <path d="M 52 146 Q 100 162 148 146 C 144 164 126 174 100 172 C 74 174 56 164 52 146 Z" fill="#111827" />
-            <path d="M 64 156 Q 100 167 136 156" fill="none" stroke="#374151" strokeWidth={3} strokeLinecap="round" />
-          </>
-        )
-      }
-    case 'ailab':
-      return {
-        hat: (
-          <g transform="rotate(-10 78 72)">
-            <path d="M 44 76 Q 78 64 112 76" fill="none" stroke="#334155" strokeWidth={6} strokeLinecap="round" />
-            <rect x={48} y={63} width={26} height={17} rx={8.5} fill="#38BDF8" stroke="#1E293B" strokeWidth={3.5} />
-            <rect x={80} y={63} width={26} height={17} rx={8.5} fill="#38BDF8" stroke="#1E293B" strokeWidth={3.5} />
-            <line
-              x1={54}
-              y1={68}
-              x2={61}
-              y2={74}
-              stroke="#FFFFFF"
-              strokeWidth={2.2}
-              strokeLinecap="round"
-              opacity={0.8}
-            />
-            <line
-              x1={86}
-              y1={68}
-              x2={93}
-              y2={74}
-              stroke="#FFFFFF"
-              strokeWidth={2.2}
-              strokeLinecap="round"
-              opacity={0.8}
-            />
-          </g>
-        ),
-        front: (
-          <>
-            <path d="M 48 146 Q 100 164 152 146 L 146 168 Q 100 177 54 168 Z" fill="#F1F5F9" />
-            <path d="M 74 154 L 100 172 L 126 154 L 116 172 L 100 166 L 84 172 Z" fill="#38BDF8" />
-          </>
-        )
-      }
-    case 'analyst':
-      return {
-        front: (
-          <>
-            <circle cx={80} cy={115} r={16.5} fill="none" stroke="#D97706" strokeWidth={3.4} />
-            <circle cx={120} cy={115} r={16.5} fill="none" stroke="#D97706" strokeWidth={3.4} />
-            <line x1={96.5} y1={114} x2={103.5} y2={114} stroke="#D97706" strokeWidth={3.4} />
-            <path d="M 54 147 Q 100 164 146 147 L 140 166 Q 100 176 60 166 Z" fill="#DBEAFE" />
-            <path d="M 94 157 L 106 157 L 109 175 L 100 183 L 91 175 Z" fill="#1E3A8A" />
-            <polygon points="94,155 106,155 103,161 97,161" fill="#172554" />
-          </>
-        )
-      }
-    case 'growth':
-      return {
-        hat: (
-          <g transform="rotate(-16 76 64)">
-            <path d="M 42 70 C 44 38 104 38 106 70 Z" fill="#F97316" />
-            <path d="M 24 69 Q 52 60 80 69 Q 52 75 24 69 Z" fill="#EA580C" />
-            <circle cx={74} cy={42} r={4} fill="#FED7AA" />
-          </g>
-        ),
-        front: (
-          <>
-            <path d="M 52 146 Q 100 165 148 146 L 142 164 Q 100 176 58 164 Z" fill="#1E293B" />
-            <path d="M 64 153 Q 100 167 136 153" fill="none" stroke="#F97316" strokeWidth={4.5} strokeLinecap="round" />
-          </>
-        )
-      }
-    case 'qa':
-      return {
-        front: (
-          <>
-            <path d="M 47 91 Q 100 82 153 91 L 151 101 Q 100 92 49 101 Z" fill="#FACC15" />
-            <path
-              d="M 66 89 L 74 88 L 69 97 L 61 98 Z M 88 86 L 96 86 L 91 95 L 83 95 Z M 110 86 L 118 86 L 113 95 L 105 95 Z M 132 88 L 140 89 L 135 98 L 127 97 Z"
-              fill="#1E293B"
-            />
-            <path d="M 54 147 Q 100 164 146 147 L 140 164 Q 100 175 60 164 Z" fill="#1E293B" />
-            <circle cx={100} cy={163} r={9.5} fill="#22C55E" />
-            <path
-              d="M 95.5 163 L 98.8 166.5 L 105 159.5"
-              fill="none"
-              stroke="#FFFFFF"
-              strokeWidth={2.8}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </>
-        )
-      }
-    case 'secops':
-      return {
-        hat: (
-          <g transform="rotate(-14 78 62)">
-            <path d="M 44 68 C 46 38 104 38 106 68 Z" fill="#0F172A" />
-            <path d="M 34 68 Q 75 60 116 68 Q 75 74 34 68 Z" fill="#1E293B" />
-            <path d="M 75 46 L 83 49 L 82 58 Q 75 63 68 58 L 67 49 Z" fill="#06B6D4" />
-          </g>
-        ),
-        front: (
-          <>
-            <path d="M 48 145 Q 100 163 152 145 L 146 167 Q 100 176 54 167 Z" fill="#1E293B" />
-            <line x1={100} y1={155} x2={100} y2={172} stroke="#06B6D4" strokeWidth={3.5} strokeLinecap="round" />
-          </>
-        )
-      }
-    case 'creator':
-      return {
-        back: (
-          <path
-            d="M 40 108 C 40 50 158 50 158 108"
-            fill="none"
-            stroke="#6366F1"
-            strokeWidth={6}
-            strokeLinecap="round"
-          />
-        ),
-        front: (
-          <>
-            <rect x={29} y={94} width={17} height={34} rx={8.5} fill="#4F46E5" />
-            <path d="M 38 124 Q 54 148 82 144" fill="none" stroke="#1E293B" strokeWidth={4} strokeLinecap="round" />
-            <ellipse cx={84} cy={144} rx={6.5} ry={4.5} fill="#EC4899" />
-            <path d="M 52 148 Q 100 166 148 148 L 142 166 Q 100 177 58 166 Z" fill="#4F46E5" />
-          </>
-        )
-      }
-    case 'support':
-      return {
-        back: (
-          <path
-            d="M 44 106 C 46 52 156 52 156 106"
-            fill="none"
-            stroke="#94A3B8"
-            strokeWidth={5}
-            strokeLinecap="round"
-          />
-        ),
-        front: (
-          <>
-            <rect x={151} y={96} width={16} height={30} rx={8} fill="#38BDF8" />
-            <path
-              d="M 158 123 Q 144 146 118 143"
-              fill="none"
-              stroke="#64748B"
-              strokeWidth={3.5}
-              strokeLinecap="round"
-            />
-            <circle cx={116} cy={143} r={4.5} fill="#0284C7" />
-            <path d="M 56 148 Q 100 164 144 148 L 138 164 Q 100 174 62 164 Z" fill="#F8FAFC" />
-            <path d="M 100 163 L 85 155 L 85 171 Z M 100 163 L 115 155 L 115 171 Z" fill="#38BDF8" />
-            <circle cx={100} cy={163} r={4.5} fill="#0284C7" />
-          </>
-        )
-      }
-    case 'founder':
-      return {
-        front: (
-          <>
-            <path d="M 44 144 Q 100 164 156 144 L 150 168 Q 100 179 50 168 Z" fill="#1E293B" />
-            <polygon points="82,155 118,155 100,174" fill="#FFFFFF" />
-            <path d="M 95 156 L 105 156 L 107 172 L 100 180 L 93 172 Z" fill="#DC2626" />
-            <polygon points="125,163 136,158 139,165" fill="#FFFFFF" />
-          </>
-        )
-      }
-    case 'legal':
-      return {
-        front: (
-          <>
-            <path d="M 44 144 Q 100 164 156 144 L 150 168 Q 100 179 50 168 Z" fill="#111827" />
-            <rect x={90} y={155} width={9} height={22} rx={3} fill="#FFFFFF" />
-            <rect x={101} y={155} width={9} height={22} rx={3} fill="#FFFFFF" />
-            <line x1={124} y1={162} x2={138} y2={162} stroke="#FBBF24" strokeWidth={2.5} strokeLinecap="round" />
-            <line x1={131} y1={158} x2={131} y2={169} stroke="#FBBF24" strokeWidth={2.5} strokeLinecap="round" />
-            <circle cx={125} cy={166} r={2.5} fill="#FBBF24" />
-            <circle cx={137} cy={166} r={2.5} fill="#FBBF24" />
-          </>
-        )
-      }
-    case 'hr':
-      return {
-        front: (
-          <>
-            <path d="M 46 145 Q 100 164 154 145 L 148 167 Q 100 178 52 167 Z" fill="#6366F1" />
-            <path d="M 100 162 L 84 154 L 84 170 Z M 100 162 L 116 154 L 116 170 Z" fill="#FEF3C7" />
-            <circle cx={100} cy={162} r={4.5} fill="#FDE68A" />
-            <circle cx={132} cy={162} r={5} fill="#34D399" />
-            <circle cx={132} cy={162} r={2} fill="#FFFFFF" />
-          </>
-        )
-      }
-    case 'procurement':
-      return {
-        front: (
-          <>
-            <path d="M 52 146 Q 100 164 148 146 L 143 166 Q 100 176 57 166 Z" fill="#FEF9C3" />
-            <path d="M 46 145 L 86 164 L 80 173 L 52 166 Z" fill="#4D7C0F" />
-            <path d="M 154 145 L 114 164 L 120 173 L 148 166 Z" fill="#4D7C0F" />
-            <rect x={91} y={158} width={18} height={20} rx={3} fill="#F97316" />
-            <rect x={96} y={155} width={8} height={4} rx={1.5} fill="#CBD5E1" />
-            <line x1={95} y1={165} x2={105} y2={165} stroke="#FFFFFF" strokeWidth={2} strokeLinecap="round" />
-            <line x1={95} y1={171} x2={102} y2={171} stroke="#FFFFFF" strokeWidth={2} strokeLinecap="round" />
-          </>
-        )
-      }
-    case 'finance':
-      return {
-        front: (
-          <>
-            <path d="M 62 103 Q 80 98 96 104" fill="none" stroke="#1E293B" strokeWidth={4.5} strokeLinecap="round" />
-            <path d="M 104 104 Q 120 98 138 103" fill="none" stroke="#1E293B" strokeWidth={4.5} strokeLinecap="round" />
-            <line x1={96} y1={106} x2={104} y2={106} stroke="#1E293B" strokeWidth={3.5} />
-            <path d="M 46 145 Q 100 164 154 145 L 148 168 Q 100 178 52 168 Z" fill="#065F46" />
-            <polygon points="84,155 116,155 100,173" fill="#FFFFFF" />
-            <path d="M 96 156 L 104 156 L 106 172 L 100 179 L 94 172 Z" fill="#047857" />
-            <line x1={95} y1={166} x2={105} y2={166} stroke="#FBBF24" strokeWidth={3} strokeLinecap="round" />
-          </>
-        )
-      }
-    case 'sales':
-      return {
-        front: (
-          <>
-            <path d="M 44 144 Q 100 164 156 144 L 150 168 Q 100 179 50 168 Z" fill="#1D4ED8" />
-            <polygon points="82,155 118,155 100,174" fill="#FFFFFF" />
-            <path d="M 95 156 L 105 156 L 107 172 L 100 180 L 93 172 Z" fill="#F59E0B" />
-            <path
-              d="M 131 156 Q 131 162 137 162 Q 131 162 131 168 Q 131 162 125 162 Q 131 162 131 156 Z"
-              fill="#FDE047"
-            />
-          </>
-        )
-      }
-    case 'doctor':
-      return {
-        front: (
-          <>
-            <path
-              d="M 46 145 Q 100 164 154 145 L 148 168 Q 100 178 52 168 Z"
-              fill="#F8FAFC"
-              stroke="#E2E8F0"
-              strokeWidth={1.5}
-            />
-            <polygon points="86,156 114,156 100,173" fill="#38BDF8" />
-            <path d="M 64 150 Q 100 174 136 150" fill="none" stroke="#475569" strokeWidth={5} strokeLinecap="round" />
-            <circle cx={128} cy={165} r={7} fill="#94A3B8" stroke="#475569" strokeWidth={2.5} />
-            <circle cx={128} cy={165} r={2.5} fill="#E2E8F0" />
-          </>
-        )
-      }
+    }
   }
 }
 
 export interface CherryIpAvatarProps {
   outfit: CherryIpOutfitId
+  color?: CherryIpColorId
   state?: CherryIpState
   size?: number | string
   shape?: 'circle' | 'square'
@@ -992,6 +1030,7 @@ export interface CherryIpAvatarProps {
 
 export const CherryIpAvatar = memo(function CherryIpAvatar({
   outfit,
+  color = DEFAULT_CHERRY_IP_COLOR,
   state = 'idle',
   size = '100%',
   shape = 'square',
@@ -999,370 +1038,418 @@ export const CherryIpAvatar = memo(function CherryIpAvatar({
   eyeTrackMouse = false,
   className
 }: CherryIpAvatarProps) {
+  const { theme } = useTheme()
+  const isDark = theme === ThemeMode.dark
+  const safeOutfit: CherryIpOutfitId = SHAPES[outfit] ? outfit : 'sprout'
+  const safeColor: CherryIpColorId = CHERRY_IP_COLORS[color] ? color : DEFAULT_CHERRY_IP_COLOR
+  const palette = resolvePalette(safeColor, isDark)
+  const paletteRef = useRef(palette)
+  paletteRef.current = palette
+  const numericSize = typeof size === 'number' ? size : 64
+
   const rootRef = useRef<HTMLSpanElement>(null)
-  const charGroupRef = useRef<SVGGElement>(null)
-  const stemGroupRef = useRef<SVGGElement>(null)
-  const hatGroupRef = useRef<SVGGElement>(null)
+  const spiritGRef = useRef<SVGGElement>(null)
+  const extraGRef = useRef<SVGGElement>(null)
   const bodyPathRef = useRef<SVGPathElement>(null)
   const blushLRef = useRef<SVGEllipseElement>(null)
   const blushRRef = useRef<SVGEllipseElement>(null)
   const eyeLRef = useRef<SVGPathElement>(null)
   const eyeRRef = useRef<SVGPathElement>(null)
-  const xEyesRef = useRef<SVGGElement>(null)
+  const xEyesGRef = useRef<SVGGElement>(null)
+  const accentGRef = useRef<SVGGElement>(null)
+  const dotARef = useRef<SVGCircleElement>(null)
+  const dotBRef = useRef<SVGCircleElement>(null)
+  const star0Ref = useRef<SVGPathElement>(null)
+  const star1Ref = useRef<SVGPathElement>(null)
+  const line0Ref = useRef<SVGPathElement>(null)
+  const line1Ref = useRef<SVGPathElement>(null)
 
-  const propThinkingRef = useRef<SVGGElement>(null)
-  const propSearchingRef = useRef<SVGGElement>(null)
-  const propRunningRef = useRef<SVGGElement>(null)
-  const speed1Ref = useRef<SVGRectElement>(null)
-  const speed2Ref = useRef<SVGRectElement>(null)
-  const propSuccessRef = useRef<SVGGElement>(null)
-  const propErrorRef = useRef<SVGGElement>(null)
-  const propSleepingRef = useRef<SVGGElement>(null)
+  const rigRef = useRef<RigRuntime | null>(null)
+  if (!rigRef.current) {
+    const startElapsed = eyeTrackMouse || !animated ? 0 : Math.random() * 5
+    rigRef.current = {
+      shape: safeOutfit,
+      state,
+      numericSize,
+      trackMouse: eyeTrackMouse,
+      age: animated ? 0 : STILL_TIME[state],
+      elapsed: startElapsed,
+      idleTime: eyeTrackMouse || !animated ? 0 : startElapsed,
+      nextBlink: eyeTrackMouse ? 1.02 : 1.2 + Math.random() * 3,
+      blinkStart: -100,
+      doubleBlink: false,
+      touch: 90,
+      pop: 90,
+      focusX: 0,
+      focusY: 0,
+      headX: 0,
+      headY: 0,
+      cursorX: 0,
+      cursorY: 0,
+      cursorClientX: 0,
+      cursorClientY: 0,
+      cursorDirty: false,
+      cursorAge: 10,
+      dirty: true,
+      from: null,
+      lastPose: null
+    }
+  }
 
-  // Normalized pointer look target (-1..1) and active flag for mouse eye-tracking.
-  const eyeTrackMouseRef = useRef(eyeTrackMouse)
-  eyeTrackMouseRef.current = eyeTrackMouse
-  const lookTargetRef = useRef({ x: 0, y: 0, active: false })
-  const lookSpringRef = useRef({
-    x: makeNumSpring(0),
-    y: makeNumSpring(0),
-    focus: makeNumSpring(0)
-  })
+  rigRef.current.numericSize = numericSize
+  rigRef.current.trackMouse = eyeTrackMouse
 
+  // Sync initial / shape-changed / color-changed silhouette details synchronously before paint.
+  useLayoutEffect(() => {
+    const rig = rigRef.current
+    if (!rig || !extraGRef.current) return
+    rig.dirty = true
+    const def = SHAPES[safeOutfit]
+    const pose = computePose(rig, !animated)
+    syncExtraGroup(extraGRef.current, def.extra?.(paletteRef.current, pose.wave, pose.stretch, pose.lag, pose.tuck))
+  }, [safeOutfit, safeColor, isDark, animated])
+
+  // Smoothly pop when switching shapes.
   useEffect(() => {
+    const rig = rigRef.current
+    if (!rig || rig.shape === safeOutfit) return
+    rig.shape = safeOutfit
+    rig.pop = 0
+    rig.touch = 90
+    rig.dirty = true
+  }, [safeOutfit])
+
+  // Blend into new task states using closed-form spring transition.
+  useEffect(() => {
+    const rig = rigRef.current
+    if (!rig || rig.state === state) return
+    const old = rig.state
+    rig.state = state
+    rig.from = animated ? rig.lastPose : null
+    rig.age = 0
+    rig.touch = 90
+    rig.blinkStart = -100
+    rig.dirty = true
+    if (state === 'idle') {
+      rig.idleTime = rig.trackMouse ? 0 : Math.random() * 8.6
+      rig.nextBlink = rig.elapsed + (old === 'sleeping' ? 0.32 : 0.94) + Math.random() * (rig.trackMouse ? 0.42 : 2.95)
+    } else {
+      rig.nextBlink = rig.elapsed + 1.75 + Math.random() * 1.6
+    }
+  }, [state, animated])
+
+  // Cursor gaze tracking: record raw coordinates passively; layout read is deferred to at most once per rAF.
+  useEffect(() => {
+    const rig = rigRef.current
     if (!eyeTrackMouse || !animated) {
-      lookTargetRef.current = { x: 0, y: 0, active: false }
+      if (rig) {
+        rig.cursorAge = 10
+        rig.cursorDirty = false
+      }
       return
     }
 
-    let idleTimer: ReturnType<typeof setTimeout> | undefined
-
-    const updateFromClientPos = (clientX: number, clientY: number) => {
-      const el = rootRef.current
-      if (!el) return
-      const rect = el.getBoundingClientRect()
-      if (rect.width === 0 || rect.height === 0) return
-      const cx = rect.left + rect.width / 2
-      const cy = rect.top + rect.height / 2
-      const dx = clientX - cx
-      const dy = clientY - cy
-      const dist = Math.hypot(dx, dy)
-      if (dist < 1) {
-        lookTargetRef.current = { x: 0, y: 0, active: true }
-      } else {
-        const mag = Math.tanh(dist / 180)
-        lookTargetRef.current = {
-          x: (dx / dist) * mag,
-          y: (dy / dist) * mag,
-          active: true
-        }
-      }
-
-      if (idleTimer) clearTimeout(idleTimer)
-      idleTimer = setTimeout(() => {
-        lookTargetRef.current = { x: 0, y: 0, active: false }
-      }, 2800)
+    const recordClientPos = (clientX: number, clientY: number) => {
+      const r = rigRef.current
+      if (!r) return
+      r.cursorClientX = clientX
+      r.cursorClientY = clientY
+      r.cursorDirty = true
     }
 
-    const handlePointerMove = (event: PointerEvent) => updateFromClientPos(event.clientX, event.clientY)
-    const handleMouseMove = (event: MouseEvent) => updateFromClientPos(event.clientX, event.clientY)
-
-    const handlePointerLeave = () => {
-      if (idleTimer) clearTimeout(idleTimer)
-      lookTargetRef.current = { x: 0, y: 0, active: false }
+    const handlePointerMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return
+      recordClientPos(event.clientX, event.clientY)
+    }
+    const handleMouseMove = (event: MouseEvent) => recordClientPos(event.clientX, event.clientY)
+    const handleRelease = () => {
+      const r = rigRef.current
+      if (!r) return
+      r.cursorAge = 10
+      r.cursorDirty = false
     }
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true })
     window.addEventListener('mousemove', handleMouseMove, { passive: true })
-    document.addEventListener('pointerleave', handlePointerLeave)
-    window.addEventListener('blur', handlePointerLeave)
+    document.addEventListener('pointerleave', handleRelease)
+    window.addEventListener('blur', handleRelease)
     return () => {
-      if (idleTimer) clearTimeout(idleTimer)
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('mousemove', handleMouseMove)
-      document.removeEventListener('pointerleave', handlePointerLeave)
-      window.removeEventListener('blur', handlePointerLeave)
+      document.removeEventListener('pointerleave', handleRelease)
+      window.removeEventListener('blur', handleRelease)
     }
   }, [eyeTrackMouse, animated])
 
-  // Persistent spring rig so state transitions morph smoothly without resetting physics.
-  const rigRef = useRef<{
-    state: CherryIpState
-    body: ArrSpring
-    eyeLS: ArrSpring
-    eyeRS: ArrSpring
-    eyeLP: ArrSpring
-    eyeRP: ArrSpring
-    tilt: NumSpring
-    offsetY: NumSpring
-    stemLag: NumSpring
-    blushOp: NumSpring
-    xMarksOp: NumSpring
-    propOps: Record<PropKey, NumSpring>
-  } | null>(null)
-
-  if (!rigRef.current) {
-    const init = MORPH_STATES[state]
-    rigRef.current = {
-      state,
-      body: makeArrSpring(deformBody(init.sx, init.sy, init.skewX, init.lift)),
-      eyeLS: makeArrSpring(init.eyeL),
-      eyeRS: makeArrSpring(init.eyeR),
-      eyeLP: makeArrSpring(init.eyeLPos),
-      eyeRP: makeArrSpring(init.eyeRPos),
-      tilt: makeNumSpring(init.tilt),
-      offsetY: makeNumSpring(init.offsetY),
-      stemLag: makeNumSpring(0),
-      blushOp: makeNumSpring(init.blush),
-      xMarksOp: makeNumSpring(init.xMarks),
-      propOps: {
-        thinking: makeNumSpring(state === 'thinking' ? 1 : 0),
-        searching: makeNumSpring(state === 'searching' ? 1 : 0),
-        running: makeNumSpring(state === 'running' ? 1 : 0),
-        success: makeNumSpring(state === 'success' ? 1 : 0),
-        error: makeNumSpring(state === 'error' ? 1 : 0),
-        sleeping: makeNumSpring(state === 'sleeping' ? 1 : 0)
-      }
-    }
-  }
-
-  // Update spring targets with physical impulse whenever `state` changes.
+  // Animation loop driven by requestAnimationFrame when animated=true.
   useEffect(() => {
-    const rig = rigRef.current
-    if (!rig) return
-    const prev = rig.state
-    rig.state = state
-    const st = MORPH_STATES[state]
-    rig.body.target = deformBody(st.sx, st.sy, st.skewX, st.lift)
-    rig.eyeLS.target = st.eyeL.slice()
-    rig.eyeRS.target = st.eyeR.slice()
-    rig.eyeLP.target = st.eyeLPos.slice()
-    rig.eyeRP.target = st.eyeRPos.slice()
-    rig.tilt.target = st.tilt
-    rig.offsetY.target = st.offsetY
-    rig.blushOp.target = st.blush
-    rig.xMarksOp.target = st.xMarks
-
-    if (prev !== state) {
-      if (state === 'success') {
-        rig.offsetY.vel -= 125
-        rig.stemLag.vel -= 85
-      } else if (state === 'running') {
-        rig.tilt.vel += 65
-      } else if (state === 'error') {
-        rig.tilt.vel += 75
+    const paint = (rig: RigRuntime, fixed: boolean) => {
+      const key = rig.state
+      const st = FLAT_STATES[key]
+      const t = fixed ? STILL_TIME[key] : rig.age
+      let pose = computePose(rig, fixed)
+      if (rig.from && !fixed && rig.age < 1.4) {
+        pose = blendPose(rig.from, pose, rig.age, key)
+      } else {
+        rig.from = null
       }
-    }
+      rig.lastPose = pose
 
-    for (const k of PROP_KEYS) {
-      rig.propOps[k].target = k === state ? 1 : 0
-    }
-  }, [state])
+      const canBlink = !fixed && st.canBlink && rig.touch > 0.66
+      if (canBlink && rig.elapsed >= rig.nextBlink) {
+        rig.blinkStart = rig.elapsed
+        rig.doubleBlink = key === 'idle' && Math.random() < 0.18
+        rig.nextBlink = rig.elapsed + 2.72 + Math.random() * 2.38
+      }
+      const bt = rig.elapsed - rig.blinkStart
+      const close = canBlink ? Math.max(eyelid(bt), rig.doubleBlink ? eyelid(bt - 0.268) : 0) : 0
 
-  // Playful spring hop whenever the outfit changes.
-  const prevOutfitRef = useRef(outfit)
-  useEffect(() => {
-    if (prevOutfitRef.current === outfit) return
-    prevOutfitRef.current = outfit
-    const rig = rigRef.current
-    if (!rig || !animated) return
-    rig.offsetY.vel -= 95
-    rig.stemLag.vel -= 60
-  }, [outfit, animated])
+      const def = SHAPES[rig.shape]
+      const [offsetX, offsetY] = def.eyeOffset
+      const { x, y, tilt, sx, sy, stretch, wave, lag, tuck, gx, gy } = pose
 
-  useEffect(() => {
-    if (!animated) return
-    let rafId = 0
-    let last = performance.now()
-    let elapsed = Math.random() * 5
-    let nextBlink = elapsed + 2.2 + Math.random() * 2.5
-    let blinkAmount = 0
-
-    const tick = (now: number) => {
-      const rig = rigRef.current
-      if (!rig) return
-      const dt = Math.min((now - last) / 1000, 0.05)
-      last = now
-      elapsed += dt
-
-      stepArr(rig.body, dt, STIFFNESS, DAMPING)
-      stepArr(rig.eyeLS, dt, STIFFNESS * 1.25, DAMPING * 1.15)
-      stepArr(rig.eyeRS, dt, STIFFNESS * 1.25, DAMPING * 1.15)
-      stepArr(rig.eyeLP, dt, STIFFNESS * 1.15, DAMPING * 1.1)
-      stepArr(rig.eyeRP, dt, STIFFNESS * 1.15, DAMPING * 1.1)
-      stepNum(rig.tilt, dt, STIFFNESS * 0.9, DAMPING * 0.95)
-      stepNum(rig.offsetY, dt, STIFFNESS * 0.95, DAMPING * 0.95)
-      stepNum(rig.blushOp, dt, 170, 16)
-      stepNum(rig.xMarksOp, dt, 220, 18)
-
-      // Smooth mouse-tracking eye & subtle head-tilt springs
-      const look = lookSpringRef.current
-      const trackingEnabled = eyeTrackMouseRef.current
-      const isTracking = trackingEnabled && lookTargetRef.current.active && rig.state === 'idle'
-      look.x.target = isTracking ? lookTargetRef.current.x : 0
-      look.y.target = isTracking ? lookTargetRef.current.y : 0
-      look.focus.target = isTracking ? 1 : 0
-      stepNum(look.x, dt, 220, 16)
-      stepNum(look.y, dt, 220, 16)
-      stepNum(look.focus, dt, 150, 14)
-
-      const trackLx = look.x.val * 13
-      const trackLy = look.y.val * 9.5
-      const trackTilt = look.x.val * 6.0
-
-      rig.stemLag.target = (rig.tilt.val + trackTilt) * 0.45 - rig.tilt.vel * 0.05
-      stepNum(rig.stemLag, dt, 115, 10)
-
-      for (const k of PROP_KEYS) {
-        stepNum(rig.propOps[k], dt, 190, 18)
+      bodyPathRef.current?.setAttribute('d', def.path(wave, stretch, lag, tuck))
+      if (extraGRef.current) {
+        syncExtraGroup(extraGRef.current, def.extra?.(paletteRef.current, wave, stretch, lag, tuck))
       }
 
-      const e = elapsed
-      const cur = rig.state
-      let bSx = 1 + Math.sin(e * 2.4) * 0.015
-      let bSy = 1 - Math.sin(e * 2.4) * 0.015
-      let mx = 0
-      let my = Math.sin(e * 2.4) * 1.5
-      let lx = 0
-      let ly = 0
-
-      if (cur === 'thinking') {
-        lx = Math.sin(e * 1.7) * 2.3
-        ly = Math.cos(e * 1.1) * 1.2
-        my = Math.sin(e * 2.2) * 2.2
-      } else if (cur === 'searching') {
-        lx = Math.sin(e * 3.8) * 6.5
-        ly = Math.sin(e * 7.6) * 0.8
-        my = Math.sin(e * 3.8) * 1.5
-      } else if (cur === 'running') {
-        mx = Math.sin(e * 18) * 1.1
-        my = Math.abs(Math.sin(e * 9)) * -4.2
-        bSx = 1 + Math.sin(e * 9) * 0.025
-        bSy = 1 - Math.sin(e * 9) * 0.025
-      } else if (cur === 'paused') {
-        bSx = 1 + Math.sin(e * 1.2) * 0.008
-        bSy = 1 - Math.sin(e * 1.2) * 0.008
-        my = Math.sin(e * 1.2) * 0.7
-      } else if (cur === 'success') {
-        my = Math.sin(e * 4.5) * 3.0
-      } else if (cur === 'error') {
-        mx = Math.sin(e * 22) * 0.65
-        my = Math.sin(e * 2.0) * 1.0
-      } else if (cur === 'sleeping') {
-        bSx = 1 + Math.sin(e * 1.1) * 0.028
-        bSy = 1 - Math.sin(e * 1.1) * 0.028
-        my = Math.sin(e * 1.1) * 1.8
+      const cross = clamp(pose.cross)
+      const eyeOp = 1 - smooth(0.04, 0.79, cross)
+      if (xEyesGRef.current) {
+        xEyesGRef.current.setAttribute('opacity', String(round(smooth(0.18, 0.97, cross))))
+        const xSize = round(0.54 + 0.46 * cross)
+        xEyesGRef.current.setAttribute(
+          'transform',
+          `translate(${111 + offsetX} ${98 + offsetY}) scale(${xSize}) translate(-111 -98)`
+        )
       }
 
-      if (MORPH_STATES[cur].blink && e >= nextBlink) {
-        const ph = e - nextBlink
-        if (ph < 0.14) blinkAmount = Math.sin((ph / 0.14) * Math.PI)
-        else {
-          blinkAmount = 0
-          nextBlink = e + 2.6 + Math.random() * 2.8
-        }
-      } else if (!MORPH_STATES[cur].blink) {
-        blinkAmount = 0
-      }
-      const eyeSy = 1 - blinkAmount * 0.82
-
-      bodyPathRef.current?.setAttribute('d', pathFrom24(rig.body.val))
-      const xOp = Math.max(0, Math.min(1, rig.xMarksOp.val))
-      xEyesRef.current?.setAttribute('opacity', xOp.toFixed(3))
-      const baseEyeOp = Math.max(0, 1 - xOp * 1.4)
-      eyeLRef.current?.setAttribute('opacity', baseEyeOp.toFixed(3))
-      eyeRRef.current?.setAttribute('opacity', baseEyeOp.toFixed(3))
+      const lid = Math.max(0.11, 1 - close * 0.89)
+      const shiftX = offsetX + gx
+      const shiftY = offsetY + gy + 1.05 * close
+      eyeLRef.current?.setAttribute('opacity', String(round(eyeOp)))
+      eyeRRef.current?.setAttribute('opacity', String(round(eyeOp)))
       eyeLRef.current?.setAttribute(
         'd',
-        pathFrom24(rig.eyeLS.val, rig.eyeLP.val[0] + lx + trackLx, rig.eyeLP.val[1] + ly + trackLy, 1, eyeSy)
+        pathFrom24(
+          pose.left,
+          pose.lx + shiftX,
+          pose.ly + shiftY,
+          pose.lw * (1 + close * 0.1),
+          Math.max(0.1, pose.lh * lid)
+        )
       )
       eyeRRef.current?.setAttribute(
         'd',
-        pathFrom24(rig.eyeRS.val, rig.eyeRP.val[0] + lx + trackLx, rig.eyeRP.val[1] + ly + trackLy, 1, eyeSy)
+        pathFrom24(
+          pose.right,
+          pose.rx + shiftX,
+          pose.ry + shiftY,
+          pose.rw * (1 + close * 0.1),
+          Math.max(0.1, pose.rh * lid)
+        )
       )
 
-      const bOp = Math.max(0, Math.min(1, rig.blushOp.val))
-      blushLRef.current?.setAttribute('opacity', bOp.toFixed(3))
-      blushRRef.current?.setAttribute('opacity', bOp.toFixed(3))
+      blushLRef.current?.setAttribute('cx', String(round(79 + offsetX + gx * 0.47)))
+      blushRRef.current?.setAttribute('cx', String(round(143 + offsetX + gx * 0.47)))
+      blushLRef.current?.setAttribute('cy', String(round(114 + offsetY + gy * 0.35)))
+      blushRRef.current?.setAttribute('cy', String(round(112 + offsetY + gy * 0.35)))
+      const blush = String(round(clamp(pose.blush + 0.12 * bell(rig.touch, 0.07, 0.26, 0.53))))
+      blushLRef.current?.setAttribute('opacity', blush)
+      blushRRef.current?.setAttribute('opacity', blush)
 
-      const totalY = rig.offsetY.val + my
-      const totalTilt = rig.tilt.val + trackTilt
-      charGroupRef.current?.setAttribute(
+      spiritGRef.current?.setAttribute(
         'transform',
-        `translate(${(100 + mx + look.x.val * 3.5).toFixed(2)}, ${(114 + totalY + look.y.val * 2.2).toFixed(2)}) rotate(${totalTilt.toFixed(2)}) scale(${bSx.toFixed(4)}, ${bSy.toFixed(4)}) translate(-100, -114)`
+        `translate(${round(100 + x)} ${round(106 + y)}) rotate(${round(tilt)}) scale(${sx.toFixed(4)} ${sy.toFixed(4)}) translate(-100 -106)`
       )
-      stemGroupRef.current?.setAttribute('transform', `rotate(${rig.stemLag.val.toFixed(2)}, 100, 76)`)
-      hatGroupRef.current?.setAttribute('transform', `rotate(${(rig.stemLag.val * 0.85).toFixed(2)}, 100, 76)`)
 
-      // Micro-props
-      const opT = Math.max(0, Math.min(1, rig.propOps.thinking.val))
-      if (propThinkingRef.current) {
-        propThinkingRef.current.setAttribute('opacity', opT.toFixed(3))
-        const ds = (0.75 + opT * 0.25) * (1 + Math.sin(e * 4.5) * 0.12)
-        propThinkingRef.current.setAttribute(
-          'transform',
-          `translate(160, ${(56 + Math.sin(e * 3) * 2.5).toFixed(2)}) scale(${ds.toFixed(3)}) translate(-160, -56)`
-        )
+      // Micro-accents (dots, glints, speed lines) only when large enough & in active states.
+      const tiny = rig.numericSize < 48
+      const showAccents = !tiny && (key === 'thinking' || key === 'running' || (key === 'success' && t < 0.84))
+      accentGRef.current?.setAttribute('opacity', showAccents ? '1' : '0')
+      if (showAccents) {
+        const thinking = key === 'thinking'
+        const running = key === 'running'
+        const win = key === 'success'
+        const cycle = phase(t, 3.72)
+        const dots = [dotARef.current, dotBRef.current]
+        const stars = [star0Ref.current, star1Ref.current]
+        const lines = [line0Ref.current, line1Ref.current]
+        const narrow = rig.shape === 'whale' || rig.shape === 'orbit' || rig.shape === 'fox' || rig.shape === 'spirit'
+
+        for (let i = 0; i < 2; i += 1) {
+          const dot = dots[i]
+          const a = thinking ? pulse(cycle, 0.18 + 0.19 * i, 0.36 + 0.19 * i, 1.04 + 0.08 * i, 1.37 + 0.09 * i) : 0
+          dot?.setAttribute('opacity', String(round(a)))
+          if (a && dot) {
+            dot.setAttribute(
+              'transform',
+              `translate(${159 + i * 12} ${round(51 - i * 13 + (1 - a) * 5)}) scale(${round(0.64 + 0.36 * a)})`
+            )
+          }
+
+          const star = stars[i]
+          const sdt = t - (i ? 0.31 : 0.19)
+          const k = win ? pulse(sdt, 0, 0.14, 0.19, 0.52) : 0
+          star?.setAttribute('opacity', String(round(k)))
+          if (k && star) {
+            const advance = smooth(0, 0.55, sdt)
+            const sxPos = i ? 34 - advance * 9 : 164 + advance * 11
+            const syPos = (i ? 57 : 50) - advance * 18
+            star.setAttribute(
+              'transform',
+              `translate(${round(sxPos)} ${round(syPos)}) rotate(${round(-16 + advance * 41)}) scale(${round(k * (i ? 0.69 : 1.04))})`
+            )
+          }
+
+          const dash = lines[i]
+          const dPhase = phase(t, 1.36) - 0.17 - 0.105 * i
+          const on = running ? pulse(dPhase, 0, 0.085, 0.188, 0.365) : 0
+          dash?.setAttribute('opacity', String(round(on * 0.88)))
+          if (on && dash) {
+            const tip = (narrow ? 21 : 33) - 11 * smooth(0, 0.38, dPhase)
+            const span = (i ? 10 : 15) * on
+            dash.setAttribute('d', `M${round(Math.max(3, tip - span))} ${105 + i * 14} L${round(tip)} ${103 + i * 14}`)
+          }
+        }
+      }
+    }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+    if (!animated || prefersReducedMotion) {
+      if (rigRef.current) paint(rigRef.current, true)
+      return
+    }
+
+    let rafId = 0
+    let last = performance.now()
+    let inViewport = true
+    let pageVisible = typeof document === 'undefined' ? true : !document.hidden
+
+    const stopLoop = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+    }
+
+    const tick = (now: number) => {
+      rafId = 0
+      const rig = rigRef.current
+      if (!rig || !inViewport || !pageVisible) return
+
+      const dt = Math.min((now - last) / 1000, 0.05)
+      last = now
+      rig.age += dt
+      rig.elapsed += dt
+      rig.touch += dt
+      rig.pop += dt
+      rig.cursorAge += dt
+      if (rig.state === 'idle') rig.idleTime += dt
+
+      if (rig.trackMouse) {
+        if (rig.cursorDirty) {
+          rig.cursorDirty = false
+          const el = rootRef.current
+          if (el) {
+            const rect = el.getBoundingClientRect()
+            if (rect.width > 0 && rect.height > 0) {
+              const dx = rig.cursorClientX - rect.left - rect.width / 2
+              const dy = rig.cursorClientY - rect.top - rect.height / 2
+              const distance = Math.sqrt(dx * dx + dy * dy + Math.pow(Math.max(55, rect.width * 0.48), 2))
+              rig.cursorX = dx / distance
+              rig.cursorY = dy / distance
+              rig.cursorAge = 0
+            }
+          }
+        }
+        const first = 1 - Math.exp(-24 * dt)
+        const follow = 1 - Math.exp(-9.4 * dt)
+        rig.focusX += first * (rig.cursorX - rig.focusX)
+        rig.focusY += first * (rig.cursorY - rig.focusY)
+        rig.headX += follow * (rig.focusX - rig.headX)
+        rig.headY += follow * (rig.focusY - rig.headY)
       }
 
-      const opSe = Math.max(0, Math.min(1, rig.propOps.searching.val))
-      if (propSearchingRef.current) {
-        propSearchingRef.current.setAttribute('opacity', opSe.toFixed(3))
-        propSearchingRef.current.setAttribute(
-          'transform',
-          `translate(${(Math.sin(e * 3.8) * 3.5).toFixed(2)}, ${(Math.cos(e * 3.8) * 2).toFixed(2)})`
-        )
-      }
-
-      const opR = Math.max(0, Math.min(1, rig.propOps.running.val))
-      if (propRunningRef.current) {
-        propRunningRef.current.setAttribute('opacity', opR.toFixed(3))
-        speed1Ref.current?.setAttribute('x', (14 + Math.sin(e * 16) * 4).toFixed(2))
-        speed2Ref.current?.setAttribute('x', (8 + Math.cos(e * 16) * 4).toFixed(2))
-      }
-
-      const opSu = Math.max(0, Math.min(1, rig.propOps.success.val))
-      if (propSuccessRef.current) {
-        propSuccessRef.current.setAttribute('opacity', opSu.toFixed(3))
-        const ss = opSu * (1 + Math.sin(e * 6) * 0.14)
-        propSuccessRef.current.setAttribute(
-          'transform',
-          `translate(162, 58) rotate(${(Math.sin(e * 3) * 14).toFixed(2)}) scale(${ss.toFixed(3)}) translate(-162, -58)`
-        )
-      }
-
-      const opE = Math.max(0, Math.min(1, rig.propOps.error.val))
-      if (propErrorRef.current) {
-        propErrorRef.current.setAttribute('opacity', opE.toFixed(3))
-        propErrorRef.current.setAttribute('transform', `translate(0, ${(((e * 14) % 10) * opE).toFixed(2)})`)
-      }
-
-      const opSl = Math.max(0, Math.min(1, rig.propOps.sleeping.val))
-      if (propSleepingRef.current) {
-        propSleepingRef.current.setAttribute('opacity', (opSl * (0.45 + 0.55 * Math.sin(e * 1.6))).toFixed(3))
-        propSleepingRef.current.setAttribute(
-          'transform',
-          `translate(${(Math.sin(e * 1.2) * 3).toFixed(2)}, ${(-((e * 8) % 12)).toFixed(2)})`
-        )
+      // Skip DOM writes once settled in stationary terminal states (paused / error).
+      const isSettledStationary =
+        !rig.dirty && rig.age > 1.42 && rig.pop > 0.65 && (rig.state === 'paused' || rig.state === 'error')
+      if (!isSettledStationary) {
+        rig.dirty = false
+        paint(rig, false)
       }
 
       rafId = requestAnimationFrame(tick)
     }
 
-    rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
+    const startLoop = () => {
+      if (rafId || !inViewport || !pageVisible) return
+      last = performance.now()
+      rafId = requestAnimationFrame(tick)
+    }
+
+    const handleVisibilityChange = () => {
+      pageVisible = !document.hidden
+      if (pageVisible) startLoop()
+      else stopLoop()
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    let observer: IntersectionObserver | undefined
+    const rootEl = rootRef.current
+    if (rootEl && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0]
+          if (!entry) return
+          inViewport = entry.isIntersecting
+          if (inViewport) startLoop()
+          else stopLoop()
+        },
+        { threshold: 0.01 }
+      )
+      observer.observe(rootEl)
+    }
+
+    startLoop()
+    return () => {
+      stopLoop()
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      observer?.disconnect()
+    }
   }, [animated])
 
-  const st = MORPH_STATES[state]
-  const initialBodyPath = pathFrom24(deformBody(st.sx, st.sy, st.skewX, st.lift))
-  const initialEyeLPath = pathFrom24(st.eyeL, st.eyeLPos[0], st.eyeLPos[1])
-  const initialEyeRPath = pathFrom24(st.eyeR, st.eyeRPos[0], st.eyeRPos[1])
-  const layers = renderOutfitLayers(outfit)
+  // Compute deterministic initial frame so static/SSR/test renders are immediately complete.
+  const def = SHAPES[safeOutfit]
+  const [offsetX, offsetY] = def.eyeOffset
+  const initPose = computePose(rigRef.current, true)
+  const initBodyD = def.path(initPose.wave, initPose.stretch, initPose.lag, initPose.tuck)
+  const initCross = clamp(initPose.cross)
+  const initEyeOp = round(1 - smooth(0.04, 0.79, initCross))
+  const initXOp = round(smooth(0.18, 0.97, initCross))
+  const initXSize = round(0.54 + 0.46 * initCross)
+  const initEyeLD = pathFrom24(
+    initPose.left,
+    initPose.lx + offsetX + initPose.gx,
+    initPose.ly + offsetY + initPose.gy,
+    initPose.lw,
+    initPose.lh
+  )
+  const initEyeRD = pathFrom24(
+    initPose.right,
+    initPose.rx + offsetX + initPose.gx,
+    initPose.ry + offsetY + initPose.gy,
+    initPose.rw,
+    initPose.rh
+  )
 
   return (
     <span
       ref={rootRef}
-      data-cherry-ip-outfit={outfit}
+      data-cherry-ip-outfit={safeOutfit}
+      data-cherry-ip-color={safeColor}
       data-cherry-ip-state={state}
       style={{ width: size, height: size }}
       className={cn(
@@ -1371,95 +1458,64 @@ export const CherryIpAvatar = memo(function CherryIpAvatar({
         className
       )}>
       <svg
-        viewBox="14 14 172 172"
+        viewBox="8 14 184 172"
         style={{ width: '100%', height: '100%' }}
         className="block overflow-visible"
         aria-hidden="true">
-        <g ref={charGroupRef}>
-          <g>{layers.back}</g>
-          <g ref={stemGroupRef}>
+        <g
+          ref={spiritGRef}
+          transform={`translate(${round(100 + initPose.x)} ${round(106 + initPose.y)}) rotate(${round(initPose.tilt)}) scale(${initPose.sx.toFixed(4)} ${initPose.sy.toFixed(4)}) translate(-100 -106)`}>
+          <g key={safeOutfit} ref={extraGRef} />
+          <path ref={bodyPathRef} d={initBodyD} fill={palette.body} />
+          <ellipse
+            ref={blushLRef}
+            cx={round(79 + offsetX + initPose.gx * 0.47)}
+            cy={round(114 + offsetY + initPose.gy * 0.35)}
+            rx={8.5}
+            ry={4.8}
+            fill={palette.blush}
+            opacity={round(initPose.blush)}
+          />
+          <ellipse
+            ref={blushRRef}
+            cx={round(143 + offsetX + initPose.gx * 0.47)}
+            cy={round(112 + offsetY + initPose.gy * 0.35)}
+            rx={8.5}
+            ry={4.8}
+            fill={palette.blush}
+            opacity={round(initPose.blush)}
+          />
+          <path ref={eyeLRef} d={initEyeLD} fill={palette.eye} opacity={initEyeOp} />
+          <path ref={eyeRRef} d={initEyeRD} fill={palette.eye} opacity={initEyeOp} />
+          <g
+            ref={xEyesGRef}
+            opacity={initXOp}
+            transform={`translate(${111 + offsetX} ${98 + offsetY}) scale(${initXSize}) translate(-111 -98)`}>
             <path
-              d="M 100 76 C 99 54 108 38 126 35"
+              d="M 86 90 L 104 108 M 104 90 L 86 108"
               fill="none"
-              stroke="#7D2442"
-              strokeWidth={9}
+              stroke={palette.eye}
+              strokeWidth={6}
               strokeLinecap="round"
             />
-            <path d="M 116 40 C 127 33 142 38 144 48 C 134 55 120 51 116 40 Z" fill="#56C271" />
+            <path
+              d="M 118 89 L 136 107 M 136 89 L 118 107"
+              fill="none"
+              stroke={palette.eye}
+              strokeWidth={6}
+              strokeLinecap="round"
+            />
           </g>
-          <path ref={bodyPathRef} d={initialBodyPath} fill="#F43F5E" />
-          <ellipse ref={blushLRef} cx={63} cy={130} rx={9.5} ry={5.5} fill="#FF9EB5" opacity={st.blush} />
-          <ellipse ref={blushRRef} cx={137} cy={130} rx={9.5} ry={5.5} fill="#FF9EB5" opacity={st.blush} />
-          <path ref={eyeLRef} d={initialEyeLPath} fill="#FFFDF7" opacity={st.xMarks ? 0 : 1} />
-          <path ref={eyeRRef} d={initialEyeRPath} fill="#FFFDF7" opacity={st.xMarks ? 0 : 1} />
-          <g ref={xEyesRef} opacity={st.xMarks}>
-            <path
-              d="M 75 108 L 91 124 M 91 108 L 75 124"
-              fill="none"
-              stroke="#FFFDF7"
-              strokeWidth={5.5}
-              strokeLinecap="round"
-            />
-            <path
-              d="M 109 108 L 125 124 M 125 108 L 109 124"
-              fill="none"
-              stroke="#FFFDF7"
-              strokeWidth={5.5}
-              strokeLinecap="round"
-            />
-          </g>
-          <g>{layers.front}</g>
-          <g ref={hatGroupRef}>{layers.hat}</g>
         </g>
 
-        {/* Task-state micro-indicators */}
-        <g ref={propThinkingRef} opacity={state === 'thinking' ? 1 : 0}>
-          <circle cx={160} cy={56} r={7} fill="#FB7185" />
-        </g>
-        <g ref={propSearchingRef} opacity={state === 'searching' ? 1 : 0}>
-          <circle cx={162} cy={56} r={8} fill="none" stroke="#FB7185" strokeWidth={4} />
-          <line x1={168} y1={62} x2={174} y2={68} stroke="#FB7185" strokeWidth={4.5} strokeLinecap="round" />
-        </g>
-        <g ref={propRunningRef} opacity={state === 'running' ? 1 : 0}>
-          <rect
-            ref={speed1Ref}
-            x={14}
-            y={104}
-            width={22}
-            height={6.5}
-            rx={3.25}
-            fill="#FB7185"
-            transform="rotate(-12 25 107)"
-          />
-          <rect
-            ref={speed2Ref}
-            x={8}
-            y={120}
-            width={26}
-            height={6.5}
-            rx={3.25}
-            fill="#FB7185"
-            transform="rotate(-12 21 123)"
-          />
-        </g>
-        <g ref={propSuccessRef} opacity={state === 'success' ? 1 : 0}>
-          <path d="M 162 44 Q 162 58 176 58 Q 162 58 162 72 Q 162 58 148 58 Q 162 58 162 44 Z" fill="#FBBF24" />
-        </g>
-        <g ref={propErrorRef} opacity={state === 'error' ? 1 : 0}>
-          <path
-            d="M 164 56 C 164 56 174 70 174 76 C 174 81.5 169.5 86 164 86 C 158.5 86 154 81.5 154 76 C 154 70 164 56 164 56 Z"
-            fill="#60A5FA"
-          />
-        </g>
-        <g ref={propSleepingRef} opacity={state === 'sleeping' ? 1 : 0}>
-          <path
-            d="M 152 60 L 164 60 L 152 72 L 164 72"
-            fill="none"
-            stroke="#9CA3AF"
-            strokeWidth={3.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+        {/* Action micro-accents */}
+        <g ref={accentGRef} aria-hidden="true" opacity={0}>
+          <circle ref={dotARef} r={3.6} fill={palette.prop} opacity={0} />
+          <circle ref={dotBRef} r={5.3} fill={palette.prop} opacity={0} />
+          <path ref={star0Ref} d="M0 -11 Q1 -1 10 0 Q1 1 0 11 Q-1 1 -10 0 Q-1 -1 0 -11Z" fill="#FFB62E" opacity={0} />
+          <path ref={star1Ref} d="M0 -11 Q1 -1 10 0 Q1 1 0 11 Q-1 1 -10 0 Q-1 -1 0 -11Z" fill="#FFB62E" opacity={0} />
+          <path ref={line0Ref} stroke={palette.prop} strokeWidth={4.2} strokeLinecap="round" fill="none" opacity={0} />
+          <path ref={line1Ref} stroke={palette.prop} strokeWidth={4.2} strokeLinecap="round" fill="none" opacity={0} />
         </g>
       </svg>
     </span>

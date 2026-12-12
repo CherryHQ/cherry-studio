@@ -21,7 +21,7 @@ class AgentAvatarService {
         dbService.withWriteTx((tx) => {
           if (avatar.kind === 'emoji') agentService.setAvatarEmojiTx(tx, agentId, avatar.emoji)
           else if (avatar.kind === 'preset')
-            agentService.setAvatarEmojiTx(tx, agentId, tagCherryIpAvatar(avatar.preset))
+            agentService.setAvatarEmojiTx(tx, agentId, tagCherryIpAvatar(avatar.preset, avatar.color))
           else {
             agentService.assertActiveTx(tx, agentId)
             agentService.clearAvatarSlotTx(tx, agentId)

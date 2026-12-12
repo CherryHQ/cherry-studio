@@ -135,4 +135,30 @@ describe('locked conversation workspace', () => {
     await userEvent.click(avatar)
     expect(openProfile).toHaveBeenCalledOnce()
   })
+
+  it('omits the agent avatar and edit trigger when hideAgentControl is true', () => {
+    render(
+      <AgentConversationControls
+        agent={
+          { id: 'agent-1', name: 'Helper', type: 'claude-code' } as NonNullable<AgentConversationControlsProps['agent']>
+        }
+        workspace={workspace}
+        selectAgentLabel="Select Agent"
+        selectModelLabel="Select Model"
+        selectWorkspaceLabel="Select Workspace"
+        shouldAutoSelectCreatedAgent={false}
+        side="bottom"
+        agentTriggerMode="edit"
+        canChangeModel
+        hideAgentControl
+        onAvatarClick={vi.fn()}
+        onAgentChange={vi.fn()}
+        onModelSelect={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: i18n.t('chat.profile_pane.open', { name: 'Helper' }) })).toBeNull()
+    expect(screen.queryByText('Helper')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Select Model' })).toBeInTheDocument()
+  })
 })

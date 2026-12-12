@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next'
 
-import { EmojiIcon, Tooltip } from '@cherrystudio/ui'
+import { Tooltip } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
+import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { DEFAULT_ASSISTANT_EMOJI } from '@shared/data/presets/defaultAssistant'
 import type { NotificationRecord } from '@shared/data/types/notification'
@@ -18,7 +19,7 @@ function NotificationIdentity({ name, emoji }: { name: string; emoji?: string })
       </Tooltip>
       {emoji && (
         <span className="flex size-5 shrink-0 items-center justify-center">
-          <EmojiIcon emoji={emoji} size={18} />
+          <AvatarGlyph emoji={emoji} size={18} />
         </span>
       )}
     </span>
