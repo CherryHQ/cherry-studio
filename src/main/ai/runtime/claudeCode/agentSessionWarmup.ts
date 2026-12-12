@@ -466,6 +466,10 @@ async function deriveConnectionConfigFromSnapshot(
     genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
     builtinRole: agent.configuration?.builtin_role ?? null,
     bootstrapCompleted: agent.configuration?.bootstrap_completed ?? null,
+    // Spawn-frozen: settingsBuilder maps this to the SDK query's `includePartialMessages`, baked at
+    // connect. Absent means on (the builder's own default), so toggling it flips the signature and
+    // the next eligible turn rebuilds the connection instead of silently keeping the old mode.
+    streamOutput: agent.configuration?.stream_output !== false,
     skills: [...skills].sort(),
     skillRoots: [...skillRoots].sort(),
     envVars: Object.entries(agent.configuration?.env_vars ?? {})
