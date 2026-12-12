@@ -187,7 +187,7 @@ const TabRouteSlot = ({
   return (
     <CommandFocusScope rootRef={contentRef} active={isActive && !isResolving}>
       <Activity mode={isActive ? 'visible' : 'hidden'}>
-        <TabIdProvider tabId={tabId} isActive={isActive}>
+        <TabIdProvider tabId={tabId} isActive={isActive} isRouteReady={!isResolving}>
           {/* This slot's content root is the portal target for overlays and PageSidePanel
             scoped to the slot (`relative` anchors the scoped panel's absolute layout), so a
             hidden tab or keep-alive route keeps its open surface hidden with its owning root. */}

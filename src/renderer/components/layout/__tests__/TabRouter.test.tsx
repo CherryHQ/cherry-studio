@@ -10,7 +10,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PageSidePanel } from '@cherrystudio/ui/components/composites/page-side-panel'
 import { Combobox } from '@cherrystudio/ui/components/primitives/combobox'
 import { Dialog, DialogContent } from '@cherrystudio/ui/components/primitives/dialog'
-import { TabsContext, type TabsContextValue, useIsActiveTab } from '@renderer/hooks/tab'
+import { TabsContext, type TabsContextValue, useIsActiveTab, useTabInputFocus } from '@renderer/hooks/tab'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 const knobs = vi.hoisted(() => ({
@@ -379,6 +379,36 @@ describe('TabRouter', () => {
 
     await act(async () => resolve())
     await waitFor(() => expect(screen.getByRole('button', { name: '/b' })).toBeVisible())
+  })
+
+  it('focuses the destination input after a same-tab route transition', async () => {
+    function Destination() {
+      const input = React.useRef<HTMLInputElement>(null)
+      const focus = React.useCallback(() => {
+        // jsdom permits focus in inert containers, unlike Chromium.
+        if (input.current?.closest('[inert]')) return false
+        input.current?.focus()
+        return document.activeElement === input.current
+      }, [])
+      useTabInputFocus(focus)
+      return <input ref={input} aria-label="Destination input" />
+    }
+
+    knobs.renderPage = (url) => (url === '/b' ? <Destination /> : <button type="button">Previous page</button>)
+    function Shell({ url }: { url: string }) {
+      const currentTab = tab('route-tab', url)
+      return (
+        <TabsContext value={{ tabs: [currentTab], activeTabId: currentTab.id } as TabsContextValue}>
+          <TabRouter tab={currentTab} isActive onUrlChange={() => {}} />
+        </TabsContext>
+      )
+    }
+
+    const { rerender } = render(<Shell url="/a" />)
+    await screen.findByRole('button', { name: 'Previous page' })
+    rerender(<Shell url="/b" />)
+    const input = await screen.findByRole('textbox', { name: 'Destination input' })
+    await waitFor(() => expect(input).toHaveFocus())
   })
 })
 
