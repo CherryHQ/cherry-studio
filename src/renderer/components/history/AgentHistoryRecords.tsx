@@ -18,6 +18,10 @@ import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
+import {
+  acquirePendingLocalSessionDeletes,
+  runWithSettlingLocalBulkDeletes
+} from '@renderer/hooks/agent/usePendingLocalSessionDeletes'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useResolvedCommand } from '@renderer/hooks/command'
 import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
@@ -146,6 +150,7 @@ const AgentHistoryRecords = ({
   const sessionItemsRef = useRef(sessionItems)
   const pinIdBySessionIdRef = useRef(pinIdBySessionId)
   const activeRecordIdRef = useRef(activeRecordId)
+  const bulkDeleteContextRef = useRef<{ activeIdAtStart: string | null; succeeded?: Set<string> } | null>(null)
   const permanentDeleteLockRef = useRef(false)
   sessionItemsRef.current = sessionItems
   pinIdBySessionIdRef.current = pinIdBySessionId
@@ -361,6 +366,7 @@ const AgentHistoryRecords = ({
         })
       }
 
+      if (bulkDeleteContextRef.current) bulkDeleteContextRef.current.succeeded = new Set(result.succeeded)
       return result
     },
     [deleteSessionWithOutcome, reload, restoreSession, t]
@@ -433,7 +439,20 @@ const AgentHistoryRecords = ({
     [agentById]
   )
   const onActiveRecordChange = useCallback(
-    (session: SessionListItem | null) => onActiveSessionChange?.(session?.id ?? null),
+    (session: SessionListItem | null) => {
+      const bulk = bulkDeleteContextRef.current
+      if (bulk) {
+        const currentActiveId = activeRecordIdRef.current ?? null
+        const userSwitchedToSurvivor =
+          currentActiveId !== null && currentActiveId !== bulk.activeIdAtStart && !bulk.succeeded?.has(currentActiveId)
+        if (userSwitchedToSurvivor) return
+        runWithSettlingLocalBulkDeletes(bulk.succeeded ?? new Set(), () => {
+          onActiveSessionChange?.(session?.id ?? null)
+        })
+        return
+      }
+      onActiveSessionChange?.(session?.id ?? null)
+    },
     [onActiveSessionChange]
   )
   const rowDescriptor = useMemo(
@@ -573,10 +592,27 @@ const AgentHistoryRecords = ({
     activeRecordId
   })
 
+  const handleBulkDelete = useCallback(async () => {
+    const ids = controller.selectedIds.filter((id) => !isSessionPinned(id))
+    if (ids.length === 0) return
+    const activeAtStart = activeRecordIdRef.current ?? null
+    const holdsActive = activeAtStart !== null && ids.includes(activeAtStart)
+    const releaseBatch = acquirePendingLocalSessionDeletes(ids)
+    if (holdsActive) onLocalPermanentDeletePendingChange?.(activeAtStart)
+    bulkDeleteContextRef.current = { activeIdAtStart: activeAtStart }
+    try {
+      await controller.handleBulkDelete()
+    } finally {
+      bulkDeleteContextRef.current = null
+      if (holdsActive) onLocalPermanentDeletePendingChange?.(null)
+      releaseBatch()
+    }
+  }, [controller, isSessionPinned, onLocalPermanentDeletePendingChange])
+
   return (
     <HistoryRecordsContent
       descriptor={descriptor}
-      controller={controller}
+      controller={{ ...controller, handleBulkDelete }}
       isLoading={isSessionsLoading}
       toolbarLeading={toolbarLeading}
     />

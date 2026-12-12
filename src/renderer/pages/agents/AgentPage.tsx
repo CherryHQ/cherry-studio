@@ -27,6 +27,11 @@ import { usePersistCache } from '@renderer/data/hooks/useCache'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { resolveTemplate } from '@renderer/data/utils/dataApiPath'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
+import {
+  isSessionDeletedBySettlingBulkDelete,
+  isSessionLocalDeletePending,
+  useIsSessionLocalDeletePending
+} from '@renderer/hooks/agent/usePendingLocalSessionDeletes'
 import { useActiveSession, useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs, useCurrentTab, useCurrentTabId, useTabs } from '@renderer/hooks/tab'
@@ -149,6 +154,8 @@ const AgentPage = () => {
   const { agents, isLoading: isAgentsLoading } = useAgents()
   const routeAgentExists = !!routeAgentId && agents.some((agent) => agent.id === routeAgentId)
   const [activeSessionId, setActiveSessionIdState] = useState<string | null>(() => routeActiveSessionId)
+  const activeSessionIdRef = useRef<string | null>(activeSessionId)
+  activeSessionIdRef.current = activeSessionId
   const requestComposerFocus = useComposerFocusRequest(
     activeSessionId ? buildAgentSessionTopicId(activeSessionId) : null
   )
@@ -161,6 +168,7 @@ const AgentPage = () => {
   const setActiveSessionId = useCallback(
     (id: string | null) => {
       ownerFallbackRequestIdRef.current += 1
+      activeSessionIdRef.current = id
       setActiveSessionIdState(id)
       if (id) {
         void navigate({ to: '/app/agents', search: { sessionId: id }, replace: true })
@@ -187,15 +195,14 @@ const AgentPage = () => {
     // A pending session left over from the previous route no longer matches the new active id, so
     // `useActiveSession` ignores it — no need to null it here.
     setActiveSessionIdState((currentActiveSessionId) => {
+      let next = currentActiveSessionId
       if (routeActiveSessionId) {
-        return routeActiveSessionId
+        next = routeActiveSessionId
+      } else if (previousRouteActiveSessionId && currentActiveSessionId === previousRouteActiveSessionId) {
+        next = null
       }
-
-      if (previousRouteActiveSessionId && currentActiveSessionId === previousRouteActiveSessionId) {
-        return null
-      }
-
-      return currentActiveSessionId
+      activeSessionIdRef.current = next
+      return next
     })
     return () => {
       ownerFallbackRequestIdRef.current += 1
@@ -260,6 +267,7 @@ const AgentPage = () => {
     setActiveSessionId,
     initialSession: initialActiveSession
   })
+  const isLocalBulkDeletePending = useIsSessionLocalDeletePending(activeSessionId)
   useEffect(() => {
     if (!forkReturnSessionId || !routeSessionId || activeSessionId !== routeSessionId) return
     let cancelled = false
@@ -308,6 +316,7 @@ const AgentPage = () => {
     if (activeSession || isActiveSessionLoading) return
     if (!isDataApiNotFoundError(activeSessionError)) return
     if (pendingLocalPermanentDeleteIdRef.current === routeSessionId) return
+    if (isSessionLocalDeletePending(routeSessionId)) return
     reenterAgentRoute()
   }, [
     activeSession,
@@ -315,17 +324,19 @@ const AgentPage = () => {
     activeSessionId,
     forkReturnSessionId,
     isActiveSessionLoading,
+    isLocalBulkDeletePending,
     isPreparedIntent,
     pendingLocalPermanentDeleteId,
     reenterAgentRoute,
     routeSessionId
   ])
   const lastVisibleSessionRef = useRef<AgentSessionEntity | null>(null)
-  const visibleSession =
-    activeSession ??
-    (isActiveSessionLoading && lastVisibleSessionRef.current?.id === activeSessionId
-      ? lastVisibleSessionRef.current
-      : null)
+  const visibleSession = isLocalBulkDeletePending
+    ? null
+    : (activeSession ??
+      (isActiveSessionLoading && lastVisibleSessionRef.current?.id === activeSessionId
+        ? lastVisibleSessionRef.current
+        : null))
   const visibleAgentFromList = agents.find((agent) => agent.id === visibleSession?.agentId)
   const conversationBootstrap = useAgentConversationBootstrap({
     session: visibleSession ?? null,
@@ -411,7 +422,7 @@ const AgentPage = () => {
   const agentAvatar = visibleAgent?.avatarSrc || visibleAgent?.configuration?.avatar || undefined
   const agentAvatarIsEmoji = !!agentAvatar && isEmoji(agentAvatar)
   // Label this tab with its agent emoji + session name so multiple Work tabs are distinguishable.
-  const preserveTabVisuals = !!targetSessionId && visibleSession?.id !== targetSessionId
+  const preserveTabVisuals = isLocalBulkDeletePending || (!!targetSessionId && visibleSession?.id !== targetSessionId)
 
   useEffect(() => {
     if (locateMessageId || locateToEnd) closeSurface()
@@ -735,6 +746,16 @@ const AgentPage = () => {
   )
   const handleHistoryActiveSessionChange = useCallback(
     (sessionId: string | null) => {
+      const pendingDeleteId = pendingLocalPermanentDeleteIdRef.current
+      const currentActiveId = activeSessionIdRef.current
+      if (
+        pendingDeleteId !== null &&
+        currentActiveId !== null &&
+        currentActiveId !== pendingDeleteId &&
+        !isSessionDeletedBySettlingBulkDelete(currentActiveId)
+      ) {
+        return
+      }
       requestSessionNavigation(sessionId, () => {
         clearLocate()
         setMissingAgentSelection(false)
