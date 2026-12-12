@@ -1,9 +1,7 @@
 import type { ComposerSurfaceActions } from '@renderer/components/composer/ComposerSurface'
 
 /**
- * Payload for "start a new topic" from the composer. Owned here (composer layer)
- * rather than `pages/home/types` so the composer doesn't import upward into pages;
- * `pages/home/types` re-exports it for page-side consumers.
+ * Payload for starting a new conversation from the composer, owned in the composer layer.
  */
 export interface AddNewTopicPayload {
   assistantId?: string | null
