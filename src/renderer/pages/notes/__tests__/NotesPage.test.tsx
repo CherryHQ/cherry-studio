@@ -10,6 +10,7 @@ import {
   delNode,
   HiddenNoteNameError
 } from '@renderer/services/NotesService'
+import type * as NotesServiceModule from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
 import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 
@@ -297,7 +298,7 @@ vi.mock('@renderer/hooks/useFileEditSession', () => ({
 }))
 
 vi.mock('@renderer/services/NotesService', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@renderer/services/NotesService')>()),
+  ...(await importOriginal<typeof NotesServiceModule>()),
   projectNotesTree: vi.fn(() => mocks.projectedNodes),
   sortTree: mocks.sortTree,
   addDir: vi.fn(),
