@@ -11,6 +11,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { tempDir } from '@test-helpers/piGateway'
 import { createTestBehavior } from '@test-helpers/piTestSupport'
 import { eq } from 'drizzle-orm'
+import { Elysia } from 'elysia'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -37,8 +38,10 @@ import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { ProviderSettings } from '@shared/data/types/provider'
 
 import type { ApiGatewayService } from '../ApiGatewayService'
+import { gatewayErrorHandler } from '../errors'
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
+import { messagesRoutes } from '../routes/messages'
 
 const mocks = vi.hoisted(() => ({
   internal: true,
@@ -57,6 +60,7 @@ vi.mock('@application', async () => {
     },
     AiService: { streamText: (input: Parameters<AiService['streamText']>[0]) => mocks.ai!.streamText(input) },
     ApiGatewayService: {
+      acquireInternalRequestBudget: async () => undefined,
       isInternalRequest: () => mocks.internal,
       getAgentSessionId: () => (mocks.internal ? mocks.sessionId : undefined),
       createAgentObjectTransports: (input: Parameters<ApiGatewayService['createAgentObjectTransports']>[0]) => {
@@ -878,8 +882,57 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       .set({ isEnabled: false })
       .where(eq(userModelTable.id, `wire::${gemini}`))
       .run()
-    await expect(request(history, false, { model: `wire:${other}` })).rejects.toThrow()
+    await expect(request(history, false, { model: `wire:${other}` })).rejects.toMatchObject({
+      cause: {
+        status: 400,
+        message: expect.stringContaining(`wire:${gemini}`)
+      }
+    })
     expect(upstream).toHaveLength(4)
+
+    dbh.db
+      .update(userModelTable)
+      .set({ isEnabled: true })
+      .where(eq(userModelTable.id, `wire::${gemini}`))
+      .run()
+    const provider = dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'wire')).get()!
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        endpointConfigs: {
+          ...provider.endpointConfigs,
+          [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://changed.test/v1beta', adapterFamily: 'google' }
+        }
+      })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+    const app = new Elysia({ prefix: '/v1' }).onError(gatewayErrorHandler).use(messagesRoutes)
+    for (const stream of [false, true]) {
+      const response = await app.handle(
+        new Request('http://localhost/v1/messages', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model: `wire:${other}`, max_tokens: 2048, messages: history, stream })
+        })
+      )
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({
+        type: 'error',
+        error: { type: 'invalid_request_error', message: expect.stringContaining(`wire:${gemini}`) }
+      })
+    }
+    expect(upstream).toHaveLength(4)
+
+    dbh.db
+      .update(userProviderTable)
+      .set({ endpointConfigs: provider.endpointConfigs })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+    await request(history, false, { model: `wire:${other}` })
+    expect(upstream[4].url).toContain(`/models/${gemini}:streamGenerateContent`)
+    expect(upstream[4].body.contents.flatMap(({ parts }) => parts)).toContainEqual(
+      expect.objectContaining({ functionResponse: expect.objectContaining({ name: 'echo' }) })
+    )
   })
 
   it.each(['openai', 'open-responses'] as const)(

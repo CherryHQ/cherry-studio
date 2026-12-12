@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
 import { SseListener, type StreamListener } from '@main/ai/streamManager'
 import type { SerializedError } from '@shared/types/error'
 
@@ -39,6 +40,10 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
   const request = await prepareGatewayMessage(config)
   const { messages, convertedMessages, adapterOptions, internal, outputFormat, logContext, isStreaming } = request
   const { onError, onComplete, signal } = config
+  const continuationClientError = (error: unknown) =>
+    internal && request.resolvedModel.replayRouteId && error instanceof ToolContinuationRouteError
+      ? request.asClientError(new ToolContinuationRouteError(request.modelAddress, { cause: error }))
+      : undefined
   const adapter: IStreamAdapter = StreamAdapterFactory.createAdapter(outputFormat, adapterOptions)
   const formatter: ISseFormatter = StreamAdapterFactory.getFormatter(outputFormat)
   const usageContext = config.requestHeaders
@@ -207,7 +212,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
               return
             }
 
-            fail(upstream)
+            fail(continuationClientError(originalError) ?? upstream)
             try {
               onError?.(result.error)
             } finally {
@@ -302,7 +307,10 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
     },
     onError: (result, originalError) => {
       callbackError = result.error
-      rejectDone(internal ? internalGatewayError(originalError, result.error) : result.error)
+      rejectDone(
+        continuationClientError(originalError) ??
+          (internal ? internalGatewayError(originalError, result.error) : result.error)
+      )
     },
     isAlive: () => !aborted && !adapterFailed
   }

@@ -75,7 +75,9 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     : undefined
   const request = await resolveGatewayRequest(config, incoming, replay?.continuation, resolvedTarget).catch(
     (error: unknown) => {
-      if (replay?.continuation) throw asClientError(new ToolContinuationRouteError())
+      if (replay?.continuation) {
+        throw asClientError(new ToolContinuationRouteError(replay.continuation.source.modelAddress, { cause: error }))
+      }
       throw error
     }
   )
