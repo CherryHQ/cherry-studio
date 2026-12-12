@@ -271,6 +271,19 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
+  if (
+    getErrorHttpStatus(error) === undefined &&
+    /^(?:(?:IpcError|Error):\s*)*DeepSeek Harness route [^\r\n]+ is not owned by CodeMate(?:\r?\n|$)/.test(
+      error.message?.trim() ?? ''
+    )
+  ) {
+    return {
+      category: 'dsh',
+      i18nKey: 'error.diagnosis.dsh_route_conflict',
+      navTarget: '/settings/local-agents?id=deepseek-harness'
+    }
+  }
+
   if (!providerId && getErrorHttpStatus(error) === undefined && isLocalAgentHostRequiredError(error)) {
     return {
       category: 'unknown',
