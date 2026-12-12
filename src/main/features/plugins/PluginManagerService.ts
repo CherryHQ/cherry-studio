@@ -485,8 +485,12 @@ export class PluginManagerService extends BaseService {
   }
 
   async uninstall(pluginId: string): Promise<void> {
-    if (application.get('PluginRegistryService').hasPlugin(pluginId)) {
+    const registry = application.get('PluginRegistryService')
+    if (registry.isBuiltinPlugin(pluginId)) {
       throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Built-in plugin "${pluginId}" cannot be uninstalled`)
+    }
+    if (registry.hasPlugin(pluginId)) {
+      await registry.uninstallPlugin(pluginId)
     }
 
     await this.getPluginLock(pluginId).runExclusive(async () => {

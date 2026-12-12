@@ -55,10 +55,12 @@ export class InProcessPluginRuntime implements PluginExecutionRuntime {
 
     const { pluginId, generation, version } = hostCtx
     const store = new DisposableStore()
+    const hookStore = new DisposableStore()
     const asyncCleanups: Array<() => void | Promise<void>> = []
     const localHooks = new Map<string, HookHandler<unknown, unknown>[]>()
     const hookTokenIds: string[] = []
     let disposed = false
+    let hooksRetired = false
 
     const isStale = () => disposed || hostCtx.isStale()
 
@@ -73,10 +75,12 @@ export class InProcessPluginRuntime implements PluginExecutionRuntime {
     const deactivate = async (): Promise<void> => {
       if (disposed) return
       disposed = true
+      hooksRetired = true
       this.activeHandles.delete(handle)
       localHooks.clear()
 
       try {
+        hookStore.dispose()
         store.dispose()
       } catch (err) {
         logger.error(`Error disposing sync resources for plugin "${pluginId}"`, toLogError(err))
@@ -85,6 +89,26 @@ export class InProcessPluginRuntime implements PluginExecutionRuntime {
       const cleanups = asyncCleanups.splice(0).reverse()
       for (const cleanup of cleanups) {
         await runAsyncCleanup(cleanup)
+      }
+    }
+
+    const onActivationAbort = () => {
+      if (disposed) return
+      hooksRetired = true
+      localHooks.clear()
+      try {
+        hookStore.dispose()
+        store.dispose()
+      } catch (err) {
+        logger.error(`Error disposing aborted setup resources for plugin "${pluginId}"`, toLogError(err))
+      }
+    }
+    if (hostCtx.activationAbortSignal) {
+      if (hostCtx.activationAbortSignal.aborted) {
+        onActivationAbort()
+      } else {
+        hostCtx.activationAbortSignal.addEventListener('abort', onActivationAbort, { once: true })
+        store.addCleanup(() => hostCtx.activationAbortSignal?.removeEventListener('abort', onActivationAbort))
       }
     }
 
@@ -128,7 +152,7 @@ export class InProcessPluginRuntime implements PluginExecutionRuntime {
           list.push(typedHandler)
           localHooks.set(token.id, list)
           const disposable = hostCtx.hooks.tap(pluginId, generation, token, handler)
-          return store.add(
+          return hookStore.add(
             toDisposable(() => {
               disposable.dispose()
               const current = localHooks.get(token.id)
@@ -172,6 +196,11 @@ export class InProcessPluginRuntime implements PluginExecutionRuntime {
       pluginId,
       generation,
       hookTokenIds,
+      retireHooks: () => {
+        if (hooksRetired) return
+        hooksRetired = true
+        hookStore.dispose()
+      },
       invokeRpc: async (rpcPath, input, callCtx): Promise<PluginRpcCallResponse> => {
         if (disposed) {
           return {

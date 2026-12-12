@@ -1,27 +1,29 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setupTestDatabase } from '@test-helpers/db'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { defineCollectorHook, definePolicyHook, type ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import { SandboxManager } from '@cherrystudio/sandbox'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import { createScopedProxyDispatcher } from '@main/services/proxy/NodeProxyBackend'
 import { NodeProxyController } from '@main/services/proxy/NodeProxyController'
 import { SandboxService } from '@main/services/SandboxService'
 
 import { PluginRegistryService } from '../../PluginRegistryService'
+import { ensureSandboxPluginBundle } from '../../sandboxEntries/__tests__/ensureSandboxPluginBundle'
 import { PHASE1_CAPABILITY_METHODS } from '../CapabilityRouter'
 import { PluginHostService } from '../PluginHostService'
 
 const hostSupport = new SandboxManager().getHostSupport()
 const bundleDir = path.resolve('out/sandbox-plugin')
-const hasBuiltBundle = existsSync(path.join(bundleDir, 'extHostSupervisor.mjs'))
 
 const SHARED_FIXTURE_SOURCE = `
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
@@ -129,7 +131,13 @@ async function startHttpServer(
   }
 }
 
-describe.skipIf(!hostSupport.supported || !hasBuiltBundle)('Bucket 0 vs Bucket 1 Sandboxed Parity (AC4 & AC2)', () => {
+describe.skipIf(!hostSupport.supported)('Bucket 0 vs Bucket 1 Sandboxed Parity (AC4 & AC2)', () => {
+  setupTestDatabase()
+
+  beforeAll(() => {
+    ensureSandboxPluginBundle()
+  }, 60_000)
+
   const cleanups: Array<() => Promise<void>> = []
 
   afterEach(async () => {
@@ -163,8 +171,8 @@ describe.skipIf(!hostSupport.supported || !hasBuiltBundle)('Bucket 0 vs Bucket 1
     vi.spyOn(application, 'getPath').mockImplementation((key: string) => {
       if (key === 'app.exe_file') return realpathSync(process.execPath)
       if (key === 'feature.sandbox.temp') return tempRoot
-      if (key === 'feature.plugins.root') return pluginsRoot
-      if (key === 'feature.plugins.storage') return storageDir
+      if (key === 'feature.plugins.packages') return pluginsRoot
+      if (key === 'feature.plugins.runtime') return storageDir
       if (key === 'app.sandbox_plugin.dir') return realpathSync(bundleDir)
       return path.join(baseDir, key)
     })
@@ -195,7 +203,9 @@ describe.skipIf(!hostSupport.supported || !hasBuiltBundle)('Bucket 0 vs Bucket 1
       }
     })
 
+    const container = application.getContainer()
     vi.spyOn(application, 'get').mockImplementation((name: string) => {
+      if (name === 'DbService') return container.get('DbService')
       if (name === 'SandboxService') return sandboxService
       if (name === 'PluginHostService') return hostService
       if (name === 'PluginRegistryService') return registryService
@@ -407,7 +417,7 @@ describe.skipIf(!hostSupport.supported || !hasBuiltBundle)('Bucket 0 vs Bucket 1
       ok: true,
       data: {
         gotValue: { n: 42 },
-        conflictMessage: expect.stringContaining('revision mismatch'),
+        conflictMessage: expect.stringContaining('KV revision conflict'),
         k2Exists: false
       }
     })
@@ -565,10 +575,10 @@ export default defineServerPlugin({
       path: ['storageRoundtrip'],
       input: { n: 7 }
     })
-    expect(harness.hostService.storageStore.kvGet('fixture.parity', 'k1')?.value).toEqual({ n: 7 })
+    expect(pluginStorageService.getKv('fixture.parity', 'k1')?.value).toEqual({ n: 7 })
     const uninstalled = await harness.registryService.uninstallPlugin('fixture.parity')
     expect(uninstalled.installState).toBe('uninstalled')
     expect(uninstalled.runtimeState).toBe('disposed')
-    expect(harness.hostService.storageStore.kvGet('fixture.parity', 'k1')).toBeUndefined()
+    expect(pluginStorageService.getKv('fixture.parity', 'k1')).toBeUndefined()
   })
 })

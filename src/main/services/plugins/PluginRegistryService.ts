@@ -124,6 +124,7 @@ export interface PluginRegistryServiceOptions {
   readonly hostService?: PluginHostService
   readonly lifecycleConfig?: Partial<LifecycleMachineConfig>
   readonly idleTimeoutMs?: number
+  readonly idleCheckIntervalMs?: number
   readonly maxActiveSandboxedPlugins?: number
 }
 
@@ -175,13 +176,15 @@ export class PluginRegistryService extends BaseService {
   private readonly rpcRouters = new PluginRpcRouterRegistry()
   private readonly providers = new Map<string, Map<string, { pluginId: string; provider: unknown }>>()
   private readonly activeCalls = new Map<string, ActiveRpcCall>()
-  private readonly clearDataLocks = new Map<string, Promise<void>>()
+  private readonly generationHighWater = new Map<string, number>()
+  private readonly pendingActivationAborts = new Map<string, AbortController>()
   private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
   private readonly lifecycleQueues = new Map<string, Promise<void>>()
 
   private readonly inProcessRuntime = new InProcessPluginRuntime()
   private readonly lifecycleConfig: LifecycleMachineConfig
   private readonly idleTimeoutMs: number
+  private readonly idleCheckIntervalMs: number
   private readonly maxActiveSandboxedPlugins: number
 
   private sandboxedRuntime: SandboxedPluginRuntime | null = null
@@ -191,6 +194,8 @@ export class PluginRegistryService extends BaseService {
     super()
     this.lifecycleConfig = { ...DEFAULT_LIFECYCLE_CONFIG, ...options.lifecycleConfig }
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_BUCKET1_IDLE_TIMEOUT_MS
+    this.idleCheckIntervalMs =
+      options.idleCheckIntervalMs ?? Math.max(1000, Math.min(30_000, Math.floor(this.idleTimeoutMs / 2)))
     this.maxActiveSandboxedPlugins = options.maxActiveSandboxedPlugins ?? DEFAULT_MAX_ACTIVE_SANDBOXED_PLUGINS
   }
 
@@ -212,6 +217,11 @@ export class PluginRegistryService extends BaseService {
     const disabledIds = this.readDisabledPluginIds()
     for (const mod of getBuiltinServerPlugins()) {
       await this.registerPlugin(mod, { builtin: true, enabled: !disabledIds.has(mod.id) })
+    }
+    if (this.idleTimeoutMs > 0 && this.idleCheckIntervalMs > 0) {
+      this.registerInterval(() => {
+        void this.reclaimIdlePlugins()
+      }, this.idleCheckIntervalMs)
     }
   }
 
@@ -270,7 +280,7 @@ export class PluginRegistryService extends BaseService {
       version,
       builtin: options?.builtin ?? false,
       installState: enabled ? 'installed-enabled' : 'installed-disabled',
-      lifecycleState: createInitialLifecycleState(),
+      lifecycleState: createInitialLifecycleState(this.generationHighWater.get(mod.id) ?? 0),
       target: {
         mode: 'in-process',
         pluginId: mod.id,
@@ -289,15 +299,26 @@ export class PluginRegistryService extends BaseService {
     return this.toSummary(record)
   }
 
+  isBuiltinPlugin(pluginId: string): boolean {
+    return this.plugins.get(pluginId)?.builtin === true
+  }
+
   async registerSandboxedPlugin(options: RegisterSandboxedPluginOptions): Promise<PluginDescriptorSummary> {
     assertValidPluginId(options.id)
     if (this.plugins.has(options.id)) {
       throw new PluginError(PluginErrorCode.CONFLICT, `Plugin "${options.id}" is already registered`)
     }
+    const mode = options.mode ?? 'sandbox-bucket-1'
+    if (mode === 'sandbox-dedicated' && !options.executable && !options.args && !options.entryPath) {
+      throw new PluginError(
+        PluginErrorCode.INVALID_ARGUMENT,
+        `Dedicated JS plugin "${options.id}" requires entryPath`,
+        { outcome: 'not-dispatched' }
+      )
+    }
     const runtime = this.getOrCreateSandboxedRuntime()
     const enabled = options.enabled !== false
     const version = options.version ?? '0.0.1'
-    const mode = options.mode ?? 'sandbox-bucket-1'
     const policy: PluginPolicySnapshot = options.policy ?? {
       capabilityGrants: PHASE1_CAPABILITY_METHODS,
       networkGrants: []
@@ -341,7 +362,7 @@ export class PluginRegistryService extends BaseService {
       version,
       builtin: false,
       installState: enabled ? 'installed-enabled' : 'installed-disabled',
-      lifecycleState: createInitialLifecycleState(),
+      lifecycleState: createInitialLifecycleState(this.generationHighWater.get(options.id) ?? 0),
       target,
       runtime,
       lastActiveAt: Date.now(),
@@ -364,10 +385,8 @@ export class PluginRegistryService extends BaseService {
     await this.setPluginDisabled(pluginId, false)
 
     await this.enqueueLifecycleOp(pluginId, async () => {
+      if (record.installState === 'uninstalling' || record.installState === 'uninstalled') return
       record.installState = 'installed-enabled'
-      while (this.clearDataLocks.has(pluginId)) {
-        await this.clearDataLocks.get(pluginId)?.catch(() => {})
-      }
       if (record.lifecycleState.kind === 'disposed' && record.lifecycleState.reason === 'disabled') {
         await this.applyTransition(record, { type: 'enable' }, { broadcast: false })
       }
@@ -390,10 +409,21 @@ export class PluginRegistryService extends BaseService {
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
-    await this.setPluginDisabled(pluginId, true)
+    // Synchronous zero-await Quiesce before any persistence wait or queued teardown.
+    const previousInstallState = record.installState
+    record.installState = 'installed-disabled'
+    this.abortPendingActivationsForPlugin(pluginId)
+
+    try {
+      await this.setPluginDisabled(pluginId, true)
+    } catch (err) {
+      if (this.plugins.get(pluginId) === record && record.installState === 'installed-disabled') {
+        record.installState = previousInstallState
+      }
+      throw err
+    }
 
     await this.enqueueLifecycleOp(pluginId, async () => {
-      // Synchronous zero-await Quiesce: update installState and bump generation immediately.
       record.installState = 'installed-disabled'
       this.clearRetireTimer(record)
       const transition = await this.applyTransition(record, { type: 'disable' }, { broadcast: false })
@@ -441,15 +471,24 @@ export class PluginRegistryService extends BaseService {
       })
     }
 
-    const nextTarget = next?.target ?? record.target
-    const nextVersion = next?.version ?? nextTarget.version ?? record.version
-    if (next?.policy) {
-      this.getHostService()?.setPluginPolicy(pluginId, next.policy)
-    }
+    const baseTarget = next?.target ?? record.target
+    const nextVersion = next?.version ?? next?.target?.version ?? baseTarget.version ?? record.version
+    const mergedPolicy = next?.policy ?? ('policy' in baseTarget ? baseTarget.policy : undefined)
+    const nextTarget: PluginActivationTarget =
+      baseTarget.mode === 'in-process'
+        ? { ...baseTarget, version: nextVersion }
+        : {
+            ...baseTarget,
+            version: nextVersion,
+            ...(mergedPolicy !== undefined ? { policy: mergedPolicy } : {})
+          }
 
     if (record.lifecycleState.kind !== 'active') {
       record.target = nextTarget
       record.version = nextVersion
+      if (nextTarget.mode !== 'in-process' && nextTarget.policy) {
+        this.getHostService()?.setPluginPolicy(pluginId, nextTarget.policy)
+      }
       if (record.lifecycleState.kind === 'dormant') {
         await this.activatePlugin(pluginId)
       }
@@ -476,13 +515,15 @@ export class PluginRegistryService extends BaseService {
       return this.toSummary(record)
     }
 
-    const hostCtx = this.buildHostActivationContext(record, updateGen, nextVersion)
+    const activationAbort = this.createPendingActivationAbort(pluginId, updateGen)
+    const hostCtx = this.buildHostActivationContext(record, updateGen, nextVersion, activationAbort.signal)
     let newHandle: ActivatedPluginHandle
     try {
       newHandle = await record.runtime.activate(nextTarget, hostCtx)
       resolveHandle(newHandle)
     } catch (err) {
       rejectHandle(err)
+      this.getHostService()?.removePluginPolicy(pluginId, updateGen)
       const message = err instanceof Error ? err.message : String(err)
       await this.enqueueLifecycleOp(pluginId, async () => {
         if (record.installState === 'updating') record.installState = 'installed-enabled'
@@ -494,13 +535,24 @@ export class PluginRegistryService extends BaseService {
         )
       })
       return this.toSummary(record)
+    } finally {
+      this.clearPendingActivationAbort(pluginId, updateGen, activationAbort)
     }
 
     await this.enqueueLifecycleOp(pluginId, async () => {
       if (record.installState === 'updating') record.installState = 'installed-enabled'
-      record.target = nextTarget
-      record.version = nextVersion
-      record.lastError = undefined
+      const isMatchingUpdate =
+        record.lifecycleState.kind === 'updating' && record.lifecycleState.generation === updateGen
+      if (isMatchingUpdate) {
+        record.target = nextTarget
+        record.version = nextVersion
+        record.lastError = undefined
+        if (nextTarget.mode !== 'in-process' && nextTarget.policy) {
+          this.getHostService()?.setPluginPolicy(pluginId, nextTarget.policy)
+        }
+      } else {
+        this.getHostService()?.removePluginPolicy(pluginId, updateGen)
+      }
       await this.applyTransition(
         record,
         { type: 'update_success', generation: updateGen, handle: newHandle, now: Date.now() },
@@ -508,6 +560,8 @@ export class PluginRegistryService extends BaseService {
       )
 
       if (record.lifecycleState.kind === 'active' && record.lifecycleState.retiring) {
+        // Detach retiring generation's hooks at cutover so new hook events do not double-fire.
+        record.lifecycleState.retiring.handle.retireHooks?.()
         const retiringGen = record.lifecycleState.retiring.generation
         const inFlight = record.inFlightCallsByGen.get(retiringGen)
         if (!inFlight || inFlight.size === 0) {
@@ -532,6 +586,10 @@ export class PluginRegistryService extends BaseService {
         outcome: 'not-dispatched'
       })
     }
+
+    // Synchronous zero-await Quiesce before waiting on preference persistence or lifecycle queue.
+    record.installState = 'uninstalling'
+    this.abortPendingActivationsForPlugin(pluginId)
 
     await this.setPluginDisabled(pluginId, false).catch(() => undefined)
 
@@ -632,61 +690,44 @@ export class PluginRegistryService extends BaseService {
     return protectedPaths
   }
 
-  private async withClearDataLock<T>(pluginId: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.clearDataLocks.get(pluginId) ?? Promise.resolve()
-    let release!: () => void
-    const current = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const tail = previous.catch(() => {}).then(() => current)
-    this.clearDataLocks.set(pluginId, tail)
-    await previous.catch(() => {})
-    try {
-      return await task()
-    } finally {
-      release()
-      if (this.clearDataLocks.get(pluginId) === tail) {
-        this.clearDataLocks.delete(pluginId)
-      }
-    }
-  }
-
   /**
    * Purge caches, private plugin files, and durable SQLite storage (`plugin_kv`,
    * `plugin_entity_state`) for `pluginId`. Preserves `plugin_secret` unless
    * `includeSecrets: true` is set, respects any host-registered protected paths,
    * and never touches `feature.plugins.user_assets`. Quiesces active/draining
-   * plugins and serializes concurrent Clear Data calls per `pluginId`.
+   * plugins and serializes inside the single per-plugin lifecycle queue.
    */
   async clearPluginData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
     const record = this.plugins.get(pluginId)
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
-    await this.withClearDataLock(pluginId, async () => {
+
+    let deferredDirError: IpcError | undefined
+    await this.enqueueLifecycleOp(pluginId, async () => {
+      if (record.installState === 'uninstalling' || record.installState === 'uninstalled') return
       const wasEnabled = record.installState === 'installed-enabled'
-      await this.enqueueLifecycleOp(pluginId, async () => {
-        this.clearRetireTimer(record)
-        if (
-          record.lifecycleState.kind === 'activating' ||
-          record.lifecycleState.kind === 'active' ||
-          record.lifecycleState.kind === 'updating'
-        ) {
-          const transition = await this.applyTransition(record, { type: 'disable' }, { broadcast: false })
-          if (transition.nextState.kind === 'draining') {
-            await this.applyTransition(
-              record,
-              { type: 'drain_complete', generation: transition.nextState.generation },
-              { broadcast: false }
-            )
-          }
+      const wasRunning =
+        record.lifecycleState.kind === 'activating' ||
+        record.lifecycleState.kind === 'active' ||
+        record.lifecycleState.kind === 'updating'
+      this.clearRetireTimer(record)
+      if (wasRunning) {
+        const transition = await this.applyTransition(record, { type: 'disable' }, { broadcast: false })
+        if (transition.nextState.kind === 'draining') {
+          await this.applyTransition(
+            record,
+            { type: 'drain_complete', generation: transition.nextState.generation },
+            { broadcast: false }
+          )
         }
-      })
+      }
+
       const dirErrors: Error[] = []
       try {
         const protectedDataPaths = this.getProtectedDataPaths(pluginId)
         this.clearPluginCacheData(pluginId, record)
-        this.getHostService()?.purgePluginData(pluginId)
+        this.getHostService()?.clearPluginRuntimeData(pluginId)
         pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
         try {
           this.purgePluginDirectory('feature.plugins.cache', pluginId)
@@ -701,22 +742,32 @@ export class PluginRegistryService extends BaseService {
         // Broadcast right after database purge commits so UI reloads cleared state even if folder removal fails.
         this.broadcastStorageCleared(pluginId, 'data')
         if (dirErrors.length > 0) {
-          throw new IpcError(
+          deferredDirError = new IpcError(
             IpcErrorCode.INTERNAL,
             `Plugin database storage was cleared; failed to clear plugin directory: ${dirErrors.map((err) => err.message).join('; ')}`
           )
         }
       } finally {
-        await this.enqueueLifecycleOp(pluginId, async () => {
-          if (record.lifecycleState.kind === 'disposed' && record.lifecycleState.reason === 'disabled') {
-            await this.applyTransition(record, { type: 'enable' }, { broadcast: false })
-          }
-        })
-        if (wasEnabled && record.installState === 'installed-enabled') {
-          await this.activatePlugin(pluginId)
+        if (
+          record.installState === 'installed-enabled' &&
+          record.lifecycleState.kind === 'disposed' &&
+          record.lifecycleState.reason === 'disabled'
+        ) {
+          await this.applyTransition(record, { type: 'enable' }, { broadcast: false })
+        }
+        const shouldReactivate =
+          wasEnabled &&
+          record.installState === 'installed-enabled' &&
+          (record.target.mode === 'in-process' || wasRunning)
+        if (shouldReactivate) {
+          await this.activateRecordDirect(record)
         }
       }
     })
+
+    if (deferredDirError) {
+      throw deferredDirError
+    }
   }
 
   listPlugins(): PluginDescriptorSummary[] {
@@ -739,8 +790,30 @@ export class PluginRegistryService extends BaseService {
   }
 
   async invokeRpc(req: PluginRpcCallRequest): Promise<PluginRpcCallResponse> {
-    const resolved = await this.resolveActiveCallHandle(req.pluginId)
+    const callId = req.callId ?? randomUUID()
+    const pendingController = new AbortController()
+    this.activeCalls.set(callId, { pluginId: req.pluginId, generation: 0, controller: pendingController })
+
+    let resolved: Awaited<ReturnType<PluginRegistryService['resolveActiveCallHandle']>>
+    try {
+      resolved = await this.awaitActiveCallHandleWithCancel(req.pluginId, pendingController.signal)
+    } catch (err) {
+      this.activeCalls.delete(callId)
+      throw err
+    }
+
+    if (pendingController.signal.aborted) {
+      this.activeCalls.delete(callId)
+      return {
+        ok: false,
+        error: new PluginError(PluginErrorCode.CANCELLED, 'Plugin RPC call was cancelled before dispatch', {
+          outcome: 'not-dispatched'
+        }).toJSON()
+      }
+    }
+
     if (!resolved) {
+      this.activeCalls.delete(callId)
       return {
         ok: false,
         error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${req.pluginId}" is not active`, {
@@ -751,8 +824,7 @@ export class PluginRegistryService extends BaseService {
 
     const { record, handle, generation } = resolved
     record.lastActiveAt = Date.now()
-    const callId = req.callId ?? randomUUID()
-    const controller = this.trackCallStart(record, generation, callId)
+    const controller = this.trackCallStart(record, generation, callId, pendingController)
 
     const context: CallContext = {
       signal: controller.signal,
@@ -769,8 +841,27 @@ export class PluginRegistryService extends BaseService {
   }
 
   async *invokeRpcStream(req: PluginRpcCallRequest): AsyncIterable<unknown> {
-    const resolved = await this.resolveActiveCallHandle(req.pluginId)
+    const callId = req.callId ?? randomUUID()
+    const pendingController = new AbortController()
+    this.activeCalls.set(callId, { pluginId: req.pluginId, generation: 0, controller: pendingController })
+
+    let resolved: Awaited<ReturnType<PluginRegistryService['resolveActiveCallHandle']>>
+    try {
+      resolved = await this.awaitActiveCallHandleWithCancel(req.pluginId, pendingController.signal)
+    } catch (err) {
+      this.activeCalls.delete(callId)
+      throw err
+    }
+
+    if (pendingController.signal.aborted) {
+      this.activeCalls.delete(callId)
+      throw new PluginError(PluginErrorCode.CANCELLED, 'Plugin RPC stream was cancelled before dispatch', {
+        outcome: 'not-dispatched'
+      })
+    }
+
     if (!resolved) {
+      this.activeCalls.delete(callId)
       throw new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${req.pluginId}" is not active`, {
         outcome: 'not-dispatched'
       })
@@ -778,8 +869,7 @@ export class PluginRegistryService extends BaseService {
 
     const { record, handle, generation } = resolved
     record.lastActiveAt = Date.now()
-    const callId = req.callId ?? randomUUID()
-    const controller = this.trackCallStart(record, generation, callId)
+    const controller = this.trackCallStart(record, generation, callId, pendingController)
 
     const context: CallContext = {
       signal: controller.signal,
@@ -803,8 +893,31 @@ export class PluginRegistryService extends BaseService {
     active.controller.abort()
     this.activeCalls.delete(callId)
     const record = this.plugins.get(active.pluginId)
-    record?.inFlightCallsByGen.get(active.generation)?.delete(callId)
+    if (active.generation > 0) {
+      record?.inFlightCallsByGen.get(active.generation)?.delete(callId)
+    }
     return true
+  }
+
+  private awaitActiveCallHandleWithCancel(
+    pluginId: string,
+    signal: AbortSignal
+  ): Promise<Awaited<ReturnType<PluginRegistryService['resolveActiveCallHandle']>>> {
+    if (signal.aborted) return Promise.resolve(null)
+    return new Promise((resolve, reject) => {
+      const onAbort = () => resolve(null)
+      signal.addEventListener('abort', onAbort, { once: true })
+      void this.resolveActiveCallHandle(pluginId).then(
+        (handle) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(handle)
+        },
+        (err) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(err)
+        }
+      )
+    })
   }
 
   private async resolveActiveCallHandle(pluginId: string): Promise<{
@@ -813,9 +926,9 @@ export class PluginRegistryService extends BaseService {
     readonly generation: number
   } | null> {
     const record = this.plugins.get(pluginId)
-    if (!record || record.installState !== 'installed-enabled') return null
+    if (!record || (record.installState !== 'installed-enabled' && record.installState !== 'updating')) return null
 
-    if (record.target.mode !== 'in-process') {
+    if (record.target.mode !== 'in-process' && record.installState === 'installed-enabled') {
       if (record.lifecycleState.kind === 'dormant') {
         await this.activatePlugin(pluginId)
       } else if (record.lifecycleState.kind === 'activating') {
@@ -833,8 +946,13 @@ export class PluginRegistryService extends BaseService {
     return null
   }
 
-  private trackCallStart(record: PluginRecord, generation: number, callId: string): AbortController {
-    const controller = new AbortController()
+  private trackCallStart(
+    record: PluginRecord,
+    generation: number,
+    callId: string,
+    existingController?: AbortController
+  ): AbortController {
+    const controller = existingController ?? new AbortController()
     this.activeCalls.set(callId, { pluginId: record.id, generation, controller })
     let genMap = record.inFlightCallsByGen.get(generation)
     if (!genMap) {
@@ -913,7 +1031,8 @@ export class PluginRegistryService extends BaseService {
       return
     }
 
-    const hostCtx = this.buildHostActivationContext(record, generation, record.version)
+    const activationAbort = this.createPendingActivationAbort(pluginId, generation)
+    const hostCtx = this.buildHostActivationContext(record, generation, record.version, activationAbort.signal)
 
     let handle: ActivatedPluginHandle
     try {
@@ -921,6 +1040,7 @@ export class PluginRegistryService extends BaseService {
       resolveHandle(handle)
     } catch (err) {
       rejectHandle(err)
+      this.getHostService()?.removePluginPolicy(pluginId, generation)
       const message = err instanceof Error ? err.message : String(err)
       await this.enqueueLifecycleOp(pluginId, async () => {
         if (record.lifecycleState.kind === 'activating' && record.lifecycleState.generation === generation) {
@@ -936,12 +1056,74 @@ export class PluginRegistryService extends BaseService {
         )
       })
       return
+    } finally {
+      this.clearPendingActivationAbort(pluginId, generation, activationAbort)
     }
 
     await this.enqueueLifecycleOp(pluginId, async () => {
       record.lastActiveAt = Date.now()
       await this.applyTransition(record, { type: 'activate_success', generation, handle }, { broadcast: false })
     })
+
+    if (record.target.mode !== 'in-process' && record.lifecycleState.kind === 'active') {
+      void this.reclaimIdlePlugins()
+    }
+  }
+
+  /**
+   * Executes a full dormant -> active transition while the caller already holds
+   * `enqueueLifecycleOp(record.id)` so queued operations cannot interleave before reactivation.
+   */
+  private async activateRecordDirect(record: PluginRecord): Promise<void> {
+    if (record.installState !== 'installed-enabled' || record.lifecycleState.kind !== 'dormant') {
+      return
+    }
+    let resolveHandle!: (handle: ActivatedPluginHandle) => void
+    let rejectHandle!: (err: unknown) => void
+    const handlePromise = new Promise<ActivatedPluginHandle>((resolve, reject) => {
+      resolveHandle = resolve
+      rejectHandle = reject
+    })
+    void handlePromise.catch(() => undefined)
+
+    record.lastError = undefined
+    const startTransition = await this.applyTransition(
+      record,
+      { type: 'activate_start', handlePromise },
+      { broadcast: false }
+    )
+    const generation = startTransition.nextState.generation
+
+    const activationAbort = this.createPendingActivationAbort(record.id, generation)
+    const hostCtx = this.buildHostActivationContext(record, generation, record.version, activationAbort.signal)
+    let handle: ActivatedPluginHandle
+    try {
+      handle = await record.runtime.activate(record.target, hostCtx)
+      resolveHandle(handle)
+    } catch (err) {
+      rejectHandle(err)
+      this.getHostService()?.removePluginPolicy(record.id, generation)
+      const message = err instanceof Error ? err.message : String(err)
+      const currentState = this.plugins.get(record.id)?.lifecycleState
+      if (currentState?.kind === 'activating' && currentState.generation === generation) {
+        record.lastError = message
+        logger.error(`Failed to activate plugin "${record.id}"`, toLogError(err))
+      }
+      await this.applyTransition(record, { type: 'activate_failure', generation, error: message }, { broadcast: false })
+      return
+    } finally {
+      this.clearPendingActivationAbort(record.id, generation, activationAbort)
+    }
+
+    record.lastActiveAt = Date.now()
+    const endTransition = await this.applyTransition(
+      record,
+      { type: 'activate_success', generation, handle },
+      { broadcast: false }
+    )
+    if (record.target.mode !== 'in-process' && endTransition.nextState.kind === 'active') {
+      void this.reclaimIdlePlugins()
+    }
   }
 
   private async handlePluginCrashed(pluginId: string, generation: number, error: string): Promise<void> {
@@ -994,6 +1176,11 @@ export class PluginRegistryService extends BaseService {
   ): Promise<{ readonly nextState: PluginLifecycleState<ActivatedPluginHandle> }> {
     const { nextState, effects } = transitionLifecycleState(record.lifecycleState, event, this.lifecycleConfig)
     record.lifecycleState = nextState
+    const nextHighWater =
+      nextState.kind === 'active'
+        ? Math.max(nextState.generation, nextState.highWaterGeneration ?? nextState.generation)
+        : nextState.generation
+    this.generationHighWater.set(record.id, Math.max(this.generationHighWater.get(record.id) ?? 0, nextHighWater))
 
     for (const effect of effects) {
       switch (effect.type) {
@@ -1051,7 +1238,30 @@ export class PluginRegistryService extends BaseService {
     return { nextState }
   }
 
+  private createPendingActivationAbort(pluginId: string, generation: number): AbortController {
+    const controller = new AbortController()
+    this.pendingActivationAborts.set(`${pluginId}:${generation}`, controller)
+    return controller
+  }
+
+  private clearPendingActivationAbort(pluginId: string, generation: number, controller: AbortController): void {
+    const key = `${pluginId}:${generation}`
+    if (this.pendingActivationAborts.get(key) === controller) {
+      this.pendingActivationAborts.delete(key)
+    }
+  }
+
+  private abortPendingActivationsForPlugin(pluginId: string): void {
+    const prefix = `${pluginId}:`
+    for (const [key, controller] of this.pendingActivationAborts.entries()) {
+      if (key.startsWith(prefix)) {
+        controller.abort()
+      }
+    }
+  }
+
   private abortCallsForGeneration(record: PluginRecord, generation: number): void {
+    this.pendingActivationAborts.get(`${record.id}:${generation}`)?.abort()
     const genMap = record.inFlightCallsByGen.get(generation)
     if (genMap) {
       for (const [callId, controller] of genMap.entries()) {
@@ -1122,15 +1332,38 @@ export class PluginRegistryService extends BaseService {
     await this.sandboxedRuntime?.dispose()
   }
 
-  private buildHostActivationContext(record: PluginRecord, generation: number, version: string): HostActivationContext {
+  private buildHostActivationContext(
+    record: PluginRecord,
+    generation: number,
+    version: string,
+    activationAbortSignal?: AbortSignal
+  ): HostActivationContext {
     const isStale = () => !this.isGenerationActive(record.id, generation)
+
+    const trackedHooks = {
+      tap: ((tapPluginId, tapGeneration, token, handler) =>
+        this.hooks.tap(tapPluginId, tapGeneration, token, async (input, callCtx) => {
+          const callId = callCtx.requestId ?? randomUUID()
+          const controller = this.trackCallStart(record, tapGeneration, callId)
+          if (callCtx.signal.aborted) controller.abort()
+          const onAbort = () => controller.abort()
+          callCtx.signal.addEventListener('abort', onAbort, { once: true })
+          try {
+            return await handler(input, { ...callCtx, signal: controller.signal })
+          } finally {
+            callCtx.signal.removeEventListener('abort', onAbort)
+            this.trackCallEnd(record, tapGeneration, callId)
+          }
+        })) as HookRegistry['tap']
+    } as HookRegistry
 
     return {
       pluginId: record.id,
       generation,
       version,
-      hooks: this.hooks,
+      hooks: trackedHooks,
       rpcRouters: this.rpcRouters,
+      ...(activationAbortSignal !== undefined ? { activationAbortSignal } : {}),
       isStale,
       createMemoryCacheHandle: (_pluginId, staleFn) => this.createMemoryCacheHandle(record, staleFn),
       createPersistCacheHandle: (pluginId, staleFn) => this.createPersistCacheHandle(pluginId, staleFn),

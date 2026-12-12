@@ -369,14 +369,22 @@ function normalizeServerError(err: unknown, signal: AbortSignal): PluginError {
  * while enforcing per-plugin `generation` fencing and `AbortSignal` propagation.
  */
 export class PluginRpcRouterRegistry {
-  private readonly routers = new Map<string, { generation: number; router: AnyRouter }>()
+  private readonly routers = new Map<string, Map<number, AnyRouter>>()
 
   register(pluginId: string, generation: number, router: AnyRouter): Disposable {
-    this.routers.set(pluginId, { generation, router })
+    let genMap = this.routers.get(pluginId)
+    if (!genMap) {
+      genMap = new Map<number, AnyRouter>()
+      this.routers.set(pluginId, genMap)
+    }
+    genMap.set(generation, router)
     return toDisposable(() => {
-      const current = this.routers.get(pluginId)
-      if (current && current.generation === generation && current.router === router) {
-        this.routers.delete(pluginId)
+      const currentMap = this.routers.get(pluginId)
+      if (currentMap?.get(generation) === router) {
+        currentMap.delete(generation)
+        if (currentMap.size === 0) {
+          this.routers.delete(pluginId)
+        }
       }
     })
   }
@@ -387,8 +395,8 @@ export class PluginRpcRouterRegistry {
     input: unknown,
     context: CallContext
   ): Promise<PluginRpcCallResponse> {
-    const entry = this.routers.get(pluginId)
-    if (!entry) {
+    const genMap = this.routers.get(pluginId)
+    if (!genMap || genMap.size === 0) {
       return {
         ok: false,
         error: new PluginError(PluginErrorCode.NOT_FOUND, `Plugin "${pluginId}" has no registered RPC router`, {
@@ -396,7 +404,8 @@ export class PluginRpcRouterRegistry {
         }).toJSON()
       }
     }
-    if (entry.generation !== context.generation) {
+    const router = genMap.get(context.generation)
+    if (!router) {
       return {
         ok: false,
         error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" generation mismatch`, {
@@ -404,7 +413,7 @@ export class PluginRpcRouterRegistry {
         }).toJSON()
       }
     }
-    const procedure = resolveRouterProcedure(entry.router, path)
+    const procedure = resolveRouterProcedure(router, path)
     if (!procedure) {
       return {
         ok: false,

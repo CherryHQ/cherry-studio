@@ -131,8 +131,8 @@ export function isGenerationActive<THandle>(state: PluginLifecycleState<THandle>
   }
 }
 
-export function createInitialLifecycleState<THandle = unknown>(): PluginLifecycleState<THandle> {
-  return { kind: 'dormant', generation: 0, crashTimestamps: [] }
+export function createInitialLifecycleState<THandle = unknown>(initialGeneration = 0): PluginLifecycleState<THandle> {
+  return { kind: 'dormant', generation: initialGeneration, crashTimestamps: [] }
 }
 
 function nextGeneration<THandle>(state: PluginLifecycleState<THandle>): number {

@@ -48,10 +48,13 @@ export class SandboxedPluginRuntime implements PluginExecutionRuntime {
 
     const { pluginId, generation } = hostCtx
     const store = new DisposableStore()
+    const hookStore = new DisposableStore()
     let disposed = false
+    let hooksRetired = false
 
     const activation = await this.hostService.activatePlugin(target, generation)
     const hookTokenIds = activation.hookTokenIds
+    const hookTaps = activation.hookTaps
 
     const deactivate = async (opts: {
       readonly reason: PluginDeactivateReason
@@ -59,12 +62,14 @@ export class SandboxedPluginRuntime implements PluginExecutionRuntime {
     }): Promise<void> => {
       if (disposed) return
       disposed = true
+      hooksRetired = true
       this.activeHandles.delete(handle)
+      hookStore.dispose()
       store.dispose()
       await this.hostService.deactivatePlugin(pluginId, generation, opts)
     }
 
-    const invokeHook = async (tokenId: string, input: unknown, ctx: CallContext): Promise<unknown> => {
+    const invokeHook = async (tokenId: string, input: unknown, ctx: CallContext, tapId?: string): Promise<unknown> => {
       if (disposed) {
         throw new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" is disposed`, {
           outcome: 'not-dispatched'
@@ -75,6 +80,7 @@ export class SandboxedPluginRuntime implements PluginExecutionRuntime {
           pluginId,
           generation,
           tokenId,
+          ...(tapId !== undefined ? { tapId } : {}),
           input,
           signal: ctx.signal,
           requestId: ctx.requestId
@@ -95,6 +101,12 @@ export class SandboxedPluginRuntime implements PluginExecutionRuntime {
       pluginId,
       generation,
       hookTokenIds,
+      hookTaps,
+      retireHooks: () => {
+        if (hooksRetired) return
+        hooksRetired = true
+        hookStore.dispose()
+      },
       invokeRpc: async (rpcPath, input, ctx): Promise<PluginRpcCallResponse> => {
         if (disposed) {
           return {
@@ -185,11 +197,11 @@ export class SandboxedPluginRuntime implements PluginExecutionRuntime {
       return handle
     }
 
-    for (const tokenId of hookTokenIds) {
-      const proxyToken = { id: tokenId, mode: 'observe' } as HookToken<unknown, unknown>
-      store.add(
+    for (const tap of hookTaps) {
+      const proxyToken = { id: tap.tokenId, mode: 'observe' } as HookToken<unknown, unknown>
+      hookStore.add(
         hostCtx.hooks.tap(pluginId, generation, proxyToken, async (input, callCtx) => {
-          return await invokeHook(tokenId, input, callCtx)
+          return await invokeHook(tap.tokenId, input, callCtx, tap.tapId)
         })
       )
     }

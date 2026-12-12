@@ -11,21 +11,35 @@ import type {
 } from '@cherrystudio/plugin-sdk/server'
 import type { SandboxLimits } from '@cherrystudio/sandbox/types'
 
-import type { WorkerResourceLimits } from '../sandboxEntries/protocol'
+import type { RegisteredHookTap, WorkerResourceLimits } from '../sandboxEntries/protocol'
 import type { NetworkDestinationGrant } from './pure/networkPolicy'
 
 export type CapabilityGrant = string
 
+declare const VERIFIED_CALLER_BRAND: unique symbol
+
 export interface VerifiedCaller {
+  readonly [VERIFIED_CALLER_BRAND]: true
   readonly pluginId: string
   readonly generation: number
   readonly instanceId: string
   readonly ownerId: string
 }
 
+/** Mints an opaque verified caller identity exclusively inside host trust boundaries. */
+export function mintVerifiedCaller(identity: {
+  readonly pluginId: string
+  readonly generation: number
+  readonly instanceId: string
+  readonly ownerId: string
+}): VerifiedCaller {
+  return identity as VerifiedCaller
+}
+
 export interface PluginPolicySnapshot {
   readonly capabilityGrants: ReadonlySet<CapabilityGrant> | readonly CapabilityGrant[]
   readonly networkGrants: readonly NetworkDestinationGrant[]
+  readonly allowedEntityScopes?: Readonly<Record<string, readonly string[]>>
   readonly maxConcurrentCapabilities?: number
   readonly maxAuditEntries?: number
 }
@@ -36,10 +50,12 @@ export interface ActivatedPluginHandle {
   readonly pluginId: string
   readonly generation: number
   readonly hookTokenIds: readonly string[]
+  readonly hookTaps?: readonly RegisteredHookTap[]
 
   invokeRpc(path: readonly string[], input: unknown, ctx: CallContext): Promise<PluginRpcCallResponse>
   invokeRpcStream(path: readonly string[], input: unknown, ctx: CallContext): AsyncIterable<unknown>
-  invokeHook(tokenId: string, input: unknown, ctx: CallContext): Promise<unknown>
+  invokeHook(tokenId: string, input: unknown, ctx: CallContext, tapId?: string): Promise<unknown>
+  retireHooks?(): void
   deactivate(opts: { readonly reason: PluginDeactivateReason; readonly graceMs: number }): Promise<void>
 }
 
@@ -88,6 +104,7 @@ export interface HostActivationContext {
   readonly version: string
   readonly hooks: HookRegistry
   readonly rpcRouters: PluginRpcRouterRegistry
+  readonly activationAbortSignal?: AbortSignal
   isStale(): boolean
   createMemoryCacheHandle(pluginId: string, isStale: () => boolean): PluginCacheHandle
   createPersistCacheHandle(pluginId: string, isStale: () => boolean): PluginCacheHandle

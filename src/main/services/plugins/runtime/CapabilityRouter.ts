@@ -6,12 +6,14 @@ import {
   PluginErrorCode,
   toDisposable
 } from '@cherrystudio/plugin-sdk'
+import type { PluginStorageBatchOp, PluginStoredRecord } from '@cherrystudio/plugin-sdk/server'
 import type { JsonObject, JsonValue, RpcStreamSink } from '@cherrystudio/sandbox/types'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
+import { type EntityType, EntityTypeSchema } from '@shared/data/types/entityType'
 
 import { STDIO_RPC_METHODS } from '../sandboxEntries/protocol'
 import type { PluginNetworkBroker } from './PluginNetworkBroker'
-import type { PluginStorageStore, StorageBatchOp } from './PluginStorageStore'
 import { toSanitizedPluginError } from './pure/errorMapping'
 import type { PluginPolicySnapshot, VerifiedCaller } from './types'
 
@@ -53,8 +55,47 @@ export interface CapabilityAuditEntry {
   readonly errorCode?: string
 }
 
+export interface PluginStorageBackend {
+  getKv<T = unknown>(pluginId: string, key: string): PluginStoredRecord<T> | undefined
+  setKv<T>(pluginId: string, key: string, value: T): { readonly revision: number }
+  deleteKv(pluginId: string, key: string): void
+  listKv(pluginId: string, prefix?: string): readonly { readonly key: string; readonly record: PluginStoredRecord }[]
+  getEntity<T = unknown>(
+    pluginId: string,
+    entityType: EntityType,
+    entityId: string,
+    namespace: string,
+    key: string
+  ): PluginStoredRecord<T> | undefined
+  setEntity<T>(
+    pluginId: string,
+    entityType: EntityType,
+    entityId: string,
+    namespace: string,
+    key: string,
+    value: T
+  ): { readonly revision: number }
+  deleteEntity(pluginId: string, entityType: EntityType, entityId: string, namespace: string, key: string): void
+  listByEntity(
+    pluginId: string,
+    entityType: EntityType,
+    entityId: string,
+    namespace?: string
+  ): readonly { readonly namespace: string; readonly key: string; readonly record: PluginStoredRecord }[]
+  listByEntities(
+    pluginId: string,
+    entityType: EntityType,
+    entityIds: readonly string[],
+    namespace: string,
+    key?: string
+  ): Readonly<Record<string, readonly { readonly key: string; readonly record: PluginStoredRecord }[]>>
+  executeBatch(pluginId: string, ops: readonly PluginStorageBatchOp[]): void
+  purgeForPlugin(pluginId: string, options?: { readonly includeSecrets?: boolean }): void
+}
+
 export interface CapabilityCallContext {
   readonly caller: VerifiedCaller
+  readonly policy: PluginPolicySnapshot
   readonly method: string
   readonly signal: AbortSignal
   readonly assertActive: () => void
@@ -88,10 +129,10 @@ export interface CapabilityEventBroadcaster {
 }
 
 export interface CapabilityRouterOptions {
-  readonly storageStore: PluginStorageStore
+  readonly storageBackend?: PluginStorageBackend
   readonly networkBroker: PluginNetworkBroker
   readonly isGenerationActive: (pluginId: string, generation: number) => boolean
-  readonly resolvePolicy: (pluginId: string) => PluginPolicySnapshot
+  readonly resolvePolicy: (pluginId: string, generation?: number) => PluginPolicySnapshot
   readonly persistCache?: CapabilityPersistCacheAdapter
   readonly eventBroadcaster?: CapabilityEventBroadcaster
   readonly defaultMaxConcurrent?: number
@@ -158,6 +199,9 @@ function decodeRequestBody(raw: unknown): string | Uint8Array | undefined {
   if (raw instanceof Uint8Array) return raw
   if (typeof raw === 'object' && !Array.isArray(raw)) {
     const rec = raw as Record<string, unknown>
+    if (rec.bodyEncoding === 'base64' && typeof rec.body === 'string') {
+      return new Uint8Array(Buffer.from(rec.body, 'base64'))
+    }
     if (rec.type === 'Buffer' && Array.isArray(rec.data)) {
       return Uint8Array.from(rec.data.map(Number))
     }
@@ -236,12 +280,14 @@ export class CapabilityRouter {
   private readonly auditLogs = new Map<string, CapabilityAuditEntry[]>()
 
   private readonly persistCache: CapabilityPersistCacheAdapter
+  private readonly storageBackend: PluginStorageBackend
   private readonly eventBroadcaster: CapabilityEventBroadcaster
   private readonly defaultMaxConcurrent: number
   private readonly defaultMaxAuditEntries: number
   private readonly maxPayloadBytes: number
 
   constructor(private readonly options: CapabilityRouterOptions) {
+    this.storageBackend = options.storageBackend ?? pluginStorageService
     this.persistCache = options.persistCache ?? defaultPersistCacheAdapter()
     this.eventBroadcaster = options.eventBroadcaster ?? defaultEventBroadcaster()
     this.defaultMaxConcurrent = options.defaultMaxConcurrent ?? DEFAULT_MAX_CONCURRENT_CAPABILITIES
@@ -410,16 +456,17 @@ export class CapabilityRouter {
       return
     }
 
-    const { ctx, cleanup } = this.beginExecution(method, caller, policy)
+    let execution: { readonly ctx: CapabilityCallContext; readonly cleanup: () => void } | undefined
     try {
-      ctx.assertActive()
-      await handler(params, ctx)
+      execution = this.beginExecution(method, caller, policy)
+      execution.ctx.assertActive()
+      await handler(params, execution.ctx)
       this.recordAudit(caller, method, 'ok', Date.now() - start, policy.maxAuditEntries)
     } catch (err) {
-      const sanitized = toSanitizedPluginError(err, ctx.signal)
+      const sanitized = toSanitizedPluginError(err, execution?.ctx.signal)
       this.recordAudit(caller, method, 'error', Date.now() - start, policy.maxAuditEntries, sanitized.code)
     } finally {
-      cleanup()
+      execution?.cleanup()
     }
   }
 
@@ -477,7 +524,7 @@ export class CapabilityRouter {
   purgePlugin(pluginId: string): void {
     this.abortPlugin(pluginId)
     this.clearCaches(pluginId)
-    this.options.storageStore.purgePlugin(pluginId)
+    this.storageBackend.purgeForPlugin(pluginId)
     this.auditLogs.delete(pluginId)
   }
 
@@ -499,7 +546,7 @@ export class CapabilityRouter {
       })
     }
 
-    const policy = this.options.resolvePolicy(caller.pluginId)
+    const policy = this.options.resolvePolicy(caller.pluginId, caller.generation)
 
     if (!this.options.isGenerationActive(caller.pluginId, caller.generation)) {
       this.recordAudit(
@@ -604,6 +651,7 @@ export class CapabilityRouter {
 
     const ctx: CapabilityCallContext = {
       caller,
+      policy,
       method,
       signal: controller.signal,
       assertActive: () => {
@@ -787,73 +835,77 @@ export class CapabilityRouter {
       return null
     })
 
-    // 3. cap.storage.* (zero await between synchronous assertActive and storageStore mutation)
-    const store = this.options.storageStore
+    // 3. cap.storage.* (zero await between synchronous assertActive and SQLite Tx)
+    const store = this.storageBackend
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_KV_GET, (params, ctx) => {
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      return (store.kvGet(ctx.caller.pluginId, key) ?? null) as unknown as JsonValue
+      return (store.getKv(ctx.caller.pluginId, key) ?? null) as unknown as JsonValue
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_KV_SET, (params, ctx) => {
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      return store.kvSet(ctx.caller.pluginId, key, params.value)
+      return store.setKv(ctx.caller.pluginId, key, params.value)
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_KV_DELETE, (params, ctx) => {
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      store.kvDelete(ctx.caller.pluginId, key)
+      store.deleteKv(ctx.caller.pluginId, key)
       return null
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_KV_LIST, (params, ctx) => {
       const prefix = params.prefix === undefined ? undefined : assertStringField(params, 'prefix')
       ctx.assertActive()
-      return store.kvList(ctx.caller.pluginId, prefix) as unknown as JsonValue
+      return store.listKv(ctx.caller.pluginId, prefix) as unknown as JsonValue
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_GET, (params, ctx) => {
-      const entityType = assertStringField(params, 'entityType')
+      const entityType = assertValidEntityType(assertStringField(params, 'entityType'))
       const entityId = assertStringField(params, 'entityId')
+      assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, entityId)
       const namespace = assertStringField(params, 'namespace')
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      return (store.entityGet(ctx.caller.pluginId, entityType, entityId, namespace, key) ??
+      return (store.getEntity(ctx.caller.pluginId, entityType, entityId, namespace, key) ??
         null) as unknown as JsonValue
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_SET, (params, ctx) => {
-      const entityType = assertStringField(params, 'entityType')
+      const entityType = assertValidEntityType(assertStringField(params, 'entityType'))
       const entityId = assertStringField(params, 'entityId')
+      assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, entityId)
       const namespace = assertStringField(params, 'namespace')
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      return store.entitySet(ctx.caller.pluginId, entityType, entityId, namespace, key, params.value)
+      return store.setEntity(ctx.caller.pluginId, entityType, entityId, namespace, key, params.value)
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_DELETE, (params, ctx) => {
-      const entityType = assertStringField(params, 'entityType')
+      const entityType = assertValidEntityType(assertStringField(params, 'entityType'))
       const entityId = assertStringField(params, 'entityId')
+      assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, entityId)
       const namespace = assertStringField(params, 'namespace')
       const key = assertStringField(params, 'key')
       ctx.assertActive()
-      store.entityDelete(ctx.caller.pluginId, entityType, entityId, namespace, key)
+      store.deleteEntity(ctx.caller.pluginId, entityType, entityId, namespace, key)
       return null
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_LIST_BY_ENTITY, (params, ctx) => {
-      const entityType = assertStringField(params, 'entityType')
+      const entityType = assertValidEntityType(assertStringField(params, 'entityType'))
       const entityId = assertStringField(params, 'entityId')
+      assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, entityId)
       const namespace = params.namespace === undefined ? undefined : assertStringField(params, 'namespace')
       ctx.assertActive()
-      return store.entityListByEntity(ctx.caller.pluginId, entityType, entityId, namespace) as unknown as JsonValue
+      return store.listByEntity(ctx.caller.pluginId, entityType, entityId, namespace) as unknown as JsonValue
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_LIST_BY_ENTITIES, (params, ctx) => {
-      const entityType = assertStringField(params, 'entityType')
+      const entityType = assertValidEntityType(assertStringField(params, 'entityType'))
       if (!Array.isArray(params.entityIds)) {
         throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Expected array for "entityIds"')
       }
@@ -861,26 +913,31 @@ export class CapabilityRouter {
         if (typeof id !== 'string') {
           throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Each entityId must be a string')
         }
+        assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, id)
         return id
       })
       const namespace = assertStringField(params, 'namespace')
       const key = params.key === undefined ? undefined : assertStringField(params, 'key')
       ctx.assertActive()
-      return store.entityListByEntities(
-        ctx.caller.pluginId,
-        entityType,
-        entityIds,
-        namespace,
-        key
-      ) as unknown as JsonValue
+      return store.listByEntities(ctx.caller.pluginId, entityType, entityIds, namespace, key) as unknown as JsonValue
     })
 
     this.registerHandler(STDIO_RPC_METHODS.CAP_STORAGE_BATCH, (params, ctx) => {
       if (!Array.isArray(params.ops)) {
         throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Expected array for "ops"')
       }
+      for (const rawOp of params.ops) {
+        if (typeof rawOp === 'object' && rawOp !== null && !Array.isArray(rawOp)) {
+          const op = rawOp as Record<string, unknown>
+          if (op.op === 'assertEntityRevision' || op.op === 'setEntity' || op.op === 'deleteEntity') {
+            const entityType = assertValidEntityType(assertStringField(op, 'entityType'))
+            const entityId = assertStringField(op, 'entityId')
+            assertEntityScope(ctx.policy, ctx.caller.pluginId, entityType, entityId)
+          }
+        }
+      }
       ctx.assertActive()
-      store.batch(ctx.caller.pluginId, params.ops as unknown as readonly StorageBatchOp[])
+      store.executeBatch(ctx.caller.pluginId, params.ops as unknown as readonly PluginStorageBatchOp[])
       return null
     })
 
@@ -897,6 +954,7 @@ export class CapabilityRouter {
 
       const res = await this.options.networkBroker.fetch({
         pluginId: ctx.caller.pluginId,
+        generation: ctx.caller.generation,
         url,
         ...(method !== undefined ? { method } : {}),
         ...(headers !== undefined ? { headers } : {}),
@@ -944,6 +1002,7 @@ export class CapabilityRouter {
       await this.options.networkBroker.stream(
         {
           pluginId: ctx.caller.pluginId,
+          generation: ctx.caller.generation,
           url,
           ...(method !== undefined ? { method } : {}),
           ...(headers !== undefined ? { headers } : {}),
@@ -978,6 +1037,34 @@ function assertCacheTier(tier: unknown): 'memory' | 'persist' {
   throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Cache tier must be "memory" or "persist"', {
     outcome: 'not-dispatched'
   })
+}
+
+function assertValidEntityType(entityType: string): EntityType {
+  const parsed = EntityTypeSchema.safeParse(entityType)
+  if (!parsed.success) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid entity type "${entityType}"`, {
+      outcome: 'not-dispatched'
+    })
+  }
+  return parsed.data
+}
+
+function assertEntityScope(
+  policy: PluginPolicySnapshot,
+  pluginId: string,
+  entityType: EntityType,
+  entityId: string
+): void {
+  const scopes = policy.allowedEntityScopes
+  if (!scopes) return
+  const allowed = scopes[entityType]
+  if (!allowed || !allowed.includes(entityId)) {
+    throw new PluginError(
+      PluginErrorCode.PERMISSION_DENIED,
+      `Plugin "${pluginId}" lacks scope for ${entityType}:${entityId}`,
+      { outcome: 'not-dispatched' }
+    )
+  }
 }
 
 function assertCacheKey(key: unknown): string {

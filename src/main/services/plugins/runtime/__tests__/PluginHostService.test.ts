@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
@@ -62,6 +63,8 @@ function createFakePeer() {
 }
 
 describe('PluginHostService', () => {
+  setupTestDatabase()
+
   const tempDirs: string[] = []
 
   afterEach(() => {
@@ -222,23 +225,31 @@ describe('PluginHostService', () => {
       })
     ).toBe(false)
 
-    // Forged caller identity is rejected by HostRpcBinding
+    // Forged caller identity is rejected via CapabilityResponseEnvelope in HostRpcBinding
     await expect(
       fakePeer.invokeLocalRequest(STDIO_RPC_METHODS.CAP_STORAGE_KV_SET, {
         __caller: { pluginId: 'plugin.other', generation: 1 },
         key: 'k',
         value: 'v'
       })
-    ).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED })
+    ).resolves.toMatchObject({
+      __capEnvelope: true,
+      ok: false,
+      error: { code: PluginErrorCode.PERMISSION_DENIED }
+    })
 
-    // Verified caller succeeds
+    // Verified caller succeeds with CapabilityResponseEnvelope
     await expect(
       fakePeer.invokeLocalRequest(STDIO_RPC_METHODS.CAP_STORAGE_KV_SET, {
         __caller: { pluginId: 'plugin.demo', generation: 1 },
         key: 'k',
         value: 'v'
       })
-    ).resolves.toEqual({ revision: 1 })
+    ).resolves.toEqual({
+      __capEnvelope: true,
+      ok: true,
+      data: { revision: 1 }
+    })
 
     // Deactivate worker -> wait past idleTimeoutMs -> reclaimIdleWorkers stops Bucket 1 to 0 processes
     await host.deactivatePlugin('plugin.demo', 1, { reason: 'disable', graceMs: 100 })
@@ -394,6 +405,7 @@ describe('PluginHostService', () => {
         pluginId: 'plugin.native',
         version: '1.0.0',
         pluginRoot,
+        entryPath: 'index.mjs',
         channel: 'none',
         network: { mode: 'proxy', targets: [{ host: 'api.example.com', port: 443 }] }
       },
@@ -427,6 +439,7 @@ describe('PluginHostService', () => {
         pluginId: 'plugin.native',
         version: '1.0.0',
         pluginRoot,
+        entryPath: 'index.mjs',
         channel: 'none',
         network: { mode: 'proxy', targets: [{ host: 'api.example.com', port: 443 }] }
       },
@@ -447,6 +460,7 @@ describe('PluginHostService', () => {
           pluginId: 'plugin.native',
           version: '1.0.0',
           pluginRoot,
+          entryPath: 'index.mjs',
           channel: 'none',
           network: { mode: 'proxy', targets: [{ host: 'api.example.com', port: 443 }] }
         },

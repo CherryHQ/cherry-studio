@@ -833,5 +833,217 @@ describe('PluginRegistryService', () => {
       })
       expect(service.getProvider(fixtureDemoProviderToken, 'p1')).toBeUndefined()
     })
+
+    it('isolates colliding plugin IDs (storage/packages), rolls back updatePlugin RPC/router failures, detaches retiring hooks, and keeps generation monotonic across uninstall', async () => {
+      // Colliding plugin ID 'storage' must not touch sibling 'packages' plugin files or SQLite state.
+      let ctxStorage!: ServerPluginContext
+      let ctxPackages!: ServerPluginContext
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: 'storage',
+          setup(ctx) {
+            ctxStorage = ctx
+          }
+        })
+      )
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: 'packages',
+          setup(ctx) {
+            ctxPackages = ctx
+          }
+        })
+      )
+      await ctxStorage.storage.kv.set('k', 'storage-val')
+      await ctxPackages.storage.kv.set('k', 'packages-val')
+      expect(ctxStorage.paths.data).not.toBe(ctxPackages.paths.data)
+      await service.clearPluginData('storage')
+      expect(pluginStorageService.getKv('packages', 'k')?.value).toBe('packages-val')
+
+      // updatePlugin rollback when new router crashes, preserving old router and version.
+      const rollbackContract = { ping: oc.input(z.void()).output(z.string()) }
+      const osRollback = implement(rollbackContract).$context()
+      const okMod = defineServerPlugin({
+        id: 'fixture.update.rollback',
+        version: '1.0.0',
+        setup(ctx) {
+          ctx.registerRpcRouter(osRollback.router({ ping: osRollback.ping.handler(async () => 'v1') }))
+          ctx.hooks.tap(demoContextHook, async () => ({ id: 'hook-v1', content: 'from-v1' }))
+        }
+      })
+      await service.registerPlugin(okMod)
+      expect(
+        await service.invokeRpc({ pluginId: 'fixture.update.rollback', path: ['ping'], input: undefined })
+      ).toEqual({ ok: true, data: 'v1' })
+
+      const badMod = defineServerPlugin({
+        id: 'fixture.update.rollback',
+        version: '2.0.0',
+        setup() {
+          throw new Error('v2 init boom')
+        }
+      })
+      await expect(
+        service.updatePlugin('fixture.update.rollback', {
+          version: '2.0.0',
+          target: { mode: 'in-process', pluginId: 'fixture.update.rollback', version: '2.0.0', module: badMod }
+        })
+      ).resolves.toMatchObject({
+        id: 'fixture.update.rollback',
+        version: '1.0.0',
+        generation: 1,
+        runtimeState: 'active',
+        lastError: 'v2 init boom'
+      })
+      expect(service.listPlugins().find((p) => p.id === 'fixture.update.rollback')?.version).toBe('1.0.0')
+      expect(
+        await service.invokeRpc({ pluginId: 'fixture.update.rollback', path: ['ping'], input: undefined })
+      ).toEqual({ ok: true, data: 'v1' })
+
+      // Successful updatePlugin detaches retiring generation hooks immediately at update_success while in-flight RPC drains.
+      let releaseHold!: () => void
+      const holdGate = new Promise<void>((r) => {
+        releaseHold = r
+      })
+      const holdContract = { hold: oc.input(z.void()).output(z.string()), who: oc.input(z.void()).output(z.string()) }
+      const osHold = implement(holdContract).$context()
+      await service.registerPlugin(
+        defineServerPlugin({
+          id: 'fixture.retire.hooks',
+          version: '1.0.0',
+          setup(ctx) {
+            ctx.registerRpcRouter(
+              osHold.router({
+                hold: osHold.hold.handler(async () => {
+                  await holdGate
+                  return 'held-done'
+                }),
+                who: osHold.who.handler(async () => 'v1')
+              })
+            )
+            ctx.hooks.tap(demoContextHook, async () => ({ id: 'retire-hook', content: 'old' }))
+          }
+        })
+      )
+      const inFlightHold = service.invokeRpc({ pluginId: 'fixture.retire.hooks', path: ['hold'], input: undefined })
+      await service.updatePlugin('fixture.retire.hooks', {
+        version: '2.0.0',
+        target: {
+          mode: 'in-process',
+          pluginId: 'fixture.retire.hooks',
+          version: '2.0.0',
+          module: defineServerPlugin({
+            id: 'fixture.retire.hooks',
+            version: '2.0.0',
+            setup(ctx) {
+              ctx.registerRpcRouter(
+                osHold.router({
+                  hold: osHold.hold.handler(async () => 'v2'),
+                  who: osHold.who.handler(async () => 'v2')
+                })
+              )
+              ctx.hooks.tap(demoContextHook, async () => ({ id: 'retire-hook', content: 'new' }))
+            }
+          })
+        }
+      })
+      const hookResults = await service
+        .getHooks()
+        .runCollector(demoContextHook, { target: 'x' }, (id, gen) => service.makeHookContext(id, gen))
+      expect(hookResults.filter((r) => r.id === 'retire-hook')).toEqual([{ id: 'retire-hook', content: 'new' }])
+      releaseHold()
+      await expect(inFlightHold).resolves.toEqual({ ok: true, data: 'held-done' })
+
+      // Mid-setup() disable aborts activationAbortSignal cleanly without leaking active state.
+      let midSignalAborted = false
+      let setupStartedResolve!: () => void
+      const setupStarted = new Promise<void>((r) => {
+        setupStartedResolve = r
+      })
+      let releaseMidSetup!: () => void
+      const midSetupGate = new Promise<void>((r) => {
+        releaseMidSetup = r
+      })
+      const regPromise = service.registerPlugin(
+        defineServerPlugin({
+          id: 'fixture.mid.disable',
+          async setup(ctx) {
+            setupStartedResolve()
+            ctx.onDispose(() => {
+              midSignalAborted = true
+            })
+            await midSetupGate
+          }
+        })
+      )
+      await setupStarted
+      const disablePromise = service.disablePlugin('fixture.mid.disable')
+      releaseMidSetup()
+      await Promise.all([regPromise.catch(() => undefined), disablePromise])
+      expect(midSignalAborted).toBe(true)
+      expect(service.listPlugins().find((p) => p.id === 'fixture.mid.disable')).toMatchObject({
+        installState: 'installed-disabled',
+        runtimeState: 'disposed'
+      })
+
+      // Generation stays monotonic across uninstall and re-register.
+      const monoMod = defineServerPlugin({ id: 'fixture.monotonic', setup() {} })
+      const reg1 = await service.registerPlugin(monoMod)
+      expect(reg1.generation).toBe(1)
+      await service.uninstallPlugin('fixture.monotonic')
+      const reg2 = await service.registerPlugin(monoMod)
+      expect(reg2.generation).toBeGreaterThan(reg1.generation)
+    })
+
+    it('cancels RPC awaiting lazy sandbox activation before dispatch', async () => {
+      await service._doStop()
+      BaseService.resetInstances()
+
+      let releaseLazyActivate!: () => void
+      const fakeLazyHost = {
+        activatePlugin: () =>
+          new Promise<any>((resolve) => {
+            releaseLazyActivate = () =>
+              resolve({
+                pluginId: 'fixture.lazy.cancel',
+                generation: 1,
+                hookTokenIds: [],
+                hookTaps: [],
+                invokeRpc: async () => ({ ok: true, data: 'should-not-run' }),
+                invokeRpcStream: async () => undefined,
+                invokeHook: async () => ({ ok: true, data: undefined }),
+                deactivate: async () => undefined
+              })
+          }),
+        deactivatePlugin: async () => undefined,
+        setPluginPolicy: () => undefined,
+        removePluginPolicy: () => undefined,
+        clearPluginRuntimeData: () => undefined,
+        setLifecycleBridge: () => undefined,
+        invokePluginRpc: async () => ({ ok: true, data: 'should-not-run' }),
+        getSandboxStatus: () => ({ bucket1Running: false, bucket1WorkerCount: 0, dedicatedCount: 0 }),
+        registerNetworkBroker: () => undefined
+      }
+      const lazyService = new PluginRegistryService({ hostService: fakeLazyHost as any })
+      await lazyService.registerSandboxedPlugin({
+        id: 'fixture.lazy.cancel',
+        lazy: true,
+        entryPath: 'index.mjs'
+      })
+      const callPromise = lazyService.invokeRpc({
+        pluginId: 'fixture.lazy.cancel',
+        path: ['ping'],
+        input: {},
+        callId: 'lazy-cancel-1'
+      })
+      await new Promise((r) => setTimeout(r, 15))
+      expect(lazyService.cancelRpc('lazy-cancel-1')).toBe(true)
+      await expect(callPromise).resolves.toMatchObject({
+        ok: false,
+        error: { code: PluginErrorCode.CANCELLED }
+      })
+      releaseLazyActivate?.()
+      await lazyService._doStop()
+    })
   })
 })

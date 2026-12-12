@@ -1,19 +1,25 @@
-import { mkdtempSync, rmSync } from 'node:fs'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import path from 'node:path'
 
+import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { application } from '@application'
 import { type PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { JsonValue, RpcStreamSink } from '@cherrystudio/sandbox/types'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import {
+  MAX_PLUGIN_STORAGE_BATCH_OPS,
+  MAX_PLUGIN_STORAGE_KEY_LENGTH,
+  MAX_PLUGIN_STORAGE_VALUE_BYTES,
+  pluginStorageService
+} from '@data/services/PluginStorageService'
 
 import { createScopedProxyDispatcher } from '../../../proxy/NodeProxyBackend'
 import { CapabilityRouter, PHASE1_CAPABILITY_METHODS } from '../CapabilityRouter'
 import { PluginNetworkBroker } from '../PluginNetworkBroker'
-import { MAX_STORAGE_BATCH_OPS, MAX_STORAGE_VALUE_BYTES, PluginStorageStore } from '../PluginStorageStore'
-import type { PluginPolicySnapshot, VerifiedCaller } from '../types'
+import { mintVerifiedCaller, type PluginPolicySnapshot } from '../types'
 
 async function startHttpServer(
   handler: (req: IncomingMessage, res: ServerResponse) => void
@@ -30,9 +36,9 @@ async function startHttpServer(
   }
 }
 
-describe('CapabilityRouter & PluginStorageStore', () => {
-  let tempDir: string
-  let storageStore: PluginStorageStore
+describe('CapabilityRouter & SQLite PluginStorageBackend', () => {
+  setupTestDatabase()
+
   let networkBroker: PluginNetworkBroker
   let activeGenerations: Map<string, number>
   let policies: Map<string, PluginPolicySnapshot>
@@ -40,16 +46,25 @@ describe('CapabilityRouter & PluginStorageStore', () => {
   let emittedEvents: Array<{ pluginId: string; event: string; payload: unknown; scope?: Record<string, string> }>
   let router: CapabilityRouter
 
-  const makeCaller = (pluginId: string, generation: number): VerifiedCaller => ({
-    pluginId,
-    generation,
-    instanceId: 'inst-1',
-    ownerId: 'plugin-host:bucket-1'
-  })
+  const makeCaller = (pluginId: string, generation: number) =>
+    mintVerifiedCaller({
+      pluginId,
+      generation,
+      instanceId: 'inst-1',
+      ownerId: 'plugin-host:bucket-1'
+    })
 
   beforeEach(() => {
-    tempDir = mkdtempSync(path.join(tmpdir(), 'cherry-cap-router-'))
-    storageStore = new PluginStorageStore({ storageDir: tempDir })
+    const db = application.get('DbService').getDb()
+    db.insert(agentWorkspaceTable)
+      .values({ id: 'ws-default', name: 'ws-default', path: '/tmp/ws-default', type: 'user', orderKey: 'a0' })
+      .onConflictDoNothing()
+      .run()
+    db.insert(agentSessionTable)
+      .values({ id: 'sess-1', workspaceId: 'ws-default', name: 'sess-1', orderKey: 'a0' })
+      .onConflictDoNothing()
+      .run()
+
     activeGenerations = new Map([
       ['plugin.alpha', 1],
       ['plugin.beta', 1]
@@ -87,7 +102,7 @@ describe('CapabilityRouter & PluginStorageStore', () => {
     })
 
     router = new CapabilityRouter({
-      storageStore,
+      storageBackend: pluginStorageService,
       networkBroker,
       isGenerationActive: (pluginId, generation) => activeGenerations.get(pluginId) === generation,
       resolvePolicy: (pluginId) => policies.get(pluginId) ?? { capabilityGrants: [], networkGrants: [] },
@@ -106,7 +121,6 @@ describe('CapabilityRouter & PluginStorageStore', () => {
 
   afterEach(async () => {
     await networkBroker.dispose()
-    rmSync(tempDir, { recursive: true, force: true })
   })
 
   it('enforces synchronous zero-await generation fence and leaf CapabilityGrants before writes', async () => {
@@ -121,7 +135,7 @@ describe('CapabilityRouter & PluginStorageStore', () => {
       code: PluginErrorCode.UNAVAILABLE,
       outcome: 'not-dispatched'
     })
-    expect(storageStore.kvGet('plugin.alpha', 'k1')?.value).toEqual({ v: 1 })
+    expect(pluginStorageService.getKv('plugin.alpha', 'k1')?.value).toEqual({ v: 1 })
 
     // Leaf grant check: plugin.beta only has cap.storage.kv.get, NOT cap.storage.kv.set
     const betaCaller = makeCaller('plugin.beta', 1)
@@ -137,8 +151,8 @@ describe('CapabilityRouter & PluginStorageStore', () => {
   it('scopes storage and cache strictly to caller.pluginId regardless of untrusted params', async () => {
     const alpha = makeCaller('plugin.alpha', 1)
     await router.invoke('cap.storage.kv.set', { pluginId: 'plugin.beta', key: 'secret', value: 'mine' }, alpha)
-    expect(storageStore.kvGet('plugin.beta', 'secret')).toBeUndefined()
-    expect(storageStore.kvGet('plugin.alpha', 'secret')?.value).toBe('mine')
+    expect(pluginStorageService.getKv('plugin.beta', 'secret')).toBeUndefined()
+    expect(pluginStorageService.getKv('plugin.alpha', 'secret')?.value).toBe('mine')
 
     await router.invoke('cap.cache.set', { tier: 'memory', key: 'm1', value: 'alpha-mem' }, alpha)
     await router.invoke('cap.cache.set', { tier: 'persist', key: 'p1', value: 'alpha-persist' }, alpha)
@@ -200,7 +214,7 @@ describe('CapabilityRouter & PluginStorageStore', () => {
       },
       alpha
     )
-    expect(storageStore.kvGet('plugin.alpha', 'cursor')?.value).toBe(42)
+    expect(pluginStorageService.getKv('plugin.alpha', 'cursor')?.value).toBe(42)
 
     // Mismatched revision rolls back ALL earlier writes in the batch.
     await expect(
@@ -215,42 +229,45 @@ describe('CapabilityRouter & PluginStorageStore', () => {
         alpha
       )
     ).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
-    expect(storageStore.kvGet('plugin.alpha', 'cursor')?.value).toBe(42)
+    expect(pluginStorageService.getKv('plugin.alpha', 'cursor')?.value).toBe(42)
 
-    // Reload from disk with a fresh PluginStorageStore instance.
-    const reloaded = new PluginStorageStore({ storageDir: tempDir })
-    expect(reloaded.kvGet('plugin.alpha', 'cursor')?.value).toBe(42)
-    expect(reloaded.entityListByEntity('plugin.alpha', 'session', 'sess-1')).toHaveLength(1)
-    expect(reloaded.entityListByEntities('plugin.alpha', 'session', ['sess-1', 'sess-2'], 'meta')).toEqual({
-      'sess-1': [{ key: 'title', record: expect.objectContaining({ value: 'Committed', revision: 3 }) }],
-      'sess-2': []
+    // Verify persisted SQLite records directly via pluginStorageService.
+    expect(pluginStorageService.getKv('plugin.alpha', 'cursor')?.value).toBe(42)
+    expect(pluginStorageService.listByEntity('plugin.alpha', 'session', 'sess-1')).toHaveLength(1)
+    expect(pluginStorageService.listByEntities('plugin.alpha', 'session', ['sess-1', 'sess-2'], 'meta')).toEqual({
+      'sess-1': [{ key: 'title', record: expect.objectContaining({ value: 'Committed', revision: 3 }) }]
     })
 
     // Validation & quota limits
     await expect(router.invoke('cap.storage.kv.set', { key: '', value: 1 }, alpha)).rejects.toMatchObject({
       code: PluginErrorCode.INVALID_ARGUMENT
     })
-    await expect(router.invoke('cap.storage.kv.set', { key: 'k'.repeat(129), value: 1 }, alpha)).rejects.toMatchObject({
+    await expect(
+      router.invoke('cap.storage.kv.set', { key: 'k'.repeat(MAX_PLUGIN_STORAGE_KEY_LENGTH + 1), value: 1 }, alpha)
+    ).rejects.toMatchObject({
       code: PluginErrorCode.INVALID_ARGUMENT
     })
     await expect(
-      router.invoke('cap.storage.kv.set', { key: 'big', value: 'x'.repeat(MAX_STORAGE_VALUE_BYTES + 1) }, alpha)
+      router.invoke('cap.storage.kv.set', { key: 'big', value: 'x'.repeat(MAX_PLUGIN_STORAGE_VALUE_BYTES + 1) }, alpha)
     ).rejects.toMatchObject({ code: PluginErrorCode.QUOTA_EXCEEDED })
     await expect(
       router.invoke(
         'cap.storage.batch',
         {
-          ops: Array.from({ length: MAX_STORAGE_BATCH_OPS + 1 }, (_, i) => ({ op: 'setKv', key: `k${i}`, value: i }))
+          ops: Array.from({ length: MAX_PLUGIN_STORAGE_BATCH_OPS + 1 }, (_, i) => ({
+            op: 'setKv',
+            key: `k${i}`,
+            value: i
+          }))
         },
         alpha
       )
     ).rejects.toMatchObject({ code: PluginErrorCode.QUOTA_EXCEEDED })
 
-    // Purge removes in-memory + on-disk state.
+    // Purge removes SQLite state cleanly.
     router.purgePlugin('plugin.alpha')
-    const afterPurge = new PluginStorageStore({ storageDir: tempDir })
-    expect(afterPurge.kvList('plugin.alpha')).toEqual([])
-    expect(afterPurge.entityListByEntity('plugin.alpha', 'session', 'sess-1')).toEqual([])
+    expect(pluginStorageService.listKv('plugin.alpha')).toEqual([])
+    expect(pluginStorageService.listByEntity('plugin.alpha', 'session', 'sess-1')).toEqual([])
   })
 
   it('enforces concurrency quota, sanitized error redaction, bounded audit ring buffer, and IoC handlers', async () => {

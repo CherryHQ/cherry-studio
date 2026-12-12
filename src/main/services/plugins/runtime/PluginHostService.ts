@@ -26,11 +26,17 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import type { ProxyService } from '@main/services/proxy/ProxyService'
 import type { SandboxService } from '@main/services/SandboxService'
 
-import { STDIO_RPC_METHODS, type PluginDeactivateReason } from '../sandboxEntries/protocol'
+import {
+  isStreamErrorFrame,
+  type PluginDeactivateReason,
+  type RegisteredHookTap,
+  STDIO_RPC_METHODS
+} from '../sandboxEntries/protocol'
 import {
   type CapabilityEventBroadcaster,
   type CapabilityPersistCacheAdapter,
-  CapabilityRouter
+  CapabilityRouter,
+  type PluginStorageBackend
 } from './CapabilityRouter'
 import {
   collectHostInternalLoopbackPorts,
@@ -44,10 +50,14 @@ import {
   PluginNetworkBroker,
   type PluginNetworkBrokerOptions
 } from './PluginNetworkBroker'
-import { PluginStorageStore } from './PluginStorageStore'
 import { DEFAULT_TLS_TRUST_POLICY, type TlsTrustPolicy } from './pure/certValidation'
 import { toSanitizedPluginError } from './pure/errorMapping'
-import type { PluginActivationTarget, PluginPolicySnapshot, VerifiedCaller } from './types'
+import {
+  mintVerifiedCaller,
+  type PluginActivationTarget,
+  type PluginPolicySnapshot,
+  type VerifiedCaller
+} from './types'
 
 const logger = loggerService.withContext('PluginHostService')
 
@@ -87,7 +97,7 @@ export interface PluginHostServiceOptions {
   readonly proxyService?: Pick<
     ProxyService,
     'appliedProxyKey' | 'createScopedDispatcher' | 'resolveActiveUpstreamProxyUrl'
-  >
+  > & { readonly getNodeRoutingSnapshot?: () => { readonly key: string } }
   readonly pluginsRoot?: string
   readonly sandboxPluginDir?: string
   readonly storageDir?: string
@@ -96,6 +106,7 @@ export interface PluginHostServiceOptions {
   readonly getInternalLoopbackPorts?: PluginNetworkBrokerOptions['getInternalLoopbackPorts']
   readonly dnsLookupFn?: PluginNetworkBrokerOptions['dnsLookupFn']
   readonly idleTimeoutMs?: number
+  readonly storageBackend?: PluginStorageBackend
   readonly persistCache?: CapabilityPersistCacheAdapter
   readonly eventBroadcaster?: CapabilityEventBroadcaster
 }
@@ -125,6 +136,26 @@ interface DedicatedLease {
   lastActiveAt: number
 }
 
+const SANDBOX_RPC_LIMITS = {
+  maxFrameBytes: 8 * 1024 * 1024,
+  maxBufferedBytes: 16 * 1024 * 1024
+} as const
+
+function parseHookTaps(raw: { hookTokenIds?: unknown; hookTaps?: unknown } | null): {
+  readonly hookTokenIds: readonly string[]
+  readonly hookTaps: readonly RegisteredHookTap[]
+} {
+  const hookTokenIds = Array.isArray(raw?.hookTokenIds) ? raw.hookTokenIds.map(String) : []
+  const hookTaps: RegisteredHookTap[] = Array.isArray(raw?.hookTaps)
+    ? raw.hookTaps
+        .filter(
+          (item): item is { tapId: unknown; tokenId: unknown } =>
+            typeof item === 'object' && item !== null && 'tapId' in item && 'tokenId' in item
+        )
+        .map((item) => ({ tapId: String(item.tapId), tokenId: String(item.tokenId) }))
+    : hookTokenIds.map((tokenId) => ({ tapId: tokenId, tokenId }))
+  return { hookTokenIds, hookTaps }
+}
 function workerKey(pluginId: string, generation: number): string {
   return `${pluginId}:${generation}`
 }
@@ -173,11 +204,11 @@ function normalizeHostSandboxError(err: unknown, fallbackMessage: string): Plugi
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['SandboxService', 'ProxyService'])
 export class PluginHostService extends BaseService {
-  readonly storageStore: PluginStorageStore
   readonly networkBroker: PluginNetworkBroker
   readonly capabilityRouter: CapabilityRouter
 
-  private readonly pluginPolicies = new Map<string, PluginPolicySnapshot>()
+  private readonly pluginDefaultPolicies = new Map<string, PluginPolicySnapshot>()
+  private readonly pluginPoliciesByGen = new Map<string, PluginPolicySnapshot>()
   private readonly pluginConnections = new Map<string, Map<string, PluginConnectionRegistrationSpec>>()
   private readonly connectionResolvers = new Set<PluginConnectionResolver>()
   private readonly internalLoopbackPortProviders = new Set<() => Iterable<number>>()
@@ -194,7 +225,6 @@ export class PluginHostService extends BaseService {
   constructor(private readonly options: PluginHostServiceOptions = {}) {
     super()
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_BUCKET1_IDLE_TIMEOUT_MS
-    this.storageStore = new PluginStorageStore({ storageDir: options.storageDir })
 
     const proxyFacade: PluginNetworkBrokerOptions['proxyService'] = {
       get appliedProxyKey() {
@@ -206,8 +236,8 @@ export class PluginHostService extends BaseService {
     this.networkBroker = new PluginNetworkBroker({
       proxyService: proxyFacade,
       getTlsPolicy: () => this.getTlsPolicy(),
-      resolvePluginPolicy: (pluginId) => ({
-        grants: this.getPluginPolicy(pluginId).networkGrants
+      resolvePluginPolicy: (pluginId, generation) => ({
+        grants: this.getPluginPolicy(pluginId, generation).networkGrants
       }),
       resolveConnection: (pluginId, connectionId) => this.resolveConnection(pluginId, connectionId),
       getInternalLoopbackPorts: () => this.getInternalLoopbackPorts(),
@@ -215,10 +245,10 @@ export class PluginHostService extends BaseService {
     })
 
     this.capabilityRouter = new CapabilityRouter({
-      storageStore: this.storageStore,
+      storageBackend: options.storageBackend,
       networkBroker: this.networkBroker,
       isGenerationActive: (pluginId, generation) => this.isGenerationActive(pluginId, generation),
-      resolvePolicy: (pluginId) => this.getPluginPolicy(pluginId),
+      resolvePolicy: (pluginId, generation) => this.getPluginPolicy(pluginId, generation),
       persistCache: options.persistCache,
       eventBroadcaster: options.eventBroadcaster
     })
@@ -226,6 +256,7 @@ export class PluginHostService extends BaseService {
 
   protected async onInit(): Promise<void> {
     this.stopping = false
+    this.networkBroker.reopen()
     if (!this.options.getTlsPolicy && !this.tlsPolicyProvider) {
       this.tlsPolicyProvider = createPreferenceTlsPolicyProvider({
         bundleOutputPath: this.resolveCustomCaBundlePath()
@@ -269,22 +300,45 @@ export class PluginHostService extends BaseService {
     this.lifecycleBridge = bridge
   }
 
-  setPluginPolicy(pluginId: string, policy: PluginPolicySnapshot): void {
+  setPluginPolicy(pluginId: string, policy: PluginPolicySnapshot, generation?: number): void {
     assertValidPluginId(pluginId)
-    this.pluginPolicies.set(pluginId, policy)
+    if (generation !== undefined) {
+      this.pluginPoliciesByGen.set(workerKey(pluginId, generation), policy)
+      return
+    }
+    this.pluginDefaultPolicies.set(pluginId, policy)
   }
 
-  getPluginPolicy(pluginId: string): PluginPolicySnapshot {
-    return this.pluginPolicies.get(pluginId) ?? EMPTY_POLICY
+  getPluginPolicy(pluginId: string, generation?: number): PluginPolicySnapshot {
+    if (generation !== undefined) {
+      const genPolicy = this.pluginPoliciesByGen.get(workerKey(pluginId, generation))
+      if (genPolicy) return genPolicy
+    }
+    return this.pluginDefaultPolicies.get(pluginId) ?? EMPTY_POLICY
   }
 
-  removePluginPolicy(pluginId: string): void {
-    this.pluginPolicies.delete(pluginId)
+  removePluginPolicy(pluginId: string, generation?: number): void {
+    if (generation !== undefined) {
+      this.pluginPoliciesByGen.delete(workerKey(pluginId, generation))
+      return
+    }
+    this.pluginDefaultPolicies.delete(pluginId)
+    const prefix = `${pluginId}:`
+    for (const key of this.pluginPoliciesByGen.keys()) {
+      if (key.startsWith(prefix)) {
+        this.pluginPoliciesByGen.delete(key)
+      }
+    }
+  }
+
+  clearPluginRuntimeData(pluginId: string): void {
+    this.capabilityRouter.abortPlugin(pluginId)
+    this.capabilityRouter.clearCaches(pluginId)
   }
 
   purgePluginData(pluginId: string): void {
     this.capabilityRouter.purgePlugin(pluginId)
-    this.pluginPolicies.delete(pluginId)
+    this.removePluginPolicy(pluginId)
     this.pluginConnections.delete(pluginId)
   }
 
@@ -357,7 +411,11 @@ export class PluginHostService extends BaseService {
   async activatePlugin(
     target: Exclude<PluginActivationTarget, { mode: 'in-process' }>,
     generation: number
-  ): Promise<{ readonly hookTokenIds: readonly string[]; readonly effectivePolicy?: EffectivePolicy }> {
+  ): Promise<{
+    readonly hookTokenIds: readonly string[]
+    readonly hookTaps: readonly RegisteredHookTap[]
+    readonly effectivePolicy?: EffectivePolicy
+  }> {
     assertValidPluginId(target.pluginId)
     if (this.stopping) {
       throw new PluginError(PluginErrorCode.UNAVAILABLE, 'PluginHostService is shutting down', {
@@ -365,14 +423,20 @@ export class PluginHostService extends BaseService {
       })
     }
     if (target.policy) {
-      this.setPluginPolicy(target.pluginId, target.policy)
+      this.setPluginPolicy(target.pluginId, target.policy, generation)
     }
 
     if (target.mode === 'sandbox-dedicated') {
-      const launched = await this.launchDedicatedPlugin(target, generation)
-      return {
-        hookTokenIds: launched.hookTokenIds,
-        effectivePolicy: launched.effectivePolicy
+      try {
+        const launched = await this.launchDedicatedPlugin(target, generation)
+        return {
+          hookTokenIds: launched.hookTokenIds,
+          hookTaps: launched.hookTaps,
+          effectivePolicy: launched.effectivePolicy
+        }
+      } catch (err) {
+        this.removePluginPolicy(target.pluginId, generation)
+        throw err
       }
     }
 
@@ -381,12 +445,12 @@ export class PluginHostService extends BaseService {
     lease.idleSince = null
 
     const key = workerKey(target.pluginId, generation)
-    const caller: VerifiedCaller = {
+    const caller = mintVerifiedCaller({
       pluginId: target.pluginId,
       generation,
       instanceId: lease.instance.id,
       ownerId: lease.instance.ownerId
-    }
+    })
 
     lease.boundCallers.set(key, caller)
     lease.workers.set(key, {
@@ -406,17 +470,19 @@ export class PluginHostService extends BaseService {
         ...(target.resourceLimits !== undefined
           ? { resourceLimits: target.resourceLimits as unknown as JsonObject }
           : {})
-      })) as { hookTokenIds?: unknown } | null
+      })) as { hookTokenIds?: unknown; hookTaps?: unknown } | null
 
-      const hookTokenIds = Array.isArray(raw?.hookTokenIds) ? raw.hookTokenIds.map(String) : []
+      const { hookTokenIds, hookTaps } = parseHookTaps(raw)
       return {
         hookTokenIds,
+        hookTaps,
         ...(lease.effectivePolicy !== undefined ? { effectivePolicy: lease.effectivePolicy } : {})
       }
     } catch (err) {
       lease.boundCallers.delete(key)
       lease.workers.delete(key)
       this.activeWorkerKeys.delete(key)
+      this.removePluginPolicy(target.pluginId, generation)
       if (lease.workers.size === 0) {
         lease.idleSince = Date.now()
         this.scheduleBucket1IdleTimer(lease)
@@ -432,6 +498,7 @@ export class PluginHostService extends BaseService {
     readonly instance: SandboxInstance
     readonly effectivePolicy: EffectivePolicy
     readonly hookTokenIds: readonly string[]
+    readonly hookTaps: readonly RegisteredHookTap[]
   }> {
     assertValidPluginId(target.pluginId)
     if (this.stopping) {
@@ -450,8 +517,16 @@ export class PluginHostService extends BaseService {
       )
     }
 
+    if (!target.executable && !target.args && !target.entryPath) {
+      throw new PluginError(
+        PluginErrorCode.INVALID_ARGUMENT,
+        `Dedicated JS plugin "${target.pluginId}" requires entryPath`,
+        { outcome: 'not-dispatched' }
+      )
+    }
+
     if (target.policy) {
-      this.setPluginPolicy(target.pluginId, target.policy)
+      this.setPluginPolicy(target.pluginId, target.policy, generation)
     }
 
     const tlsPolicy = this.getTlsPolicy()
@@ -550,24 +625,29 @@ export class PluginHostService extends BaseService {
     }
 
     let instance: SandboxInstance
+    let cleanupRpcBinding: (() => void) | undefined
     try {
       if (spec.channel === 'stdio') {
+        const rpcBinding = this.createHostRpcBindingWithCleanup(ownerId, boundCallers, () => instance.id)
+        cleanupRpcBinding = rpcBinding.dispose
         instance = sandboxService.start(spec as SandboxSpec & { channel: 'stdio' }, {
-          rpc: this.createHostRpcBinding(ownerId, boundCallers, () => instance.id)
+          rpc: rpcBinding.binding
         })
       } else {
         instance = sandboxService.start(spec as SandboxSpec & { channel: 'none' })
       }
     } catch (err) {
+      cleanupRpcBinding?.()
+      this.removePluginPolicy(target.pluginId, generation)
       throw normalizeHostSandboxError(err, `Failed to start dedicated sandbox for "${target.pluginId}"`)
     }
 
-    const caller: VerifiedCaller = {
+    const caller = mintVerifiedCaller({
       pluginId: target.pluginId,
       generation,
       instanceId: instance.id,
       ownerId
-    }
+    })
     boundCallers.set(key, caller)
     this.activeWorkerKeys.add(key)
 
@@ -580,13 +660,21 @@ export class PluginHostService extends BaseService {
       lastActiveAt: Date.now()
     }
     this.dedicatedLeases.set(key, lease)
-    void instance.completion.then(onUnexpectedExit).catch(() => undefined)
+    void instance.completion
+      .then((completion) => {
+        cleanupRpcBinding?.()
+        onUnexpectedExit(completion)
+      })
+      .catch(() => {
+        cleanupRpcBinding?.()
+      })
 
     try {
       const ready = await instance.ready
       lease.effectivePolicy = ready.effectivePolicy
 
-      let hookTokenIds: string[] = []
+      let hookTokenIds: readonly string[] = []
+      let hookTaps: readonly RegisteredHookTap[] = []
       if (instance.channel === 'stdio' && target.entryPath) {
         const raw = (await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_ACTIVATE, {
           pluginId: target.pluginId,
@@ -597,20 +685,23 @@ export class PluginHostService extends BaseService {
           ...(target.resourceLimits !== undefined
             ? { resourceLimits: target.resourceLimits as unknown as JsonObject }
             : {})
-        })) as { hookTokenIds?: unknown } | null
-        if (Array.isArray(raw?.hookTokenIds)) {
-          hookTokenIds = raw.hookTokenIds.map(String)
-        }
+        })) as { hookTokenIds?: unknown; hookTaps?: unknown } | null
+        const parsed = parseHookTaps(raw)
+        hookTokenIds = parsed.hookTokenIds
+        hookTaps = parsed.hookTaps
       }
 
       return {
         instance,
         effectivePolicy: ready.effectivePolicy,
-        hookTokenIds
+        hookTokenIds,
+        hookTaps
       }
     } catch (err) {
+      cleanupRpcBinding?.()
       this.dedicatedLeases.delete(key)
       this.activeWorkerKeys.delete(key)
+      this.removePluginPolicy(target.pluginId, generation)
       boundCallers.clear()
       await instance.stop().catch(() => undefined)
       throw normalizeHostSandboxError(err, `Dedicated sandbox failed ready/activate for "${target.pluginId}"`)
@@ -646,14 +737,21 @@ export class PluginHostService extends BaseService {
           .catch(() => undefined)
       }
       await dedicated.instance.stop().catch(() => undefined)
+      this.removePluginPolicy(pluginId, generation)
       return
     }
 
     const lease = this.bucket1Lease
-    if (!lease) return
+    if (!lease) {
+      this.removePluginPolicy(pluginId, generation)
+      return
+    }
     const hadWorker = lease.workers.delete(key)
     lease.boundCallers.delete(key)
-    if (!hadWorker) return
+    if (!hadWorker) {
+      this.removePluginPolicy(pluginId, generation)
+      return
+    }
 
     if (lease.workers.size === 0) {
       lease.idleSince = Date.now()
@@ -673,6 +771,7 @@ export class PluginHostService extends BaseService {
         { timeoutMs }
       )
       .catch(() => undefined)
+    this.removePluginPolicy(pluginId, generation)
   }
 
   async invokeRpc(params: {
@@ -691,7 +790,7 @@ export class PluginHostService extends BaseService {
         pluginId: params.pluginId,
         generation: params.generation,
         path: [...params.path],
-        input: (params.input === undefined ? null : params.input) as JsonValue,
+        ...(params.input !== undefined ? { input: params.input as JsonValue } : {}),
         ...(params.requestId !== undefined ? { requestId: params.requestId } : {}),
         ...(params.idempotencyKey !== undefined ? { idempotencyKey: params.idempotencyKey } : {})
       },
@@ -715,7 +814,7 @@ export class PluginHostService extends BaseService {
         pluginId: params.pluginId,
         generation: params.generation,
         path: [...params.path],
-        input: (params.input === undefined ? null : params.input) as JsonValue,
+        ...(params.input !== undefined ? { input: params.input as JsonValue } : {}),
         ...(params.requestId !== undefined ? { requestId: params.requestId } : {}),
         ...(params.idempotencyKey !== undefined ? { idempotencyKey: params.idempotencyKey } : {})
       },
@@ -724,6 +823,9 @@ export class PluginHostService extends BaseService {
 
     try {
       for await (const chunk of stream) {
+        if (isStreamErrorFrame(chunk)) {
+          throw PluginError.fromJSON(chunk.error)
+        }
         yield chunk
       }
       await stream.done
@@ -736,6 +838,7 @@ export class PluginHostService extends BaseService {
     readonly pluginId: string
     readonly generation: number
     readonly tokenId: string
+    readonly tapId?: string
     readonly input: unknown
     readonly signal?: AbortSignal
     readonly requestId?: string
@@ -747,7 +850,8 @@ export class PluginHostService extends BaseService {
         pluginId: params.pluginId,
         generation: params.generation,
         tokenId: params.tokenId,
-        input: (params.input === undefined ? null : params.input) as JsonValue,
+        ...(params.tapId !== undefined ? { tapId: params.tapId } : {}),
+        ...(params.input !== undefined ? { input: params.input as JsonValue } : {}),
         ...(params.requestId !== undefined ? { requestId: params.requestId } : {})
       },
       { signal: params.signal }
@@ -833,8 +937,9 @@ export class PluginHostService extends BaseService {
       })
 
       const boundCallers = new Map<string, VerifiedCaller>()
+      const rpcBinding = this.createHostRpcBindingWithCleanup('plugin-host:bucket-1', boundCallers, () => instance.id)
       const instance = sandboxService.start(spec, {
-        rpc: this.createHostRpcBinding('plugin-host:bucket-1', boundCallers, () => instance.id)
+        rpc: rpcBinding.binding
       })
 
       const lease: Bucket1Lease = {
@@ -846,8 +951,13 @@ export class PluginHostService extends BaseService {
       }
 
       void instance.completion
-        .then((completion) => this.handleBucket1Completion(lease, completion))
-        .catch(() => undefined)
+        .then((completion) => {
+          rpcBinding.dispose()
+          this.handleBucket1Completion(lease, completion)
+        })
+        .catch(() => {
+          rpcBinding.dispose()
+        })
 
       try {
         const ready = await instance.ready
@@ -855,6 +965,7 @@ export class PluginHostService extends BaseService {
         this.bucket1Lease = lease
         return lease
       } catch (err) {
+        rpcBinding.dispose()
         await instance.stop().catch(() => undefined)
         throw normalizeHostSandboxError(err, 'Failed to initialize Bucket 1 sandbox')
       }
@@ -911,12 +1022,19 @@ export class PluginHostService extends BaseService {
     }
   }
 
-  private createHostRpcBinding(
+  private createHostRpcBindingWithCleanup(
     ownerId: string,
     boundCallers: Map<string, VerifiedCaller>,
     getInstanceId: () => string
-  ): HostRpcBinding {
-    return {
+  ): { readonly binding: HostRpcBinding; readonly dispose: () => void } {
+    let cleanupFn: (() => void) | undefined
+    const dispose = () => {
+      cleanupFn?.()
+      cleanupFn = undefined
+    }
+
+    const binding: HostRpcBinding = {
+      limits: SANDBOX_RPC_LIMITS,
       authorize: async ({ kind, method }) => {
         if (kind === 'request') {
           return method.startsWith(STDIO_RPC_METHODS.CAP_PREFIX)
@@ -962,9 +1080,18 @@ export class PluginHostService extends BaseService {
         const bindRequest = (method: string) => {
           if (boundHandles.has(`req:${method}`)) return
           const reg = peer.handle(method, async (params, signal) => {
-            const caller = resolveVerifiedCaller(params)
-            const cleanParams = stripCallerParam(params)
-            return await this.capabilityRouter.invoke(method, cleanParams, caller, signal)
+            try {
+              const caller = resolveVerifiedCaller(params)
+              const cleanParams = stripCallerParam(params)
+              const data = await this.capabilityRouter.invoke(method, cleanParams, caller, signal)
+              return { __capEnvelope: true, ok: true, data }
+            } catch (err) {
+              return {
+                __capEnvelope: true,
+                ok: false,
+                error: toSanitizedPluginError(err, signal).toJSON()
+              } as unknown as JsonValue
+            }
           })
           boundHandles.set(`req:${method}`, reg)
         }
@@ -972,9 +1099,17 @@ export class PluginHostService extends BaseService {
         const bindStream = (method: string) => {
           if (boundHandles.has(`stream:${method}`)) return
           const reg = peer.handleStream(method, async (params, sink, signal) => {
-            const caller = resolveVerifiedCaller(params)
-            const cleanParams = stripCallerParam(params)
-            return await this.capabilityRouter.invokeStream(method, cleanParams, sink, caller, signal)
+            try {
+              const caller = resolveVerifiedCaller(params)
+              const cleanParams = stripCallerParam(params)
+              return await this.capabilityRouter.invokeStream(method, cleanParams, sink, caller, signal)
+            } catch (err) {
+              await sink.push({
+                type: 'error',
+                error: toSanitizedPluginError(err, signal).toJSON()
+              } as unknown as JsonValue)
+              return null
+            }
           })
           boundHandles.set(`stream:${method}`, reg)
         }
@@ -1025,6 +1160,7 @@ export class PluginHostService extends BaseService {
 
           boundCallers.delete(key)
           this.activeWorkerKeys.delete(key)
+          this.removePluginPolicy(pluginId, generation)
           this.capabilityRouter.abortGeneration(pluginId, generation)
 
           if (this.bucket1Lease && this.bucket1Lease.boundCallers === boundCallers) {
@@ -1040,20 +1176,18 @@ export class PluginHostService extends BaseService {
           this.lifecycleBridge?.onPluginCrashed(pluginId, generation, message, exitCode)
         })
 
-        // Cleanup subscriptions when peer closes (if peer exposes .closed).
-        const closedPromise = (peer as unknown as { closed?: Promise<void> }).closed
-        if (closedPromise) {
-          void closedPromise.then(() => {
-            subscription.dispose()
-            crashListener.dispose()
-            for (const handle of boundHandles.values()) handle.dispose()
-            boundHandles.clear()
-          })
+        cleanupFn = () => {
+          subscription.dispose()
+          crashListener.dispose()
+          for (const handle of boundHandles.values()) handle.dispose()
+          boundHandles.clear()
         }
 
         return undefined
       }
     }
+
+    return { binding, dispose }
   }
 
   private getSandboxService(): Pick<SandboxService, 'getHostSupport' | 'createNodeSpec' | 'start'> {
@@ -1063,7 +1197,7 @@ export class PluginHostService extends BaseService {
   private getProxyService(): Pick<
     ProxyService,
     'appliedProxyKey' | 'createScopedDispatcher' | 'resolveActiveUpstreamProxyUrl'
-  > {
+  > & { readonly getNodeRoutingSnapshot?: () => { readonly key: string } } {
     return this.options.proxyService ?? application.get('ProxyService')
   }
 
@@ -1110,15 +1244,15 @@ export class PluginHostService extends BaseService {
 
   private resolveCustomCaBundlePath(): string | undefined {
     try {
-      const storageRoot = this.options.storageDir ?? application.getPath('feature.plugins.storage')
-      return path.join(storageRoot, '_host', 'custom-ca-bundle.pem')
+      const runtimeDir = this.options.storageDir ?? application.getPath('feature.plugins.runtime')
+      return path.join(runtimeDir, 'custom-ca-bundle.pem')
     } catch {
       return undefined
     }
   }
 
   private resolvePluginsRoot(): string {
-    return this.options.pluginsRoot ?? application.getPath('feature.plugins.root')
+    return this.options.pluginsRoot ?? application.getPath('feature.plugins.packages')
   }
 
   private resolveSandboxPluginDir(): string {
