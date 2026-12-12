@@ -45993,6 +45993,95 @@
       "providerId": "vertexai"
     },
     {
+      "apiModelId": "DeepSeek-V4.1-Flash",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 384000
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "DeepSeek-V4-Flash",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 384000
+      },
+      "modelId": "deepseek-v4-flash",
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "Gemma-4-31B-IT",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemma-4-31b-it",
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "MiniCPM-V-4.7-1B",
+      "capabilities": {
+        "force": ["reasoning", "image-recognition"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "minicpm-v-4-7-1b",
+      "name": "MiniCPM-V 4.7 1B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "MiniCPM-V-4.7-35B-A3B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "minicpm-v-4-7-35b-a3b",
+      "name": "MiniCPM-V 4.7 35B A3B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "MiniCPM5-2B",
+      "capabilities": {
+        "force": ["function-call", "reasoning"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "minicpm5-2b",
+      "name": "MiniCPM5 2B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "Qwen3.8-27B",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen3-8-27b",
+      "providerId": "amd-tokenlab"
+    },
+    {
       "apiModelId": "gemini-2.5-pro-tts",
       "modelId": "gemini-2-5-pro-tts",
       "pricing": {
@@ -47135,5 +47224,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "db1fbf9f17ad7457"
+  "version": "5d1f6c8130b61005"
 }

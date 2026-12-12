@@ -769,6 +769,27 @@
       "name": "AMD GPU Cloud"
     },
     {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "AMD GPU Cloud (Global) - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.tokenlab.amd.com/v1"
+        }
+      },
+      "id": "amd-tokenlab",
+      "metadata": {
+        "website": {
+          "apiKey": "https://notebooks.amd.com/tokenlab",
+          "docs": "https://notebooks.amd.com/tokenlab",
+          "models": "https://notebooks.amd.com/tokenlab",
+          "official": "https://notebooks.amd.com/tokenlab"
+        }
+      },
+      "name": "AMD GPU Cloud (Global)"
+    },
+    {
       "availableInEditions": ["global", "cn"],
       "defaultChatEndpoint": "openai-chat-completions",
       "description": "TokenDance - AI model provider",
@@ -3001,5 +3022,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "96e4e1bce560eea3"
 }
