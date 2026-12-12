@@ -2,22 +2,27 @@ import path from 'node:path'
 
 import type { KnowledgeItem } from '@shared/data/types/knowledge'
 
+import { isDevelopmentDependencyDirectory, isIgnoredDirectoryScanEntry } from '../../pipeline/sources/directory'
+
 /** Filesystem scans cannot recreate independently added documents. Never purge them as expansion. */
 export function assertDirectoryRebuildSafe(root: KnowledgeItem, descendants: KnowledgeItem[]): void {
   if (root.type !== 'directory') return
   const sourceRoot = path.resolve(root.data.source)
+  const skipsRoot = isDevelopmentDependencyDirectory(path.basename(sourceRoot))
   const independent = descendants.find((item) => {
     if (item.id === root.id) return false
-    if (item.type !== 'file' && item.type !== 'directory') return true
+    if (skipsRoot || (item.type !== 'file' && item.type !== 'directory')) return true
     const relative = path.relative(sourceRoot, path.resolve(item.data.source))
     return (
       relative === '' ||
       relative === '..' ||
       relative.startsWith(`..${path.sep}`) ||
       path.isAbsolute(relative) ||
-      // The directory scanner skips dot-prefixed entries at every depth. Containment alone
-      // does not mean an explicitly added source can be recreated after cleanup.
-      relative.split(path.sep).some((segment) => segment.startsWith('.'))
+      relative
+        .split(path.sep)
+        .some((segment, index, segments) =>
+          isIgnoredDirectoryScanEntry(segment, item.type === 'directory' || index < segments.length - 1)
+        )
     )
   })
   if (independent) {
