@@ -65,16 +65,11 @@ export function CommandProvider({ children }: { children: ReactNode }) {
         else logger.warn(`No renderer command handler registered: ${command}`)
       }
     })
-    return { rootScope, registry, forScope }
-  }, [])
-  const runtime = useMemo(() => host.forScope(host.rootScope), [host])
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
+    const resolveKeyEvent = (event: KeyboardEvent): { command: CommandId; handler: CommandHandler } | undefined => {
       if (event.isComposing || event.keyCode === 229) return
       const editable = isEditableEvent(event)
       if (!(event.ctrlKey || event.metaKey || event.altKey) && editable) return
-      const scope = host.registry.resolve(event, host.rootScope)
+      const scope = registry.resolve(event, rootScope)
       const base = readScopeContext(scope, stateRef.current.context)
       const context: ContextReader = (key) =>
         key === 'input.focused' ? editable : typeof base === 'function' ? base(key) : undefined
@@ -97,8 +92,24 @@ export function CommandProvider({ children }: { children: ReactNode }) {
       if (!command) return
       const candidate = candidates.get(command)
       if (!candidate || candidate.entry.options.shouldHandleKeyEvent?.(event) === false) return
+      return { command, handler: candidate.handler }
+    }
+    return {
+      rootScope,
+      registry,
+      forScope,
+      resolveKeyEvent,
+      hasKeyEventCommand: (event: KeyboardEvent) => Boolean(resolveKeyEvent(event))
+    }
+  }, [])
+  const runtime = useMemo(() => host.forScope(host.rootScope), [host])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const match = host.resolveKeyEvent(event)
+      if (!match) return
       event.preventDefault()
-      runCommandHandler(command, candidate.handler)
+      runCommandHandler(match.command, match.handler)
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)

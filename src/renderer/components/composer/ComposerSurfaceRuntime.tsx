@@ -45,6 +45,7 @@ import { QuickPanelView, useQuickPanel } from '@renderer/components/QuickPanel'
 import { useRichTextEditorKernel } from '@renderer/components/RichEditor/useRichTextEditorKernel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import { CommandFocusHostContext } from '@renderer/hooks/command'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
@@ -750,6 +751,7 @@ export default function ComposerSurfaceRuntime({
   deferredIntent,
   showAiDisclaimer = false
 }: ComposerSurfaceProps) {
+  const commandHost = use(CommandFocusHostContext)
   const [editorReady, setEditorReady] = useState(!deferQuickPanel)
   const quickPanelReady = !deferQuickPanel || editorReady
   const [preferredSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')
@@ -1925,6 +1927,25 @@ export default function ComposerSurfaceRuntime({
             suggestion.dismiss?.()
             return true
           }
+          const steerShortcut = steerShortcutRef.current
+          if (
+            matchesComposerShortcut(event, ['CommandOrControl', 'Enter']) &&
+            !matchesComposerShortcut(event, sendMessageShortcutRef.current) &&
+            !isNewlinePressed &&
+            !(steerShortcut && matchesComposerShortcut(event, steerShortcut))
+          ) {
+            event.preventDefault()
+            if (commandHost?.hasKeyEventCommand(event)) return true
+            event.stopPropagation()
+            if (event.repeat) return true
+            if (sendBlockedReasonRef.current) {
+              showBlockedSendReason()
+              return true
+            }
+            suggestion.dismiss?.()
+            void onSendDraftRef.current({ text: suggestion.text, tokens: [] })
+            return true
+          }
         }
 
         if (event.key === 'Escape' && isExpandedRef.current) {
@@ -2089,7 +2110,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
     }),
-    [scheduleCompositionEndInputNotify, submitDraft]
+    [commandHost, scheduleCompositionEndInputNotify, showBlockedSendReason, submitDraft]
   )
 
   const memoizedHandlePaste = useCallback(

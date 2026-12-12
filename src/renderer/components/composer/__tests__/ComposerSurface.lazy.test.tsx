@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Button as ToolbarButton } from '@cherrystudio/ui/components/primitives/button'
 import { VoiceTargetManager } from '@renderer/services/voice/VoiceTargetManager'
+import type * as Platform from '@renderer/utils/platform'
 
 import { COMPOSER_INPUT_MAX_LENGTH } from '../composerDraft'
 import ComposerSurface, {
@@ -36,6 +37,14 @@ vi.mock('@renderer/services/voice', () => ({
 
 vi.mock('@renderer/services/toast', () => ({
   toast: { error: mocks.toastError }
+}))
+
+vi.mock('@renderer/utils/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof Platform>()),
+  platform: 'win32',
+  isMac: false,
+  isWin: true,
+  isLinux: false
 }))
 
 vi.mock('@renderer/components/SendMessageButton', () => ({
@@ -196,6 +205,20 @@ describe('deferred ComposerSurface', () => {
     const runtime = await screen.findByTestId('composer-runtime')
     expect(runtime).toHaveTextContent('')
     expect(runtime).toHaveAttribute('data-selection', '0:0')
+  })
+
+  it('sends the literal suggestion on Windows Ctrl+Enter and ignores Meta+Enter', async () => {
+    const suggestion = 'Explain <button> and **bold**.'
+    const dismiss = vi.fn()
+    render(<Harness promptSuggestion={suggestion} onDismissPromptSuggestion={dismiss} sendDisabled />)
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+    expect(mocks.onSendDraft).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
+    expect(mocks.onSendDraft).toHaveBeenCalledExactlyOnceWith({ text: suggestion, tokens: [] })
+    expect(dismiss).toHaveBeenCalledOnce()
+    expect(input).toHaveValue('')
+    await screen.findByTestId('composer-runtime')
   })
 
   it('keeps one voice target binding across the fallback-to-runtime handoff', async () => {

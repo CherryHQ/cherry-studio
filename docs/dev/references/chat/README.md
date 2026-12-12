@@ -116,8 +116,11 @@ turn completes successfully. `agent.input.suggestions.enabled` defaults to
 editing and reopening history do not generate suggestions.
 
 Tab or the forward arrow (Right in LTR, Left in RTL) fills literal editable text without sending; Escape
-cancels it for that reply. Existing drafts, attachments and queued follow-ups
-suppress it. Quick-panel handling, prompt-variable navigation, Shift+Tab and
+cancels it for that reply. Cmd+Return on macOS and Ctrl+Enter on Windows and Linux
+accept and send the suggestion when the combination is available. Active send,
+newline and steer shortcuts and active renderer commands take precedence.
+Existing drafts, attachments and queued follow-ups suppress it.
+Quick-panel handling, prompt-variable navigation, Shift+Tab and
 IME composition keep their existing behavior. Unaccepted suggestions are not
 saved in drafts or session history, and stale results are ignored after a
 session/model change or new turn.
