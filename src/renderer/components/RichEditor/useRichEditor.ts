@@ -10,13 +10,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { loggerService } from '@logger'
 import type { FormattingState } from '@renderer/components/RichEditor/types'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { useLatest } from '@renderer/hooks/useLatest'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 import { toFileUrl } from '@shared/utils/file'
 
 import { createRichEditorExtensions } from './createExtensions'
 import { blobToArrayBuffer, compressImage, shouldCompressImage } from './helpers/imageUtils'
 import { pickInlinePasteContent, stripImageNodes, stripImageNodesFromSlice } from './helpers/markdownPaste'
-import { isUserCommandTransaction } from './userCommandIntent'
+import { isUserCommandTransaction, RICH_EDITOR_USER_COMMAND_META } from './userCommandIntent'
 
 const logger = loggerService.withContext('useRichEditor')
 
@@ -274,10 +276,10 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
           }
         },
         onRowActionClick: ({ rowIndex, position }) => {
-          showTableActionMenu('row', rowIndex, position)
+          showTableActionMenuRef.current('row', rowIndex, position)
         },
         onColumnActionClick: ({ colIndex, position }) => {
-          showTableActionMenu('column', colIndex, position)
+          showTableActionMenuRef.current('column', colIndex, position)
         },
         imageBaseDir,
         enableImageInsertion,
@@ -587,8 +589,28 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
 
   // Show action menu for table rows/columns
   const showTableActionMenu = useCallback(
-    (type: 'row' | 'column', index: number, position?: { x: number; y: number }) => {
-      if (!editor) return
+    (type: 'row' | 'column', index: number, position?: { x: number; y: number }): void => {
+      if (!editor || editor.isDestroyed) {
+        logger.error('Cannot open table action menu: editor is unavailable')
+        toast.error(t('common.error'))
+        return
+      }
+
+      const runTableAction = (actionId: string, run: () => boolean) => {
+        if (editor.isDestroyed) {
+          logger.error(`Failed to execute table action "${actionId}": editor is destroyed`)
+          toast.error(t('common.error'))
+          return
+        }
+        try {
+          if (!run()) {
+            toast.error(t('common.error'))
+          }
+        } catch (error) {
+          logger.error(`Failed to execute table action "${actionId}":`, error as Error)
+          toast.error(t('common.error'))
+        }
+      }
 
       const actions = [
         {
@@ -599,9 +621,13 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
               : t('richEditor.action.table.insertColumnBefore'),
           action: () => {
             if (type === 'row') {
-              editor.chain().focus().addRowBefore().run()
+              runTableAction('insertRowBefore', () =>
+                editor.chain().focus().setMeta(RICH_EDITOR_USER_COMMAND_META, true).addRowBefore().run()
+              )
             } else {
-              editor.chain().focus().addColumnBefore().run()
+              runTableAction('insertColumnBefore', () =>
+                editor.chain().focus().setMeta(RICH_EDITOR_USER_COMMAND_META, true).addColumnBefore().run()
+              )
             }
           }
         },
@@ -613,9 +639,13 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
               : t('richEditor.action.table.insertColumnAfter'),
           action: () => {
             if (type === 'row') {
-              editor.chain().focus().addRowAfter().run()
+              runTableAction('insertRowAfter', () =>
+                editor.chain().focus().setMeta(RICH_EDITOR_USER_COMMAND_META, true).addRowAfter().run()
+              )
             } else {
-              editor.chain().focus().addColumnAfter().run()
+              runTableAction('insertColumnAfter', () =>
+                editor.chain().focus().setMeta(RICH_EDITOR_USER_COMMAND_META, true).addColumnAfter().run()
+              )
             }
           }
         },
@@ -624,9 +654,13 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
           label: type === 'row' ? t('richEditor.action.table.deleteRow') : t('richEditor.action.table.deleteColumn'),
           action: () => {
             if (type === 'row') {
-              editor.chain().focus().deleteRow().run()
+              runTableAction('deleteRow', () =>
+                editor.chain().focus().setMeta(RICH_EDITOR_USER_COMMAND_META, true).deleteRow().run()
+              )
             } else {
-              editor.chain().focus().deleteColumn().run()
+              runTableAction('deleteColumn', () =>
+                editor.chain().focus().setMeta(RICH_EDITOR_USER_COMMAND_META, true).deleteColumn().run()
+              )
             }
           }
         }
@@ -643,6 +677,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     },
     [editor, onShowTableActionMenu]
   )
+  const showTableActionMenuRef = useLatest(showTableActionMenu)
 
   const formattingState = useEditorState({
     editor,
