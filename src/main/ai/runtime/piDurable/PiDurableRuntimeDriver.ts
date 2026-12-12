@@ -333,16 +333,22 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     const preparing: PiDurableRuntimeConnection[] = []
     let inPreparation = true
     const attach = async (host: DurableRoot) => {
-      const id = host.context.id
+      let currentId = host.context.id
       const connection = new PiDurableRuntimeConnection(host.input, {
         owner,
         root: host,
+        rebind: (nextContextId) => {
+          if (slot.connections.get(currentId) !== connection) return
+          slot.connections.delete(currentId)
+          currentId = nextContextId
+          slot.connections.set(currentId, connection)
+        },
         release: (flush) => {
           const release = async () => {
-            if (slot.connections.get(id) !== connection) return
+            if (slot.connections.get(currentId) !== connection) return
             if (slot.connections.size === 1) await owner.shutdown()
             await flush()
-            slot.connections.delete(id)
+            slot.connections.delete(currentId)
             if (!slot.connections.size) {
               slot.owner = undefined
               this.backends.delete(storeId)
@@ -352,7 +358,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
           return inPreparation ? release() : this.operations.queue(storeId, release)
         }
       })
-      slot.connections.set(id, connection)
+      slot.connections.set(currentId, connection)
       preparing.push(connection)
       const children = created?.recovery.roots
       const opened = await connection.start(
