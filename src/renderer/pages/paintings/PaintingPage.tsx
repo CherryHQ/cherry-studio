@@ -235,6 +235,7 @@ const PaintingPage: FC = () => {
                       <QuickPanelProvider>
                         <PaintingComposer
                           painting={composerPainting}
+                          provider={modelCatalog.currentProvider}
                           disabled={busy}
                           onFocusTargetChange={handlePromptFocusTargetChange}
                           generating={generating}

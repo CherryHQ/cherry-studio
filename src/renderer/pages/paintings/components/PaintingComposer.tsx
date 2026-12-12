@@ -38,6 +38,7 @@ import {
   meetsNanoBanana3Upscale8kInputSize
 } from '@shared/ai/nanoBanana3Upscale'
 import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import { FILE_TYPE } from '@shared/types/file'
 import { imageExts, toSafeFileUrl } from '@shared/utils/file'
 import { isEditImageModel } from '@shared/utils/model'
@@ -150,6 +151,11 @@ function paramsSummary(
 
 export interface PaintingComposerProps {
   painting: PaintingData
+  /**
+   * The selected provider's runtime row. Drives provider-scoped capabilities
+   * (endpoint families) the model id alone cannot answer.
+   */
+  provider?: Provider
   disabled?: boolean
   onFocusTargetChange?: ComposerSurfaceProps['onFocusTargetChange']
   /** Data-derived: a generation is running for this painting (possibly resumed). */
@@ -234,6 +240,7 @@ interface PaintingComposerInnerProps extends PaintingComposerProps {
 
 const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   painting,
+  provider,
   disabled,
   onFocusTargetChange,
   generating,
@@ -354,7 +361,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const maskBaseUrl = firstImage?.path
     ? toSafeFileUrl(firstImage.path, firstImage.ext.replace(/^\./, '').toLowerCase() || null)
     : undefined
-  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model)
+  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model, provider)
   const hasMask = !!painting.maskDataUrl
   const isSvgOutput =
     typeof painting.params?.outputFormat === 'string' && painting.params.outputFormat.toLowerCase() === 'svg'
