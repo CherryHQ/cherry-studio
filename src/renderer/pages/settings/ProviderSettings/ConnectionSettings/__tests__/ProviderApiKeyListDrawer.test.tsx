@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ProviderApiKeyListDrawer from '@renderer/pages/settings/ProviderSettings/ConnectionSettings/ProviderApiKeyListDrawer'
@@ -95,6 +96,60 @@ describe('ProviderApiKeyListDrawer', () => {
     })
     expect(addApiKeyMock).not.toHaveBeenCalled()
     expect(deleteApiKeyMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { providerId: 'cherryin', label: 'OAuth', expectedLabel: '' },
+    { providerId: 'cherryin', label: 'Main', expectedLabel: 'Main' },
+    { providerId: 'openai', label: 'OAuth', expectedLabel: 'OAuth' }
+  ])(
+    'saves a replacement key with label "$expectedLabel" for $providerId / $label',
+    async ({ providerId, label, expectedLabel }) => {
+      mockKeys = [{ id: 'key-1', key: 'sk-old', label, isEnabled: true }]
+      render(<ProviderApiKeyListDrawer providerId={providerId} open onClose={vi.fn()} />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
+      fireEvent.change(screen.getByPlaceholderText('settings.provider.api.key.new_key.placeholder'), {
+        target: { value: 'sk-rotated' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+      await waitFor(() => {
+        expect(updateApiKeyMock).toHaveBeenCalledWith('key-1', { key: 'sk-rotated', label: expectedLabel })
+      })
+    }
+  )
+
+  it('saves a label-only edit to a CherryIN OAuth key', async () => {
+    mockKeys = [{ id: 'key-1', key: 'sk-old', label: 'OAuth', isEnabled: true }]
+    render(<ProviderApiKeyListDrawer providerId="cherryin" open onClose={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }))
+    fireEvent.change(screen.getByPlaceholderText('settings.provider.api_key.label_placeholder'), {
+      target: { value: ' Personal ' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => {
+      expect(updateApiKeyMock).toHaveBeenCalledWith('key-1', { key: 'sk-old', label: 'Personal' })
+    })
+  })
+
+  it('saves a personal label when replacing a CherryIN OAuth key', async () => {
+    mockKeys = [{ id: 'key-1', key: 'sk-old', label: 'OAuth', isEnabled: true }]
+    const user = userEvent.setup()
+    render(<ProviderApiKeyListDrawer providerId="cherryin" open onClose={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'common.edit' }))
+    const key = screen.getByPlaceholderText('settings.provider.api.key.new_key.placeholder')
+    await user.clear(key)
+    await user.type(key, 'sk-new')
+    const label = screen.getByPlaceholderText('settings.provider.api_key.label_placeholder')
+    await user.clear(label)
+    await user.type(label, ' Personal ')
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+
+    expect(updateApiKeyMock).toHaveBeenCalledWith('key-1', { key: 'sk-new', label: 'Personal' })
   })
 
   it('toggles enablement via updateApiKey with only the isEnabled change', async () => {

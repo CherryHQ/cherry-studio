@@ -287,7 +287,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
           throw new Error('API key contains characters unsupported by HTTP headers')
         }
 
-        const nextEntries = mergeProviderApiKeyEntries(apiKey, storedApiKeyEntries)
+        const nextEntries = mergeProviderApiKeyEntries(apiKey, storedApiKeyEntries, providerId)
         await updateApiKeys(nextEntries)
         setSavedApiKeyEntries(nextEntries)
         setApiKey(joinApiKeyString(parsedApiKeys))
@@ -305,7 +305,17 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
         setBusyState(null)
       }
     },
-    [apiKey, createError, isBusy, keepProviderDisabled, loadModels, requestClose, storedApiKeyEntries, updateApiKeys]
+    [
+      apiKey,
+      createError,
+      isBusy,
+      keepProviderDisabled,
+      loadModels,
+      providerId,
+      requestClose,
+      storedApiKeyEntries,
+      updateApiKeys
+    ]
   )
 
   const setModelSelection = useCallback((modelIds: UniqueModelId[], selected: boolean) => {

@@ -1,7 +1,10 @@
+import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
+import { mergeProviderApiKeyEntries } from '@renderer/pages/settings/ProviderSettings/hooks/providerSetting/useProviderApiKey'
+import type { ApiKeyEntry } from '@shared/data/types/provider'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
@@ -40,6 +43,7 @@ vi.mock('@renderer/services/toast', () => ({
 }))
 
 import {
+  clearRetiredCherryInOAuthKeys,
   oauthWith302AI,
   oauthWithAihubmix,
   oauthWithAiOnly,
@@ -295,12 +299,34 @@ describe('provider websites', () => {
 describe('CherryIN re-authorization', () => {
   const path = '/providers/cherryin/api-keys'
 
-  beforeEach(() => vi.clearAllMocks())
+  let keys: ApiKeyEntry[]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearRetiredCherryInOAuthKeys()
+    keys = []
+    mockDataApiService.get.mockImplementation(async () => ({ keys }))
+    mockDataApiService.put.mockImplementation(async (_path, { body }) => {
+      keys = body.keys
+    })
+  })
+
+  const updateApiKeys = async (nextKeys: ApiKeyEntry[]) => {
+    await dataApiService.put(path, { body: { keys: nextKeys } })
+  }
+
+  function recover(apiKeys: string) {
+    vi.mocked(ipcApi.request).mockResolvedValueOnce({ apiKeys })
+    return reauthorizeCherryIn(updateApiKeys)
+  }
+
+  const oauthA = { id: 'old-oauth', key: 'A', label: 'OAuth', isEnabled: true }
+  const disabledOAuth = { id: 'disabled-oauth', key: 'D', label: 'OAuth', isEnabled: false }
 
   it('replaces the old OAuth keys using the full key list read after sign-in', async () => {
     const signIn = Promise.withResolvers<{ apiKeys: string }>()
     vi.mocked(ipcApi.request).mockReturnValueOnce(signIn.promise)
-    const pending = reauthorizeCherryIn()
+    const pending = reauthorizeCherryIn(updateApiKeys)
     expect(ipcApi.request).toHaveBeenCalledWith('cherryin.sign_in', {
       oauthServer: 'https://open.cherryin.ai',
       requestId: expect.any(String)
@@ -311,9 +337,7 @@ describe('CherryIN re-authorization', () => {
       { id: 'manual', key: 'manual-key', label: 'Personal', isEnabled: true },
       { id: 'disabled', key: 'disabled-key', isEnabled: false }
     ]
-    vi.mocked(dataApiService.get<typeof path>).mockResolvedValueOnce({
-      keys: [{ id: 'old', key: 'stale-key', label: 'OAuth', isEnabled: true }, ...manualKeys]
-    })
+    keys = [{ id: 'old', key: 'stale-key', label: 'OAuth', isEnabled: true }, ...manualKeys]
     signIn.resolve({ apiKeys: ' manual-key, new-key, new-key, , disabled-key, second-key ' })
 
     await expect(pending).resolves.toBe(true)
@@ -332,11 +356,9 @@ describe('CherryIN re-authorization', () => {
   it('omits previously enabled OAuth keys when sign-in provisions a fresh OAuth key alongside them', async () => {
     const manualKey = { id: 'manual', key: 'manual-key', label: 'Personal', isEnabled: true }
     vi.mocked(ipcApi.request).mockResolvedValueOnce({ apiKeys: 'stale-key, new-key' })
-    vi.mocked(dataApiService.get<typeof path>).mockResolvedValueOnce({
-      keys: [{ id: 'old', key: 'stale-key', label: 'OAuth', isEnabled: true }, manualKey]
-    })
+    keys = [{ id: 'old', key: 'stale-key', label: 'OAuth', isEnabled: true }, manualKey]
 
-    await expect(reauthorizeCherryIn()).resolves.toBe(true)
+    await expect(reauthorizeCherryIn(updateApiKeys)).resolves.toBe(true)
     expect(dataApiService.put).toHaveBeenCalledExactlyOnceWith(path, {
       body: {
         keys: [{ id: expect.any(String), key: 'new-key', label: 'OAuth', isEnabled: true }, manualKey]
@@ -346,66 +368,180 @@ describe('CherryIN re-authorization', () => {
 
   it('preserves stored keys and returns false when sign-in returns only the unchanged enabled OAuth key', async () => {
     vi.mocked(ipcApi.request).mockResolvedValueOnce({ apiKeys: 'stale-key' })
-    vi.mocked(dataApiService.get<typeof path>).mockResolvedValueOnce({
-      keys: [{ id: 'old', key: 'stale-key', label: 'OAuth', isEnabled: true }]
-    })
+    keys = [{ id: 'old', key: 'stale-key', label: 'OAuth', isEnabled: true }]
 
-    await expect(reauthorizeCherryIn()).resolves.toBe(false)
+    await expect(reauthorizeCherryIn(updateApiKeys)).resolves.toBe(false)
     expect(dataApiService.put).not.toHaveBeenCalled()
   })
 
   it('prunes revoked OAuth keys when sign-in returns a strict subset of previously enabled OAuth keys', async () => {
     vi.mocked(ipcApi.request).mockResolvedValueOnce({ apiKeys: 'valid-key' })
-    vi.mocked(dataApiService.get<typeof path>).mockResolvedValueOnce({
-      keys: [
-        { id: 'revoked', key: 'stale-key', label: 'OAuth', isEnabled: true },
-        { id: 'valid', key: 'valid-key', label: 'OAuth', isEnabled: true }
-      ]
-    })
+    keys = [
+      { id: 'revoked', key: 'stale-key', label: 'OAuth', isEnabled: true },
+      { id: 'valid', key: 'valid-key', label: 'OAuth', isEnabled: true }
+    ]
 
-    await expect(reauthorizeCherryIn()).resolves.toBe(true)
+    await expect(reauthorizeCherryIn(updateApiKeys)).resolves.toBe(true)
     expect(dataApiService.put).toHaveBeenCalledExactlyOnceWith(path, {
       body: {
-        keys: [{ id: expect.any(String), key: 'valid-key', label: 'OAuth', isEnabled: true }]
+        keys: [{ id: 'valid', key: 'valid-key', label: 'OAuth', isEnabled: true }]
       }
     })
   })
 
   it('leaves stored keys intact when sign-in returns only a disabled manual key', async () => {
     vi.mocked(ipcApi.request).mockResolvedValueOnce({ apiKeys: 'disabled-key' })
-    vi.mocked(dataApiService.get<typeof path>).mockResolvedValueOnce({
-      keys: [
-        { id: 'old', key: 'stale-key', label: 'OAuth', isEnabled: true },
-        { id: 'disabled', key: 'disabled-key', label: 'Personal', isEnabled: false }
-      ]
-    })
+    keys = [
+      { id: 'old', key: 'stale-key', label: 'OAuth', isEnabled: true },
+      { id: 'disabled', key: 'disabled-key', label: 'Personal', isEnabled: false }
+    ]
 
-    await expect(reauthorizeCherryIn()).resolves.toBe(false)
+    await expect(reauthorizeCherryIn(updateApiKeys)).resolves.toBe(false)
     expect(dataApiService.put).not.toHaveBeenCalled()
   })
 
   it('purges stale OAuth keys when sign-in returns an enabled manual key', async () => {
     const manualKey = { id: 'manual', key: 'manual-key', label: 'Personal', isEnabled: true }
     vi.mocked(ipcApi.request).mockResolvedValueOnce({ apiKeys: manualKey.key })
-    vi.mocked(dataApiService.get<typeof path>).mockResolvedValueOnce({
-      keys: [{ id: 'old', key: 'stale-key', label: 'OAuth', isEnabled: true }, manualKey]
-    })
+    keys = [{ id: 'old', key: 'stale-key', label: 'OAuth', isEnabled: true }, manualKey]
 
-    await expect(reauthorizeCherryIn()).resolves.toBe(true)
+    await expect(reauthorizeCherryIn(updateApiKeys)).resolves.toBe(true)
     expect(dataApiService.put).toHaveBeenCalledExactlyOnceWith(path, { body: { keys: [manualKey] } })
   })
 
   it('leaves stored keys intact when sign-in is cancelled', async () => {
     vi.mocked(ipcApi.request).mockRejectedValueOnce(new IpcError(oauthErrorCodes.SIGN_IN_CANCELLED))
 
-    await expect(reauthorizeCherryIn()).resolves.toBe(false)
+    await expect(reauthorizeCherryIn(updateApiKeys)).resolves.toBe(false)
     expect(dataApiService.put).not.toHaveBeenCalled()
   })
 
   it.each(['', ' , '])('leaves stored keys intact when provisioning returns %j', async (apiKeys) => {
     vi.mocked(ipcApi.request).mockResolvedValueOnce({ apiKeys })
 
-    await expect(reauthorizeCherryIn()).resolves.toBe(false)
+    await expect(reauthorizeCherryIn(updateApiKeys)).resolves.toBe(false)
     expect(dataApiService.put).not.toHaveBeenCalled()
+  })
+
+  it('keeps B and its ID when a second recovery returns the same stale A and valid B', async () => {
+    keys = [oauthA]
+
+    await expect(recover('A,B')).resolves.toBe(true)
+    expect(keys).toEqual([{ id: expect.any(String), key: 'B', label: 'OAuth', isEnabled: true }])
+    const saved = keys
+
+    await expect(recover('A,B')).resolves.toBe(false)
+    expect(keys).toEqual(saved)
+    expect(dataApiService.put).toHaveBeenCalledTimes(1)
+
+    await expect(recover('A')).resolves.toBe(false)
+    expect(keys).toEqual(saved)
+    expect(dataApiService.put).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the full saved table across repeated multi-key recovery', async () => {
+    const enabledManual = { id: 'manual', key: 'M', label: 'Primary', isEnabled: true }
+    const disabledManual = { id: 'disabled-manual', key: 'N', isEnabled: false }
+    keys = [oauthA, enabledManual, disabledManual]
+
+    await expect(recover('A,B,C,M')).resolves.toBe(true)
+    expect(keys).toEqual([
+      { id: expect.any(String), key: 'B', label: 'OAuth', isEnabled: true },
+      { id: expect.any(String), key: 'C', label: 'OAuth', isEnabled: true },
+      enabledManual,
+      disabledManual
+    ])
+    const saved = keys
+
+    const updated = await recover('A,B,C,M')
+    expect(keys).toEqual(saved)
+    expect(updated).toBe(false)
+    expect(dataApiService.put).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps both rows when the gateway returns only a disabled OAuth key', async () => {
+    keys = [oauthA, disabledOAuth]
+
+    await expect(recover('D')).resolves.toBe(false)
+    expect(dataApiService.put).not.toHaveBeenCalled()
+    expect(keys).toEqual([oauthA, disabledOAuth])
+  })
+
+  it.each(['D,B', 'B'])('preserves the disabled OAuth row during replacement with %s', async (returned) => {
+    keys = [oauthA, disabledOAuth]
+
+    await expect(recover(returned)).resolves.toBe(true)
+    expect(keys).toEqual([{ id: expect.any(String), key: 'B', label: 'OAuth', isEnabled: true }, disabledOAuth])
+    expect(dataApiService.put).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves a manually replaced CherryIN OAuth row through recovery', async () => {
+    const manual = { id: oauthA.id, key: 'M', isEnabled: true }
+    await updateApiKeys(mergeProviderApiKeyEntries('M', [oauthA], 'cherryin'))
+    const savedManualKeys = keys
+
+    await expect(recover('B')).resolves.toBe(true)
+    expect.soft(savedManualKeys).toStrictEqual([manual])
+    expect(keys).toEqual([{ id: expect.any(String), key: 'B', label: 'OAuth', isEnabled: true }, manual])
+  })
+
+  it('reuses the removed CherryIN OAuth row for the new manual key and preserves the retained OAuth row', () => {
+    const oauthB = { ...oauthA, id: 'second-oauth', key: 'B' }
+
+    expect(mergeProviderApiKeyEntries('M,A', [oauthA, oauthB], 'cherryin')).toStrictEqual([
+      { id: oauthB.id, key: 'M', isEnabled: true },
+      { id: oauthA.id, key: 'A', label: 'OAuth', isEnabled: true }
+    ])
+  })
+
+  it('reserves the only CherryIN OAuth row when a manual key is added before it', () => {
+    const merged = mergeProviderApiKeyEntries('M,A', [oauthA], 'cherryin')
+
+    expect.soft(merged).toStrictEqual([{ id: expect.any(String), key: 'M', isEnabled: true }, oauthA])
+    expect(merged[0].id).not.toBe(oauthA.id)
+  })
+
+  it('preserves retained CherryIN rows when a new key is added before them', () => {
+    const personalB = { id: 'personal', key: 'B', label: 'Personal', isEnabled: true }
+    const merged = mergeProviderApiKeyEntries('M,B,A', [oauthA, personalB], 'cherryin')
+
+    expect(merged).toStrictEqual([{ id: expect.any(String), key: 'M', isEnabled: true }, personalB, oauthA])
+    expect([oauthA.id, personalB.id]).not.toContain(merged[0].id)
+  })
+
+  it('reserves CherryIN OAuth rows among personal keys and replaces them on re-authorization', async () => {
+    const personalB = { id: 'personal', key: 'B', label: 'Personal', isEnabled: true }
+    const oauthC = { ...oauthA, id: 'third-oauth', key: 'C' }
+    const manual = { ...personalB, key: 'M' }
+
+    await updateApiKeys(mergeProviderApiKeyEntries('M,A,C', [oauthA, personalB, oauthC], 'cherryin'))
+    expect.soft(keys).toStrictEqual([manual, oauthA, oauthC])
+
+    await expect(recover('D')).resolves.toBe(true)
+    expect(keys).toStrictEqual([{ id: expect.any(String), key: 'D', label: 'OAuth', isEnabled: true }, manual])
+  })
+
+  it.each([
+    ['cherryin', 'A', oauthA, 'OAuth'],
+    ['cherryin', 'M', { ...oauthA, label: 'Primary' }, 'Primary'],
+    ['openai', 'M', oauthA, 'OAuth'],
+    ['custom-cherryin', 'M', oauthA, 'OAuth']
+  ])('preserves the existing label for provider %s, value %s and row %j', (providerId, value, entry, label) => {
+    expect(mergeProviderApiKeyEntries(value, [entry], providerId)).toEqual([{ ...entry, key: value, label }])
+  })
+
+  it('does not retire A when the write replacing it fails', async () => {
+    keys = [oauthA]
+    vi.mocked(dataApiService.put<typeof path>).mockRejectedValueOnce(new Error('write failed'))
+
+    await expect(recover('B')).rejects.toThrow('write failed')
+    await expect(recover('A')).resolves.toBe(false)
+    expect(keys).toEqual([oauthA])
+    expect(dataApiService.put).toHaveBeenCalledTimes(1)
+
+    // Simulate a settings edit removing A so a premature retirement would block adoption.
+    await updateApiKeys([])
+    await expect(recover('A')).resolves.toBe(true)
+    expect(keys).toEqual([{ id: expect.any(String), key: 'A', label: 'OAuth', isEnabled: true }])
   })
 })

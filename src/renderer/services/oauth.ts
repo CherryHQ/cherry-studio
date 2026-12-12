@@ -307,61 +307,63 @@ export const oauthWithCherryIn = async (
   return result.apiKeys
 }
 
-export async function reauthorizeCherryIn(): Promise<boolean> {
-  let updated = false
+const retiredCherryInOAuthKeys = new Set<string>()
+
+export function clearRetiredCherryInOAuthKeys(): void {
+  retiredCherryInOAuthKeys.clear()
+}
+
+export async function reauthorizeCherryIn(updateApiKeys: (keys: ApiKeyEntry[]) => Promise<void>): Promise<boolean> {
+  let apiKeys: string
   try {
-    await oauthWithCherryIn(
-      async (apiKeys) => {
-        const provisionedKeys = new Set(
-          apiKeys
-            .split(',')
-            .map((key) => key.trim())
-            .filter(Boolean)
-        )
-        if (!provisionedKeys.size) return
-
-        const path = `/providers/${SystemProviderIds.cherryin}/api-keys` as const
-        const { keys } = (await dataApiService.get(path)) as { keys: ApiKeyEntry[] }
-        const previousEnabledOAuthKeys = new Set(
-          keys.filter(({ label, isEnabled }) => label === 'OAuth' && isEnabled).map(({ key }) => key)
-        )
-        const manualKeys = keys.filter(({ label }) => label !== 'OAuth')
-        const hasEnabledReturnedManualKey = manualKeys.some(
-          ({ key, isEnabled }) => isEnabled && provisionedKeys.has(key)
-        )
-        for (const { key } of manualKeys) provisionedKeys.delete(key)
-        if (!provisionedKeys.size && !hasEnabledReturnedManualKey) return
-
-        const remainingProvisionedKeys = Array.from(provisionedKeys)
-        if (
-          remainingProvisionedKeys.length === previousEnabledOAuthKeys.size &&
-          remainingProvisionedKeys.every((key) => previousEnabledOAuthKeys.has(key))
-        ) {
-          return
-        }
-
-        const freshOAuthKeys = remainingProvisionedKeys.filter((key) => !previousEnabledOAuthKeys.has(key))
-        const nextOAuthKeys = freshOAuthKeys.length > 0 ? freshOAuthKeys : remainingProvisionedKeys
-        const oauthKeys = nextOAuthKeys.map((key) => ({
-          id: crypto.randomUUID(),
-          key,
-          label: 'OAuth',
-          isEnabled: true
-        }))
-        await dataApiService.put(path, {
-          body: {
-            keys: [...oauthKeys, ...manualKeys]
-          }
-        })
-        updated = true
-      },
-      { oauthServer: 'https://open.cherryin.ai' }
-    )
+    apiKeys = await oauthWithCherryIn(() => undefined, { oauthServer: 'https://open.cherryin.ai' })
   } catch (error) {
     if (error instanceof IpcError && error.code === oauthErrorCodes.SIGN_IN_CANCELLED) return false
     throw error
   }
-  return updated
+
+  const provisionedKeys = new Set(
+    apiKeys
+      .split(',')
+      .map((key) => key.trim())
+      .filter(Boolean)
+  )
+  if (!provisionedKeys.size) return false
+
+  const path = `/providers/${SystemProviderIds.cherryin}/api-keys` as const
+  const { keys } = (await dataApiService.get(path)) as { keys: ApiKeyEntry[] }
+  const previousEnabledOAuthKeys = new Map(
+    keys.filter(({ label, isEnabled }) => label === 'OAuth' && isEnabled).map((entry) => [entry.key, entry])
+  )
+  const retainedKeys = keys.filter(({ label, isEnabled }) => label !== 'OAuth' || !isEnabled)
+  const hasEnabledReturnedManualKey = retainedKeys.some(({ key, isEnabled }) => isEnabled && provisionedKeys.has(key))
+  for (const { key } of retainedKeys) provisionedKeys.delete(key)
+
+  const remainingProvisionedKeys = Array.from(provisionedKeys).filter((key) => !retiredCherryInOAuthKeys.has(key))
+  if (!remainingProvisionedKeys.length && !hasEnabledReturnedManualKey) return false
+
+  const freshOAuthKeys = remainingProvisionedKeys.filter((key) => !previousEnabledOAuthKeys.has(key))
+  const nextOAuthKeys = freshOAuthKeys.length > 0 ? freshOAuthKeys : remainingProvisionedKeys
+  if (
+    nextOAuthKeys.length === previousEnabledOAuthKeys.size &&
+    nextOAuthKeys.every((key) => previousEnabledOAuthKeys.has(key))
+  ) {
+    return false
+  }
+
+  const nextKeys = [
+    ...nextOAuthKeys.map(
+      (key) => previousEnabledOAuthKeys.get(key) ?? { id: crypto.randomUUID(), key, label: 'OAuth', isEnabled: true }
+    ),
+    ...retainedKeys
+  ]
+  await updateApiKeys(nextKeys)
+
+  const nextKeyValues = new Set(nextKeys.map(({ key }) => key))
+  for (const key of previousEnabledOAuthKeys.keys()) {
+    if (!nextKeyValues.has(key)) retiredCherryInOAuthKeys.add(key)
+  }
+  return true
 }
 
 export const oauthWithTokenDance = async (setKey) => {
