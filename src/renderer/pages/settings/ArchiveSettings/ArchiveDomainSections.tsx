@@ -1,5 +1,5 @@
 import { chunk } from 'es-toolkit'
-import { ListTodo, MessageSquare } from 'lucide-react'
+import { ListTodo } from 'lucide-react'
 import type { FC } from 'react'
 import { useMemo } from 'react'
 import useSWR from 'swr'
@@ -8,7 +8,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { SIDEBAR_ICON_COMPONENTS } from '@renderer/components/app/sidebarIcons'
-import { renderAgentEntityIcon, renderAssistantEntityIcon } from '@renderer/components/chat/resourceList/base'
+import { renderAgentEntityIcon } from '@renderer/components/chat/resourceList/base'
 import {
   useDataChange,
   useInfiniteFlatItems,
@@ -22,10 +22,8 @@ import type { ArchiveItem } from './archive'
 import { toEpochMs } from './archive'
 import ArchiveSection, { type PendingPermanentDelete } from './ArchiveSection'
 import {
-  useTopicArchiveActions,
   useAgentArchiveActions,
   useSessionArchiveActions,
-  useAssistantArchiveActions,
   usePaintingArchiveActions,
   useFileArchiveActions
 } from './useArchiveActions'
@@ -42,53 +40,6 @@ export interface ArchiveDomainSectionProps {
   onBatchAvailabilityChange?: (available: boolean) => void
   isPermanentDeleting: boolean
   onRequestDelete: (request: PendingPermanentDelete) => void
-}
-
-export const TopicArchiveSection: FC<ArchiveDomainSectionProps> = ({
-  retentionDays,
-  batchToolbarContainer,
-  isBatchMode,
-  onBatchAvailabilityChange,
-  isPermanentDeleting,
-  onRequestDelete
-}) => {
-  const { pages, isLoading, isRefreshing, error, hasNext, loadNext, refresh } = useInfiniteQuery('/archives', {
-    query: { domain: 'topics' },
-    limit: 50
-  })
-  const entries = useInfiniteFlatItems(pages)
-  useDataChange('/topics', () => void refresh())
-  const items = useMemo<ArchiveItem[]>(
-    () =>
-      entries.map((entry) => ({
-        id: entry.entityId,
-        name: entry.name,
-        deletedAt: toEpochMs(entry.deletedAt),
-        parentName: entry.parentName
-      })),
-    [entries]
-  )
-
-  const actions = useTopicArchiveActions(refresh)
-
-  return (
-    <ArchiveSection
-      domain="topics"
-      icon={MessageSquare}
-      batchToolbarContainer={batchToolbarContainer}
-      isBatchMode={isBatchMode}
-      onBatchAvailabilityChange={onBatchAvailabilityChange}
-      items={items}
-      isLoading={isLoading}
-      error={error}
-      onRetry={refresh}
-      pagination={{ kind: 'cursor', hasMore: hasNext, isLoadingMore: isRefreshing, onLoadMore: loadNext }}
-      retentionDays={retentionDays}
-      isPermanentDeleting={isPermanentDeleting}
-      {...actions}
-      onRequestDelete={onRequestDelete}
-    />
-  )
 }
 
 export const AgentArchiveSection: FC<ArchiveDomainSectionProps> = ({
@@ -196,72 +147,6 @@ export const SessionArchiveSection: FC<ArchiveDomainSectionProps> = ({
       error={error}
       onRetry={refresh}
       pagination={{ kind: 'cursor', hasMore: hasNext, isLoadingMore: isRefreshing, onLoadMore: loadNext }}
-      retentionDays={retentionDays}
-      isPermanentDeleting={isPermanentDeleting}
-      {...actions}
-      onRequestDelete={onRequestDelete}
-    />
-  )
-}
-
-export const AssistantArchiveSection: FC<ArchiveDomainSectionProps> = ({
-  retentionDays,
-  batchToolbarContainer,
-  isBatchMode,
-  onBatchAvailabilityChange,
-  isPermanentDeleting,
-  onRequestDelete
-}) => {
-  const {
-    items: assistants,
-    total,
-    page,
-    isLoading,
-    error,
-    hasNext,
-    hasPrev,
-    nextPage,
-    prevPage,
-    refresh
-  } = usePaginatedQuery('/assistants', { query: ARCHIVED_ITEMS_QUERY, limit: 50 })
-  const [iconType] = usePreference('assistant.icon_type')
-  const [defaultModelId] = usePreference('chat.default_model_id')
-  const items = useMemo<ArchiveItem[]>(
-    () =>
-      assistants.map((assistant) => ({
-        id: assistant.id,
-        name: assistant.name,
-        deletedAt: toEpochMs(assistant.deletedAt),
-        icon: renderAssistantEntityIcon(iconType, assistant, defaultModelId, 36)
-      })),
-    [assistants, iconType, defaultModelId]
-  )
-  const totalPages = Math.ceil(total / 50)
-  useDataChange('/assistants', () => void refresh())
-
-  const actions = useAssistantArchiveActions(refresh)
-
-  return (
-    <ArchiveSection
-      domain="assistants"
-      icon={SIDEBAR_ICON_COMPONENTS.assistants}
-      batchToolbarContainer={batchToolbarContainer}
-      isBatchMode={isBatchMode}
-      onBatchAvailabilityChange={onBatchAvailabilityChange}
-      items={items}
-      isLoading={isLoading}
-      error={error}
-      onRetry={refresh}
-      pagination={{
-        kind: 'offset',
-        page,
-        totalPages,
-        totalCount: total,
-        hasPrev,
-        hasNext,
-        onPrevPage: prevPage,
-        onNextPage: nextPage
-      }}
       retentionDays={retentionDays}
       isPermanentDeleting={isPermanentDeleting}
       {...actions}
