@@ -33,7 +33,6 @@ export function ResourceCatalogDialogs({
         <SystemSkillDialog mode="manage" open={dialogs.systemSkillOpen} onOpenChange={dialogs.setSystemSkillOpen} />
       ) : null}
       <ResourceCreateWizard
-        kind="agent"
         open={dialogs.createDialogOpen}
         isSubmitting={dialogs.creatingResource}
         onOpenChange={dialogs.handleCreateDialogOpenChange}

@@ -4,10 +4,8 @@ import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import { Button, Skeleton } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
-import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import { getLocaleFirstDayOfWeek } from '@renderer/utils/time'
@@ -18,11 +16,9 @@ import {
   type ArtifactList
 } from '@shared/data/api/schemas/artifacts'
 import { type FileHandle, FileEntryIdSchema } from '@shared/data/types/file'
-import { createFileEntryHandle, getFileTypeByExt, toSafeFileUrl } from '@shared/utils/file'
+import { createFileEntryHandle, getFileTypeByExt } from '@shared/utils/file'
 
 import { ProfilePaneSection } from './ProfilePaneParts'
-
-const logger = loggerService.withContext('ProfileOutputs')
 
 type OutputsFilter = 'all' | ArtifactKind
 type OutputsGroup = 'today' | 'week' | 'earlier'
@@ -62,44 +58,6 @@ export function AgentOutputs({ agentId, onOpen }: { agentId: string; onOpen?: (p
       onOpen={onOpen ? (item) => item.path && onOpen(item.path) : undefined}
     />
   )
-}
-
-/** Images the Assistant generated in its topics; a click previews the image. */
-export function AssistantOutputs({ assistantId }: { assistantId: string }) {
-  const [filter, setFilter] = useState<OutputsFilter>('all')
-  const { data, error, refetch } = useQuery('/assistants/:id/artifacts', {
-    params: { id: assistantId },
-    query: filter === 'all' ? {} : { kind: filter },
-    // Keeps the list in place while another kind loads.
-    swrOptions: { keepPreviousData: true }
-  })
-  useDataChange('/assistants/:id/artifacts', () => void refetch(), { routeParams: { id: assistantId } })
-  useDataChange('/files/entries', () => void refetch())
-
-  return (
-    <OutputsList
-      list={data}
-      failed={Boolean(error) && !data}
-      onRetry={() => void refetch()}
-      filter={filter}
-      onFilterChange={setFilter}
-      emptyHint="chat.profile_pane.outputs.empty.assistant"
-      untitledSource="chat.default.topic.name"
-      onOpen={previewImage}
-    />
-  )
-}
-
-async function previewImage(item: ArtifactEntity) {
-  const entryId = FileEntryIdSchema.safeParse(item.fileEntryId)
-  if (!entryId.success) return
-  try {
-    const paths = await ipcApi.request('file.batch_get_physical_paths', { ids: [entryId.data] })
-    const path = paths[entryId.data]
-    if (path) await ImagePreviewService.show(toSafeFileUrl(path, null))
-  } catch (error) {
-    logger.warn('Failed to preview generated image', { id: item.fileEntryId, error })
-  }
 }
 
 function OutputsList({

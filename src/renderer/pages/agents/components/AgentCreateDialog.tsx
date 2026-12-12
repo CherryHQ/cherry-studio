@@ -35,7 +35,6 @@ export function AgentCreateDialog({ open, onOpenChange, onStartConversation }: A
 
   return (
     <ResourceCreateWizard
-      kind="agent"
       open={open}
       isSubmitting={isCreatingAgent}
       onOpenChange={onOpenChange}

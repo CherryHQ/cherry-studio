@@ -16,10 +16,7 @@ export type ResourceEditDialogTarget = {
 }
 
 /** Validated values shared by every Agent creation entry point. */
-export type ResourceCreateValues = AgentCreateValues & {
-  /** Legacy field ignored for agents, kept until create wizard cleanup. */
-  enableWebSearch?: boolean
-}
+export type ResourceCreateValues = AgentCreateValues
 
 export type SortKey = 'updatedAt' | 'createdAt' | 'name'
 

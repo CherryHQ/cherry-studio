@@ -87,14 +87,11 @@ vi.mock('../steps/BasicInfoStep', () => ({
     </>
   )
 }))
-vi.mock('../steps/SystemPromptStep', () => ({
-  SystemPromptStep: ({ form }: { form: { setValue: (name: string, value: unknown) => void } }) => (
-    <button type="button" onClick={() => form.setValue('prompt', 'be helpful')}>
-      fill system prompt
-    </button>
-  )
-}))
+vi.mock('../steps/ToolsStep', () => ({ ToolsStep: () => <div /> }))
 vi.mock('../steps/CapabilityStep', () => ({ CapabilityStep: () => <div /> }))
+vi.mock('../steps/McpStep', () => ({ McpStep: () => <div /> }))
+vi.mock('../steps/ChannelsStep', () => ({ ChannelsStep: () => <div /> }))
+vi.mock('../steps/AdvancedStep', () => ({ AdvancedStep: () => <div /> }))
 vi.mock('../steps/AutoCreateEntry', () => ({ AutoCreateEntry: () => <div /> }))
 vi.mock('@renderer/hooks/resourceCatalog', () => ({
   useResourceAutoConfigure: () => ({ ready: true, generate: vi.fn() })
@@ -194,6 +191,8 @@ import { ResourceCreateWizard } from '../ResourceCreateWizard'
 
 const NEXT = 'library.config.dialogs.create.next'
 const CREATE = 'library.config.dialogs.create.submit'
+const CANCEL = 'common.cancel'
+const BACK = 'library.config.dialogs.create.back'
 const ADD_KNOWLEDGE = 'add knowledge'
 const MANUAL = 'library.config.dialogs.create.auto.manual'
 
@@ -241,30 +240,25 @@ describe('ResourceCreateWizard close protection', () => {
     const onSubmit = vi.fn(() => submitPromise)
     const onOpenChange = vi.fn()
 
-    render(
-      <ResourceCreateWizard
-        kind="assistant"
-        open
-        onOpenChange={onOpenChange}
-        onStartConversation={vi.fn()}
-        onSubmit={onSubmit}
-      />
-    )
+    render(<ResourceCreateWizard open onOpenChange={onOpenChange} onStartConversation={vi.fn()} onSubmit={onSubmit} />)
 
     // Walk to the final step and start the (still pending) submit.
     await user.click(screen.getByRole('button', { name: MANUAL }))
     await user.click(screen.getByRole('button', { name: 'fill basic' }))
-    await user.click(screen.getByRole('button', { name: NEXT }))
-    await user.click(screen.getByRole('button', { name: NEXT }))
-    expect(screen.getByRole('button', { name: ADD_KNOWLEDGE })).toBeEnabled()
+    while (screen.queryByRole('button', { name: NEXT })) {
+      await user.click(screen.getByRole('button', { name: NEXT }))
+    }
+    expect(screen.getByRole('button', { name: CANCEL })).toBeEnabled()
+    expect(screen.getByRole('button', { name: BACK })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: CREATE }))
     expect(onSubmit).toHaveBeenCalledTimes(1)
 
     // In flight: overlay click is disabled, pointer-down-outside is prevented, and the
-    // dialog refuses to close and the knowledge step is locked — even though the parent's
+    // dialog refuses to close and navigation controls are locked — even though the parent's
     // isSubmitting is still false.
     expect(dialog.closeOnOverlayClick).toBe(false)
-    expect(screen.getByRole('button', { name: ADD_KNOWLEDGE })).toBeDisabled()
+    expect(screen.getByRole('button', { name: CANCEL })).toBeDisabled()
+    expect(screen.getByRole('button', { name: BACK })).toBeDisabled()
     expect(onOpenChange).not.toHaveBeenCalled()
     let prevented = false
     dialog.onPointerDownOutside?.({ defaultPrevented: false, preventDefault: () => (prevented = true) })
@@ -274,11 +268,11 @@ describe('ResourceCreateWizard close protection', () => {
 
     // Once the submit settles, close protection releases on the result page.
     await act(async () => {
-      resolveSubmit('assistant-1')
+      resolveSubmit('agent-1')
       await submitPromise
     })
     expect(dialog.closeOnOverlayClick).toBe(true)
-    expect(screen.getByRole('heading', { name: 'library.config.dialogs.create.result.assistant_title' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })).toBeVisible()
     dialog.onOpenChange?.(false)
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
@@ -288,24 +282,19 @@ describe('ResourceCreateWizard close protection', () => {
     const onOpenChange = vi.fn()
     const onSubmit = vi.fn()
     const { rerender } = render(
-      <ResourceCreateWizard
-        kind="assistant"
-        open
-        onOpenChange={onOpenChange}
-        onStartConversation={vi.fn()}
-        onSubmit={onSubmit}
-      />
+      <ResourceCreateWizard open onOpenChange={onOpenChange} onStartConversation={vi.fn()} onSubmit={onSubmit} />
     )
 
     await user.click(screen.getByRole('button', { name: MANUAL }))
     await user.click(screen.getByRole('button', { name: 'fill basic' }))
-    await user.click(screen.getByRole('button', { name: NEXT }))
-    await user.click(screen.getByRole('button', { name: NEXT }))
+    // basic -> tools -> capability -> knowledge
+    for (let i = 0; i < 3; i++) {
+      await user.click(screen.getByRole('button', { name: NEXT }))
+    }
     expect(screen.getByRole('button', { name: ADD_KNOWLEDGE })).toBeEnabled()
 
     rerender(
       <ResourceCreateWizard
-        kind="assistant"
         open
         onOpenChange={onOpenChange}
         onStartConversation={vi.fn()}
@@ -317,13 +306,7 @@ describe('ResourceCreateWizard close protection', () => {
     expect(screen.getByRole('button', { name: ADD_KNOWLEDGE })).toBeDisabled()
 
     rerender(
-      <ResourceCreateWizard
-        kind="assistant"
-        open
-        onOpenChange={onOpenChange}
-        onStartConversation={vi.fn()}
-        onSubmit={onSubmit}
-      />
+      <ResourceCreateWizard open onOpenChange={onOpenChange} onStartConversation={vi.fn()} onSubmit={onSubmit} />
     )
     expect(screen.getByRole('button', { name: ADD_KNOWLEDGE })).toBeEnabled()
   })
@@ -333,13 +316,7 @@ describe('ResourceCreateWizard close protection', () => {
       const [open, setOpen] = useState(true)
 
       return (
-        <ResourceCreateWizard
-          kind="assistant"
-          open={open}
-          onOpenChange={setOpen}
-          onStartConversation={vi.fn()}
-          onSubmit={vi.fn()}
-        />
+        <ResourceCreateWizard open={open} onOpenChange={setOpen} onStartConversation={vi.fn()} onSubmit={vi.fn()} />
       )
     }
 
