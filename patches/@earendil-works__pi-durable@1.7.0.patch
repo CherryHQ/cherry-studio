@@ -1419,12 +1419,13 @@ index aeb7ebd14830..7b31e8891a8a 100644
      }
      if (!result.ok) {
          if (result.error.code === "aborted" && context.abortSignal?.aborted)
-@@ -78,6 +98,14 @@ async function runCommand(commands, execution, timeout, api, context) {
+@@ -78,6 +98,15 @@ async function runCommand(commands, execution, timeout, api, context) {
              throw new Error("Command aborted");
          throw result.error;
      }
 +    if (background && result.value.status === "running") {
 +        const retained = api.retainedOutput();
++        api.diagnostic({ severity: "info", code: "background_running", message: `Running execution ${result.value.executionId} (output cursor ${result.value.outputCursor})` });
 +        return { structuredOutput: {
 +            status: "running", executionId: result.value.executionId, outputCursor: result.value.outputCursor,
 +            output: retained.text, truncated: retained.truncated,
@@ -1434,7 +1435,7 @@ index aeb7ebd14830..7b31e8891a8a 100644
      const exitCode = result.value.exitCode;
      const retained = api.retainedOutput();
      const structuredOutput = {
-@@ -101,14 +129,14 @@ async function runCommand(commands, execution, timeout, api, context) {
+@@ -101,14 +130,14 @@ async function runCommand(commands, execution, timeout, api, context) {
  export function createBashTool(options) {
      return defineTool({
          name: "bash",

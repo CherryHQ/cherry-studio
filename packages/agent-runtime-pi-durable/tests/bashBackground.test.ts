@@ -5,7 +5,7 @@ import { createBashTool, createPowerShellTool, type BackgroundBashExec } from '@
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it } from 'vitest'
 
-import { conversationId, lineageEntries } from '../src/behavior/history'
+import { conversationId, pages } from '../src/behavior/history'
 import { openDurableHarness } from './behaviorHarness'
 
 it('keeps background capability out of ordinary Bash and PowerShell schemas', () => {
@@ -59,7 +59,11 @@ it('stores one typed running result through the native Harness and reopens witho
       .native()
       .commit(
         async (tx) =>
-          (await lineageEntries(tx, conversationId(thread)))
+          (
+            await pages((cursor) =>
+              tx.scanEntries({ conversationId: conversationId(thread), order: 'ascending' }, 256, cursor)
+            )
+          )
             .flatMap((entry) => entry.model ?? [])
             .filter((entry) => entry.role === 'toolResult'),
         context
@@ -114,7 +118,11 @@ it('preserves foreground output and nonzero failures with the background backend
     .native()
     .commit(
       async (tx) =>
-        (await lineageEntries(tx, conversationId(thread)))
+        (
+          await pages((cursor) =>
+            tx.scanEntries({ conversationId: conversationId(thread), order: 'ascending' }, 256, cursor)
+          )
+        )
           .flatMap((entry) => entry.model ?? [])
           .filter((entry) => entry.role === 'toolResult'),
       context
@@ -123,5 +131,42 @@ it('preserves foreground output and nonzero failures with the background backend
   expect(results[0]).toMatchObject({ isError: true })
   expect(JSON.stringify(results[0])).toContain('native failure')
   expect(JSON.stringify(results[0])).toContain('Command exited with code 7')
+  expect(h.errors).toEqual([])
+})
+
+it('persists the identity of a quiet background command for the model', async () => {
+  const bash = createBashTool({
+    background: async (_command, options) => {
+      expect(options.runInBackground).toBe(true)
+      return { ok: true, value: { status: 'running', executionId: 'quiet-42', outputCursor: 0 } }
+    }
+  })
+  const h = await openDurableHarness(() => {}, [defineExtension({ name: 'shell', tools: [bash] })], {
+    env: () => new NodeExecutionEnv({ cwd: process.cwd() })
+  })
+  const thread = await h.harness.createThread()
+  h.harness.script(thread, [
+    { text: '', toolCalls: [{ name: 'bash', args: { command: 'command', run_in_background: true } }] },
+    { text: 'Started' }
+  ])
+  await h.harness.sendUser(thread, 'Run the command')
+  await h.harness.settle()
+  const results = await h
+    .native()
+    .commit(
+      async (tx) =>
+        (
+          await pages((cursor) =>
+            tx.scanEntries({ conversationId: conversationId(thread), order: 'ascending' }, 256, cursor)
+          )
+        )
+          .flatMap((entry) => entry.model ?? [])
+          .filter((entry) => entry.role === 'toolResult'),
+      context
+    )
+  expect(results).toHaveLength(1)
+  expect(results[0]).toMatchObject({ isError: false })
+  expect(JSON.stringify(results[0])).toContain('quiet-42')
+  expect(JSON.stringify(results[0])).toContain('output cursor 0')
   expect(h.errors).toEqual([])
 })
