@@ -1,5 +1,6 @@
 import type { FinishReason, UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
+import * as z from 'zod'
 
 import type OpenAI from '@cherrystudio/openai'
 
@@ -296,7 +297,7 @@ describe('AiSdkToOpenAiResponsesSse', () => {
       })
     })
 
-    it('omits both details objects when the provider does not report breakdowns', async () => {
+    it('reports zeroed details when the provider does not report breakdowns', async () => {
       const adapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:gpt-4' })
       const stream = createMockStream([
         createTextDelta('hi'),
@@ -309,9 +310,40 @@ describe('AiSdkToOpenAiResponsesSse', () => {
           | { response: { usage: Record<string, unknown> } }
           | undefined
       )?.response.usage
-      expect(usage).toEqual({ input_tokens: 12, output_tokens: 7, total_tokens: 19 })
-      expect(usage).not.toHaveProperty('input_tokens_details')
-      expect(usage).not.toHaveProperty('output_tokens_details')
+      expect(usage).toEqual({
+        input_tokens: 12,
+        output_tokens: 7,
+        total_tokens: 19,
+        input_tokens_details: { cached_tokens: 0 },
+        output_tokens_details: { reasoning_tokens: 0 }
+      })
+    })
+
+    it('keeps the terminal usage parseable by a consumer that requires both breakdowns', async () => {
+      const adapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:gpt-4' })
+      const stream = createMockStream([
+        createTextDelta('hi'),
+        createFinish('stop', { inputTokens: 12, outputTokens: 7 })
+      ])
+      const completed = (await collectEvents(adapter.transform(stream))).find(
+        (e) => e.type === 'response.completed'
+      ) as { response: { usage: unknown } } | undefined
+
+      // Mirrors the required members of the Responses `usage` object. A typed client
+      // fails the turn before rendering the answer when any of them is missing.
+      const requiredUsage = z.object({
+        input_tokens: z.number(),
+        input_tokens_details: z.object({ cached_tokens: z.number() }),
+        output_tokens: z.number(),
+        output_tokens_details: z.object({ reasoning_tokens: z.number() }),
+        total_tokens: z.number()
+      })
+
+      expect(requiredUsage.parse(JSON.parse(JSON.stringify(completed?.response.usage)))).toMatchObject({
+        input_tokens: 12,
+        output_tokens: 7,
+        total_tokens: 19
+      })
     })
 
     it('preserves explicit zeros for both breakdowns in the non-streaming response', async () => {
