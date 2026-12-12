@@ -69,7 +69,7 @@ const record = {
 beforeEach(() => {
   resetPopupMocks()
   browser.declare('resource-tabs-test', 'resource-tab-owner')
-  resources = [structuredClone(original)]
+  resources = [{ ...original }]
   requests = []
   recovered = false
   rejectCreation = false
@@ -490,7 +490,7 @@ it('reports a rejected terminal creation while a file is selected', async () => 
 it('promotes a pending Bash call without opening a tab or re-executing the command', async () => {
   resources = [
     {
-      ...structuredClone(original),
+      ...{ ...original },
       kind: 'pipe',
       shell: 'bash',
       toolCallId: 'pending-bash',
