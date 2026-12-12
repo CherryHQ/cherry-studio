@@ -6849,6 +6849,7 @@
   "settings.tool.websearch.provider_description.serply": "Vyhledávací API Serply, které pro AI aplikace vrací výsledky Google jako strukturovaný JSON.",
   "settings.tool.websearch.provider_description.stepfun": "StepFun",
   "settings.tool.websearch.provider_description.tavily": "Vyhledávač optimalizovaný pro LLM.",
+  "settings.tool.websearch.provider_description.tinyfish": "API TinyFish pro vyhledávání na webu a načítání stránek pro AI agenty, které vrací i stránky vykreslené JavaScriptem jako čistý Markdown.",
   "settings.tool.websearch.provider_description.yuanbao": "Vyhledávací API Tencent Yuanbao. Vyžaduje API klíč služby. Počet výsledků je horní limit, služba jich může vrátit méně.",
   "settings.tool.websearch.provider_description.zhipu": "Zhipu GLM Web Search pro vyhledávání na webu v reálném čase a aktuální informace.",
   "settings.tool.websearch.providers": "Poskytovatelé",

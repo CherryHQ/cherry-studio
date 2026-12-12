@@ -6845,6 +6845,7 @@
   "settings.tool.websearch.provider_description.serply": "Google 결과를 구조화된 JSON으로 반환하는 AI 앱용 Serply 검색 API입니다.",
   "settings.tool.websearch.provider_description.stepfun": "StepFun",
   "settings.tool.websearch.provider_description.tavily": "LLM에 최적화된 검색 엔진입니다.",
+  "settings.tool.websearch.provider_description.tinyfish": "AI 에이전트용 TinyFish 웹 검색 및 페이지 가져오기 API로, JavaScript로 렌더링되는 페이지도 깔끔한 Markdown으로 반환합니다.",
   "settings.tool.websearch.provider_description.yuanbao": "Tencent Yuanbao 검색 API입니다. 서비스 API 키가 필요합니다. 결과 수는 상한값이며 서비스가 더 적은 결과를 반환할 수 있습니다.",
   "settings.tool.websearch.provider_description.zhipu": "실시간 웹 검색과 최신 정보 검색을 위한 Zhipu GLM 웹 검색입니다.",
   "settings.tool.websearch.providers": "서비스 제공자",

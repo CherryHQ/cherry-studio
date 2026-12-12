@@ -18,6 +18,7 @@ import { discoverSearxngEngines, searxng } from '../providers/searxng'
 import { serpkite } from '../providers/serpkite'
 import { serply } from '../providers/serply'
 import { tavily } from '../providers/tavily'
+import { tinyfish } from '../providers/tinyfish'
 import { yuanbao } from '../providers/yuanbao'
 import { zhipu } from '../providers/zhipu'
 import type {
@@ -152,6 +153,94 @@ describe('portable provider contracts', () => {
         sourceInput: 'a&b/c'
       }
     ])
+  })
+
+  it('sends TinyFish searches as a GET with X-API-Key and keeps results that have a URL', async () => {
+    const { client, requests } = setup(tinyfish, fixture('tinyfish-search-response.json'))
+    const result = await client.execute({
+      ...search('tinyfish'),
+      input: 'a&b/c',
+      config: {
+        apiHost: 'https://service.example/proxy',
+        maxResults: 4,
+        excludeDomains: ['a.com', 'B.com', 'b.com', 'https://c.com/path', '/regex/']
+      }
+    })
+    expect(requests[0].url).toBe('https://service.example/proxy/?query=a%26b%2Fc&exclude_domains=a.com%2Cb.com')
+    expect(requests[0].method).toBe('GET')
+    expect(requests[0].body).toBeUndefined()
+    expect(new Headers(requests[0].headers).get('x-api-key')).toBe('test-key')
+    expect(new Headers(requests[0].headers).get('authorization')).toBeNull()
+    expect(new Headers(requests[0].headers).get('x-tf-client-name')).toBe('cherry-studio')
+    expect(result.results).toEqual([
+      {
+        title: 'TinyFish Title',
+        content: 'TinyFish Snippet',
+        url: 'https://tinyfish.example/result',
+        sourceInput: 'a&b/c'
+      },
+      {
+        title: 'no-title.example',
+        content: 'No title',
+        url: 'https://no-title.example/page',
+        sourceInput: 'a&b/c'
+      }
+    ])
+  })
+
+  it('caps the TinyFish exclude_domains list at 1,000 characters on a domain boundary', async () => {
+    const { client, requests } = setup(tinyfish, fixture('tinyfish-search-response.json'))
+    const domains = Array.from({ length: 100 }, (_, i) => `site${String(i).padStart(3, '0')}.example`)
+    await client.execute({
+      ...search('tinyfish'),
+      config: { apiHost: 'https://service.example/proxy', maxResults: 4, excludeDomains: domains }
+    })
+    const sent = new URL(requests[0].url).searchParams.get('exclude_domains')!
+    expect(sent.length).toBeLessThanOrEqual(1000)
+    expect(sent.split(',')).toEqual(domains.slice(0, sent.split(',').length))
+    expect(sent.split(',').length).toBe(62)
+  })
+
+  it('limits TinyFish search results to maxResults', async () => {
+    const { client } = setup(tinyfish, fixture('tinyfish-search-response.json'))
+    const result = await client.execute({
+      ...search('tinyfish'),
+      config: { apiHost: 'https://service.example/proxy', maxResults: 1 }
+    })
+    expect(result.results.map((item) => item.url)).toEqual(['https://tinyfish.example/result'])
+  })
+
+  it('posts TinyFish fetches as markdown and uses the final URL', async () => {
+    const { client, requests } = setup(tinyfish, fixture('tinyfish-fetch-response.json'))
+    const result = await client.execute({
+      ...search('tinyfish'),
+      capability: 'fetchUrls',
+      input: ' https://tinyfish.example/page '
+    })
+    expect(requests[0].url).toBe('https://service.example/proxy/')
+    expect(requests[0].method).toBe('POST')
+    expect(JSON.parse(requests[0].body!)).toEqual({ urls: ['https://tinyfish.example/page'], format: 'markdown' })
+    expect(new Headers(requests[0].headers).get('x-api-key')).toBe('test-key')
+    expect(new Headers(requests[0].headers).get('x-tf-client-name')).toBe('cherry-studio')
+    expect(result.results).toEqual([
+      {
+        title: 'TinyFish Page',
+        content: '# TinyFish Page\n\nPage body.',
+        url: 'https://tinyfish.example/page/',
+        sourceInput: ' https://tinyfish.example/page '
+      }
+    ])
+  })
+
+  it('reports a TinyFish per-URL fetch failure as a provider error', async () => {
+    const body = JSON.stringify({
+      results: [],
+      errors: [{ url: 'https://tinyfish.example/missing', error: 'page_not_found', status: 404 }]
+    })
+    const { client } = setup(tinyfish, body)
+    await expect(
+      client.execute({ ...search('tinyfish'), capability: 'fetchUrls', input: 'https://tinyfish.example/missing' })
+    ).rejects.toMatchObject({ code: 'page_fetch_failed', providerCode: 'page_not_found' })
   })
 
   it('posts DeepSeek search calls and prefers the model-facing summary', async () => {

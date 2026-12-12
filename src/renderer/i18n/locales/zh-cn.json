@@ -6845,6 +6845,7 @@
   "settings.tool.websearch.provider_description.serply": "Serply 搜索 API，以结构化 JSON 返回 Google 搜索结果，适用于 AI 应用。",
   "settings.tool.websearch.provider_description.stepfun": "StepFun",
   "settings.tool.websearch.provider_description.tavily": "专为 LLM 优化的搜索引擎。",
+  "settings.tool.websearch.provider_description.tinyfish": "TinyFish 网页搜索与页面抓取 API，适用于 AI 智能体，可将 JavaScript 渲染的页面转换为干净的 Markdown。",
   "settings.tool.websearch.provider_description.yuanbao": "腾讯元宝搜索 API，需配置服务 API Key。结果数量为上限，服务实际返回可能更少。",
   "settings.tool.websearch.provider_description.zhipu": "智谱 GLM Web Search，提供联网搜索与实时信息检索。",
   "settings.tool.websearch.providers": "服务商",
