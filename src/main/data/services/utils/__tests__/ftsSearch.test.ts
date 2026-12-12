@@ -69,6 +69,29 @@ describe('searchWithCursor', () => {
     expect(result.items).toEqual([{ id: 'comparison', createdAt: 100, snippet: text }])
   })
 
+  it('retains an email autolink candidate and displays the address without brackets', () => {
+    const row = {
+      id: 'email-autolink',
+      createdAt: 100,
+      searchableText: 'Contact <314qa@example.invalid> if 41<42 and demand > 10.'
+    }
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: '314qa@example.invalid',
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
+      getSearchableText: (candidate) => candidate.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (candidate, { snippet }) => ({
+        item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
+        sort: { createdAt: candidate.createdAt, id: candidate.id }
+      })
+    })
+
+    expect(result.items).toEqual([
+      { id: 'email-autolink', createdAt: 100, snippet: 'Contact 314qa@example.invalid if 41<42 and demand > 10.' }
+    ])
+  })
+
   it('rejects an empty raw cursor before fetching rows', async () => {
     const fetchRows = vi.fn(() => [])
 
