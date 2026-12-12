@@ -259,7 +259,7 @@ const AppShellContent = () => {
       <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col pr-1.5 pb-1.5', isSettingsTabActive && 'pl-1.5')}>
         <main
           data-ui="app.content"
-          className="relative min-h-0 flex-1 overflow-hidden rounded-[12px] border-[0.5px] border-border bg-background">
+          className="relative min-h-0 flex-1 overflow-hidden rounded-[12px] border-[0.5px] border-border bg-(--shell-content-surface)">
           {/* Route Tabs: Only render non-dormant tabs */}
           <ResourceViewSourceProvider>
             {tabs
@@ -299,7 +299,7 @@ const AppShellContent = () => {
         data-ui="app.shell"
         className={cn(
           'flex h-screen w-screen flex-row overflow-hidden text-foreground',
-          isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar'
+          isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
         )}>
         {!isSettingsTabActive && <Sidebar isFullscreen={isFullscreen} />}
         {contentColumn}
@@ -312,13 +312,13 @@ const AppShellContent = () => {
       data-ui="app.shell"
       className={cn(
         'relative flex h-screen w-screen flex-row overflow-hidden text-foreground',
-        isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar'
+        isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
       )}>
       {!isFullscreen && (
         <div
           aria-hidden="true"
           data-testid="macos-traffic-light-drag-region"
-          className="pointer-events-none absolute top-0 left-0 h-11 w-[env(titlebar-area-x)] [-webkit-app-region:drag]"
+          className="pointer-events-none absolute top-0 left-0 h-(--app-top-chrome-height) w-[env(titlebar-area-x)] [-webkit-app-region:drag]"
         />
       )}
       {!isSettingsTabActive && (
@@ -327,7 +327,7 @@ const AppShellContent = () => {
             <div
               aria-hidden="true"
               data-testid="macos-traffic-light-spacer"
-              className="h-11 shrink-0 [-webkit-app-region:drag]"
+              className="h-(--app-top-chrome-height) shrink-0 [-webkit-app-region:drag]"
             />
           )}
           <Sidebar isFullscreen={isFullscreen} />

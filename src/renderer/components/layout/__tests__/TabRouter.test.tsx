@@ -53,7 +53,7 @@ vi.mock('@renderer/routeTree.gen', async () => {
       path,
       component: Page,
       validateSearch: (search) => search,
-      beforeLoad: () => (path === '/app/agents' ? knobs.pending : undefined)
+      beforeLoad: () => knobs.pending
     })
   )
   return { routeTree: root.addChildren(routes) }
@@ -232,9 +232,9 @@ describe('TabRouter', () => {
     const { rerender } = render(<TabRouter tab={tab('route-tab', '/a')} isActive onUrlChange={onUrlChange} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Navigate internally' }))
     await waitFor(() => expect(screen.getByTestId('router-provider')).toHaveAttribute('data-router-url', '/app/chat'))
-    expect(screen.queryByTestId('tab-route-transition-cover')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Navigate internally' })).toBeVisible()
     rerender(<TabRouter tab={tab('route-tab', '/app/chat')} isActive onUrlChange={onUrlChange} />)
-    expect(screen.queryByTestId('tab-route-transition-cover')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Navigate internally' })).toBeVisible()
   })
 
   it('shows the latest external-store value after a hidden tab becomes visible', async () => {
@@ -363,25 +363,22 @@ describe('TabRouter', () => {
     )
   })
 
-  it('quietly covers the outgoing page while an external retarget is unresolved', async () => {
-    const { rerender } = render(
-      <TabRouter tab={tab('route-tab', '/app/mini-app/claude')} isActive onUrlChange={() => {}} />
-    )
+  it('hides the previous page while a new route in the same slot loads, then reveals the destination', async () => {
+    knobs.renderPage = (url) => <button type="button">{url}</button>
+    const { rerender } = render(<TabRouter tab={tab('route-tab', '/a')} isActive onUrlChange={() => {}} />)
+    const previous = await screen.findByRole('button', { name: '/a' })
+    expect(previous).toBeVisible()
 
-    await screen.findByTestId('router-provider')
     let resolve!: () => void
     knobs.pending = new Promise<void>((done) => {
       resolve = done
     })
 
-    rerender(<TabRouter tab={tab('route-tab', '/app/agents')} isActive onUrlChange={() => {}} />)
-
-    expect(screen.getByTestId('tab-route-transition-cover')).toHaveClass('bg-card')
-    expect(screen.queryByText('Loading destination')).not.toBeInTheDocument()
+    rerender(<TabRouter tab={tab('route-tab', '/b')} isActive onUrlChange={() => {}} />)
+    expect(previous).not.toBeVisible()
 
     await act(async () => resolve())
-    await waitFor(() => expect(screen.queryByTestId('tab-route-transition-cover')).not.toBeInTheDocument())
-    expect(screen.getByTestId('router-provider')).toHaveAttribute('data-router-url', '/app/agents')
+    await waitFor(() => expect(screen.getByRole('button', { name: '/b' })).toBeVisible())
   })
 })
 
@@ -429,7 +426,7 @@ describe('TabRouter primary route keep-alive', () => {
     rerender(<TabRouter tab={tab('main-tab', '/app/chat')} isActive onUrlChange={onUrlChange} />)
 
     await waitFor(() => expect(onUrlChange).toHaveBeenCalledWith('/app/chat?topicId=t1'))
-    expect(screen.queryByTestId('tab-route-transition-cover')).not.toBeInTheDocument()
+    expect(chatIncButton).toBeVisible()
     expect(screen.getByTestId('probe-chat')).toHaveAttribute('data-count', '1')
     expect(chatSlotRoot?.style.display).not.toBe('none')
   })

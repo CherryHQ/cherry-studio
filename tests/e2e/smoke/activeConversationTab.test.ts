@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { isAbsolute, parse, relative, sep } from 'node:path'
 
 import { type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
+import sharp from 'sharp'
 
 import en from '../../../src/renderer/i18n/locales/en-us.json'
 import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
@@ -12,6 +13,9 @@ import { closeElectronApp, expect, launchSmokeElectron, test as base } from './f
 const ALPHA = 'Active tab Alpha'
 const BETA = 'Active tab Beta'
 const strip = (page: Page) => page.locator('[data-ui~="app.tab-bar"]')
+const contentPane = (page: Page) => page.locator('main[data-ui~="app.content"]')
+const sidebarEntry = (page: Page, name: string) =>
+  page.locator('[data-ui~="app.sidebar"]').getByRole('button', { name, exact: true }).and(page.locator('button'))
 const tab = (page: Page, name: string) => page.locator(`[data-ui~="app.tab-bar"] [data-tab-id][aria-label="${name}"]`)
 const topicRow = (page: Page, name: string) =>
   page
@@ -129,17 +133,34 @@ async function expectTabState(button: Locator, selected: boolean, opaque: boolea
 }
 
 async function expectSelection(page: Page, selected: string, opaque: boolean) {
+  const contentTop = await contentPane(page).evaluate((el) => el.getBoundingClientRect().top)
   for (const name of [ALPHA, BETA]) {
     const button = tab(page, name)
     await expectTabState(button, name === selected, opaque)
-    await expect(button.getByText(name, { exact: true })).toHaveCSS('font-weight', name === selected ? '500' : '400')
+    await expect(button.getByText(name, { exact: true })).toBeVisible()
+    const bottom = await button.evaluate((el) => el.getBoundingClientRect().bottom)
+    if (name === selected) expect(bottom).toBeGreaterThanOrEqual(contentTop)
+    else expect(bottom).toBeLessThan(contentTop)
   }
   const other = selected === ALPHA ? BETA : ALPHA
-  await expect(async () => {
-    expect((await navigationState(tab(page, selected))).surfaceContrast).toBeGreaterThan(
-      (await navigationState(tab(page, other))).surfaceContrast
-    )
-  }).toPass({ timeout: 10_000 })
+  const active = await navigationState(tab(page, selected))
+  const panelColor = await contentPane(page).evaluate((el) => getComputedStyle(el).backgroundColor)
+  await expect(tab(page, selected)).toHaveCSS('background-color', panelColor)
+  expect(active.background).not.toEqual((await navigationState(tab(page, other))).background)
+}
+
+async function expectJoinedTabSurface(page: Page) {
+  const active = strip(page).locator('button[data-tab-id][data-active="true"]')
+  const center = await active.evaluate((el) => el.getBoundingClientRect().left + el.clientWidth / 2)
+  const top = await contentPane(page).evaluate((el) => el.getBoundingClientRect().top)
+  // Sample the empty strip below the label and above the controls, including the window alpha.
+  const sample = await page.screenshot({
+    clip: { x: Math.floor(center), y: Math.floor(top) - 4, width: 1, height: 12 },
+    scale: 'css'
+  })
+  const { channels } = await sharp(sample).stats()
+  const title = await active.getAttribute('aria-label')
+  for (const { min, max } of channels) expect(max - min, `Surface mismatch at ${title}`).toBeLessThanOrEqual(2)
 }
 
 async function expectDraft(page: Page, text: string) {
@@ -176,8 +197,7 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
 }
 
 async function enterChat(page: Page) {
-  const sidebar = page.locator('[data-ui~="app.sidebar"]')
-  const chatEntry = sidebar.getByRole('button', { name: en['title.chat'], exact: true }).and(page.locator('button'))
+  const chatEntry = sidebarEntry(page, en['title.chat'])
   await expect(chatEntry).toHaveCount(1)
   await chatEntry.click()
   await expect(page.locator('[data-ui~="chat.view"]').filter({ visible: true })).toBeVisible()
@@ -269,7 +289,17 @@ for (const style of ['opaque', 'transparent'] as const) {
       expect(seeded[0].id).not.toBe(seeded[1].id)
       await page.reload()
       await expect(page.locator('[data-ui~="app.content"]').first()).toBeVisible({ timeout: 60_000 })
+      await sidebarEntry(page, en['title.launchpad']).click()
+      await expect(page.getByRole('heading', { name: en['launchpad.apps'], exact: true })).toBeVisible()
+      await expectJoinedTabSurface(page)
+      await page.getByRole('button', { name: en['title.notes'], exact: true }).and(page.locator('button')).click()
+      await expect(page.locator('[data-ui~="notes.view"]')).toBeVisible()
+      await expectJoinedTabSurface(page)
+      await sidebarEntry(page, en['translate.title']).click()
+      await expect(page.locator('[data-ui~="translate.view"]')).toBeVisible()
+      await expectJoinedTabSurface(page)
       await enterChat(page)
+      await expectJoinedTabSurface(page)
       await resizeGlobalSidebar(page, 6)
       await revealTopics(page)
       await topicRow(page, ALPHA).click()
@@ -322,7 +352,6 @@ for (const style of ['opaque', 'transparent'] as const) {
       await revealGlobalSidebar(page)
       const sidebar = page.locator('[data-ui~="app.sidebar"] [aria-current="page"]')
       const sidebarState = await navigationState(sidebar)
-      expect(sidebarState.background).toEqual(activeTabState.background)
       expect(sidebarState.foreground).toBe(activeTabState.foreground)
       await page.keyboard.press('Tab')
       await sidebar.focus()

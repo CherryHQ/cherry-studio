@@ -104,7 +104,8 @@ function Frame({ className, presentation = 'left-panel', active = true, ref, ...
           data-resource-list-presentation={presentation}
           data-resource-list-variant={meta.variant}
           className={cn(
-            'flex min-h-0 flex-1 flex-col overflow-hidden bg-background p-1.5 text-foreground',
+            'flex min-h-0 flex-1 flex-col overflow-hidden p-1.5 text-foreground',
+            presentation === 'right-panel' && 'bg-background',
             presentationClassNames.frame,
             className
           )}

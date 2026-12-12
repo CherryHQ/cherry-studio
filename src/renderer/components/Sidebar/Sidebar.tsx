@@ -298,7 +298,7 @@ export function Sidebar({
       className={cn(
         'shell-navigation group/sidebar relative z-20 flex h-full shrink-0 select-none flex-col',
         windowDragClassName,
-        isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar'
+        isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
       )}>
       {header}
       {/* Search */}

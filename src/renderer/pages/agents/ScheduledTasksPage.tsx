@@ -133,7 +133,7 @@ export default function ScheduledTasksPage() {
     if (!open) requestAnimationFrame(() => triggerRef.current?.focus())
   }
   const pane = (
-    <ConversationNavigationPane className="border-r-[0.5px] border-border bg-background p-1.5 text-foreground">
+    <ConversationNavigationPane className="border-r-[0.5px] border-border p-1.5 text-foreground">
       <ResourceList.Header>
         <ResourceList.HeaderItem
           ref={triggerRef}

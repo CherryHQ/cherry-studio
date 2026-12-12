@@ -191,19 +191,17 @@ const TabRouteSlot = ({
           {/* This slot's content root is the portal target for overlays and PageSidePanel
             scoped to the slot (`relative` anchors the scoped panel's absolute layout), so a
             hidden tab or keep-alive route keeps its open surface hidden with its owning root. */}
-          <div ref={captureTabPortalContainer} className="relative flex h-full min-h-0 w-full flex-1 flex-col">
+          <div
+            ref={captureTabPortalContainer}
+            className="relative flex h-full min-h-0 w-full flex-1 flex-col"
+            inert={isResolving}
+            // Keep the route measurable while the pane supplies the only background during navigation.
+            style={{ visibility: isResolving ? 'hidden' : undefined }}>
             <PortalContainerProvider container={tabPortalContainer}>
               <DialogPortalContainerProvider container={tabPortalContainer}>
                 <RouterProvider router={router} />
               </DialogPortalContainerProvider>
             </PortalContainerProvider>
-            {isResolving && (
-              <div
-                data-testid="tab-route-transition-cover"
-                className="absolute inset-0 z-50 bg-card"
-                aria-hidden="true"
-              />
-            )}
           </div>
         </TabIdProvider>
       </Activity>
