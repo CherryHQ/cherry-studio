@@ -95,6 +95,14 @@ describe('Chart pie empty state', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
+  it('lets the caller provide its own empty state without announcing a blank status', () => {
+    render(<Chart type="pie" ariaLabel="Spending" data={data} emptyLabel="" />)
+
+    deselectAll()
+
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('keeps the prompt across controlled timeline changes while every category is deselected (#27062)', () => {
     function DailyPie() {
       const [currentIndex, setCurrentIndex] = useState(0)
