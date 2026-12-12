@@ -3533,6 +3533,33 @@ describe('AgentSessionRuntimeService', () => {
       expect(interactive.getMcpInteractionHost('session-1')).toBeUndefined()
     })
 
+    it.each([
+      ['interactive work that reports back', false, undefined, true],
+      ['interactive detached commands', false, false, false],
+      ['headless work', true, undefined, false]
+    ] as const)('holds headless admission for %s until it drains', (_, headless, awaitingReply, held) => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn({ ...baseTurnInput, headless })
+      const entry = getEntry(service)
+      entry.connection = { close: vi.fn(), send: vi.fn(), events: [] }
+      const idle = vi.fn()
+      service.onRuntimeIdle(idle)
+      ;(service as any).handleRuntimeEvent(entry, {
+        type: 'background-work-state',
+        active: true,
+        ...(awaitingReply !== undefined && { awaitingReply })
+      })
+      service.markTurnTerminal('session-1', 'success')
+      expect(service.isSessionBusy('session-1')).toBe(false)
+      expect(service.isSessionBusyForHeadless('session-1')).toBe(held)
+
+      idle.mockClear()
+      ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: false })
+      expect(service.isSessionBusyForHeadless('session-1')).toBe(false)
+      expect(idle).toHaveBeenCalledWith({ sessionId: 'session-1' })
+      void service.closeSession('session-1')
+    })
+
     it('republishes the membership snapshot as session-scoped status', () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
@@ -3890,7 +3917,9 @@ describe('AgentSessionRuntimeService', () => {
           origin: { kind: 'background-work' },
           sourceToolCallIds: ['B']
         })
-        expect(entry.currentTurn.runId).toBe(messageId)
+        // An interactive result opens its own row rather than reopening the owner or the latest reply.
+        expect([messageId, 'latest-reply']).not.toContain(entry.currentTurn.runId)
+        expect(entry.currentTurn.continuesRow).toBeUndefined()
       })
     })
 

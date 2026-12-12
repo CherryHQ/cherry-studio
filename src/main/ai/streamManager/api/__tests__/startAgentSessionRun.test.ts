@@ -25,9 +25,10 @@ const prepareDispatchMock = vi.fn((primary: StreamListener, req: { topicId: stri
   })
 })
 
-const { sessionGetById, runtimeBusy } = vi.hoisted(() => ({
+const { sessionGetById, runtimeBusy, runtimeBusyForHeadless } = vi.hoisted(() => ({
   sessionGetById: vi.fn(),
-  runtimeBusy: vi.fn(() => false)
+  runtimeBusy: vi.fn(() => false),
+  runtimeBusyForHeadless: vi.fn(() => false)
 }))
 
 vi.mock('../../context/AgentChatContextProvider', () => ({
@@ -43,7 +44,8 @@ vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
       if (name === 'AiStreamManager') return managerHolder.current
-      if (name === 'AgentSessionRuntimeService') return { isSessionBusy: runtimeBusy }
+      if (name === 'AgentSessionRuntimeService')
+        return { isSessionBusy: runtimeBusy, isSessionBusyForHeadless: runtimeBusyForHeadless }
       throw new Error(`startAgentSessionRun.test: unexpected application.get('${name}')`)
     }
   }
@@ -70,6 +72,7 @@ describe('startAgentSessionRun — per-topic dispatch serialization', () => {
     prepareDispatchMock.mockClear()
     sessionGetById.mockReset().mockReturnValue({ agentId: 'agent-1' })
     runtimeBusy.mockReset().mockReturnValue(false)
+    runtimeBusyForHeadless.mockReset().mockReturnValue(false)
 
     const Ctor = AiStreamManager as unknown as new () => ManagerInstance
     const manager = new Ctor()
@@ -159,6 +162,26 @@ describe('startAgentSessionRun — per-topic dispatch serialization', () => {
     expect(prepareDispatchMock).not.toHaveBeenCalled()
     expect(sendSpy).not.toHaveBeenCalled()
   })
+
+  it.each([
+    [true, { mode: 'not-started', reason: 'busy' }],
+    [false, { mode: 'started' }]
+  ] as const)(
+    'holds an idle-only run back for interactive background work only when headless (%s)',
+    async (headless, expected) => {
+      runtimeBusyForHeadless.mockReturnValue(true)
+      const run = startAgentSessionRun({
+        sessionId: 's',
+        userParts: [text('scheduled')],
+        listeners: [listener('task')],
+        headless,
+        requireIdle: { expectedAgentId: 'agent-1' }
+      })
+      await flush()
+      prepareResolvers[0]?.()
+      await expect(run).resolves.toEqual(expected)
+    }
+  )
 
   it('waits for the previous terminal dispatch to settle before checking liveness', async () => {
     const manager = managerHolder.current as ManagerInstance

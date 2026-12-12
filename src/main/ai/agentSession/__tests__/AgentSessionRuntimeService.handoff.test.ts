@@ -143,7 +143,8 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
         if (blockClose) await closeGate.promise
         queue.close()
       },
-      reconcile: async () => 'current',
+      // Pi Durable rebuilds on a model change.
+      reconcile: async ({ modelId }) => (modelId === 'test::model' ? 'current' : 'rebuild'),
       retainWhileIdle: true
     })
   })
@@ -302,6 +303,21 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
   }
 }
 
+function assistantRows() {
+  return dbh.db
+    .select()
+    .from(agentSessionMessageTable)
+    .all()
+    .filter((row) => row.role === 'assistant')
+}
+
+function texts(id: string) {
+  return messages
+    .getSessionMessage('root', id)
+    .data.parts?.filter((part) => part.type === 'text')
+    .map((part) => part.text)
+}
+
 function failReplyWrites() {
   dbh.sqlite.exec(
     "CREATE TRIGGER fail_reply BEFORE INSERT ON agent_session_message WHEN NEW.role = 'assistant' AND NOT EXISTS (SELECT 1 FROM agent_session_message WHERE id = NEW.id) BEGIN SELECT RAISE(ABORT, 'reply insert rejected'); END"
@@ -364,13 +380,16 @@ it('preserves wake content received before stream attachment and after the last 
   await f.emit({ type: 'turn-complete' })
   const { finalMessage } = await finishWake()
   const report = { type: 'text', text: 'First second last', state: 'done' }
+  const wake = f.starts[0].request.messageId!
+  expect(wake).not.toBe(f.replyB.id)
   expect(finalMessage?.parts).toContainEqual(report)
-  expect(messages.getSessionMessage('root', f.replyB.id).data.parts).toContainEqual(report)
+  expect(messages.getSessionMessage('root', wake).data.parts).toContainEqual(report)
+  expect(messages.getSessionMessage('root', f.replyB.id).data.parts).not.toContainEqual(report)
   expect(f.sent).toEqual([f.user.id])
 })
 
 it.each([false, true])(
-  'appends a command notification without resending input or losing earlier charges (persistence blocked: %s)',
+  'opens its own row for a command notification without resending input or losing earlier charges (persistence blocked: %s)',
   async (blocked) => {
     const f = await fixture()
     const finish = f.openB()
@@ -395,48 +414,37 @@ it.each([false, true])(
     f.persistenceGate.resolve()
     await finish()
     await vi.waitFor(() => expect(f.starts).toHaveLength(1))
-    expect(f.starts[0].request.messageId).toBe(f.replyB.id)
-    expect(
-      messages
-        .getSessionMessage('root', f.replyB.id)
-        .data.parts?.some((part) => part.type === 'text' && part.text === 'Command started')
-    ).toBe(true)
+    const wake = f.starts[0].request.messageId!
+    expect(wake).not.toBe(f.replyB.id)
+    expect(texts(f.replyB.id)).toEqual(['Command started'])
     const finishWake = f.open(f.starts[0])
     await f.project('command-summary', 'Command finished')
-    expect(
-      messages
-        .getSessionMessage('root', f.replyB.id)
-        .data.parts?.filter((part) => part.type === 'text')
-        .map((part) => part.text)
-    ).toEqual(['Command started', 'Command finished'])
+    expect(texts(wake)).toEqual(['Command finished'])
     await f.emit({ type: 'response-start', responseId: 'command-summary-response' })
     f.record('command-summary-response')
     f.record('command-summary-response')
     await f.emit({ type: 'turn-complete' })
     await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
     await finishWake()
-    const rows = dbh.db
-      .select()
-      .from(agentSessionMessageTable)
-      .all()
-      .filter((row) => row.role === 'assistant')
-    expect(rows.map((row) => row.id)).toEqual([f.replyB.id])
-    expect(
-      messages
-        .getSessionMessage('root', f.replyB.id)
-        .data.parts?.filter((part) => part.type === 'text')
-        .map((part) => part.text)
-    ).toEqual(['Command started', 'Command finished'])
+    expect(assistantRows().map((row) => [row.id, row.parentId])).toEqual([
+      [f.replyB.id, f.user.id],
+      [wake, f.replyB.id]
+    ])
+    expect(texts(f.replyB.id)).toEqual(['Command started'])
+    expect(texts(wake)).toEqual(['Command finished'])
     const charges = dbh.db.select().from(aiUsageRecordTable).all()
-    expect(charges.map((row) => row.requestId).sort()).toEqual(['command-launch-response', 'command-summary-response'])
-    expect(charges.every((row) => row.messageId === f.replyB.id)).toBe(true)
+    expect(charges.map((row) => [row.requestId, row.messageId]).sort()).toEqual([
+      ['command-launch-response', f.replyB.id],
+      ['command-summary-response', wake]
+    ])
     expect(messages.getSessionMessage('root', f.replyB.id).messageSnapshot).toEqual(snapshot)
+    expect(messages.getSessionMessage('root', wake).messageSnapshot).toEqual(snapshot)
     expect(f.sent).toEqual([f.user.id])
   }
 )
 
 it.each(['before-admission', 'after-admission'] as const)(
-  'keeps two user replies across a background notification %s without inserting a third reply',
+  'keeps two user replies across a background notification %s and opens a third row for it',
   async (boundary) => {
     const f = await fixture()
     const finishFirst = f.openB()
@@ -486,7 +494,8 @@ it.each(['before-admission', 'after-admission'] as const)(
     })
     f.suspended.resolve()
     await vi.waitFor(() => expect(f.starts).toHaveLength(1))
-    expect(f.starts[0].request.messageId).toBe(boundary === 'before-admission' ? f.replyB.id : reply.id)
+    const wake = f.starts[0].request.messageId!
+    expect([f.replyB.id, reply.id]).not.toContain(wake)
     const finishWake = f.open(f.starts[0])
     await f.project('completion', 'BACKGROUND_FINISHED')
     await f.emit({ type: 'turn-complete' })
@@ -501,34 +510,20 @@ it.each(['before-admission', 'after-admission'] as const)(
       await f.emit({ type: 'turn-complete' })
       await finishSecond()
     }
-    const text = (id: string) =>
-      messages
-        .getSessionMessage('root', id)
-        .data.parts?.filter((part) => part.type === 'text')
-        .map((part) => part.text)
-    expect(text(f.replyB.id)).toEqual(
-      boundary === 'before-admission' ? ['FIRST_STARTED', 'BACKGROUND_FINISHED'] : ['FIRST_STARTED']
-    )
-    expect(text(reply.id)).toEqual(
-      boundary === 'after-admission' ? ['SECOND_ANSWER', 'BACKGROUND_FINISHED'] : ['SECOND_ANSWER']
-    )
-    expect(
-      dbh.db
-        .select()
-        .from(agentSessionMessageTable)
-        .all()
-        .filter((row) => row.role === 'assistant')
-    ).toHaveLength(2)
-    expect(dbh.db.select().from(agentSessionTable).get()?.activeNodeId).toBe(reply.id)
+    expect(texts(f.replyB.id)).toEqual(['FIRST_STARTED'])
+    expect(texts(reply.id)).toEqual(['SECOND_ANSWER'])
+    expect(texts(wake)).toEqual(['BACKGROUND_FINISHED'])
+    expect(assistantRows().find((row) => row.id === wake)?.parentId).toBe(reply.id)
+    expect(dbh.db.select().from(agentSessionTable).get()?.activeNodeId).toBe(wake)
     expect(f.sent).toEqual([f.user.id, user.id])
     expect(f.service.isSessionBusy('root')).toBe(false)
   }
 )
 
 it.each([false, true])(
-  'persists launch, progress and final background summaries in one reply (resident command: %s)',
+  'persists launch, progress and final background summaries in one headless reply (resident command: %s)',
   async (commandRemains) => {
-    const f = await fixture()
+    const f = await fixture({ headless: true })
     const finish = f.openB()
     await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
     await f.project('launch', 'Delegated review', ['spawn-a', 'spawn-b'])
@@ -585,11 +580,172 @@ it.each([false, true])(
   }
 )
 
-// A background wake never creates a second product reply, even when native provenance is incomplete.
+it('settles an interactive launching reply and opens one bottom row per background result', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a', 'spawn-b'])
+  await f.emit({ type: 'response-start', responseId: 'launch-response' })
+  f.record('launch-response')
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: ['spawn-a', 'spawn-b'] } })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  expect(f.service.isSessionBusy('root')).toBe(false)
+  const wakes: string[] = []
+  for (const [index, call] of ['spawn-a', 'spawn-b'].entries()) {
+    await f.emit({
+      type: 'autonomous-turn-state',
+      state: 'started',
+      origin: { kind: 'background-work' },
+      sourceToolCallIds: [call]
+    })
+    await vi.waitFor(() => expect(f.starts).toHaveLength(index + 1))
+    const finishWake = f.open(f.starts[index])
+    await f.project(`summary-${index}`, index === 0 ? 'First reviewer finished' : 'Final summary')
+    await f.emit({ type: 'response-start', responseId: `summary-response-${index}` })
+    f.record(`summary-response-${index}`)
+    await f.emit({ type: 'turn-complete' })
+    await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+    await f.emit({ type: 'background-results', result: { status: 'confirmed', value: index === 0 ? ['spawn-b'] : [] } })
+    await finishWake()
+    wakes.push(f.starts[index].request.messageId!)
+  }
+  await f.emit({ type: 'background-work-state', active: false })
+  expect(texts(f.replyB.id)).toEqual(['Delegated review'])
+  expect(wakes.map(texts)).toEqual([['First reviewer finished'], ['Final summary']])
+  expect(assistantRows().map((row) => [row.id, row.parentId])).toEqual([
+    [f.replyB.id, f.user.id],
+    [wakes[0], f.replyB.id],
+    [wakes[1], wakes[0]]
+  ])
+  expect(dbh.db.select().from(agentSessionTable).get()?.activeNodeId).toBe(wakes[1])
+  const charges = dbh.db.select().from(aiUsageRecordTable).all()
+  expect(charges.map((charge) => [charge.requestId, charge.messageId]).sort()).toEqual([
+    ['launch-response', f.replyB.id],
+    ['summary-response-0', wakes[0]],
+    ['summary-response-1', wakes[1]]
+  ])
+  expect(f.failures).toEqual([])
+  expect(f.sent).toEqual([f.user.id])
+  expect(f.service.isSessionBusy('root')).toBe(false)
+})
+
+it('records the waking connection model on a background result row while a model switch waits for its rebuild', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a'])
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: ['spawn-a'] } })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::other',
+      providerId: 'test',
+      modelId: 'other',
+      name: 'Other',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a1'
+    })
+    .run()
+  dbh.db.update(agentSessionTable).set({ model: 'test::other' }).where(eq(agentSessionTable.id, 'root')).run()
+  const switched: MessageSnapshot = { ...snapshot, model: { id: 'other', name: 'Other', provider: 'test' } }
+  const followup = messages.saveMessage({
+    sessionId: 'root',
+    parentId: f.replyB.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Follow-up' }] } }
+  })
+  const followupReply = messages.saveMessage({
+    sessionId: 'root',
+    parentId: followup.id,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] }, messageSnapshot: switched }
+  })
+  const handle = f.service.beginTurn({
+    sessionId: 'root',
+    topicId: 'agent-session:root',
+    agentId: 'agent',
+    agentType: 'pi-durable',
+    modelId: 'test::other',
+    assistantMessageId: followupReply.id,
+    traceId: 'b'.repeat(32),
+    userMessage: followup,
+    messageSnapshot: switched
+  })
+  void f.open({
+    request: {
+      conversation: { id: 'root', topicId: 'agent-session:root' },
+      trigger: 'submit-message',
+      messageId: followupReply.id,
+      runtime: { kind: 'agent-session', sessionId: 'root', turnId: handle.turnId }
+    },
+    abortController: handle.abortController,
+    listeners: handle.listeners
+  })
+
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    sourceToolCallIds: ['spawn-a']
+  })
+  f.suspended.resolve()
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  const finishWake = f.open(f.starts[0])
+  await f.project('summary', 'Reviewer finished')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finishWake()
+
+  // The follow-up still waits: the connection that wrote the result runs the launch model.
+  expect(f.sent).toEqual([f.user.id])
+  const wake = messages.getSessionMessage('root', f.starts[0].request.messageId!)
+  expect(texts(wake.id)).toEqual(['Reviewer finished'])
+  expect(wake.modelId).toBe('test::model')
+  expect(wake.messageSnapshot).toEqual(snapshot)
+})
+
+it('keeps a background task running after its launching row is deleted and opens its result at the bottom', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn'])
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  messages.deleteSessionMessage('root', f.replyB.id)
+
+  await f.emit({
+    type: 'background-task-event',
+    data: { event: 'notification', taskId: 'task', toolUseId: 'spawn', status: 'completed', isBackgrounded: true }
+  })
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    sourceToolCallIds: ['spawn']
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  const finishWake = f.open(f.starts[0])
+  await f.project('summary', 'Review finished')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finishWake()
+  const wake = f.starts[0].request.messageId!
+  expect(assistantRows().map((row) => [row.id, row.parentId])).toEqual([[wake, f.user.id]])
+  expect(texts(wake)).toEqual(['Review finished'])
+  expect(f.failures).toEqual([])
+})
+
+// A headless background wake never creates a second product reply, even when native provenance is incomplete.
 it.each([undefined, ['previous-call'], ['current-call', 'previous-call']])(
-  'keeps a notification with sources %j in the existing admitted reply',
+  'keeps a notification with sources %j in the existing admitted headless reply',
   async (sourceToolCallIds) => {
-    const f = await fixture()
+    const f = await fixture({ headless: true })
     const finish = f.openB()
     await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
     await f.project('current-launch', 'CURRENT_LAUNCH', ['current-call'])
