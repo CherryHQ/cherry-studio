@@ -52,6 +52,7 @@ function createWindowManager() {
 
 describe('ComposerFollowupQueueService', () => {
   const topicId = 'topic-1'
+  const agentTopicId = 'agent-session:session-1'
   const cacheService = application.get('CacheService')
   let service: ComposerFollowupQueueService
   let dispatch: ReturnType<typeof vi.fn>
@@ -86,40 +87,40 @@ describe('ComposerFollowupQueueService', () => {
     ;(service as unknown as { onInit(): void }).onInit()
   })
 
-  function completeTurn() {
-    cacheService.setShared(`topic.stream.statuses.${topicId}`, {
+  function completeTurn(targetTopicId: string = topicId) {
+    cacheService.setShared(`topic.stream.statuses.${targetTopicId}`, {
       status: 'done',
       turnId: 'turn-1',
       activeExecutions: [],
       awaitingApprovalAnchors: [],
       lastCompletedAt: Date.now()
     })
-    statusListeners.get(`topic.stream.statuses.${topicId}`)?.(
-      cacheService.getShared(`topic.stream.statuses.${topicId}`)
+    statusListeners.get(`topic.stream.statuses.${targetTopicId}`)?.(
+      cacheService.getShared(`topic.stream.statuses.${targetTopicId}`)
     )
   }
 
-  function failTurn() {
-    cacheService.setShared(`topic.stream.statuses.${topicId}`, {
+  function failTurn(targetTopicId: string = topicId, awaitingApprovalAnchors: any[] = []) {
+    cacheService.setShared(`topic.stream.statuses.${targetTopicId}`, {
       status: 'error',
       turnId: 'turn-1',
       activeExecutions: [],
-      awaitingApprovalAnchors: []
+      awaitingApprovalAnchors
     })
-    statusListeners.get(`topic.stream.statuses.${topicId}`)?.(
-      cacheService.getShared(`topic.stream.statuses.${topicId}`)
+    statusListeners.get(`topic.stream.statuses.${targetTopicId}`)?.(
+      cacheService.getShared(`topic.stream.statuses.${targetTopicId}`)
     )
   }
 
-  function abortTurn() {
-    cacheService.setShared(`topic.stream.statuses.${topicId}`, {
+  function abortTurn(targetTopicId: string = topicId) {
+    cacheService.setShared(`topic.stream.statuses.${targetTopicId}`, {
       status: 'aborted',
       turnId: 'turn-1',
       activeExecutions: [],
       awaitingApprovalAnchors: []
     })
-    statusListeners.get(`topic.stream.statuses.${topicId}`)?.(
-      cacheService.getShared(`topic.stream.statuses.${topicId}`)
+    statusListeners.get(`topic.stream.statuses.${targetTopicId}`)?.(
+      cacheService.getShared(`topic.stream.statuses.${targetTopicId}`)
     )
   }
 
@@ -146,16 +147,43 @@ describe('ComposerFollowupQueueService', () => {
     expect(item.id).toBeTruthy()
   })
 
-  it('drains the queued head when the live turn errors (e.g. 429) instead of starving it', async () => {
-    service.enqueue({ topicId, draft, payload: payload() })
+  it('drains the queued head when the live agent turn errors (e.g. 429) instead of starving it', async () => {
+    service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
 
-    failTurn()
+    failTurn(agentTopicId)
     await flush()
 
     expect(dispatch).toHaveBeenCalledTimes(1)
-    expect(dispatch.mock.calls[0]?.[1]).toMatchObject({ trigger: 'submit-message', topicId })
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
-    expect(service.hasQueuedItems(topicId)).toBe(false)
+    expect(dispatch.mock.calls[0]?.[1]).toMatchObject({ trigger: 'submit-message', topicId: agentTopicId })
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(agentTopicId))).toBeUndefined()
+    expect(service.hasQueuedItems(agentTopicId)).toBe(false)
+  })
+
+  it('does not auto-drain a chat topic when the turn errors (preserves explicit Stop on multi-model error)', async () => {
+    // Multi-model chat aggregates `error` even when the user pressed Stop on a still-streaming
+    // sibling (computeTopicStatus: any error wins unless every exec aborted). Draining chat
+    // `error` would send the queued message after explicit cancellation, so only agent
+    // sessions drain on error.
+    service.enqueue({ topicId, draft, payload: payload() })
+
+    failTurn(topicId)
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(topicId)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toHaveLength(1)
+  })
+
+  it('does not auto-drain an errored agent turn with pending approval anchors', async () => {
+    // Starting a new stream would replace the approval snapshot and reject the pending approval.
+    service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
+
+    failTurn(agentTopicId, [{ executionId: 'p::m', attemptId: 1 }])
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(agentTopicId)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(agentTopicId))?.items).toHaveLength(1)
   })
 
   it('does not auto-drain queued items when the turn is aborted (user Stop stays resendable)', async () => {

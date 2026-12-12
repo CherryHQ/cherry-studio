@@ -6,11 +6,11 @@ Status: implemented
 
 ## 问题
 
-`ComposerFollowupQueueService.maybeDrain` 仅在观察到的 `topic.stream.statuses` 为 `done` 且带有 `lastCompletedAt` 时才自动发送队首。被提供方错误（如 HTTP 429）中断的 Agent 当前轮次会以 `error` 终态结算，而 `error` 不带 `lastCompletedAt`。排队的跟进请求因此饿死：一直留在主进程内存中不被发送，下一次手动发送又与陈旧队列竞态（队列闪烁、多出意外轮次、会话看似卡死，issue #26769）。
+`ComposerFollowupQueueService.maybeDrain`（主进程 Composer 跟进队列，不含 Pi Durable 原生队列）仅在观察到的 `topic.stream.statuses` 为 `done` 且带有 `lastCompletedAt` 时才自动发送队首。被提供方错误（如 HTTP 429）中断的 Agent 会话轮次会以 `error` 终态结算，而 `error` 不会产生新的完成时间戳（仅经由 `ChatStreamLifecycle` 的 `prev.lastCompletedAt` 透传保留旧值）。排队的跟进请求因此饿死：一直留在主进程内存中不被发送，下一次手动发送又与陈旧队列竞态（队列闪烁、多出意外轮次、会话看似卡死，issue #26769）。已连接的 Pi Durable 跟进会绕过 `enqueueFollowup`，不在本次修复范围内；其原生队列在提供方失败后保持排队是预期行为。
 
 ## 决策
 
-`maybeDrain` 把已终态的结算视为可排空：`done` 仍要求 `lastCompletedAt`，而 `error` 不要求。`aborted`（用户停止）永不自动排空，其已持久化的用户行保持可重发，由用户决定。分发失败仍走既有的 `send()` 暂停路径，不会循环重试。
+`maybeDrain` 把已终态的结算视为可排空，但带有守卫：`done` 仍要求 `lastCompletedAt`；`error` 仅对无待审批锚点（`awaitingApprovalAnchors` 为空）的 Agent 会话流（`agent-session:*` 作用域或状态主题）排空。多模型聊天的 `error` 永不自动排空——即使用户已对仍在流式的兄弟模型按下停止，聚合状态仍为 `error`（`computeTopicStatus`），排空会违背显式取消。带待审批的 `error` 也不排空，否则新流会替换审批快照并导致审批响应被拒绝。`aborted`（用户停止）永不自动排空，其已持久化的用户行保持可重发，由用户决定。分发失败仍走既有的 `send()` 暂停路径，不会循环重试。
 
 Agent 运行时 FIFO 在 `turn-terminal: error` 时与成功一样调度排队轮次，因此状态机无需改动；本记录用回归测试锁定该行为。
 
@@ -22,11 +22,11 @@ Agent 运行时 FIFO 在 `turn-terminal: error` 时与成功一样调度排队�
 
 ## 影响
 
-出错的当前轮次现在会按 FIFO 发送队首一次。持续失败的提供方每个排队项呈现一次错误，不再卡住会话。用户停止行为不变。
+出错的 Agent 会话轮次现在会按 FIFO 发送队首一次。聊天主题保持仅 `done` 排空，显式停止永不被违背。持续失败的提供方每个排队项呈现一次错误，不再卡住会话。用户停止行为不变。
 
 ## 验证
 
-- Regression — `pnpm vitest run src/main/ai/__tests__/ComposerFollowupQueueService.test.ts`：`error` 时排空队首，`aborted` 时不自动排空。
-- Regression — `pnpm vitest run src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts -t "live turn errors"`：错误终态仍调度排队轮次排空，并在排空期间保持忙碌。
+- Regression — `pnpm vitest run src/main/ai/__tests__/ComposerFollowupQueueService.test.ts`：Agent 会话 `error` 时排空队首，聊天 `error`、`aborted` 或带审批锚点的 `error` 时不自动排空。
+- Regression — `pnpm vitest run src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts -t "live turn errors"`：错误终态仍调度排队轮次排空，以 `taskIds: ['user-2']` 恰好打开一次新流，并在排空期间保持忙碌。
 - Regression — `pnpm vitest run src/main/ai/streamManager/__tests__/AiStreamManager.test.ts`：192 项通过。
 - Regression — `pnpm vitest run src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts`：251 项通过。

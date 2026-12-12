@@ -2064,6 +2064,11 @@ describe('AgentSessionRuntimeService', () => {
       await new Promise((resolve) => setTimeout(resolve, 0)) // drain completes → fresh live turn
       expect(service.isSessionBusy('session-1')).toBe(true)
       expect(getEntry(service).runtimeState.launch).toEqual({ kind: 'idle' })
+      // The drain must open the next stream for the queued user message, not merely flip busy state:
+      // `turn-stream-attaching` alone would keep the session busy without launching the follow-up.
+      const user2Launches = mocks.startRuntimeTurn.mock.calls.filter((call) => call[0]?.taskIds?.[0] === 'user-2')
+      expect(user2Launches).toHaveLength(1)
+      expect(user2Launches[0][0]).toMatchObject({ taskIds: ['user-2'] })
     })
 
     it('waits for stream persistence before scheduling a queued turn after runtime completion', () => {
