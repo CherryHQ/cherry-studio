@@ -6923,6 +6923,7 @@
   "settings.usage.explore.noBreakdownDescription": "Încearcă un interval mai larg sau un alt furnizor.",
   "settings.usage.explore.noEntries": "Nicio intrare",
   "settings.usage.explore.noEntriesDescription": "Încearcă un interval mai larg sau un alt furnizor.",
+  "settings.usage.explore.noPeriodUsage": "Nu există date de utilizare care să poată fi afișate în grafic pentru acest indicator",
   "settings.usage.explore.top": "Vârf",
   "settings.usage.explore.totalEntries_one": "{{count}} intrare",
   "settings.usage.explore.totalEntries_other": "{{count}} intrări",

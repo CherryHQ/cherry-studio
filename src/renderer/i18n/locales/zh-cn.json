@@ -6919,6 +6919,7 @@
   "settings.usage.explore.noBreakdownDescription": "尝试扩大时间范围或更换供应商。",
   "settings.usage.explore.noEntries": "暂无记录",
   "settings.usage.explore.noEntriesDescription": "尝试扩大时间范围或更换供应商。",
+  "settings.usage.explore.noPeriodUsage": "当前指标暂无可绘制的用量",
   "settings.usage.explore.top": "Top",
   "settings.usage.explore.totalEntries_one": "{{count}} 条记录",
   "settings.usage.explore.totalEntries_other": "{{count}} 条记录",

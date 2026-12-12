@@ -6919,6 +6919,7 @@
   "settings.usage.explore.noBreakdownDescription": "Daha geniş bir zaman aralığı veya farklı bir sağlayıcı deneyin.",
   "settings.usage.explore.noEntries": "Kayıt yok",
   "settings.usage.explore.noEntriesDescription": "Daha geniş bir zaman aralığı veya farklı bir sağlayıcı deneyin.",
+  "settings.usage.explore.noPeriodUsage": "Bu metrik için grafikte gösterilecek kullanım verisi yok",
   "settings.usage.explore.top": "En yüksek",
   "settings.usage.explore.totalEntries_one": "{{count}} kayıt",
   "settings.usage.explore.totalEntries_other": "{{count}} kayıt",

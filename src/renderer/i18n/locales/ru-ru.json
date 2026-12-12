@@ -7017,6 +7017,7 @@
   "settings.usage.explore.noBreakdownDescription": "Попробуйте более широкое окно или другого провайдера.",
   "settings.usage.explore.noEntries": "Нет записей",
   "settings.usage.explore.noEntriesDescription": "Попробуйте более широкое окно или другого провайдера.",
+  "settings.usage.explore.noPeriodUsage": "Для этого показателя нет данных об использовании, которые можно отобразить на диаграмме",
   "settings.usage.explore.top": "Верхний",
   "settings.usage.explore.totalEntries_few": "{{count}} записи",
   "settings.usage.explore.totalEntries_many": "{{count}} записей",

@@ -6919,6 +6919,7 @@
   "settings.usage.explore.noBreakdownDescription": "Essayez une fenêtre plus large ou un fournisseur différent.",
   "settings.usage.explore.noEntries": "Aucune entrée",
   "settings.usage.explore.noEntriesDescription": "Essayez une fenêtre plus large ou un fournisseur différent.",
+  "settings.usage.explore.noPeriodUsage": "Aucune donnée d’utilisation à afficher dans le graphique pour cet indicateur",
   "settings.usage.explore.top": "Haut",
   "settings.usage.explore.totalEntries_one": "{{count}} entrée",
   "settings.usage.explore.totalEntries_other": "{{count}} entrées",

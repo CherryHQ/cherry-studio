@@ -316,22 +316,33 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
         value: item.values[periodIndex] ?? 0
       }))
     }))
+    const activeFrame = frames[activePieIndex]
 
     return (
       <div className="min-w-0 p-3">
         <Suspense fallback={<Skeleton className="h-80 rounded-md" />}>
-          <Chart
-            type="pie"
-            ariaLabel={t(CHART_TYPE_LABEL_KEYS.pie)}
-            className="h-80"
-            data={frames[activePieIndex]?.data ?? []}
-            loading={exploreTimelineLoading}
-            loadingLabel={t('settings.usage.explore.loading')}
-            onDataPointClick={chartClickHandler}
-            onTimelineChange={handlePieTimelineChange}
-            timeline={{ currentIndex: activePieIndex, frames }}
-            option={{ tooltip, legend: {} }}
-          />
+          <div className="relative">
+            <Chart
+              type="pie"
+              ariaLabel={t(CHART_TYPE_LABEL_KEYS.pie)}
+              className="h-80"
+              data={activeFrame?.data ?? []}
+              loading={exploreTimelineLoading}
+              loadingLabel={t('settings.usage.explore.loading')}
+              onDataPointClick={chartClickHandler}
+              onTimelineChange={handlePieTimelineChange}
+              timeline={{ currentIndex: activePieIndex, frames }}
+              option={{ tooltip, legend: {} }}
+            />
+            {!exploreTimelineLoading && activeFrame && activeFrame.data.every((item) => item.value <= 0) && (
+              <EmptyState
+                compact
+                className="pointer-events-none absolute inset-x-0 top-0 bottom-20 py-0"
+                title={t('settings.usage.explore.noPeriodUsage')}
+                description={activeFrame.label}
+              />
+            )}
+          </div>
         </Suspense>
       </div>
     )

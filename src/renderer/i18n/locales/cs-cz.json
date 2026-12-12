@@ -6923,6 +6923,7 @@
   "settings.usage.explore.noBreakdownDescription": "Zkuste širší časové období nebo jiného poskytovatele.",
   "settings.usage.explore.noEntries": "Žádné záznamy",
   "settings.usage.explore.noEntriesDescription": "Zkuste širší časové období nebo jiného poskytovatele.",
+  "settings.usage.explore.noPeriodUsage": "Pro tuto metriku nejsou k dispozici žádná data o využití, která by šlo zobrazit v grafu",
   "settings.usage.explore.top": "Nejlepší",
   "settings.usage.explore.totalEntries_one": "{{count}} záznam",
   "settings.usage.explore.totalEntries_other": "{{count}} záznamů",

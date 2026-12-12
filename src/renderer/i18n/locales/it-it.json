@@ -6919,6 +6919,7 @@
   "settings.usage.explore.noBreakdownDescription": "Prova un intervallo più ampio o un altro fornitore.",
   "settings.usage.explore.noEntries": "Nessuna voce",
   "settings.usage.explore.noEntriesDescription": "Prova un intervallo più ampio o un altro fornitore.",
+  "settings.usage.explore.noPeriodUsage": "Non ci sono dati di utilizzo da mostrare nel grafico per questa metrica",
   "settings.usage.explore.top": "Primi",
   "settings.usage.explore.totalEntries_one": "{{count}} voce",
   "settings.usage.explore.totalEntries_other": "{{count}} voci",

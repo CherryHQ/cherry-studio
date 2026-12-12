@@ -6919,6 +6919,7 @@
   "settings.usage.explore.noBreakdownDescription": "Prueba una ventana más amplia o un proveedor diferente.",
   "settings.usage.explore.noEntries": "Sin entradas",
   "settings.usage.explore.noEntriesDescription": "Prueba una ventana más amplia o un proveedor diferente.",
+  "settings.usage.explore.noPeriodUsage": "No hay datos de uso para mostrar en el gráfico de esta métrica",
   "settings.usage.explore.top": "Superior",
   "settings.usage.explore.totalEntries_one": "{{count}} entrada",
   "settings.usage.explore.totalEntries_other": "{{count}} entradas",
