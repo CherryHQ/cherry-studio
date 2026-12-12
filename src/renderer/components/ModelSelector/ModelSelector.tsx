@@ -228,10 +228,11 @@ function ModelRow({
   const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
   const [nameRef, isNameOverflowing] = useTextOverflow<HTMLSpanElement>()
   const providerName = getProviderDisplayName(item.provider)
+  // Cross-provider duplicates can share both name and identifier (the same
+  // apiModelId served by two vendors), so the provider is always part of the
+  // disambiguation label once showIdentifier is set.
   const disambiguationLabel = item.showIdentifier
-    ? item.groupKind === 'pinned'
-      ? `${providerName} · ${item.modelIdentifier}`
-      : item.modelIdentifier
+    ? `${providerName} · ${item.modelIdentifier}`
     : item.groupKind === 'pinned'
       ? providerName
       : undefined
@@ -395,6 +396,7 @@ export function ModelSelectorFilterTags({
           size={FILTER_TAG_SIZE}
           showLabel
           inactive={!tagSelection[tag]}
+          aria-pressed={Boolean(tagSelection[tag])}
           onClick={() => onToggleTag(tag)}
           className="h-5 shrink-0 items-center transition-colors"
         />
@@ -943,7 +945,7 @@ export function ModelSelector(props: ModelSelectorProps) {
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('navigate.provider_settings')}
-                  className="size-4 shrink-0 translate-y-[2px] p-0 text-muted-foreground opacity-0 transition hover:opacity-100! group-hover:opacity-60"
+                  className="size-4 shrink-0 translate-y-[2px] p-0 text-muted-foreground opacity-0 transition hover:opacity-100! group-hover:opacity-60 focus-visible:opacity-100"
                   onClick={(event) => {
                     event.stopPropagation()
                     handleNavigateToProviderSettings(item.provider!.id)

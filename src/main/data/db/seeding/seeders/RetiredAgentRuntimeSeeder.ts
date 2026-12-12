@@ -4,8 +4,8 @@ import type { DbType, ISeeder } from '../../types'
 
 export class RetiredAgentRuntimeSeeder implements ISeeder {
   readonly name = 'retiredAgentRuntime'
-  readonly version = '1'
-  readonly description = 'Migrate retired DSH agents to Pi and queue native history conversion'
+  readonly version = '2'
+  readonly description = 'Normalize retired DSH and legacy Pi agents to Pi Durable'
 
   run(db: DbType): void {
     queueRetiredAgentRuntimeMigration(db)

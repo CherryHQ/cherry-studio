@@ -2,8 +2,8 @@
  * Auto-generated icon exports
  * Do not edit manually
  *
- * Generated at: 2026-11-26T19:00:51.342Z
- * Total icons: 49
+ * Generated at: 2026-12-01T10:34:12.623Z
+ * Total icons: 50
  */
 
 export { AddCategory } from './add-category'
@@ -13,6 +13,7 @@ export { AiPrompt } from './ai-prompt'
 export { Aicon27 } from './aicon-27'
 export { AmpCli } from './amp-cli'
 export { AntigravityCli } from './antigravity-cli'
+export { AtomcodeCli } from './atomcode-cli'
 export { AuggieCli } from './auggie-cli'
 export { Brain } from './brain'
 export { BrainCircuit } from './brain-circuit'

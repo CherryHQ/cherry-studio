@@ -28,8 +28,10 @@ import AgentChat from './AgentChat'
 import { ScheduledTaskGroup } from './components/ScheduledTaskSidebar'
 import { useAgentConversationBootstrap } from './useAgentConversationBootstrap'
 
-const TaskFormDialog = lazy(() =>
-  import('@renderer/components/ScheduledTask/TaskFormDialog').then((module) => ({ default: module.TaskFormDialog }))
+const SelectableTaskFormDialog = lazy(() =>
+  import('@renderer/components/ScheduledTask/SelectableTaskFormDialog').then((module) => ({
+    default: module.SelectableTaskFormDialog
+  }))
 )
 const routeApi = getRouteApi('/app/scheduled-tasks')
 
@@ -130,9 +132,10 @@ export default function ScheduledTasksPage() {
     setCreateOpen(open)
     if (!open) requestAnimationFrame(() => triggerRef.current?.focus())
   }
+  // The pane content clips its children, so half of the pane padding sits inside it as room for focus halos.
   const pane = (
-    <ConversationNavigationPane className="border-r-[0.5px] border-border bg-background p-1.5 text-foreground">
-      <ResourceList.Header>
+    <ConversationNavigationPane className="border-r-[0.5px] border-border bg-background p-[3px] text-foreground">
+      <ResourceList.Header className="px-[3px] pt-[3px]">
         <ResourceList.HeaderItem
           ref={triggerRef}
           icon={<Plus />}
@@ -140,7 +143,7 @@ export default function ScheduledTasksPage() {
           onClick={() => setCreateOpen(true)}
         />
       </ResourceList.Header>
-      <div className="min-h-0 flex-1 overflow-y-auto pb-3">
+      <div className="min-h-0 flex-1 scroll-py-[3px] overflow-y-auto px-[3px] pt-px pb-3">
         {(
           [
             ['active', active],
@@ -303,7 +306,7 @@ export default function ScheduledTasksPage() {
       )}
       {createOpen !== undefined && (
         <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
-          <TaskFormDialog
+          <SelectableTaskFormDialog
             agentNotice={
               !agentsLoading &&
               (agentsError || !availableAgents?.items.length) && (

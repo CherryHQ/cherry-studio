@@ -127,7 +127,8 @@ const MessageMcpTool: FC<Props> = ({ toolResponse }) => {
           <TitleContent>
             <ToolName className="min-w-0 items-center gap-1">
               <span className="truncate">
-                {tool.serverName} : {tool.name}
+                {/* A built-in tool such as a failed render_ui reaches this card without a server. */}
+                {tool.serverName ? `${tool.serverName} : ${tool.name}` : tool.name}
               </span>
             </ToolName>
             <TitleActions>
@@ -368,6 +369,7 @@ const ExpandedToolResponseContent: FC<{
   isStreaming: boolean
   response?: unknown
 }> = ({ args, isStreaming, response }) => {
+  const { t } = useTranslation()
   const { highlightCode } = useCodeStyle()
   const [showArgs, setShowArgs] = useState(false)
   const [showResponse, setShowResponse] = useState(false)
@@ -469,7 +471,7 @@ const ExpandedToolResponseContent: FC<{
     if (entries.length === 0) return null
     return (
       <ArgsSection>
-        <ArgsSectionTitle>Arguments</ArgsSectionTitle>
+        <ArgsSectionTitle>{t('message.tools.sections.args')}</ArgsSectionTitle>
         <ArgsTable>
           <tbody>
             {entries.map(([key, value]) => (
@@ -504,14 +506,19 @@ const ExpandedToolResponseContent: FC<{
         response !== null &&
         (highlightedResponse || responseImages.length > 0 || responseLinks.length > 0) && (
           <ResponseSection>
-            <ArgsSectionTitle>Response</ArgsSectionTitle>
+            <ArgsSectionTitle>{t('message.tools.sections.response')}</ArgsSectionTitle>
             {highlightedResponse && (
               <MarkdownContainer className="markdown" dangerouslySetInnerHTML={{ __html: highlightedResponse }} />
             )}
             {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
             <ToolResultLinkList links={responseLinks} />
             {responseImages.map((img, idx) => (
-              <img key={idx} src={img.src} alt="Tool output" style={{ maxWidth: 300, borderRadius: 4, marginTop: 8 }} />
+              <img
+                key={idx}
+                src={img.src}
+                alt={t('message.tools.output_image_alt')}
+                style={{ maxWidth: 300, borderRadius: 4, marginTop: 8 }}
+              />
             ))}
           </ResponseSection>
         )}
@@ -580,7 +587,7 @@ const ActionButton = ({ className, type = 'button', ...props }: ComponentPropsWi
   <button
     type={type}
     className={[
-      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-all duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100 focus-visible:outline-none',
+      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-all duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100',
       className
     ]
       .filter(Boolean)

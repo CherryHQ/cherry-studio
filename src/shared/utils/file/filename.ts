@@ -18,7 +18,7 @@
  *
  * Platform notes:
  * - Windows: rejects `< > : " / \ | ? *` and reserved names (CON / PRN /
- *   AUX / NUL / COM1-9 / LPT1-9), plus filenames ending in `.` or space.
+ *   AUX / NUL / COM and LPT followed by 1–9 or ¹–³), plus filenames ending in `.` or space.
  * - macOS: additionally rejects `:` — convention only, see above.
  * - Linux / other Unix: additionally rejects `/`.
  * - All platforms: rejects empty strings and embedded `NUL` (`\0`) characters.
@@ -89,7 +89,7 @@ const WINDOWS_INVALID_CHARS = /[<>:"/\\|?*]/
 const WINDOWS_CONTROL_CHARS = /[\x00-\x1f]/
 
 /** Windows device names, reserved with or without an extension (`CON`, `COM1.txt`). */
-const WINDOWS_RESERVED_NAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i
+const WINDOWS_RESERVED_NAMES = /^(CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³])(\.|$)/i
 
 /**
  * Whether a single path SEGMENT can exist on a POSIX filesystem.
@@ -208,8 +208,8 @@ export function validateFileName(
  *
  * Steps (in order):
  * 1. Replace `< > : " / \ | ? *` and ASCII control chars (0x00-0x1f) with `replacement`.
- * 2. Replace Windows-reserved prefixes (CON / PRN / AUX / NUL / COM1-9 /
- *    LPT1-9) — preserves the trailing `.<ext>` or end-of-string.
+ * 2. Replace Windows-reserved prefixes (CON / PRN / AUX / NUL / COM and LPT
+ *    followed by 1–9 or ¹–³) — preserves the trailing `.<ext>` or end-of-string.
  * 3. Truncate to 255 characters (filesystem limit).
  * 4. Trim trailing whitespace and dots (Windows convention) — runs after
  *    truncation so a cut cannot leave an exposed interior space/dot at the end.
@@ -228,7 +228,7 @@ export function sanitizeFilename(fileName: string, replacement = '_'): string {
   // half that Node writes as U+FFFD, so the on-disk name stops matching.
   sanitized = sanitized.slice(0, clampSurrogateBoundary(sanitized, FILE_NAME_MAX_LENGTH)).replace(/[\s.]+$/, '')
 
-  if (!sanitized) {
+  if (!sanitized || WINDOWS_RESERVED_NAMES.test(sanitized)) {
     sanitized = 'untitled'
   }
 

@@ -154,13 +154,19 @@ currently cover binary reads, optimistic writes, metadata, path and dangling-sta
 internal-entry batch creation, trash operations, rename, open/reveal, and the directory-tree
 protocol.
 
-`file.select_folder` opens the native directory picker with an optional absolute starting path.
+`file.select_folder` opens the native directory picker with an optional absolute starting path, an
+optional dialog title, and an option that lets the user create a directory from the dialog.
 It returns the selected absolute path or `null` when the user cancels.
 
 `file.validate_notes_directory` is a transport adapter for the existing Notes-directory selection
-policy in `src/main/services/notesDirectory.ts`, shared with legacy `FileStorage`. This stateless
-Notes-owned module belongs to the business tier, outside foundation helpers and the generic
-file-service module; Notes path resolution retains its default-directory fallback.
+policy in `src/main/services/notesDirectory.ts`. This stateless Notes-owned module belongs to the
+business tier, outside foundation helpers and the generic file-service module; Notes path
+resolution retains its default-directory fallback.
+
+`file.read_text` reads an absolute path as text: UTF-8 by default, or the detected encoding when
+`detectEncoding` is set. `file.extract_text` returns the text of an office or PDF document and
+reads any other file as text in its detected encoding; it delegates to legacy
+`FileStorage.extractText`. Both are path-only and bypass `FileManager`.
 
 The adapter uses `dispatchHandle` for routes that support both handle kinds:
 
@@ -173,10 +179,11 @@ Path mutations are guarded against targeting FileManager's managed storage.
 
 ### 3.3 Legacy Preload Surface
 
-The migration is incomplete. `FileManager.registerIpcHandlers()` still registers legacy channels
-for single internal/external creation, physical-path lookup, permanent deletion, and `runSweep`.
-`src/main/ipc.ts` still registers `listDirectory` and `listDirectoryEntries`. Existing renderer
-consumers reach these through `window.api.file`.
+The migration is incomplete. `FileManager` no longer registers legacy channels: single
+internal/external creation and physical-path lookup are IpcApi routes, and `runSweep` is main-only.
+`src/main/ipc.ts` still registers the remaining legacy `File_*` channels, such as `listDirectory`
+and `listDirectoryEntries`, behind `handleGuarded`. Existing renderer consumers reach these through
+`window.api.file`.
 
 New file routes should use IpcApi. When changing an existing route, first check whether its live
 contract is in `src/shared/ipc/schemas/file.ts` or is still one of the legacy handlers; do not infer

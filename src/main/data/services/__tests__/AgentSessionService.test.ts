@@ -11,10 +11,15 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { groupTable } from '@data/db/schemas/group'
 import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
+import { agentSessionForkService } from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
@@ -23,6 +28,8 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pinService } from '@data/services/PinService'
 import { ErrorCode } from '@shared/data/api/errors'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import { createUniqueModelId } from '@shared/data/types/model'
+import { CodeCli } from '@shared/types/codeCli'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
@@ -1398,7 +1405,7 @@ describe('AgentSessionService', () => {
     expect(updated.model).toBeNull()
   })
 
-  it.each(['pi', 'pi-durable'] as const)(
+  it.each(['pi-durable'] as const)(
     'clears an orphan session override that the new %s agent cannot serve',
     async (runtimeType) => {
       // The previous agent was permanently deleted: SQLite nulled the session's
@@ -1440,7 +1447,7 @@ describe('AgentSessionService', () => {
     }
   )
 
-  it.each(['pi', 'pi-durable'] as const)(
+  it.each(['pi-durable'] as const)(
     'keeps an orphan session override that the new %s agent can serve',
     async (runtimeType) => {
       // Same orphan recovery, but the inherited override is an ordinary
@@ -2022,14 +2029,20 @@ describe('AgentSessionService', () => {
       })
       const lookupIds = [...ids, systemSession.id]
       const lastTaskSessionId = ids[SESSION_COUNT - 1]
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: lastTaskSessionId,
+        runtimeKind: 'claude-code',
+        nativeThreadId: 'native-last-run',
+        status: 'active'
+      })
       insertAgentSessionMessages(dbh.db, {
         id: crypto.randomUUID(),
         sessionId: lastTaskSessionId,
         parentId: seedSessionRoot(dbh.db, lastTaskSessionId),
+        contextId: context.id,
         role: 'assistant',
         status: 'success',
-        data: { parts: [{ type: 'text', text: 'Last run' }] },
-        runtimeResumeToken: 'native-last-run'
+        data: { parts: [{ type: 'text', text: 'Last run' }] }
       })
 
       expect(agentSessionService.listSystemWorkspaceSessions(lookupIds).map((row) => row.id)).toEqual([
@@ -2248,6 +2261,55 @@ describe('AgentSessionService', () => {
     const rows = await dbh.db.select().from(agentWorkspaceTable)
     expect(rows).toHaveLength(0)
   })
+
+  describe('custom groups', () => {
+    const SESSION_GROUP_A = '11111111-1111-4111-8111-111111111201'
+    const SESSION_GROUP_B = '11111111-1111-4111-8111-111111111202'
+    const TOPIC_GROUP = '11111111-1111-4111-8111-111111111203'
+    const MISSING_GROUP = '11111111-1111-4111-8111-111111111299'
+
+    it('updates, validates, and moves sessions across custom groups', async () => {
+      await dbh.db.insert(groupTable).values([
+        { id: SESSION_GROUP_A, entityType: 'session', name: 'Session Group A', orderKey: 'a0' },
+        { id: SESSION_GROUP_B, entityType: 'session', name: 'Session Group B', orderKey: 'a1' },
+        { id: TOPIC_GROUP, entityType: 'topic', name: 'Topic Only Group', orderKey: 'a0' }
+      ])
+
+      const workspace = await createWorkspace('group-move')
+      const sessionA = await createSession('Session A', workspace.id)
+      const sessionB1 = await createSession('Session B1', workspace.id)
+      const sessionB2 = await createSession('Session B2', workspace.id)
+      const [firstB, secondB] = [sessionB1, sessionB2].sort((a, b) =>
+        a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0
+      )
+
+      const updated = agentSessionService.update(sessionA.id, { groupId: SESSION_GROUP_A })
+      expect(updated.groupId).toBe(SESSION_GROUP_A)
+      agentSessionService.update(firstB.id, { groupId: SESSION_GROUP_B })
+      agentSessionService.update(secondB.id, { groupId: SESSION_GROUP_B })
+
+      expect(captureError(() => agentSessionService.update(sessionA.id, { groupId: MISSING_GROUP }))).toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR
+      })
+      expect(captureError(() => agentSessionService.update(sessionA.id, { groupId: TOPIC_GROUP }))).toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR
+      })
+
+      const moved = agentSessionService.move(sessionA.id, {
+        groupId: SESSION_GROUP_B,
+        order: { before: secondB.id }
+      })
+      expect(moved.groupId).toBe(SESSION_GROUP_B)
+      expect(moved.orderKey > firstB.orderKey).toBe(true)
+      expect(moved.orderKey < secondB.orderKey).toBe(true)
+
+      const cleared = agentSessionService.move(sessionA.id, {
+        groupId: null,
+        order: { position: 'first' }
+      })
+      expect(cleared.groupId).toBeNull()
+    })
+  })
 })
 
 describe('task session ownership migration', () => {
@@ -2309,5 +2371,283 @@ describe('task session ownership migration', () => {
     expect(dbh.sqlite.prepare('SELECT count(*) AS count FROM agent_session').get()).toEqual({ count: 4 })
     expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
     expect(dbh.sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
+  })
+})
+
+describe('AgentSessionService local session models', () => {
+  const dbh = setupTestDatabase()
+
+  beforeEach(() => {
+    ;(application.get('DbService').withWriteTx as Mock).mockImplementation((fn) => dbh.db.transaction(fn as never))
+  })
+
+  afterEach(() => {
+    ;(application.get('DbService').withWriteTx as Mock).mockReset()
+  })
+
+  it('enforces localModel invariants, prevents placeholder reuse, clears on reassign, and preserves on fork', () => {
+    dbh.db
+      .insert(agentTable)
+      .values([
+        { id: 'local-a', type: 'local', name: 'Local A', instructions: '', model: null, orderKey: 'a0' },
+        { id: 'local-b', type: 'local', name: 'Local B', instructions: '', model: null, orderKey: 'a1' },
+        { id: 'regular-a', type: 'claude-code', name: 'Regular A', instructions: '', model: null, orderKey: 'a2' }
+      ])
+      .run()
+    agentProviderService.setBindingTx(dbh.db, 'local-a', { presetId: 'codex', enabled: true, args: [], env: {} })
+    agentProviderService.setBindingTx(dbh.db, 'local-b', { presetId: 'cursor', enabled: true, args: [], env: {} })
+    const workspace = dbh.db.transaction((tx) =>
+      agentWorkspaceService.findOrCreateByPathTx(tx, path.join('/tmp', 'local-session-invariants'))
+    )
+
+    expect(() =>
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(
+          tx,
+          crypto.randomUUID(),
+          { agentId: 'regular-a', name: 'bad', workspace: { type: 'user', workspaceId: workspace.id } },
+          'conversation',
+          Date.now(),
+          null,
+          { kind: 'native', modelId: 'gpt-5' }
+        )
+      )
+    ).toThrow(/Only local agent sessions/)
+    expect(() =>
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(tx, crypto.randomUUID(), {
+          agentId: 'local-a',
+          name: 'bad',
+          model: 'openai::gpt-5',
+          workspace: { type: 'user', workspaceId: workspace.id }
+        })
+      )
+    ).toThrow(/provider model override/)
+    expect(() =>
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(
+          tx,
+          crypto.randomUUID(),
+          { agentId: 'local-a', name: 'bad', workspace: { type: 'user', workspaceId: workspace.id } },
+          'conversation',
+          Date.now(),
+          null,
+          { kind: 'native-default' }
+        )
+      )
+    ).toThrow(/Invalid local session model override/)
+
+    const pinnedId = crypto.randomUUID()
+    dbh.db.transaction((tx) =>
+      agentSessionService.createTx(
+        tx,
+        pinnedId,
+        { agentId: 'local-a', name: '', workspace: { type: 'user', workspaceId: workspace.id } },
+        'conversation',
+        Date.now(),
+        null,
+        { kind: 'native', modelId: 'gpt-5.3-codex' }
+      )
+    )
+    expect(agentSessionService.getLocalModel(pinnedId)).toEqual({ kind: 'native', modelId: 'gpt-5.3-codex' })
+
+    const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+      agentId: 'local-a',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    expect(reused.created).toBe(true)
+    expect(reused.session.id).not.toBe(pinnedId)
+
+    const msg = agentSessionMessageService.saveMessage({
+      sessionId: pinnedId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'fork point' }] } }
+    })
+    const forkedId = crypto.randomUUID()
+    const source = agentSessionForkService.read(pinnedId, msg.id)
+    const forkedMessages = source.messages.map((row) => ({
+      ...row,
+      id: crypto.randomUUID(),
+      sessionId: forkedId,
+      replyId: null,
+      partIds: row.partIds?.map(() => crypto.randomUUID()) ?? []
+    }))
+    dbh.db.transaction((tx) =>
+      agentSessionForkService.commitTx(tx, {
+        targetSessionId: forkedId,
+        createdAt: Date.now(),
+        source,
+        excludedIds: [],
+        messageId: msg.id,
+        messages: forkedMessages,
+        contexts: source.contexts.map((context) => ({
+          ...context,
+          nativeThreadId: context.nativeThreadId ?? 'native-1'
+        }))
+      })
+    )
+    expect(agentSessionService.getLocalModel(forkedId)).toEqual({ kind: 'native', modelId: 'gpt-5.3-codex' })
+
+    agentSessionService.update(pinnedId, { agentId: 'local-b' })
+    expect(agentSessionService.getLocalModel(pinnedId)).toBeUndefined()
+  })
+
+  it('rejects setting a provider model on a local session and clears model when reassigning an orphan to local', async () => {
+    const modelId = createUniqueModelId('openai', 'gpt-5')
+    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' })
+    await dbh.db.insert(userModelTable).values({
+      id: modelId,
+      providerId: 'openai',
+      modelId: 'gpt-5',
+      name: 'GPT-5',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    await dbh.db.insert(agentTable).values({
+      id: 'local-target',
+      type: 'local',
+      name: 'Local Target',
+      instructions: '',
+      model: null,
+      orderKey: 'b0'
+    })
+    agentProviderService.setBindingTx(dbh.db, 'local-target', { presetId: 'codex', enabled: true, args: [], env: {} })
+
+    const localSession = agentSessionService.create({
+      agentId: 'local-target',
+      name: 'Local Session',
+      workspace: { type: 'system' }
+    })
+    expect(() => agentSessionService.update(localSession.id, { model: modelId })).toThrow(/provider model override/)
+
+    await dbh.db.insert(agentWorkspaceTable).values({
+      id: 'ws-orphan',
+      name: 'Orphan WS',
+      path: '/tmp/orphan-ws',
+      orderKey: 'z0'
+    })
+    const orphanId = 'orphan-to-local'
+    dbh.sqlite
+      .prepare(
+        `INSERT INTO agent_session
+        (id, name, agent_id, workspace_id, model, order_key, last_activity_at, created_at, updated_at)
+        VALUES (?, 'Orphan', NULL, ?, ?, 'z0', 1, 1, 1)`
+      )
+      .run(orphanId, 'ws-orphan', modelId)
+
+    const updated = agentSessionService.update(orphanId, { agentId: 'local-target' })
+    expect(updated.agentId).toBe('local-target')
+    expect(updated.model).toBeNull()
+  })
+
+  it('clears stale session local_model entries when local agent runtime bindings change', async () => {
+    const modelId = createUniqueModelId('openai', 'gpt-5')
+    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' })
+    await dbh.db.insert(userModelTable).values({
+      id: modelId,
+      providerId: 'openai',
+      modelId: 'gpt-5',
+      name: 'GPT-5',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    await dbh.db.insert(agentTable).values([
+      { id: 'local-exec', type: 'local', name: 'Local Exec', instructions: '', model: null, orderKey: 'b1' },
+      { id: 'local-preset', type: 'local', name: 'Local Preset', instructions: '', model: null, orderKey: 'b2' },
+      { id: 'local-custom', type: 'local', name: 'Local Custom', instructions: '', model: null, orderKey: 'b3' },
+      { id: 'local-dsh', type: 'local', name: 'Local DSH', instructions: '', model: null, orderKey: 'b4' }
+    ])
+    agentProviderService.setBindingTx(dbh.db, 'local-exec', { presetId: 'codex', enabled: true, args: [], env: {} })
+    agentProviderService.setBindingTx(dbh.db, 'local-preset', { presetId: 'claude', enabled: true, args: [], env: {} })
+    agentProviderService.setBindingTx(dbh.db, 'local-custom', {
+      executableOverride: '/tmp/custom-acp',
+      enabled: true,
+      args: ['--profile', 'a'],
+      env: { FOO: '1' }
+    })
+    agentProviderService.setBindingTx(dbh.db, 'local-dsh', {
+      presetId: CodeCli.DEEPSEEK_HARNESS,
+      enabled: true,
+      args: ['--profile', 'acp'],
+      env: {}
+    })
+
+    const createLocalSession = (
+      agentId: string,
+      name: string,
+      localModel: { kind: 'native'; modelId: string } | { kind: 'cherry'; modelId: `${string}::${string}` }
+    ) => {
+      const id = crypto.randomUUID()
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(
+          tx,
+          id,
+          { agentId, name, workspace: { type: 'system' } },
+          'conversation',
+          Date.now(),
+          null,
+          localModel
+        )
+      )
+      expect(agentSessionService.getLocalModel(id)).toEqual(localModel)
+      return id
+    }
+
+    const execNativeId = createLocalSession('local-exec', 'Exec Native', {
+      kind: 'native',
+      modelId: 'gpt-5.3-codex'
+    })
+    const execCherryId = createLocalSession('local-exec', 'Exec Cherry', { kind: 'cherry', modelId })
+    // Changing args/env allocates a new providerId: native selection must clear while Codex Cherry stays valid.
+    agentService.updateAgent('local-exec', {
+      localRuntime: { presetId: 'codex', enabled: true, args: ['--oss'], env: { FOO: '1' } }
+    })
+    expect(agentSessionService.getLocalModel(execNativeId)).toBeUndefined()
+    expect(agentSessionService.getLocalModel(execCherryId)).toEqual({ kind: 'cherry', modelId })
+
+    agentService.updateAgent('local-exec', {
+      localRuntime: { presetId: 'codex', enabled: true, executableOverride: '/tmp/custom-codex', args: [], env: {} }
+    })
+    expect(agentSessionService.getLocalModel(execCherryId)).toBeUndefined()
+
+    const customNativeId = createLocalSession('local-custom', 'Custom Native', {
+      kind: 'native',
+      modelId: 'custom-profile-a-model'
+    })
+    agentService.updateAgent('local-custom', {
+      localRuntime: {
+        executableOverride: '/tmp/custom-acp',
+        enabled: true,
+        args: ['--profile', 'b'],
+        env: { FOO: '2' }
+      }
+    })
+    expect(agentSessionService.getLocalModel(customNativeId)).toBeUndefined()
+
+    const presetSessionId = createLocalSession('local-preset', 'Preset Session', {
+      kind: 'native',
+      modelId: 'claude-sonnet'
+    })
+    agentService.updateAgent('local-preset', {
+      localRuntime: { presetId: 'cursor', enabled: true, args: [], env: {} }
+    })
+    expect(agentSessionService.getLocalModel(presetSessionId)).toBeUndefined()
+
+    const dshCherryId = createLocalSession('local-dsh', 'DSH Cherry', { kind: 'cherry', modelId })
+    const dshNativeId = createLocalSession('local-dsh', 'DSH Native', {
+      kind: 'native',
+      modelId: 'deepseek-chat'
+    })
+    agentService.updateAgent('local-dsh', {
+      localRuntime: {
+        presetId: CodeCli.DEEPSEEK_HARNESS,
+        enabled: true,
+        args: ['--profile', 'acp'],
+        env: { DSH_HOME: '/tmp/custom-dsh' }
+      }
+    })
+    expect(agentSessionService.getLocalModel(dshCherryId)).toBeUndefined()
+    expect(agentSessionService.getLocalModel(dshNativeId)).toBeUndefined()
   })
 })

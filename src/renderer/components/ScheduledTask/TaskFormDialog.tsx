@@ -1,5 +1,15 @@
 import { Bot, ChevronDown, CircleSlash, Folder } from 'lucide-react'
-import { type FC, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  type ComponentType,
+  type FC,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -36,7 +46,8 @@ import {
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import PromptEditorField from '@renderer/components/PromptEditorField'
 import { PromptPolishActions } from '@renderer/components/resourceCatalog/dialogs/components/PromptPolishActions'
-import { AgentSelector, WorkspaceSelector } from '@renderer/components/resourceCatalog/selectors'
+import type { AgentSelectorSingleIdProps } from '@renderer/components/resourceCatalog/selectors'
+import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
@@ -245,15 +256,16 @@ const TaskScheduleControls: FC<{
     ) : value.kind === 'interval' ? (
       <InputGroup className="w-40" data-disabled={disabled || undefined}>
         <InputGroupInput
-          type="text"
+          type="number"
           inputMode="numeric"
-          pattern="[0-9]*"
+          min={1}
+          step={1}
           value={value.value}
           placeholder={t('agent.tasks.intervalPlaceholder')}
           disabled={disabled}
           aria-label={t('agent.tasks.schedule.intervalMinutes')}
           aria-invalid={invalid || undefined}
-          onChange={(event) => updatePositiveIntegerInput(event.target.value, updateValue)}
+          onChange={(event) => updateValue(event.target.value)}
         />
         <InputGroupAddon align="inline-end">
           <InputGroupText>{t('agent.tasks.intervalUnit')}</InputGroupText>
@@ -416,8 +428,9 @@ const TaskSessionReuseField: FC<{
   )
 }
 
-type TaskFormDialogProps = {
+export type TaskFormDialogProps = {
   agentNotice?: ReactNode
+  agentSelector?: ComponentType<AgentSelectorSingleIdProps>
   open: boolean
   agents: AgentInfo[]
   onOpenChange: (open: boolean) => void
@@ -441,7 +454,7 @@ type TaskFormDialogProps = {
 )
 
 export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
-  const { open, task, agents, onOpenChange, agentLocked = false } = props
+  const { open, task, agents, onOpenChange, agentLocked = false, agentSelector: AgentSelector } = props
   const { t } = useTranslation()
   const { channels: rawChannels, error: channelsError, isLoading: channelsLoading } = useChannels()
   const channelsReady = !channelsLoading && !channelsError
@@ -575,6 +588,20 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     }
   }, [agentId, channelIds, name, onOpenChange, prompt, props, reuseSession, schedule, resolvedTrigger, workspaceId])
 
+  const agentTrigger = (
+    <Button
+      type="button"
+      variant="outline"
+      disabled={saving || isEditing || agentLocked || !AgentSelector}
+      aria-label={t('agent.channels.bindAgent')}
+      aria-invalid={(submitted && !agentId) || undefined}
+      aria-busy={saving || undefined}>
+      <Bot size={14} />
+      <span>{selectedAgent?.name ?? t('agent.channels.selectAgent')}</span>
+      <ChevronDown size={14} />
+    </Button>
+  )
+
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && requestClose()}>
       <DialogContent size="xl" guardDismiss={saving || hasDraft}>
@@ -637,28 +664,20 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
                 }
               />
               <RowFlex className="flex-wrap items-center gap-2">
-                <AgentSelector
-                  value={agentId}
-                  onChange={(nextAgentId) => {
-                    setAgentId(nextAgentId)
-                    setChannelIds([])
-                  }}
-                  align="start"
-                  mountStrategy="lazy-keep"
-                  trigger={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={saving || isEditing || agentLocked}
-                      aria-label={t('agent.channels.bindAgent')}
-                      aria-invalid={(submitted && !agentId) || undefined}
-                      aria-busy={saving || undefined}>
-                      <Bot size={14} />
-                      <span>{selectedAgent?.name ?? t('agent.channels.selectAgent')}</span>
-                      <ChevronDown size={14} />
-                    </Button>
-                  }
-                />
+                {AgentSelector && !isEditing && !agentLocked ? (
+                  <AgentSelector
+                    value={agentId}
+                    onChange={(nextAgentId) => {
+                      setAgentId(nextAgentId)
+                      setChannelIds([])
+                    }}
+                    align="start"
+                    mountStrategy="lazy-keep"
+                    trigger={agentTrigger}
+                  />
+                ) : (
+                  agentTrigger
+                )}
                 <WorkspaceSelector
                   value={workspaceId}
                   onChange={setWorkspaceId}

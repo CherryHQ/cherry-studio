@@ -74,7 +74,7 @@ export const permissionModeCards: PermissionModeCard[] = [
     mode: 'plan',
     // t('agent.settings.tooling.permissionMode.plan.title')
     titleKey: 'agent.settings.tooling.permissionMode.plan.title',
-    titleFallback: 'Plan Only',
+    titleFallback: 'Plan Mode',
     descriptionKey: 'agent.settings.tooling.permissionMode.plan.description',
     descriptionFallback: 'Plans without editing files. Only read-only or vetted commands run.'
   },
@@ -138,7 +138,5 @@ export function getPermissionModeCards(agentType: AgentType | string | undefined
   const modes = new Set<AgentPermissionMode>(AGENT_RUNTIME_CAPABILITIES[agentType as AgentType].permissionModes)
   return permissionModeCards
     .filter((card) => modes.has(card.mode))
-    .map((card) =>
-      agentType === 'pi' || agentType === 'pi-durable' ? { ...card, ...PI_CARD_OVERRIDES[card.mode] } : card
-    )
+    .map((card) => (agentType === 'pi-durable' ? { ...card, ...PI_CARD_OVERRIDES[card.mode] } : card))
 }

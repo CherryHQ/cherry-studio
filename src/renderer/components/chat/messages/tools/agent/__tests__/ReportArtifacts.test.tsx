@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import enUs from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
 import { setInlineFilePathHomePath } from '@renderer/utils/filePath'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 
@@ -43,6 +44,8 @@ const { externalOpenTargets, mockOpenTarget, mockUseExternalOpenTargets } = vi.h
     )
   }
 })
+
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn().mockResolvedValue(undefined) } }))
 
 vi.mock('@renderer/hooks/useExternalOpenTargets', () => ({
   useExternalOpenTargets: mockUseExternalOpenTargets
@@ -341,6 +344,36 @@ describe('MessageReportArtifacts', () => {
     })
   })
 
+  it('reveals an artifact while the external application list is still loading', async () => {
+    const user = userEvent.setup()
+    await mockUseExternalOpenTargets.withImplementation(
+      () => ({ data: undefined, error: undefined, targets: [], openTarget: mockOpenTarget }),
+      async () => {
+        renderWithProvider(
+          <MessageReportArtifacts
+            toolResponses={[
+              {
+                id: 'tool-call-1',
+                toolCallId: 'tool-call-1',
+                tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
+                status: 'done',
+                arguments: { artifacts: [{ path: '/workspace/report.md' }] }
+              }
+            ]}
+          />
+        )
+        await user.click(screen.getByRole('button', { name: 'Open with report.md' }))
+        await user.click(await screen.findByRole('menuitem', { name: 'Finder' }))
+        await waitFor(() => {
+          expect(ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', {
+            kind: 'path',
+            path: '/workspace/report.md'
+          })
+        })
+      }
+    )
+  })
+
   it('runs artifact actions from the right-click context menu', async () => {
     const user = userEvent.setup()
     const copyText = vi.fn().mockResolvedValue(undefined)
@@ -377,7 +410,10 @@ describe('MessageReportArtifacts', () => {
 
     await waitFor(() => {
       expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/dist/report.md', externalOpenTargets[0])
-      expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/dist/report.md', externalOpenTargets[1])
+      expect(ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', {
+        kind: 'path',
+        path: '/workspace/dist/report.md'
+      })
       expect(copyText).toHaveBeenCalledWith('/workspace/dist/report.md', { successMessage: 'Copied' })
     })
   })
@@ -440,46 +476,64 @@ it('keeps foreign artifact-named calls in the generic tool stream', () => {
 })
 
 describe('getLocalWrittenFilePaths', () => {
-  it('collects deduplicated completed written files across localAcpTool, ACP: Write, and Codex fileChange while skipping deletes and failures', () => {
+  it('collects deduplicated completed written files across canonical tools and Codex fileChange while skipping deletes and failures', () => {
     const paths = getLocalWrittenFilePaths([
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-edit',
         toolName: 'Edit',
         state: 'output-available',
-        input: {
-          localAcpTool: {
-            title: 'Edit HTML',
-            kind: 'edit',
-            status: 'completed',
-            locations: [{ path: 'out/pelican.html' }],
-            content: [{ type: 'diff', path: 'out/extra.css', newText: 'body{}' }]
+        input: { path: 'out/pelican.html' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              title: 'Edit HTML',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'out/pelican.html' }],
+              blocks: [{ type: 'diff', path: 'out/extra.css', newText: 'body{}' }]
+            }
           }
-        },
-        output: {}
+        }
       },
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-write-dup',
-        toolName: 'ACP: Write',
+        toolName: 'Write',
         state: 'output-available',
         input: { path: 'out/pelican.html', content: '<html />' },
-        output: {}
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'write',
+              filePath: 'out/pelican.html',
+              content: '<html />',
+              status: 'completed'
+            }
+          }
+        }
       },
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-failed',
         toolName: 'Edit',
         state: 'output-available',
-        input: {
-          localAcpTool: {
-            title: 'Failed edit',
-            kind: 'edit',
-            status: 'failed',
-            locations: [{ path: 'out/failed.html' }]
+        input: {},
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              title: 'Failed edit',
+              category: 'file',
+              status: 'failed',
+              locations: [{ path: 'out/failed.html' }]
+            }
           }
-        },
-        output: {}
+        }
       },
       {
         type: 'dynamic-tool',
@@ -506,32 +560,76 @@ describe('getLocalWrittenFilePaths', () => {
       },
       {
         type: 'dynamic-tool',
+        toolCallId: 'codex-read-many',
+        toolName: 'commandExecution',
+        state: 'output-available',
+        input: { command: 'cat src/a.ts src/b.ts' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'commandExecution',
+              title: 'Read 2 files',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/read-only-a.ts' }, { path: 'src/read-only-b.ts' }]
+            }
+          }
+        }
+      },
+      {
+        type: 'dynamic-tool',
         toolCallId: 'pending-write',
-        toolName: 'ACP: Write',
+        toolName: 'Write',
         state: 'input-available',
-        input: { path: 'out/in-progress.html' }
+        input: { path: 'out/in-progress.html' },
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'write', filePath: 'out/in-progress.html' } }
+        }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'external-write',
+        toolName: 'Write',
+        state: 'output-available',
+        input: { path: 'out/external.html', content: '<html />' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: { kind: 'write', filePath: 'out/external.html', content: '<html />' }
+          }
+        }
       }
     ] as any)
 
-    expect(paths).toEqual(['out/extra.css', 'out/pelican.html', 'src/created.ts', 'src/updated.ts'])
+    expect(paths).toEqual([
+      'out/extra.css',
+      'out/pelican.html',
+      'src/created.ts',
+      'src/updated.ts',
+      'out/external.html'
+    ])
   })
 
-  it('extracts ACP rawInput fallback paths and local Claude Code writes while ignoring non-local or failed writes', () => {
+  it('extracts canonical written paths and local Claude Code writes while ignoring non-local or failed writes', () => {
     const paths = getLocalWrittenFilePaths([
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-raw-only',
         toolName: 'Edit',
         state: 'output-available',
-        input: {
-          localAcpTool: {
-            title: 'Edit HTML',
-            kind: 'edit',
-            status: 'completed',
-            rawInput: { TargetFile: 'out/raw-only.html' }
+        input: { TargetFile: 'out/raw-only.html' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'edit',
+              filePath: 'out/raw-only.html',
+              status: 'completed'
+            }
           }
-        },
-        output: {}
+        }
       },
       {
         type: 'dynamic-tool',
@@ -571,5 +669,59 @@ describe('getLocalWrittenFilePaths', () => {
     ] as any)
 
     expect(paths).toEqual(['out/raw-only.html', 'claude/index.html', 'claude/analysis.ipynb'])
+  })
+
+  it('excludes deleted diff paths when canonical fileChange sets explicit writtenPaths', () => {
+    const paths = getLocalWrittenFilePaths([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-canonical-delete-only',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: { files: ['src/deleted-only.ts'] },
+        output: { status: 'completed' },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'fileChange',
+              title: 'src/deleted-only.ts',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/deleted-only.ts' }],
+              writtenPaths: [],
+              blocks: [{ type: 'diff', path: 'src/deleted-only.ts', oldText: 'old', newText: '' }]
+            }
+          }
+        }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-canonical-mixed',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: { files: ['src/kept.ts', 'src/removed-mixed.ts'] },
+        output: { status: 'completed' },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'fileChange',
+              title: 'Edit 2 files',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/kept.ts' }, { path: 'src/removed-mixed.ts' }],
+              writtenPaths: ['src/kept.ts'],
+              blocks: [
+                { type: 'diff', path: 'src/kept.ts', oldText: 'a', newText: 'b' },
+                { type: 'diff', path: 'src/removed-mixed.ts', oldText: 'gone', newText: '' }
+              ]
+            }
+          }
+        }
+      }
+    ] as any)
+
+    expect(paths).toEqual(['src/kept.ts'])
   })
 })

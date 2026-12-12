@@ -29,8 +29,8 @@ Opening reports `native-storage-missing` when the archive is absent and
 The host may supply a reserved `sessionId` to `create`. `claude.start()` initializes
 the connection without model input, optionally taking exclusive ownership of a
 matching SDK `WarmQuery` and its process-exit Promise. The host must match its
-captured configuration and credentials. Command and model discovery, permission mode, and session effort use the same live
-Query. Clearing the effort override restores the model default. The runtime owns the Query iterator.
+captured configuration and credentials. Command and model discovery, permission mode, session effort and reading the settings the CLI
+loaded use the same live Query. Clearing the effort override restores the model default. The runtime owns the Query iterator.
 
 `claudeThread(backendId, sessionId, agentId?)` constructs a reference from established
 native identity. Hosts store the opaque `Thread.id`; they do not parse its encoding.
@@ -80,7 +80,8 @@ Root `compact()` verifies the built-in command on the live Query. It confirms
 completion from the command's native lifecycle, manual boundary and matching result.
 The command creates no product input.
 
-Ordinary slash commands use native input. Correlated local completion adds `locally-handled`;
+The `/commands` export declares live discovery and fallback metadata. `claude.executeCommand(invocation)`
+uses native input and returns its submission receipt. Correlated local completion adds `locally-handled`;
 uncorrelated command output is not assigned to the oldest pending input. On reset,
 old root access becomes unwritable. A new thread is bound only from authoritative
 native init/result session identity, using the existing Query. The reset event's

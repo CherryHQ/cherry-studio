@@ -171,7 +171,7 @@ describe('useMiniApps', () => {
       ])
     })
 
-    it('forces the CN-only catalog in the CN edition without overwriting the shared preference', () => {
+    it('honors the Global region preference in the CN edition', () => {
       vi.stubGlobal('__APP_EDITION__', 'cn')
       MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'Global')
       const apps = [createGlobalApp('g', { status: 'enabled' }), createCnOnlyApp('c', { status: 'enabled' })]
@@ -179,30 +179,34 @@ describe('useMiniApps', () => {
 
       const { result } = renderHook(() => useMiniApps())
 
-      expect(result.current.miniApps.map((app) => app.appId)).toEqual(['c'])
+      expect(result.current.miniApps.map((app) => app.appId)).toEqual(['g'])
       expect(result.current.allApps.map((app) => app.appId)).toEqual(['g', 'c'])
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.mini_app.region')).toBe('Global')
     })
 
-    it('hides Global-only pinned apps from CN edition launcher surfaces', () => {
+    it('keeps pinned apps from both regions in the CN edition', () => {
       vi.stubGlobal('__APP_EDITION__', 'cn')
       const apps = [createGlobalApp('g', { status: 'pinned' }), createCnOnlyApp('c', { status: 'pinned' })]
       MockUseDataApiUtils.mockQueryData('/mini-apps', paginated(apps))
 
       const { result } = renderHook(() => useMiniApps())
 
-      expect(result.current.pinned.map((app) => app.appId)).toEqual(['c'])
+      expect(result.current.pinned.map((app) => app.appId)).toEqual(['g', 'c'])
       expect(result.current.allApps.map((app) => app.appId)).toEqual(['g', 'c'])
     })
 
-    it('does not detect the IP region in the CN edition', () => {
+    it('uses the detected IP region in the CN edition', async () => {
       vi.stubGlobal('__APP_EDITION__', 'cn')
       MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'auto')
       MockUseCacheUtils.setCacheValue('mini_app.detected_region', null)
 
-      renderHook(() => useMiniApps())
+      mockIpCountry('US')
+      MockUseDataApiUtils.mockQueryData('/mini-apps', paginated([createGlobalApp('coze'), createCnOnlyApp('coze-cn')]))
+      const { result, rerender } = renderHook(() => useMiniApps())
 
-      expect(mocks.request).not.toHaveBeenCalledWith('system.get_ip_country')
+      await waitFor(() => expect(MockUseCacheUtils.getCacheValue('mini_app.detected_region')).toBe('Global'))
+      rerender()
+      expect(result.current.miniApps.map((app) => app.appId)).toEqual(['coze'])
     })
 
     it('should only show Global apps when region is Global', () => {

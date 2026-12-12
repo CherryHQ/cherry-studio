@@ -22,6 +22,33 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('commandcode')
+
+    expect(provider).toMatchObject({
+      name: 'Command Code',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.commandcode.ai/provider/v1',
+          modelsApiUrls: { default: 'https://api.commandcode.ai/provider/v1/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://api.commandcode.ai/provider/v1' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.commandcode.ai/provider/v1' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://commandcode.ai/settings/keys',
+          docs: 'https://commandcode.ai/docs/provider',
+          models: 'https://commandcode.ai/models',
+          official: 'https://commandcode.ai'
+        }
+      }
+    })
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 

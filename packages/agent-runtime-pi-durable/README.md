@@ -1,6 +1,6 @@
 # Pi Durable agent runtime
 
-`createPiDurableRuntime` adapts Pi Durable 1.5.2 to the
+`createPiDurableRuntime` adapts Pi Durable 1.7.0 to the
 [agent runtime contracts](../agent-runtime/README.md). It owns one native `Harness`,
 its storage, conversation views, and commit observation. It does not implement
 another scheduler, submission queue, or agent loop. The
@@ -12,7 +12,8 @@ storage bindings, gateway models and host services.
 The factory takes a stable `backendId`, an `openStorage()` factory, native typed
 `HarnessOptions` (models, registry, settings, environment), and optional `onError`.
 Storage must belong exclusively to this runtime. The host supplies its path and
-ensures only one writer uses that namespace. Native `harness.onReport` remains
+ensures only one writer uses that namespace. The runtime mirrors host extensions into
+its own registry so built-in tasks share the scheduler's SDK instance. Native `harness.onReport` remains
 available for native diagnostics; `onError` receives adapter/observer failures.
 
 `create(options)` takes native `ConversationCreateOptions`. `open(ref)` only opens
@@ -40,7 +41,7 @@ host explicitly resumes or withdraws them. Run completion counts only inputs eli
 
 ## Input and output
 
-A root handle exposes `input.submit`, `input.steer.submit` and a durable `input.followUp.submit`. A behavior-managed child exposes `input.steer.submit`. Before command routing or input submission,
+A root handle exposes `input.submit`, `input.steer.submit` and a durable `input.followUp.submit`. `durable.executeCommand(invocation)` returns a local Goal notice. A behavior-managed child exposes `input.steer.submit`. Before command routing or input submission,
 the desktop may call `durable.initializeContext(text)` to admit initial model-only reference
 history as a passive native write. The native request ID makes repeated initialization
 idempotent across reopening. It starts no model run and is excluded from product projections
@@ -89,7 +90,7 @@ include undelivered reports and unfinished notification generation, including th
 An unknown origin is reported as unknown, never as confirmed drainage. The Pi Durable dependency patch retains atomic observer attachment with storage reads,
 and complete active-context views instead of the default bounded
 transcript window. Durable receipts use native `observeCommits`; synchronous view observations supply the
-matching content, while the public coalesced watch is not used for completion. Native 1.5 publishes
+matching content, while the public coalesced watch is not used for completion. The harness publishes
 the view before the commit observer microtask and publishes successive stored commits separately.
 Preview delivery follows that receipt microtask and cannot establish completion.
 Deferred in-memory progress is a preview without a durable revision; only stored commits can
@@ -117,9 +118,12 @@ publish the input facts they changed. Admission and input facts leave committed 
 Completion rides the update's last frame, or `activity.changed` when nothing else changed.
 Slow observers retain terminal batches through bounded recovery; final persistence must
 await `Observation.drain()` after native production stops.
-`runtime.settled()` joins admitted submissions, all native tasks including background work,
-and tracked relation delivery without closing storage. Shutdown completes admitted relation reads
-before closing storage and delivers their facts before closing feeds. The desktop backup barrier
+`runtime.settled()` joins all admitted submissions, all native tasks including background work,
+and tracked relation delivery without closing storage. `runtime.settled('writes')` waits for the same
+work except for queued follow-ups whose IDs match their conversation's inbox and whose queue is
+paused (`followUpsPaused`) or deferred (`followUpsDeferred`) with an `editHold` on its first
+follow-up. Those submissions remain queued for the next user action. Shutdown completes admitted
+relation reads before closing storage and delivers their facts before closing feeds. The desktop backup barrier
 joins settlement before draining observation callbacks and writing archives.
 
 Observations normalize committed `ConversationView` revisions, live assistant
@@ -176,7 +180,7 @@ of polling retained inputs or deriving completion from idle activity.
 ## Shared behavior
 
 The optional `behavior` factory option installs `agent-behavior` with Cherry's
-`HostPorts` and a `configureChild({ thread, parent, modelKey })` model-binding callback. Native tools, transactional
+`HostPorts` and a `configureChild({ thread, parent, modelKey, fork })` callback. Native tools, transactional
 records, hooks, memo, jobs and waits implement the harness ports. Product rules remain
 in `agent-behavior`; this adapter contains no second subagent or goal policy engine.
 

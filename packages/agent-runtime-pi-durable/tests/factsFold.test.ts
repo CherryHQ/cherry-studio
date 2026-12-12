@@ -4,7 +4,8 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import type { ConversationId, Tx } from '@earendil-works/pi-durable'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { harnessContract, type Key } from '@cherrystudio/agent-behavior'
+import { type Key } from '@cherrystudio/agent-behavior'
+import { harnessContract } from '@cherrystudio/agent-behavior/testing'
 
 import { DurableFolds, pages, readFacts, threadId, type HistoryFold } from '../src/behavior/history'
 import { countingTx, openDurableHarness, type ReadCounts } from './behaviorHarness'

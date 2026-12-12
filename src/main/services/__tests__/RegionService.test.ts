@@ -121,6 +121,17 @@ describe('RegionService', () => {
     expect(netFetchMock).toHaveBeenLastCalledWith('https://api.internetdata.io/myip', expect.anything())
   })
 
+  it('asks IP2Location.io when the earlier sources fail, before defaulting to CN', async () => {
+    netFetchMock
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(fetchResponse({}, { ok: false, status: 503 }))
+      .mockResolvedValueOnce(fetchResponse({ ip: '203.0.113.7', country_code: 'JP', country_name: 'Japan' }))
+
+    await expect(regionService.getCountry()).resolves.toBe('JP')
+    expect(netFetchMock).toHaveBeenCalledTimes(3)
+    expect(netFetchMock).toHaveBeenLastCalledWith('https://api.ip2location.io/', expect.anything())
+  })
+
   it('re-detects when the applied proxy key changes (egress may have moved)', async () => {
     proxyState.appliedProxyKey = 'fixed_servers|http://proxy-us|'
     netFetchMock.mockResolvedValue(fetchResponse({ country_code: 'US' }))

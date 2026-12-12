@@ -266,6 +266,46 @@ describe('DiscordAdapter gateway handshake', () => {
   })
 })
 
+it('delivers the full final reply through the Discord draft and follow-up messages', async ({ onTestFinished }) => {
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const adapter = createAdapter()
+  mockNetFetch.mockReset()
+  mockNetFetch.mockImplementation(async () => Response.json({ id: 'draft' }))
+  await adapter.onTextUpdate('channel:test', 'preview')
+  mockNetFetch.mockClear()
+  const text = 'a'.repeat(2000) + 'b'.repeat(2000) + 'last line'
+  const delivery = adapter.onStreamComplete('channel:test', text)
+  await vi.runAllTimersAsync()
+  expect(await delivery).toBe(true)
+  expect(mockNetFetch.mock.calls.map(([, init]) => [init.method, JSON.parse(init.body).content])).toEqual([
+    ['PATCH', 'a'.repeat(2000)],
+    ['POST', 'b'.repeat(2000)],
+    ['POST', 'last line']
+  ])
+})
+
+it('sends the error notice after a long Discord preview', async ({ onTestFinished }) => {
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const adapter = createAdapter()
+  mockNetFetch.mockReset()
+  mockNetFetch.mockImplementation(async () => Response.json({ id: 'draft' }))
+  const text = 'a'.repeat(2001)
+  await adapter.onTextUpdate('channel:test', text)
+  expect(JSON.parse(mockNetFetch.mock.calls[0][1].body).content).toHaveLength(2000)
+  mockNetFetch.mockClear()
+  const delivery = adapter.onStreamError('channel:test', 'connection lost')
+  await vi.runAllTimersAsync()
+  expect(await delivery).toBe(true)
+  const contents = mockNetFetch.mock.calls.map(([, init]) => JSON.parse(init.body).content)
+  expect(contents).toEqual(['a'.repeat(2000), 'a\n\n---\n**Error**: connection lost'])
+})
+
 it('clears a withdrawn draft while keeping the same Discord message for resumed content', async () => {
   vi.useFakeTimers()
   const adapter = createAdapter()

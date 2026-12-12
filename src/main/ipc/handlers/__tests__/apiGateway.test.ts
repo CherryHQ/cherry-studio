@@ -9,6 +9,7 @@ const { apiGatewayService } = vi.hoisted(() => ({
     stop: vi.fn(),
     restart: vi.fn(),
     setLanEnabled: vi.fn(),
+    getRemoteEndpoint: vi.fn(),
     createRemoteInvitation: vi.fn()
   }
 }))
@@ -26,6 +27,24 @@ beforeEach(() => {
 })
 
 describe('apiGatewayHandlers', () => {
+  it('lists interface choices without issuing a pairing invitation', async () => {
+    const addressOptions = [{ address: '192.168.1.2', interfaceName: 'en0' }]
+    apiGatewayService.getRemoteEndpoint.mockResolvedValueOnce({ addressOptions, hostname: 'desktop' })
+    const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
+    await expect(router.dispatch('api_gateway.remote.list_address_options', undefined, ctx)).resolves.toEqual(
+      addressOptions
+    )
+    expect(apiGatewayService.createRemoteInvitation).not.toHaveBeenCalled()
+  })
+
+  it('propagates address discovery failures through IPC', async () => {
+    apiGatewayService.getRemoteEndpoint.mockRejectedValueOnce(new Error('Interface unavailable'))
+    const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)
+    await expect(router.dispatch('api_gateway.remote.list_address_options', undefined, ctx)).rejects.toThrow(
+      'Interface unavailable'
+    )
+  })
+
   it('propagates LAN startup failures through the IpcApi error channel', async () => {
     apiGatewayService.setLanEnabled.mockRejectedValueOnce(new Error('bind failed'))
     const router = new IpcRouter(apiGatewayRequestSchemas, apiGatewayHandlers)

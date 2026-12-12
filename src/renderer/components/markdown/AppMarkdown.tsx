@@ -1,4 +1,5 @@
 import '@cherrystudio/ui/components/composites/markdown/styles'
+import '@renderer/assets/styles/vendor/katex.css'
 import { use, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Components } from 'streamdown'

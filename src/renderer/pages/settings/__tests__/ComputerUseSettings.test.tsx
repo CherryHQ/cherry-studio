@@ -51,19 +51,25 @@ describe('Computer Use permission settings', () => {
     expect(toggle).not.toBeChecked()
     expect(MockUsePreferenceUtils.getPreferenceValue('app.computer_use.agent_control.enabled')).toBe(false)
   })
-  it('shows global input only while desktop control is on and persists the user choice', async () => {
+  it('keeps the global input choice visible and only lets it change while desktop control is on', async () => {
     const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockResolvedValue({ permissions: [] })
     MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', false)
     showSettings()
-    expect(screen.queryByRole('switch', { name: 'Global input' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('switch', { name: 'Allow agents to control desktop applications' }))
-    const globalInput = await screen.findByRole('switch', { name: 'Global input' })
+    const control = screen.getByRole('switch', { name: 'Allow agents to control desktop applications' })
+    const globalInput = screen.getByRole('switch', { name: 'Global input' })
+    expect(globalInput).toBeDisabled()
+    await user.click(control)
+    await waitFor(() => expect(globalInput).toBeEnabled())
     expect(globalInput).not.toBeChecked()
     await user.click(globalInput)
     await waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('app.computer_use.agent_control.global_input')).toBe(true)
     )
+    await waitFor(() => expect(control).toBeEnabled())
+    await user.click(control)
+    await waitFor(() => expect(globalInput).toBeDisabled())
+    expect(globalInput).toBeChecked()
   })
   it.each(['win32', 'darwin'])('hides the Linux global input setting on %s', (current) => {
     platform.current = current
