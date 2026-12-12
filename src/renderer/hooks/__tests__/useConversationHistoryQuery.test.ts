@@ -18,8 +18,8 @@ describe('useConversationHistoryQuery', () => {
 
   it('rejects parallel loading for cursor-paginated conversation history', () => {
     if ((false as boolean) === true) {
-      void useConversationHistoryQuery('/topics/:topicId/messages', {
-        params: { topicId: 'topic-1' },
+      void useConversationHistoryQuery('/agent-sessions/:sessionId/messages', {
+        params: { sessionId: 'session-1' },
         // @ts-expect-error - each page key depends on the previous page cursor
         swrOptions: { parallel: true }
       })
@@ -32,8 +32,8 @@ describe('useConversationHistoryQuery', () => {
     const { Wrapper } = makeWrapper()
     const { result } = renderHook(
       () =>
-        useConversationHistoryQuery('/topics/:topicId/messages', {
-          params: { topicId: 'topic-1' },
+        useConversationHistoryQuery('/agent-sessions/:sessionId/messages', {
+          params: { sessionId: 'session-1' },
           swrOptions: { shouldRetryOnError: false }
         }),
       { wrapper: Wrapper }
@@ -62,12 +62,12 @@ describe('useConversationHistoryQuery', () => {
       return { items: [], nextCursor: undefined, activeNodeId: null }
     }) as never)
 
-    const path = '/topics/topic-1/messages'
+    const path = '/agent-sessions/session-1/messages'
     const { Wrapper, cache } = makeWrapper()
     const { result, unmount } = renderHook(
       () =>
-        useConversationHistoryQuery('/topics/:topicId/messages', {
-          params: { topicId: 'topic-1' },
+        useConversationHistoryQuery('/agent-sessions/:sessionId/messages', {
+          params: { sessionId: 'session-1' },
           swrOptions: { dedupingInterval: 0 }
         }),
       { wrapper: Wrapper }

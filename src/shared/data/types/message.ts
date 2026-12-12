@@ -528,9 +528,6 @@ export function toContentRole(role: MessageRole): ContentMessageRole {
   return role
 }
 
-export const TOPIC_MESSAGE_SEARCH_ROLES = ['user', 'assistant'] as const satisfies readonly MessageRole[]
-export type TopicMessageSearchRole = (typeof TOPIC_MESSAGE_SEARCH_ROLES)[number]
-
 export const AGENT_SESSION_MESSAGE_SEARCH_ROLES = [
   'user',
   'assistant',

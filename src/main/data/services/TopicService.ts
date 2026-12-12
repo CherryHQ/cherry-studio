@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 
 import type { SQL } from 'drizzle-orm'
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
@@ -20,7 +20,6 @@ import { getAppLanguage } from '@main/i18n'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
-import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type {
   CreateTopicDto,
   DeleteTopicsResult,
@@ -58,7 +57,6 @@ const SQLITE_INARRAY_CHUNK = 500
 const SQLITE_INSERT_CHUNK = 100
 
 type TopicRow = typeof topicTable.$inferSelect
-type TopicEntitySearchItem = Extract<EntitySearchItem, { type: 'topic' }>
 
 function rowToTopic(row: TopicRow): Topic {
   // DB NULL ↔ domain `undefined` boundary — all of Topic's nullable columns are
@@ -907,41 +905,6 @@ export class TopicService {
     }
 
     return { items: items.map((i) => i.topic), nextCursor }
-  }
-
-  search(query: { q: string; limit: number; updatedAtFrom?: number }): TopicEntitySearchItem[] {
-    const db = application.get('DbService').getDb()
-    const limit = Math.min(query.limit, MAX_LIMIT)
-    const filters: SQL[] = [isNull(topicTable.deletedAt)]
-    const search = buildSearchPredicate(query.q)
-    if (search) filters.push(search)
-    if (query.updatedAtFrom !== undefined) {
-      filters.push(gte(topicTable.updatedAt, query.updatedAtFrom))
-    }
-
-    const rows = db
-      .select({
-        id: topicTable.id,
-        name: topicTable.name,
-        assistantId: topicTable.assistantId,
-        assistantName: assistantTable.name,
-        lastActivityAt: topicTable.lastActivityAt
-      })
-      .from(topicTable)
-      .leftJoin(assistantTable, and(eq(topicTable.assistantId, assistantTable.id), isNull(assistantTable.deletedAt)))
-      .where(and(...filters))
-      .orderBy(desc(topicTable.lastActivityAt), asc(topicTable.id))
-      .limit(limit)
-      .all()
-
-    return rows.map((row) => ({
-      type: 'topic',
-      id: row.id,
-      title: row.name,
-      subtitle: row.assistantName ?? undefined,
-      lastActivityAt: timestampToISO(row.lastActivityAt),
-      target: { topicId: row.id, assistantId: row.assistantId ?? undefined }
-    }))
   }
 
   reorder(id: string, anchor: OrderRequest): void {

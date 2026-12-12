@@ -9,15 +9,10 @@ const originalScrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(window.
 let scrollTargets: Element[] = []
 
 const mocks = vi.hoisted(() => ({
-  topicPages: [] as any[],
   sessionPages: [] as any[],
-  topicHasNext: false,
   sessionHasNext: false,
-  topicIsRefreshing: false,
   sessionIsRefreshing: false,
-  topicError: undefined as Error | undefined,
   sessionError: undefined as Error | undefined,
-  topicLoadNext: vi.fn(),
   sessionLoadNext: vi.fn(),
   useInfiniteQuery: vi.fn(),
   onClose: vi.fn(),
@@ -54,18 +49,7 @@ vi.mock('@data/hooks/useDataApi', () => ({
   }
 }))
 
-function mockPreviewInfiniteQuery(path: string) {
-  if (path === '/topics/:topicId/messages') {
-    return {
-      pages: mocks.topicPages,
-      isLoading: false,
-      isRefreshing: mocks.topicIsRefreshing,
-      error: mocks.topicError,
-      hasNext: mocks.topicHasNext,
-      loadNext: mocks.topicLoadNext
-    }
-  }
-
+function mockPreviewInfiniteQuery() {
   return {
     pages: mocks.sessionPages,
     isLoading: false,
@@ -144,8 +128,7 @@ vi.mock('react-i18next', () => ({
         'globalSearch.messageSearch.roles.system': 'System',
         'globalSearch.messageSearch.roles.tool': 'Tool',
         'globalSearch.messageSearch.roles.user': 'User',
-        'globalSearch.messageSearch.sources.session': 'Task messages',
-        'globalSearch.messageSearch.sources.topic': 'Conversation messages'
+        'globalSearch.messageSearch.sources.session': 'Task messages'
       })[key] ?? key
   })
 }))
@@ -155,43 +138,19 @@ import {
   type GlobalSearchMessagePreviewTarget
 } from '../GlobalSearchMessagePreviewPanel'
 
-const TOPIC_TARGET = {
-  sourceType: 'topic',
-  topicId: 'topic-1',
-  title: 'Topic A',
-  messageId: 'topic-message-2'
-} satisfies GlobalSearchMessagePreviewTarget
-
 const SESSION_TARGET = {
   sourceType: 'session',
   sessionId: 'session-1',
   title: 'Session A',
-  messageId: 'session-message-1'
+  messageId: 'session-message-2'
 } satisfies GlobalSearchMessagePreviewTarget
 
-function createTopicMessage(overrides: Record<string, unknown> = {}) {
-  return {
-    message: {
-      id: 'topic-message-1',
-      topicId: 'topic-1',
-      parentId: null,
-      role: 'user',
-      data: { parts: [{ type: 'text', text: 'hello' }] },
-      status: 'success',
-      siblingsGroupId: 0,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      ...overrides
-    }
-  }
-}
-
-function createSessionMessage() {
+function createSessionMessage(overrides: Record<string, unknown> = {}) {
   return {
     id: 'session-message-1',
     sessionId: 'session-1',
-    role: 'assistant',
-    data: { parts: [{ type: 'text', text: 'session reply' }] },
+    role: 'user',
+    data: { parts: [{ type: 'text', text: 'hello' }] },
     status: 'success',
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -199,11 +158,12 @@ function createSessionMessage() {
     messageSnapshot: null,
     traceId: null,
     stats: null,
-    searchableText: 'session reply'
+    searchableText: 'hello',
+    ...overrides
   }
 }
 
-function createPreviewProps(target: GlobalSearchMessagePreviewTarget = TOPIC_TARGET) {
+function createPreviewProps(target: GlobalSearchMessagePreviewTarget = SESSION_TARGET) {
   return {
     searchQuery: 'needle',
     target,
@@ -212,7 +172,7 @@ function createPreviewProps(target: GlobalSearchMessagePreviewTarget = TOPIC_TAR
   }
 }
 
-function renderPreview(target: GlobalSearchMessagePreviewTarget = TOPIC_TARGET) {
+function renderPreview(target: GlobalSearchMessagePreviewTarget = SESSION_TARGET) {
   return render(<GlobalSearchMessagePreviewPanel {...createPreviewProps(target)} />)
 }
 
@@ -231,27 +191,23 @@ describe('GlobalSearchMessagePreviewPanel', () => {
         scrollTargets.push(this)
       }
     })
-    mocks.topicPages = [
+    // Session message pages arrive newest-first; the preview reverses pages and items.
+    mocks.sessionPages = [
       {
         items: [
-          createTopicMessage(),
-          createTopicMessage({
-            id: 'topic-message-2',
-            parentId: 'topic-message-1',
+          createSessionMessage({
+            id: 'session-message-2',
             role: 'assistant',
             data: { parts: [{ type: 'text', text: 'reply' }] },
             createdAt: '2026-01-01T00:00:01.000Z',
             updatedAt: '2026-01-01T00:00:01.000Z'
-          })
+          }),
+          createSessionMessage()
         ]
       }
     ]
-    mocks.sessionPages = []
-    mocks.topicHasNext = false
     mocks.sessionHasNext = false
-    mocks.topicIsRefreshing = false
     mocks.sessionIsRefreshing = false
-    mocks.topicError = undefined
     mocks.sessionError = undefined
     mocks.virtualRangeEnd = Number.MAX_SAFE_INTEGER
     mocks.useInfiniteQuery.mockImplementation(mockPreviewInfiniteQuery)
@@ -266,38 +222,37 @@ describe('GlobalSearchMessagePreviewPanel', () => {
     vi.clearAllMocks()
   })
 
-  it('renders topic preview messages and opens the clicked message', async () => {
+  it('renders session preview messages and opens the clicked message', async () => {
     const user = userEvent.setup()
 
     renderPreview()
 
-    expect(screen.getByText('Topic A')).toBeInTheDocument()
-    expect(screen.getByText('Conversation messages')).toBeInTheDocument()
-    expect(screen.getByText('message-content:topic-message-1')).toBeInTheDocument()
-    expect(screen.getByText('message-content:topic-message-2')).toBeInTheDocument()
+    expect(screen.getByText('Session A')).toBeInTheDocument()
+    expect(screen.getByText('Task messages')).toBeInTheDocument()
+    expect(screen.getByText('message-content:session-message-1')).toBeInTheDocument()
+    expect(screen.getByText('message-content:session-message-2')).toBeInTheDocument()
     await waitFor(() => expect(screen.getAllByText('needle', { selector: 'mark' })).toHaveLength(2))
     await waitFor(() =>
       expect(
         scrollTargets.some(
           (element) =>
             element.matches('mark[data-global-search-preview-highlight="true"]') &&
-            element.closest('#global-search-preview-message-topic-message-2')
+            element.closest('#global-search-preview-message-session-message-2')
         )
       ).toBe(true)
     )
 
-    await user.click(screen.getByText('message-content:topic-message-1'))
-    await waitFor(() => expect(mocks.onOpenMessage).toHaveBeenCalledWith('topic-message-1'))
+    await user.click(screen.getByText('message-content:session-message-1'))
+    await waitFor(() => expect(mocks.onOpenMessage).toHaveBeenCalledWith('session-message-1'))
 
     await user.click(screen.getByRole('button', { name: 'Open' }))
-    await waitFor(() => expect(mocks.onOpenMessage).toHaveBeenLastCalledWith('topic-message-1'))
+    await waitFor(() => expect(mocks.onOpenMessage).toHaveBeenLastCalledWith('session-message-1'))
 
     await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(mocks.onClose).toHaveBeenCalledTimes(1)
   })
 
   it('loads the anchored session preview page without auto-loading more context', async () => {
-    mocks.topicPages = []
     mocks.sessionHasNext = true
     mocks.sessionPages = [
       {
@@ -306,7 +261,7 @@ describe('GlobalSearchMessagePreviewPanel', () => {
       }
     ]
 
-    renderPreview(SESSION_TARGET)
+    renderPreview({ ...SESSION_TARGET, messageId: 'session-message-1' })
 
     expect(await screen.findByText('message-content:session-message-1')).toBeInTheDocument()
     expect(screen.getByText('Session A')).toBeInTheDocument()
@@ -315,8 +270,7 @@ describe('GlobalSearchMessagePreviewPanel', () => {
       '/agent-sessions/:sessionId/messages',
       expect.objectContaining({
         params: { sessionId: 'session-1' },
-        limit: expect.any(Number),
-        enabled: true
+        limit: expect.any(Number)
       })
     )
     const sessionQueryOptions = vi
@@ -330,7 +284,6 @@ describe('GlobalSearchMessagePreviewPanel', () => {
   })
 
   it('loads an older session page when the user scrolls near the top', async () => {
-    mocks.topicPages = []
     mocks.sessionHasNext = true
     mocks.sessionPages = [
       {
@@ -339,7 +292,7 @@ describe('GlobalSearchMessagePreviewPanel', () => {
       }
     ]
 
-    const { container } = renderPreview(SESSION_TARGET)
+    const { container } = renderPreview({ ...SESSION_TARGET, messageId: 'session-message-1' })
 
     await screen.findByText('message-content:session-message-1')
     const scroller = container.querySelector('.overflow-y-auto') as HTMLElement
@@ -353,44 +306,31 @@ describe('GlobalSearchMessagePreviewPanel', () => {
     expect(mocks.sessionLoadNext).toHaveBeenCalledTimes(1)
   })
 
-  it('loads an older topic page when the user scrolls near the top', async () => {
-    mocks.topicHasNext = true
-
-    const { container } = renderPreview()
-
-    await screen.findByText('message-content:topic-message-2')
-    const scroller = container.querySelector('.overflow-y-auto') as HTMLElement
-
-    setScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 4000 })
-    fireEvent.scroll(scroller)
-    expect(mocks.topicLoadNext).toHaveBeenCalledTimes(1)
-  })
-
   it('keeps the older-page scroll anchor while the loading spinner is visible', async () => {
-    mocks.topicHasNext = true
+    mocks.sessionHasNext = true
 
     const props = createPreviewProps()
     const { container, rerender } = render(<GlobalSearchMessagePreviewPanel {...props} />)
 
-    await screen.findByText('message-content:topic-message-2')
+    await screen.findByText('message-content:session-message-2')
     const scroller = container.querySelector('.overflow-y-auto') as HTMLElement
 
     setScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 4000 })
     fireEvent.scroll(scroller)
-    expect(mocks.topicLoadNext).toHaveBeenCalledTimes(1)
+    expect(mocks.sessionLoadNext).toHaveBeenCalledTimes(1)
 
-    mocks.topicIsRefreshing = true
+    mocks.sessionIsRefreshing = true
     setScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 4020 })
     rerender(<GlobalSearchMessagePreviewPanel {...props} />)
     expect(scroller.scrollTop).toBe(20)
 
-    mocks.topicIsRefreshing = false
-    mocks.topicPages = [
-      ...mocks.topicPages,
+    mocks.sessionIsRefreshing = false
+    mocks.sessionPages = [
+      ...mocks.sessionPages,
       {
         items: [
-          createTopicMessage({
-            id: 'topic-message-older',
+          createSessionMessage({
+            id: 'session-message-older',
             data: { parts: [{ type: 'text', text: 'older' }] },
             createdAt: '2025-12-31T23:59:59.000Z',
             updatedAt: '2025-12-31T23:59:59.000Z'
@@ -404,48 +344,49 @@ describe('GlobalSearchMessagePreviewPanel', () => {
   })
 
   it('mounts and highlights only the virtual range plus the active target', async () => {
-    mocks.topicPages = [
+    mocks.sessionPages = [
       {
-        items: Array.from({ length: 150 }, (_, index) =>
-          createTopicMessage({
-            id: `topic-message-${index}`,
+        items: Array.from({ length: 150 }, (_, reverseIndex) => {
+          const index = 149 - reverseIndex
+          return createSessionMessage({
+            id: `session-message-${index}`,
             createdAt: `2026-01-01T00:00:${String(index).padStart(2, '0')}.000Z`,
             updatedAt: `2026-01-01T00:00:${String(index).padStart(2, '0')}.000Z`
           })
-        )
+        })
       }
     ]
     mocks.virtualRangeEnd = 2
 
-    renderPreview({ ...TOPIC_TARGET, messageId: 'topic-message-149' })
+    renderPreview({ ...SESSION_TARGET, messageId: 'session-message-149' })
 
     await waitFor(() => expect(screen.getAllByText(/^message-content:/)).toHaveLength(4))
-    expect(screen.getByText('message-content:topic-message-149')).toBeInTheDocument()
-    expect(screen.queryByText('message-content:topic-message-3')).not.toBeInTheDocument()
+    expect(screen.getByText('message-content:session-message-149')).toBeInTheDocument()
+    expect(screen.queryByText('message-content:session-message-3')).not.toBeInTheDocument()
     await waitFor(() => expect(screen.getAllByText('needle', { selector: 'mark' })).toHaveLength(4))
     expect(mocks.virtualScrollToIndex).toHaveBeenCalledWith(149, { align: 'center' })
   })
 
   it('keeps loaded preview messages visible and allows retry when loading older messages fails', async () => {
-    mocks.topicHasNext = true
+    mocks.sessionHasNext = true
 
     const props = createPreviewProps()
     const { container, rerender } = render(<GlobalSearchMessagePreviewPanel {...props} />)
 
-    expect(await screen.findByText('message-content:topic-message-1')).toBeInTheDocument()
-    expect(screen.getByText('message-content:topic-message-2')).toBeInTheDocument()
+    expect(await screen.findByText('message-content:session-message-1')).toBeInTheDocument()
+    expect(screen.getByText('message-content:session-message-2')).toBeInTheDocument()
     const scroller = container.querySelector('.overflow-y-auto') as HTMLElement
 
     setScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 4000 })
     fireEvent.scroll(scroller)
-    expect(mocks.topicLoadNext).toHaveBeenCalledTimes(1)
+    expect(mocks.sessionLoadNext).toHaveBeenCalledTimes(1)
 
-    mocks.topicIsRefreshing = true
+    mocks.sessionIsRefreshing = true
     setScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 4020 })
     rerender(<GlobalSearchMessagePreviewPanel {...props} />)
 
-    mocks.topicIsRefreshing = false
-    mocks.topicError = new Error('older page failed')
+    mocks.sessionIsRefreshing = false
+    mocks.sessionError = new Error('older page failed')
     setScrollGeometry(scroller, { scrollTop: 20, scrollHeight: 4020 })
     rerender(<GlobalSearchMessagePreviewPanel {...props} />)
 
@@ -453,7 +394,7 @@ describe('GlobalSearchMessagePreviewPanel', () => {
 
     setScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 4020 })
     fireEvent.scroll(scroller)
-    expect(mocks.topicLoadNext).toHaveBeenCalledTimes(2)
+    expect(mocks.sessionLoadNext).toHaveBeenCalledTimes(2)
   })
 
   it('cancels a pending active-message auto-scroll frame on unmount', async () => {
@@ -463,7 +404,7 @@ describe('GlobalSearchMessagePreviewPanel', () => {
     try {
       const { unmount } = renderPreview()
 
-      await screen.findByText('message-content:topic-message-2')
+      await screen.findByText('message-content:session-message-2')
       unmount()
 
       expect(requestFrame).toHaveBeenCalled()
@@ -475,24 +416,24 @@ describe('GlobalSearchMessagePreviewPanel', () => {
   })
 
   it('does not load older pages on scroll when there are none left', async () => {
-    mocks.topicHasNext = false
+    mocks.sessionHasNext = false
 
     const { container } = renderPreview()
 
-    await screen.findByText('message-content:topic-message-2')
+    await screen.findByText('message-content:session-message-2')
     const scroller = container.querySelector('.overflow-y-auto') as HTMLElement
 
     setScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 4000 })
     fireEvent.scroll(scroller)
-    expect(mocks.topicLoadNext).not.toHaveBeenCalled()
+    expect(mocks.sessionLoadNext).not.toHaveBeenCalled()
   })
 
   it('uses the system role label for system preview messages', async () => {
-    mocks.topicPages = [
+    mocks.sessionPages = [
       {
         items: [
-          createTopicMessage({
-            id: 'topic-message-system',
+          createSessionMessage({
+            id: 'session-message-system',
             role: 'system',
             data: { parts: [{ type: 'text', text: 'system prompt' }] }
           })
@@ -500,18 +441,18 @@ describe('GlobalSearchMessagePreviewPanel', () => {
       }
     ]
 
-    renderPreview({ ...TOPIC_TARGET, messageId: 'topic-message-system' })
+    renderPreview({ ...SESSION_TARGET, messageId: 'session-message-system' })
 
     expect(await screen.findByText('System')).toBeInTheDocument()
     expect(screen.queryByText('User')).not.toBeInTheDocument()
   })
 
   it('uses the tool role label for tool preview messages', async () => {
-    mocks.topicPages = [
+    mocks.sessionPages = [
       {
         items: [
-          createTopicMessage({
-            id: 'topic-message-tool',
+          createSessionMessage({
+            id: 'session-message-tool',
             role: 'tool',
             data: { parts: [{ type: 'text', text: 'tool output' }] }
           })
@@ -519,7 +460,7 @@ describe('GlobalSearchMessagePreviewPanel', () => {
       }
     ]
 
-    renderPreview({ ...TOPIC_TARGET, messageId: 'topic-message-tool' })
+    renderPreview({ ...SESSION_TARGET, messageId: 'session-message-tool' })
 
     expect(await screen.findByText('Tool')).toBeInTheDocument()
     expect(screen.queryByText('User')).not.toBeInTheDocument()

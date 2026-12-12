@@ -29,7 +29,6 @@ import type {
   ListAssistantsQuery,
   UpdateAssistantDto
 } from '@shared/data/api/schemas/assistants'
-import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import { type Assistant, DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { UniqueModelId } from '@shared/data/types/model'
@@ -49,7 +48,6 @@ const logger = loggerService.withContext('DataApi:AssistantService')
 type AssistantRow = typeof assistantTable.$inferSelect
 
 type AssistantRelationIds = Pick<Assistant, 'mcpServerIds' | 'knowledgeBaseIds'>
-type AssistantEntitySearchItem = Extract<EntitySearchItem, { type: 'assistant' }>
 type AssistantRowWithModelName = {
   assistant: AssistantRow
   modelName: string | null
@@ -82,17 +80,6 @@ function rowToAssistant(
     deletedAt: row.deletedAt != null ? timestampToISO(row.deletedAt) : undefined,
     modelName
   }
-}
-
-function buildSearchPredicate(q: string | undefined): SQL | undefined {
-  const trimmed = q?.trim()
-  if (!trimmed) return undefined
-
-  const pattern = `%${trimmed.replace(/[\\%_]/g, '\\$&')}%`
-  const nameMatch = sql`${assistantTable.name} LIKE ${pattern} ESCAPE '\\'`
-  const descMatch = sql`${assistantTable.description} LIKE ${pattern} ESCAPE '\\'`
-
-  return or(nameMatch, descMatch)
 }
 
 function rethrowAssistantOrderError(error: unknown): never {
@@ -350,39 +337,6 @@ export class AssistantDataService {
         messageCount: messageCounts.get(row.id) ?? 0
       }))
     }
-  }
-
-  search(query: { q: string; limit: number; updatedAtFrom?: number }): AssistantEntitySearchItem[] {
-    const conditions: SQL[] = [isNull(assistantTable.deletedAt)]
-    const searchClause = buildSearchPredicate(query.q)
-    if (searchClause) conditions.push(searchClause)
-    if (query.updatedAtFrom !== undefined) {
-      conditions.push(gte(assistantTable.updatedAt, query.updatedAtFrom))
-    }
-
-    const rows = this.db
-      .select({
-        id: assistantTable.id,
-        name: assistantTable.name,
-        description: assistantTable.description,
-        emoji: assistantTable.emoji,
-        updatedAt: assistantTable.updatedAt
-      })
-      .from(assistantTable)
-      .where(and(...conditions))
-      .orderBy(desc(assistantTable.updatedAt), asc(assistantTable.id))
-      .limit(query.limit)
-      .all()
-
-    return rows.map((row) => ({
-      type: 'assistant',
-      id: row.id,
-      title: row.name,
-      subtitle: row.description || undefined,
-      emoji: row.emoji,
-      updatedAt: timestampToISO(row.updatedAt),
-      target: { assistantId: row.id }
-    }))
   }
 
   /**

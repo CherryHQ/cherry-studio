@@ -101,12 +101,6 @@ export type GlobalSearchRecentEntry =
       lastAccessTime: number
     }
   | {
-      kind: 'topic'
-      topicId: string
-      title: string
-      lastAccessTime: number
-    }
-  | {
       kind: 'session'
       sessionId: string
       title: string

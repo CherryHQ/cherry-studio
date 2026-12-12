@@ -1,6 +1,6 @@
 import { memo } from 'react'
 
-import { useGlobalSearchSessionContext, useGlobalSearchTopicContext } from '@renderer/hooks/useGlobalSearchEntryContext'
+import { useGlobalSearchSessionContext } from '@renderer/hooks/useGlobalSearchEntryContext'
 
 function EntryContext({ name, workspaceName, path }: { name?: string; workspaceName?: string; path?: string }) {
   const label = [name, workspaceName].filter(Boolean).join(' | ')
@@ -14,11 +14,6 @@ function EntryContext({ name, workspaceName, path }: { name?: string; workspaceN
     </span>
   )
 }
-
-export const GlobalSearchTopicContext = memo(function GlobalSearchTopicContext({ topicId }: { topicId: string }) {
-  const context = useGlobalSearchTopicContext(topicId)
-  return <EntryContext {...context} />
-})
 
 export const GlobalSearchSessionContext = memo(function GlobalSearchSessionContext({
   sessionId

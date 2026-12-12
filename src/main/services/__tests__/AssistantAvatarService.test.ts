@@ -121,7 +121,6 @@ describe('AssistantAvatarService', () => {
       expect(
         assistantDataService.list({ page: 1, limit: 10, updatedAtFrom: new Date(cutoff).toISOString() }).items
       ).toEqual([])
-      expect(assistantDataService.search({ q: 'Avatar owner', limit: 10, updatedAtFrom: cutoff })).toEqual([])
 
       await assistantAvatarService.apply({ assistantId, avatar })
 
@@ -130,9 +129,6 @@ describe('AssistantAvatarService', () => {
       expect(
         assistantDataService.list({ page: 1, limit: 10, updatedAtFrom: new Date(cutoff).toISOString() }).items
       ).toContainEqual(assistant)
-      expect(assistantDataService.search({ q: 'Avatar owner', limit: 10, updatedAtFrom: cutoff })).toContainEqual(
-        expect.objectContaining({ id: assistantId, updatedAt: assistant.updatedAt })
-      )
     }
   )
 

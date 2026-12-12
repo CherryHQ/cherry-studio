@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
+  AGENT_SESSION_MESSAGE_SEARCH_ROLES,
   coerceSearchRole,
   MessageDataSchema,
   MessageIdSchema,
-  MessageSnapshotSchema,
-  TOPIC_MESSAGE_SEARCH_ROLES
+  MessageSnapshotSchema
 } from '../message'
 
 it('accepts legacy and native message IDs and rejects non-UUID strings', () => {
@@ -18,9 +18,9 @@ it('accepts legacy and native message IDs and rejects non-UUID strings', () => {
 
 describe('coerceSearchRole', () => {
   it('returns the role only when it is in the allowed search role set', () => {
-    expect(coerceSearchRole('assistant', TOPIC_MESSAGE_SEARCH_ROLES)).toBe('assistant')
-    expect(coerceSearchRole('system', TOPIC_MESSAGE_SEARCH_ROLES)).toBeUndefined()
-    expect(coerceSearchRole('tool', TOPIC_MESSAGE_SEARCH_ROLES)).toBeUndefined()
+    expect(coerceSearchRole('assistant', AGENT_SESSION_MESSAGE_SEARCH_ROLES)).toBe('assistant')
+    expect(coerceSearchRole('system', AGENT_SESSION_MESSAGE_SEARCH_ROLES)).toBe('system')
+    expect(coerceSearchRole('tool', AGENT_SESSION_MESSAGE_SEARCH_ROLES)).toBeUndefined()
   })
 })
 
