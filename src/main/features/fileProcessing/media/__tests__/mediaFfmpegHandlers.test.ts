@@ -49,6 +49,8 @@ const context = (signal = new AbortController().signal): UtilityProcessHandlerCo
   }
 })
 
+// Runs after `node scripts/download-binaries.js --only=ffmpeg`; the Linux LGPL build has no lavfi fixture sources.
+
 describe.skipIf(!hasBundledFfmpeg)('mediaFfmpegHandlers', () => {
   let root: string
   let tonePath: string
