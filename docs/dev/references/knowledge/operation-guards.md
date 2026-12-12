@@ -202,6 +202,7 @@ reindexItems(baseId, itemIds)
   -> reject unless every selected root source is available
   -> under the base mutation lock:
        reject unless every selected root subtree is completed or failed
+       reject if any selected directory root contains descendants the directory scanner cannot rebuild
        enqueue knowledge.reindex-subtree
          idempotency key = knowledge:${baseId}:${sorted root ids}:reindex
 ```
@@ -350,7 +351,7 @@ When changing these operations, check the operation-specific failure behavior be
 | --- | --- | --- | --- | --- | --- |
 | `addItems` | Reject | N/A | Conflict strategy | `preparing` / `processing` | Mark unscheduled accepted rows `failed` |
 | `deleteItems` | Allow | Yes | N/A | `deleting` (uncommitted; same transaction as enqueue) | Roll back to the previous status |
-| `reindexItems` | Reject | Yes | Selected root sources available; entire subtree terminal, re-checked under the base lock | None | Throw; no active state was written |
+| `reindexItems` | Reject | Yes | Selected root sources available; under the base lock, every selected subtree must be terminal and the directory scanner must be able to rebuild the descendants of every selected directory root | None | Throw; no active state was written |
 | `enableEmbeddingModel` | Reject | All `completed` leaves | BM25-only base; every root subtree terminal (no source check); no active reindex job; both read under the base lock | Model/dimensions and every `completed` leaf's `processing` in one transaction | Mark that leaf `failed`; schedule the rest; config remains enabled |
 | `listItemChunks` | Reject | N/A | Requested item must be `completed`; container list rejects deleting descendants | N/A | N/A |
 

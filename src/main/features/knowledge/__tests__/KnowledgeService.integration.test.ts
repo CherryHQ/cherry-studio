@@ -1,5 +1,10 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq, isNull } from 'drizzle-orm'
+import { v7 as uuidv7 } from 'uuid'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { groupTable } from '@data/db/schemas/group'
@@ -9,6 +14,7 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
 import { BaseService } from '@main/core/lifecycle'
+import { ErrorCode } from '@shared/data/api/errors'
 import {
   DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP,
   DEFAULT_KNOWLEDGE_BASE_CHUNK_SIZE,
@@ -235,6 +241,87 @@ describe('KnowledgeService integration', () => {
       .from(knowledgeItemTable)
       .where(isNull(knowledgeItemTable.groupId))
     expect(ungroupedRestoredItems.some((item) => item.baseId === restoredBase.id)).toBe(true)
+  })
+
+  it('refuses a batch containing a scanner-skipped descendant and still admits a clean root alone', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-reindex-'))
+    try {
+      const [base] = await dbh.db
+        .insert(knowledgeBaseTable)
+        .values({
+          name: 'Reindex KB',
+          orderKey: 'a0',
+          status: 'completed',
+          embeddingModelId,
+          dimensions: 1536,
+          chunkSize: DEFAULT_KNOWLEDGE_BASE_CHUNK_SIZE,
+          chunkOverlap: DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP
+        })
+        .returning()
+      const defaults = { baseId: base.id, status: 'completed' } as const
+      const cleanRoot = {
+        ...defaults,
+        id: uuidv7(),
+        groupId: null,
+        type: 'directory',
+        data: { source: path.join(tempDir, 'clean-root') }
+      } as const
+      const folderA = {
+        ...defaults,
+        id: uuidv7(),
+        groupId: null,
+        type: 'directory',
+        data: { source: path.join(tempDir, 'folder-a') }
+      } as const
+      const visibleSource = path.join(cleanRoot.data.source, 'visible.md')
+      const independentSource = path.join(folderA.data.source, 'node_modules', 'independent-dependency-note.md')
+      fs.mkdirSync(cleanRoot.data.source)
+      fs.mkdirSync(path.dirname(independentSource), { recursive: true })
+      fs.writeFileSync(visibleSource, '# Visible')
+      fs.writeFileSync(independentSource, '# Independent dependency note')
+
+      const items = [
+        cleanRoot,
+        folderA,
+        {
+          ...defaults,
+          id: uuidv7(),
+          groupId: cleanRoot.id,
+          type: 'file',
+          data: { source: visibleSource, relativePath: 'clean-root/visible.md' as PosixRelativeFilePath }
+        },
+        {
+          ...defaults,
+          id: uuidv7(),
+          groupId: folderA.id,
+          type: 'file',
+          data: {
+            source: independentSource,
+            relativePath: 'folder-a/node_modules/independent-dependency-note.md' as PosixRelativeFilePath
+          }
+        }
+      ] satisfies Array<typeof knowledgeItemTable.$inferInsert>
+      await dbh.db.insert(knowledgeItemTable).values(items)
+      const service = new KnowledgeService()
+
+      await expect(service.reindexItems(base.id, [cleanRoot.id, folderA.id])).rejects.toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR,
+        message: expect.stringMatching(new RegExp(`${folderA.id}.*independently added documents`))
+      })
+      expect(enqueueMock).not.toHaveBeenCalled()
+      for (const { id, groupId, status } of items) {
+        expect(knowledgeItemService.getById(id)).toMatchObject({ groupId, status })
+      }
+
+      await expect(service.reindexItems(base.id, [cleanRoot.id])).resolves.toBeUndefined()
+      expect(enqueueMock).toHaveBeenCalledExactlyOnceWith(
+        'knowledge.reindex-subtree',
+        { baseId: base.id, rootItemIds: [cleanRoot.id] },
+        expect.any(Object)
+      )
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 
   it('restores a base carrying a previously saved URL record that predates strict URL validation', async () => {
