@@ -1439,7 +1439,12 @@ describe('applyMigrations over a populated database', () => {
     sqlite = new Database(join(tempDir, 'test.db'))
     db = drizzle({ client: sqlite, casing: 'snake_case' })
     applyMigrations(db, resolveMigrationsPath())
-    expect(tables.map((table) => sqlite.prepare('SELECT * FROM ' + table + ' ORDER BY id').all())).toEqual(before)
+    const expected = tables.map((table, index) =>
+      table === 'topic'
+        ? before[index].map((row) => ({ ...(row as Record<string, unknown>), group_id: null }))
+        : before[index]
+    )
+    expect(tables.map((table) => sqlite.prepare('SELECT * FROM ' + table + ' ORDER BY id').all())).toEqual(expected)
     expect(sqlite.prepare('SELECT hex(emoji) AS bytes FROM assistant').get()).toEqual({
       bytes: Buffer.from(emoji).toString('hex').toUpperCase()
     })

@@ -29,7 +29,6 @@ vi.mock('@main/core/lifecycle', async () => {
 // hooks.ts module-load deps the outcome hook never touches.
 vi.mock('@main/ai/steerReminder', () => ({ wrapSteerReminder: (text: string) => text }))
 vi.mock('@main/ai/toolApproval/toolGuards', () => ({ evaluateToolGuards: vi.fn(async () => undefined) }))
-vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 vi.mock('@main/utils/rtk', () => ({ rtkRewrite: vi.fn(async () => null) }))
 vi.mock('../guardRules', () => ({ CLAUDE_TOOL_GUARD_RULES: [] }))
 vi.mock('../skillDependencies', () => ({ SKILL_TOOL_NAME: 'Skill', checkSkillRuntimeDependencies: vi.fn() }))
@@ -169,7 +168,8 @@ describe('bashOutcomeHook', () => {
       builtinRole: undefined,
       mountedServers: new Set(),
       pluginDirectories: new Map(),
-      supportsImages: false
+      supportsImages: false,
+      sandboxed: false
     })
     // PreToolUse: [toolGuardHook, skillDependencyAdvisoryHook, rtkRewriteHook, steerHook].
     toolGuardHook = hooks!.PreToolUse![0].hooks[0]
@@ -258,7 +258,7 @@ describe('bashOutcomeHook', () => {
   })
 
   const rewriteViaRtk = async (original: string, rewritten: string, toolUseId: string) => {
-    vi.mocked(rtkRewrite).mockResolvedValueOnce({ command: rewritten, approvalRequired: false })
+    vi.mocked(rtkRewrite).mockResolvedValueOnce(rewritten)
     await rtkRewriteHook(
       {
         hook_event_name: 'PreToolUse',
@@ -275,7 +275,7 @@ describe('bashOutcomeHook', () => {
     (bashOutcomesOf(svc, SESSION) as { command: string }[] | undefined)?.map((e) => e.command)
 
   const pendingOrigins = () =>
-    (svc as unknown as { bashRewriteOrigins: ReadonlyMap<string, unknown> }).bashRewriteOrigins
+    (svc as unknown as { bashRewriteOrigins: Map<string, Map<string, string>> }).bashRewriteOrigins
 
   const finishBatch = (toolUseId: string, agentId?: string) =>
     Promise.all(
@@ -338,7 +338,7 @@ describe('bashOutcomeHook', () => {
   it.each(['dispose', 'onStop', 'onDestroy'] as const)(
     'an in-flight rewrite cannot repopulate session state after %s',
     async (cleanup) => {
-      const rewrite = Promise.withResolvers<Awaited<ReturnType<typeof rtkRewrite>>>()
+      const rewrite = Promise.withResolvers<string | null>()
       vi.mocked(rtkRewrite).mockReturnValueOnce(rewrite.promise)
       const pending = rtkRewriteHook(
         {
@@ -355,7 +355,7 @@ describe('bashOutcomeHook', () => {
       else await (svc as unknown as Record<'onStop' | 'onDestroy', () => Promise<void>>)[cleanup]()
       expect(pendingOrigins().size).toBe(0)
 
-      rewrite.resolve({ command: 'rtk git status', approvalRequired: true })
+      rewrite.resolve('rtk git status')
       await pending
 
       expect(pendingOrigins().size).toBe(0)
@@ -493,9 +493,11 @@ describe('bashOutcomeHook', () => {
     const ctxOf = (call: number) =>
       vi.mocked(evaluateToolGuards).mock.calls[call][1] as unknown as {
         bashNoProgressRun?: (command: string) => number | undefined
+        fromSubagent?: boolean
       }
     expect(ctxOf(0).bashNoProgressRun?.('npx tsc --noEmit')).toBe(BASH_NO_PROGRESS_THRESHOLD)
     expect(ctxOf(1).bashNoProgressRun?.('npx tsc --noEmit')).toBeUndefined()
+    expect([ctxOf(0).fromSubagent, ctxOf(1).fromSubagent]).toEqual([true, false])
   })
 
   it('warns once at the soft threshold instead of denying, in the calling agent scope', async () => {

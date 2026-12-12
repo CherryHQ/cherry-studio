@@ -1,6 +1,6 @@
 const fs = require('node:fs')
 
-const { GLOBAL_EDITION, getReleaseDownloadGroups } = require('./edition')
+const { getReleaseDownloadGroups } = require('./artifacts')
 const { parseBilingualReleaseNotes, readBuilderReleaseNotes } = require('./hotfix-release-notes')
 
 const PLATFORMS = [
@@ -14,7 +14,7 @@ function createDownloadTable({ productName, repository, tag }) {
   const lines = [`## Downloads (${tag})`, '', '| Platform | Architecture | Download |', '| --- | --- | --- |']
 
   for (const platform of PLATFORMS) {
-    const groups = getReleaseDownloadGroups({ edition: GLOBAL_EDITION, platform: platform.id, productName, version })
+    const groups = getReleaseDownloadGroups({ platform: platform.id, productName, version })
     if (platform.id === 'mac') groups.reverse()
 
     for (const { architecture, artifacts } of groups) {

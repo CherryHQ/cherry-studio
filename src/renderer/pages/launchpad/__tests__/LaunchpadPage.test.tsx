@@ -144,7 +144,7 @@ vi.mock('react-i18next', () => ({
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
           'code.title': 'Code',
-          'code.api_gateway.title': 'Unified Gateway',
+          'launchpad.api_gateway': 'Unified Gateway',
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
           'launchpad.apps': 'Apps',
@@ -157,7 +157,8 @@ vi.mock('react-i18next', () => ({
           'openclaw.title': 'OpenClaw',
           'paintings.title': 'Paintings',
           'title.launchpad': 'Launchpad',
-          'translate.title': 'Translate'
+          'translate.title': 'Translate',
+          'settings.usage.title': 'Usage'
         }[key] ??
         options?.defaultValue ??
         key
@@ -209,6 +210,12 @@ describe('LaunchpadPage', () => {
     render(<LaunchpadPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Unified Gateway' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
+  })
+
+  it('opens the usage page from its launchpad tile', async () => {
+    render(<LaunchpadPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Usage' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/usage' })
   })
 
   it('opens the marketplace from its launchpad tile', async () => {
@@ -473,6 +480,21 @@ describe('LaunchpadPage', () => {
     // Launchpad membership is driven by pinned status, not by what is merely opened.
     expect(screen.getByRole('button', { name: 'Calculator' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Scratch' })).not.toBeInTheDocument()
+  })
+
+  it('keeps a lone pinned mini app in the first Apps column instead of centering it across the row', () => {
+    const calculator = createMiniApp('calculator', { orderKey: 'a' })
+    mocks.pinnedMiniApps = [calculator]
+    mocks.openedMiniApps = [calculator]
+
+    render(<LaunchpadPage />)
+
+    // jsdom does no layout, so assert the track rule: `auto-fit` collapses empty tracks and lets a single
+    // tile's 1fr track span the whole row, while `auto-fill` keeps the Apps columns.
+    const miniAppGrid = screen.getByRole('button', { name: 'Calculator' }).closest('[class*="grid-cols-"]')
+    expect(miniAppGrid).not.toBeNull()
+    expect(miniAppGrid?.className).toContain('repeat(auto-fill,')
+    expect(miniAppGrid?.className).not.toContain('auto-fit')
   })
 
   it('hides the mini apps section when only opened-but-unpinned apps exist', () => {

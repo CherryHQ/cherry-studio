@@ -4,6 +4,7 @@ import { Agent, Cursor, type AgentOptions } from '@cursor/sdk'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import {
+  completeCursorCompaction,
   cursorCommandCatalog,
   listCursorModels,
   openCursorSession,
@@ -16,6 +17,22 @@ const readShellEnv = async () => ({})
 const signal = new AbortController().signal
 
 afterEach(() => vi.restoreAllMocks())
+
+it.each([false, true])('keeps the completed Cursor summary only when fallback is %s', async (fallback) => {
+  const outcome = await completeCursorCompaction({
+    id: 'compact',
+    async *stream() {
+      yield { type: 'summary', agent_id: 'agent', run_id: 'compact', status: 'completed', fallback }
+    },
+    async wait() {
+      return { id: 'compact', status: 'finished', result: '## Continue from the retained plan' }
+    }
+  })
+  expect(outcome).toEqual({
+    status: 'confirmed',
+    value: fallback ? undefined : { summary: '## Continue from the retained plan' }
+  })
+})
 
 it('uses the workspace Skill when an enabled user directory contains the same name', async () => {
   const workspace = path.resolve('project')
@@ -156,16 +173,26 @@ it('reports a native shell permission denial on the original tool call', async (
     const call = { callId: 'shell-1', modelCallId: 'turn-1' }
     const tool = { type: 'shell' as const, args: { command: 'pwd' } }
     await options?.onDelta?.({ update: { type: 'tool-call-started', ...call, toolCall: tool } })
+    const completedTool = { ...tool, result: { status: 'error' as const, error: denied } }
     await options?.onDelta?.({
       update: {
         type: 'tool-call-completed',
         ...call,
-        toolCall: { ...tool, result: { status: 'error', error: denied } }
+        toolCall: completedTool
       }
     })
     throw stopped
   }
   await expect(sendCursorTurn({ send }, { text: 'inspect' }, 'plan', host)).rejects.toBe(stopped)
-  expect(host.toolStarted).toHaveBeenCalledWith('shell-1', 'Shell', { command: 'pwd' })
-  expect(host.toolCompleted).toHaveBeenCalledWith('shell-1', denied, true)
+  expect(host.toolStarted).toHaveBeenCalledWith(
+    'shell-1',
+    'Shell',
+    { command: 'pwd' },
+    { type: 'shell', args: { command: 'pwd' } }
+  )
+  expect(host.toolCompleted).toHaveBeenCalledWith('shell-1', denied, true, {
+    type: 'shell',
+    args: { command: 'pwd' },
+    result: { status: 'error', error: denied }
+  })
 })

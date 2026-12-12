@@ -2,7 +2,6 @@ import type { LanguageModelV3ToolApprovalRequest } from '@ai-sdk/provider'
 import type { FinishReason } from 'ai'
 
 import type {
-  CompactThread,
   InputId,
   InputLookup,
   InputState,
@@ -22,6 +21,7 @@ import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgro
 import type { AgentSessionCompactionAnchorData, AgentSessionCompactionTrigger } from '@shared/ai/agentSessionCompaction'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import type { AgentSessionFollowup, AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
+import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { ExecutionId } from '@shared/ai/executionIdentity'
@@ -103,10 +103,10 @@ export interface AgentRuntimeConnectInput {
   resumeToken?: string
   /** Independent native identity for an edited first turn with no history to resume. */
   nativeSessionId?: string
-  /** True when this connection's turn is headless: headless turns resolve against the agent
-   *  default and ignore session model overrides, which decides which resolution a captured
-   *  connection model is compared against for stale-capture pinning. */
+  /** Whether this turn has no interactive responder. */
   headless?: boolean
+  /** Resolve model freshness against the Agent default instead of the Session override. */
+  useAgentDefaultModel?: boolean
   localPermissionMode?: AgentPermissionMode
   /** Explicit channel policy for this turn, independent of the Agent's stored configuration. */
   permissionModeOverride?: AgentPermissionMode
@@ -119,10 +119,17 @@ export interface AgentRuntimeConnectInput {
    * the later `steer-boundary` confirms placement without creating another execution.
    */
   onSteerInjected?: (inputIds: readonly string[]) => void
+  /**
+   * Host-owned retry of another connection's failed close that blocks this connect, so the host's close
+   * bookkeeping for `sessionId` and its close deadline apply.
+   */
+  retryClose?: (connection: AgentRuntimeConnection, sessionId: string) => Promise<void>
 }
 
 export interface LocalRuntimeConnectInput extends AgentRuntimeConnectInput {
   localTarget: LocalLaunchTarget
+  systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  additionalDirectories?: readonly string[]
 }
 
 export interface AgentRuntimeUserInput {
@@ -260,9 +267,11 @@ export type AgentRuntimeEvent =
    *  skills discovered as the agent works in a subdirectory. `supportedCommands()` is captured at
    *  init and never reflects this, so the host REPLACES its cached list from `commands`. */
   | { type: 'session-title'; title: string }
+  | { type: 'session-info'; title?: string | null; updatedAt?: string | null }
   | { type: 'notice'; notice: LocalAgentNotice }
   | { type: 'local-session-info'; info: LocalAgentSessionInfo }
   | { type: 'supported-commands'; commands: AgentSessionSlashCommand[] }
+  | { type: 'goal-status'; status: AgentGoalStatus | null; contextId?: string }
   /** Live background work after a membership change. REPLACE semantics — the payload is the full set. */
   | { type: 'background-tasks'; tasks: AgentSessionBackgroundTasks }
   /** Native work retaining this connection, independently from product reply completion.
@@ -330,6 +339,7 @@ export interface AgentRuntimeConnection {
   selectModel?(modelId: string): Promise<LocalAgentSessionInfo>
   setConfigOption?(configId: string, value: string | boolean): Promise<LocalAgentSessionInfo>
   setMode?(configId: string, value: string): Promise<LocalAgentSessionInfo>
+  applyPermissionMode?(mode: AgentPermissionMode): Promise<AgentRuntimeReconcileResult>
   setThoughtLevel?(configId: string, value: string): Promise<LocalAgentSessionInfo>
   /** The configured Runtime owner remains resident until explicit retirement. */
   readonly retainWhileIdle?: boolean
@@ -339,7 +349,9 @@ export interface AgentRuntimeConnection {
   readonly usageCapture?: AgentSessionUsageCapture
   send(input: AgentRuntimeCommand): void | Promise<void>
   readonly threadInput?: AgentRuntimeInput
-  readonly compact?: CompactThread
+  readonly compact?: (
+    instructions?: string
+  ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string }>>
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>
@@ -367,6 +379,7 @@ export interface AgentRuntimeConnection {
     knowledgeBaseIds?: readonly string[]
     fastMode?: boolean
     headless?: boolean
+    useAgentDefaultModel?: boolean
     permissionModeOverride?: AgentPermissionMode
   }): Promise<AgentRuntimeReconcileResult>
   /**
@@ -389,6 +402,8 @@ export interface AgentRuntimeConnection {
    * shutdown alone may preserve durable work.
    */
   interrupt?(): Promise<void>
+  /** True only when the connection confirms no native work is in flight and idle Stop can skip teardown. */
+  isIdleForStop?(): boolean
   /**
    * User Stop only interrupts: the owner and this connection stay open for later input. After each
    * `interrupt()`, emit `stop-confirmed` once the stopped turn's terminal event has been emitted.
@@ -419,6 +434,7 @@ export interface RuntimeCommandContext {
 export interface AgentSessionRuntimeDriver {
   readonly type: string
   commands?(context: RuntimeCommandContext): RuntimeCommandCapabilities | Promise<RuntimeCommandCapabilities>
+  readGoalStatus?(context: AgentSessionContextRow): Promise<AgentGoalStatus | null>
   /** Local CLI runtimes key execution identity by agent rather than by a spawned process. */
   getExecutionId?(agent: AgentEntity): ExecutionId | undefined
   /** Native artifact ownership and checkpoint remapping before session recovery. */
@@ -428,15 +444,17 @@ export interface AgentSessionRuntimeDriver {
   recoverWork?(blocked: ReadonlySet<string>, canWrite: () => boolean): Promise<void>
   fork?(input: RuntimeForkInput): Promise<RuntimeForkResult>
   /** Validate the opaque checkpoint and its claimed product binding when supplied. */
-  isForkCheckpoint?(value: unknown, binding?: Pick<AgentSessionContextRow, 'backendId' | 'nativeThreadId'>): boolean
+  isForkCheckpoint?(
+    value: unknown,
+    binding?: Pick<AgentSessionContextRow, 'durableStoreId' | 'nativeThreadId'>
+  ): boolean
   /**
    * Per-driver session prerequisite check: throws if the session can't be
    * served (e.g. workspace path missing, credentials absent). Hosts call
    * this before `connect()` instead of hard-coding driver-specific guards.
-   * Headless runs execute the agent default, so drivers must preflight that
-   * model when `opts.headless` is set instead of the session override.
+   * `useAgentDefaultModel` selects the Agent default for preflight.
    */
-  validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): void | Promise<void>
+  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): void | Promise<void>
   connect(input: AgentRuntimeConnectInput): Promise<AgentRuntimeConnection>
   /**
    * Notified when a session goes idle and its runtime is torn down. Lets a
@@ -465,6 +483,10 @@ export interface AgentSessionRuntimeDriver {
    * Must be idempotent and no-op when the runtime root does not exist.
    */
   reclaimPurgedSessions?(purgedResumeTokens: ReadonlySet<string>): Promise<{ removed: string[] }>
+  /** Scoped autoGC for an explicitly reclaimable Pi Durable store. */
+  reclaimDurableBackend?(durableStoreId: string): Promise<string[]>
+  /** Scoped autoGC for an explicitly reclaimable Claude Code transcript. */
+  reclaimTranscript?(contextId: string, nativeThreadId: string, configDir?: string | null): Promise<string[]>
   /**
    * Diagnostic events (API errors, retries, failing tools, hook errors) from the tail of this runtime's
    * own transcript for a resume token, unredacted. Undefined when no readable transcript exists.

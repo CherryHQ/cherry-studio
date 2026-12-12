@@ -16,7 +16,10 @@ const NATIVE_IMAGE_FAMILY_TABLE: Array<{
   match: (modelId: string) => boolean
 }> = [
   { family: 'openai-native', match: (id) => /^(gpt-image|dall-e)/i.test(id) },
-  { family: 'gemini-native', match: (id) => /^imagen-/i.test(id) || /^gemini-.*image/i.test(id) }
+  {
+    family: 'gemini-native',
+    match: (id) => /^imagen-/i.test(id) || /^gemini-.*image/i.test(id) || /^(?:gemini-)?nano-banana(?:-|$)/i.test(id)
+  }
 ]
 
 export function resolveDmxapiNativeImageFamily(modelId: string): DmxapiNativeImageFamily {

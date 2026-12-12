@@ -2,11 +2,16 @@ import { Icon } from '@iconify/react'
 import { useNavigate } from '@tanstack/react-router'
 import {
   ArrowBigUp,
+  ChevronDown,
   Download,
-  ExternalLink,
+  Ellipsis,
+  ArrowUpRight,
   Eye,
   EyeOff,
+  FileText,
   FolderOpen,
+  Github,
+  Globe,
   Loader2,
   Plus,
   RefreshCw,
@@ -15,8 +20,8 @@ import {
   Trash2,
   TriangleAlert
 } from 'lucide-react'
-import type { FC } from 'react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { FC, ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -30,15 +35,20 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Field,
   FieldDescription,
   FieldLabel,
+  HelpTooltip,
   Input,
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
-  SelectDropdown
+  Tooltip
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -49,7 +59,7 @@ import {
   BinaryInstallingHint,
   type BinaryOperationError
 } from '@renderer/components/BinaryInstallErrorDialog'
-import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { SettingDivider, SettingGroup, SettingRow, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
@@ -77,6 +87,7 @@ import type {
   BinaryToolSnapshot
 } from '@shared/types/binary'
 
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '../settingsStyles'
 import {
   GITHUB_MIRROR_PRESETS,
   type InstallSettingPreset,
@@ -101,18 +112,38 @@ const TOOL_IMAGE_ICONS: Record<string, string> = {
   'babeldoc-stream': babeldocIcon
 }
 
-const ToolIcon: FC<{ name?: string; icon?: string; className?: string }> = ({ name, icon, className }) => {
-  const imageSrc = name ? TOOL_IMAGE_ICONS[name] : undefined
-  if (imageSrc) {
-    return <img src={imageSrc} alt="" className={cn('size-5 rounded-[5px]', className)} />
-  }
-  if (icon) {
-    return <Icon icon={icon} className={cn('size-5', className)} />
-  }
-  return <Terminal className={cn('size-5', className)} />
-}
-
 type ToolSource = BinaryAvailability['source']
+type DependencyLayout = 'list' | 'grid'
+
+const ToolIcon: FC<{ layout: DependencyLayout; available: boolean; tool?: BinaryToolPreset }> = ({
+  layout,
+  available,
+  tool
+}) => {
+  const listLayout = layout === 'list'
+  const imageSrc = !listLayout && tool ? TOOL_IMAGE_ICONS[tool.name] : undefined
+  let icon: ReactNode
+  if (imageSrc) {
+    icon = <img src={imageSrc} alt="" className="size-5 rounded-[5px]" />
+  } else if (tool?.icon) {
+    icon = <Icon icon={tool.icon} className="size-5" />
+  } else {
+    const FallbackIcon = tool?.name === BABELDOC_TOOL_NAME ? FileText : Terminal
+    icon = <FallbackIcon className="size-5" />
+  }
+
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        'flex shrink-0 items-center justify-center',
+        listLayout ? 'size-8 rounded-lg' : 'size-10 rounded-xl',
+        !listLayout && available ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+      )}>
+      {icon}
+    </div>
+  )
+}
 
 // Code CLIs are installed through BinaryManager too, but have their own
 // management surface (the Code CLI page) — keep them out of this inventory.
@@ -120,9 +151,10 @@ const CODE_CLI_BINARIES = new Set(CODE_CLI_TOOL_PRESETS.map((preset) => preset.e
 
 interface EnvironmentDependenciesProps {
   mini?: boolean
+  layout?: DependencyLayout
 }
 
-const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = false }) => {
+const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = false, layout = 'list' }) => {
   const [snapshots, setSnapshots] = useState<Record<string, BinaryToolSnapshot>>({})
   const [installedSizes, setInstalledSizes] = useState<BinaryToolInstalledSizes>({})
   const [sizeSnapshotGeneration, setSizeSnapshotGeneration] = useState(-1)
@@ -153,6 +185,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   const resolutionRequestIdRef = useRef(0)
   const latestRequestIdRef = useRef(0)
   const sizeGenerationRef = useRef(0)
+  const listLayout = layout === 'list'
 
   useEffect(() => {
     mountedRef.current = true
@@ -338,8 +371,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
     void ipcApi.request('system.shell.open_path', separator > 0 ? binaryPath.slice(0, separator) : binaryPath)
   }
 
-  // One unified inventory: presets first, then the user's custom tools (Code CLIs
-  // stay on their dedicated page).
+  // Code CLIs stay on their dedicated page.
   const extraTools = useMemo(
     () => inventorySnapshots.filter((snapshot) => !PRESETS_BINARY_TOOLS.some((tool) => tool.name === snapshot.name)),
     [inventorySnapshots]
@@ -385,87 +417,96 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
     )
   }
 
+  const tools = [
+    ...PRESETS_BINARY_TOOLS.map((tool) => ({ name: tool.name, tool, snapshot: snapshots[tool.name] })),
+    ...extraTools.map((snapshot) => ({ name: snapshot.name, tool: undefined, snapshot }))
+  ].map((entry) => {
+    const latestVersion = latestVersions?.[entry.name]
+    return { ...entry, latestVersion, view: interpretBinarySnapshot(entry.snapshot, { latest: latestVersion }) }
+  })
+  const orderedTools = listLayout
+    ? tools.toSorted((left, right) => Number(right.view.installed) - Number(left.view.installed))
+    : tools
+
   return (
-    <div className="flex flex-col gap-5">
+    <div className="min-w-0">
       <SettingsPageHeader
-        className="mb-0"
         title={t('settings.dependencies.title')}
-        help={t('settings.dependencies.description')}
+        description={listLayout ? undefined : t('settings.dependencies.description')}
+        help={listLayout ? t('settings.dependencies.description') : undefined}
+        actionLayout={listLayout ? 'toolbar' : undefined}
         action={
           <>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-foreground"
+            <DependencyIconAction
+              layout={layout}
+              label={t('settings.dependencies.checkUpdates')}
               onClick={() => void fetchLatestVersions(true)}
-              disabled={checkingUpdates}
-              aria-label={t('settings.dependencies.checkUpdates')}
-              title={t('settings.dependencies.checkUpdates')}>
+              disabled={checkingUpdates}>
               {checkingUpdates ? (
                 <Loader2 className="size-3 motion-safe:animate-spin" />
               ) : (
                 <RefreshCw className="size-3" />
               )}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-foreground"
-              onClick={() => setShowInstallSettings(true)}
-              aria-label={t('settings.dependencies.installSettings.title')}
-              title={t('settings.dependencies.installSettings.title')}>
+            </DependencyIconAction>
+            <DependencyIconAction
+              layout={layout}
+              label={t('settings.dependencies.installSettings.title')}
+              onClick={() => setShowInstallSettings(true)}>
               <Settings2 className="size-3" />
-            </Button>
-            <Button onClick={() => setShowAddDialog(true)}>
+            </DependencyIconAction>
+            <Button className={listLayout ? 'min-h-8' : undefined} onClick={() => setShowAddDialog(true)}>
               <Plus size={16} />
               {t('settings.dependencies.addTool')}
             </Button>
           </>
         }
       />
-      <div role="list" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {PRESETS_BINARY_TOOLS.map((tool) => {
-          const snapshot = snapshots[tool.name]
-          const latestVersion = latestVersions?.[tool.name]
-          const view = interpretBinarySnapshot(snapshot, { latest: latestVersion })
-          return (
-            <BinaryToolPresetCard
-              key={tool.name}
-              tool={tool}
-              source={view.source}
-              applicationStatus={view.applicationStatus}
-              systemPath={view.systemPath}
-              installedVersion={view.installedVersion}
-              latestVersion={view.hasUpdate ? latestVersion : undefined}
-              sizeBytes={mini ? undefined : installedSizes[tool.name]}
-              operation={snapshot?.operation}
-              onShowError={(message) =>
-                setInstallError({
-                  name: tool.name,
-                  message,
-                  action: snapshot?.operation?.status === 'failed' ? snapshot.operation.action : 'install'
-                })
-              }
-              // A failed update surfaces its Retry through this same install
-              // handler, so carry the failed op's target — a name-only retry would
-              // hit the applied no-op and clear the failure without re-updating.
-              onInstall={() =>
-                installTool(
-                  tool.name,
-                  snapshot?.operation?.status === 'failed'
-                    ? snapshot.operation.targetVersion
-                    : FRESH_INSTALL_VERSIONS[tool.name]
-                )
-              }
-              onUpdate={() => installTool(tool.name, latestVersion ?? 'latest')}
-              onOpenPath={() => view.resolvedPath && openToolDir(view.resolvedPath)}
-              onRemove={() => setDeleteTarget({ name: tool.name, runtime: false, custom: false })}
-            />
-          )
-        })}
-        {extraTools.map((snapshot) => {
-          const latestVersion = latestVersions?.[snapshot.name]
-          const view = interpretBinarySnapshot(snapshot, { latest: latestVersion })
+      <SettingGroup
+        role="list"
+        variant="plain"
+        className={
+          listLayout
+            ? cn(settingsFlatGroupClassName, 'mt-0')
+            : 'mt-0 grid grid-cols-1 gap-3 border-0 p-0 sm:grid-cols-2'
+        }>
+        {listLayout && <SettingDivider aria-hidden="true" className={cn(settingsFlatDividerClassName, 'my-0')} />}
+        {orderedTools.map(({ tool, snapshot, latestVersion, view }) => {
+          if (tool) {
+            return (
+              <BinaryToolPresetCard
+                key={tool.name}
+                layout={layout}
+                tool={tool}
+                source={view.source}
+                applicationStatus={view.applicationStatus}
+                systemPath={view.systemPath}
+                installedVersion={view.installedVersion}
+                latestVersion={view.hasUpdate ? latestVersion : undefined}
+                sizeBytes={installedSizes[tool.name]}
+                operation={snapshot?.operation}
+                onShowError={(message) =>
+                  setInstallError({
+                    name: tool.name,
+                    message,
+                    action: snapshot?.operation?.status === 'failed' ? snapshot.operation.action : 'install'
+                  })
+                }
+                // Retry carries the failed operation's target so it can reattempt an update.
+                onInstall={() =>
+                  installTool(
+                    tool.name,
+                    snapshot?.operation?.status === 'failed'
+                      ? snapshot.operation.targetVersion
+                      : FRESH_INSTALL_VERSIONS[tool.name]
+                  )
+                }
+                onUpdate={() => installTool(tool.name, latestVersion ?? 'latest')}
+                onOpenPath={() => view.resolvedPath && openToolDir(view.resolvedPath)}
+                onRemove={() => setDeleteTarget({ name: tool.name, runtime: false, custom: false })}
+              />
+            )
+          }
+
           // Every inventory card carries a custom definition, so its recipe is
           // authoritative — availability never supplies the displayed spec.
           const toolSpec = snapshot.definition?.tool ?? snapshot.name
@@ -473,6 +514,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
           return (
             <CustomToolCard
               key={snapshot.name}
+              layout={layout}
               tool={snapshot}
               toolSpec={toolSpec}
               runtime={runtime}
@@ -480,7 +522,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
               systemPath={view.systemPath}
               installedVersion={view.installedVersion}
               latestVersion={view.hasUpdate ? latestVersion : undefined}
-              sizeBytes={mini ? undefined : installedSizes[snapshot.name]}
+              sizeBytes={installedSizes[snapshot.name]}
               operation={snapshot.operation}
               onShowError={(message) =>
                 setInstallError({
@@ -501,7 +543,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
             />
           )
         })}
-      </div>
+      </SettingGroup>
       <AddToolDialog open={showAddDialog} onOpenChange={setShowAddDialog} onAdd={handleAddCustomTool} />
       <InstallSettingsDialog open={showInstallSettings} onOpenChange={setShowInstallSettings} />
       <BinaryInstallErrorDialog error={installError} onOpenChange={(open) => !open && setInstallError(null)} />
@@ -552,7 +594,278 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
   )
 }
 
+const toolDescriptionKeys = new Map([
+  ['babeldoc-stream', 'settings.dependencies.tools.babeldoc-stream'],
+  ['bun', 'settings.dependencies.tools.bun'],
+  ['claude', 'settings.dependencies.tools.claude'],
+  ['codex', 'settings.dependencies.tools.codex'],
+  ['fd', 'settings.dependencies.tools.fd'],
+  ['gh', 'settings.dependencies.tools.gh'],
+  ['hermes', 'settings.dependencies.tools.hermes'],
+  ['lark-cli', 'settings.dependencies.tools.lark-cli'],
+  ['ntn', 'settings.dependencies.tools.ntn'],
+  ['openclaw', 'settings.dependencies.tools.openclaw'],
+  ['opencode', 'settings.dependencies.tools.opencode'],
+  ['pi', 'settings.dependencies.tools.pi'],
+  ['rg', 'settings.dependencies.tools.rg'],
+  ['rtk', 'settings.dependencies.tools.rtk'],
+  ['uv', 'settings.dependencies.tools.uv']
+])
+
+interface DependencyActionProps {
+  layout: DependencyLayout
+  label: string
+  children: ReactNode
+  onClick: () => void
+  disabled?: boolean
+  destructive?: boolean
+}
+
+function DependencyIconAction({
+  layout,
+  label,
+  children,
+  onClick,
+  disabled,
+  destructive = false
+}: DependencyActionProps) {
+  const button = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      className={cn(
+        'text-muted-foreground',
+        destructive ? 'hover:text-destructive' : 'hover:text-foreground',
+        layout === 'list' && 'size-8 [&_svg]:size-4'
+      )}
+      aria-label={label}
+      title={layout === 'grid' ? label : undefined}
+      disabled={disabled}
+      onClick={onClick}>
+      {children}
+    </Button>
+  )
+  return layout === 'list' ? (
+    <Tooltip content={label} asChild>
+      {button}
+    </Tooltip>
+  ) : (
+    button
+  )
+}
+
+function DependencyToolAction(props: DependencyActionProps) {
+  if (props.layout === 'grid') return <DependencyIconAction {...props} />
+
+  return (
+    <DropdownMenuItem
+      aria-label={props.label}
+      variant={props.destructive ? 'destructive' : 'default'}
+      disabled={props.disabled}
+      onSelect={props.onClick}>
+      {props.children}
+      {props.label}
+    </DropdownMenuItem>
+  )
+}
+
+function DependencyInstallAction({
+  layout,
+  busy,
+  installing,
+  retry,
+  onInstall
+}: {
+  layout: DependencyLayout
+  busy: boolean
+  installing: boolean
+  retry: boolean
+  onInstall: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className={layout === 'list' ? 'min-h-8 gap-1' : 'h-7 w-full gap-1 text-xs'}
+      onClick={onInstall}
+      disabled={busy}
+      loading={installing}>
+      {!installing && <Download className="size-3.5" />}
+      {installing ? t('settings.dependencies.installing') : retry ? t('common.retry') : t('settings.mcp.install')}
+    </Button>
+  )
+}
+
+function DependencyToolItem({
+  layout,
+  name,
+  identity,
+  actions,
+  links,
+  description,
+  failure,
+  installAction,
+  installing,
+  removing
+}: {
+  layout: DependencyLayout
+  name: string
+  identity: ReactNode
+  actions: ReactNode
+  links?: ReactNode
+  description?: string
+  failure: ReactNode
+  installAction: ReactNode
+  installing: boolean
+  removing: boolean
+}) {
+  const { t } = useTranslation()
+  if (layout === 'list') {
+    return (
+      <div role="listitem" className="min-w-0 border-b border-border/70 py-3">
+        <SettingRow className="min-h-10 flex-nowrap gap-x-4">
+          {identity}
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {installAction}
+            {removing && (
+              <span
+                className="grid size-8 place-items-center text-muted-foreground"
+                role="status"
+                aria-label={t('common.loading')}>
+                <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+              </span>
+            )}
+            <DropdownMenu>
+              <Tooltip content={t('common.more')} asChild>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-8 text-muted-foreground hover:text-foreground"
+                    aria-label={`${name} · ${t('common.more')}`}>
+                    <Ellipsis className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                {links}
+                {actions}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </SettingRow>
+        {failure}
+        {installAction && installing && <BinaryInstallingHint />}
+      </div>
+    )
+  }
+
+  return (
+    <div
+      role="listitem"
+      className="flex flex-col rounded-xl border border-border p-4 transition-colors duration-200 ease-in-out hover:border-border-strong"
+      style={{ backgroundColor: 'var(--settings-group-background, var(--card))' }}>
+      <div className="flex items-start justify-between gap-3">
+        {identity}
+        {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+      </div>
+      {description && (
+        <p className="mt-2.5 line-clamp-2 text-xs leading-4 text-muted-foreground" title={description}>
+          {description}
+        </p>
+      )}
+      {links}
+      {failure}
+      {installAction && (
+        <div className="mt-3 pt-3">
+          {installAction}
+          {installing && <BinaryInstallingHint />}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const binaryMetadataBadgeClassName = 'gap-1 px-1.5 py-0 text-[11px] leading-4'
+
+function ToolHelp({ description, sizeBytes }: { description?: string; sizeBytes?: number | null }) {
+  const { t } = useTranslation()
+  if (sizeBytes == null) {
+    return description ? <HelpTooltip content={description} placement="right" /> : null
+  }
+
+  const sizeLabel = t('files.size')
+  const size = formatFileSize(sizeBytes)
+  return (
+    <HelpTooltip
+      ariaLabel={description ?? `${sizeLabel} ${size}`}
+      placement="right"
+      content={
+        <div className="space-y-1">
+          {description && <p>{description}</p>}
+          <div className="flex items-baseline gap-2">
+            <span>{sizeLabel}</span>
+            <span>{size}</span>
+          </div>
+        </div>
+      }
+    />
+  )
+}
+
+function ToolListMetadata({
+  source,
+  systemPath,
+  installedVersion,
+  latestVersion,
+  runtime,
+  toolSpec
+}: {
+  source: ToolSource
+  systemPath?: string
+  installedVersion?: string
+  latestVersion?: string
+  runtime?: boolean
+  toolSpec?: string
+}) {
+  const { t } = useTranslation()
+  const sourceLabel =
+    source === 'bundled'
+      ? t('settings.dependencies.source.bundled')
+      : source === 'system'
+        ? t('settings.dependencies.source.system')
+        : undefined
+  const details = [
+    { key: 'spec', label: toolSpec, title: toolSpec },
+    { key: 'source', label: sourceLabel, title: systemPath },
+    {
+      key: 'runtime',
+      label: runtime ? t('settings.dependencies.runtimeDependency') : undefined,
+      title: runtime ? t('settings.dependencies.runtimeDependencyHint') : undefined
+    },
+    { key: 'version', label: installedVersion && `v${installedVersion}` },
+    { key: 'latest', label: latestVersion && `v${latestVersion}` }
+  ].filter(({ label }) => label)
+
+  if (!details.length) return null
+
+  return (
+    <div className="min-w-0 truncate text-xs leading-4 text-muted-foreground">
+      {details.map(({ key, label, title }, index) => (
+        <Fragment key={key}>
+          {index > 0 && <span aria-hidden="true"> {key === 'latest' && installedVersion ? '→' : '·'} </span>}
+          <span title={title}>{label}</span>
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
 const BinaryToolPresetCard: FC<{
+  layout: DependencyLayout
   tool: BinaryToolPreset
   source: ToolSource
   applicationStatus?: BinaryApplication['status']
@@ -567,6 +880,7 @@ const BinaryToolPresetCard: FC<{
   onOpenPath: () => void
   onRemove: () => void
 }> = ({
+  layout,
   tool,
   source,
   applicationStatus,
@@ -582,7 +896,8 @@ const BinaryToolPresetCard: FC<{
   onRemove
 }) => {
   const { t } = useTranslation()
-  const description = t(`settings.dependencies.tools.${tool.name}`)
+  const descriptionKey = toolDescriptionKeys.get(tool.name)
+  const description = descriptionKey ? t(descriptionKey) : `settings.dependencies.tools.${tool.name}`
   const present = source !== 'none'
   const isBundled = source === 'bundled'
   const isSystem = source === 'system'
@@ -600,147 +915,173 @@ const BinaryToolPresetCard: FC<{
   const backendControllable = applied || broken
   const canInstall =
     (applicationStatus === 'absent' && source === 'none') || applicationStatus === 'unknown' || broken || failedInstall
+  const listLayout = layout === 'list'
 
-  return (
-    <div
-      role="listitem"
-      className="flex flex-col rounded-xl border border-border p-4 transition-colors duration-200 ease-in-out hover:border-border-strong"
-      style={{ backgroundColor: 'var(--settings-group-background, var(--card))' }}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div
-            className={cn(
-              'flex size-10 shrink-0 items-center justify-center rounded-xl',
-              present ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
-            )}>
-            <ToolIcon name={tool.name} icon={tool.icon} />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-sm leading-5 text-foreground">{tool.displayName}</span>
-              {tool.displayName !== tool.name && (
-                <span className="text-xs text-foreground-tertiary">({tool.name})</span>
+  const identity = (
+    <div className={cn('flex items-center gap-3', listLayout && 'min-w-0 flex-1')}>
+      <ToolIcon layout={layout} available={present} tool={tool} />
+      <div className={cn('min-w-0', listLayout && 'flex items-center gap-3')}>
+        <div className={cn('flex items-center gap-2', listLayout && 'max-w-full min-w-0 shrink-0')}>
+          <span className={cn('text-sm leading-5 text-foreground', listLayout && 'truncate font-medium')}>
+            {tool.displayName}
+          </span>
+          {!listLayout && tool.displayName !== tool.name && (
+            <span className="text-xs text-foreground-tertiary">({tool.name})</span>
+          )}
+          {listLayout && <ToolHelp description={description} sizeBytes={present ? sizeBytes : undefined} />}
+        </div>
+        {listLayout ? (
+          <ToolListMetadata
+            source={source}
+            systemPath={systemPath}
+            installedVersion={installedVersion}
+            latestVersion={latestVersion}
+          />
+        ) : (
+          present && (
+            <div className="mt-0.5 flex flex-wrap items-center gap-1">
+              {installedVersion && (
+                <Badge variant="secondary" className={binaryMetadataBadgeClassName}>
+                  v{installedVersion}
+                </Badge>
+              )}
+              {latestVersion && (
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    binaryMetadataBadgeClassName,
+                    'border-success-border bg-success-subtle text-success-subtle-foreground'
+                  )}>
+                  <ArrowBigUp className="size-2.5" />v{latestVersion}
+                </Badge>
+              )}
+              {isBundled && (
+                <Badge variant="outline" className={binaryMetadataBadgeClassName}>
+                  {t('settings.dependencies.source.bundled')}
+                </Badge>
+              )}
+              {isSystem && (
+                <Badge variant="outline" className={binaryMetadataBadgeClassName} title={systemPath}>
+                  {t('settings.dependencies.source.system')}
+                </Badge>
+              )}
+              {sizeBytes != null && (
+                <Badge variant="secondary" className={binaryMetadataBadgeClassName}>
+                  {formatFileSize(sizeBytes)}
+                </Badge>
               )}
             </div>
-            {present && (
-              <div className="mt-0.5 flex flex-wrap items-center gap-1">
-                {installedVersion && (
-                  <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-[11px] leading-4">
-                    v{installedVersion}
-                  </Badge>
-                )}
-                {latestVersion && (
-                  <Badge
-                    variant="outline"
-                    className="gap-1 border-success-border bg-success-subtle px-1.5 py-0 text-[11px] leading-4 text-success-subtle-foreground">
-                    <ArrowBigUp className="size-2.5" />v{latestVersion}
-                  </Badge>
-                )}
-                {isBundled && (
-                  <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[11px] leading-4">
-                    {t('settings.dependencies.source.bundled')}
-                  </Badge>
-                )}
-                {isSystem && (
-                  <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[11px] leading-4" title={systemPath}>
-                    {t('settings.dependencies.source.system')}
-                  </Badge>
-                )}
-                {sizeBytes != null && (
-                  <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-[11px] leading-4">
-                    {formatFileSize(sizeBytes)}
-                  </Badge>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-        {backendControllable && (
-          <div className="flex shrink-0 items-center gap-1">
-            {applied && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground hover:text-foreground"
-                onClick={onUpdate}
-                disabled={busy}
-                aria-label={t('settings.dependencies.update')}
-                title={t('settings.dependencies.update')}>
-                <RefreshCw className="size-3.5" />
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-destructive"
-              onClick={onRemove}
-              disabled={busy}
-              aria-label={t('settings.dependencies.uninstall')}
-              title={t('settings.dependencies.uninstall')}>
-              {removing ? <Loader2 className="size-3.5 motion-safe:animate-spin" /> : <Trash2 className="size-3.5" />}
-            </Button>
-          </div>
+          )
         )}
       </div>
-      <p className="mt-2.5 line-clamp-2 text-xs leading-4 text-muted-foreground" title={description}>
-        {description}
-      </p>
-      <div className="mt-3 flex min-w-0 items-center gap-3">
+    </div>
+  )
+  const actions = backendControllable && (
+    <>
+      {applied && (
+        <DependencyToolAction
+          layout={layout}
+          label={t('settings.dependencies.update')}
+          onClick={onUpdate}
+          disabled={busy}>
+          <RefreshCw className="size-3.5" />
+        </DependencyToolAction>
+      )}
+      <DependencyToolAction
+        layout={layout}
+        label={t('settings.dependencies.uninstall')}
+        onClick={onRemove}
+        disabled={busy}
+        destructive>
+        {removing ? <Loader2 className="size-3.5 motion-safe:animate-spin" /> : <Trash2 className="size-3.5" />}
+      </DependencyToolAction>
+    </>
+  )
+  const links = listLayout ? (
+    <>
+      {present && (
+        <DependencyToolAction layout={layout} label={t('settings.dependencies.openBinariesDir')} onClick={onOpenPath}>
+          <FolderOpen />
+        </DependencyToolAction>
+      )}
+      <DependencyToolAction
+        layout={layout}
+        label={t('settings.about.repository')}
+        onClick={() => void openExternalWebsite(tool.repoUrl)}>
+        <Github />
+      </DependencyToolAction>
+      {tool.homepage && (
+        <DependencyToolAction
+          layout={layout}
+          label={t('settings.about.website.title')}
+          onClick={() => void openExternalWebsite(tool.homepage!)}>
+          <Globe />
+        </DependencyToolAction>
+      )}
+    </>
+  ) : (
+    <div className="mt-3 flex min-w-0 items-center gap-3">
+      <button
+        type="button"
+        className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+        onClick={() => void openExternalWebsite(tool.repoUrl)}>
+        <ArrowUpRight className="size-3 shrink-0" />
+        <span className="truncate">{tool.repoUrl.replace('https://github.com/', '')}</span>
+      </button>
+      {tool.homepage && (
         <button
           type="button"
           className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-          onClick={() => void openExternalWebsite(tool.repoUrl)}>
-          <ExternalLink className="size-3 shrink-0" />
-          <span className="truncate">{tool.repoUrl.replace('https://github.com/', '')}</span>
+          onClick={() => void openExternalWebsite(tool.homepage!)}>
+          <ArrowUpRight className="size-3 shrink-0" />
+          <span className="truncate">{tool.homepage.replace(/^https?:\/\//, '')}</span>
         </button>
-        {tool.homepage && (
-          <button
-            type="button"
-            className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-            onClick={() => void openExternalWebsite(tool.homepage!)}>
-            <ExternalLink className="size-3 shrink-0" />
-            <span className="truncate">{tool.homepage.replace(/^https?:\/\//, '')}</span>
-          </button>
-        )}
-        {present && (
-          <button
-            type="button"
-            onClick={onOpenPath}
-            aria-label={t('settings.dependencies.openBinariesDir')}
-            title={t('settings.dependencies.openBinariesDir')}
-            className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">
-            <FolderOpen className="size-3" />
-          </button>
-        )}
-      </div>
-      {(failedInstall || failedRemove) && !busy && (
-        <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
       )}
-
-      {canInstall && !failedRemove && (
-        <div className="mt-3 pt-3">
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 w-full gap-1 text-xs"
-            onClick={onInstall}
-            disabled={busy}
-            loading={installing}>
-            {!installing && <Download className="size-3.5" />}
-            {installing
-              ? t('settings.dependencies.installing')
-              : failedInstall || broken || applicationStatus === 'unknown'
-                ? t('common.retry')
-                : t('settings.mcp.install')}
-          </Button>
-          {installing && <BinaryInstallingHint />}
-        </div>
+      {present && (
+        <button
+          type="button"
+          onClick={onOpenPath}
+          aria-label={t('settings.dependencies.openBinariesDir')}
+          title={t('settings.dependencies.openBinariesDir')}
+          className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">
+          <FolderOpen className="size-3" />
+        </button>
       )}
     </div>
+  )
+
+  return (
+    <DependencyToolItem
+      layout={layout}
+      name={tool.displayName}
+      identity={identity}
+      description={description}
+      links={links}
+      actions={actions}
+      failure={
+        (failedInstall || failedRemove) &&
+        !busy && <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
+      }
+      installAction={
+        canInstall &&
+        !failedRemove && (
+          <DependencyInstallAction
+            layout={layout}
+            busy={busy}
+            installing={installing}
+            retry={failedInstall || broken || applicationStatus === 'unknown'}
+            onInstall={onInstall}
+          />
+        )
+      }
+      installing={installing}
+      removing={removing}
+    />
   )
 }
 
 const CustomToolCard: FC<{
+  layout: DependencyLayout
   tool: BinaryToolSnapshot
   toolSpec: string
   available: boolean
@@ -756,6 +1097,7 @@ const CustomToolCard: FC<{
   onOpenPath: () => void
   onRemove: () => void
 }> = ({
+  layout,
   tool,
   toolSpec,
   available,
@@ -789,120 +1131,128 @@ const CustomToolCard: FC<{
     applicationStatus === 'unknown' ||
     (applicationStatus === 'absent' && tool.availability.source === 'none') ||
     failedInstall
+  const listLayout = layout === 'list'
 
-  return (
-    <div
-      role="listitem"
-      className="flex flex-col rounded-xl border border-border p-4 transition-colors duration-200 ease-in-out hover:border-border-strong"
-      style={{ backgroundColor: 'var(--settings-group-background, var(--card))' }}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div
-            className={cn(
-              'flex size-10 shrink-0 items-center justify-center rounded-xl',
-              installed ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
-            )}>
-            <ToolIcon />
-          </div>
-          <div className="min-w-0">
-            <span className="text-sm leading-5 text-foreground">{tool.name}</span>
+  const identity = (
+    <div className={cn('flex items-center gap-3', listLayout && 'min-w-0 flex-1')}>
+      <ToolIcon layout={layout} available={installed} />
+      <div className={cn('min-w-0', listLayout && 'flex items-center gap-3')}>
+        <div className={cn(listLayout && 'flex max-w-full min-w-0 shrink-0 items-center gap-2')}>
+          <span
+            className={cn('text-sm leading-5 text-foreground', listLayout && 'truncate font-medium')}
+            title={listLayout ? tool.name : undefined}>
+            {tool.name}
+          </span>
+          {listLayout ? (
+            <ToolHelp sizeBytes={installed ? sizeBytes : undefined} />
+          ) : (
             <div className="mt-0.5 text-xs text-muted-foreground">{toolSpec}</div>
-            {installed && (
-              <div className="mt-0.5 flex flex-wrap items-center gap-1">
-                {installedVersion && (
-                  <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-[11px] leading-4">
-                    v{installedVersion}
-                  </Badge>
-                )}
-                {systemPath && (
-                  <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[11px] leading-4" title={systemPath}>
-                    {t('settings.dependencies.source.system')}
-                  </Badge>
-                )}
-                {runtime && (
-                  <Badge
-                    variant="outline"
-                    className="gap-1 px-1.5 py-0 text-[11px] leading-4"
-                    title={t('settings.dependencies.runtimeDependencyHint')}>
-                    {t('settings.dependencies.runtimeDependency')}
-                  </Badge>
-                )}
-                {latestVersion && (
-                  <Badge
-                    variant="outline"
-                    className="gap-1 border-success-border bg-success-subtle px-1.5 py-0 text-[11px] leading-4 text-success-subtle-foreground">
-                    <ArrowBigUp className="size-2.5" />v{latestVersion}
-                  </Badge>
-                )}
-                {sizeBytes != null && (
-                  <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-[11px] leading-4">
-                    {formatFileSize(sizeBytes)}
-                  </Badge>
-                )}
-              </div>
-            )}
-          </div>
+          )}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        {listLayout ? (
+          <ToolListMetadata
+            source={tool.availability.source}
+            systemPath={systemPath}
+            installedVersion={installedVersion}
+            latestVersion={latestVersion}
+            runtime={installed && runtime}
+            toolSpec={toolSpec}
+          />
+        ) : (
+          installed && (
+            <div className="mt-0.5 flex flex-wrap items-center gap-1">
+              {installedVersion && (
+                <Badge variant="secondary" className={binaryMetadataBadgeClassName}>
+                  v{installedVersion}
+                </Badge>
+              )}
+              {systemPath && (
+                <Badge variant="outline" className={binaryMetadataBadgeClassName} title={systemPath}>
+                  {t('settings.dependencies.source.system')}
+                </Badge>
+              )}
+              {runtime && (
+                <Badge
+                  variant="outline"
+                  className={binaryMetadataBadgeClassName}
+                  title={t('settings.dependencies.runtimeDependencyHint')}>
+                  {t('settings.dependencies.runtimeDependency')}
+                </Badge>
+              )}
+              {latestVersion && (
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    binaryMetadataBadgeClassName,
+                    'border-success-border bg-success-subtle text-success-subtle-foreground'
+                  )}>
+                  <ArrowBigUp className="size-2.5" />v{latestVersion}
+                </Badge>
+              )}
+              {sizeBytes != null && (
+                <Badge variant="secondary" className={binaryMetadataBadgeClassName}>
+                  {formatFileSize(sizeBytes)}
+                </Badge>
+              )}
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  )
+  return (
+    <DependencyToolItem
+      layout={layout}
+      name={tool.name}
+      identity={identity}
+      actions={
+        <>
           {canUpdate && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-foreground"
+            <DependencyToolAction
+              layout={layout}
+              label={t('settings.dependencies.update')}
               onClick={onUpdate}
-              disabled={busy}
-              aria-label={t('settings.dependencies.update')}
-              title={t('settings.dependencies.update')}>
+              disabled={busy}>
               <RefreshCw className="size-3.5" />
-            </Button>
+            </DependencyToolAction>
           )}
           {installed && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-foreground"
-              onClick={onOpenPath}
-              aria-label={t('settings.dependencies.openBinariesDir')}
-              title={t('common.open')}>
+            <DependencyToolAction
+              layout={layout}
+              label={t('settings.dependencies.openBinariesDir')}
+              onClick={onOpenPath}>
               <FolderOpen className="size-3.5" />
-            </Button>
+            </DependencyToolAction>
           )}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:text-destructive"
-            aria-label={t('settings.dependencies.remove')}
-            title={t('settings.dependencies.remove')}
+          <DependencyToolAction
+            layout={layout}
+            label={t('settings.dependencies.remove')}
             onClick={onRemove}
-            disabled={busy}>
-            {removing ? <Loader2 className="size-3.5 motion-safe:animate-spin" /> : <Trash2 className="size-3.5" />}
-          </Button>
-        </div>
-      </div>
-      {(failedInstall || failedRemove) && !busy && (
-        <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
-      )}
-
-      {canInstall && !failedRemove && (
-        <div className="mt-3 pt-3">
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 w-full gap-1 text-xs"
-            onClick={onInstall}
             disabled={busy}
-            loading={installing}>
-            {!installing && <Download className="size-3.5" />}
-            {installing
-              ? t('settings.dependencies.installing')
-              : failedInstall || applicationStatus === 'broken' || applicationStatus === 'unknown'
-                ? t('common.retry')
-                : t('settings.mcp.install')}
-          </Button>
-          {installing && <BinaryInstallingHint />}
-        </div>
-      )}
-    </div>
+            destructive>
+            {removing ? <Loader2 className="size-3.5 motion-safe:animate-spin" /> : <Trash2 className="size-3.5" />}
+          </DependencyToolAction>
+        </>
+      }
+      failure={
+        (failedInstall || failedRemove) &&
+        !busy && <BinaryInstallFailureRow error={operation.error} onShowError={() => onShowError(operation.error)} />
+      }
+      installAction={
+        canInstall &&
+        !failedRemove && (
+          <DependencyInstallAction
+            layout={layout}
+            busy={busy}
+            installing={installing}
+            retry={failedInstall || applicationStatus === 'broken' || applicationStatus === 'unknown'}
+            onInstall={onInstall}
+          />
+        )
+      }
+      installing={installing}
+      removing={removing}
+    />
   )
 }
 
@@ -1087,11 +1437,8 @@ const UrlPresetField: FC<{
   const inputId = useId()
   const descriptionId = useId()
   const invalid = value.trim() !== '' && !isValidUrl(value.trim())
-  // The default preset's value is '' (no override); give it a non-empty
-  // dropdown id so selection isn't lost to empty-string falsiness.
-  const DEFAULT_ITEM_ID = '__default__'
   const items = presets.map((preset) => ({
-    id: preset.url || DEFAULT_ITEM_ID,
+    id: preset.labelKey,
     url: preset.url,
     label: t(preset.labelKey)
   }))
@@ -1111,25 +1458,30 @@ const UrlPresetField: FC<{
           onBlur={(event) => onCommit(event.target.value)}
           className={cn('min-w-0 flex-1', invalid && 'border-destructive')}
         />
-        <div className="w-44 shrink-0">
-          <SelectDropdown
-            items={items}
-            selectedId={null}
-            onSelect={(id) => {
-              const next = id === DEFAULT_ITEM_ID ? '' : id
-              onChange(next)
-              onCommit(next)
-            }}
-            placeholder={presetLabel}
-            renderSelected={() => null}
-            renderItem={(item) => (
-              <div className="flex min-w-0 flex-col">
-                <span className="truncate text-sm text-foreground">{item.label}</span>
-                {item.url && <span className="text-xs break-all text-muted-foreground">{item.url}</span>}
-              </div>
-            )}
-          />
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" className="w-44 shrink-0 justify-between font-normal">
+              <span className="truncate text-muted-foreground">{presetLabel}</span>
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-w-80 min-w-(--radix-dropdown-menu-trigger-width)">
+            {items.map((item) => (
+              <DropdownMenuItem
+                key={item.id}
+                onSelect={() => {
+                  const next = item.url
+                  onChange(next)
+                  onCommit(next)
+                }}>
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate text-sm text-foreground">{item.label}</span>
+                  {item.url && <span className="text-xs break-all text-muted-foreground">{item.url}</span>}
+                </div>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       <FieldDescription id={descriptionId} className={cn(invalid && 'text-destructive')}>
         {invalid ? invalidHint : description}

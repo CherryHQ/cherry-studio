@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react'
 import { Bell, Check, FileText, Mail, Shield, Star } from 'lucide-react'
 import { useState } from 'react'
 
-import { Checkbox, type CheckedState } from '@cherrystudio/ui'
+import { Checkbox, type CheckedState, ControlRow } from '@cherrystudio/ui'
 
 const meta: Meta<typeof Checkbox> = {
   title: 'Components/Primitives/Checkbox',
@@ -40,24 +40,15 @@ type Story = StoryObj<typeof meta>
 export const Default: Story = {
   render: () => (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <Checkbox id="default1" />
-        <label htmlFor="default1" className="cursor-pointer text-sm">
-          Accept terms and conditions
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <Checkbox id="default2" />
-        <label htmlFor="default2" className="cursor-pointer text-sm">
-          Subscribe to newsletter
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <Checkbox id="default3" />
-        <label htmlFor="default3" className="cursor-pointer text-sm">
-          Enable notifications
-        </label>
-      </div>
+      <ControlRow control={<Checkbox id="default1" />}>
+        <span>Accept terms and conditions</span>
+      </ControlRow>
+      <ControlRow control={<Checkbox id="default2" />}>
+        <span>Subscribe to newsletter</span>
+      </ControlRow>
+      <ControlRow control={<Checkbox id="default3" />}>
+        <span>Enable notifications</span>
+      </ControlRow>
     </div>
   )
 }
@@ -66,24 +57,15 @@ export const Default: Story = {
 export const WithDefaultChecked: Story = {
   render: () => (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <Checkbox id="checked1" defaultChecked />
-        <label htmlFor="checked1" className="cursor-pointer text-sm">
-          Option 1 (Default Checked)
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <Checkbox id="checked2" />
-        <label htmlFor="checked2" className="cursor-pointer text-sm">
-          Option 2
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <Checkbox id="checked3" defaultChecked />
-        <label htmlFor="checked3" className="cursor-pointer text-sm">
-          Option 3 (Default Checked)
-        </label>
-      </div>
+      <ControlRow control={<Checkbox id="checked1" defaultChecked />}>
+        <span>Option 1 (Default Checked)</span>
+      </ControlRow>
+      <ControlRow control={<Checkbox id="checked2" />}>
+        <span>Option 2</span>
+      </ControlRow>
+      <ControlRow control={<Checkbox id="checked3" defaultChecked />}>
+        <span>Option 3 (Default Checked)</span>
+      </ControlRow>
     </div>
   )
 }
@@ -92,18 +74,12 @@ export const WithDefaultChecked: Story = {
 export const Disabled: Story = {
   render: () => (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <Checkbox id="disabled1" disabled />
-        <label htmlFor="disabled1" className="cursor-not-allowed text-sm opacity-50">
-          Disabled (Unchecked)
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <Checkbox id="disabled2" disabled defaultChecked />
-        <label htmlFor="disabled2" className="cursor-not-allowed text-sm opacity-50">
-          Disabled (Checked)
-        </label>
-      </div>
+      <ControlRow control={<Checkbox id="disabled1" disabled />}>
+        <span className="opacity-50">Disabled (Unchecked)</span>
+      </ControlRow>
+      <ControlRow control={<Checkbox id="disabled2" disabled defaultChecked />}>
+        <span className="opacity-50">Disabled (Checked)</span>
+      </ControlRow>
     </div>
   )
 }
@@ -115,12 +91,9 @@ export const Controlled: Story = {
 
     return (
       <div className="flex flex-col gap-4">
-        <div className="flex items-center gap-2">
-          <Checkbox id="controlled" checked={checked} onCheckedChange={setChecked} />
-          <label htmlFor="controlled" className="cursor-pointer text-sm">
-            Controlled checkbox
-          </label>
-        </div>
+        <ControlRow control={<Checkbox id="controlled" checked={checked} onCheckedChange={setChecked} />}>
+          <span>Controlled checkbox</span>
+        </ControlRow>
         <div className="text-sm text-muted-foreground">Current state: {checked ? 'Checked' : 'Unchecked'}</div>
       </div>
     )
@@ -134,54 +107,36 @@ export const Sizes: Story = {
       <div>
         <p className="mb-3 text-sm text-muted-foreground">Small (sm)</p>
         <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <Checkbox id="size-sm-1" size="sm" />
-            <label htmlFor="size-sm-1" className="cursor-pointer text-sm">
-              Small checkbox
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            <Checkbox id="size-sm-2" size="sm" defaultChecked />
-            <label htmlFor="size-sm-2" className="cursor-pointer text-sm">
-              Small checkbox (checked)
-            </label>
-          </div>
+          <ControlRow control={<Checkbox id="size-sm-1" size="sm" />}>
+            <span>Small checkbox</span>
+          </ControlRow>
+          <ControlRow control={<Checkbox id="size-sm-2" size="sm" defaultChecked />}>
+            <span>Small checkbox (checked)</span>
+          </ControlRow>
         </div>
       </div>
 
       <div>
         <p className="mb-3 text-sm text-muted-foreground">Medium (md) - Default</p>
         <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <Checkbox id="size-md-1" size="md" />
-            <label htmlFor="size-md-1" className="cursor-pointer text-sm">
-              Medium checkbox
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            <Checkbox id="size-md-2" size="md" defaultChecked />
-            <label htmlFor="size-md-2" className="cursor-pointer text-sm">
-              Medium checkbox (checked)
-            </label>
-          </div>
+          <ControlRow control={<Checkbox id="size-md-1" size="md" />}>
+            <span>Medium checkbox</span>
+          </ControlRow>
+          <ControlRow control={<Checkbox id="size-md-2" size="md" defaultChecked />}>
+            <span>Medium checkbox (checked)</span>
+          </ControlRow>
         </div>
       </div>
 
       <div>
         <p className="mb-3 text-sm text-muted-foreground">Large (lg)</p>
         <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <Checkbox id="size-lg-1" size="lg" />
-            <label htmlFor="size-lg-1" className="cursor-pointer text-sm">
-              Large checkbox
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            <Checkbox id="size-lg-2" size="lg" defaultChecked />
-            <label htmlFor="size-lg-2" className="cursor-pointer text-sm">
-              Large checkbox (checked)
-            </label>
-          </div>
+          <ControlRow control={<Checkbox id="size-lg-1" size="lg" />}>
+            <span>Large checkbox</span>
+          </ControlRow>
+          <ControlRow control={<Checkbox id="size-lg-2" size="lg" defaultChecked />}>
+            <span>Large checkbox (checked)</span>
+          </ControlRow>
         </div>
       </div>
     </div>
@@ -199,56 +154,43 @@ export const AllStates: Story = {
         {/* Normal State (Unchecked) */}
         <div>
           <p className="mb-2 text-sm text-muted-foreground">Normal State (Unchecked)</p>
-          <div className="flex items-center gap-2">
-            <Checkbox id="state-normal" checked={normalChecked} onCheckedChange={setNormalChecked} />
-            <label htmlFor="state-normal" className="cursor-pointer text-sm">
-              Unchecked Option
-            </label>
-          </div>
+          <ControlRow
+            control={<Checkbox id="state-normal" checked={normalChecked} onCheckedChange={setNormalChecked} />}>
+            <span>Unchecked Option</span>
+          </ControlRow>
         </div>
 
         {/* Checked State */}
         <div>
           <p className="mb-2 text-sm text-muted-foreground">Checked State</p>
-          <div className="flex items-center gap-2">
-            <Checkbox id="state-checked" checked={checkedState} onCheckedChange={setCheckedState} />
-            <label htmlFor="state-checked" className="cursor-pointer text-sm">
-              Checked Option
-            </label>
-          </div>
+          <ControlRow
+            control={<Checkbox id="state-checked" checked={checkedState} onCheckedChange={setCheckedState} />}>
+            <span>Checked Option</span>
+          </ControlRow>
         </div>
 
         {/* Disabled State (Unchecked) */}
         <div>
           <p className="mb-2 text-sm text-muted-foreground">Disabled State (Unchecked)</p>
-          <div className="flex items-center gap-2">
-            <Checkbox id="state-disabled-unchecked" disabled />
-            <label htmlFor="state-disabled-unchecked" className="cursor-not-allowed text-sm opacity-50">
-              Disabled (Unchecked)
-            </label>
-          </div>
+          <ControlRow control={<Checkbox id="state-disabled-unchecked" disabled />}>
+            <span className="opacity-50">Disabled (Unchecked)</span>
+          </ControlRow>
         </div>
 
         {/* Disabled State (Checked) */}
         <div>
           <p className="mb-2 text-sm text-muted-foreground">Disabled State (Checked)</p>
-          <div className="flex items-center gap-2">
-            <Checkbox id="state-disabled-checked" disabled defaultChecked />
-            <label htmlFor="state-disabled-checked" className="cursor-not-allowed text-sm opacity-50">
-              Disabled (Checked)
-            </label>
-          </div>
+          <ControlRow control={<Checkbox id="state-disabled-checked" disabled defaultChecked />}>
+            <span className="opacity-50">Disabled (Checked)</span>
+          </ControlRow>
         </div>
 
         {/* Error State */}
         <div>
           <p className="mb-2 text-sm text-muted-foreground">Error State</p>
-          <div className="flex items-center gap-2">
-            <Checkbox id="state-error" aria-invalid />
-            <label htmlFor="state-error" className="cursor-pointer text-sm">
-              Required Field
-            </label>
-          </div>
+          <ControlRow control={<Checkbox id="state-error" aria-invalid />}>
+            <span>Required Field</span>
+          </ControlRow>
           <p className="mt-1 text-xs text-destructive">This field is required</p>
         </div>
       </div>
@@ -279,50 +221,62 @@ export const RealWorldExamples: Story = {
         <div>
           <h3 className="mb-3 text-sm font-semibold">Notification Preferences</h3>
           <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-3">
-              <Checkbox
-                id="notif-email"
-                checked={settings.emailNotifications}
-                onCheckedChange={(checked) => setSettings({ ...settings, emailNotifications: !!checked })}
-              />
-              <label htmlFor="notif-email" className="flex cursor-pointer items-center gap-2 text-sm">
+            <ControlRow
+              className="gap-3"
+              control={
+                <Checkbox
+                  id="notif-email"
+                  checked={settings.emailNotifications}
+                  onCheckedChange={(checked) => setSettings({ ...settings, emailNotifications: !!checked })}
+                />
+              }>
+              <span className="flex items-center gap-2">
                 <Mail className="size-4" />
                 Email Notifications
-              </label>
-            </div>
-            <div className="flex items-center gap-3">
-              <Checkbox
-                id="notif-push"
-                checked={settings.pushNotifications}
-                onCheckedChange={(checked) => setSettings({ ...settings, pushNotifications: !!checked })}
-              />
-              <label htmlFor="notif-push" className="flex cursor-pointer items-center gap-2 text-sm">
+              </span>
+            </ControlRow>
+            <ControlRow
+              className="gap-3"
+              control={
+                <Checkbox
+                  id="notif-push"
+                  checked={settings.pushNotifications}
+                  onCheckedChange={(checked) => setSettings({ ...settings, pushNotifications: !!checked })}
+                />
+              }>
+              <span className="flex items-center gap-2">
                 <Bell className="size-4" />
                 Push Notifications
-              </label>
-            </div>
-            <div className="flex items-center gap-3">
-              <Checkbox
-                id="notif-sms"
-                checked={settings.smsNotifications}
-                onCheckedChange={(checked) => setSettings({ ...settings, smsNotifications: !!checked })}
-              />
-              <label htmlFor="notif-sms" className="flex cursor-pointer items-center gap-2 text-sm">
+              </span>
+            </ControlRow>
+            <ControlRow
+              className="gap-3"
+              control={
+                <Checkbox
+                  id="notif-sms"
+                  checked={settings.smsNotifications}
+                  onCheckedChange={(checked) => setSettings({ ...settings, smsNotifications: !!checked })}
+                />
+              }>
+              <span className="flex items-center gap-2">
                 <FileText className="size-4" />
                 SMS Notifications
-              </label>
-            </div>
-            <div className="flex items-center gap-3">
-              <Checkbox
-                id="notif-newsletter"
-                checked={settings.newsletter}
-                onCheckedChange={(checked) => setSettings({ ...settings, newsletter: !!checked })}
-              />
-              <label htmlFor="notif-newsletter" className="flex cursor-pointer items-center gap-2 text-sm">
+              </span>
+            </ControlRow>
+            <ControlRow
+              className="gap-3"
+              control={
+                <Checkbox
+                  id="notif-newsletter"
+                  checked={settings.newsletter}
+                  onCheckedChange={(checked) => setSettings({ ...settings, newsletter: !!checked })}
+                />
+              }>
+              <span className="flex items-center gap-2">
                 <Star className="size-4" />
                 Newsletter Subscription
-              </label>
-            </div>
+              </span>
+            </ControlRow>
           </div>
         </div>
 
@@ -330,60 +284,68 @@ export const RealWorldExamples: Story = {
         <div>
           <h3 className="mb-3 text-sm font-semibold">Feature Toggles</h3>
           <div className="flex flex-col gap-3">
-            <div className="flex items-start gap-3">
-              <Checkbox
-                id="feature-analytics"
-                checked={features.analytics}
-                onCheckedChange={(checked) => setFeatures({ ...features, analytics: !!checked })}
-                className="mt-1"
-              />
-              <label htmlFor="feature-analytics" className="cursor-pointer">
-                <div className="flex items-center gap-2 text-sm font-medium">
+            <ControlRow
+              className="gap-3"
+              control={
+                <Checkbox
+                  id="feature-analytics"
+                  checked={features.analytics}
+                  onCheckedChange={(checked) => setFeatures({ ...features, analytics: !!checked })}
+                />
+              }>
+              <span>
+                <span className="flex items-center gap-2 font-medium">
                   <Check className="size-4" />
                   Analytics
-                </div>
-                <div className="text-xs text-muted-foreground">Track user behavior and app performance</div>
-              </label>
-            </div>
-            <div className="flex items-start gap-3">
-              <Checkbox
-                id="feature-backup"
-                checked={features.backup}
-                onCheckedChange={(checked) => setFeatures({ ...features, backup: !!checked })}
-                className="mt-1"
-              />
-              <label htmlFor="feature-backup" className="cursor-pointer">
-                <div className="text-sm font-medium">Automatic Backup</div>
-                <div className="text-xs text-muted-foreground">Backup data every 24 hours</div>
-              </label>
-            </div>
-            <div className="flex items-start gap-3">
-              <Checkbox
-                id="feature-security"
-                checked={features.security}
-                onCheckedChange={(checked) => setFeatures({ ...features, security: !!checked })}
-                className="mt-1"
-              />
-              <label htmlFor="feature-security" className="cursor-pointer">
-                <div className="flex items-center gap-2 text-sm font-medium">
+                </span>
+                <span className="block text-xs text-muted-foreground">Track user behavior and app performance</span>
+              </span>
+            </ControlRow>
+            <ControlRow
+              className="gap-3"
+              control={
+                <Checkbox
+                  id="feature-backup"
+                  checked={features.backup}
+                  onCheckedChange={(checked) => setFeatures({ ...features, backup: !!checked })}
+                />
+              }>
+              <span>
+                <span className="block font-medium">Automatic Backup</span>
+                <span className="block text-xs text-muted-foreground">Backup data every 24 hours</span>
+              </span>
+            </ControlRow>
+            <ControlRow
+              className="gap-3"
+              control={
+                <Checkbox
+                  id="feature-security"
+                  checked={features.security}
+                  onCheckedChange={(checked) => setFeatures({ ...features, security: !!checked })}
+                />
+              }>
+              <span>
+                <span className="flex items-center gap-2 font-medium">
                   <Shield className="size-4" />
                   Advanced Security
-                </div>
-                <div className="text-xs text-muted-foreground">Enable two-factor authentication</div>
-              </label>
-            </div>
-            <div className="flex items-start gap-3">
-              <Checkbox
-                id="feature-api"
-                checked={features.api}
-                onCheckedChange={(checked) => setFeatures({ ...features, api: !!checked })}
-                className="mt-1"
-              />
-              <label htmlFor="feature-api" className="cursor-pointer">
-                <div className="text-sm font-medium">API Access</div>
-                <div className="text-xs text-muted-foreground">Enable programmatic access</div>
-              </label>
-            </div>
+                </span>
+                <span className="block text-xs text-muted-foreground">Enable two-factor authentication</span>
+              </span>
+            </ControlRow>
+            <ControlRow
+              className="gap-3"
+              control={
+                <Checkbox
+                  id="feature-api"
+                  checked={features.api}
+                  onCheckedChange={(checked) => setFeatures({ ...features, api: !!checked })}
+                />
+              }>
+              <span>
+                <span className="block font-medium">API Access</span>
+                <span className="block text-xs text-muted-foreground">Enable programmatic access</span>
+              </span>
+            </ControlRow>
           </div>
         </div>
 
@@ -392,12 +354,9 @@ export const RealWorldExamples: Story = {
           <h3 className="mb-3 text-sm font-semibold">
             Terms and Conditions <span className="text-destructive">*</span>
           </h3>
-          <div className="flex items-center gap-2">
-            <Checkbox id="terms" aria-invalid />
-            <label htmlFor="terms" className="cursor-pointer text-sm">
-              I agree to the terms and conditions
-            </label>
-          </div>
+          <ControlRow control={<Checkbox id="terms" aria-invalid />}>
+            <span>I agree to the terms and conditions</span>
+          </ControlRow>
           <p className="mt-1 text-xs text-destructive">You must accept the terms and conditions to continue</p>
         </div>
       </div>
@@ -469,53 +428,62 @@ export const FormExample: Story = {
         <h3 className="text-sm font-semibold">Account Registration</h3>
 
         <div className="space-y-3">
-          <div className="flex items-start gap-2">
-            <Checkbox
-              id="form-terms"
-              checked={formData.terms}
-              onCheckedChange={(checked) => setFormData({ ...formData, terms: !!checked })}
-              aria-invalid={submitted && !formData.terms}
-              className="mt-0.5"
-            />
-            <label htmlFor="form-terms" className="cursor-pointer text-sm leading-relaxed">
+          <ControlRow
+            as="div"
+            className="leading-relaxed"
+            control={
+              <Checkbox
+                id="form-terms"
+                checked={formData.terms}
+                onCheckedChange={(checked) => setFormData({ ...formData, terms: !!checked })}
+                aria-invalid={submitted && !formData.terms}
+              />
+            }>
+            <label htmlFor="form-terms" className="cursor-pointer">
               I agree to the{' '}
               <a href="#" className="text-primary hover:underline">
                 Terms of Service
               </a>{' '}
               <span className="text-destructive">*</span>
             </label>
-          </div>
+          </ControlRow>
           {submitted && !formData.terms && <p className="text-xs text-destructive">This field is required</p>}
 
-          <div className="flex items-start gap-2">
-            <Checkbox
-              id="form-privacy"
-              checked={formData.privacy}
-              onCheckedChange={(checked) => setFormData({ ...formData, privacy: !!checked })}
-              aria-invalid={submitted && !formData.privacy}
-              className="mt-0.5"
-            />
-            <label htmlFor="form-privacy" className="cursor-pointer text-sm leading-relaxed">
+          <ControlRow
+            as="div"
+            className="leading-relaxed"
+            control={
+              <Checkbox
+                id="form-privacy"
+                checked={formData.privacy}
+                onCheckedChange={(checked) => setFormData({ ...formData, privacy: !!checked })}
+                aria-invalid={submitted && !formData.privacy}
+              />
+            }>
+            <label htmlFor="form-privacy" className="cursor-pointer">
               I acknowledge the{' '}
               <a href="#" className="text-primary hover:underline">
                 Privacy Policy
               </a>{' '}
               <span className="text-destructive">*</span>
             </label>
-          </div>
+          </ControlRow>
           {submitted && !formData.privacy && <p className="text-xs text-destructive">This field is required</p>}
 
-          <div className="flex items-start gap-2">
-            <Checkbox
-              id="form-marketing"
-              checked={formData.marketing}
-              onCheckedChange={(checked) => setFormData({ ...formData, marketing: !!checked })}
-              className="mt-0.5"
-            />
-            <label htmlFor="form-marketing" className="cursor-pointer text-sm leading-relaxed">
+          <ControlRow
+            as="div"
+            className="leading-relaxed"
+            control={
+              <Checkbox
+                id="form-marketing"
+                checked={formData.marketing}
+                onCheckedChange={(checked) => setFormData({ ...formData, marketing: !!checked })}
+              />
+            }>
+            <label htmlFor="form-marketing" className="cursor-pointer">
               I want to receive marketing emails and promotional offers
             </label>
-          </div>
+          </ControlRow>
         </div>
 
         <button
@@ -530,4 +498,29 @@ export const FormExample: Story = {
       </form>
     )
   }
+}
+
+// Wrapping Labels across sizes and typography scales
+export const WrappingLabels: Story = {
+  render: () => (
+    <div className="flex w-72 flex-col gap-5">
+      <ControlRow className="text-xs leading-relaxed" control={<Checkbox size="sm" defaultChecked />}>
+        <span>
+          Small checkbox (`size="sm"`) with `text-xs leading-relaxed` stays centered on the first line even when the
+          label wraps onto multiple lines.
+        </span>
+      </ControlRow>
+      <ControlRow className="text-sm leading-snug" control={<Checkbox size="md" defaultChecked />}>
+        <span>
+          Medium checkbox (`size="md"`) with `text-sm leading-snug` stays centered on the first line without manual top
+          margins.
+        </span>
+      </ControlRow>
+      <ControlRow className="text-base leading-relaxed" control={<Checkbox size="lg" defaultChecked />}>
+        <span>
+          Large checkbox (`size="lg"`) with `text-base leading-relaxed` adapts automatically via `height: 1lh`.
+        </span>
+      </ControlRow>
+    </div>
+  )
 }

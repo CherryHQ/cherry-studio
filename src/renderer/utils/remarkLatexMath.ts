@@ -785,26 +785,61 @@ function demoteEmbeddedEnvironments(tree: Root, source: string): void {
   })
 }
 
-function isDollarDisplayMath(node: InlineMath, source: string): boolean {
-  if (getLatexMathKind(node) !== undefined) return false
-  if (!hasUnescapedDisplayCommand(node.value)) return false
-  if (node.value.includes('\n') || node.value.includes('\r')) return false
+function isDollarDisplayMath(node: InlineMath, source: string, paragraph: Paragraph): boolean {
+  const start = node.position?.start
+  const end = node.position?.end
+  if (start?.offset === undefined || end?.offset === undefined) return false
+  if (!source.startsWith('$$', start.offset)) return false
   // A bare $ inside single-line $$ is prose or unbalanced input, not a display formula.
   if (node.value.replace(/\\./g, '').includes('$')) return false
-  const start = node.position?.start.offset
-  const end = node.position?.end.offset
-  if (start === undefined || end === undefined) return false
-  const raw = source.slice(start, end).trim()
-  if (/[\r\n]/.test(raw)) return false
-  return /^(\${2,})[^\r\n]*\1$/.test(raw)
+  if (start.line !== end.line) return false
+
+  const [first, second] = paragraph.children
+  const firstOffset = first?.position?.start.offset
+  const startsParagraph =
+    node === first ||
+    (node === second &&
+      first?.type === 'text' &&
+      firstOffset !== undefined &&
+      /^[\t ]*$/.test(source.slice(firstOffset, start.offset)))
+  const hasDisplayCommand = hasUnescapedDisplayCommand(node.value)
+  if (startsParagraph && hasDisplayCommand) return true
+  if (!hasDisplayCommand && !/^[\t ]*(?:[\r\n]|$)/.test(source.slice(end.offset))) return false
+
+  // The parser retains a literal quote marker in the preceding paragraph text.
+  const previous = paragraph.children[paragraph.children.indexOf(node) - 1]
+  if (previous?.type === 'text' && />[\t ]*$/.test(previous.value)) return false
+  const paragraphStart = paragraph.position?.start
+  const firstPrefix =
+    paragraphStart?.offset === undefined
+      ? ''
+      : source.slice(paragraphStart.offset - paragraphStart.column + 1, paragraphStart.offset)
+  const maxQuotes = firstPrefix.match(/>/g)?.length ?? 0
+  const prefix = source.slice(start.offset - start.column + 1, start.offset)
+  let quotes = 0
+  // Accept indentation, blockquote markers within the paragraph's quote depth, and opening list or task markers.
+  for (let index = 0; index < prefix.length;) {
+    const char = prefix[index]
+    if (char === ' ' || char === '\t') {
+      index += 1
+    } else if (char === '>' && quotes < maxQuotes) {
+      quotes += 1
+      index += 1
+    } else {
+      const marker = startsParagraph && /^(?:[-*+]|\d{1,9}[.)]|\[[\t xX]\])(?=[\t ])/.exec(prefix.slice(index))
+      if (!marker) return false
+      index += marker[0].length
+    }
+  }
+  return true
 }
 
-function isDisplayLatexMath(node: InlineMath, source: string): boolean {
+function isDisplayLatexMath(node: InlineMath, source: string, paragraph: Paragraph): boolean {
   const kind = getLatexMathKind(node)
   return (
     kind === 'environment' ||
     (kind === 'bracket' && (node.value.includes('\n') || DISPLAY_COMMAND_PATTERN.test(node.value))) ||
-    (kind === undefined && isDollarDisplayMath(node, source))
+    (kind === undefined && isDollarDisplayMath(node, source, paragraph))
   )
 }
 
@@ -844,14 +879,19 @@ function splitDisplayMath(paragraph: Paragraph, source: string): RootContent[] {
   let phrasing: PhrasingContent[] = []
 
   for (const child of paragraph.children) {
-    if (child.type !== 'inlineMath' || !isDisplayLatexMath(child, source)) {
+    if (child.type !== 'inlineMath' || !isDisplayLatexMath(child, source, paragraph)) {
       if (child.type === 'inlineMath') delete child.data?.latexMathKind
       phrasing.push(child)
       continue
     }
 
-    const before = createParagraph(phrasing)
-    if (before) result.push(before)
+    const separatesDisplays =
+      result.at(-1)?.type === 'math' &&
+      phrasing.every((node) => node.type === 'break' || (node.type === 'text' && /^[\t \r\n]*$/.test(node.value)))
+    if (!separatesDisplays) {
+      const before = createParagraph(phrasing)
+      if (before) result.push(before)
+    }
     result.push(createDisplayMath(child))
     phrasing = []
   }
@@ -866,7 +906,7 @@ function promoteDisplayMath(tree: Root, source: string): void {
     if (
       !parent ||
       typeof index !== 'number' ||
-      !node.children.some((child) => child.type === 'inlineMath' && isDisplayLatexMath(child, source))
+      !node.children.some((child) => child.type === 'inlineMath' && isDisplayLatexMath(child, source, node))
     ) {
       return
     }

@@ -21,8 +21,10 @@ import { normalizeGeneratedNoteName, removeSpecialCharactersForTopicName } from 
 import { replacePromptVariables } from '@renderer/utils/prompt'
 import { containsSupportedVariables } from '@shared/ai/promptVariables'
 import type { Model } from '@shared/data/types/model'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('aiGeneration')
+const SUMMARY_MESSAGE_TEXT_LIMIT = 2000
 
 export async function fetchMessagesSummary({
   messages
@@ -47,9 +49,10 @@ export async function fetchMessagesSummary({
       .filter((p) => !p.mediaType?.startsWith('image/'))
       .map((p) => p.filename)
       .filter((name): name is string => Boolean(name))
+    const text = purifyMarkdownImages(getNamingTextContent(message))
     return {
       role: message.role,
-      mainText: purifyMarkdownImages(getNamingTextContent(message)),
+      mainText: text.slice(0, clampSurrogateBoundary(text, SUMMARY_MESSAGE_TEXT_LIMIT)),
       files: fileList.length > 0 ? fileList : undefined
     }
   })
