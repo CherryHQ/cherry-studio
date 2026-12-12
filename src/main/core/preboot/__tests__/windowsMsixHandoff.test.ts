@@ -1,19 +1,19 @@
 import { win32 as path } from 'node:path'
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   files: new Set<string>(),
   links: new Map<string, { target: string; args?: string }>(),
   set: vi.fn(),
   persist: vi.fn(),
-  write: vi.fn(() => true)
+  updateShortcut: vi.fn(async () => {})
 }))
 
 vi.mock('node:fs', () => ({
   default: {
     statSync: (file: string) => (state.files.has(file) ? { isFile: () => true } : undefined),
-    lstatSync: (file: string) => (state.links.has(file) ? { isFile: () => true } : { isFile: () => false })
+    lstatSync: (file: string) => ({ isFile: () => state.links.has(file) })
   }
 }))
 
@@ -36,15 +36,14 @@ const locations = { [legacy]: custom }
 
 vi.mock('electron', () => ({
   app: { getPath: (name: string) => (name === 'desktop' ? desktop : appData) },
-  shell: {
-    readShortcutLink: (file: string) => state.links.get(file),
-    writeShortcutLink: state.write
-  }
+  shell: { readShortcutLink: (file: string) => state.links.get(file) }
 }))
 
 vi.mock('@main/data/bootConfig', () => ({
   bootConfigService: { get: () => locations, set: state.set, persist: state.persist }
 }))
+
+vi.mock('@main/services/externalApp', () => ({ updatePackageShortcut: state.updateShortcut }))
 
 import { completeMsixHandoff, findMsixHandoff, getMsixPackageFamily } from '../windowsMsixHandoff'
 
@@ -57,29 +56,35 @@ beforeEach(() => {
   state.links.set(desktopShortcut, { target: legacy })
   state.links.set(startShortcut, { target: legacy })
 })
+afterEach(() => vi.unstubAllEnvs())
 
 describe('Windows MSIX profile handoff', () => {
-  it('reuses the old NSIS profile and redirects both verified links to the version-independent package ID', () => {
-    const original = process.env.SystemRoot
-    vi.stubEnv('SystemRoot', 'C:\\Windows')
-    try {
-      expect(getMsixPackageFamily(packageExe)).toBe(family)
-      const handoff = findMsixHandoff(packageExe, family, locationKey, locations)
-      expect(handoff?.profile).toBe(custom)
-      completeMsixHandoff(handoff!)
-      expect(state.set).toHaveBeenCalledWith('app.user_data_path', { ...locations, [locationKey]: custom })
-      expect(state.persist).toHaveBeenCalledOnce()
-      for (const shortcut of [desktopShortcut, startShortcut]) {
-        expect(state.write).toHaveBeenCalledWith(shortcut, 'update', {
-          target: 'C:\\Windows\\explorer.exe',
-          cwd: 'C:\\Windows',
-          args: 'shell:AppsFolder\\' + family + '!CherryStudio',
-          appUserModelId: family + '!CherryStudio'
-        })
-      }
-    } finally {
-      vi.stubEnv('SystemRoot', original)
+  it('reuses the old NSIS profile and binds both verified shortcuts to the packaged application', async () => {
+    expect(getMsixPackageFamily(packageExe)).toBe(family)
+    const handoff = findMsixHandoff(packageExe, family, locationKey, locations)
+    expect(handoff?.profile).toBe(custom)
+    await completeMsixHandoff(handoff!)
+    expect(state.set).toHaveBeenCalledWith('app.user_data_path', { ...locations, [locationKey]: custom })
+    expect(state.persist).toHaveBeenCalledOnce()
+    for (const shortcut of [desktopShortcut, startShortcut]) {
+      expect(state.updateShortcut).toHaveBeenCalledWith(shortcut, legacy.toLowerCase(), '', family + '!CherryStudio')
     }
+  })
+
+  it('repairs a shortcut from the Explorer-based pilot and preserves another application shortcut', async () => {
+    vi.stubEnv('SystemRoot', 'C:\\Windows')
+    const explorer = 'C:\\Windows\\explorer.exe'
+    const args = 'shell:AppsFolder\\' + family + '!CherryStudio'
+    state.links.set(desktopShortcut, { target: explorer, args })
+    state.links.set(startShortcut, { target: 'C:\\Another App\\app.exe' })
+    const handoff = findMsixHandoff(packageExe, family, locationKey, locations)
+    await completeMsixHandoff(handoff!)
+    expect(state.updateShortcut).toHaveBeenCalledExactlyOnceWith(
+      desktopShortcut,
+      explorer.toLowerCase(),
+      args,
+      family + '!CherryStudio'
+    )
   })
 
   it('declines conflicting old profiles before returning a data directory', () => {
@@ -90,6 +95,6 @@ describe('Windows MSIX profile handoff', () => {
       findMsixHandoff(packageExe, family, locationKey, { ...locations, [other]: 'D:\\Other\\Data' })
     ).toThrow('More than one Cherry Studio NSIS data directory')
     expect(state.set).not.toHaveBeenCalled()
-    expect(state.write).not.toHaveBeenCalled()
+    expect(state.updateShortcut).not.toHaveBeenCalled()
   })
 })
