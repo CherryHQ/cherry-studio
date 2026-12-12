@@ -13,7 +13,7 @@ import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { expect, test } from '../fixture'
-import { selectSidebarApp } from '../helpers/navigation'
+import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 
 test(...caseDefinition('MP-122'), async ({ mainWindow: page }, testInfo) => {
@@ -485,11 +485,16 @@ test(...caseDefinition('MP-175'), async ({ app, mainWindow }, testInfo) => {
 
   const openBrowserTab = async (targetUrl?: string) => {
     const path = targetUrl ? `/app/browser?url=${encodeURIComponent(targetUrl)}` : '/app/browser'
-    await page.evaluate(
-      (routePath) => window.api.ipcApi.request('navigation.open_route_in_main', { path: routePath }),
-      path
-    )
-    await expect(address()).toBeVisible()
+    await dismissOnboarding(page)
+    // `navigation.open_route_in_main` emits a one-shot event dropped if the renderer listener
+    // is not mounted yet (e.g. right after `app.restart()`), so retry until the address bar appears.
+    await expect(async () => {
+      await page.evaluate(
+        (routePath) => window.api.ipcApi.request('navigation.open_route_in_main', { path: routePath }),
+        path
+      )
+      await expect(address()).toBeVisible({ timeout: 5_000 })
+    }).toPass({ timeout: 30_000, intervals: [500, 1_000, 2_000] })
   }
 
   const closeActiveTab = async () => {

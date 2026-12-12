@@ -1,6 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test'
 import { expect } from '@playwright/test'
 
+import type { OffsetPaginationResponse } from '@shared/data/api/types'
 import { AssistantSchema } from '@shared/data/types/assistant'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
@@ -81,7 +82,9 @@ async function fetchAssistants(page: Page): Promise<AssistantRecord[]> {
     })
   )
   expect(response.status).toBe(200)
-  return (Array.isArray(response.data) ? response.data : []) as AssistantRecord[]
+  const payload = response.data as OffsetPaginationResponse<AssistantRecord>
+  expect(Array.isArray(payload?.items)).toBe(true)
+  return payload.items
 }
 
 export async function assistantGroupManagement(app: RegressionApp, initialPage: Page, testInfo: TestInfo) {
