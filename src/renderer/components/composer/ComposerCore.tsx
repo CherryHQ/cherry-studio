@@ -4,18 +4,20 @@ import { useLayoutEffect, useRef } from 'react'
 import { ComposerLayerActiveProvider, useActiveComposerOverride, useComposerLayerActive } from './ComposerContext'
 
 type ComposerCoreProps = {
+  dock?: ReactNode
   fallback: ReactNode
   className?: string
 }
 
-export default function ComposerCore({ fallback, className }: ComposerCoreProps) {
+export default function ComposerCore({ fallback, className, dock }: ComposerCoreProps) {
   const activeOverride = useActiveComposerOverride()
   const layerActive = useComposerLayerActive()
   const primaryLayerRef = useRef<HTMLDivElement>(null)
   const previousOverrideIdRef = useRef<string | null>(null)
   const primaryFocusTargetRef = useRef<HTMLElement | null>(null)
   const primaryHadFocusRef = useRef(false)
-  const activeOverrideId = activeOverride?.id ?? null
+  const activeOverrideId = activeOverride?.id ?? (dock ? 'dock' : null)
+  const primaryActive = !activeOverrideId
 
   useLayoutEffect(() => {
     const previousOverrideId = previousOverrideIdRef.current
@@ -54,26 +56,27 @@ export default function ComposerCore({ fallback, className }: ComposerCoreProps)
       <div
         ref={primaryLayerRef}
         data-composer-primary-layer=""
-        data-composer-active-layer={activeOverride ? undefined : ''}
-        inert={Boolean(activeOverride)}
-        aria-hidden={activeOverride ? true : undefined}
+        data-composer-active-layer={primaryActive ? '' : undefined}
+        inert={!primaryActive}
+        aria-hidden={primaryActive ? undefined : true}
         className={
-          activeOverride ? 'pointer-events-none invisible absolute inset-x-0 bottom-0 w-full' : 'relative w-full'
+          !primaryActive ? 'pointer-events-none invisible absolute inset-x-0 bottom-0 w-full' : 'relative w-full'
         }
         onFocusCapture={(event) => {
-          if (activeOverride) return
+          if (!primaryActive) return
           primaryFocusTargetRef.current = event.target
           primaryHadFocusRef.current = true
         }}
         onBlurCapture={(event) => {
-          if (activeOverride) return
+          if (!primaryActive) return
           if (!event.currentTarget.contains(event.relatedTarget)) {
             primaryHadFocusRef.current = false
           }
         }}>
-        <ComposerLayerActiveProvider value={layerActive && !activeOverride}>{fallback}</ComposerLayerActiveProvider>
+        <ComposerLayerActiveProvider value={layerActive && primaryActive}>{fallback}</ComposerLayerActiveProvider>
       </div>
 
+      {dock && <div data-composer-active-layer={activeOverride ? undefined : ''}>{dock}</div>}
       {activeOverride ? (
         <div
           key={activeOverride.id}

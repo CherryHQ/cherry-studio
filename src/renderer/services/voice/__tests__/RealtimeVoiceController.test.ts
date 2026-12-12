@@ -7,6 +7,7 @@ import { RealtimeVoiceController } from '../RealtimeVoiceController'
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
+  replaceInput: vi.fn(),
   on: vi.fn(),
   write: undefined as ((chunk: SpeechPcmChunk) => Promise<void>) | undefined
 }))
@@ -19,6 +20,7 @@ vi.mock('../PcmCapture', () => ({
       mocks.write = write
     }
     async startWithStream() {}
+    replaceInput = mocks.replaceInput
     async cancel() {}
   }
 }))
@@ -38,7 +40,11 @@ class Stream {
 }
 
 class AudioGraph {
-  static sources: Array<{ stop: ReturnType<typeof vi.fn> }> = []
+  static latest: AudioGraph
+  constructor() {
+    AudioGraph.latest = this
+  }
+  static sources: Array<{ stop: ReturnType<typeof vi.fn>; onended?: () => void }> = []
   destination = {}
   currentTime = 1
   resume = vi.fn(async () => undefined)
@@ -71,7 +77,8 @@ class Peer extends EventTarget {
   static latest: Peer
   connectionState = 'new'
   channel = new Channel()
-  addTrack = vi.fn()
+  replaceTrack = vi.fn(async () => undefined)
+  addTrack = vi.fn(() => ({ replaceTrack: this.replaceTrack }))
   createDataChannel = vi.fn(() => this.channel)
   close = vi.fn()
   createOffer = async () => ({ type: 'offer', sdp: 'local-offer' })
@@ -118,6 +125,7 @@ beforeEach(() => {
     return vi.fn()
   })
   mic.track.stop.mockClear()
+  mocks.replaceInput.mockClear()
   AudioGraph.sources = []
   controller = new RealtimeVoiceController()
 })
@@ -143,7 +151,7 @@ describe('RealtimeVoiceController', () => {
     emit({ type: 'assistant_transcript', fullText: 'Partial reply', final: false })
     const audio = { type: 'audio', sampleRate: 24_000, samples: new Float32Array([0.5]) } as const
     emit({ ...audio, generation: 0 })
-    emit({ type: 'barge_in', generation: 1 })
+    emit({ type: 'barge_in', generation: 1, truncateItemId: 'reply' })
     emit({ ...audio, generation: 0 })
     emit({ ...audio, generation: 1 })
     expect(AudioGraph.sources).toHaveLength(2)
@@ -152,7 +160,7 @@ describe('RealtimeVoiceController', () => {
     await vi.waitFor(() => {
       expect(mocks.request).toHaveBeenCalledWith(
         'ai.voice.realtime.interrupt',
-        expect.objectContaining({ sessionId, audioEndMs: expect.any(Number) })
+        expect.objectContaining({ sessionId, audioEndMs: expect.any(Number), truncateItemId: 'reply' })
       )
     })
     await expect(controller.end()).resolves.toBeUndefined()
@@ -165,6 +173,80 @@ describe('RealtimeVoiceController', () => {
     })
     expect(mic.track.stop).toHaveBeenCalledOnce()
     expect(AudioGraph.sources[1].stop).toHaveBeenCalledOnce()
+  })
+
+  it('flushes a server interruption without echoing interrupt commands back through IPC', async () => {
+    await controller.start({ modelId })
+    let commands = 0
+    mocks.request.mockImplementation(async (name) => {
+      if (name === 'ai.voice.realtime.interrupt' && commands < 3) {
+        commands++
+        emit({ type: 'barge_in', generation: commands + 1 })
+      }
+    })
+    emit({ type: 'audio', generation: 0, samples: new Float32Array(240), sampleRate: 24000 })
+    emit({ type: 'barge_in', generation: 1 })
+    expect(AudioGraph.sources[0].stop).toHaveBeenCalledOnce()
+    expect(commands).toBe(0)
+    await controller.interrupt()
+    expect(commands).toBe(1)
+  })
+
+  it('keeps speaking until playback drains and counts samples without network gaps', async () => {
+    await controller.start({ modelId })
+    const audio = { type: 'audio', generation: 0, samples: new Float32Array(2400), sampleRate: 24000 } as const
+    emit({ type: 'phase', phase: 'speaking' })
+    emit(audio)
+    AudioGraph.latest.currentTime = 1.6
+    AudioGraph.sources[0].onended?.()
+    emit(audio)
+    emit({ type: 'turn_complete' })
+    emit({ type: 'phase', phase: 'listening' })
+    expect(controller.getSnapshot().phase).toBe('speaking')
+    AudioGraph.latest.currentTime = 1.65
+    await controller.interrupt()
+    expect(mocks.request).toHaveBeenCalledWith('ai.voice.realtime.interrupt', { sessionId, audioEndMs: 150 })
+    emit({ type: 'barge_in', generation: 1 })
+    emit({ type: 'phase', phase: 'speaking' })
+    emit({ ...audio, generation: 1 })
+    emit({ type: 'turn_complete' })
+    emit({ type: 'phase', phase: 'listening' })
+    expect(controller.getSnapshot().phase).toBe('speaking')
+    AudioGraph.sources[2].onended?.()
+    expect(controller.getSnapshot().phase).toBe('listening')
+  })
+
+  it('changes the PCM input without reopening the call and releases only the replaced microphone', async () => {
+    await controller.start({ modelId })
+    controller.setMuted(true)
+    const replacement = new Stream('audio')
+    getUserMedia.mockResolvedValueOnce(replacement)
+    await controller.setMicrophoneDevice('headset')
+
+    expect(getUserMedia).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        audio: expect.objectContaining({ deviceId: { exact: 'headset' }, echoCancellation: true })
+      })
+    )
+    expect(mocks.replaceInput).toHaveBeenCalledWith(replacement)
+    expect(mic.track.stop).toHaveBeenCalledOnce()
+    expect(replacement.track.enabled).toBe(false)
+    expect(mocks.request.mock.calls.filter(([route]) => route === 'ai.voice.realtime.start')).toHaveLength(1)
+    await controller.end()
+    expect(replacement.track.stop).toHaveBeenCalledOnce()
+  })
+
+  it('releases a replacement microphone that arrives after the conversation is ended', async () => {
+    await controller.start({ modelId })
+    const capture = Promise.withResolvers<Stream>()
+    getUserMedia.mockReturnValueOnce(capture.promise)
+    const switching = controller.setMicrophoneDevice('headset')
+    await controller.end()
+    const replacement = new Stream('audio')
+    capture.resolve(replacement)
+    await expect(switching).rejects.toMatchObject({ reason: 'aborted' })
+    expect(replacement.track.stop).toHaveBeenCalledOnce()
+    expect(mocks.replaceInput).not.toHaveBeenCalled()
   })
 
   it('negotiates OpenAI WebRTC, tracks turns and sends text over the data channel', async () => {
@@ -189,6 +271,12 @@ describe('RealtimeVoiceController', () => {
       })
     )
     expect(Peer.latest.setRemoteDescription).toHaveBeenCalledWith({ type: 'answer', sdp: 'remote-answer' })
+    const replacement = new Stream('audio')
+    getUserMedia.mockResolvedValueOnce(replacement)
+    await controller.setMicrophoneDevice('headset')
+    expect(Peer.latest.replaceTrack).toHaveBeenCalledWith(replacement.track)
+    expect(mic.track.stop).toHaveBeenCalledOnce()
+
     await controller.sendText('A question')
     const channel = Peer.latest.channel
     channel.receive({
@@ -300,11 +388,28 @@ describe('RealtimeVoiceController', () => {
     expect(controller.getSnapshot().supportsWork).toBe(true)
 
     const channel = Peer.latest.channel
+    channel.receive({ type: 'input_audio_buffer.committed', item_id: 'u1' })
+    channel.receive({ type: 'response.output_audio_transcript.done', item_id: 'a1', transcript: 'Thursday' })
     channel.receive({
-      type: 'response.function_call_arguments.done',
-      call_id: 'rtc-call-1',
-      name: 'submit_work',
-      arguments: JSON.stringify({ instruction: 'Fix the failing test', mode: 'follow-up' })
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'u1',
+      transcript: 'When?'
+    })
+    expect(controller.getSnapshot().turns.map((t) => t.text)).toEqual(['When?', 'Thursday'])
+    channel.receive({
+      type: 'response.done',
+      response: {
+        status: 'completed',
+        output: [
+          {
+            type: 'function_call',
+            status: 'completed',
+            call_id: 'rtc-call-1',
+            name: 'submit_work',
+            arguments: JSON.stringify({ instruction: 'Fix the failing test', mode: 'follow-up' })
+          }
+        ]
+      }
     })
     await vi.waitFor(() => {
       expect(mocks.request).toHaveBeenCalledWith('ai.voice.realtime.work', {
@@ -323,6 +428,7 @@ describe('RealtimeVoiceController', () => {
       })
     })
 
+    channel.receive({ type: 'response.done', response: { status: 'completed', output: [] } })
     emit({ type: 'work_update', status: 'success', summary: 'All tests pass', announce: true })
     expect(controller.getSnapshot().workState).toEqual({ status: 'success', summary: 'All tests pass' })
     expect(channel.messages).toContainEqual({

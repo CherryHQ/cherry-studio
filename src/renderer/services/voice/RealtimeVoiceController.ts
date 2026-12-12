@@ -1,6 +1,8 @@
 import { createOpenAiRealtimeProtocolDriver } from '@cherrystudio/voice-runtime/adapters'
 import {
   parseRealtimeWorkToolCall,
+  RealtimeTurnOrder,
+  upsertRealtimeTurn,
   REALTIME_END_MAX_TURNS,
   REALTIME_TURN_MAX_TEXT_LENGTH,
   type VoiceRealtimeEvent,
@@ -40,6 +42,7 @@ export interface RealtimeVoiceSnapshot {
 }
 
 type Link = {
+  replaceMicrophone(stream: MediaStream, track: MediaStreamTrack): void | Promise<void>
   sendText(text: string): void | Promise<void>
   interrupt(): void | Promise<void>
 }
@@ -58,6 +61,7 @@ type Call = {
   recovering: boolean
   startupDisconnected?: boolean
   generation: number
+  order: RealtimeTurnOrder
   waitingForBargeIn: boolean
   lastAssistantId?: string
   syncedTurnIds: Set<string>
@@ -104,6 +108,7 @@ export class RealtimeVoiceController {
       admitted: false,
       recovering: false,
       generation: 0,
+      order: new RealtimeTurnOrder(),
       waitingForBargeIn: false,
       syncedTurnIds: new Set(),
       pendingTurnSyncs: new Set()
@@ -119,28 +124,12 @@ export class RealtimeVoiceController {
       const setup = await voiceService.startRealtime(call.input)
       call.abort.signal.throwIfAborted()
       call.admitted = true
-      const stream = await navigator.mediaDevices
-        .getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            ...(microphoneDeviceId && { deviceId: { exact: microphoneDeviceId } })
-          },
-          video: false
-        })
-        .catch((error: unknown) => {
-          throw new VoiceDomainError(microphoneErrorReason(error))
-        })
+      const { stream, track } = await this.openMicrophone(microphoneDeviceId)
       if (call.abort.signal.aborted) {
         stopMediaStream(stream)
         throw new VoiceDomainError('aborted')
       }
-      call.mic = stream
-      const track = stream.getAudioTracks()[0]
-      if (!track || track.readyState === 'ended') throw new VoiceDomainError('microphone_unavailable')
-      track.enabled = !this.snapshot.muted
-      track.addEventListener('ended', () => this.fail(call, 'microphone_unavailable'), { signal: call.abort.signal })
+      this.setMicrophone(call, stream, track)
 
       if (setup.transport === 'webrtc') {
         try {
@@ -217,6 +206,23 @@ export class RealtimeVoiceController {
     this.publish({ outputDeviceId: deviceId })
   }
 
+  async setMicrophoneDevice(deviceId: string | null): Promise<void> {
+    const call = this.call
+    const link = call?.link
+    if (!call || !link) throw new VoiceDomainError('busy')
+    const { stream, track } = await this.openMicrophone(deviceId)
+    try {
+      if (call.link !== link) throw new VoiceDomainError('aborted')
+      track.enabled = !this.snapshot.muted
+      await link.replaceMicrophone(stream, track)
+      if (call.link !== link) throw new VoiceDomainError('aborted')
+      this.setMicrophone(call, stream, track)
+    } catch (error) {
+      stopMediaStream(stream)
+      throw error
+    }
+  }
+
   async interrupt(): Promise<void> {
     await this.call?.link?.interrupt()
   }
@@ -285,20 +291,57 @@ export class RealtimeVoiceController {
     call.pendingTurnSyncs.add(sync)
   }
 
-  private addTurn(role: VoiceRealtimeTurn['role'], text: string, interrupted = false): void {
-    if (!text.trim()) return
-    const turn = { id: crypto.randomUUID(), role, text, timestamp: Date.now(), ...(interrupted && { interrupted }) }
-    if (role === 'assistant' && this.call) this.call.lastAssistantId = turn.id
-    this.publish({ turns: [...this.snapshot.turns, turn] })
+  private addTurn(role: VoiceRealtimeTurn['role'], text: string, interrupted = false, itemId?: string): void {
+    if (!text.trim() || !this.call) return
+    const turn = this.call.order.create(role, text, interrupted, itemId)
+    if (role === 'assistant') this.call.lastAssistantId = turn.id
+    const turns = [...this.snapshot.turns]
+    upsertRealtimeTurn(turns, turn)
+    this.publish({ turns })
     this.syncTurnToMain(this.call, turn)
   }
 
-  private commitDraft(role: VoiceRealtimeTurn['role'], interrupted = false): void {
+  private commitDraft(role: VoiceRealtimeTurn['role'], interrupted = false, itemId?: string): void {
     const key = role === 'user' ? 'userTranscript' : 'assistantTranscript'
     const text = this.snapshot[key]
     if (!text) return
-    this.addTurn(role, text, interrupted)
+    this.addTurn(role, text, interrupted, itemId)
     this.publish({ [key]: '' })
+  }
+
+  private async openMicrophone(deviceId?: string | null) {
+    const stream = await navigator.mediaDevices
+      .getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          ...(deviceId && { deviceId: { exact: deviceId } })
+        },
+        video: false
+      })
+      .catch((error: unknown) => {
+        throw new VoiceDomainError(microphoneErrorReason(error))
+      })
+    const track = stream.getAudioTracks()[0]
+    if (!track || track.readyState === 'ended') {
+      stopMediaStream(stream)
+      throw new VoiceDomainError('microphone_unavailable')
+    }
+    return { stream, track }
+  }
+
+  private setMicrophone(call: Call, stream: MediaStream, track: MediaStreamTrack) {
+    stopMediaStream(call.mic)
+    call.mic = stream
+    track.enabled = !this.snapshot.muted
+    track.addEventListener(
+      'ended',
+      () => {
+        if (call.mic === stream) this.fail(call, 'microphone_unavailable')
+      },
+      { signal: call.abort.signal }
+    )
   }
 
   private async openWebSocket(call: Call, supportsWork = false): Promise<void> {
@@ -320,6 +363,7 @@ export class RealtimeVoiceController {
     call.abort.signal.throwIfAborted()
     if (call.startupDisconnected) throw new VoiceDomainError('operation_failed')
     call.link = {
+      replaceMicrophone: (stream) => capture.replaceInput(stream),
       sendText: (text) => voiceService.writeRealtimeText({ sessionId, text }),
       interrupt: async () => {
         const audioEndMs = output.playedMs()
@@ -362,7 +406,7 @@ export class RealtimeVoiceController {
     const output = new RealtimeAudioOutput(document.createElement('audio'))
     call.output = output
     const inputAnalyser = output.analyseInput(call.mic!)
-    peer.addTrack(track, call.mic!)
+    const sender = peer.addTrack(track, call.mic!)
     peer.addEventListener('track', (event) => output.attachRemoteTrack(event.track), { signal })
     channel.addEventListener(
       'message',
@@ -455,6 +499,10 @@ export class RealtimeVoiceController {
     }
     negotiation.throwIfAborted()
     call.link = {
+      replaceMicrophone: async (stream, track) => {
+        await sender.replaceTrack(track)
+        if (!signal.aborted) output.analyseInput(stream)
+      },
       sendText: (text) => driver.sendText(text),
       interrupt: () => driver.interrupt()
     }
@@ -486,7 +534,13 @@ export class RealtimeVoiceController {
         }
         break
       case 'phase':
-        if (call.link && !call.recovering) this.publish({ phase: event.phase })
+        if (!call.link || call.recovering) break
+        if (call.output) {
+          const defer = event.phase === 'listening' && call.output.playing
+          call.output.onDrained = defer ? () => this.publish({ phase: 'listening' }) : undefined
+          if (defer) break
+        }
+        this.publish({ phase: event.phase })
         break
       case 'audio':
         if (
@@ -506,11 +560,16 @@ export class RealtimeVoiceController {
         const wasManual = call.waitingForBargeIn
         call.waitingForBargeIn = false
         call.generation = event.generation
-        const audioEndMs = this.snapshot.transport === 'ws' && !wasManual ? (call.output?.playedMs() ?? 0) : undefined
-        call.output?.flush()
-        if (audioEndMs !== undefined) {
-          void voiceService.interruptRealtime({ sessionId: call.input.sessionId, audioEndMs }).catch(() => undefined)
+        if (!wasManual && event.truncateItemId) {
+          void voiceService
+            .interruptRealtime({
+              sessionId: call.input.sessionId,
+              audioEndMs: call.output?.playedMs() ?? 0,
+              truncateItemId: event.truncateItemId
+            })
+            .catch(() => undefined)
         }
+        call.output?.flush()
         if (this.snapshot.assistantTranscript) this.commitDraft('assistant', true)
         else if (this.snapshot.phase === 'speaking' && call.lastAssistantId) {
           let updated: VoiceRealtimeTurn | undefined
@@ -533,9 +592,12 @@ export class RealtimeVoiceController {
         this.commitDraft('assistant')
         call.output?.completeTurn()
         break
+      case 'input_committed':
+        call.order.reserve(event.itemId)
+        break
       case 'user_transcript':
         this.publish({ userTranscript: event.text })
-        if (event.final) this.commitDraft('user')
+        if (event.final) this.commitDraft('user', false, event.itemId)
         break
       case 'assistant_transcript':
         this.publish({ assistantTranscript: event.fullText })
@@ -576,6 +638,7 @@ export class RealtimeVoiceController {
           if (delay) await new Promise<void>((resolve) => setTimeout(resolve, delay))
           if (call.abort.signal.aborted) return
           try {
+            call.startupDisconnected = false
             const setup = await voiceService.startRealtime({
               ...call.input,
               preferWebRtc: false,

@@ -1,6 +1,5 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
@@ -19,9 +18,12 @@ vi.mock('@renderer/components/chat/panes/Shell', () => ({
   useRightPanelPresentationMaximized: () => rightPanelPresentationMock.maximized
 }))
 
-vi.mock('@renderer/components/composer/ConversationComposerSlot', () => ({
-  default: ({ composerContext, fallback }: { composerContext?: ComposerContextValue; fallback?: ReactNode }) =>
-    composerContext?.overrides?.[0]?.render({}) ?? fallback
+const voice = vi.hoisted(() => ({ active: false }))
+vi.mock('@renderer/services/voice', () => ({
+  useActiveRealtimeVoice: () => (voice.active ? { id: 'call' } : undefined)
+}))
+vi.mock('@renderer/components/voice/RealtimeVoiceDock', () => ({
+  RealtimeVoiceDock: () => <button type="button">Hang up</button>
 }))
 
 vi.mock('@renderer/components/composer/variants/AgentComposer', () => ({
@@ -67,8 +69,23 @@ const baseProps = {
 
 describe('AgentComposerSlot', () => {
   beforeEach(() => {
+    voice.active = false
     agentComposerPropsMock.last = undefined
     rightPanelPresentationMock.maximized = false
+  })
+
+  it('keeps the same call controls mounted while a permission or question takes focus', () => {
+    voice.active = true
+    const { rerender } = render(<AgentComposerSlot {...baseProps} />)
+    const hangUp = screen.getByRole('button', { name: 'Hang up' })
+    for (const id of ['permission', 'question']) {
+      const composerContext: ComposerContextValue = {
+        overrides: [{ id, priority: 100, render: () => <button type="button">{id}</button> }]
+      }
+      rerender(<AgentComposerSlot {...baseProps} composerContext={composerContext} />)
+      expect(screen.getByRole('button', { name: id })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Hang up' })).toBe(hangUp)
+    }
   })
 
   it('lets an unlinked session select an active agent', async () => {

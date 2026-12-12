@@ -17,13 +17,15 @@ export function encodePcm16(samples: Float32Array): Uint8Array<ArrayBuffer> {
 export class RealtimeAudioOutput {
   private readonly context: SinkAudioContext = new AudioContext()
   readonly analyser = this.context.createAnalyser()
-  private readonly queue = new Set<AudioBufferSourceNode>()
+  private readonly queue = new Map<AudioBufferSourceNode, { start: number; duration: number }>()
   private cursor = 0
+  private played = 0
   private turnStart = 0
-  private turnEnd = 0
+  onDrained?: () => void
   private nextTurn = true
   private remote?: MediaStreamAudioSourceNode
   private microphone?: MediaStreamAudioSourceNode
+  private microphoneAnalyser?: AnalyserNode
 
   constructor(private readonly element?: HTMLAudioElement) {
     if (!element) this.analyser.connect(this.context.destination)
@@ -40,7 +42,8 @@ export class RealtimeAudioOutput {
   }
 
   analyseInput(stream: MediaStream): AnalyserNode {
-    const analyser = this.context.createAnalyser()
+    const analyser = (this.microphoneAnalyser ??= this.context.createAnalyser())
+    this.microphone?.disconnect()
     this.microphone = this.context.createMediaStreamSource(stream)
     this.microphone.connect(analyser)
     return analyser
@@ -64,17 +67,19 @@ export class RealtimeAudioOutput {
     source.buffer = buffer
     source.connect(this.analyser)
     source.onended = () => {
-      this.queue.delete(source)
+      if (!this.queue.delete(source)) return
       source.disconnect()
+      if (start >= this.turnStart) this.played += buffer.duration
+      if (!this.queue.size) this.onDrained?.()
     }
     const start = Math.max(this.cursor, this.context.currentTime)
     if (this.nextTurn) {
+      this.played = 0
       this.turnStart = start
       this.nextTurn = false
     }
     this.cursor = start + buffer.duration
-    this.turnEnd = this.cursor
-    this.queue.add(source)
+    this.queue.set(source, { start, duration: buffer.duration })
     source.start(start)
   }
 
@@ -82,17 +87,28 @@ export class RealtimeAudioOutput {
     this.nextTurn = true
   }
 
+  get playing(): boolean {
+    return this.queue.size > 0
+  }
+
   playedMs(): number {
-    return Math.round(Math.max(0, Math.min(this.context.currentTime, this.turnEnd) - this.turnStart) * 1000)
+    let seconds = this.played
+    const now = this.context.currentTime
+    for (const { start, duration } of this.queue.values()) {
+      if (start >= this.turnStart) seconds += Math.min(duration, Math.max(0, now - start))
+    }
+    return Math.round(seconds * 1000)
   }
 
   flush(): void {
-    for (const source of this.queue) {
+    for (const source of this.queue.keys()) {
       source.stop()
       source.disconnect()
     }
     this.queue.clear()
-    this.cursor = this.turnEnd = this.turnStart = this.context.currentTime
+    this.onDrained = undefined
+    this.played = 0
+    this.cursor = this.context.currentTime
     this.nextTurn = true
   }
 
