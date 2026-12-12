@@ -31,6 +31,7 @@ import {
 } from '../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
+import { AgentSessionDeliveryFailureNotice } from './AgentSessionDeliveryFailureNotice'
 import MessageAttachments from './MessageAttachments'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
@@ -254,6 +255,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         </div>
       )}
       {isAssistantMessage ? messageTail : <UserMessageNotice message={message} />}
+      {!isAssistantMessage && message.delivery ? <AgentSessionDeliveryFailureNotice message={message} /> : null}
     </>
   )
 
@@ -602,6 +604,7 @@ const UserBubbleMessage = ({
           </MessageErrorBoundary>
         </div>
         <UserMessageNotice message={message} />
+        {message.delivery ? <AgentSessionDeliveryFailureNotice message={message} /> : null}
       </MessageUserLayout>
       {!isEditing && (
         <div className="MessageFooter relative mt-1 mr-[30px] flex min-h-6.5 w-[calc(100%-30px)] max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary">

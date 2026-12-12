@@ -17,6 +17,14 @@ export {
   type SessionToolTarget
 } from './sessionToolResult'
 export {
+  getDeliveryFailureMessageKey,
+  getSessionDeliveryFailureReason,
+  getSessionDeliveryStatus,
+  isAgentDeliveryMissing,
+  shouldPollDelegationRead,
+  shouldPollSessionDelivery
+} from './sessionDeliveryStatus'
+export {
   getTaskActiveText,
   getTaskId,
   getTaskTitle,

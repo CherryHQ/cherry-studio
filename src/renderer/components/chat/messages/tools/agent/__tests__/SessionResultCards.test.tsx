@@ -1,11 +1,14 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
 import { toolResultService } from '@renderer/services/aiTransport'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import type { AiToolResultResponse } from '@shared/ai/transport'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
 
@@ -20,6 +23,8 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
       ({
+        'agent.session_delivery.status.failed': 'Failed',
+        'message.tools.error': 'Error occurred',
         'message.tools.sessionCreate.created': 'Session created',
         'message.tools.sessionCreate.open': 'Open session',
         'message.tools.sessionCreate.untitled': 'Untitled session',
@@ -49,6 +54,19 @@ function renderCards(toolResponses: NormalToolResponse[]) {
       <SessionResultCards toolResponses={toolResponses} />
     </MessagePartsScopeProvider>
   )
+}
+
+function sendTarget(requestId: string) {
+  return toolResponse('session_send', {
+    ok: true,
+    requestId,
+    originSessionId: 'session-1',
+    delivery: {
+      sender: { agentId: 'agent-a', sessionId: 'session-1' },
+      receiver: { sessionId: 'session-build' },
+      receiverSnapshot: { agentName: 'Builder', sessionName: 'Build session' }
+    }
+  })
 }
 
 describe('SessionResultCards', () => {
@@ -183,5 +201,91 @@ describe('SessionResultCards', () => {
       result.resolve({ status: 'unavailable' })
     })
     expect(screen.queryByRole('button', { name: /Open session/ })).not.toBeInTheDocument()
+  })
+
+  it('surfaces a live send failure on the persistent card', async () => {
+    vi.spyOn(ipcApi, 'request').mockResolvedValue({
+      requestId: 'request-failed-card',
+      originSessionId: 'session-1',
+      sessionId: 'session-build',
+      terminal: true,
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'session-1' },
+        receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+        replyPolicy: 'none',
+        sourceMessageId: null,
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+        statusAt: new Date().toISOString(),
+        status: 'failed',
+        inReplyTo: null,
+        turnRef: null
+      }
+    })
+    renderCards([
+      toolResponse('session_send', {
+        ok: true,
+        requestId: 'request-failed-card',
+        originSessionId: 'session-1',
+        delivery: {
+          sender: { agentId: 'agent-a', sessionId: 'session-1' },
+          receiver: { sessionId: 'session-build' },
+          receiverSnapshot: { agentName: 'Builder', sessionName: 'Build session' }
+        }
+      })
+    ])
+
+    await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
+    expect(screen.queryByText('Sent to')).toBeNull()
+    expect(screen.getByText('Target agent has no default model configured')).toBeInTheDocument()
+  })
+
+  it('labels a consumed row with a failed outcome as failed and shows the mapped reason', async () => {
+    vi.spyOn(ipcApi, 'request').mockResolvedValue({
+      requestId: 'request-consumed-failed',
+      originSessionId: 'session-1',
+      sessionId: 'session-build',
+      terminal: true,
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'session-1' },
+        receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+        replyPolicy: 'none',
+        sourceMessageId: null,
+        outcome: 'failed',
+        error: null,
+        statusAt: new Date().toISOString(),
+        status: 'consumed',
+        inReplyTo: 'request-consumed-failed',
+        turnRef: null
+      }
+    })
+    renderCards([sendTarget('request-consumed-failed')])
+
+    await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
+    expect(screen.queryByText('Sent to')).toBeNull()
+    expect(screen.getByText('agent.session_delivery.error.generic')).toBeInTheDocument()
+  })
+
+  it('keeps the frozen send card and stops retrying a deleted row', async () => {
+    const request = vi
+      .spyOn(ipcApi, 'request')
+      .mockRejectedValue(new IpcError(aiErrorCodes.AI_AGENT_DELIVERY_NOT_FOUND, 'gone'))
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryInterval: 10 }}>
+        <MessagePartsScopeProvider messageId="message-1" parts={[]}>
+          <SessionResultCards toolResponses={[sendTarget('request-deleted')]} />
+        </MessagePartsScopeProvider>
+      </SWRConfig>
+    )
+
+    await waitFor(() => expect(screen.getByText('Sent to')).toBeInTheDocument())
+    expect(request).toHaveBeenCalledWith('ai.agent.delivery.read', {
+      originSessionId: 'session-1',
+      requestId: 'request-deleted'
+    })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(request).toHaveBeenCalledTimes(1)
   })
 })

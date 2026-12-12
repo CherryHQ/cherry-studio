@@ -135,6 +135,24 @@ function agentTaskNotFound(taskId: string): IpcError {
   return new IpcError(aiErrorCodes.AI_AGENT_TASK_NOT_FOUND, `Task not found: ${taskId}`)
 }
 
+/**
+ * Delivery/delegation reads fail with `NOT_FOUND` once the row is gone (or
+ * never belonged to the origin session). Translate it to the AI-domain code
+ * so the sender cards can branch on it — `IpcError.from` would normalize the
+ * DataApiError to `INTERNAL` and the renderer would lose the signal to stop
+ * polling a row that can never come back.
+ */
+async function exposeAgentDeliveryError<T>(op: () => T | Promise<T>): Promise<T> {
+  try {
+    return await op()
+  } catch (e) {
+    if (isDataApiError(e) && e.code === ErrorCode.NOT_FOUND) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_DELIVERY_NOT_FOUND, e.message)
+    }
+    throw e
+  }
+}
+
 async function restoreAgentSession(sessionId: string) {
   try {
     return await application.get('AgentLifecycleService').restoreSession(sessionId)
@@ -167,13 +185,19 @@ async function exposeAgentSessionArchiveError<T>(operation: () => T | Promise<T>
 
 export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.agent.delegation.read': async ({ originSessionId, requestId }) =>
-    application.get('AgentDelegationService').read(originSessionId, requestId),
+    exposeAgentDeliveryError(() => application.get('AgentDelegationService').read(originSessionId, requestId)),
   'ai.agent.delegation.cancel': ({ originSessionId, requestId }) =>
     application.get('AgentDelegationService').cancel(originSessionId, requestId),
   'ai.agent.delegation.respond': async ({ originSessionId, requestId, approvalId, ...decision }, { senderId }) => {
     if (!senderId) return false
     return application.get('AgentDelegationService').respond(originSessionId, requestId, approvalId, decision)
   },
+  'ai.agent.delivery.read': async ({ originSessionId, requestId }) =>
+    exposeAgentDeliveryError(() =>
+      application.get('AgentSessionDeliveryService').readDelivery(originSessionId, requestId)
+    ),
+  'ai.agent.delivery.retry': async ({ sessionId, messageId }) =>
+    application.get('AgentSessionDeliveryService').retryDelivery(sessionId, messageId),
   'ai.agent.session.predict_prompt': (input) => application.get('AgentSessionRuntimeService').predictPrompt(input),
   'ai.agent.session.abort_prediction': async ({ sessionId, requestId }) =>
     application.get('AgentSessionRuntimeService').abortPromptPrediction(sessionId, requestId),
