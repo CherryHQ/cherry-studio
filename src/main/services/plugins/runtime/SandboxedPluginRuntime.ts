@@ -1,0 +1,206 @@
+import { DisposableStore, PluginError, PluginErrorCode, type PluginRpcCallResponse } from '@cherrystudio/plugin-sdk'
+import type { CallContext, HookToken } from '@cherrystudio/plugin-sdk/server'
+
+import type { PluginHostService } from './PluginHostService'
+import { toSanitizedPluginError } from './pure/errorMapping'
+import type {
+  ActivatedPluginHandle,
+  HostActivationContext,
+  PluginActivationTarget,
+  PluginDeactivateReason,
+  PluginExecutionRuntime
+} from './types'
+
+function isPluginRpcCallResponse(value: unknown): value is PluginRpcCallResponse {
+  if (typeof value !== 'object' || value === null) return false
+  const rec = value as Record<string, unknown>
+  if (rec.ok === true) return true
+  if (rec.ok === false && typeof rec.error === 'object' && rec.error !== null) return true
+  return false
+}
+
+/**
+ * Bucket 1 / Bucket 2..k runtime backed by `PluginHostService`.
+ * Bridges Main's `HookRegistry`, `invokeRpc`, `invokeRpcStream`, and `deactivate`
+ * over `@cherrystudio/sandbox` stdio JSON-RPC while preserving `PluginError` + `RpcOutcome`.
+ */
+export class SandboxedPluginRuntime implements PluginExecutionRuntime {
+  private readonly activeHandles = new Set<ActivatedPluginHandle>()
+
+  constructor(private readonly hostService: PluginHostService) {}
+
+  registerProvider(): never {
+    throw new PluginError(
+      PluginErrorCode.UNAVAILABLE,
+      'registerProvider is not supported in Phase 1 sandboxed plugins',
+      { outcome: 'not-dispatched' }
+    )
+  }
+
+  async activate(target: PluginActivationTarget, hostCtx: HostActivationContext): Promise<ActivatedPluginHandle> {
+    if (target.mode === 'in-process') {
+      throw new PluginError(
+        PluginErrorCode.INVALID_ARGUMENT,
+        'SandboxedPluginRuntime cannot activate in-process targets',
+        { outcome: 'not-dispatched' }
+      )
+    }
+
+    const { pluginId, generation } = hostCtx
+    const store = new DisposableStore()
+    let disposed = false
+
+    const activation = await this.hostService.activatePlugin(target, generation)
+    const hookTokenIds = activation.hookTokenIds
+
+    const deactivate = async (opts: {
+      readonly reason: PluginDeactivateReason
+      readonly graceMs: number
+    }): Promise<void> => {
+      if (disposed) return
+      disposed = true
+      this.activeHandles.delete(handle)
+      store.dispose()
+      await this.hostService.deactivatePlugin(pluginId, generation, opts)
+    }
+
+    const invokeHook = async (tokenId: string, input: unknown, ctx: CallContext): Promise<unknown> => {
+      if (disposed) {
+        throw new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" is disposed`, {
+          outcome: 'not-dispatched'
+        })
+      }
+      try {
+        const raw = await this.hostService.invokeHook({
+          pluginId,
+          generation,
+          tokenId,
+          input,
+          signal: ctx.signal,
+          requestId: ctx.requestId
+        })
+        if (isPluginRpcCallResponse(raw)) {
+          if (!raw.ok) {
+            throw toSanitizedPluginError(PluginError.fromJSON(raw.error), ctx.signal)
+          }
+          return raw.data
+        }
+        return raw
+      } catch (err) {
+        throw toSanitizedPluginError(err, ctx.signal)
+      }
+    }
+
+    const handle: ActivatedPluginHandle = {
+      pluginId,
+      generation,
+      hookTokenIds,
+      invokeRpc: async (rpcPath, input, ctx): Promise<PluginRpcCallResponse> => {
+        if (disposed) {
+          return {
+            ok: false,
+            error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" is disposed`, {
+              outcome: 'not-dispatched'
+            }).toJSON()
+          }
+        }
+        if (ctx.signal.aborted) {
+          return {
+            ok: false,
+            error: new PluginError(PluginErrorCode.CANCELLED, 'Plugin RPC call was cancelled before dispatch', {
+              outcome: 'not-dispatched'
+            }).toJSON()
+          }
+        }
+        try {
+          const raw = await this.hostService.invokeRpc({
+            pluginId,
+            generation,
+            path: rpcPath,
+            input,
+            signal: ctx.signal,
+            requestId: ctx.requestId,
+            idempotencyKey: ctx.idempotencyKey
+          })
+          if (isPluginRpcCallResponse(raw)) {
+            if (!raw.ok) {
+              return {
+                ok: false,
+                error: toSanitizedPluginError(PluginError.fromJSON(raw.error), ctx.signal).toJSON()
+              }
+            }
+            return raw
+          }
+          return { ok: true, data: raw }
+        } catch (err) {
+          return {
+            ok: false,
+            error: toSanitizedPluginError(err, ctx.signal).toJSON()
+          }
+        }
+      },
+      invokeRpcStream: async function* (rpcPath, input, ctx): AsyncIterable<unknown> {
+        if (disposed) {
+          throw new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" is disposed`, {
+            outcome: 'not-dispatched'
+          })
+        }
+        if (ctx.signal.aborted) {
+          throw new PluginError(PluginErrorCode.CANCELLED, 'Plugin RPC stream was cancelled before dispatch', {
+            outcome: 'not-dispatched'
+          })
+        }
+        try {
+          for await (const chunk of invokeHostStream({
+            pluginId,
+            generation,
+            path: rpcPath,
+            input,
+            signal: ctx.signal,
+            requestId: ctx.requestId,
+            idempotencyKey: ctx.idempotencyKey
+          })) {
+            yield chunk
+          }
+        } catch (err) {
+          throw toSanitizedPluginError(err, ctx.signal)
+        }
+      },
+      invokeHook,
+      deactivate
+    }
+
+    const invokeHostStream = (params: {
+      readonly pluginId: string
+      readonly generation: number
+      readonly path: readonly string[]
+      readonly input: unknown
+      readonly signal?: AbortSignal
+      readonly requestId?: string
+      readonly idempotencyKey?: string
+    }) => this.hostService.invokeRpcStream(params)
+
+    if (hostCtx.isStale()) {
+      await deactivate({ reason: 'disable', graceMs: 2000 })
+      return handle
+    }
+
+    for (const tokenId of hookTokenIds) {
+      const proxyToken = { id: tokenId, mode: 'observe' } as HookToken<unknown, unknown>
+      store.add(
+        hostCtx.hooks.tap(pluginId, generation, proxyToken, async (input, callCtx) => {
+          return await invokeHook(tokenId, input, callCtx)
+        })
+      )
+    }
+
+    this.activeHandles.add(handle)
+    return handle
+  }
+
+  async dispose(): Promise<void> {
+    const handles = [...this.activeHandles]
+    this.activeHandles.clear()
+    await Promise.allSettled(handles.map((handle) => handle.deactivate({ reason: 'shutdown', graceMs: 2000 })))
+  }
+}

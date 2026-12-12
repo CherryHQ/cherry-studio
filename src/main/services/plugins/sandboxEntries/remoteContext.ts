@@ -76,7 +76,10 @@ export interface RemotePluginNetworkHandle {
   stream(input: string | URL | Request, init?: RemoteFetchInit): Promise<Response>
 }
 
-export interface RemoteServerPluginContext extends Omit<ServerPluginContext, 'memoryCache' | 'persistCache'> {
+export interface RemoteServerPluginContext extends Omit<
+  ServerPluginContext,
+  'memoryCache' | 'persistCache' | 'storage' | 'secrets' | 'paths'
+> {
   readonly memoryCache: AsyncPluginCacheHandle
   readonly persistCache: AsyncPluginCacheHandle
   readonly storage: RemotePluginStorageHandle
