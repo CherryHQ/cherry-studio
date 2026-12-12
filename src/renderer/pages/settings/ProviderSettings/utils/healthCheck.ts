@@ -3,7 +3,7 @@ import { ipcApi } from '@renderer/ipc'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import type { SerializedError } from '@renderer/types/error'
 import { serializeHealthCheckError } from '@renderer/utils/error'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { endpointImpliedCapability, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
 import {
   isGenerateAudioModel,
@@ -155,9 +155,16 @@ export function getModelHealthCheckGenerationOutput(model: Model): ModelHealthCh
   return null
 }
 
+/** Same predicate as AiService.checkModel: only then does the probe send text instead of generating an image. */
+function hasChatPrimaryEndpoint(model: Model): boolean {
+  const primaryEndpoint = model.endpointTypes?.[0]
+  return primaryEndpoint != null && endpointImpliedCapability(primaryEndpoint) === undefined
+}
+
 export function getModelHealthCheckSkipReason(model: Model): ModelHealthCheckSkipReason | null {
   const generationOutput = getModelHealthCheckGenerationOutput(model)
-  if (generationOutput) {
+  // A chat-primary image model is a text probe. Video and audio stay paid skips.
+  if (generationOutput && !(generationOutput === 'image' && hasChatPrimaryEndpoint(model))) {
     return {
       kind: 'generation_cost',
       output: generationOutput
@@ -169,6 +176,11 @@ export function getModelHealthCheckSkipReason(model: Model): ModelHealthCheckSki
   }
 
   return null
+}
+
+export function isSingleModelHealthCheckSelectable(model: Model): boolean {
+  const reason = getModelHealthCheckSkipReason(model)
+  return reason === null || (reason.kind === 'generation_cost' && reason.output === 'image')
 }
 
 export function isModelCompletelyFailed(result: ModelWithStatus): boolean {

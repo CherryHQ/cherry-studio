@@ -14,6 +14,7 @@ import {
   checkModelWithMultipleKeys,
   ModelCheckCredentialsError
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
+import { writeModelHealthStatus } from '@renderer/pages/settings/ProviderSettings/utils/modelHealthStatusCache'
 import { enableProviderWhenModelsAvailable } from '@renderer/pages/settings/ProviderSettings/utils/providerEnablement'
 import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
@@ -119,6 +120,7 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
                 latency: analysis.latency
               }
         setSingleModelResult(result)
+        writeModelHealthStatus(result)
 
         if (keyResults.some((keyResult) => keyResult.status === HealthStatus.SUCCESS)) {
           try {

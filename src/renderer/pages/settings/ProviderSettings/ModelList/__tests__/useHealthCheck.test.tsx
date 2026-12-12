@@ -12,7 +12,7 @@ import {
 import type { ModelWithStatus } from '../../types/healthCheck'
 import { HealthStatus } from '../../types/healthCheck'
 import { ModelCheckCredentialsError } from '../../utils/healthCheck'
-import { readModelHealthStatus } from '../modelHealthStatusCache'
+import { readModelHealthStatus } from '../../utils/modelHealthStatusCache'
 import { useHealthCheck } from '../useHealthCheck'
 
 const useProviderByIdMock = vi.fn()
