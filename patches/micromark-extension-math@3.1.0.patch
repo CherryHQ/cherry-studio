@@ -1,0 +1,119 @@
+diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
+index 808814f1d6d46e061d105fff57b256e74a225c1f..204c3cce5f5a733b67d4125494947301d29d9508 100644
+--- a/dev/lib/math-text.js
++++ b/dev/lib/math-text.js
+@@ -7,7 +7,10 @@
+ // This has to be coordinated together with `mdast-util-math`.
+ 
+ import {ok as assert} from 'devlop'
+-import {markdownLineEnding} from 'micromark-util-character'
++import {asciiDigit, markdownLineEnding, markdownLineEndingOrSpace, unicodeWhitespace} from 'micromark-util-character'
+ import {codes, types} from 'micromark-util-symbol'
+ 
++// Non-opening Unicode punctuation (`\p{P}` except open brackets `\p{Ps}`, connectors `\p{Pc}`, `\` and `-`).
++const closingPunctuation = /(?![\p{Ps}\p{Pc}\\-])\p{P}/u
++
+ /**
+@@ -38,6 +41,8 @@ export function mathText(options) {
+   function tokenizeMathText(effects, ok, nok) {
+     const self = this
+     let sizeOpen = 0
++    let openedWithDigit = false
++    let previousBeforeClose = false
+     /** @type {number} */
+     let size
+     /** @type {Token} */
+@@ -88,6 +93,7 @@ export function mathText(options) {
+         return nok(code)
+       }
+ 
++      openedWithDigit = sizeOpen === 1 && asciiDigit(code)
+       effects.exit('mathTextSequence')
+       return between(code)
+     }
+@@ -108,6 +114,7 @@ export function mathText(options) {
+       }
+ 
+       if (code === codes.dollarSign) {
++        previousBeforeClose = markdownLineEndingOrSpace(self.previous)
+         token = effects.enter('mathTextSequence')
+         size = 0
+         return sequenceClose(code)
+@@ -179,6 +186,17 @@ export function mathText(options) {
+ 
+       // Done!
+       if (size === sizeOpen) {
++        if (
++          openedWithDigit &&
++          ((previousBeforeClose &&
++            code !== codes.eof &&
++            !markdownLineEndingOrSpace(code) &&
++            !unicodeWhitespace(code) &&
++            !closingPunctuation.test(String.fromCodePoint(code))) ||
++            asciiDigit(code))
++        ) {
++          return nok(code)
++        }
+         effects.exit('mathTextSequence')
+         effects.exit('mathText')
+         return ok(code)
+diff --git a/lib/math-text.js b/lib/math-text.js
+index 232f63139b3f66b1497305b9df8d948aa0dd9d59..3c45b4cd54c3f202d4ab80093f5d97420dc4bba3 100644
+--- a/lib/math-text.js
++++ b/lib/math-text.js
+@@ -6,7 +6,11 @@
+ // To do: next major: clean spaces in HTML compiler.
+ // This has to be coordinated together with `mdast-util-math`.
+ 
+-import { markdownLineEnding } from 'micromark-util-character';
++import { asciiDigit, markdownLineEnding, markdownLineEndingOrSpace, unicodeWhitespace } from 'micromark-util-character';
++
++// Non-opening Unicode punctuation (`\p{P}` except open brackets `\p{Ps}`, connectors `\p{Pc}`, `\` and `-`).
++const closingPunctuation = /(?![\p{Ps}\p{Pc}\\-])\p{P}/u;
++
+ /**
+  * @param {Options | null | undefined} [options={}]
+  *   Configuration (default: `{}`).
+@@ -33,6 +37,8 @@ export function mathText(options) {
+   function tokenizeMathText(effects, ok, nok) {
+     const self = this;
+     let sizeOpen = 0;
++    let openedWithDigit = false;
++    let previousBeforeClose = false;
+     /** @type {number} */
+     let size;
+     /** @type {Token} */
+@@ -79,6 +85,7 @@ export function mathText(options) {
+       if (sizeOpen < 2 && !single) {
+         return nok(code);
+       }
++      openedWithDigit = sizeOpen === 1 && asciiDigit(code);
+       effects.exit('mathTextSequence');
+       return between(code);
+     }
+@@ -98,6 +105,7 @@ export function mathText(options) {
+         return nok(code);
+       }
+       if (code === 36) {
++        previousBeforeClose = markdownLineEndingOrSpace(self.previous);
+         token = effects.enter('mathTextSequence');
+         size = 0;
+         return sequenceClose(code);
+@@ -162,6 +170,17 @@ export function mathText(options) {
+ 
+       // Done!
+       if (size === sizeOpen) {
++        if (
++          openedWithDigit &&
++          ((previousBeforeClose &&
++            code !== null &&
++            !markdownLineEndingOrSpace(code) &&
++            !unicodeWhitespace(code) &&
++            !closingPunctuation.test(String.fromCodePoint(code))) ||
++            asciiDigit(code))
++        ) {
++          return nok(code);
++        }
+         effects.exit('mathTextSequence');
+         effects.exit('mathText');
+         return ok(code);

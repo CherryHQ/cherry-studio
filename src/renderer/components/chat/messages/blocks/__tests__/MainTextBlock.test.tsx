@@ -377,6 +377,17 @@ describe('MainTextBlock', () => {
       expect(getRenderedMarkdown()).not.toBeInTheDocument()
     })
 
+    it('preserves dollar prices and formula delimiters in plain user messages', () => {
+      mockRenderConfig.renderInputMessageAsMarkdown = false
+      const content = 'The price increased from $5 to $10 today and $E=mc^2$'
+      renderMainTextBlock({ content, role: 'user' })
+
+      const paragraph = getRenderedPlainText()
+      expect(paragraph).toHaveClass('markdown')
+      expect(paragraph!.textContent).toBe(content)
+      expect(getRenderedMarkdown()).not.toBeInTheDocument()
+    })
+
     it('should render user messages as markdown when setting enabled', () => {
       mockRenderConfig.renderInputMessageAsMarkdown = true
       renderMainTextBlock({ content: 'User **bold** content', role: 'user' })
