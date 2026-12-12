@@ -1077,7 +1077,6 @@
           "official": "https://openai.com/codex"
         }
       },
-      "modelListSource": "registry",
       "name": "OpenAI Codex"
     },
     {
@@ -3040,5 +3039,5 @@
       "name": "Hostlinku"
     }
   ],
-  "version": "9282a9da541d0cb5"
+  "version": "2c728be6bad65600"
 }
