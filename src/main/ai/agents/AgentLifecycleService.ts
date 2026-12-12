@@ -10,6 +10,7 @@ import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { protectLocalAgentEnvironment } from '@main/services/localAgentCredentials'
+import { terminalConversationId } from '@main/services/terminal/contracts'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentLaunchSettings } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -56,7 +57,8 @@ export class AgentSessionArchiveBusyError extends Error {
   'AgentDelegationService',
   'AgentSessionRuntimeService',
   'AiStreamManager',
-  'ChannelManager'
+  'ChannelManager',
+  'TerminalService'
 ])
 export class AgentLifecycleService extends BaseService {
   private readonly agentLocks = new KeyedMutex()
@@ -165,6 +167,9 @@ export class AgentLifecycleService extends BaseService {
             // Cancel the queued packs only after activation committed (see
             // restoreSession; issue #21645).
             await this.cancelQueuedWorkspaceArchives(workspaces, 'Workspace restored before its archive ran')
+            for (const id of restoredSessionIds) {
+              await application.get('TerminalService').reopenConversation(terminalConversationId.parse(id))
+            }
             this.syncSchedules(scheduleIds)
             application.get('ChannelManager').reconcileAgent(agentId)
             agentSessionService.notifyReadModelChange(restoredSessionIds, 'membership')
@@ -249,6 +254,7 @@ export class AgentLifecycleService extends BaseService {
           // leaves them replayable so the still-archived session packs later
           // (issue #21645).
           await this.cancelQueuedWorkspaceArchives(workspaces, 'Workspace restored before its archive ran')
+          await application.get('TerminalService').reopenConversation(terminalConversationId.parse(id))
           return restored
         } finally {
           archiveHold?.dispose()
@@ -824,6 +830,7 @@ export class AgentLifecycleService extends BaseService {
   ): Promise<void> {
     const closed = await Promise.allSettled(
       sessionIds.map(async (sessionId) => {
+        await application.get('TerminalService').closeConversation(terminalConversationId.parse(sessionId))
         const runtime = application.get('AgentSessionRuntimeService')
         await runtime.cancelSessionForks(sessionId)
         // An archive acknowledgement must wait for strict teardown (warm-query
