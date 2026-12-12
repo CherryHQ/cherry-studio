@@ -304,6 +304,22 @@ async function generateFlatIcon(
   await fs.writeFile(path.join(outputDir, outputFilename), jsCode, 'utf-8')
 }
 
+function shareInlinePng(lightTsx: string, darkTsx: string) {
+  const pngHref = /\b(xlinkHref|href)="(data:image\/png;base64,[A-Za-z0-9+/=]+)"/g
+  const darkPngs = new Set(Array.from(darkTsx.matchAll(pngHref), (match) => match[2]))
+  const inlinePng = Array.from(lightTsx.matchAll(pngHref), (match) => match[2]).find((png) => darkPngs.has(png))
+  if (!inlinePng) return
+
+  const importSharedPng = (tsx: string) => {
+    const updated = tsx.replace(pngHref, (attribute, name, value) =>
+      value === inlinePng ? `${name}={inlinePng}` : attribute
+    )
+    return `import { inlinePng } from './inline-png'\n${updated}`
+  }
+
+  return { inlinePng, light: importSharedPng(lightTsx), dark: importSharedPng(darkTsx) }
+}
+
 /**
  * Generate per-logo directory with light.tsx + optional dark.tsx + meta.ts.
  *
@@ -322,15 +338,18 @@ async function generateLogoDirDual(
 
   const lightSvg = await fs.readFile(pair.light, 'utf-8')
   const lightTsx = await svgrTransform(lightSvg, `${componentName}Light`)
-  await fs.writeFile(path.join(logoDir, 'light.tsx'), lightTsx, 'utf-8')
+  const darkTsx = pair.dark ? await svgrTransform(await fs.readFile(pair.dark, 'utf-8'), `${componentName}Dark`) : null
+  const shared = darkTsx ? shareInlinePng(lightTsx, darkTsx) : undefined
+  const inlinePngPath = path.join(logoDir, 'inline-png.ts')
 
-  if (pair.dark) {
-    const darkSvg = await fs.readFile(pair.dark, 'utf-8')
-    const darkTsx = await svgrTransform(darkSvg, `${componentName}Dark`)
-    await fs.writeFile(path.join(logoDir, 'dark.tsx'), darkTsx, 'utf-8')
+  if (shared) await fs.writeFile(inlinePngPath, `export const inlinePng = '${shared.inlinePng}'\n`, 'utf-8')
+  await fs.writeFile(path.join(logoDir, 'light.tsx'), shared?.light ?? lightTsx, 'utf-8')
+  if (darkTsx) {
+    await fs.writeFile(path.join(logoDir, 'dark.tsx'), shared?.dark ?? darkTsx, 'utf-8')
   } else {
     await fs.rm(path.join(logoDir, 'dark.tsx'), { force: true })
   }
+  if (!shared) await fs.rm(inlinePngPath, { force: true })
 
   let colorPrimary = extractColorPrimary(lightSvg)
   if (/^black$/i.test(colorPrimary)) colorPrimary = '#000000'
