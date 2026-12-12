@@ -19,6 +19,8 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
   const signIn = reason === 'sign_in_required'
   const session = useCherryAccountSession(signIn)
   const amdStatus = useCherryCloudAmdStatus(reason === 'amd_activation_required')
+  if (reason === 'unknown' && exhaustion.state === 'stale') return null
+
   const offerSubscription = quota
     ? exhaustion.isFreeModel && exhaustion.isSubscribed === false
     : reason === 'subscription_required'

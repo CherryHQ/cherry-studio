@@ -38,11 +38,11 @@ export function useCherryCloudModelAvailability(enabled = true) {
   const fact = receipt?.models
   const cloudAvailability = fact && fact.freshness !== 'unknown' ? fact.value : undefined
   const availabilityFreshness = fact?.freshness ?? 'unknown'
-  const availabilityError = useMemo(
-    () => (fact && fact.freshness !== 'fresh' && fact.error ? new Error(fact.error) : receiptError),
-    [fact, receiptError]
-  )
-  const isAvailabilityLoading = enabled && availabilityFreshness === 'unknown' && !availabilityError && !syncError
+  const availabilityError = useMemo(() => {
+    if (fact?.freshness === 'fresh') return receiptError
+    return fact?.error ? new Error(fact.error) : (receiptError ?? syncError)
+  }, [fact, receiptError, syncError])
+  const isAvailabilityLoading = enabled && availabilityFreshness === 'unknown' && !availabilityError
 
   return useMemo(() => {
     const access = createCherryCloudModelAccess(fact)
