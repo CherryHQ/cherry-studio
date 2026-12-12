@@ -332,6 +332,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   }
 
   // Content filter signals are provider-specific and do not consistently use HTTP 400.
+  // Includes Alibaba/CommandCode-style `data_inspection_failed` /
+  // `AlgoInspectionFailed` rejections whose message names input inspection
+  // ("Input text data may contain inappropriate content") instead of a
+  // `content_filter` token — see #20174.
   if (
     msg.includes('content_filter') ||
     msg.includes('content_policy') ||
@@ -348,6 +352,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('recitation') ||
     msg.includes('blocked by safety') ||
     /\bcontent exists risk\b/.test(msg) ||
+    msg.includes('data_inspection') ||
+    msg.includes('datainspection') ||
+    msg.includes('algo_inspection') ||
+    msg.includes('algoinspection') ||
+    msg.includes('inappropriate content') ||
+    msg.includes('inappropriate_content') ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(msg)
   ) {
     return 'content'

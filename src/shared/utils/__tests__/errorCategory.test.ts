@@ -315,6 +315,20 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     )
   })
 
+  // #20174: third-party gateway wraps the provider rejection as
+  // `InternalError.AlgoInspectionFailed` / `data_inspection_failed` with
+  // "Input text data may contain inappropriate content".
+  it.each([
+    'API Error: 400 {"error":{"message":"<400> InternalError.AlgoInspectionFailed: Input text data may contain inappropriate content.","type":"data_inspection_failed"}}',
+    'data_inspection_failed',
+    'DataInspectionFailed',
+    'InternalError.AlgoInspectionFailed: Input text data may contain inappropriate content',
+    'Input text data may contain inappropriate content'
+  ])('classifies provider input-inspection rejection as content: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
   it.each(['content-filter', 'content_filter', 'SAFETY', 'RECITATION'])(
     'preserves structured finish reason %s even over HTTP 503',
     (finishReason) => {

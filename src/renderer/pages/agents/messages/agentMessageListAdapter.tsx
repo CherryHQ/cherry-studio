@@ -72,7 +72,17 @@ const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
 const workBuddyReminder =
   /^(?:\s*(?:<system-reminder data-role="user-context">\s*<craft_mode>[^<]*<\/craft_mode>|<system-reminder data-role="additional-data">\s*<current_time>[^<]*<\/current_time>)\s*<\/system-reminder>)+\s*$/
 
-const canDeleteMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
+// Agent recovery (#20174): user AND assistant rows are deletable so a single
+// poisoned tool result can be removed and the session retried. System/setup
+// rows stay protected, as do timeline marker/interrupted placeholders which
+// have no durable message of their own. Main owns the final eligibility: a
+// natively bound row (Pi Durable/Claude Code input binding) must stay until
+// fork-from-before provides a verified clean checkpoint, so the renderer hides
+// Delete unless historyActions.delete is explicitly null.
+const canDeleteMessageByRole = (message: MessageListItem): boolean => {
+  if (message.presentation === 'marker' || message.presentation === 'interrupted') return false
+  return message.role === 'user' || message.role === 'assistant'
+}
 
 const legacySetupHeaders = new Map([
   ['claude-code', /^\[Historical local command(?: output)?\]\r?\n/],
@@ -300,6 +310,31 @@ export function useAgentMessageListProviderValue({
     () => new Map(timeline.rows.map((row) => [row.id, row.sourceMessageId ?? row.id])),
     [timeline.rows]
   )
+  // Timeline splits one durable assistant message into several rows
+  // (`<id>:part:<partId>`). Deletion owns the durable message, so map any
+  // segment back to its source before hitting the DataApi endpoint (#20174).
+  // Stays undefined when the session provides no delete capability so the
+  // "no delete" test and capture mode keep hiding the affordance. Both the
+  // single-delete action and the bulk selection controller receive the mapped
+  // callback so a continuation-row selection cannot report success without a
+  // DELETE.
+  const deleteAgentMessage = useMemo<MessageListActions['deleteMessage']>(() => {
+    if (!deleteMessage) return undefined
+    return (id, options) => deleteMessage(sourceIds.get(id) ?? id, options)
+  }, [deleteMessage, sourceIds])
+  // Gate the role check with Main's deletion eligibility so a natively bound
+  // Pi Durable/Claude Code reply never offers Delete in single or bulk flows.
+  // When historyActions is absent (tests without Main data) fall back to the
+  // role check; when present, require an explicit null.
+  const canDeleteAgentMessage = useCallback<NonNullable<MessageListActions['canDeleteMessage']>>(
+    (message) => {
+      if (!canDeleteMessageByRole(message)) return false
+      if (!historyActions) return true
+      const sourceId = message.sourceMessageId ?? message.id
+      return historyActions[sourceId]?.delete === null
+    },
+    [historyActions]
+  )
   const partialSegments = useMemo(
     () => new Set(timeline.rows.filter((row) => row.isRunBoundary === false).map((row) => row.id)),
     [timeline.rows]
@@ -391,8 +426,8 @@ export function useAgentMessageListProviderValue({
     messages: messageItems,
     partsByMessageId: timeline.parts,
     streamingLayers: displayStreamingLayers,
-    deleteMessage,
-    canDeleteMessage,
+    deleteMessage: deleteAgentMessage,
+    canDeleteMessage: canDeleteAgentMessage,
     diagnosticReport,
     getDoctorSubject,
     selectAllPagination
@@ -642,7 +677,7 @@ export function useAgentMessageListProviderValue({
         normalInteractionsEnabled &&
         !!startEditing &&
         !editBusy &&
-        historyActions?.[message.id]?.edit === null &&
+        historyActions?.[message.sourceMessageId ?? message.id]?.edit === null &&
         message.role === 'user' &&
         !message.delivery,
       startEditing: startEditing
@@ -661,8 +696,8 @@ export function useAgentMessageListProviderValue({
         : undefined,
       loadOlder,
       bindRuntime,
-      deleteMessage,
-      canDeleteMessage,
+      deleteMessage: normalInteractionsEnabled ? deleteAgentMessage : undefined,
+      canDeleteMessage: canDeleteAgentMessage,
       ...exportActions,
       ...errorActions,
       renderLocalAgentUpgrade:
@@ -714,7 +749,8 @@ export function useAgentMessageListProviderValue({
       bindRuntime,
       bindMessageGroupRuntime,
       bindMessageRuntime,
-      deleteMessage,
+      deleteAgentMessage,
+      canDeleteAgentMessage,
       errorActions,
       navigateErrorTarget,
       providerErrorSettingsPath,

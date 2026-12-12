@@ -271,7 +271,7 @@ describe('useAgentMessageListProviderValue', () => {
         topic,
         messages: [run, steer],
         partsByMessageId: { run: run.parts, steer: steer.parts },
-        historyActions: { run: { fork: null, edit: 'busy' } },
+        historyActions: { run: { fork: null, edit: 'busy', delete: null } },
         isLoading: false,
         messageNavigation: 'none'
       })
@@ -468,7 +468,7 @@ describe('useAgentMessageListProviderValue', () => {
             messages: []
           } as unknown as Topic,
           messages: [],
-          historyActions: { 'selected-message': { fork: null, edit: 'invalid_target' } },
+          historyActions: { 'selected-message': { fork: null, edit: 'invalid_target', delete: null } },
           partsByMessageId: {},
           isLoading: false,
           messageNavigation: 'anchor'
@@ -1147,19 +1147,70 @@ describe('useAgentMessageListProviderValue', () => {
       expect(result.current.actions.canDeleteMessage?.(user)).toBe(true)
     })
 
-    it('denies deletion presentation for the returned assistant item', () => {
+    it('allows deletion presentation for the returned assistant item for poisoned-history recovery', () => {
       const { result } = renderPolicyAdapter()
       const assistant = result.current.state.messages.find((message) => message.role === 'assistant')!
-      expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(false)
+      expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(true)
       expect(result.current.actions.deleteMessage).toBeDefined()
     })
 
-    it('hides selected delete for an assistant through the real capabilities and controller chain', () => {
+    it('hides Delete for a natively bound reply in single and bulk flows while keeping fork available', () => {
+      cacheHookMocks.setSelectedMessageIds.mockImplementation((value) => {
+        cacheHookMocks.selectedMessageIds =
+          typeof value === 'function' ? value(cacheHookMocks.selectedMessageIds) : value
+      })
+      const lockedActions = {
+        'user-1': { fork: 'not_turn_boundary' as const, edit: null, delete: 'native_input_binding' as const },
+        'assistant-1': { fork: null, edit: 'invalid_target' as const, delete: 'native_input_binding' as const }
+      }
+      const { result, rerender } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages,
+          partsByMessageId: Object.fromEntries(messages.map((message) => [message.id, message.parts ?? []])),
+          historyActions: lockedActions,
+          isLoading: false,
+          messageNavigation: 'anchor',
+          deleteMessage: vi.fn()
+        })
+      )
+      const assistant = result.current.state.messages.find((message) => message.role === 'assistant')!
+      const user = result.current.state.messages.find((message) => message.role === 'user')!
+      expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(false)
+      expect(result.current.actions.canDeleteMessage?.(user)).toBe(false)
+      act(() => result.current.actions.selectMessage?.('assistant-1', true))
+      rerender()
+      expect(result.current.actions.deleteSelectedMessages).toBeUndefined()
+      // Fork remains offered as the verified clean recovery path for natively bound runs.
+      expect(result.current.actions.forkSession).toBeDefined()
+    })
+
+    it('restores Delete when Main reports the bound reply as deletable', () => {
+      const deletableActions = {
+        'user-1': { fork: 'not_turn_boundary' as const, edit: null, delete: null },
+        'assistant-1': { fork: null, edit: 'invalid_target' as const, delete: null }
+      }
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages,
+          partsByMessageId: Object.fromEntries(messages.map((message) => [message.id, message.parts ?? []])),
+          historyActions: deletableActions,
+          isLoading: false,
+          messageNavigation: 'anchor',
+          deleteMessage: vi.fn()
+        })
+      )
+      const assistant = result.current.state.messages.find((message) => message.role === 'assistant')!
+      expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(true)
+    })
+
+    it('offers selected delete for an assistant through the real capabilities and controller chain', () => {
       const { result, rerender } = renderPolicyAdapter()
       act(() => result.current.actions.selectMessage?.('assistant-1', true))
       rerender()
       expect(result.current.state.selection?.selectedMessageIds).toEqual(['assistant-1'])
-      expect(result.current.actions.deleteSelectedMessages).toBeUndefined()
+      expect(result.current.actions.deleteSelectedMessages).toBeDefined()
       expect(result.current.actions.copySelectedMessages).toBeDefined()
     })
 
@@ -1174,6 +1225,97 @@ describe('useAgentMessageListProviderValue', () => {
       rerender()
       expect(result.current.state.selection?.selectedMessageIds).toEqual(['user-1'])
       expect(result.current.actions.deleteSelectedMessages).toBeDefined()
+    })
+
+    it('denies deletion for system and timeline placeholder rows', () => {
+      const { result } = renderPolicyAdapter()
+      const system = {
+        id: 'system-1',
+        role: 'system',
+        topicId: 'agent-session:policy',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'success'
+      } as Parameters<NonNullable<typeof result.current.actions.canDeleteMessage>>[0]
+      expect(result.current.actions.canDeleteMessage?.(system)).toBe(false)
+      const marker = {
+        id: 'assistant-1:marker:p1',
+        role: 'assistant',
+        presentation: 'marker',
+        topicId: 'agent-session:policy',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'success'
+      } as Parameters<NonNullable<typeof result.current.actions.canDeleteMessage>>[0]
+      expect(result.current.actions.canDeleteMessage?.(marker)).toBe(false)
+      const interrupted = {
+        id: 'assistant-1:interrupted',
+        role: 'assistant',
+        presentation: 'interrupted',
+        topicId: 'agent-session:policy',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'success'
+      } as Parameters<NonNullable<typeof result.current.actions.canDeleteMessage>>[0]
+      expect(result.current.actions.canDeleteMessage?.(interrupted)).toBe(false)
+    })
+
+    it('maps single and bulk deletion of a continuation segment back to its durable run', async () => {
+      const splitTopic = {
+        id: 'agent-session:split-delete',
+        assistantId: 'agent-1',
+        name: 'Split',
+        messages: []
+      } as unknown as Topic
+      const run: CherryUIMessage = {
+        id: 'run',
+        role: 'assistant',
+        metadata: { status: 'success' },
+        partIds: ['before', 'after'],
+        partPositions: [1, 3],
+        parts: [
+          { type: 'text', text: 'Before' },
+          { type: 'text', text: 'After' }
+        ]
+      }
+      const steer: CherryUIMessage = {
+        id: 'steer',
+        role: 'user',
+        timeline: { pos: 2 },
+        parts: [{ type: 'text', text: 'Steer' }]
+      }
+      const deleteMessage = vi.fn<(messageId: string) => Promise<void>>(async () => {})
+      // Bulk action visibility derives from the current multi-select cache;
+      // the default ['user-1'] fixture matches no row in this split timeline
+      // and would hide the action. Start from an empty selection so the
+      // explicit-id bulk call below exercises the mapped path.
+      cacheHookMocks.selectedMessageIds = []
+      cacheHookMocks.setSelectedMessageIds.mockImplementation((value) => {
+        cacheHookMocks.selectedMessageIds =
+          typeof value === 'function' ? value(cacheHookMocks.selectedMessageIds) : value
+      })
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic: splitTopic,
+          messages: [run, steer],
+          partsByMessageId: { run: run.parts, steer: steer.parts },
+          isLoading: false,
+          messageNavigation: 'none',
+          deleteMessage
+        })
+      )
+      const rows = result.current.state.messages
+      // Timeline splits the durable run into two content rows.
+      expect(rows.map((row) => row.id)).toEqual(['run', 'steer', expect.stringContaining('run:part:')])
+      const continuation = rows.at(-1)!
+      expect(continuation.role).toBe('assistant')
+      expect(result.current.actions.canDeleteMessage?.(continuation)).toBe(true)
+
+      await result.current.actions.deleteMessage?.(continuation.id)
+      expect(deleteMessage).toHaveBeenCalledTimes(1)
+      expect(deleteMessage).toHaveBeenCalledWith('run', undefined)
+
+      deleteMessage.mockClear()
+      await result.current.actions.deleteSelectedMessages?.([continuation.id])
+      expect(deleteMessage).toHaveBeenCalledTimes(1)
+      expect(deleteMessage.mock.calls[0][0]).toBe('run')
     })
   })
 

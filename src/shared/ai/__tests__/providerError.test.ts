@@ -388,6 +388,7 @@ describe('response processing diagnostics', () => {
     ['region', { error: { type: 'unsupported_country' } }],
     ['quota', { error: { type: 'insufficient_quota' } }],
     ['content', { error: { type: 'content_filter' } }],
+    ['content', { error: { type: 'data_inspection_failed' } }],
     ['stream', { error: { type: 'ECONNRESET' } }],
     ['proxy', { error: { message: 'proxy connection failed' } }],
     ['network', { error: { message: 'ENOTFOUND' } }],

@@ -640,9 +640,19 @@ a reference-only result: Agent Session messages are editable and deletable, Sess
 cascades their messages, and FTS/UI/export read row-local data. A source reference would therefore
 make historical results mutable or missing and require a second cross-Session hydration path.
 
-These product storage operations do not grant UI permissions: in Agent/Work, assistant replies
-offer no Delete action. User-message deletion retains its existing guards, including the native
-input binding lock. Deleting a product record does not rewind native history.
+These product storage operations do not grant unconditional UI permissions: in Agent/Work, assistant replies
+offer Delete only when Main explicitly permits it (`historyActions[messageId].delete === null`).
+The renderer maps timeline continuation segments back to their durable source message and hides
+Delete for natively bound rows (a live Pi Durable/Claude Code `inputContextId` binding, a bound
+preceding input row — either a live `inputContextId` binding or `nativeSessionId` stored on that
+input row — a pending cross-session delivery anchor, or a reclaimable binding whose replacement
+has already delivered its reference handoff).
+User-message deletion retains its existing guards, including the native input binding lock.
+Deleting a product record does not rewind native history; when the flagged content is already
+present in live native history, recovery after a provider input-inspection rejection still
+requires a verified clean native checkpoint (fork-from-before). When the bound archive is
+already reclaimable and no replacement has yet admitted the flagged reply, deleting the eligible
+product row keeps it out of the replacement's next reference prompt.
 
 Only safe deliverables are copied: terminal text and managed file references. Reasoning, tool
 calls/results, approval state, hidden prompts, and unmanaged local paths are not result content.
