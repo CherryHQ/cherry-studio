@@ -138,6 +138,15 @@ win:
   signExts:
     - .node
   verifyUpdateCodeSignature: false
+appx:
+  # electron-builder 26 uses its MakeAppx-backed AppX target to create the MSIX container.
+  artifactName: ${productName}-${version}-${arch}.msix
+  identityName: com.kangfenmao.CherryStudio
+  applicationId: CherryStudio
+  publisherDisplayName: Cherry Studio
+  minVersion: 10.0.19041.0
+  maxVersionTested: 10.0.22621.0
+  backgroundColor: transparent
 nsis:
   # Preserve the installer identity for in-place Windows upgrades.
   guid: 41a4ccd8-bcc0-5710-9eee-0e164da68057

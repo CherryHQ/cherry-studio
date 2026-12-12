@@ -33,6 +33,7 @@
     "build:utility-process": "electron-vite build --config electron.vite.entries.config.ts && pnpm build:pi-acp",
     "build:win": "dotenv pnpm run build && electron-builder --win --x64 --arm64",
     "build:win:arm64": "dotenv pnpm run build && electron-builder --win --arm64",
+    "build:win:msix": "dotenv pnpm run build && electron-builder --win appx --x64 --arm64 --publish never",
     "build:win:x64": "dotenv pnpm run build && electron-builder --win --x64",
     "change:scope": "node scripts/docsGovernance/change-scope.mjs",
     "changeset": "changeset",

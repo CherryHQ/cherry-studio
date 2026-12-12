@@ -1,12 +1,22 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { app } from 'electron'
+import { app, dialog } from 'electron'
 
 import { loggerService } from '@logger'
 import { DEV_PROFILE_ROOT, resolveDevUserDataPath } from '@main/core/paths/constants'
 import { isLinux, isPortable, isWin } from '@main/core/platform'
 import { bootConfigService } from '@main/data/bootConfig'
+import { resolveSystemLanguage, t } from '@main/i18n'
+
+import type { MsixHandoff } from './windowsMsixHandoff'
+import {
+  findMsixHandoff,
+  getMsixPackageFamily,
+  hasMsixProfileData,
+  MsixProfileRecoveryRequired,
+  saveMsixProfile
+} from './windowsMsixHandoff'
 
 const logger = loggerService.withContext('Preboot')
 
@@ -25,6 +35,14 @@ export function getNormalizedExecutablePath(): string {
     return path.join(process.env.PORTABLE_EXECUTABLE_DIR || '', 'cherry-studio-portable.exe')
   }
   return app.getPath('exe')
+}
+
+export function getUserDataLocationKey(): string {
+  const executable = getNormalizedExecutablePath()
+  if (!isWin || !process.windowsStore) return executable
+
+  const family = getMsixPackageFamily(executable)
+  return family ? 'msix:' + family.toLowerCase() : executable
 }
 
 export function canonicalizeUserDataPath(userDataPath: string): string {
@@ -48,7 +66,7 @@ export function canonicalizeUserDataPath(userDataPath: string): string {
  * therefore carries Cookies, Local Storage, IndexedDB, and other Chromium
  * storage to the selected directory as well.
  */
-export function resolveUserDataLocation(): void {
+export function resolveUserDataLocation(): MsixHandoff | undefined {
   if (!app.isPackaged) {
     const devPath = resolveDevUserDataPath()
     if (DEV_PROFILE_ROOT) {
@@ -62,11 +80,26 @@ export function resolveUserDataLocation(): void {
     return
   }
 
-  const exe = getNormalizedExecutablePath()
-  const resolved = bootConfigService.get('app.user_data_path')?.[exe]
+  const locationKey = getUserDataLocationKey()
+  const locations = bootConfigService.get('app.user_data_path') ?? {}
+  if (locationKey.startsWith('msix:')) {
+    const executable = getNormalizedExecutablePath()
+    const family = getMsixPackageFamily(executable)
+    if (family) {
+      const handoff = findMsixHandoff(executable, family, locationKey, locations)
+      if (handoff) {
+        if (!path.isAbsolute(handoff.profile) || !isUsableDataDir(handoff.profile)) {
+          throw new MsixProfileRecoveryRequired(locationKey, [handoff.profile])
+        }
+        app.setPath('userData', handoff.profile)
+        return handoff
+      }
+    }
+  }
+  const resolved = locations[locationKey]
   if (resolved && isUsableDataDir(resolved)) {
     app.setPath('userData', resolved)
-    logger.info('userData set from BootConfig', { exe, resolved })
+    logger.info('userData set from BootConfig', { locationKey, resolved })
     return
   }
 
@@ -75,6 +108,47 @@ export function resolveUserDataLocation(): void {
     const portablePath = path.join(portableDir || app.getPath('exe'), 'data')
     app.setPath('userData', portablePath)
     logger.info('userData set for portable build', { portablePath })
+  }
+  return undefined
+}
+
+/** Recover in a separate launch so Electron can apply the chosen path before it is ready. */
+export async function recoverMsixProfile(issue: MsixProfileRecoveryRequired): Promise<'relaunch' | 'quit'> {
+  await app.whenReady()
+  const language = resolveSystemLanguage(app.getLocale())
+  const title = t('startup.msix_profile.title', undefined, language)
+  const selectFolder = t('dialog.select_folder', undefined, language)
+  const quit = t('appMenu.quit', undefined, language)
+  let message =
+    issue.profiles.length > 1
+      ? t('startup.msix_profile.conflict', undefined, language)
+      : t('startup.msix_profile.unavailable', undefined, language)
+  let detail = issue.profiles.join('\n')
+  while (true) {
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      title,
+      message,
+      detail,
+      buttons: [selectFolder, quit],
+      cancelId: 1
+    })
+    if (response !== 0) return 'quit'
+
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      title: selectFolder,
+      defaultPath: issue.profiles.find((profile) => path.isAbsolute(profile) && isUsableDataDir(profile)),
+      properties: ['openDirectory']
+    })
+    const profile = filePaths[0]
+    if (canceled || !profile) return 'quit'
+
+    if (path.isAbsolute(profile) && isUsableDataDir(profile) && hasMsixProfileData(profile)) {
+      saveMsixProfile(issue.locationKey, profile)
+      return 'relaunch'
+    }
+    message = t('startup.msix_profile.invalid', undefined, language)
+    detail = profile
   }
 }
 

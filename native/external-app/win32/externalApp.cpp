@@ -5,6 +5,7 @@
 #include <wincodec.h>
 #include <wincrypt.h>
 #include <filesystem>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 #include "../externalApp.h"
@@ -195,4 +196,54 @@ void Open(const std::string& path, const std::string& applicationId) {
   }
   throw std::runtime_error("Application is no longer associated with this file");
 }
+void UpdatePackageShortcut(const std::string& shortcut, const std::string& expectedTarget,
+                           const std::string& expectedArguments, const std::string& applicationId) {
+  Apartment apartment;
+  const std::filesystem::path file(Wide(shortcut));
+  if (!SameIdentity(file.extension(), L".lnk") ||
+      !std::filesystem::is_regular_file(std::filesystem::symlink_status(file)))
+    throw std::runtime_error("Expected an existing Windows shortcut");
+
+  const auto id = Wide(applicationId);
+  if (id.empty() || id.find_first_not_of(L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-!") !=
+                        std::wstring::npos || id.find(L'!') == std::wstring::npos)
+    throw std::runtime_error("Invalid package app ID");
+
+  ComPtr<IShellLinkW> previous;
+  Check(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&previous)));
+  ComPtr<IPersistFile> previousFile;
+  Check(previous.As(&previousFile));
+  Check(previousFile->Load(file.c_str(), STGM_READ));
+  std::wstring target(32768, L'\0'), arguments(32768, L'\0');
+  Check(previous->GetPath(target.data(), static_cast<int>(target.size()), nullptr, SLGP_RAWPATH));
+  Check(previous->GetArguments(arguments.data(), static_cast<int>(arguments.size())));
+  if (!SameIdentity(std::filesystem::path(target.c_str()).lexically_normal(), Wide(expectedTarget)) ||
+      std::wstring(arguments.c_str()) != (expectedArguments.empty() ? L"" : Wide(expectedArguments)))
+    throw std::runtime_error("The Windows shortcut no longer points to the previous application");
+
+  ComPtr<IShellLinkW> replacement;
+  Check(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&replacement)));
+  PIDLIST_ABSOLUTE item = nullptr;
+  Check(SHParseDisplayName((L"shell:AppsFolder\\" + id).c_str(), nullptr, &item, 0, nullptr));
+  const HRESULT setTarget = replacement->SetIDList(item);
+  CoTaskMemFree(item);
+  Check(setTarget);
+
+  ComPtr<IPersistFile> replacementFile;
+  Check(replacement.As(&replacementFile));
+  GUID guid;
+  Check(CoCreateGuid(&guid));
+  wchar_t name[40]{};
+  if (!StringFromGUID2(guid, name, static_cast<int>(std::size(name))))
+    throw std::runtime_error("Could not name the replacement shortcut");
+  const auto temporary = file.parent_path() / (std::wstring(name) + L".lnk");
+  HRESULT result = replacementFile->Save(temporary.c_str(), TRUE);
+  if (SUCCEEDED(result) && !ReplaceFileW(file.c_str(), temporary.c_str(), nullptr, 0, nullptr, nullptr))
+    result = HRESULT_FROM_WIN32(GetLastError());
+  if (FAILED(result)) {
+    DeleteFileW(temporary.c_str());
+    throw std::runtime_error("Could not replace the Windows shortcut");
+  }
+}
+
 }

@@ -7,7 +7,7 @@ import { application } from '@application'
 
 const preboot = vi.hoisted(() => ({
   isUsableDataDir: vi.fn(),
-  getNormalizedExecutablePath: vi.fn(() => '/Applications/Cherry')
+  getUserDataLocationKey: vi.fn(() => '/Applications/Cherry')
 }))
 const bootConfig = vi.hoisted(() => ({ get: vi.fn() }))
 const storageMonitor = vi.hoisted(() => ({ refreshHealth: vi.fn() }))
