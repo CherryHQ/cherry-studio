@@ -7,6 +7,7 @@
 
 import * as z from 'zod'
 
+import { isCherryIpAvatar } from '@shared/avatar/cherryIpPresets'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 
 import { AgentLanguageSchema } from './agentLanguage'
@@ -138,8 +139,8 @@ export const AssistantSchema = z.strictObject({
   name: z.string().min(1),
   /** System prompt text or prompt template ID reference */
   prompt: z.string(),
-  /** Emoji icon for UI display */
-  emoji: z.emoji(),
+  /** Emoji or a validated Cherry IP preset, also used as the uploaded image's fallback. */
+  emoji: z.union([z.emoji(), z.string().refine(isCherryIpAvatar)]),
   avatarFileId: FileEntryIdSchema.optional(),
   avatarSrc: z.string().optional(),
   /** Long-form description */

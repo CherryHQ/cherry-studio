@@ -2523,6 +2523,8 @@
   "library.config.dialogs.create.auto.purpose_label": "Amaç (isteğe bağlı)",
   "library.config.dialogs.create.auto.submit": "Otomatik oluştur",
   "library.config.dialogs.create.avatar_aria": "Avatar seç",
+  "library.config.dialogs.create.avatar_cherry_ip": "Avatar",
+  "library.config.dialogs.create.avatar_emoji_tab": "Emoji",
   "library.config.dialogs.create.avatar_name_label": "Avatar ve ad",
   "library.config.dialogs.create.avatar_random": "Rastgele avatar",
   "library.config.dialogs.create.avatar_remove_image": "Görseli kaldır",

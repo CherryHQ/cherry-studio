@@ -2523,6 +2523,8 @@
   "library.config.dialogs.create.auto.purpose_label": "Σκοπός (προαιρετικό)",
   "library.config.dialogs.create.auto.submit": "Αυτόματη δημιουργία",
   "library.config.dialogs.create.avatar_aria": "Επιλέξτε άβαταρ",
+  "library.config.dialogs.create.avatar_cherry_ip": "Άβαταρ",
+  "library.config.dialogs.create.avatar_emoji_tab": "Emoji",
   "library.config.dialogs.create.avatar_name_label": "Άβαταρ και όνομα",
   "library.config.dialogs.create.avatar_random": "Τυχαίο άβαταρ",
   "library.config.dialogs.create.avatar_remove_image": "Αφαίρεση εικόνας",

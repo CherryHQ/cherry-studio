@@ -2523,6 +2523,8 @@
   "library.config.dialogs.create.auto.purpose_label": "วัตถุประสงค์ (ไม่บังคับ)",
   "library.config.dialogs.create.auto.submit": "สร้างอัตโนมัติ",
   "library.config.dialogs.create.avatar_aria": "เลือกรูปประจำตัว",
+  "library.config.dialogs.create.avatar_cherry_ip": "อวตาร",
+  "library.config.dialogs.create.avatar_emoji_tab": "อิโมจิ",
   "library.config.dialogs.create.avatar_name_label": "รูปประจำตัวและชื่อ",
   "library.config.dialogs.create.avatar_random": "อวาตาร์แบบสุ่ม",
   "library.config.dialogs.create.avatar_remove_image": "ลบรูปภาพ",

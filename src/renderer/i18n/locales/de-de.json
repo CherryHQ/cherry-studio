@@ -2523,6 +2523,8 @@
   "library.config.dialogs.create.auto.purpose_label": "Zweck (optional)",
   "library.config.dialogs.create.auto.submit": "Automatisch erstellen",
   "library.config.dialogs.create.avatar_aria": "Avatar auswählen",
+  "library.config.dialogs.create.avatar_cherry_ip": "Avatar",
+  "library.config.dialogs.create.avatar_emoji_tab": "Emoji",
   "library.config.dialogs.create.avatar_name_label": "Avatar und Name",
   "library.config.dialogs.create.avatar_random": "Zufälliger Avatar",
   "library.config.dialogs.create.avatar_remove_image": "Bild entfernen",

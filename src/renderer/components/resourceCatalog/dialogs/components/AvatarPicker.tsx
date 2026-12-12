@@ -1,11 +1,38 @@
-import { Dices, ImageUp, RotateCcw } from 'lucide-react'
-import { type ReactNode, useRef } from 'react'
+import { Dices, ImageUp, Loader2, Pencil, RotateCcw, Smile, Sparkles, Upload, X } from 'lucide-react'
+import { type DragEvent, type ReactNode, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, EmojiAvatar, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  EmojiAvatar,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Tooltip
+} from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
+import {
+  CHERRY_IP_COLORS,
+  CHERRY_IP_OUTFITS,
+  CherryIpAvatar,
+  type CherryIpState,
+  pickRandomCherryIpOutfit
+} from '@renderer/components/Avatar/CherryIpAvatar'
 import { EmojiPicker } from '@renderer/components/EmojiPicker'
+import {
+  CHERRY_IP_COLOR_IDS,
+  CHERRY_IP_OUTFIT_IDS,
+  type CherryIpColorId,
+  type CherryIpOutfitId,
+  DEFAULT_CHERRY_IP_COLOR,
+  DEFAULT_CHERRY_IP_OUTFIT,
+  parseCherryIpAvatarSpec
+} from '@shared/avatar/cherryIpPresets'
 
 const RANDOM_AVATAR_EMOJIS = [
   '💬',
@@ -41,20 +68,38 @@ const RANDOM_AVATAR_EMOJIS = [
   '🎲'
 ]
 
+const ACCEPTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
 /** A random avatar emoji that differs from `current`. */
 export function pickRandomAvatarEmoji(current?: string): string {
   const pool = RANDOM_AVATAR_EMOJIS.filter((emoji) => emoji !== current)
   return pool[Math.floor(Math.random() * pool.length)]
 }
 
+function pickDroppedImage(files: FileList | null | undefined): File | undefined {
+  return Array.from(files ?? []).find((file) => ACCEPTED_IMAGE_TYPES.has(file.type))
+}
+
+type PickerTab = 'cherry-ip' | 'emoji'
+
 type AvatarPickerProps = {
   /** The emoji shown when there is no image (callers apply their own fallback). */
   emoji: string
   imageSrc?: string
+  /** Currently selected Cherry IP outfit when the caller tracks preset selection. */
+  selectedPreset?: CherryIpOutfitId
+  /** Currently selected Cherry IP color when the caller tracks preset selection. */
+  selectedColor?: CherryIpColorId
+  /** Optional Morph animation state for the live Cherry IP avatar trigger preview. */
+  previewState?: CherryIpState
+  /** Eyes follow the mouse cursor on the trigger avatar (used in agent detail views). */
+  eyeTrackMouse?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   /** A picked or randomly rolled emoji. */
   onEmojiChange: (emoji: string) => void
+  /** A picked or randomly rolled Cherry IP outfit + optional color. When provided, shows the Cherry IP tab. */
+  onPresetSelect?: (outfit: CherryIpOutfitId, keepOpen?: boolean, color?: CherryIpColorId) => void
   onUpload: (file: File) => void
   /** Removes the image; offered only while there is one. */
   onReset: () => void
@@ -85,15 +130,20 @@ function HeaderAction({ label, onClick, children }: { label: string; onClick: ()
 }
 
 /**
- * Avatar trigger plus one popover: a header with remove-image, upload and 🎲 actions over the
- * emoji picker. It only reports choices; the caller saves them (edit) or keeps a draft (create).
+ * Avatar trigger plus one popover: LobeHub-inspired hover overlay + drag-and-drop upload,
+ * with Cherry IP outfits, Emoji picker, upload and 🎲 random actions.
  */
 export function AvatarPicker({
   emoji,
   imageSrc,
+  selectedPreset,
+  selectedColor,
+  previewState = 'idle',
+  eyeTrackMouse = false,
   open,
   onOpenChange,
   onEmojiChange,
+  onPresetSelect,
   onUpload,
   onReset,
   ariaLabel,
@@ -104,43 +154,142 @@ export function AvatarPicker({
   avatarClassName,
   avatarFontSize
 }: AvatarPickerProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
+  const dragDepthRef = useRef(0)
+  const [dragging, setDragging] = useState(false)
+  const [activeTab, setActiveTab] = useState<PickerTab>(onPresetSelect ? 'cherry-ip' : 'emoji')
+
+  const isZh = i18n?.language?.toLowerCase().startsWith('zh') ?? false
+  const parsedSpec = parseCherryIpAvatarSpec(emoji)
+  const resolvedPreset = selectedPreset ?? parsedSpec?.outfit
+  const resolvedColor: CherryIpColorId = selectedColor ?? parsedSpec?.color ?? DEFAULT_CHERRY_IP_COLOR
   // 'md' matches the h-8 Input the avatar sits beside in the edit dialogs.
   const avatarSize = size === 'lg' ? 84 : size === 'sm' ? 36 : 32
   const fontSize = avatarFontSize ?? (size === 'lg' ? 42 : size === 'sm' ? 18 : 16)
   const radius = size === 'lg' ? 'rounded-[28%]' : 'rounded-lg'
   const uploadLabel = t('library.config.dialogs.create.avatar_upload')
 
+  const acceptsDrag = (event: DragEvent) =>
+    !disabled && !pending && Array.from(event.dataTransfer?.types ?? []).includes('Files')
+
+  const handleDragEnter = (event: DragEvent) => {
+    if (!acceptsDrag(event)) return
+    event.preventDefault()
+    dragDepthRef.current += 1
+    setDragging(true)
+  }
+
+  const handleDragOver = (event: DragEvent) => {
+    if (!acceptsDrag(event)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+
+  const handleDragLeave = (event: DragEvent) => {
+    if (!acceptsDrag(event)) return
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setDragging(false)
+  }
+
+  const handleDrop = (event: DragEvent) => {
+    if (!acceptsDrag(event)) return
+    event.preventDefault()
+    dragDepthRef.current = 0
+    setDragging(false)
+    const file = pickDroppedImage(event.dataTransfer.files)
+    if (file) onUpload(file)
+  }
+
+  const handleRandomClick = () => {
+    if (onPresetSelect && activeTab === 'cherry-ip') {
+      onPresetSelect(pickRandomCherryIpOutfit(resolvedPreset), true, resolvedColor)
+    } else {
+      onEmojiChange(pickRandomAvatarEmoji(emoji))
+    }
+  }
+
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          aria-label={ariaLabel}
-          disabled={disabled || pending}
-          className={cn(
-            'min-h-0 rounded-lg p-0 text-foreground shadow-none transition-opacity hover:bg-transparent hover:text-foreground hover:opacity-80 focus-visible:bg-transparent focus-visible:opacity-80',
-            size === 'lg' ? 'size-21 rounded-[28%]' : size === 'sm' ? 'size-9' : 'size-8'
-          )}>
-          <AssistantAvatarImage
-            src={imageSrc}
-            alt={ariaLabel}
-            size={avatarSize}
-            className={cn(radius, 'object-cover', avatarClassName)}
-            fallback={
-              // Match the adjacent Input's rounded-lg + hairline border.
-              <EmojiAvatar
-                size={avatarSize}
-                fontSize={fontSize}
-                className={cn(radius, 'border border-border', avatarClassName)}>
-                {emoji}
-              </EmojiAvatar>
-            }
-          />
-        </Button>
-      </PopoverTrigger>
+      <div
+        className="group/avatar relative inline-flex shrink-0"
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label={ariaLabel}
+            disabled={disabled || pending}
+            className={cn(
+              'group relative min-h-0 overflow-hidden rounded-lg p-0 text-foreground shadow-none transition-all hover:bg-transparent hover:text-foreground focus-visible:bg-transparent',
+              size === 'lg' ? 'size-21 rounded-[28%]' : size === 'sm' ? 'size-9' : 'size-8',
+              dragging && 'ring-2 ring-primary ring-offset-2 ring-offset-background'
+            )}>
+            <AssistantAvatarImage
+              src={imageSrc}
+              alt={ariaLabel}
+              size={avatarSize}
+              className={cn(radius, 'object-cover', avatarClassName)}
+              fallback={
+                resolvedPreset ? (
+                  <CherryIpAvatar
+                    outfit={resolvedPreset}
+                    color={resolvedColor}
+                    state={previewState}
+                    size={avatarSize}
+                    shape="square"
+                    animated
+                    eyeTrackMouse={eyeTrackMouse}
+                    className={cn(radius, avatarClassName)}
+                  />
+                ) : (
+                  // Match the adjacent Input's rounded-lg + hairline border.
+                  <EmojiAvatar
+                    size={avatarSize}
+                    fontSize={fontSize}
+                    className={cn(radius, 'border border-border', avatarClassName)}>
+                    {emoji}
+                  </EmojiAvatar>
+                )
+              }
+            />
+            <span
+              className={cn(
+                'pointer-events-none absolute inset-0 flex items-center justify-center bg-background/70 text-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100',
+                radius,
+                (pending || dragging) && 'opacity-100'
+              )}>
+              {pending ? (
+                <Loader2 className={cn('animate-spin', size === 'lg' ? 'size-5' : 'size-3.5')} aria-hidden />
+              ) : dragging ? (
+                <Upload className={cn('text-primary', size === 'lg' ? 'size-5' : 'size-3.5')} aria-hidden />
+              ) : (
+                <Pencil className={cn(size === 'lg' ? 'size-5' : 'size-3.5')} aria-hidden />
+              )}
+            </span>
+          </Button>
+        </PopoverTrigger>
+
+        {/* LobeHub-style hover reset badge on large avatars when a custom image is set */}
+        {size === 'lg' && imageSrc && !pending && !disabled ? (
+          <Tooltip content={t('library.config.dialogs.create.avatar_remove_image')}>
+            <button
+              type="button"
+              aria-label={t('library.config.dialogs.create.avatar_remove_image')}
+              onClick={(event) => {
+                event.stopPropagation()
+                onReset()
+              }}
+              className="absolute -top-1 -right-1 z-10 flex size-5 items-center justify-center rounded-full border-2 border-background bg-muted text-muted-foreground opacity-0 shadow-xs transition-opacity hover:bg-destructive hover:text-destructive-foreground focus-visible:opacity-100 group-hover/avatar:opacity-100">
+              <X className="size-3" aria-hidden />
+            </button>
+          </Tooltip>
+        ) : null}
+      </div>
+
       {/* Outside the popover so a file chosen after it closes still reaches onUpload. */}
       <input
         ref={inputRef}
@@ -157,7 +306,7 @@ export function AvatarPicker({
       />
       <PopoverContent
         portalContainer={portalContainer}
-        className="w-auto overflow-hidden p-0"
+        className="w-80 max-w-[calc(100vw-2rem)] overflow-hidden p-0"
         // Using the file input is not leaving the picker, so the menu stays for a retry.
         onInteractOutside={(event) => event.target === inputRef.current && event.preventDefault()}>
         <fieldset disabled={pending} aria-busy={pending} className="m-0 min-w-0 border-0 p-0">
@@ -172,19 +321,119 @@ export function AvatarPicker({
               <HeaderAction label={uploadLabel} onClick={() => inputRef.current?.click()}>
                 <ImageUp className="size-4" />
               </HeaderAction>
-              <HeaderAction
-                label={t('library.config.dialogs.create.avatar_random')}
-                onClick={() => onEmojiChange(pickRandomAvatarEmoji(emoji))}>
+              <HeaderAction label={t('library.config.dialogs.create.avatar_random')} onClick={handleRandomClick}>
                 <Dices className="size-4" />
               </HeaderAction>
             </div>
           </div>
-          <EmojiPicker
-            onEmojiClick={(next) => {
-              onEmojiChange(next)
-              onOpenChange(false)
-            }}
-          />
+
+          {onPresetSelect ? (
+            <Tabs
+              value={activeTab}
+              onValueChange={(value) => setActiveTab(value as PickerTab)}
+              className="mt-2 flex flex-col">
+              <div className="px-3">
+                <TabsList className="grid h-8 w-full grid-cols-2">
+                  <TabsTrigger value="cherry-ip" className="gap-1.5 text-xs">
+                    <Sparkles className="size-3.5" aria-hidden />
+                    {t('library.config.dialogs.create.avatar_cherry_ip')}
+                  </TabsTrigger>
+                  <TabsTrigger value="emoji" className="gap-1.5 text-xs">
+                    <Smile className="size-3.5" aria-hidden />
+                    {t('library.config.dialogs.create.avatar_emoji_tab')}
+                  </TabsTrigger>
+                </TabsList>
+              </div>
+
+              <TabsContent value="cherry-ip" className="m-0 w-full p-3">
+                {/* Centered large live preview */}
+                <div className="flex items-center justify-center py-3">
+                  <CherryIpAvatar
+                    outfit={resolvedPreset ?? DEFAULT_CHERRY_IP_OUTFIT}
+                    color={resolvedColor}
+                    state={previewState}
+                    size={88}
+                    shape="square"
+                    animated
+                    eyeTrackMouse
+                  />
+                </div>
+
+                {/* Clean icon-only shape grid (centered rows) */}
+                <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 pb-3">
+                  {CHERRY_IP_OUTFIT_IDS.map((outfitId) => {
+                    const meta = CHERRY_IP_OUTFITS[outfitId]
+                    const label = isZh ? meta.nameZh : meta.nameEn
+                    const selected = !imageSrc && resolvedPreset === outfitId
+                    return (
+                      <button
+                        key={outfitId}
+                        type="button"
+                        aria-label={label}
+                        aria-pressed={selected}
+                        onClick={() => onPresetSelect(outfitId, false, resolvedColor)}
+                        className={cn(
+                          'group relative flex size-[68px] cursor-pointer items-center justify-center rounded-xl transition-all hover:bg-muted/70',
+                          selected ? 'bg-muted' : 'bg-transparent'
+                        )}>
+                        <CherryIpAvatar
+                          outfit={outfitId}
+                          color={resolvedColor}
+                          size={44}
+                          shape="square"
+                          animated={selected}
+                          className="transition-transform group-hover:scale-105"
+                        />
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {/* Bottom divider + color swatch row */}
+                <div
+                  className="flex items-center justify-between gap-2 border-t border-border/70 pt-3 pb-0.5"
+                  role="group"
+                  aria-label={isZh ? '头像配色' : 'Avatar color'}>
+                  {CHERRY_IP_COLOR_IDS.map((colorId) => {
+                    const colorMeta = CHERRY_IP_COLORS[colorId]
+                    const colorLabel = isZh ? colorMeta.nameZh : colorMeta.nameEn
+                    const isColorSelected = resolvedColor === colorId
+                    return (
+                      <Tooltip key={colorId} content={colorLabel}>
+                        <button
+                          type="button"
+                          aria-label={colorLabel}
+                          aria-pressed={isColorSelected}
+                          onClick={() => onPresetSelect(resolvedPreset ?? DEFAULT_CHERRY_IP_OUTFIT, true, colorId)}
+                          style={{ backgroundColor: colorMeta.swatch }}
+                          className={cn(
+                            'size-6.5 cursor-pointer rounded-full transition-transform hover:scale-110',
+                            isColorSelected && 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
+                          )}
+                        />
+                      </Tooltip>
+                    )
+                  })}
+                </div>
+              </TabsContent>
+
+              <TabsContent value="emoji" className="m-0 w-full">
+                <EmojiPicker
+                  onEmojiClick={(next) => {
+                    onEmojiChange(next)
+                    onOpenChange(false)
+                  }}
+                />
+              </TabsContent>
+            </Tabs>
+          ) : (
+            <EmojiPicker
+              onEmojiClick={(next) => {
+                onEmojiChange(next)
+                onOpenChange(false)
+              }}
+            />
+          )}
         </fieldset>
       </PopoverContent>
     </Popover>

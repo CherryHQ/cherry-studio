@@ -2523,6 +2523,8 @@
   "library.config.dialogs.create.auto.purpose_label": "用途（選填）",
   "library.config.dialogs.create.auto.submit": "自動建立",
   "library.config.dialogs.create.avatar_aria": "選擇頭像",
+  "library.config.dialogs.create.avatar_cherry_ip": "頭像",
+  "library.config.dialogs.create.avatar_emoji_tab": "表情",
   "library.config.dialogs.create.avatar_name_label": "頭像和名稱",
   "library.config.dialogs.create.avatar_random": "隨機頭像",
   "library.config.dialogs.create.avatar_remove_image": "移除圖片",

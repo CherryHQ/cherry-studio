@@ -3,6 +3,7 @@ import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
@@ -32,7 +33,19 @@ export const SelectionAgentPicker: FC<SelectionAgentPickerProps> = ({ value, onC
         mountStrategy="lazy-keep"
         trigger={
           <Button type="button" variant="outline" className="w-full justify-start" aria-invalid={invalid || undefined}>
-            {agent ? <span aria-hidden="true">{getAgentAvatarFromConfiguration(agent.configuration)}</span> : <Bot />}
+            {agent ? (
+              <span aria-hidden="true">
+                <AssistantAvatarImage
+                  src={agent.avatarSrc}
+                  alt=""
+                  size={16}
+                  animated={false}
+                  fallback={getAgentAvatarFromConfiguration(agent.configuration)}
+                />
+              </span>
+            ) : (
+              <Bot />
+            )}
             <span className="min-w-0 flex-1 truncate text-left">
               {agent?.name ?? t('selection.settings.user_modal.agent.hint')}
             </span>

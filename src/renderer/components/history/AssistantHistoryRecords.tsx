@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
 import type { TopicActionContext } from '@renderer/components/chat/actions/topicContextMenuActions'
 import { createTopicActionContext, useTopicMenuPreset } from '@renderer/components/chat/actions/useTopicMenuActions'
@@ -233,7 +234,17 @@ const AssistantHistoryRecords = ({
       assistants.map((assistant) => ({
         id: assistant.id,
         label: assistant.name || t('common.unnamed'),
-        icon: assistant.emoji ? <span className="text-sm leading-none">{assistant.emoji}</span> : <Bot size={14} />
+        icon: assistant.emoji ? (
+          <AssistantAvatarImage
+            src={assistant.avatarSrc}
+            alt=""
+            size={16}
+            animated={false}
+            fallback={assistant.emoji}
+          />
+        ) : (
+          <Bot size={14} />
+        )
       })),
     [assistants, t]
   )
@@ -634,7 +645,13 @@ const AssistantHistoryRecords = ({
               source?.icon ? (
                 source.icon
               ) : assistant?.emoji ? (
-                <span aria-hidden>{assistant.emoji}</span>
+                <AssistantAvatarImage
+                  src={assistant.avatarSrc}
+                  alt=""
+                  size={16}
+                  animated={false}
+                  fallback={assistant.emoji}
+                />
               ) : (
                 <Bot size={14} />
               )

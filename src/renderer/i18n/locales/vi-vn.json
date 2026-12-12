@@ -2523,6 +2523,8 @@
   "library.config.dialogs.create.auto.purpose_label": "Mục đích (không bắt buộc)",
   "library.config.dialogs.create.auto.submit": "Tự động tạo",
   "library.config.dialogs.create.avatar_aria": "Chọn hình đại diện",
+  "library.config.dialogs.create.avatar_cherry_ip": "Ảnh đại diện",
+  "library.config.dialogs.create.avatar_emoji_tab": "Biểu tượng cảm xúc",
   "library.config.dialogs.create.avatar_name_label": "Ảnh đại diện và tên",
   "library.config.dialogs.create.avatar_random": "Ảnh đại diện ngẫu nhiên",
   "library.config.dialogs.create.avatar_remove_image": "Xóa ảnh",

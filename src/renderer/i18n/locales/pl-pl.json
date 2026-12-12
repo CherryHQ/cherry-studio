@@ -2551,6 +2551,8 @@
   "library.config.dialogs.create.auto.purpose_label": "Cel (opcjonalnie)",
   "library.config.dialogs.create.auto.submit": "Utwórz automatycznie",
   "library.config.dialogs.create.avatar_aria": "Wybierz awatar",
+  "library.config.dialogs.create.avatar_cherry_ip": "Awatar",
+  "library.config.dialogs.create.avatar_emoji_tab": "Emoji",
   "library.config.dialogs.create.avatar_name_label": "Awatar i nazwa",
   "library.config.dialogs.create.avatar_random": "Losowy awatar",
   "library.config.dialogs.create.avatar_remove_image": "Usuń obraz",

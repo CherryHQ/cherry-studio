@@ -94,4 +94,33 @@ describe('AvatarPicker', () => {
     expect(onEmojiChange).toHaveBeenCalledWith('🎓')
     expect(screen.queryByRole('button', { name: 'Upload image' })).not.toBeInTheDocument()
   })
+
+  it('keeps fixed w-80 popover width across Avatar and Emoji tabs and supports bottom color swatches', async () => {
+    const user = userEvent.setup()
+    const onPresetSelect = vi.fn()
+    render(
+      <AvatarPicker
+        emoji="cherry-ip:sprout"
+        open
+        onOpenChange={vi.fn()}
+        onEmojiChange={vi.fn()}
+        onPresetSelect={onPresetSelect}
+        onUpload={vi.fn()}
+        onReset={vi.fn()}
+        ariaLabel="Choose avatar"
+        portalContainer={null}
+      />
+    )
+
+    const popover = document.querySelector('[data-slot="popover-content"]')
+    expect(popover?.className).toContain('w-80')
+
+    // Click Cobalt swatch at the bottom -> calls onPresetSelect with keepOpen=true and color='cobalt'
+    await user.click(screen.getByRole('button', { name: 'Cobalt' }))
+    expect(onPresetSelect).toHaveBeenCalledWith('sprout', true, 'cobalt')
+
+    // Switch to Emoji tab -> popover keeps the exact same w-80 class
+    await user.click(screen.getByRole('tab', { name: 'library.config.dialogs.create.avatar_emoji_tab' }))
+    expect(document.querySelector('[data-slot="popover-content"]')?.className).toContain('w-80')
+  })
 })

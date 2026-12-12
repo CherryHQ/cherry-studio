@@ -2523,6 +2523,8 @@
   "library.config.dialogs.create.auto.purpose_label": "용도 (선택)",
   "library.config.dialogs.create.auto.submit": "자동으로 만들기",
   "library.config.dialogs.create.avatar_aria": "아바타 선택",
+  "library.config.dialogs.create.avatar_cherry_ip": "아바타",
+  "library.config.dialogs.create.avatar_emoji_tab": "이모지",
   "library.config.dialogs.create.avatar_name_label": "아바타 및 이름",
   "library.config.dialogs.create.avatar_random": "무작위 아바타",
   "library.config.dialogs.create.avatar_remove_image": "이미지 제거",

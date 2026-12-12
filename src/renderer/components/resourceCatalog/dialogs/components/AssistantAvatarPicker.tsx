@@ -82,6 +82,7 @@ export function AssistantAvatarPicker({
       open={open}
       onOpenChange={setOpen}
       onEmojiChange={(next) => void save({ kind: 'emoji', emoji: next }, true)}
+      onPresetSelect={(preset, keepOpen, color) => void save({ kind: 'preset', preset, color }, keepOpen)}
       onUpload={(file) => void save(file)}
       onReset={() => void save({ kind: 'default' })}
       ariaLabel={ariaLabel}

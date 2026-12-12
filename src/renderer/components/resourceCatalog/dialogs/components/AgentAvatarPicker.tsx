@@ -16,6 +16,7 @@ type Props = {
   ariaLabel: string
   portalContainer: HTMLElement | null
   size?: 'sm' | 'md' | 'lg'
+  eyeTrackMouse?: boolean
   onChanged?: (next: { avatarSrc?: string; emoji: string }) => void
 }
 
@@ -26,6 +27,7 @@ export function AgentAvatarPicker({
   ariaLabel,
   portalContainer,
   size = 'md',
+  eyeTrackMouse = false,
   onChanged
 }: Props) {
   const invalidate = useInvalidateCache()
@@ -82,12 +84,14 @@ export function AgentAvatarPicker({
       open={open}
       onOpenChange={setOpen}
       onEmojiChange={(next) => void save({ kind: 'emoji', emoji: next }, true)}
+      onPresetSelect={(preset, keepOpen, color) => void save({ kind: 'preset', preset, color }, keepOpen)}
       onUpload={(file) => void save(file)}
       onReset={() => void save({ kind: 'default' })}
       ariaLabel={ariaLabel}
       pending={pending}
       portalContainer={portalContainer}
       size={size}
+      eyeTrackMouse={eyeTrackMouse}
     />
   )
 }

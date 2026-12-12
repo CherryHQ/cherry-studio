@@ -1,12 +1,14 @@
 import { Globe } from 'lucide-react'
 import { type FC, useState } from 'react'
 
-import { Avatar, AvatarFallback, AvatarImage, EmojiIcon } from '@cherrystudio/ui'
+import { Avatar, AvatarFallback, AvatarImage } from '@cherrystudio/ui'
+import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { getMiniAppsLogoRef, useMiniAppLogo } from '@renderer/components/icons/miniAppsLogo'
 import { MINI_APP_ROUTE_PREFIX } from '@renderer/utils/miniAppKeepAlive'
 import { cn } from '@renderer/utils/style'
 import { TAB_ICON_CLI_PREFIX, TAB_ICON_EMOJI_PREFIX } from '@renderer/utils/tabIcons'
+import { isCherryIpAvatar } from '@shared/avatar/cherryIpPresets'
 
 import type { Tab } from '../../hooks/tab'
 import { getTabIcon } from './tabIcons'
@@ -40,8 +42,9 @@ export const TabIcon: FC<{ tab: Tab; size: number; className?: string }> = ({ ta
   if (icon) {
     // Per-entity emoji (chat assistant / agent avatar), stored as `emoji:<glyph>`.
     if (icon.startsWith(TAB_ICON_EMOJI_PREFIX)) {
-      return <EmojiIcon emoji={icon.slice(TAB_ICON_EMOJI_PREFIX.length)} size={size} className={className} />
+      return <AvatarGlyph emoji={icon.slice(TAB_ICON_EMOJI_PREFIX.length)} size={size} className={className} />
     }
+    if (isCherryIpAvatar(icon)) return <AvatarGlyph emoji={icon} size={size} className={className} />
     if (getMiniAppsLogoRef(icon)) {
       return Logo ? (
         <Logo.Avatar size={size} shape={isMiniApp ? 'circle' : 'rounded'} className={cn('select-none', className)} />

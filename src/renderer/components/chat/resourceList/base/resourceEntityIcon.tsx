@@ -34,8 +34,8 @@ function buildModelAvatarModel(uniqueModelId: unknown, modelName: string | null 
   }
 }
 
-const RESOURCE_ICON_SIZE = 24
-const RESOURCE_GLYPH_SIZE = 14
+const RESOURCE_ICON_SIZE = 28
+const RESOURCE_GLYPH_SIZE = 16
 
 function renderFallbackAssistantIcon(emoji: string | null | undefined, size: number, glyphSize: number) {
   return emoji ? (
@@ -71,6 +71,7 @@ export function renderAssistantEntityIcon(
       src={assistant.avatarSrc}
       alt=""
       size={size}
+      animated={false}
       className="rounded-full object-cover"
       fallback={renderFallbackAssistantIcon(assistant.emoji, size, fallbackGlyphSize)}
     />
@@ -97,18 +98,16 @@ export function renderAgentEntityIcon(
   const modelAvatarModel = buildModelAvatarModel(agent?.model ?? fallbackModelId, agent?.modelName)
   if (iconType === 'model' && modelAvatarModel) return <ModelAvatar model={modelAvatarModel} size={size} />
 
+  const agentEmoji = getAgentAvatarFromConfiguration(agent?.configuration) || DEFAULT_ASSISTANT_EMOJI
+
   return (
     <AssistantAvatarImage
       src={agent?.avatarSrc}
       alt=""
       size={size}
+      animated={false}
       className="rounded-full object-cover"
-      fallback={
-        <EmojiIcon
-          emoji={getAgentAvatarFromConfiguration(agent?.configuration) || DEFAULT_ASSISTANT_EMOJI}
-          size={size}
-        />
-      }
+      fallback={<EmojiIcon emoji={agentEmoji} size={size} />}
     />
   )
 }

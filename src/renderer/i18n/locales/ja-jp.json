@@ -2523,6 +2523,8 @@
   "library.config.dialogs.create.auto.purpose_label": "用途（任意）",
   "library.config.dialogs.create.auto.submit": "自動作成",
   "library.config.dialogs.create.avatar_aria": "アバターを選択",
+  "library.config.dialogs.create.avatar_cherry_ip": "アバター",
+  "library.config.dialogs.create.avatar_emoji_tab": "絵文字",
   "library.config.dialogs.create.avatar_name_label": "アバターと名前",
   "library.config.dialogs.create.avatar_random": "ランダムなアバター",
   "library.config.dialogs.create.avatar_remove_image": "画像を削除",

@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 import { AGENT_MEMORY_MAX_WRITE_CHARS } from '@shared/ai/agentMemory'
+import { CherryIpColorIdSchema, CherryIpOutfitIdSchema } from '@shared/avatar/cherryIpPresets'
 import { AgentTypeSchema } from '@shared/data/api/schemas/agents'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
@@ -85,6 +86,11 @@ export const agentRequestSchemas = {
       avatar: z.discriminatedUnion('kind', [
         z.strictObject({ kind: z.literal('image'), data: ImageBytesSchema }),
         z.strictObject({ kind: z.literal('emoji'), emoji: z.emoji() }),
+        z.strictObject({
+          kind: z.literal('preset'),
+          preset: CherryIpOutfitIdSchema,
+          color: CherryIpColorIdSchema.optional()
+        }),
         z.strictObject({ kind: z.literal('default') })
       ])
     }),
