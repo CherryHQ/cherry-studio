@@ -372,6 +372,7 @@
   "agent.session.copy.title": "复制任务标题",
   "agent.session.copy.workspace_path": "复制工作目录路径",
   "agent.session.create.error.failed": "添加会话失败",
+  "agent.session.custom_groups.delete_confirm_description": "删除分组“{{name}}”后，其中的任务将保留并回到默认分组。",
   "agent.session.delete.content": "确定要删除此会话吗？",
   "agent.session.delete.error.failed": "删除会话失败",
   "agent.session.delete.title": "删除会话",

@@ -372,6 +372,7 @@
   "agent.session.copy.title": "複製任務標題",
   "agent.session.copy.workspace_path": "複製工作目錄路徑",
   "agent.session.create.error.failed": "無法新增工作階段",
+  "agent.session.custom_groups.delete_confirm_description": "刪除分組「{{name}}」後，其中的任務將保留並回到預設分組。",
   "agent.session.delete.content": "您確定要刪除此工作階段嗎？",
   "agent.session.delete.error.failed": "無法刪除工作階段",
   "agent.session.delete.title": "刪除工作階段",

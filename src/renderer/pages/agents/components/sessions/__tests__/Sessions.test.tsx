@@ -612,7 +612,7 @@ vi.mock('react-i18next', () => ({
         'chat.list.custom_groups.rename_title': 'Rename Group',
         'chat.list.custom_groups.delete': 'Delete Group',
         'chat.list.custom_groups.delete_confirm_title': 'Delete Group?',
-        'chat.list.custom_groups.delete_confirm_description': 'Conversations in this group will not be deleted.',
+        'agent.session.custom_groups.delete_confirm_description': `Tasks in "${options?.name ?? ''}" will be preserved and returned to their default group.`,
         'chat.list.custom_groups.error.assign_failed_after_create': `Group "${options?.name ?? ''}" created, assign failed`,
         'agent.session.display.workdir': 'Work directory',
         'agent.session.empty.description': 'Tasks will appear here after you start one.',
@@ -5035,11 +5035,16 @@ describe('Sessions', () => {
         // Delete via custom group header More menu
         await user.click(within(customGroupHeader).getByRole('button', { name: 'More' }))
         fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete Group' }))
-        await vi.waitFor(() =>
+        await vi.waitFor(() => {
+          expect(confirmSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+              content: 'Tasks in "Priority Group" will be preserved and returned to their default group.'
+            })
+          )
           expect(dataApiMocks.deleteGroup).toHaveBeenCalledWith({
             params: { id: SESSION_GROUP_A.id }
           })
-        )
+        })
         await vi.waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('Deleted successfully'))
 
         // Context menu Move to Group + Remove from Group

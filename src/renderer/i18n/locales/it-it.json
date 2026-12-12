@@ -372,6 +372,7 @@
   "agent.session.copy.title": "Copia titolo attività",
   "agent.session.copy.workspace_path": "Copia percorso della directory di lavoro",
   "agent.session.create.error.failed": "Impossibile aggiungere una sessione",
+  "agent.session.custom_groups.delete_confirm_description": "Le attività in \"{{name}}\" verranno conservate e torneranno al gruppo predefinito.",
   "agent.session.delete.content": "Vuoi eliminare questa sessione?",
   "agent.session.delete.error.failed": "Impossibile eliminare la sessione",
   "agent.session.delete.title": "Elimina sessione",

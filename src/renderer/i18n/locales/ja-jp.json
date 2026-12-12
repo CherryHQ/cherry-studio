@@ -372,6 +372,7 @@
   "agent.session.copy.title": "タスクタイトルをコピー",
   "agent.session.copy.workspace_path": "作業フォルダーパスをコピー",
   "agent.session.create.error.failed": "セッションの追加に失敗しました",
+  "agent.session.custom_groups.delete_confirm_description": "「{{name}}」内のタスクは保持され、デフォルトのグループに戻ります。",
   "agent.session.delete.content": "このセッションを削除してもよろしいですか？",
   "agent.session.delete.error.failed": "セッションの削除に失敗しました",
   "agent.session.delete.title": "セッションを削除",

@@ -861,7 +861,7 @@ const Sessions = ({
     async (group: CustomGroupMenuTarget) => {
       await ConfirmActionPopup.show({
         title: t('chat.list.custom_groups.delete_confirm_title'),
-        content: t('chat.list.custom_groups.delete_confirm_description', { name: group.name }),
+        content: t('agent.session.custom_groups.delete_confirm_description', { name: group.name }),
         okText: t('common.delete'),
         cancelText: t('common.cancel'),
         danger: true,
