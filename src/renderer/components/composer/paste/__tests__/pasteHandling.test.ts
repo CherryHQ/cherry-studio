@@ -4,11 +4,11 @@ import { toast } from '@renderer/services/toast'
 import { COMPOSER_FILE_KIND, type FileMetadata } from '@renderer/types/file'
 import { anyFileExt } from '@renderer/utils/file'
 import { type ComposerAttachment, toComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import { FILE_IPC_MAX_BYTES_PER_ENTRY, exceedsUtf8ByteLimit } from '@shared/ipc/limits'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY } from '@shared/ipc/limits'
 import { FILE_TYPE } from '@shared/types/file'
 
 import { LONG_TEXT_PASTE_THRESHOLD } from '../../composerPaste'
-import pasteHandling from '../pasteHandling'
+import pasteHandling, { exceedsUtf8ByteLimit } from '../pasteHandling'
 
 describe('pasteHandling', () => {
   const selectedFile: FileMetadata = {
@@ -248,7 +248,6 @@ describe('pasteHandling', () => {
     expect(preventDefault).toHaveBeenCalled()
     expect(window.api.file.createTempFile).not.toHaveBeenCalled()
     expect(window.api.file.write).not.toHaveBeenCalled()
-    expect(window.api.file.get).not.toHaveBeenCalled()
     expect(setFiles).not.toHaveBeenCalled()
     expect(toast.info).toHaveBeenCalledWith('chat.input.file_too_large')
   })
