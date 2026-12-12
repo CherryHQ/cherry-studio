@@ -6,17 +6,19 @@ import { useTranslation } from 'react-i18next'
 
 import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
 import { Button } from '@cherrystudio/ui'
+import { cacheService } from '@data/CacheService'
 import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { getOpenTargetBadge, getOpenTargetLabel, OpenTargetIcon } from '@renderer/components/OpenTarget'
-import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
+import { selectPreferredExternalOpenTarget, useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
 import { ipcApi } from '@renderer/ipc'
+import { externalOpenTargetService, getExternalOpenTargetScope } from '@renderer/services/externalOpenTargetService'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryCallMeta } from '@shared/data/types/uiParts'
-import type { ExternalOpenTarget } from '@shared/types/externalApp'
+import type { ExternalOpenTarget, ExternalOpenTargetResult } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
 
@@ -189,7 +191,11 @@ function getArtifactFileTypeLabel(fileName: string, t: TFunction): string {
   return t('chat.input.tools.file_type.extension', { format: extension.toUpperCase() })
 }
 
-function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) {
+function getEligibleOpenTargets({ pathKind, targets }: ExternalOpenTargetResult) {
+  return pathKind === 'directory' ? targets : targets.filter((target) => target.kind !== 'file_manager')
+}
+
+function ReportArtifactFileCard({ artifact, primaryOpen }: { artifact: ReportArtifactView; primaryOpen?: boolean }) {
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions()
   const openArtifactFile = actions?.openArtifactFile
@@ -206,10 +212,11 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
   const [popupMenuOpen, setPopupMenuOpen] = useState(false)
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const hasAbsoluteTargetPath = AbsoluteFilePathSchema.safeParse(targetPath).success
-  const { data, error, targets, openTarget } = useExternalOpenTargets(targetPath, 'file', {
-    enabled: hasAbsoluteTargetPath && (popupMenuOpen || contextMenuOpen)
+  const { data, error, targets, openTarget, loadTargets } = useExternalOpenTargets(targetPath, 'file', {
+    enabled: hasAbsoluteTargetPath && (primaryOpen || popupMenuOpen || contextMenuOpen)
   })
   const hasOpenActions = Boolean(openArtifactFile || hasAbsoluteTargetPath)
+  const eligibleTargets = data ? getEligibleOpenTargets(data) : []
 
   const handlePreview = useCallback(() => {
     if (!openArtifactFile) return
@@ -226,12 +233,34 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
   }, [copyText, displayPath, notifyError, t])
 
   const handleOpenTarget = useCallback(
-    (target: ExternalOpenTarget) => {
-      void openTarget(target).catch(() => {
+    async (target?: ExternalOpenTarget) => {
+      try {
+        if (!primaryOpen) {
+          if (target) await openTarget(target)
+          return
+        }
+
+        if (error && !data) throw error
+        const result = data ?? (await loadTargets())
+        const scope = getExternalOpenTargetScope(targetPath, result.pathKind)
+        const selectedTarget =
+          target ??
+          selectPreferredExternalOpenTarget(
+            getEligibleOpenTargets(result),
+            cacheService.getPersist('external_app.target.preferences')[scope],
+            result.recommendedTargetId
+          )
+
+        const handle = createFilePathHandle(AbsoluteFilePathSchema.parse(targetPath))
+        const metadata = await ipcApi.request('file.get_metadata', handle)
+        if (!metadata) throw new Error('Output file metadata unavailable')
+        if (!selectedTarget) return
+        await externalOpenTargetService.open(targetPath, result.pathKind, selectedTarget.id)
+      } catch {
         notifyError?.(t('chat.input.tools.open_file_error', { path: targetPath }))
-      })
+      }
     },
-    [notifyError, openTarget, t, targetPath]
+    [data, error, loadTargets, notifyError, openTarget, primaryOpen, t, targetPath]
   )
 
   const handleReveal = useCallback(async () => {
@@ -336,28 +365,70 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
           </span>
         </span>
       </button>
-      {hasOpenActions && (
-        <CommandPopupMenu
-          location="webcontents.context"
-          extraItems={contextMenuItems}
-          onOpenChange={setPopupMenuOpen}
-          align="end"
-          side="bottom"
-          sideOffset={6}
-          contentClassName="min-w-44">
-          <Button
-            type="button"
-            variant="outline"
-            aria-label={`${t('chat.input.tools.open_with')} ${fileName}`}
-            onClick={(event: MouseEvent<HTMLButtonElement>) => {
-              event.stopPropagation()
-            }}
-            className="mr-2 rounded-lg data-[state=open]:bg-accent">
-            {t('chat.input.tools.open_with')}
-            <ChevronDown className="text-muted-foreground" size={14} />
-          </Button>
-        </CommandPopupMenu>
-      )}
+      {primaryOpen && hasAbsoluteTargetPath
+        ? (!data || eligibleTargets.length > 0) && (
+            <div className="mr-2 flex shrink-0 items-center [&>button:focus-visible]:relative [&>button:focus-visible]:z-10">
+              <Button
+                type="button"
+                variant="outline"
+                aria-label={`${t('common.open')} ${fileName}`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void handleOpenTarget()
+                }}
+                className={eligibleTargets.length > 1 ? 'rounded-l-lg rounded-r-none' : 'rounded-lg'}>
+                {t('common.open')}
+              </Button>
+              {eligibleTargets.length > 1 && (
+                <CommandPopupMenu
+                  location="webcontents.context"
+                  extraItems={eligibleTargets.map((target) => ({
+                    type: 'item',
+                    id: `artifact.open-target.${target.id}`,
+                    label: getOpenTargetLabel(target, t),
+                    icon: <OpenTargetIcon target={target} />,
+                    badge: getOpenTargetBadge(target, t),
+                    onSelect: () => handleOpenTarget(target)
+                  }))}
+                  onOpenChange={setPopupMenuOpen}
+                  align="end"
+                  side="bottom"
+                  sideOffset={6}
+                  contentClassName="min-w-44">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-label={`${t('chat.input.tools.open_with')} ${fileName}`}
+                    onClick={(event) => event.stopPropagation()}
+                    className="-ml-px w-7.5 rounded-l-none rounded-r-lg px-0 data-[state=open]:bg-accent">
+                    <ChevronDown aria-hidden className="text-muted-foreground" size={14} />
+                  </Button>
+                </CommandPopupMenu>
+              )}
+            </div>
+          )
+        : hasOpenActions && (
+            <CommandPopupMenu
+              location="webcontents.context"
+              extraItems={contextMenuItems}
+              onOpenChange={setPopupMenuOpen}
+              align="end"
+              side="bottom"
+              sideOffset={6}
+              contentClassName="min-w-44">
+              <Button
+                type="button"
+                variant="outline"
+                aria-label={`${t('chat.input.tools.open_with')} ${fileName}`}
+                onClick={(event: MouseEvent<HTMLButtonElement>) => {
+                  event.stopPropagation()
+                }}
+                className="mr-2 rounded-lg data-[state=open]:bg-accent">
+                {t('chat.input.tools.open_with')}
+                <ChevronDown className="text-muted-foreground" size={14} />
+              </Button>
+            </CommandPopupMenu>
+          )}
     </div>
   )
 
@@ -392,13 +463,23 @@ export function MessageReportArtifacts({
   const changedFiles = changedPaths.filter((path) => !reportedPaths.has(path)).map((path) => ({ path }))
   return (
     <>
-      {outputs && <MessageFileCards files={outputs.artifacts} label={t('chat.profile_pane.tabs.outputs')} />}
+      {outputs && (
+        <MessageFileCards files={outputs.artifacts} label={t('chat.profile_pane.tabs.outputs')} primaryOpen />
+      )}
       {changedFiles.length > 0 && <MessageFileCards files={changedFiles} label={t('chat.artifacts.file_changes')} />}
     </>
   )
 }
 
-function MessageFileCards({ files, label }: { files: readonly ReportArtifactView[]; label: string }) {
+function MessageFileCards({
+  files,
+  label,
+  primaryOpen
+}: {
+  files: readonly ReportArtifactView[]
+  label: string
+  primaryOpen?: boolean
+}) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const listId = useId()
@@ -413,7 +494,7 @@ function MessageFileCards({ files, label }: { files: readonly ReportArtifactView
       </p>
       <div id={listId} className="flex min-w-0 flex-col gap-1.5">
         {visibleFiles.map((artifact) => (
-          <ReportArtifactFileCard key={artifact.path} artifact={artifact} />
+          <ReportArtifactFileCard key={artifact.path} artifact={artifact} primaryOpen={primaryOpen} />
         ))}
       </div>
       {hiddenCount > 0 && (

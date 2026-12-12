@@ -149,6 +149,8 @@ vi.mock('react-i18next', () => {
       if (key === 'message.tools.sessionSend.sent') return 'Sent to'
       if (key === 'chat.artifacts.file_changes') return 'File changes'
       if (key === 'chat.profile_pane.tabs.outputs') return 'Outputs'
+      if (key === 'chat.input.tools.open_with') return 'Open with'
+      if (key === 'common.open') return 'Open'
       if (key === 'common.preview') return 'Preview'
       if (key === 'common.close') return 'Close'
       if (key === 'message.message.user_content.expand') return 'Expand'
@@ -2677,7 +2679,7 @@ describe('MessagePartsRenderer', () => {
           { type: 'text', text: 'Done', state: 'done' }
         ] as unknown as CherryMessagePart[],
         msg(),
-        { openArtifactFile }
+        { openArtifactFile, resolvePath: (path) => `/workspace/${path}` }
       )
 
       const outputs = screen.getByRole('region', { name: 'Outputs' })
@@ -2685,6 +2687,9 @@ describe('MessagePartsRenderer', () => {
       expect(within(outputs).getByRole('button', { name: 'Preview final.html' })).toBeInTheDocument()
       expect(within(changes).getByRole('button', { name: 'Preview temp-draft.html' })).toBeInTheDocument()
       expect(within(changes).queryByRole('button', { name: 'Preview final.html' })).not.toBeInTheDocument()
+      expect(within(outputs).getByRole('button', { name: 'Open final.html' })).toBeInTheDocument()
+      expect(within(changes).getByRole('button', { name: 'Open with temp-draft.html' })).toBeInTheDocument()
+      expect(within(changes).queryByRole('button', { name: 'Open temp-draft.html' })).not.toBeInTheDocument()
     })
   })
 
