@@ -248,13 +248,17 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   }
   readonly type = 'claude-code'
 
-  async validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): Promise<void> {
+  async validateSession(
+    session: AgentSessionEntity,
+    opts?: { useAgentDefaultModel?: boolean }
+  ): Promise<void> {
     const binary = application.get('ClaudeCodeBinaryService') as Pick<
       ClaudeCodeBinaryService,
       'requireExecutable' | 'ensureExecutable' | 'refreshStatus'
     >
-    if (opts?.headless === true) {
-      // Headless delivery (queued channel/scheduled turns) has no composer to gate
+    if (opts?.useAgentDefaultModel === true) {
+      // Background agent-default turns (scheduled runs and queued channel
+      // delivery without an explicit message) have no composer to gate
       // acquisition: join the in-flight startup download instead of permanently
       // failing the accepted delivery. Interactive Send keeps the fail-fast path
       // below so it never starts or awaits a replacement download.
