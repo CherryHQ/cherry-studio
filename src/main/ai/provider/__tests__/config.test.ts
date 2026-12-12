@@ -955,10 +955,19 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     const baseUrl = 'https://open.cherryin.net'
     const rejectionBody = '{"error":{"code":"","message":"invalid token","type":"new_api_error"},"type":"error"}'
 
-    async function resolveCherryInSettings(id: string, label: string, endpointType: EndpointType = endpoint) {
+    async function resolveCherryInSettings(
+      id: string,
+      label: string | undefined,
+      endpointType: EndpointType = endpoint
+    ) {
       resolveApiKeyMock.mockReturnValue({
         value: 'selected-key',
-        apiKeySelection: { attribution: 'explicit', id: 'test-key', masked: 'sele****-key', label }
+        apiKeySelection: {
+          attribution: 'explicit',
+          id: 'test-key',
+          masked: 'sele****-key',
+          ...(label !== undefined && { label })
+        }
       })
       const provider = makeProvider({
         id,
@@ -999,6 +1008,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       ['cherryin', 'OAuth', 429],
       ['cherryin', 'OAuth', 500],
       ['cherryin', 'Manual', 401],
+      ['cherryin', undefined, 401],
       ['custom-cherryin', 'OAuth', 401]
     ])('preserves the HTTP response for %s with a %s key and status %s', async (id, label, status) => {
       const response = new Response(rejectionBody, { status })

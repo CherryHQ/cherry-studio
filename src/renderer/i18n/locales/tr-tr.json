@@ -1722,6 +1722,7 @@
   "error.boundary.mcp.invalid": "Geçersiz MCP sunucusu",
   "error.cause": "Hatanın nedeni",
   "error.chat.cherryin_auth_failed": "CherryIN kimlik doğrulaması başarısız oldu. CherryIN’i yeniden yetkilendirip tekrar deneyin.",
+  "error.chat.cherryin_keys_unchanged": "CherryIN API anahtarlarınız değişmedi. Yeniden yetkilendirmeyi tekrar deneyebilirsiniz.",
   "error.chat.cherryin_reauthorize": "CherryIN’i yeniden yetkilendir",
   "error.chat.chunk.non_json": "Geçersiz bir veri biçimi döndürüldü",
   "error.chat.insufficient_balance": "Bakiye yüklemek için <provider>{{provider}}</provider> sağlayıcısına gidin.",

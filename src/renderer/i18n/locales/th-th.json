@@ -1722,6 +1722,7 @@
   "error.boundary.mcp.invalid": "MCP Server ไม่ถูกต้อง",
   "error.cause": "สาเหตุของข้อผิดพลาด",
   "error.chat.cherryin_auth_failed": "การยืนยันตัวตนของ CherryIN ล้มเหลว โปรดอนุญาตการเข้าถึง CherryIN อีกครั้งแล้วลองใหม่",
+  "error.chat.cherryin_keys_unchanged": "คีย์ API ของ CherryIN ยังไม่เปลี่ยนแปลง คุณสามารถลองอนุญาตการเข้าถึงอีกครั้งได้",
   "error.chat.cherryin_reauthorize": "อนุญาตการเข้าถึง CherryIN อีกครั้ง",
   "error.chat.chunk.non_json": "ส่งคืนรูปแบบข้อมูลที่ไม่ถูกต้อง",
   "error.chat.insufficient_balance": "กรุณาไปที่ <provider>{{provider}}</provider> เพื่อเติมเงิน",

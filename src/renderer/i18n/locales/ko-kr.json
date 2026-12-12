@@ -1722,6 +1722,7 @@
   "error.boundary.mcp.invalid": "잘못된 MCP 서버",
   "error.cause": "오류 원인",
   "error.chat.cherryin_auth_failed": "CherryIN 인증에 실패했습니다. CherryIN을 다시 인증한 후 재시도하세요.",
+  "error.chat.cherryin_keys_unchanged": "CherryIN API 키가 변경되지 않았습니다. 다시 인증을 시도할 수 있습니다.",
   "error.chat.cherryin_reauthorize": "CherryIN 다시 인증",
   "error.chat.chunk.non_json": "잘못된 데이터 형식이 반환되었습니다",
   "error.chat.insufficient_balance": "<provider>{{provider}}</provider>에서 충전하세요.",

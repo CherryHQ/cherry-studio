@@ -1724,6 +1724,7 @@
   "error.boundary.mcp.invalid": "Server MCP invalid",
   "error.cause": "Cauză eroare",
   "error.chat.cherryin_auth_failed": "Autentificarea în CherryIN a eșuat. Autorizează din nou CherryIN și încearcă din nou.",
+  "error.chat.cherryin_keys_unchanged": "Cheile API CherryIN nu s-au schimbat. Poți încerca din nou autorizarea.",
   "error.chat.cherryin_reauthorize": "Autorizează din nou CherryIN",
   "error.chat.chunk.non_json": "S-a returnat un format de date invalid",
   "error.chat.insufficient_balance": "Te rugăm să mergi la <provider>{{provider}}</provider> pentru a reîncărca.",

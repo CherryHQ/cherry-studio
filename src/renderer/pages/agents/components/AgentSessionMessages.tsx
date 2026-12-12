@@ -1,9 +1,8 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
+import { ReauthorizeCherryInButton } from '@renderer/components/chat/messages/ReauthorizeCherryInButton'
 import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent'
 import type { MessageListState } from '@renderer/components/chat/messages/types'
 import type {
@@ -19,8 +18,6 @@ import { useSession } from '@renderer/hooks/agent/useSession'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
-import { reauthorizeCherryIn } from '@renderer/services/oauth'
-import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import { type Topic, TopicType } from '@renderer/types/topic'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
@@ -251,30 +248,5 @@ const AgentSessionMessages = ({
 }
 
 const FALLBACK_TIMESTAMP = '1970-01-01T00:00:00.000Z'
-
-function ReauthorizeCherryInButton({ onAuthorized }: { onAuthorized: () => void }) {
-  const { t } = useTranslation()
-  const [isAuthorizing, setIsAuthorizing] = useState(false)
-
-  async function handleClick() {
-    setIsAuthorizing(true)
-    try {
-      if (await reauthorizeCherryIn()) {
-        onAuthorized()
-        toast.success(t('auth.get_key_success'))
-      }
-    } catch {
-      toast.error(t('settings.provider.oauth.error'))
-    } finally {
-      setIsAuthorizing(false)
-    }
-  }
-
-  return (
-    <Button type="button" size="sm" variant="outline" loading={isAuthorizing} onClick={handleClick}>
-      {t('error.chat.cherryin_reauthorize')}
-    </Button>
-  )
-}
 
 export default memo(AgentSessionMessages)

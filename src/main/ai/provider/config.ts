@@ -802,6 +802,8 @@ function buildCherryinConfig(ctx: ApiKeyBuilderContext): ProviderConfig {
 
   const cherryinEndpointType = mapCherryinEndpointType(ctx.endpointType)
   const { apiKeySelection } = ctx
+  // CherryIN sign-in labels provisioned keys OAuth. Missing or edited labels keep the hand-entered path because
+  // the client cannot identify which enabled key served the request, and guessing could put a manual key into OAuth cleanup.
   const usesManagedKey =
     provider.id === SystemProviderIds.cherryin &&
     apiKeySelection.attribution !== 'unknown' &&

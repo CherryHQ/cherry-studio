@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MessageListState } from '@renderer/components/chat/messages/types'
 import i18n from '@renderer/i18n/resolver'
+import { toast } from '@renderer/services/toast'
 
 import AgentSessionMessages from '../AgentSessionMessages'
 
@@ -124,7 +125,13 @@ describe('AgentSessionMessages', () => {
     const name = i18n.t('error.chat.cherryin_reauthorize')
     await userEvent.click(screen.getByRole('button', { name }))
     expect(reauthorizeCherryInMock).toHaveBeenCalledOnce()
-    expect(screen.getByRole('button', { name })).toBeVisible()
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(i18n.t('error.chat.cherryin_keys_unchanged'))
+    expect(toast.success).not.toHaveBeenCalled()
+    const retry = screen.getByRole('button', { name })
+    expect(retry).toBeEnabled()
+
+    await userEvent.click(retry)
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
 
   it('keeps the recovery button dismissed across tail row unmount and remount, and shows it for a new failed reply', async () => {

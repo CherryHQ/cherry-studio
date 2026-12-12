@@ -1746,6 +1746,7 @@
   "error.boundary.mcp.invalid": "Недействительный сервер MCP",
   "error.cause": "Ошибка произошла по следующей причине",
   "error.chat.cherryin_auth_failed": "Не удалось выполнить аутентификацию в CherryIN. Повторно авторизуйте CherryIN и попробуйте снова.",
+  "error.chat.cherryin_keys_unchanged": "Ваши ключи API CherryIN не изменились. Вы можете повторить авторизацию.",
   "error.chat.cherryin_reauthorize": "Повторно авторизовать CherryIN",
   "error.chat.chunk.non_json": "Вернулся недопустимый формат данных",
   "error.chat.insufficient_balance": "Пожалуйста, перейдите в <provider>{{provider}}</provider> для пополнения баланса.",

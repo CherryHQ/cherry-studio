@@ -14,6 +14,7 @@ import {
   pickMessageLeafActions,
   pickMessageLeafState
 } from '@renderer/components/chat/messages/messageListProviderBuilder'
+import { ReauthorizeCherryInButton } from '@renderer/components/chat/messages/ReauthorizeCherryInButton'
 import {
   DEFAULT_MESSAGE_LIST_CONFIG,
   type MessageGroupRuntime,
@@ -127,6 +128,7 @@ export function useHomeMessageListProviderValue({
   const [messageNavigation] = usePreference('chat.message.navigation_mode')
   const { t } = useTranslation()
   const normalInteractionsEnabled = imageActionConsumer !== 'capture'
+  const [dismissedCherryInReplyId, setDismissedCherryInReplyId] = useState<string | null>(null)
   const [translationLanguagesRequested, setTranslationLanguagesRequested] = useState(false)
   const {
     languages: translationLanguages,
@@ -883,6 +885,12 @@ export function useHomeMessageListProviderValue({
       saveCodeBlock,
       ...exportActions,
       ...errorActions,
+      renderCherryInRecovery: normalInteractionsEnabled
+        ? (messageId) =>
+            dismissedCherryInReplyId === messageId ? null : (
+              <ReauthorizeCherryInButton key={messageId} onAuthorized={() => setDismissedCherryInReplyId(messageId)} />
+            )
+        : undefined,
       ...pickMessageLeafActions(leafCapabilities),
       navigateToRoute,
       ...pickMessageHeaderActions({ ...headerCapabilities, toggleAuthorProfile }),
@@ -930,6 +938,7 @@ export function useHomeMessageListProviderValue({
       editMessage,
       exportActions,
       errorActions,
+      dismissedCherryInReplyId,
       headerCapabilities,
       toggleAuthorProfile,
       leafCapabilities,

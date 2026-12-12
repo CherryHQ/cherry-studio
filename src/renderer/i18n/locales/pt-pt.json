@@ -1722,6 +1722,7 @@
   "error.boundary.mcp.invalid": "Servidor MCP inválido",
   "error.cause": "Causa do erro",
   "error.chat.cherryin_auth_failed": "A autenticação no CherryIN falhou. Autorize novamente o CherryIN e tente outra vez.",
+  "error.chat.cherryin_keys_unchanged": "As suas chaves da API do CherryIN não foram alteradas. Pode tentar autorizar o acesso novamente.",
   "error.chat.cherryin_reauthorize": "Autorizar novamente o CherryIN",
   "error.chat.chunk.non_json": "Devolveu um formato de dados inválido",
   "error.chat.insufficient_balance": "Por favor, vá para <provider>{{provider}}</provider> para recarregar.",

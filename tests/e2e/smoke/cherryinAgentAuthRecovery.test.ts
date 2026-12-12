@@ -2,14 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 
+import type { TestInfo } from '@playwright/test'
+
 import en from '../../../src/renderer/i18n/locales/en-us.json'
 import { AgentEntitySchema } from '../../../src/shared/data/api/schemas/agents'
 import type { DataRequest } from '../../../src/shared/data/api/types'
 import { createUniqueModelId, type Model } from '../../../src/shared/data/types/model'
 import type { ApiKeyEntry, Provider } from '../../../src/shared/data/types/provider'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
+import { selectChatModel, sendChatMarker } from '../regression/helpers/chat'
 import { selectSidebarApp } from '../regression/helpers/navigation'
-import { expect, test } from './fixtures/electron.fixture'
+import { type ElectronFixtures, expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
 
 const providerId = 'cherryin'
@@ -24,9 +27,24 @@ test.use({ trace: 'off' })
 
 test('Work offers CherryIN re-authorization when the managed key receives a 401', async ({
   electronApp,
-  mainWindow: page
+  mainWindow
 }, testInfo) => {
-  test.setTimeout(120_000)
+  await verifyCherryInRecovery('Work', { electronApp, mainWindow }, testInfo)
+})
+
+test('Chat offers CherryIN re-authorization when the managed key receives a 401', async ({
+  electronApp,
+  mainWindow
+}, testInfo) => {
+  await verifyCherryInRecovery('Chat', { electronApp, mainWindow }, testInfo)
+})
+
+async function verifyCherryInRecovery(
+  mode: 'Chat' | 'Work',
+  { electronApp, mainWindow: page }: ElectronFixtures,
+  testInfo: TestInfo
+) {
+  testInfo.setTimeout(120_000)
   expect(process.env.CS_DEV_PROFILE_ROOT, 'Run with an isolated CS_DEV_PROFILE_ROOT').toBeTruthy()
 
   const requests: {
@@ -264,44 +282,51 @@ test('Work offers CherryIN re-authorization when the managed key receives a 401'
       expect(updated.status, 'Enable the existing CherryIN agent model for Anthropic Messages').toBe(200)
     }
 
-    const createdAgent = await page.evaluate(
-      ({ name, model }) =>
-        window.api.ipcApi.request('ai.agent.create', {
-          type: 'pi-durable',
-          name,
-          model,
-          instructions: 'Reply briefly without using tools.'
-        }),
-      { name: agentName, model: uniqueModelId }
-    )
-    expect(createdAgent).toMatchObject({ ok: true })
-    const { id: agentId } = AgentEntitySchema.parse((createdAgent as { data: unknown }).data)
-    cleanups.push(async () => {
-      const deleted = await page.evaluate(
-        (id) => window.api.ipcApi.request('ai.agent.delete_permanently', { agentId: id, deleteSessions: true }),
-        agentId
+    const workMode = mode === 'Work'
+    let view = page.locator('body')
+    if (workMode) {
+      const createdAgent = await page.evaluate(
+        ({ name, model }) =>
+          window.api.ipcApi.request('ai.agent.create', {
+            type: 'pi-durable',
+            name,
+            model,
+            instructions: 'Reply briefly without using tools.'
+          }),
+        { name: agentName, model: uniqueModelId }
       )
-      expect(deleted).toMatchObject({ ok: true, data: { deleted: true } })
-    })
-    const session = await request({
-      method: 'POST',
-      path: '/agent-sessions',
-      body: { agentId, name: sessionName, workspace: { type: 'system' } }
-    })
-    expect(session.status, 'Create a Work session for the seeded agent').toBe(201)
+      expect(createdAgent).toMatchObject({ ok: true })
+      const { id: agentId } = AgentEntitySchema.parse((createdAgent as { data: unknown }).data)
+      cleanups.push(async () => {
+        const deleted = await page.evaluate(
+          (id) => window.api.ipcApi.request('ai.agent.delete_permanently', { agentId: id, deleteSessions: true }),
+          agentId
+        )
+        expect(deleted).toMatchObject({ ok: true, data: { deleted: true } })
+      })
+      const session = await request({
+        method: 'POST',
+        path: '/agent-sessions',
+        body: { agentId, name: sessionName, workspace: { type: 'system' } }
+      })
+      expect(session.status, 'Create a Work session for the seeded agent').toBe(201)
 
-    await page.reload()
-    await selectSidebarApp(page, 'Chat')
-    await selectSidebarApp(page, 'Work')
-    const view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
-    const header = view.getByRole('button', { name: agentName, exact: true }).first()
-    await header.click()
-    const conversation = view.getByText(sessionName, { exact: true }).first()
-    if (!(await conversation.isVisible())) {
-      await header.hover()
-      await header.locator('..').getByRole('button', { name: en['common.expand'], exact: true }).click()
+      await page.reload()
+      await selectSidebarApp(page, 'Chat')
+      await selectSidebarApp(page, 'Work')
+      view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
+      const header = view.getByRole('button', { name: agentName, exact: true }).first()
+      await header.click()
+      const conversation = view.getByText(sessionName, { exact: true }).first()
+      if (!(await conversation.isVisible())) {
+        await header.hover()
+        await header.locator('..').getByRole('button', { name: en['common.expand'], exact: true }).click()
+      }
+      await conversation.click()
+    } else {
+      await page.reload()
+      await selectChatModel(page, modelId, providerId)
     }
-    await conversation.click()
     const composer = uiLocator(view, 'chat.composer').filter({ visible: true })
     await expect(composer).toHaveCount(1)
     await composer.locator('[data-ui~="part:composer-input"] [contenteditable="true"]').first().fill(prompt)
@@ -310,15 +335,19 @@ test('Work offers CherryIN re-authorization when the managed key receives a 401'
     await expect
       .poll(
         () =>
-          requests.some(({ method, url, body, usedManagedKey }) => {
-            if (method !== 'POST' || url?.split('?')[0] !== '/v1/messages' || !usedManagedKey) return false
+          requests.some(({ method, url, body, usedManagedKey, status }) => {
+            if (method !== 'POST' || url?.split('?')[0] !== '/v1/messages' || !usedManagedKey || status !== 401)
+              return false
             const payload = JSON.parse(body) as { model?: string; messages?: { role: string; content: unknown }[] }
             return (
               payload.model === modelId &&
               payload.messages?.some(({ role, content }) => role === 'user' && JSON.stringify(content).includes(prompt))
             )
           }),
-        { timeout: 30_000, message: 'The Work prompt must reach the loopback Anthropic endpoint with the managed key' }
+        {
+          timeout: 30_000,
+          message: `The ${mode} prompt must reach the loopback Anthropic endpoint with the managed key`
+        }
       )
       .toBe(true)
     console.log(`Fake CherryIN gateway HTTP 401 body: ${unauthorizedBody}`)
@@ -330,12 +359,14 @@ test('Work offers CherryIN re-authorization when the managed key receives a 401'
     const errorText = en['error.chat.cherryin_auth_failed']
     const reply = uiLocator(view, 'chat.message').filter({ has: page.getByText(errorText, { exact: true }) })
     await expect(reply.getByText(errorText, { exact: true })).toBeVisible({ timeout: 30_000 })
-    await expect(reply.getByRole('button', { name: en['error.chat.cherryin_reauthorize'], exact: true })).toBeVisible()
+    const reauthorizeButton = reply.getByRole('button', { name: en['error.chat.cherryin_reauthorize'], exact: true })
+    await expect(reauthorizeButton).toHaveCount(1)
+    await expect(reauthorizeButton).toBeVisible()
     await expect(view.getByText(en['error.diagnosis.unknown'], { exact: true })).toHaveCount(0)
 
     await reply.scrollIntoViewIfNeeded()
     const clip = await reply.boundingBox()
-    if (!clip) throw new Error('The failing Work reply has no screenshot bounds')
+    if (!clip) throw new Error(`The failing ${mode} reply has no screenshot bounds`)
     const path = testInfo.outputPath('cherryin-agent-auth-401.png')
     await page.screenshot({
       path,
@@ -349,7 +380,6 @@ test('Work offers CherryIN re-authorization when the managed key receives a 401'
     cleanups.push(async () => {
       await page.evaluate(() => window.api.ipcApi.request('cherryin.logout', { apiHost: 'https://open.cherryin.ai' }))
     })
-    const reauthorizeButton = reply.getByRole('button', { name: en['error.chat.cherryin_reauthorize'], exact: true })
     await reauthorizeButton.click()
     await expect(reauthorizeButton).toHaveCount(0, { timeout: 30_000 })
 
@@ -362,12 +392,16 @@ test('Work offers CherryIN re-authorization when the managed key receives a 401'
     const editor = composer.locator('[data-ui~="part:composer-input"] [contenteditable="true"]').first()
     const sendButton = composer.getByRole('button', { name: 'Send', exact: true })
     for (const turn of [1, 2] as const) {
-      await expect(editor).toBeEditable({ timeout: 30_000 })
-      await editor.fill(`Follow-up ${turn} after CherryIN re-authorization ${suffix}.`)
-      await sendButton.click()
-      await expect(view.getByText(`Recovered CherryIN reply ${turn} (${suffix})`, { exact: true })).toBeVisible({
-        timeout: 30_000
-      })
+      const followUp = `Follow-up ${turn} after CherryIN re-authorization ${suffix}.`
+      const marker = `Recovered CherryIN reply ${turn} (${suffix})`
+      if (workMode) {
+        await expect(editor).toBeEditable({ timeout: 30_000 })
+        await editor.fill(followUp)
+        await sendButton.click()
+        await expect(view.getByText(marker, { exact: true })).toBeVisible({ timeout: 30_000 })
+      } else {
+        await sendChatMarker(page, followUp, marker)
+      }
     }
 
     const succeededRequests = requests.filter(
@@ -405,4 +439,4 @@ test('Work offers CherryIN re-authorization when the managed key receives a 401'
     }
     expect.soft(errors, 'Restore the smoke test state').toEqual([])
   }
-})
+}
