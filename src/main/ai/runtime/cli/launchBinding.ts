@@ -5,6 +5,7 @@ import { parse as parseJsonc } from 'jsonc-parser'
 import { application } from '@application'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
+import { resolveClaudeContextBudget } from '@main/ai/runtime/claudeCode'
 import { t } from '@main/i18n'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import {
@@ -31,6 +32,7 @@ const GATEWAY_PATHS = ['/v1/chat/completions', '/v1/responses', '/v1/messages']
 const GROK_SUMMARY_PATH = `/v1${GROK_SESSION_SUMMARY_PATH}/chat/completions`
 const CODEX_PROVIDER = 'cherry-studio'
 const CODEX_KEY_VARIABLE = 'CHERRY_STUDIO_API_KEY'
+const CLAUDE_DEFAULT_CONTEXT_WINDOW = 200_000
 // Blanked so the user's own settings cannot route a bound launch to another provider or add its headers.
 const CLAUDE_PROVIDER_RESETS = [
   'ANTHROPIC_CUSTOM_HEADERS',
@@ -59,6 +61,7 @@ export interface LaunchModelBinding {
   files: Partial<Record<CliConfigTarget, string>>
   /** Claude Code flag settings; they outrank the user's settings files. */
   settingsEnv?: Record<string, string>
+  autoCompactWindow?: number
   dispose(): Promise<void>
 }
 
@@ -213,10 +216,24 @@ async function applyBinding(
       ...Object.fromEntries(CLAUDE_PROVIDER_RESETS.map((key) => [key, ''])),
       ...Object.fromEntries(CLAUDE_MODEL_ROLES.map((key) => [key, address]))
     }
-    if (!input.terminal) return { env: {}, args: [], files: {}, settingsEnv, dispose: noop }
+    const { contextWindow, maxOutputTokens } = model
+    let autoCompactWindow: number | undefined
+    if (
+      typeof contextWindow === 'number' &&
+      Number.isInteger(contextWindow) &&
+      contextWindow > CLAUDE_DEFAULT_CONTEXT_WINDOW
+    ) {
+      const budget = resolveClaudeContextBudget({ contextWindow, maxOutputTokens, existingEnv: env })
+      Object.assign(settingsEnv, budget.env)
+      autoCompactWindow = budget.autoCompactWindow
+    }
+    const compactSettings = autoCompactWindow === undefined ? {} : { autoCompactWindow }
+    if (!input.terminal) return { env: {}, args: [], files: {}, settingsEnv, ...compactSettings, dispose: noop }
     const settings = await application
       .get('LocalAgentOverlayService')
-      .create(undefined, [{ relativePath: 'settings.json', content: JSON.stringify({ env: settingsEnv }) }])
+      .create(undefined, [
+        { relativePath: 'settings.json', content: JSON.stringify({ env: settingsEnv, ...compactSettings }) }
+      ])
     return {
       env: {},
       args: ['--settings', path.join(settings.home, 'settings.json')],

@@ -57,7 +57,11 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
-async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4.5', headless = false) {
+async function startLocalClaude(
+  nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
+  headless = false,
+  modelBinding?: Awaited<ReturnType<typeof resolveClaudeLaunch>>['modelBinding']
+) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
   const cwd = `/tmp/local-claude-test-${workspaceId}`
@@ -71,7 +75,8 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
     installation: { componentId: 'claude', path: '/usr/local/bin/claude', source: 'system' },
     cwd,
     args: ['--verbose'],
-    env: {}
+    env: {},
+    ...(modelBinding && { modelBinding })
   })
   vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
@@ -194,6 +199,21 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
 }
 
 describe('LocalClaudeConnection', () => {
+  it.each([902_164, undefined])('passes through Claude flag settings with autoCompactWindow %s', async (window) => {
+    const settingsEnv = { ANTHROPIC_MODEL: 'port:wire-model' }
+    const budget = window === undefined ? {} : { autoCompactWindow: window }
+    const { createdConfig } = await startLocalClaude(undefined, false, {
+      model: 'port:wire-model',
+      env: {},
+      args: [],
+      files: {},
+      settingsEnv,
+      ...budget,
+      dispose: async () => {}
+    })
+    expect(createdConfig.settings).toStrictEqual({ env: settingsEnv, ...budget })
+  })
+
   it('settles a native local command as feedback without opening a reply', async () => {
     const { connection, sessionId, events, emitObservation } = await startLocalClaude()
     const head = agentSessionMessageService.captureHead(sessionId)
