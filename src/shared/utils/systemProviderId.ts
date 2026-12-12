@@ -69,6 +69,7 @@ export const SystemProviderIdSchema = z.enum([
   'tokenhub',
   'vertexai',
   'voyageai',
+  'xapikey',
   'xirang',
   'zai',
   'zhipu'
@@ -144,6 +145,7 @@ export const SystemProviderIds = {
   tokenhub: 'tokenhub',
   vertexai: 'vertexai',
   voyageai: 'voyageai',
+  xapikey: 'xapikey',
   xirang: 'xirang',
   zai: 'zai',
   zhipu: 'zhipu'

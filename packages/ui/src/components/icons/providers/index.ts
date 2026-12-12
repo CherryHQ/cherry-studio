@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Generated at: 2026-12-10T03:00:00.000Z
+ * Total icons: 177
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -175,6 +175,7 @@ export { WenxinIcon as Wenxin } from './wenxin'
 export { WorkersAiIcon as WorkersAi } from './workers-ai'
 export { XiaoyiIcon as Xiaoyi } from './xiaoyi'
 export { XinghuoIcon as Xinghuo } from './xinghuo'
+export { XapikeyIcon as Xapikey } from './xapikey/xapikey'
 export { XirangIcon as Xirang } from './xirang'
 export { YouIcon as You } from './you'
 export { YuanbaoIcon as Yuanbao } from './yuanbao'

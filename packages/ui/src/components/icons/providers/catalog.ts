@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Generated at: 2026-12-10T03:00:00.000Z
+ * Total icons: 177
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -178,6 +178,7 @@ import { WenxinIcon } from './wenxin'
 import { WorkersAiIcon } from './workers-ai'
 import { XiaoyiIcon } from './xiaoyi'
 import { XinghuoIcon } from './xinghuo'
+import { XapikeyIcon } from './xapikey/xapikey'
 import { XirangIcon } from './xirang'
 import { YouIcon } from './you'
 import { YuanbaoIcon } from './yuanbao'
@@ -356,6 +357,7 @@ export const PROVIDER_ICON_CATALOG = {
   'workers-ai': WorkersAiIcon,
   xiaoyi: XiaoyiIcon,
   xinghuo: XinghuoIcon,
+  xapikey: XapikeyIcon,
   xirang: XirangIcon,
   you: YouIcon,
   yuanbao: YuanbaoIcon,
