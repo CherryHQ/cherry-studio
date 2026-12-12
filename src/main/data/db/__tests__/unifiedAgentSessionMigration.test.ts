@@ -17,7 +17,7 @@ import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 describe('migration 0053 migrate-forward', () => {
   const dbh = setupTestDatabase({ beforeMigration: '0053_tidy_gamma_corps' })
 
-  it('adds unified columns without dropping legacy tables or auto-backfilling live rows', () => {
+  it('adds unified columns, preserves legacy tables, and runs cutover backfill', () => {
     const groupId = uuidv4()
     const assistantId = uuidv4()
     const agentId = uuidv4()
@@ -91,9 +91,9 @@ describe('migration 0053 migrate-forward', () => {
       .all()
     expect(migratedMsg.siblingsGroupId).toBe(0)
 
-    // Legacy tables are preserved and 0052 does NOT auto-backfill live rows.
+    // Legacy tables are preserved and 0054 runs atomic cutover backfill into agent rows.
     expect(dbh.db.select().from(assistantTable).where(eq(assistantTable.id, assistantId)).all()).toHaveLength(1)
-    expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, assistantId)).all()).toHaveLength(0)
+    expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, assistantId)).all()).toHaveLength(1)
     expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 })

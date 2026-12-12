@@ -12,6 +12,18 @@ export const AGENT_WORKSPACE_TYPE = {
 } as const satisfies Record<string, AgentWorkspaceType>
 export const AgentWorkspaceTypeSchema = z.enum(AGENT_WORKSPACE_TYPES)
 
+const MIGRATED_SYSTEM_WORKSPACE_URI_RE = /^system:\/\/(\d{4}-\d{2}-\d{2})\/([^/\\]+)$/
+
+export function parseMigratedSystemWorkspaceUri(rawPath: string): { date: string; id: string } | null {
+  const match = MIGRATED_SYSTEM_WORKSPACE_URI_RE.exec(rawPath)
+  if (!match) return null
+  const [, date, id] = match
+  if (!id || id === '.' || id === '..') return null
+  const parsedDate = new Date(`${date}T00:00:00.000Z`)
+  if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) return null
+  return { date, id }
+}
+
 export const AgentSessionWorkspaceSourceSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('user'),

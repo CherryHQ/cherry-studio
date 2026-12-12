@@ -1,13 +1,14 @@
 import path from 'node:path'
 
 import { application } from '@application'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
 import { ensureAgentStorageDirectory } from '@main/ai/agents/agentDataDirectory'
 import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { t } from '@main/i18n'
 import { getPathStatus, type PathStatus } from '@main/utils/file'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { AGENT_WORKSPACE_TYPE, parseMigratedSystemWorkspaceUri } from '@shared/data/api/schemas/agentWorkspaces'
 
 const logger = loggerService.withContext('AgentSessionWorkspace')
 const WORKSPACE_PROBE_TIMEOUT_MS = 5_000
@@ -35,12 +36,24 @@ export function isAgentSessionWorkspaceError(error: unknown): error is AgentSess
 
 export async function prepareAgentSessionWorkspaceDirectory(session: AgentSessionEntity): Promise<void> {
   const workspace = session.workspace
-  assertRelocationReady(workspace.path)
+  let workspacePath = workspace.path
+  if (workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
+    const deferred = parseMigratedSystemWorkspaceUri(workspacePath)
+    if (deferred) {
+      const root = path.resolve(application.getPath('feature.agents.system_workspaces'))
+      const materialized = path.join(root, deferred.date, deferred.id)
+      application.get('DbService').withWriteTx((tx) => {
+        agentWorkspaceService.relocateSystemWorkspaceTx(tx, workspace.id, workspacePath, materialized)
+      })
+      workspacePath = materialized
+    }
+  }
+  assertRelocationReady(workspacePath)
   switch (workspace.type) {
     case AGENT_WORKSPACE_TYPE.SYSTEM:
       // System workspaces are app-owned session directories; user workspaces
       // must already exist, so auto-creating them would mask a bad user path.
-      await ensureSystemWorkspaceDirectory(workspace.path)
+      await ensureSystemWorkspaceDirectory(workspacePath)
       break
     case AGENT_WORKSPACE_TYPE.USER:
       break
@@ -51,7 +64,7 @@ export async function prepareAgentSessionWorkspaceDirectory(session: AgentSessio
       )
     }
   }
-  await assertAgentSessionWorkspaceDirectory(session.id, workspace.path)
+  await assertAgentSessionWorkspaceDirectory(session.id, workspacePath)
 }
 
 async function ensureSystemWorkspaceDirectory(cwd: string): Promise<void> {

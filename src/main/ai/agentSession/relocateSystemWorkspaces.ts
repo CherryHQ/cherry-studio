@@ -30,6 +30,7 @@ import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStor
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { RelocatedCheckpoint } from '@main/ai/runtime/workspaceRelocation'
 import { atomicWriteFile } from '@main/utils/file'
+import { parseMigratedSystemWorkspaceUri } from '@shared/data/api/schemas/agentWorkspaces'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('SystemWorkspaceRelocation')
@@ -329,6 +330,30 @@ export async function relocateSystemWorkspaces(): Promise<Set<string>> {
   const recoveryRoot = path.join(root, '.relocation')
   const protectedSessions = new Set<string>()
   const workspaces = agentWorkspaceService.list({ includeSystem: true })
+  const deferredSystemWorkspaces: Array<{ id: string; oldPath: string; newPath: string }> = []
+  for (const workspace of workspaces) {
+    if (workspace.type !== 'system') continue
+    const parsed = parseMigratedSystemWorkspaceUri(workspace.path)
+    if (!parsed) continue
+    deferredSystemWorkspaces.push({
+      id: workspace.id,
+      oldPath: workspace.path,
+      newPath: path.join(systemRoot, parsed.date, parsed.id)
+    })
+  }
+  if (deferredSystemWorkspaces.length > 0) {
+    try {
+      application.get('DbService').withWriteTx((tx) => {
+        for (const item of deferredSystemWorkspaces) {
+          agentWorkspaceService.relocateSystemWorkspaceTx(tx, item.id, item.oldPath, item.newPath)
+        }
+      })
+      logger.info('Materialized deferred system workspace paths', { count: deferredSystemWorkspaces.length })
+    } catch (error) {
+      logger.error('Failed to materialize deferred system workspace paths', { error })
+    }
+  }
+  const relocatedIds = new Set(deferredSystemWorkspaces.map((item) => item.id))
   function failed(workspaceId: string, error: unknown) {
     logger.error('Failed to relocate system workspace; original history retained', { workspaceId, error })
     const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
@@ -365,7 +390,7 @@ export async function relocateSystemWorkspaces(): Promise<Set<string>> {
     return protectedSessions
   }
   for (const workspace of workspaces) {
-    if (workspace.type !== 'system') continue
+    if (workspace.type !== 'system' || relocatedIds.has(workspace.id)) continue
     const relative = path.relative(systemRoot, workspace.path)
     if (relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) continue
     try {
