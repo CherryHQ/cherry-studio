@@ -430,6 +430,21 @@ class ProviderService {
     return contexts
   }
 
+  /**
+   * Registry auth methods of an available provider inside a caller-owned transaction.
+   * Returns null when the provider is missing or retired.
+   */
+  getAuthMethodsByProviderIdTx(tx: Pick<DbType, 'select'>, providerId: string): Pick<Provider, 'authMethods'> | null {
+    const [row] = tx
+      .select(providerAvailabilityColumns)
+      .from(userProviderTable)
+      .where(eq(userProviderTable.providerId, providerId))
+      .limit(1)
+      .all()
+    const metadata = row ? getAvailableProviderMetadata(row) : null
+    return metadata ? { authMethods: metadata.authMethods } : null
+  }
+
   /** Check whether a persisted provider is available to desktop callers. */
   isAvailableByProviderId(providerId: string): boolean {
     const [row] = application
