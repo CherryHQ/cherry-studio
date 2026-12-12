@@ -1,4 +1,5 @@
 import type { RouteDef } from '../define'
+import { aesRequestSchemas } from './aes'
 import { agentRequestSchemas } from './agent'
 import { type AiEventSchemas, aiRequestSchemas } from './ai'
 import { type ApiGatewayEventSchemas, apiGatewayRequestSchemas } from './apiGateway'
@@ -12,8 +13,10 @@ import { type CherryCloudEventSchemas, cherryCloudRequestSchemas } from './cherr
 import { cherryinRequestSchemas } from './cherryin'
 import { citationRequestSchemas } from './citation'
 import { codeCliRequestSchemas } from './codeCli'
+import { commandRequestSchemas } from './command'
 import { type ComputerUseEventSchemas, computerUseRequestSchemas } from './computerUse'
 import { conversationImportRequestSchemas } from './conversationImport'
+import { copilotRequestSchemas } from './copilot'
 import { deepSeekHarnessRequestSchemas } from './deepSeekHarness'
 import { diagnosticsRequestSchemas } from './diagnostics'
 import { doctorRequestSchemas } from './doctor'
@@ -30,10 +33,12 @@ import { type McpEventSchemas, mcpRequestSchemas } from './mcp'
 import { type MiniAppEventSchemas, miniAppRequestSchemas } from './miniApp'
 import { type NavigationEventSchemas, navigationRequestSchemas } from './navigation'
 import { type NotificationEventSchemas, notificationRequestSchemas } from './notification'
+import { nutstoreRequestSchemas } from './nutstore'
 import { oauthRequestSchemas } from './oauth'
 import { openclawRequestSchemas } from './openclaw'
 import { ovmsRequestSchemas } from './ovms'
 import { pdfjsRequestSchemas } from './pdfjs'
+import { type PluginEventSchemas, pluginRequestSchemas } from './plugin'
 import { printRequestSchemas } from './print'
 import { profileRequestSchemas } from './profile'
 import { providerRequestSchemas } from './provider'
@@ -42,6 +47,7 @@ import { type QuickAssistantEventSchemas, quickAssistantRequestSchemas } from '.
 import { type ScreenshotEventSchemas, screenshotRequestSchemas } from './screenshot'
 import { screenshotChatRequestSchemas, type ScreenshotChatEventSchemas } from './screenshotChat'
 import { type SelectionEventSchemas, selectionRequestSchemas } from './selection'
+import type { ShortcutEventSchemas } from './shortcut'
 import { skillRequestSchemas } from './skill'
 import { type SystemEventSchemas, systemRequestSchemas } from './system'
 import { type TabEventSchemas, tabRequestSchemas } from './tab'
@@ -62,6 +68,7 @@ import { type WindowEventSchemas, windowRequestSchemas } from './window'
  * never enter the renderer bundle (see ipc-overview.md, "zod across processes").
  */
 export const ipcRequestSchemas = {
+  ...aesRequestSchemas,
   ...aiRequestSchemas,
   ...agentRequestSchemas,
   ...voiceRequestSchemas,
@@ -75,8 +82,10 @@ export const ipcRequestSchemas = {
   ...cherryCloudRequestSchemas,
   ...citationRequestSchemas,
   ...codeCliRequestSchemas,
+  ...commandRequestSchemas,
   ...conversationImportRequestSchemas,
   ...computerUseRequestSchemas,
+  ...copilotRequestSchemas,
   ...deepSeekHarnessRequestSchemas,
   ...diagnosticsRequestSchemas,
   ...doctorRequestSchemas,
@@ -93,10 +102,12 @@ export const ipcRequestSchemas = {
   ...miniAppRequestSchemas,
   ...navigationRequestSchemas,
   ...notificationRequestSchemas,
+  ...nutstoreRequestSchemas,
   ...oauthRequestSchemas,
   ...openclawRequestSchemas,
   ...ovmsRequestSchemas,
   ...pdfjsRequestSchemas,
+  ...pluginRequestSchemas,
   ...printRequestSchemas,
   ...assistantRequestSchemas,
   ...profileRequestSchemas,
@@ -142,10 +153,12 @@ export type IpcEventSchemas = AiEventSchemas &
   MiniAppEventSchemas &
   NavigationEventSchemas &
   NotificationEventSchemas &
+  PluginEventSchemas &
   QuickAssistantEventSchemas &
   ScreenshotEventSchemas &
   ScreenshotChatEventSchemas &
   SelectionEventSchemas &
+  ShortcutEventSchemas &
   SystemEventSchemas &
   TabEventSchemas &
   TranslateEventSchemas &

@@ -51,6 +51,15 @@ export function extractHttpStatus(text: string): number | undefined {
   return match ? Number(match[1] ?? match[2] ?? match[3]) : undefined
 }
 
+/** Recover only a provider-request 400 prefix, never a status mentioned inside its diagnostic. */
+export function extractProviderRequestStatus(text: string): 400 | undefined {
+  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|(?:Request rejected|API error) \(400\))/i.test(
+    text
+  )
+    ? 400
+    : undefined
+}
+
 // Groq's entitlement response links to billing; the host confines this exception
 // so other providers keep the existing billing classification.
 export function isGroqServiceTierPermissionErrorMessage(message: string): boolean {
@@ -107,7 +116,13 @@ export function isQuotaErrorMessage(message: string): boolean {
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
 
-  return (
+  // Tool-schema normalization errors mention MCP tool ids (mcp__server__tool) but are
+  // request-validation failures, not connection failures (#26754).
+  if (msg.includes('cannot be removed safely') || msg.includes('has an invalid maxlength')) {
+    return false
+  }
+
+  if (
     msg.includes('mcp server') ||
     msg.includes('mcp connection') ||
     msg.includes('mcp error') ||
@@ -115,8 +130,26 @@ export function isMcpErrorMessage(message: string): boolean {
     msg.includes('mcp transport') ||
     msg.includes('mcp client') ||
     msg.startsWith('mcp:') ||
-    msg.startsWith('[mcp]') ||
-    msg.includes('mcp_')
+    msg.startsWith('[mcp]')
+  ) {
+    return true
+  }
+
+  // Bare tool ids appear in unrelated errors; require failure semantics.
+  if (!msg.includes('mcp_')) return false
+  return (
+    msg.includes('fail') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('connection') ||
+    msg.includes('transport') ||
+    msg.includes('unavailable') ||
+    msg.includes('disconnected') ||
+    msg.includes('refused') ||
+    msg.includes('reset') ||
+    msg.includes('closed') ||
+    msg.includes('not connected') ||
+    msg.includes('error')
   )
 }
 
@@ -487,7 +520,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'parse'
   }
 
-  // A provider's validation type marks a rejected request when no structured status survived
-  // (`Unexpected role "tool"` — #24238), so it must not fall through to the stream-interruption label.
-  return status === 400 || (status === undefined && msg.includes('invalid_request_error')) ? 'bad_request' : 'unknown'
+  // Recover only a provider-request marker; HTTP codes inside a validation diagnostic name other resources.
+  // Without structured status, the provider's invalid_request_error type remains a request rejection.
+  const recoveredStatus = status ?? extractProviderRequestStatus(text ?? '')
+  return recoveredStatus === 400 || (recoveredStatus === undefined && msg.includes('invalid_request_error'))
+    ? 'bad_request'
+    : 'unknown'
 }

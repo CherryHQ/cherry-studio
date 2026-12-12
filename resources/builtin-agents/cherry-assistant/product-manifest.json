@@ -99,6 +99,7 @@
       "/settings/model",
       "/settings/notifications",
       "/settings/ocr",
+      "/settings/plugins",
       "/settings/profile",
       "/settings/prompts",
       "/settings/provider",
@@ -122,6 +123,7 @@
       "/settings/mcp/mcp-install",
       "/settings/mcp/npx-search",
       "/settings/mcp/servers",
+      "/settings/plugins/$pluginId",
       "/settings/scheduled-tasks/$taskId",
       "/settings/skills/$skillId",
       "/app/mini-app",
@@ -903,7 +905,7 @@
     }
   ],
   "providers": {
-    "version": "30518558c1636167",
+    "version": "62fc3b9b203e6d18",
     "count": 69,
     "entries": [
       {
@@ -1306,6 +1308,7 @@
         "qoder-cli",
         "github-copilot-cli",
         "pi",
+        "omp",
         "hermes",
         "minimax-code"
       ]
@@ -1341,6 +1344,7 @@
         "manual",
         "ai_assisted",
         "protocol",
+        "plugin",
         "unknown"
       ]
     },

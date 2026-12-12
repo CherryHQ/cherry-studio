@@ -1,6 +1,7 @@
 import i18next from 'i18next'
 
 import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
 
@@ -26,12 +27,12 @@ export async function downloadImages(urls: string[], options?: DownloadImagesOpt
         }
         const entry =
           allowBase64DataUrls && url.startsWith('data:image')
-            ? await window.api.file.createInternalEntry({
+            ? await ipcApi.request('file.create_internal_entry', {
                 source: 'base64',
                 data: url as `data:${string};base64,${string}`,
                 cleanupPolicy: 'delete_when_unreferenced'
               })
-            : await window.api.file.createInternalEntry({
+            : await ipcApi.request('file.create_internal_entry', {
                 source: 'url',
                 url: url as `http://${string}` | `https://${string}`,
                 cleanupPolicy: 'delete_when_unreferenced'

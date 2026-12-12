@@ -10,6 +10,7 @@ import {
 } from '@main/ai/provider/endpoint'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
+import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
@@ -99,10 +100,17 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   })
 
   // 2. Build converter and extract messages / tools / sampling / provider options.
-  const converter = MessageConverterFactory.create(
-    inputFormat,
-    replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }
-  )
+  const cacheControlTtl =
+    isInternalAnthropicAgentRequest &&
+    endpoint.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+    resolveEndpointProviderOptionsKey(provider, endpoint) === 'anthropic' &&
+    resolveAnthropicCacheSettings(provider).enabled
+      ? provider.settings?.cacheControl?.ttl
+      : undefined
+  const converter = MessageConverterFactory.create(inputFormat, {
+    ...(replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }),
+    ...(cacheControlTtl ? { cacheControlTtl } : {})
+  })
 
   const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
   // These adapters derive instructions from messages and ignore the provider option.

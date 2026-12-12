@@ -399,9 +399,9 @@ describe('PaintingComposer', () => {
     expect(paramsButton()).toHaveTextContent('1536×1024')
   })
 
-  it('previews registry defaults when nothing is stored', () => {
+  it('previews automatic size when nothing is stored', () => {
     renderComposer({ painting: makePainting({ params: {} }) })
-    expect(paramsButton()).toHaveTextContent('1024×1024')
+    expect(paramsButton()).toHaveTextContent('paintings.image_size_options.auto')
   })
 
   it('localizes the selected size through the shared option label instead of the raw enum', () => {
@@ -430,7 +430,7 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ params: { numImages: 6, quality: 'low', background: 'auto' } }) })
     const button = paramsButton()
     expect(button).toHaveTextContent('6')
-    expect(button).toHaveTextContent('1024×1024')
+    expect(button).toHaveTextContent('paintings.image_size_options.auto')
     // i18next has no instance in tests, so option labels fall back to their keys.
     expect(button).toHaveTextContent('paintings.quality_options.low')
     expect(button).toHaveTextContent('paintings.background_options.auto')
@@ -447,7 +447,7 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ params: { size: true, numImages: '2.5' } }) })
     const summaryParts = paramsButton().textContent?.split(' · ') ?? []
 
-    expect(summaryParts).toContain('1024×1024')
+    expect(summaryParts).toContain('paintings.image_size_options.auto')
     expect(summaryParts).toContain('1')
     expect(summaryParts).not.toContain('true')
     expect(summaryParts).not.toContain('2.5')

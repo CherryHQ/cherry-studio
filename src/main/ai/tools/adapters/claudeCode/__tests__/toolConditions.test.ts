@@ -49,13 +49,14 @@ describe('resolveDisallowedTools', () => {
     expect(withAgent).toEqual(base)
   })
 
-  it('passes external MCP disabled entries through to the SDK disallowedTools list', () => {
+  it('passes external MCP and PowerShell disabled entries through to the SDK disallowedTools list', () => {
     const disallowed = new Set(
-      resolveDisallowedTools({ disabledTools: ['mcp__docs__search_docs', 'mcp__docs__*', 'Agent'] })
+      resolveDisallowedTools({ disabledTools: ['mcp__docs__search_docs', 'mcp__docs__*', 'PowerShell', 'Agent'] })
     )
 
     expect(disallowed.has('mcp__docs__search_docs')).toBe(true)
     expect(disallowed.has('mcp__docs__*')).toBe(true)
+    expect(disallowed.has('PowerShell')).toBe(true)
     expect(disallowed.has('Agent')).toBe(false)
   })
 
