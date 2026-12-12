@@ -1403,6 +1403,43 @@ describe('listModels — newApiFetcher endpoint types', () => {
 
     expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
   })
+
+  it('routes xiuai through the NewAPI-compatible model parser', async () => {
+    const provider = makeProvider({
+      id: 'xiuai-custom',
+      presetProviderId: 'xiuai',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://router-api.xiu.ai/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'claude-sonnet-4-6',
+            object: 'model',
+            created: 1626777600,
+            owned_by: 'anthropic',
+            supported_endpoint_types: ['openai', 'openai-response', 'anthropic', 'gemini']
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({
+      apiModelId: 'claude-sonnet-4-6',
+      ownedBy: 'anthropic',
+      endpointTypes: [
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        ENDPOINT_TYPE.OPENAI_RESPONSES,
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      ]
+    })
+  })
 })
 
 describe('listModels — gatewayFetcher (Vercel AI Gateway /v3/ai/config)', () => {

@@ -2999,7 +2999,43 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "XiuAI - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://router-api.xiu.ai"
+        },
+        "google-generate-content": {
+          "adapterFamily": "google",
+          "baseUrl": "https://router-api.xiu.ai"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://router-api.xiu.ai/v1",
+          "modelsApiUrls": {
+            "default": "https://router-api.xiu.ai/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://router-api.xiu.ai/v1"
+        }
+      },
+      "id": "xiuai",
+      "metadata": {
+        "website": {
+          "apiKey": "https://router.xiu.ai/console/api-keys",
+          "docs": "https://docs.xiu.ai/en/router/integrations/",
+          "models": "https://xiu.ai/pricing",
+          "official": "https://xiu.ai"
+        }
+      },
+      "name": "XiuAI"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "49364a2f35d267f5"
 }
