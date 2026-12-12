@@ -1,20 +1,23 @@
 import path from 'node:path'
 
 import { createAnthropic } from '@ai-sdk/anthropic'
+import { createAzure } from '@ai-sdk/azure'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenResponses } from '@ai-sdk/open-responses'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
-import { generateText, InvalidToolInputError, type Tool, type ToolSet } from 'ai'
+import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { generateText as aiCoreGenerateText, resolveLanguageModel, streamText } from '@cherrystudio/ai-core'
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
   createUniqueModelId,
   ENDPOINT_TYPE,
@@ -25,28 +28,37 @@ import {
 } from '@shared/data/types/model'
 
 import { makeAssistant, makeModel, makeProvider } from '../../../../__tests__/fixtures'
+import type * as ProviderConfigModule from '../../../../provider/config'
 import { createDashScopeProvider } from '../../../../provider/custom/dashscope/dashscopeProvider'
 
 const CONVERSATION = { id: 'conversation-1', topicId: 'topic-1' }
 import { createAutomationReplToolEntries } from '../../../../tools/adapters/aiSdk/builtin/AutomationReplTools'
 import { createFsReadToolEntry } from '../../../../tools/adapters/aiSdk/builtin/FsReadTool'
+import { createGenUiToolEntry } from '../../../../tools/adapters/aiSdk/builtin/GenUiTool'
 import type { RequestContext } from '../../../../tools/adapters/aiSdk/context'
 import { registry } from '../../../../tools/adapters/aiSdk/registry'
 import type { ToolEntry } from '../../../../tools/adapters/aiSdk/types'
 import type { AppProviderSettingsMap } from '../../../../types'
-import type { CallOverrides } from '../../../../types/requests'
+import type { AiChatRequest, CallOverrides } from '../../../../types/requests'
 import type { AgentOptions } from '../../loop/types'
 import { buildFallbackModels } from '../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
 
-const { preferenceGetMock, resolveProviderAiSdkConfigMock, listMcpServers, listMcpTools, getMcpInstructions } =
-  vi.hoisted(() => ({
-    preferenceGetMock: vi.fn(),
-    resolveProviderAiSdkConfigMock: vi.fn(),
-    listMcpServers: vi.fn(),
-    listMcpTools: vi.fn(),
-    getMcpInstructions: vi.fn()
-  }))
+const {
+  preferenceGetMock,
+  resolveProviderAiSdkConfigMock,
+  listMcpServers,
+  listMcpTools,
+  getMcpInstructions,
+  oauthAuthenticatedFetchMock
+} = vi.hoisted(() => ({
+  preferenceGetMock: vi.fn(),
+  resolveProviderAiSdkConfigMock: vi.fn(),
+  listMcpServers: vi.fn(),
+  listMcpTools: vi.fn(),
+  getMcpInstructions: vi.fn(),
+  oauthAuthenticatedFetchMock: vi.fn()
+}))
 
 vi.mock('../../../../provider/config', () => ({
   resolveProviderAiSdkConfig: resolveProviderAiSdkConfigMock
@@ -63,6 +75,9 @@ vi.mock('@application', () => ({
       if (name === 'McpRuntimeService')
         return { getConnectedServerCapabilities: () => undefined, getConnectedServerInstructions: getMcpInstructions }
       if (name === 'McpCatalogService') return { listTools: listMcpTools }
+      if (name === 'OAuthRuntimeService') return { authenticatedFetch: oauthAuthenticatedFetchMock }
+      // A recent check keeps the Codex version lookup off the network.
+      if (name === 'CacheService') return { getPersist: () => ({ version: null, checkedAt: Date.now() }) }
       throw new Error(`unexpected service: ${name}`)
     }
   }
@@ -80,6 +95,7 @@ beforeEach(() => {
   preferenceGetMock.mockReturnValue(null)
   listMcpServers.mockReturnValue({ items: [] })
   getMcpInstructions.mockReturnValue(undefined)
+  oauthAuthenticatedFetchMock.mockReset()
 })
 
 it('keeps custom wire parameters with the selected provider model on an A → B → A switch', async () => {
@@ -1295,6 +1311,62 @@ describe('buildAgentParams standard model parameters', () => {
     )
   })
 
+  describe('GLM-5.1 serialized temperatures', () => {
+    it.each([
+      { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 0, expected: 0 },
+      { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 1, expected: 1 },
+      { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 1.5, expected: 1, override: true },
+      { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: -0.5, expected: 0 },
+      { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 2, expected: 1, storedMax: 2 },
+      { providerId: 'zhipu', apiModelId: 'glm-4.7', temperature: 1.5, expected: 1.5, override: true },
+      { providerId: 'openrouter', apiModelId: 'glm-5.1', temperature: 1.5, expected: 1.5, override: true }
+    ])(
+      'sends $expected for $providerId:$apiModelId with temperature $temperature',
+      async ({ providerId, apiModelId, temperature, expected, override, storedMax }) => {
+        const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+          Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+          })
+        )
+        resolveProviderAiSdkConfigMock.mockResolvedValue({
+          config: { providerId: 'openai-compatible', providerSettings: { baseURL: 'https://provider.test/v1', fetch } },
+          credentialReceipt: { attribution: 'unknown' }
+        })
+        const { sdkConfig, options } = await buildAgentParams({
+          request: { conversation: CONVERSATION, ...(override && { callOverrides: { temperature } }) },
+          signal: undefined,
+          provider: makeProvider({ id: providerId, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }),
+          model: makeModel({
+            id: createUniqueModelId(providerId, apiModelId),
+            providerId,
+            apiModelId,
+            ...(storedMax !== undefined && {
+              parameterSupport: {
+                temperature: { supported: true, range: { min: 0, max: storedMax } },
+                maxTokens: true,
+                stopSequences: true,
+                systemMessage: true
+              }
+            })
+          }),
+          assistant: makeAssistant({ settings: { enableTemperature: true, temperature } })
+        })
+
+        await aiCoreGenerateText<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+          model: sdkConfig.modelId,
+          prompt: 'Hello',
+          temperature: options.temperature,
+          providerOptions: options.providerOptions
+        })
+        expect(fetch).toHaveBeenCalledTimes(1)
+        expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({
+          model: apiModelId,
+          temperature: expected
+        })
+      }
+    )
+  })
+
   describe('sampling constraints across request inputs', () => {
     const provider = makeProvider({
       id: 'dashscope',
@@ -2156,6 +2228,62 @@ describe('buildAgentParams assistant-less reasoning', () => {
     expect(result.options.providerOptions?.openai).not.toHaveProperty('reasoningSummary')
   })
 
+  it.each([
+    { selection: 'default', expectedEffort: undefined },
+    { selection: 'xhigh', expectedEffort: 'xhigh' }
+  ] as const)(
+    'serializes generic Chat Completions reasoning selection $selection',
+    async ({ selection, expectedEffort }) => {
+      const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      const provider = makeProvider({ id: 'self-hosted', defaultChatEndpoint: endpoint })
+      const apiModelId = 'custom-reasoner'
+      const model = makeModel({
+        id: `self-hosted::${apiModelId}`,
+        providerId: provider.id,
+        apiModelId,
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['none', 'low', 'medium', 'xhigh'] }],
+          selectableEfforts: ['none', 'low', 'medium', 'xhigh']
+        }
+      })
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: { providerId: 'openai-compatible', providerSettings: {} },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const { options } = await buildAgentParams({
+        request: { conversation: CONVERSATION, reasoningEffort: selection },
+        signal: undefined,
+        provider,
+        model
+      })
+      if (expectedEffort !== undefined)
+        expect(options.providerOptions).toEqual({ [provider.id]: { reasoningEffort: expectedEffort } })
+      let body: Record<string, unknown> | undefined
+      const sdkModel = createOpenAICompatible({
+        name: provider.id,
+        baseURL: 'https://provider.test/v1',
+        fetch: async (_input, init) => {
+          body = JSON.parse(String(init?.body))
+          throw new Error('request captured')
+        }
+      }).chatModel(apiModelId)
+
+      await expect(
+        sdkModel.doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+          providerOptions: options.providerOptions
+        })
+      ).rejects.toThrow('request captured')
+      expect(body).toMatchObject({ model: apiModelId })
+      if (expectedEffort === undefined) {
+        expect(body).not.toHaveProperty('reasoning_effort')
+      } else {
+        expect(body).toHaveProperty('reasoning_effort', expectedEffort)
+      }
+    }
+  )
+
   const makeOffCapableSetup = () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: {
@@ -2724,6 +2852,480 @@ describe('buildAgentParams — Responses instructions delivery', () => {
       systemMessageMode: 'remove'
     })
   })
+
+  const reasoningDefaults = { store: false, include: ['reasoning.encrypted_content'] }
+  const developerInput = { role: 'developer', content: 'STABLE' }
+  const firstUserInput = { role: 'user', content: [{ type: 'input_text', text: 'Hi' }] }
+  const firstTurn: ModelMessage[] = [{ role: 'user', content: 'Hi' }]
+  const secondTurn: ModelMessage[] = [
+    ...firstTurn,
+    { role: 'assistant', content: 'Hello' },
+    { role: 'user', content: 'Next' }
+  ]
+  const callerTurns: ModelMessage[] = [
+    { role: 'system', content: 'First client directive' },
+    { role: 'user', content: 'Hi' },
+    { role: 'assistant', content: 'Hello' },
+    { role: 'system', content: 'Second client directive' },
+    { role: 'user', content: 'Next' }
+  ]
+
+  const sendPrompt = async ({
+    modelId = 'gpt-6.2-sol',
+    providerId = 'openai',
+    request = {},
+    messages = firstTurn,
+    assistantPrompt = 'STABLE',
+    customParameters
+  }: {
+    modelId?: string
+    providerId?: 'openai' | 'azure-responses' | 'open-responses' | 'openai-chat'
+    request?: Partial<AiChatRequest> & { system?: string }
+    messages?: ModelMessage[]
+    assistantPrompt?: string
+    customParameters?: Model['customParameters']
+  } = {}) => {
+    const endpointType =
+      providerId === 'openai-chat' ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS : ENDPOINT_TYPE.OPENAI_RESPONSES
+    const adapterFamily = {
+      openai: 'openai',
+      'azure-responses': 'azure',
+      'open-responses': 'open-responses',
+      'openai-chat': 'openai'
+    } as const
+    let rawBody = ''
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      rawBody = String(init?.body)
+      return Response.json(
+        providerId === 'openai-chat'
+          ? { choices: [{ index: 0, message: { role: 'assistant', content: 'Hello' }, finish_reason: 'stop' }] }
+          : {
+              id: 'response',
+              created_at: 0,
+              model: modelId,
+              output: [],
+              usage: { input_tokens: 2048, input_tokens_details: { cached_tokens: 1024 }, output_tokens: 10 }
+            }
+      )
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId, providerSettings: { fetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const built = await buildAgentParams({
+      request: { conversation: CONVERSATION, ...request },
+      signal: undefined,
+      provider: makeProvider({
+        defaultChatEndpoint: endpointType,
+        endpointConfigs: { [endpointType]: { adapterFamily: adapterFamily[providerId] } }
+      }),
+      model: makeModel({ apiModelId: modelId, customParameters }),
+      assistant: makeAssistant({ prompt: assistantPrompt })
+    })
+    const settings = { apiKey: 'fixture', fetch: built.sdkConfig.providerSettings.fetch }
+    const models = {
+      openai: () => createOpenAI(settings).responses(built.sdkConfig.modelId),
+      'azure-responses': () =>
+        createAzure({ ...settings, baseURL: 'https://example.openai.azure.com/openai' }).responses(
+          built.sdkConfig.modelId
+        ),
+      'open-responses': () =>
+        createOpenResponses({ ...settings, name: 'openai', url: 'https://example.test/v1/responses' })(
+          built.sdkConfig.modelId
+        ),
+      'openai-chat': () => createOpenAI(settings).chat(built.sdkConfig.modelId)
+    }
+    const result = await generateText({
+      model: models[providerId](),
+      system: built.system,
+      messages,
+      providerOptions: built.options.providerOptions,
+      tools: built.tools,
+      maxRetries: built.options.maxRetries
+    })
+    return { rawBody, result, providerOptions: built.options.providerOptions }
+  }
+
+  it('keeps the GPT-6.2 developer prefix stable across two turns', async () => {
+    const first = await sendPrompt()
+    const second = await sendPrompt({ messages: secondTurn })
+    const firstBody = JSON.parse(first.rawBody)
+    const secondBody = JSON.parse(second.rawBody)
+
+    expect
+      .soft(firstBody)
+      .toEqual({ model: 'gpt-6.2-sol', input: [developerInput, firstUserInput], ...reasoningDefaults })
+    expect.soft(secondBody).toEqual({
+      model: 'gpt-6.2-sol',
+      ...reasoningDefaults,
+      input: [
+        developerInput,
+        firstUserInput,
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Hello' }], status: 'completed' },
+        { role: 'user', content: [{ type: 'input_text', text: 'Next' }] }
+      ]
+    })
+    expect(secondBody.input[0]).toEqual(firstBody.input[0])
+    expect(first.rawBody.match(/STABLE/g)).toHaveLength(1)
+    expect(second.rawBody.match(/STABLE/g)).toHaveLength(1)
+    expect(first.result.usage.inputTokenDetails.cacheReadTokens).toBe(1024)
+    expect(second.result.usage.inputTokenDetails.cacheReadTokens).toBe(1024)
+  })
+
+  it.each([
+    ['gpt-6-astra', 'gpt-6.2-sol'],
+    ['gpt-6.2-sol', 'gpt-6-astra']
+  ])('sends each model’s own system prompt on %s → %s retry', async (primaryId, fallbackId) => {
+    const provider = makeProvider({
+      id: 'openai',
+      isEnabled: true,
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { adapterFamily: 'openai' } }
+    })
+    const [primary, fallback] = [primaryId, fallbackId].map((apiModelId) =>
+      makeModel({
+        id: `openai::${apiModelId.replace('.', '-')}`,
+        providerId: 'openai',
+        name: apiModelId === 'gpt-6-astra' ? 'GPT-6 Astra' : 'GPT-6.2 Sol',
+        apiModelId,
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+      })
+    )
+    const rawBodies: string[] = []
+    for (const model of [primary, fallback]) {
+      const fetch: typeof globalThis.fetch = async (_url, init) => {
+        rawBodies.push(String(init?.body))
+        if (model === primary) {
+          return Response.json({ error: { message: 'primary unavailable' } }, { status: 400 })
+        }
+        return Response.json({
+          id: 'response',
+          created_at: 0,
+          model: model.apiModelId,
+          output: [],
+          usage: { input_tokens: 2048, input_tokens_details: { cached_tokens: 1024 }, output_tokens: 10 }
+        })
+      }
+      resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+        config: { providerId: 'openai', providerSettings: { apiKey: 'fixture', fetch } },
+        credentialReceipt: { attribution: 'auth', method: 'api-key' }
+      })
+    }
+    const request = { conversation: CONVERSATION }
+    const assistant = makeAssistant({ prompt: 'You are {{model_name}}.' })
+    const built = await buildAgentParams({ request, assistant, provider, model: primary, signal: undefined })
+    const { providerId, providerSettings, modelId } = built.sdkConfig
+    const primaryResolved = await resolveLanguageModel<AppProviderSettingsMap>(
+      providerId,
+      providerSettings,
+      modelId,
+      built.plugins
+    )
+    const retryPolicy = {
+      enabled: true,
+      maxAttempts: 1,
+      backoffEnabled: false,
+      fallbackModelIds: [createUniqueModelId(provider.id, fallback.id)]
+    }
+    const providerLookup = vi.spyOn(providerService, 'getByProviderId').mockReturnValue(provider)
+    const modelLookup = vi.spyOn(modelService, 'getByKey').mockReturnValue(fallback)
+    try {
+      const fallbacks = buildFallbackModels({
+        request,
+        assistant,
+        signal: undefined,
+        retryPolicy,
+        primaryHasTools: false,
+        primaryUniqueModelId: createUniqueModelId(provider.id, primary.id),
+        requiredNativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+        extraFeatures: [],
+        createUsagePlugin: () => ({ name: 'test-usage' })
+      })
+      const wrapModel = createRetryableWrap({ fallbacks, retryPolicy })!
+      const result = await generateText({
+        model: wrapModel(primaryResolved),
+        system: built.system,
+        messages: firstTurn,
+        providerOptions: built.options.providerOptions,
+        maxRetries: 0
+      })
+
+      expect(rawBodies).toHaveLength(2)
+      const primaryBody = JSON.parse(rawBodies[0])
+      const solInput = { role: 'developer', content: 'You are GPT-6.2 Sol.' }
+      if (fallbackId === 'gpt-6.2-sol') {
+        expect(primaryBody.instructions).toBe('You are GPT-6 Astra.')
+        expect(primaryBody.input).toEqual([firstUserInput])
+        const fallbackBody = JSON.parse(rawBodies[1])
+        expect('instructions' in fallbackBody).toBe(false)
+        expect(fallbackBody).toEqual({
+          model: 'gpt-6.2-sol',
+          input: [solInput, firstUserInput],
+          ...reasoningDefaults
+        })
+        expect(result.usage.inputTokenDetails.cacheReadTokens).toBe(1024)
+      } else {
+        expect(primaryBody.input[0]).toEqual(solInput)
+        expect('instructions' in primaryBody).toBe(false)
+        expect(rawBodies[1]).toBe(
+          '{"model":"gpt-6-astra","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"You are GPT-6 Astra.","include":["reasoning.encrypted_content"]}'
+        )
+      }
+    } finally {
+      providerLookup.mockRestore()
+      modelLookup.mockRestore()
+    }
+  })
+
+  it('omits null GPT-6.2 instructions from custom OpenAI JSON on the wire', async () => {
+    const { rawBody } = await sendPrompt({
+      customParameters: [{ name: 'openai', type: 'json', value: '{"instructions":null}' }]
+    })
+
+    expect(rawBody).not.toContain('"instructions"')
+    expect(JSON.parse(rawBody)).toEqual({
+      model: 'gpt-6.2-sol',
+      input: [developerInput, firstUserInput],
+      ...reasoningDefaults
+    })
+  })
+
+  it.each([undefined, false])('sends a prefixed GPT-6.2 ID with forceReasoning %s', async (forceReasoning) => {
+    const modelId = 'openai/gpt-6.2-sol'
+    const { rawBody } = await sendPrompt({
+      modelId,
+      request: {
+        callOverrides: forceReasoning === undefined ? undefined : { providerOptions: { openai: { forceReasoning } } }
+      }
+    })
+
+    expect(JSON.parse(rawBody)).toEqual({ model: modelId, input: [developerInput, firstUserInput], store: false })
+  })
+
+  it('sends a developer message through Azure Responses', async () => {
+    const { rawBody, providerOptions, result } = await sendPrompt({ providerId: 'azure-responses' })
+
+    expect
+      .soft(JSON.parse(rawBody))
+      .toEqual({ model: 'gpt-6.2-sol', input: [developerInput, firstUserInput], ...reasoningDefaults })
+    expect(providerOptions?.openai?.systemMessageMode).toBe('developer')
+    expect(result.usage.inputTokenDetails.cacheReadTokens).toBe(1024)
+  })
+
+  it('preserves the caller cache key on the GPT-6.2 wire', async () => {
+    const { rawBody } = await sendPrompt({
+      request: { callOverrides: { providerOptions: { openai: { promptCacheKey: 'caller-key' } } } }
+    })
+
+    expect(JSON.parse(rawBody)).toEqual({
+      model: 'gpt-6.2-sol',
+      ...reasoningDefaults,
+      input: [developerInput, firstUserInput],
+      prompt_cache_key: 'caller-key'
+    })
+  })
+
+  it('keeps the GPT-6.2 system prompt when an override sets systemMessageMode to remove', async () => {
+    const { rawBody } = await sendPrompt({
+      request: { callOverrides: { providerOptions: { openai: { systemMessageMode: 'remove' } } } }
+    })
+
+    expect(JSON.parse(rawBody)).toEqual({
+      model: 'gpt-6.2-sol',
+      input: [developerInput, firstUserInput],
+      ...reasoningDefaults
+    })
+  })
+
+  it.each([
+    [
+      'gpt-6-astra',
+      '{"model":"gpt-6-astra","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"STABLE","include":["reasoning.encrypted_content"]}'
+    ],
+    [
+      'gpt-6-2026-09-01',
+      '{"model":"gpt-6-2026-09-01","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"STABLE","include":["reasoning.encrypted_content"]}'
+    ],
+    [
+      'gpt-5',
+      '{"model":"gpt-5","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"STABLE","include":["reasoning.encrypted_content"]}'
+    ]
+  ])('keeps the %s Responses body byte-for-byte', async (modelId, baselineRawBody) => {
+    const { rawBody } = await sendPrompt({ modelId })
+
+    expect(rawBody).toBe(baselineRawBody)
+  })
+
+  it('keeps the utility Responses body byte-for-byte', async () => {
+    const { rawBody } = await sendPrompt({ request: { utilityTask: true } })
+
+    expect(rawBody).toBe(
+      '{"model":"gpt-6.2-sol","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"STABLE","include":["reasoning.encrypted_content"]}'
+    )
+  })
+
+  it('keeps the Open Responses adapter body and options byte-for-byte', async () => {
+    const { rawBody, providerOptions } = await sendPrompt({ providerId: 'open-responses' })
+
+    expect(rawBody).toBe(
+      '{"model":"gpt-6.2-sol","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Hi"}]}],"instructions":"STABLE"}'
+    )
+    expect(JSON.stringify(providerOptions?.openai)).toBe('{"instructions":"STABLE","systemMessageMode":"remove"}')
+  })
+
+  it.each([
+    [
+      'USER-SET',
+      '{"model":"gpt-6.2-sol","input":[{"role":"developer","content":"STABLE"},{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"USER-SET","include":["reasoning.encrypted_content"]}'
+    ],
+    [
+      '',
+      '{"model":"gpt-6.2-sol","input":[{"role":"developer","content":"STABLE"},{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"","include":["reasoning.encrypted_content"]}'
+    ]
+  ])('keeps the Responses body with explicit instructions %j byte-for-byte', async (instructions, baselineRawBody) => {
+    const { rawBody } = await sendPrompt({
+      request: { callOverrides: { providerOptions: { openai: { instructions } } } }
+    })
+
+    expect(rawBody).toBe(baselineRawBody)
+  })
+
+  it('keeps the Responses body with an empty system prompt byte-for-byte', async () => {
+    const { rawBody, providerOptions } = await sendPrompt({ request: { system: '' } })
+
+    expect(rawBody).toBe(
+      '{"model":"gpt-6.2-sol","input":[{"role":"developer","content":""},{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"include":["reasoning.encrypted_content"]}'
+    )
+    expect(providerOptions).toEqual({ openai: { store: false } })
+  })
+
+  it('keeps the Responses body with no system prompt byte-for-byte', async () => {
+    const { rawBody, providerOptions } = await sendPrompt({ assistantPrompt: '' })
+
+    expect(rawBody).toBe(
+      '{"model":"gpt-6.2-sol","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"include":["reasoning.encrypted_content"]}'
+    )
+    expect(providerOptions).toEqual({ openai: { store: false } })
+  })
+
+  it('keeps the Chat Completions body byte-for-byte', async () => {
+    const { rawBody, providerOptions } = await sendPrompt({ providerId: 'openai-chat' })
+
+    expect(rawBody).toBe(
+      '{"model":"gpt-6.2-sol","store":false,"messages":[{"role":"developer","content":"STABLE"},{"role":"user","content":"Hi"}]}'
+    )
+    expect(providerOptions).toEqual({ openai: { store: false } })
+  })
+
+  it.each([
+    [undefined, ''],
+    ['', ',"instructions":""'],
+    ['USER-SET', ',"instructions":"USER-SET"']
+  ])(
+    'keeps the caller-owned Responses body with instructions %j byte-for-byte',
+    async (instructions, baselineField) => {
+      const { rawBody } = await sendPrompt({
+        request: {
+          contextOwner: 'caller',
+          callOverrides: instructions === undefined ? undefined : { providerOptions: { openai: { instructions } } }
+        },
+        messages: callerTurns
+      })
+
+      const baselineRawBody =
+        '{"model":"gpt-6.2-sol","input":[{"role":"developer","content":"First client directive"},{"role":"user","content":[{"type":"input_text","text":"Hi"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello"}],"status":"completed"},{"role":"developer","content":"Second client directive"},{"role":"user","content":[{"type":"input_text","text":"Next"}]}],"store":false' +
+        baselineField +
+        ',"include":["reasoning.encrypted_content"]}'
+      expect(rawBody).toBe(baselineRawBody)
+    }
+  )
+
+  it.each([
+    [
+      'gpt-6.2-sol',
+      '{"model":"gpt-6.2-sol","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"STABLE","include":["reasoning.encrypted_content"],"reasoning":{"summary":"auto"}}'
+    ],
+    [
+      'gpt-6.2-astra',
+      '{"model":"gpt-6.2-astra","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"STABLE","include":["reasoning.encrypted_content"],"reasoning":{"summary":"auto"}}'
+    ],
+    [
+      'gpt-6-astra',
+      '{"model":"gpt-6-astra","input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],"store":false,"instructions":"STABLE","include":["reasoning.encrypted_content"],"reasoning":{"summary":"auto"}}'
+    ]
+  ])('keeps the signed-in OpenAI Codex %s Responses body byte-for-byte', async (apiModelId, baselineRawBody) => {
+    const { resolveProviderAiSdkConfig: actualResolveProviderAiSdkConfig } =
+      await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+
+    const codexPreset = providerRegistryService.getProviderPreset(OPENAI_CODEX_PROVIDER_ID, [
+      'endpointConfigs',
+      'models'
+    ])
+    const model = codexPreset.models?.find((entry) => entry.apiModelId === apiModelId)
+    expect(model).toBeDefined()
+    resolveProviderAiSdkConfigMock.mockImplementationOnce(actualResolveProviderAiSdkConfig)
+
+    const provider = makeProvider({
+      id: OPENAI_CODEX_PROVIDER_ID,
+      presetProviderId: OPENAI_CODEX_PROVIDER_ID,
+      authType: 'oauth',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: codexPreset.endpointConfigs ?? undefined
+    })
+
+    let capturedUrl = ''
+    let capturedRawBody = ''
+    let capturedHeaders = new Headers()
+    oauthAuthenticatedFetchMock.mockImplementationOnce(async (_providerId, buildRequest) => {
+      const builtRequest = buildRequest({ accessToken: 'codex-token', accountId: 'acct-1' })
+      capturedUrl = String(builtRequest.input)
+      capturedRawBody = String(builtRequest.init?.body)
+      capturedHeaders = new Headers(builtRequest.init?.headers)
+      return Response.json({
+        id: 'response',
+        created_at: 0,
+        model: apiModelId,
+        output: [],
+        usage: { input_tokens: 100, output_tokens: 10 }
+      })
+    })
+
+    const built = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model: model!,
+      assistant: makeAssistant({ prompt: 'STABLE' })
+    })
+    const resolvedModel = await resolveLanguageModel<AppProviderSettingsMap>(
+      built.sdkConfig.providerId,
+      built.sdkConfig.providerSettings,
+      built.sdkConfig.modelId,
+      built.plugins
+    )
+    await generateText({
+      model: resolvedModel,
+      system: built.system,
+      messages: firstTurn,
+      providerOptions: built.options.providerOptions,
+      tools: built.tools,
+      maxRetries: built.options.maxRetries
+    })
+
+    expect(built.sdkConfig.providerId).toBe('openai')
+    expect(built.sdkConfig.modelId).toBe(apiModelId)
+    expect(built.credentialReceipt).toEqual({ attribution: 'auth', method: 'oauth' })
+    expect(oauthAuthenticatedFetchMock).toHaveBeenCalledTimes(1)
+    expect(oauthAuthenticatedFetchMock.mock.calls[0]?.[0]).toBe(OPENAI_CODEX_PROVIDER_ID)
+    expect(capturedUrl).toBe('https://chatgpt.com/backend-api/codex/responses')
+    expect(capturedHeaders.get('Authorization')).toBe('Bearer codex-token')
+    expect(capturedHeaders.get('chatgpt-account-id')).toBe('acct-1')
+    expect(capturedRawBody).toBe(baselineRawBody)
+    expect(built.options.providerOptions?.openai).toMatchObject({
+      instructions: 'STABLE',
+      systemMessageMode: 'remove'
+    })
+  })
 })
 
 /**
@@ -2837,6 +3439,139 @@ describe('applyResponsesInstructions', () => {
     const options = optionsWith()
     applyResponsesInstructions(options, undefined, ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai')
     expect(options.providerOptions).toBeUndefined()
+  })
+
+  const target = { providerId: 'openai', modelId: 'gpt-6.2-sol' }
+  const developerOptions = { systemMessageMode: 'developer' }
+  const legacyOptions = { instructions: 'SYS', systemMessageMode: 'remove' }
+
+  it.each([
+    'gpt-6.2',
+    'gpt-6.2-sol',
+    'gpt-6.2-astra',
+    'gpt-6.2-terra',
+    'gpt-6.2-sol-2026-11-15',
+    'gpt-6.2.1-sol',
+    'gpt-6-2',
+    'gpt-6-2-sol',
+    'gpt-6-10-sol',
+    'gpt-6.10-sol',
+    'gpt-6.3-sol',
+    'gpt-7',
+    'gpt-7-sol',
+    'gpt-7-2026-09-01',
+    'gpt-10-sol',
+    'openai/gpt-6.2-sol',
+    'org/openai/gpt-6.2-astra',
+    'GPT-6.2-SOL',
+    'OpenAI/GPT-6-2-Sol'
+  ])('delivers instructions as a developer message for %j', (modelId) => {
+    const options = optionsWith()
+    applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', { ...target, modelId })
+    expect(options.providerOptions?.openai).toEqual(developerOptions)
+  })
+
+  it.each([
+    'gpt-6',
+    'gpt-6-astra',
+    'gpt-6-sol',
+    'gpt-6.0-sol',
+    'gpt-6-0-sol',
+    'gpt-6.1',
+    'gpt-6.1-sol',
+    'gpt-6.1-terra',
+    'gpt-6-1-sol',
+    'gpt-6-2026-09-01',
+    'openai/gpt-6-2026-09-01',
+    'gpt-6.1-sol-2026-09-01',
+    'gpt-6-20b',
+    'gpt-6-100-sol',
+    'gpt-6.2b',
+    'gpt-7b',
+    'gpt-7.2b',
+    'gpt-5.6-sol',
+    'gpt-5',
+    'gpt-4o',
+    'o3',
+    'deepseek-reasoner',
+    'claude-sonnet-4-6',
+    'my-gpt-6.2-sol',
+    'openai/my-gpt-6.2-sol',
+    'gpt-6.2-sol/',
+    ''
+  ])('delivers top-level instructions for %j', (modelId) => {
+    const options = optionsWith()
+    applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', { ...target, modelId })
+    expect(options.providerOptions?.openai).toEqual(legacyOptions)
+  })
+
+  it.each([
+    ['openai', developerOptions],
+    ['azure-responses', developerOptions],
+    ['cherryin', developerOptions],
+    ['newapi', developerOptions],
+    ['aihubmix', developerOptions],
+    ['open-responses', legacyOptions],
+    ['xai-responses', legacyOptions],
+    ['dmxapi', legacyOptions],
+    ['gateway', legacyOptions],
+    ['openai-chat', legacyOptions],
+    ['azure', legacyOptions],
+    ['openai-compatible', legacyOptions]
+  ])('uses the expected GPT-6.2 instructions delivery for %s', (providerId, expected) => {
+    const options = optionsWith()
+    applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', { ...target, providerId })
+    expect(options.providerOptions?.openai).toEqual(expected)
+  })
+
+  it.each([
+    [OPENAI_CODEX_PROVIDER_ID, legacyOptions],
+    ['openai', developerOptions]
+  ])('uses the expected GPT-6.2 instructions delivery for actualProviderId %s', (actualProviderId, expected) => {
+    const options = optionsWith()
+    applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', {
+      ...target,
+      actualProviderId
+    })
+    expect(options.providerOptions?.openai).toEqual(expected)
+  })
+
+  it('delivers top-level instructions for GPT-6.2 utility tasks', () => {
+    const options = optionsWith()
+    applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', {
+      ...target,
+      utilityTask: true
+    })
+    expect(options.providerOptions?.openai).toEqual(legacyOptions)
+  })
+
+  it.each(['USER-SET', ''])('preserves explicit GPT-6.2 instructions %j', (instructions) => {
+    const options = optionsWith({ openai: { instructions } })
+    applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', target)
+    expect(options.providerOptions?.openai).toEqual({ instructions })
+  })
+
+  it('overrides the GPT-6.2 system message mode when instructions are absent', () => {
+    const options = optionsWith({ openai: { systemMessageMode: 'remove' } })
+    applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', target)
+    expect(options.providerOptions?.openai).toEqual(developerOptions)
+  })
+
+  it('removes null GPT-6.2 instructions from the provider namespace', () => {
+    const options = optionsWith({ openai: { instructions: null } })
+    applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', target)
+    expect(options.providerOptions?.openai).toEqual({ systemMessageMode: 'developer' })
+    expect(Object.hasOwn(options.providerOptions?.openai ?? {}, 'instructions')).toBe(false)
+  })
+
+  it('preserves sibling options while setting the GPT-6.2 system message mode', () => {
+    const options = optionsWith({ openai: { reasoningEffort: 'low', promptCacheKey: 'user-key' } })
+    applyResponsesInstructions(options, 'SYS', ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', target)
+    expect(options.providerOptions?.openai).toEqual({
+      reasoningEffort: 'low',
+      promptCacheKey: 'user-key',
+      systemMessageMode: 'developer'
+    })
   })
 })
 
@@ -3019,6 +3754,82 @@ describe('resolveTools fs_read gating', () => {
       false
     )
     expect(tools?.[FS_READ_TOOL_NAME]).toBeDefined()
+  })
+})
+
+describe('assistant render_ui selection', () => {
+  const offered = async (request: Parameters<typeof resolveTools>[0], assistant = makeAssistant()) => {
+    const { tools, deferredEntries } = await resolveTools(request, assistant, makeModel(), false, [])
+    return {
+      inline: Object.keys(tools ?? {}),
+      deferred: deferredEntries.map((entry) => entry.name)
+    }
+  }
+
+  beforeEach(() => {
+    registry.register(createGenUiToolEntry())
+    preferenceGetMock.mockImplementation((key) => key === 'chat.gen_ui.enabled')
+  })
+  afterEach(() => {
+    registry.deregister('render_ui')
+    registry.deregister(FS_READ_TOOL_NAME)
+  })
+
+  // Catches the switch being ignored, or the tool hidden behind tool_search where models never call it unasked.
+  it('offers render_ui inline in conversations while the switch is on', async () => {
+    expect(await offered({ conversation: CONVERSATION })).toEqual({ inline: ['render_ui'], deferred: [] })
+
+    preferenceGetMock.mockReturnValue(false)
+    expect((await offered({ conversation: CONVERSATION })).inline).not.toContain('render_ui')
+  })
+
+  // Catches render_ui moving behind tool_search once enough other tools are deferred.
+  it('keeps render_ui inline while large tools are deferred', async () => {
+    const large = Array.from({ length: 5 }, (_, index) => `test_large_${index}`)
+    const description = Array.from({ length: 3000 }, (_, word) => `word${word}`).join(' ')
+    for (const name of large) {
+      registry.register({
+        name,
+        namespace: 'test',
+        description: name,
+        defer: 'auto',
+        tool: { description, inputSchema: z.object({}) }
+      })
+    }
+    try {
+      const { inline, deferred } = await offered({ conversation: CONVERSATION })
+      expect(deferred).toEqual(large)
+      expect(inline).toContain('render_ui')
+    } finally {
+      for (const name of large) registry.deregister(name)
+    }
+  })
+
+  it('withholds render_ui from requests outside a conversation', async () => {
+    expect((await offered({ conversation: { id: 'temporary' } })).inline).not.toContain('render_ui')
+    expect((await offered({ conversation: CONVERSATION }, null as never)).inline).not.toContain('render_ui')
+  })
+
+  // Catches a one-shot selection action drawing a form whose Button can never send.
+  it('withholds render_ui from a one-shot window', async () => {
+    expect((await offered({ conversation: CONVERSATION, oneShot: true })).inline).not.toContain('render_ui')
+  })
+
+  // Catches render_ui keeping a lone fs_read alive: its short note is never offloaded, so fs_read has nothing to read.
+  it('still drops an fs_read whose only companion is render_ui', async () => {
+    registry.register(createFsReadToolEntry())
+    const { tools } = await resolveTools(
+      { conversation: CONVERSATION },
+      makeAssistant(),
+      makeModel(),
+      false,
+      [],
+      undefined,
+      undefined,
+      false,
+      true
+    )
+    expect(Object.keys(tools ?? {})).toEqual(['render_ui'])
   })
 })
 

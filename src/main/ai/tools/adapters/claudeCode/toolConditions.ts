@@ -83,7 +83,9 @@ export function resolveDisallowedTools(
   }
 
   for (const toolName of userDisabled) {
-    if (toolName.startsWith('mcp__') && !registeredToolNames.has(toolName)) blocked.add(toolName)
+    if ((toolName === 'PowerShell' || toolName.startsWith('mcp__')) && !registeredToolNames.has(toolName)) {
+      blocked.add(toolName)
+    }
   }
 
   return [...blocked]

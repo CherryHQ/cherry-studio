@@ -1,3 +1,4 @@
+import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -27,7 +28,6 @@ import type { AuthConfig } from '@shared/data/types/provider'
 
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
-import { customFetch } from '../../utils/customFetch'
 import { splitParamValues } from '../../utils/imageOptions'
 import { resolveImageTransport } from '../custom/imageTransportRegistry'
 import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvider'
@@ -97,7 +97,81 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/**
+ * The shared tail of providerToAiSdkConfig wraps the proxy-aware customFetch
+ * with the reasoning-parameter fallback (#24593), so `settings.fetch` is never
+ * identical to customFetch anymore. Assert delegation instead: a passthrough
+ * request (200, no reasoning fields) must still land on net.fetch, Chromium's
+ * proxy-aware stack.
+ */
+async function expectFetchDelegatesToCustomFetch(fetchFn: unknown) {
+  expect(fetchFn).toEqual(expect.any(Function))
+  vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+  await (fetchFn as typeof fetch)('https://example.com/v1/chat/completions', { method: 'POST', body: '{}' })
+  expect(net.fetch).toHaveBeenCalled()
+}
+
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
+  it.each([
+    { host: 'api.groq.com', implicitEndpoint: false },
+    { host: 'api.groq.com', implicitEndpoint: true },
+    { host: 'api.groq.com.example.test', implicitEndpoint: false },
+    { host: 'api.groq.com.example.test', implicitEndpoint: true }
+  ])(
+    'serializes reasoning history for $host with implicit endpoint=$implicitEndpoint',
+    async ({ host, implicitEndpoint }) => {
+      const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      const provider = makeProvider({
+        id: 'custom-openai',
+        ...(!implicitEndpoint && { defaultChatEndpoint: endpoint }),
+        endpointConfigs: { [endpoint]: { baseUrl: `https://${host}/openai/v1` } }
+      })
+      const configuredModel = makeModel({ providerId: provider.id, apiModelId: 'test-model' })
+      const resolvedEndpoint = resolveEffectiveEndpoint(provider, configuredModel)
+      const { sdkConfig: config } = await resolveSdkConfig(provider, configuredModel, resolvedEndpoint)
+      expect(config.providerId).toBe('openai-compatible')
+      if (config.providerId !== 'openai-compatible') throw new Error('Expected Chat Completions adapter')
+      let messages: unknown[] | undefined
+      let requestUrl: string | undefined
+      const model = createOpenAICompatible({
+        ...(config.providerSettings as OpenAICompatibleProviderSettings),
+        fetch: async (url, init) => {
+          requestUrl = String(url)
+          messages = JSON.parse(String(init?.body)).messages
+          throw new Error('request captured')
+        }
+      }).languageModel(config.modelId)
+
+      await expect(
+        model.doGenerate({
+          prompt: [
+            { role: 'user', content: [{ type: 'text', text: 'Earlier prompt' }] },
+            { role: 'assistant', content: [{ type: 'text', text: 'Previous answer' }] },
+            { role: 'user', content: [{ type: 'text', text: 'Follow-up' }] },
+            {
+              role: 'assistant',
+              content: [
+                { type: 'reasoning', text: 'Previous reasoning' },
+                { type: 'text', text: 'Second answer' }
+              ]
+            },
+            { role: 'user', content: [{ type: 'text', text: 'Another question' }] }
+          ]
+        })
+      ).rejects.toThrow('request captured')
+      expect(requestUrl).toBe(`https://${host}/openai/v1/chat/completions`)
+      expect(messages?.[1]).toMatchObject({ role: 'assistant', content: 'Previous answer' })
+      expect(messages?.[3]).toMatchObject({ role: 'assistant', content: 'Second answer' })
+      if (host === 'api.groq.com') {
+        expect(messages?.[1]).not.toHaveProperty('reasoning_content')
+        expect(messages?.[3]).not.toHaveProperty('reasoning_content')
+      } else {
+        expect(messages?.[1]).toHaveProperty('reasoning_content', '')
+        expect(messages?.[3]).toHaveProperty('reasoning_content', 'Previous reasoning')
+      }
+    }
+  )
+
   it.each([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])(
     'passes managed Cherry Cloud %s models to its credential-free transport',
     async (endpointType) => {
@@ -871,7 +945,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.baseURL).toBe('https://proxy.example.com/openai')
       expect(settings.apiVersion).toBe('2024-10-21')
       expect(settings.useDeploymentBasedUrls).toBe(true)
-      expect(settings.fetch).toBe(customFetch)
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
   })
 
@@ -1543,11 +1617,82 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.apiKey).toBeUndefined()
       expect(resolveApiKeyMock).not.toHaveBeenCalled()
       // Still defaulted to the proxy-aware fetch by the shared tail of providerToAiSdkConfig.
-      expect(settings.fetch).toBe(customFetch)
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
   })
 
   describe('generic / openai-compatible fallback', () => {
+    it.each([
+      [
+        'https://generativelanguage.googleapis.com/v1beta/',
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+      ],
+      [
+        'https://generativelanguage.googleapis.com/v1beta/openai/',
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+      ],
+      [
+        'https://generativelanguage.googleapis.com/v1beta#',
+        'https://generativelanguage.googleapis.com/v1beta/chat/completions'
+      ],
+      [
+        'https://generativelanguage.googleapis.com/v1beta# ',
+        'https://generativelanguage.googleapis.com/v1beta/chat/completions'
+      ],
+      ['https://relay.example/v1beta/', 'https://relay.example/v1beta/chat/completions']
+    ])('sends chat configured at %s to the corresponding OpenAI-compatible endpoint', async (baseUrl, expectedUrl) => {
+      vi.mocked(net.fetch).mockImplementation(async (input) =>
+        String(input) === expectedUrl
+          ? Response.json({
+              id: 'chatcmpl-fixture',
+              created: 0,
+              model: 'gemini-flash',
+              choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+            })
+          : Response.json(
+              { error: { message: `Invalid URL (POST ${new URL(String(input)).pathname})` } },
+              { status: 404 }
+            )
+      )
+      const provider = makeProvider({
+        id: 'custom-gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-gemini',
+        apiModelId: 'gemini-flash',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      const config = await providerToAiSdkConfig(provider, model)
+      expect(config.providerId).toBe('openai-compatible')
+      const result = await createOpenAICompatible(config.providerSettings as OpenAICompatibleProviderSettings)
+        .chatModel('gemini-flash')
+        .doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'Say OK' }] }] })
+
+      expect(result.content).toContainEqual({ type: 'text', text: 'OK' })
+      expect(vi.mocked(net.fetch).mock.calls.map(([url]) => String(url))).toEqual([expectedUrl])
+    })
+
+    it('keeps the native Gemini endpoint at v1beta', async () => {
+      const baseUrl = 'https://generativelanguage.googleapis.com/v1beta'
+      const provider = makeProvider({
+        id: 'custom-gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl, adapterFamily: 'google' }
+        }
+      })
+      const model = makeModel({ providerId: provider.id, endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT] })
+
+      const config = await providerToAiSdkConfig(provider, model)
+
+      expect(config.providerId).toBe('google')
+      expect(config.providerSettings).toMatchObject({ baseURL: baseUrl })
+    })
+
     it('adds X-App-URL to TokenDance chat request headers', async () => {
       const provider = makeProvider({
         id: 'tokendance',
@@ -1623,8 +1768,8 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.apiKey).toBe('sk-test-key')
       expect(settings.name).toBeUndefined()
       // A builder that installs no fetch of its own must default to the proxy-aware customFetch
-      // (the `settings.fetch ??= customFetch` in providerToAiSdkConfig — the point of this path).
-      expect(settings.fetch).toBe(customFetch)
+      // (the fetch-defaulting tail of providerToAiSdkConfig — the point of this path).
+      await expectFetchDelegatesToCustomFetch(settings.fetch)
     })
 
     it('routes a preset-derived DashScope instance (UUID id) through DashScope config', async () => {

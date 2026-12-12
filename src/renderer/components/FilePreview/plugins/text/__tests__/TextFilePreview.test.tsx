@@ -49,7 +49,12 @@ describe('TextFilePreview', () => {
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
-        fs: { readText: mocks.readText }
+        ipcApi: {
+          request: async (route: string, input: { path: string; detectEncoding?: boolean }) => {
+            if (route !== 'file.read_text' || !input.detectEncoding) throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await mocks.readText(input.path) }
+          }
+        }
       }
     })
   })

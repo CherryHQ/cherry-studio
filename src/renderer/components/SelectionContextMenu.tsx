@@ -156,7 +156,7 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
       if (quoteTopicId && sourceMessageId) {
         void EventEmitter.emit(EVENT_NAMES.INSERT_COMPOSER_QUOTE, { topicId: quoteTopicId, text, sourceMessageId })
       } else {
-        void window.api.quoteToMainWindow(text)
+        void ipcApi.request('window.main.quote', text)
       }
     },
     [quoteTopicId]

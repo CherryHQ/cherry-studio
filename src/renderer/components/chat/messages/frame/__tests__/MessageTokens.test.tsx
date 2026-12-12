@@ -191,7 +191,10 @@ describe('MessageTokens', () => {
     expect(screen.getByRole('button', { name: '3.3K Tokens' })).toBeInTheDocument()
   })
 
-  it('retains billed usage without showing generation speed for a marker-only reply', () => {
+  it.each([
+    ['marker-only reply', [{ type: 'step-start' }]],
+    ['reasoning-only reply', [{ type: 'reasoning', text: 'I should check the source.', state: 'done' }]]
+  ] as const)('retains billed usage without showing generation speed for a %s', (_scenario, parts) => {
     const message = createMessage('assistant', {
       inputTokens: 36_430,
       outputTokens: 8192,
@@ -200,7 +203,7 @@ describe('MessageTokens', () => {
       providerPerformance: { measuredOutputTokens: 8192, generationDurationMs: 142 },
       runtimeTiming: { startedAt: 1_000, completedAt: 81_800, spans: [] }
     })
-    renderWithProvider(message, 'chat', [{ type: 'step-start' }])
+    renderWithProvider(message, 'chat', [...parts])
 
     expect(screen.getByRole('button', { name: '44.6K Tokens' })).toBeInTheDocument()
     openDetails()

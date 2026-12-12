@@ -56,6 +56,10 @@ interface ExtendedAssistantMessage extends ChatCompletionAssistantMessageParam {
   reasoning_details?: JSONValue[]
 }
 
+function hasBase64PdfHeader(data: string): boolean {
+  return Buffer.from(data.trimStart().slice(0, 16), 'base64').toString('latin1', 0, 5) === '%PDF-'
+}
+
 /**
  * OpenAI Message Converter
  *
@@ -161,11 +165,20 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
           }
           const fileData = part.file.file_data
           const parsed = parseDataUrl(fileData)
-          const mediaType = parsed?.mediaType ?? mime.getType(part.file.filename ?? '') ?? 'application/octet-stream'
+          const declaredMediaType = parsed?.mediaType ?? mime.getType(part.file.filename ?? '')
+          // AI SDK's splitDataUrl overwrites part.mediaType with '' when a data URL omits it;
+          // only backfill PDF when the base64 payload itself carries a %PDF- header.
+          const isSniffedPdfDataUrl =
+            parsed !== null &&
+            !parsed.mediaType &&
+            parsed.isBase64 &&
+            (declaredMediaType === null || declaredMediaType === 'application/pdf') &&
+            hasBase64PdfHeader(parsed.data)
+          const mediaType = declaredMediaType ?? (isSniffedPdfDataUrl ? 'application/pdf' : 'application/octet-stream')
           let url = fileData
           if (parsed === null) {
             url = `data:${mediaType};base64,${fileData}`
-          } else if (parsed.mediaType === 'application/pdf') {
+          } else if (parsed.mediaType === 'application/pdf' || isSniffedPdfDataUrl) {
             const mediaTypeEnd = fileData.search(/[;,]/)
             if (fileData.slice(0, mediaTypeEnd) !== 'data:application/pdf') {
               url = `data:application/pdf${fileData.slice(mediaTypeEnd)}`

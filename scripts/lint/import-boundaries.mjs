@@ -93,18 +93,217 @@ const BAN_WEB_SEARCH_INTERNALS = {
   message: 'Use the public @cherrystudio/web-search entries instead of importing package internals.'
 }
 
+const BAN_ACP_SDK = {
+  group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
+  message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
+}
+
+const BAN_VERIFIED_STORAGE_UNLINK = {
+  regex: '(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$',
+  message: 'Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC.'
+}
+
+const BAN_RENDERER_CHECKPOINT = {
+  regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
+  message: 'Renderer code must not import internal harness checkpoint schemas.'
+}
+
+const BAN_PLUGIN_MAIN_CONTRACTS = {
+  group: [
+    '@cherrystudio/plugin-sdk/src/**',
+    '@cherrystudio/plugin-sdk/dist/**',
+    '@cherrystudio/protocol/src/**',
+    '@cherrystudio/protocol/dist/**',
+    '@cherrystudio/protocol/ui/**'
+  ],
+  message:
+    'Main process must import only public non-UI contracts from @cherrystudio/plugin-sdk or @cherrystudio/protocol/domain/*.'
+}
+
+function regexNotWord(word) {
+  const alts = [`[^${word[0]}/][^/]*`]
+  for (let i = 1; i < word.length; i++) {
+    alts.push(`${word.slice(0, i)}(?:[^${word[i]}/][^/]*)?`)
+  }
+  alts.push(`${word}[^/]+`)
+  return `(?:${alts.join('|')})`
+}
+
+const NOT_SDK_PLUGIN_REGEX = `^@cherrystudio/plugin-${regexNotWord('sdk')}(?:/|$)`
+const NOT_SDK_AND_NOT_CONTRACT_PLUGIN_REGEX = `^@cherrystudio/plugin-${regexNotWord('sdk')}(?:/(?:${regexNotWord('contract')}(?:/.*)?|contract/.*))?$`
+
+const BAN_CONCRETE_PLUGINS_IN_MAIN = [
+  {
+    regex: NOT_SDK_PLUGIN_REGEX,
+    message:
+      'Core main code must not import concrete plugins directly. Register built-ins only in src/main/services/plugins/registerBuiltinPlugins.ts.'
+  },
+  {
+    regex: '^(?:(?:\\.\\./){2,})?plugins/',
+    message:
+      'Core main code must not import from workspace plugins/* directly. Register built-ins only in src/main/services/plugins/registerBuiltinPlugins.ts.'
+  }
+]
+
+const BAN_PLUGIN_SERVER_IN_RENDERER = {
+  group: [
+    '@cherrystudio/plugin-sdk/src/**',
+    '@cherrystudio/plugin-sdk/dist/**',
+    '@cherrystudio/plugin-sdk/server',
+    '@cherrystudio/plugin-sdk/server/**'
+  ],
+  message: 'Renderer code must import only @cherrystudio/plugin-sdk or @cherrystudio/plugin-sdk/ui.'
+}
+
+const BAN_CONCRETE_PLUGINS_IN_RENDERER = [
+  {
+    regex: NOT_SDK_PLUGIN_REGEX,
+    message:
+      'Core renderer code must not import concrete plugins directly. Register built-ins only in src/renderer/services/plugins/registerBuiltinUiPlugins.ts.'
+  },
+  {
+    regex: '^(?:(?:\\.\\./){2,})?plugins/',
+    message:
+      'Core renderer code must not import from workspace plugins/* directly. Register built-ins only in src/renderer/services/plugins/registerBuiltinUiPlugins.ts.'
+  }
+]
+
 const workspaceImportPatterns = [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS]
-const rendererImportPatterns = [
+
+const PLUGIN_ISOLATION_MESSAGE =
+  'Plugins are physically isolated from host internals and sibling implementations. Depend only on @cherrystudio/plugin-sdk public exports or @cherrystudio/plugin-*/contract.'
+
+const PLUGIN_COMMON_ISOLATION_PATTERNS = [
+  ...workspaceImportPatterns,
+  {
+    group: [
+      '@main',
+      '@main/**',
+      '@renderer',
+      '@renderer/**',
+      '@data',
+      '@data/**',
+      '@application',
+      '@logger',
+      '@shared',
+      '@shared/**',
+      'electron',
+      'better-sqlite3',
+      'drizzle-orm',
+      'drizzle-orm/**',
+      '**/src/main/**',
+      '**/src/renderer/**',
+      '**/src/shared/**',
+      '**/src/preload/**',
+      '@cherrystudio/protocol',
+      '@cherrystudio/protocol/**',
+      '@cherrystudio/plugin-sdk/src/**',
+      '@cherrystudio/plugin-sdk/dist/**'
+    ],
+    message: PLUGIN_ISOLATION_MESSAGE
+  },
+  {
+    regex: NOT_SDK_AND_NOT_CONTRACT_PLUGIN_REGEX,
+    message: PLUGIN_ISOLATION_MESSAGE
+  },
+  {
+    regex: '^(?:(?:\\.\\./){2,})?plugins/',
+    message: 'Plugins must not import sibling plugins via relative paths.'
+  }
+]
+
+const PLUGIN_CONTRACT_SHARED_BAN = {
+  group: [
+    'node:*',
+    'react',
+    'react-dom',
+    '@cherrystudio/ui',
+    '@cherrystudio/ui/**',
+    '@cherrystudio/plugin-sdk/server',
+    '@cherrystudio/plugin-sdk/server/**',
+    '@cherrystudio/plugin-sdk/ui',
+    '@cherrystudio/plugin-sdk/ui/**',
+    'electron'
+  ],
+  message:
+    'Contract and shared plugin modules must stay runtime-neutral (no Node, React, UI, server/ui SDK, or Electron imports).'
+}
+
+const PLUGIN_SERVER_BAN = {
+  group: [
+    'react',
+    'react-dom',
+    '@cherrystudio/ui',
+    '@cherrystudio/ui/**',
+    '@pierre/diffs',
+    '@pierre/diffs/**',
+    '@cherrystudio/plugin-sdk/ui',
+    '@cherrystudio/plugin-sdk/ui/**',
+    '@cherrystudio/protocol/ui/**'
+  ],
+  message: 'Server plugin code must not import React, UI, diff renderer, or UI protocol packages.'
+}
+
+const PLUGIN_SERVER_CHILD_PROCESS_PATHS = [
+  {
+    name: 'node:child_process',
+    importNames: ['exec', 'execSync'],
+    message: 'Use execFile or spawn with explicit argument arrays instead of shell-interpolated exec/execSync.'
+  },
+  {
+    name: 'child_process',
+    importNames: ['exec', 'execSync'],
+    message: 'Use execFile or spawn with explicit argument arrays instead of shell-interpolated exec/execSync.'
+  }
+]
+
+const PLUGIN_UI_BAN = {
+  group: [
+    'node:*',
+    'child_process',
+    'fs',
+    'path',
+    'electron',
+    'zod',
+    'zod/**',
+    '@cherrystudio/sandbox',
+    '@cherrystudio/sandbox/**',
+    '@cherrystudio/plugin-sdk/server',
+    '@cherrystudio/plugin-sdk/server/**',
+    '../server',
+    '../server/**',
+    '../../server',
+    '../../server/**'
+  ],
+  allowTypeImports: true,
+  message: 'Plugin UI code must not import Node, server entries, sandbox, or Zod runtime into Renderer bundles.'
+}
+
+const baseRendererImportPatterns = [
   ...workspaceImportPatterns,
   {
     group: ['@shared/ipc/schemas', '@shared/ipc/schemas/*'],
     allowTypeImports: true,
     message:
       'Renderer may only `import type` from @shared/ipc/schemas — a value import pulls the entire zod schema set into the renderer bundle.'
-  }
+  },
+  BAN_PLUGIN_SERVER_IN_RENDERER
 ]
-const mainImportPatterns = [...workspaceImportPatterns, BAN_RENDERER_FROM_MAIN, BAN_DRIZZLE_MIGRATOR]
-const utilityImportPatterns = [BAN_WEB_SEARCH_INTERNALS, BAN_RENDERER_FROM_MAIN, BAN_DRIZZLE_MIGRATOR]
+const rendererImportPatterns = [...baseRendererImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_RENDERER]
+const baseMainImportPatterns = [
+  ...workspaceImportPatterns,
+  BAN_RENDERER_FROM_MAIN,
+  BAN_DRIZZLE_MIGRATOR,
+  BAN_PLUGIN_MAIN_CONTRACTS
+]
+const mainImportPatterns = [...baseMainImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_MAIN]
+const utilityImportPatterns = [
+  BAN_WEB_SEARCH_INTERNALS,
+  BAN_RENDERER_FROM_MAIN,
+  BAN_DRIZZLE_MIGRATOR,
+  BAN_PLUGIN_MAIN_CONTRACTS,
+  ...BAN_CONCRETE_PLUGINS_IN_MAIN
+]
 
 // File preview is a portable package: host-app modules are off-limits to its source.
 const FILE_PREVIEW_HOST_IMPORTS = [
@@ -236,6 +435,14 @@ const UTILITY_CHILD_ZONE = {
   message:
     'Utility-process child code runs without the main process singletons. Use the child runtime (serveUtilityProcess) and the protocol layer instead; keep host-only code out of the entry graph.'
 }
+const MAIN_DATA_TEST_FILES = ['src/main/data/**/*.test.*', 'src/main/data/**/__tests__/**']
+const DATA_AI_DEVIATION_FILE = 'src/main/data/api/handlers/agentSessionMessages.ts'
+const DATA_BELOW_AI_ZONE = {
+  target: 'src/main/data',
+  from: 'src/main/ai',
+  message:
+    'data/ sits below ai/ and must not import it; move the module down into data/, utils/ or @shared. architecture/main-process.md §3.'
+}
 // Resolved against the node project: tsconfig.web.json maps @logger / @data/* to renderer files.
 const mainBoundarySettings = {
   'import-x/resolver-next': [
@@ -276,7 +483,7 @@ export const overrides = [
       'eslint/no-restricted-imports': [
         'error',
         {
-          patterns: [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS]
+          patterns: [...workspaceImportPatterns, BAN_PLUGIN_SERVER_IN_RENDERER, ...BAN_CONCRETE_PLUGINS_IN_RENDERER]
         }
       ]
     }
@@ -307,6 +514,23 @@ export const overrides = [
     rules: {
       'eslint/no-restricted-imports': ['error', { patterns: utilityImportPatterns }],
       'import-boundaries/no-restricted-paths': ['error', { basePath: ROOT_DIR, zones: [UTILITY_CHILD_ZONE] }]
+    }
+  },
+  {
+    files: ['src/main/data/**/*.{ts,tsx,js,jsx}'],
+    excludeFiles: [...MAIN_DATA_TEST_FILES, DATA_AI_DEVIATION_FILE],
+    rules: {
+      'import-boundaries/no-restricted-paths': ['error', { basePath: ROOT_DIR, zones: [DATA_BELOW_AI_ZONE] }]
+    }
+  },
+  {
+    // Tracked deviation (architecture/main-process.md §7): history-action eligibility needs the runtime driver registry.
+    files: [DATA_AI_DEVIATION_FILE],
+    rules: {
+      'import-boundaries/no-restricted-paths': [
+        'error',
+        { basePath: ROOT_DIR, zones: [{ ...DATA_BELOW_AI_ZONE, except: ['./agentSession/fork/index.ts'] }] }
+      ]
     }
   },
   {
@@ -630,13 +854,7 @@ export const overrides = [
       'no-restricted-imports': [
         'error',
         {
-          patterns: [
-            ...rendererImportPatterns,
-            {
-              regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
-              message: 'Renderer code must not import internal harness checkpoint schemas.'
-            }
-          ]
+          patterns: [...rendererImportPatterns, BAN_RENDERER_CHECKPOINT]
         }
       ]
     },
@@ -654,17 +872,16 @@ export const overrides = [
         {
           patterns: [
             ...workspaceImportPatterns,
-            {
-              regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
-              message: 'Renderer code must not import internal harness checkpoint schemas.'
-            }
+            BAN_PLUGIN_SERVER_IN_RENDERER,
+            ...BAN_CONCRETE_PLUGINS_IN_RENDERER,
+            BAN_RENDERER_CHECKPOINT
           ]
         }
       ]
     }
   },
   {
-    files: ['src/renderer/pages/code/**/*.{ts,tsx}'],
+    files: ['src/renderer/pages/localAgents/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -676,10 +893,7 @@ export const overrides = [
                 '^@cherrystudio/agent-runtime-[^/]+(?:$|/(?:launcher|app-server-client|installer|terminal|v1|v2)(?:/|$))',
               message: "Use the package's browser-safe /cli declarations."
             },
-            {
-              regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
-              message: 'Renderer code must not import internal harness checkpoint schemas.'
-            }
+            BAN_RENDERER_CHECKPOINT
           ]
         }
       ]
@@ -688,9 +902,9 @@ export const overrides = [
   },
   {
     files: [
-      'src/renderer/pages/code/**/*.test.{ts,tsx}',
-      'src/renderer/pages/code/**/__tests__/**/*.{ts,tsx}',
-      'src/renderer/pages/code/**/__mocks__/**/*.{ts,tsx}',
+      'src/renderer/pages/localAgents/**/*.test.{ts,tsx}',
+      'src/renderer/pages/localAgents/**/__tests__/**/*.{ts,tsx}',
+      'src/renderer/pages/localAgents/**/__mocks__/**/*.{ts,tsx}',
       'src/shared/ai/localAgent.ts'
     ],
     rules: {
@@ -699,15 +913,14 @@ export const overrides = [
         {
           patterns: [
             ...workspaceImportPatterns,
+            BAN_PLUGIN_SERVER_IN_RENDERER,
+            ...BAN_CONCRETE_PLUGINS_IN_RENDERER,
             {
               regex:
                 '^@cherrystudio/agent-runtime-[^/]+(?:$|/(?:launcher|app-server-client|installer|terminal|v1|v2)(?:/|$))',
               message: "Use the package's browser-safe /cli declarations."
             },
-            {
-              regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
-              message: 'Renderer code must not import internal harness checkpoint schemas.'
-            }
+            BAN_RENDERER_CHECKPOINT
           ]
         }
       ]
@@ -715,7 +928,7 @@ export const overrides = [
   },
   {
     files: [
-      'src/main/services/codeCli/{LocalAgentInstallService,installRecipe,installPolicy,installBinary,uninstall}.ts'
+      'src/main/services/cliHost/{LocalAgentInstallService,installRecipe,installPolicy,installBinary,uninstall}.ts'
     ],
     rules: {
       'no-restricted-imports': [
@@ -888,7 +1101,7 @@ export const overrides = [
   {
     files: [
       'src/main/ai/agentSession/childTimelines.ts',
-      'src/main/ai/agentSession/childArchive.ts',
+      'src/main/data/services/agentSessionChildArchive.ts',
       'src/main/ai/agentSession/fork/readHistoryActions.ts',
       'src/main/data/api/handlers/agentSessionMessages.ts',
       'src/main/ai/messages/ProjectionSubscriptions.ts'
@@ -909,6 +1122,13 @@ export const overrides = [
               regex: '.*',
               importNames: ['application', 'runtimeDriverRegistry', 'createPiDurableRuntime', 'openDurableStorage'],
               message: 'History readers receive only the read capability.'
+            }
+          ],
+          paths: [
+            {
+              name: '@main/ai/agentSession/fork',
+              allowImportNames: ['readHistoryActions'],
+              message: 'The data/ → ai/ deviation covers only readHistoryActions. architecture/main-process.md §7.'
             }
           ]
         }
@@ -1162,6 +1382,143 @@ export const overrides = [
               message: 'Subscribe to execution snapshots and text appends through the overlay.'
             }
           ]
+        }
+      ]
+    }
+  },
+  {
+    files: ['src/main/services/plugins/registerBuiltinPlugins.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [...baseMainImportPatterns, BAN_ACP_SDK, BAN_VERIFIED_STORAGE_UNLINK]
+        }
+      ]
+    }
+  },
+  {
+    files: ['src/renderer/services/plugins/registerBuiltinUiPlugins.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [...baseRendererImportPatterns, BAN_RENDERER_CHECKPOINT]
+        }
+      ]
+    }
+  },
+  {
+    files: ['plugins/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: PLUGIN_COMMON_ISOLATION_PATTERNS
+        }
+      ],
+      'no-restricted-properties': [
+        'error',
+        ...structuredCloneProperties,
+        {
+          object: 'window',
+          property: 'api',
+          message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.api.'
+        },
+        {
+          object: 'window',
+          property: 'electron',
+          message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.electron.'
+        }
+      ]
+    }
+  },
+  {
+    files: ['packages/protocol/src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**', '!./*', '!./**', '!../*', '!../**'],
+              message: 'packages/protocol must stay a zero-dependency leaf contract package (relative imports only).'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    files: ['plugins/*/src/contract/**/*.{ts,tsx}', 'plugins/*/src/shared/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [...PLUGIN_COMMON_ISOLATION_PATTERNS, PLUGIN_CONTRACT_SHARED_BAN]
+        }
+      ]
+    }
+  },
+  {
+    files: ['packages/plugin-sdk/src/shared/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [...workspaceImportPatterns, PLUGIN_CONTRACT_SHARED_BAN]
+        }
+      ]
+    }
+  },
+  {
+    files: ['plugins/*/src/server/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: PLUGIN_SERVER_CHILD_PROCESS_PATHS,
+          patterns: [...PLUGIN_COMMON_ISOLATION_PATTERNS, PLUGIN_SERVER_BAN]
+        }
+      ]
+    }
+  },
+  {
+    files: ['packages/plugin-sdk/src/server/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: PLUGIN_SERVER_CHILD_PROCESS_PATHS,
+          patterns: [...workspaceImportPatterns, PLUGIN_SERVER_BAN]
+        }
+      ]
+    }
+  },
+  {
+    env: {
+      browser: true
+    },
+    files: ['plugins/*/src/ui/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [...PLUGIN_COMMON_ISOLATION_PATTERNS, PLUGIN_UI_BAN]
+        }
+      ]
+    }
+  },
+  {
+    env: {
+      browser: true
+    },
+    files: ['packages/plugin-sdk/src/ui/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [...workspaceImportPatterns, PLUGIN_UI_BAN]
         }
       ]
     }

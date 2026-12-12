@@ -11,7 +11,16 @@ import { ChevronDown, Gauge, Zap } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, RadioGroup, RadioGroupItem, Slider } from '@cherrystudio/ui'
+import {
+  Button,
+  ControlRow,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  RadioGroup,
+  RadioGroupItem,
+  Slider
+} from '@cherrystudio/ui'
 import type { ThinkingOption } from '@renderer/types/reasoning'
 import { reasoningEffortLabel } from '@renderer/utils/reasoning'
 import { cn } from '@renderer/utils/style'
@@ -389,15 +398,15 @@ function ReasoningEffortSection({
             if (!disabled) onRadioValueChange(value)
           }}>
           {radioOptions.map((option) => (
-            <label
+            <ControlRow
               key={option.value}
               className={cn(
-                'flex h-8 items-center gap-2 rounded-sm px-2 text-xs',
-                disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-accent'
-              )}>
-              <RadioGroupItem value={option.value} size="sm" disabled={disabled || undefined} />
+                'min-h-8 rounded-sm px-2 py-2 text-xs',
+                disabled ? 'cursor-not-allowed opacity-60' : 'hover:bg-accent'
+              )}
+              control={<RadioGroupItem value={option.value} size="sm" disabled={disabled || undefined} />}>
               <span>{option.label}</span>
-            </label>
+            </ControlRow>
           ))}
         </RadioGroup>
       ) : null}
@@ -491,11 +500,7 @@ export function ModelSpeedControl({
           <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        side={side}
-        align="end"
-        sideOffset={8}
-        className="w-72 rounded-lg border-frame-border p-3 text-xs shadow-xl">
+      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
         {supportsReasoning || supportsFast ? (
           <ReasoningEffortSection
             supportsReasoning={supportsReasoning}
@@ -593,18 +598,20 @@ export function ModelSpeedControl({
               {displayedServiceTiers.map((tier) => {
                 const isUnsupportedStoredTier = tier === storedServiceTier && serviceTierDiffers
                 return (
-                  <label
+                  <ControlRow
                     key={tier}
                     className={cn(
-                      'flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors',
-                      isUnsupportedStoredTier ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-accent'
-                    )}>
-                    <RadioGroupItem
-                      value={tier}
-                      size="sm"
-                      disabled={isUnsupportedStoredTier}
-                      aria-label={t(SERVICE_TIER_LABEL_KEYS[tier])}
-                    />
+                      'min-h-8 rounded-md px-2 py-1 text-xs transition-colors',
+                      isUnsupportedStoredTier ? 'cursor-not-allowed opacity-60' : 'hover:bg-accent'
+                    )}
+                    control={
+                      <RadioGroupItem
+                        value={tier}
+                        size="sm"
+                        disabled={isUnsupportedStoredTier}
+                        aria-label={t(SERVICE_TIER_LABEL_KEYS[tier])}
+                      />
+                    }>
                     <span className="flex min-w-0 flex-col">
                       <span>{t(SERVICE_TIER_LABEL_KEYS[tier])}</span>
                       <span className="text-muted-foreground">{t(SERVICE_TIER_DESCRIPTION_KEYS[tier])}</span>
@@ -621,7 +628,7 @@ export function ModelSpeedControl({
                         </span>
                       ) : null}
                     </span>
-                  </label>
+                  </ControlRow>
                 )
               })}
             </RadioGroup>
@@ -689,11 +696,7 @@ export function ReasoningEffortControl({
           <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        side={side}
-        align="end"
-        sideOffset={8}
-        className="w-72 rounded-lg border-frame-border p-3 text-xs shadow-xl">
+      <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
         <ReasoningEffortSection
           supportsReasoning
           showEffortSlider={showEffortSlider}

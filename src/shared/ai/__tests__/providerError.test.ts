@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { SerializedError } from '../../types/error'
 import {
   getSafeProviderErrorMessage,
+  PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
   stripClaudeCodeRejectionPrefix
 } from '../providerError'
@@ -276,6 +277,27 @@ describe('llama.cpp context-size rejection', () => {
       statusCode: 400,
       providerErrorCategory: 'context_length'
     })
+  })
+})
+
+describe('stripClaudeCodeRejectionPrefix for proxy 413 errors', () => {
+  it.each([
+    'API Error: 400 ',
+    'api error: 400 ',
+    '400 ',
+    'API Error: Request rejected (400) · ',
+    'API Error: Request rejected (400) · 400 '
+  ])('cleans the synthetic %j prefix for the exact proxy error', (prefix) => {
+    expect(stripClaudeCodeRejectionPrefix(prefix + PROXY_413_ERROR_MESSAGE)).toBe(PROXY_413_ERROR_MESSAGE)
+  })
+
+  it.each([
+    'API Error: 400 Bad request',
+    '400 Bad request',
+    `API Error: 400 ${PROXY_413_ERROR_MESSAGE} extra`,
+    `API Error: 413 ${PROXY_413_ERROR_MESSAGE}`
+  ])('keeps %j intact', (message) => {
+    expect(stripClaudeCodeRejectionPrefix(message)).toBe(message)
   })
 })
 

@@ -244,6 +244,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '(?:llama-3-1-)?nemotron-(?:\\d+(?:-\\d+)*-)?(?:nano|super|ultra|lightning)' },
   { pattern: '^muse-glimmer' },
   // openai
+  { pattern: '^gpt-6[.-]3-astra(?:$|-)', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { pattern: '^gpt-6[.-]2-(?:astra|sol)(?:$|-)', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { pattern: '^gpt-6[.-]1-sol(?:$|-)', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { pattern: '^gpt-6-astra', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -277,6 +278,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '^fugu-(?:max|ultra(?:-v2)?)$', effort: ['high', 'xhigh', 'max'] },
   { pattern: '^namazu$', effort: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] },
   // stepfun
+  { pattern: '^step-5$', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { pattern: '^step-5-preview$', effort: ['low', 'medium', 'high'] },
   { pattern: 'step-3' },
   { pattern: 'step-r1-v-mini' },

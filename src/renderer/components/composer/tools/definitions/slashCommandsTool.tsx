@@ -26,6 +26,7 @@ import { type QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { findLocalPlanModeOption } from '@renderer/utils/agent/localAgentLabels'
 
 import { getBuiltinSlashCommands } from './agentSlashCommands'
+import { getLocalAgentSlashCommandUi, type LocalAgentSlashCommandIcon } from './localAgentSlashCommandPresentations'
 
 const SLASH_COMMAND_DESCRIPTION_KEYS: Record<string, string> = {
   '/clear': 'chat.input.slash_commands.commands.clear',
@@ -47,77 +48,22 @@ const PLAN_COMMAND_PRESENTATION = {
   icon: ClipboardList
 }
 
-const ANTIGRAVITY_COMMAND_PRESENTATION: Record<string, { title: string; description: string; icon: LucideIcon }> = {
-  '/agy-customizations': {
-    title: 'chat.input.slash_commands.antigravity.customizations_title',
-    description: 'chat.input.slash_commands.antigravity.customizations',
-    icon: Settings2
-  },
-  '/antigravity-guide': {
-    title: 'chat.input.slash_commands.antigravity.guide_title',
-    description: 'chat.input.slash_commands.antigravity.guide',
-    icon: BookOpen
-  },
-  '/boost': {
-    title: 'chat.input.slash_commands.antigravity.boost_title',
-    description: 'chat.input.slash_commands.antigravity.boost',
-    icon: Zap
-  },
-  '/browser': {
-    title: 'chat.input.slash_commands.antigravity.browser_title',
-    description: 'chat.input.slash_commands.antigravity.browser',
-    icon: Globe
-  },
-  '/btw': {
-    title: 'chat.input.slash_commands.antigravity.btw_title',
-    description: 'chat.input.slash_commands.antigravity.btw',
-    icon: MessageSquarePlus
-  },
-  '/compact': {
-    title: 'chat.input.slash_commands.antigravity.compact_title',
-    description: 'chat.input.slash_commands.commands.compact',
-    icon: Shrink
-  },
-  '/goal': {
-    title: 'chat.input.slash_commands.antigravity.goal_title',
-    description: 'chat.input.slash_commands.antigravity.goal',
-    icon: Target
-  },
-  '/grill-me': {
-    title: 'chat.input.slash_commands.antigravity.grill_me_title',
-    description: 'chat.input.slash_commands.antigravity.grill_me',
-    icon: MessagesSquare
-  },
-  '/learn': {
-    title: 'chat.input.slash_commands.antigravity.learn_title',
-    description: 'chat.input.slash_commands.antigravity.learn',
-    icon: Lightbulb
-  },
-  '/plan': {
-    ...PLAN_COMMAND_PRESENTATION,
-    description: 'chat.input.slash_commands.antigravity.plan'
-  },
-  '/run-workflow': {
-    title: 'chat.input.slash_commands.antigravity.workflow_title',
-    description: 'chat.input.slash_commands.antigravity.workflow',
-    icon: Workflow
-  },
-  '/schedule': {
-    title: 'chat.input.slash_commands.antigravity.schedule_title',
-    description: 'chat.input.slash_commands.antigravity.schedule',
-    icon: CalendarClock
-  },
-  '/swarm': {
-    title: 'chat.input.slash_commands.antigravity.swarm_title',
-    description: 'chat.input.slash_commands.antigravity.swarm',
-    icon: Network
-  },
-  '/teamwork': {
-    title: 'chat.input.slash_commands.antigravity.teamwork_title',
-    description: 'chat.input.slash_commands.antigravity.teamwork',
-    icon: UsersRound
-  }
-}
+const SLASH_COMMAND_ICONS = {
+  'book-open': BookOpen,
+  'calendar-clock': CalendarClock,
+  'clipboard-list': ClipboardList,
+  globe: Globe,
+  lightbulb: Lightbulb,
+  'message-square-plus': MessageSquarePlus,
+  'messages-square': MessagesSquare,
+  network: Network,
+  'settings-2': Settings2,
+  shrink: Shrink,
+  target: Target,
+  'users-round': UsersRound,
+  workflow: Workflow,
+  zap: Zap
+} as const satisfies Record<LocalAgentSlashCommandIcon, LucideIcon>
 
 export function getBuiltinSlashCommandDescriptionKey(command: string): string | undefined {
   return SLASH_COMMAND_DESCRIPTION_KEYS[command]
@@ -170,8 +116,10 @@ const slashCommandsTool = defineTool({
       createItems: (context) => {
         const { session, actions, t } = context
         const slashCommandsLabel = t('chat.input.slash_commands.title')
-        const isAntigravity = session?.localPermission?.presetId === 'antigravity-acp'
-        const localPlanMode = isAntigravity && findLocalPlanModeOption(session.localPermission?.mode)
+        const slashCommandUi = getLocalAgentSlashCommandUi(session?.localPermission?.presetId)
+        const hidePlanInRoot =
+          slashCommandUi?.hidePlanWhenModeTogglePresent === true &&
+          Boolean(findLocalPlanModeOption(session?.localPermission?.mode))
         // Prefer the live SDK catalog for this session (custom commands included); fall back to the
         // static builtin list before the runtime has reported one (e.g. first paint, no run yet).
         const liveCommands = session?.slashCommands?.length ? session.slashCommands : undefined
@@ -187,11 +135,18 @@ const slashCommandsTool = defineTool({
           const isBuiltin = !liveCommands || cmd.builtin === true
           const isGoal = cmd.command === '/goal' && isBuiltin
           const isPlan = cmd.command === '/plan' && !cmd.skill && cmd.builtin !== false
-          const presentation =
-            (isAntigravity && cmd.builtin !== false ? ANTIGRAVITY_COMMAND_PRESENTATION[cmd.command] : undefined) ??
-            (isPlan ? PLAN_COMMAND_PRESENTATION : undefined)
+          const presetPresentation = cmd.builtin !== false ? slashCommandUi?.presentations?.[cmd.command] : undefined
+          const presentation = presetPresentation
+            ? {
+                title: presetPresentation.titleKey,
+                description: presetPresentation.descriptionKey,
+                icon: SLASH_COMMAND_ICONS[presetPresentation.icon]
+              }
+            : isPlan
+              ? PLAN_COMMAND_PRESENTATION
+              : undefined
           // Keep the native command available for typed completion alongside the dedicated mode toggle.
-          const completionOnly = localPlanMode && cmd.builtin !== false && cmd.command === '/plan'
+          const completionOnly = hidePlanInRoot && cmd.builtin !== false && cmd.command === '/plan'
           const descriptionKey =
             presentation?.description ??
             (isBuiltin && session?.agentType !== 'local'

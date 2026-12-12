@@ -49,7 +49,7 @@ const CHERRY_AGENT_TOOL_NAMES = new Set([
   'memory'
 ])
 const isAgentTool = (toolName: string) => {
-  if (agentTools.has(toolName) || toolName.startsWith(agentMcpToolsPrefix) || toolName.startsWith('ACP: ')) {
+  if (agentTools.has(toolName) || toolName.startsWith(agentMcpToolsPrefix)) {
     return true
   }
   return false
@@ -103,7 +103,7 @@ export function chooseTool(toolResponse: NormalToolResponse): React.ReactNode | 
     }
   }
 
-  if (isAgentTool(toolName) || toolResponse.tool.type === 'provider') {
+  if (isAgentTool(toolName) || toolResponse.tool.type === 'provider' || Boolean(toolResponse.canonicalTool)) {
     return (
       <Suspense fallback={null}>
         <AgentExecutionTimeline toolResponse={toolResponse} />

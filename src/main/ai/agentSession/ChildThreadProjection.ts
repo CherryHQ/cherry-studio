@@ -14,6 +14,16 @@ import {
   type ThreadHandle
 } from '@cherrystudio/agent-runtime'
 import type { AgentSessionContextRow, AgentSessionProjectionState } from '@data/db/schemas/agentSessionContext'
+import {
+  compose,
+  invalidateRemovedResults,
+  projectArchiveRow,
+  savedChildView,
+  savedMessages,
+  storedEqual,
+  type Composition,
+  type ProjectedArchiveRow
+} from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
@@ -28,16 +38,6 @@ import { toolResultValue, type DeferredToolResultRef } from '@shared/ai/transpor
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
-import {
-  compose,
-  invalidateRemovedResults,
-  projectArchiveRow,
-  savedChildView,
-  savedMessages,
-  storedEqual,
-  type Composition,
-  type ProjectedArchiveRow
-} from './childArchive'
 import { childTimelines } from './childTimelines'
 import { markLocalInput } from './nativeSubmission'
 import { ThreadMessageProjection, type MessageDecorator } from './ThreadMessageProjection'
@@ -158,16 +158,18 @@ export class ChildThreadProjection {
       }
       if (event.type === 'context.changed') {
         this.contextVersion++
-        application
-          .get('CacheService')
-          .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), { result: event.result })
+        application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
+          sessionId: this.context.sessionId,
+          result: event.result
+        })
         return
       }
       if (event.type === 'snapshot' && event.contextUsage) {
         this.contextVersion++
-        application
-          .get('CacheService')
-          .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), { result: event.contextUsage })
+        application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
+          sessionId: this.context.sessionId,
+          result: event.contextUsage
+        })
       }
       if (event.type === 'input.changed') {
         const { input } = event
@@ -230,9 +232,10 @@ export class ChildThreadProjection {
     const contextVersion = this.contextVersion
     const usage = await this.handle.contextUsage()
     if (!this.stopped && this.source === source && contextVersion === this.contextVersion)
-      application
-        .get('CacheService')
-        .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), { result: usage })
+      application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
+        sessionId: this.context.sessionId,
+        result: usage
+      })
     await this.flush()
   }
 

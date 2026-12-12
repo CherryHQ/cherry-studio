@@ -63,6 +63,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-neon',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest',
           'gpt-4-1',
           'gpt-4-1-mini',
@@ -104,6 +105,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gpt-6-1-terra',
           'gpt-6-2-astra',
           'gpt-6-2-sol',
+          'gpt-6-3-astra',
           'gpt-6-astra',
           'gpt-6-astra-pro',
           'gpt-6-luna',
@@ -371,6 +373,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-argon',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest',
           'gpt-4-1',
           'gpt-4-1-mini',
@@ -662,6 +665,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-neon',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest'
         ]
       }
@@ -810,6 +814,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-3-pro-image-preview',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest',
           'gpt-4-1',
           'gpt-4-1-mini',
@@ -945,6 +950,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gpt-6-1-terra',
           'gpt-6-2-astra',
           'gpt-6-2-sol',
+          'gpt-6-3-astra',
           'gpt-6-astra',
           'gpt-6-luna',
           'gpt-6-sol',
@@ -1028,6 +1034,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-3-pro-image-preview',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest',
           'glm-4',
           'glm-4-1v',
@@ -1243,6 +1250,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-neon',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest'
         ]
       }
