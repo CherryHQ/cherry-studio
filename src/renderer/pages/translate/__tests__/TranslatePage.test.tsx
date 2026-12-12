@@ -5,6 +5,7 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () =>
   }
 })
 
+import { Slot } from '@radix-ui/react-slot'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -15,8 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as TranslateHooks from '@renderer/hooks/translate'
 import { toast } from '@renderer/services/toast'
+import type * as ErrorUtils from '@renderer/utils/error'
 import type * as TranslateUtils from '@renderer/utils/translate'
 import type { FileProcessingTask, FileProcessingTaskId } from '@shared/data/types/fileProcessing'
+import type { UniqueModelId } from '@shared/data/types/model'
 import type { BinaryToolSnapshot } from '@shared/types/binary'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
@@ -127,9 +130,24 @@ vi.mock('@renderer/components/Navbar', () => ({
 }))
 
 vi.mock('@renderer/components/ModelSelector', () => ({
-  ModelSelector: (props: { trigger: React.ReactNode }) => {
+  ModelSelector: (props: { trigger: React.ReactNode; onSelect: (id: UniqueModelId) => void }) => {
+    const [open, setOpen] = useState(false)
     modelSelectorMock(props)
-    return <>{props.trigger}</>
+    return (
+      <>
+        <Slot onClick={() => setOpen(true)}>{props.trigger}</Slot>
+        {open && (
+          <button
+            type="button"
+            onClick={() => {
+              props.onSelect(mockModel.id)
+              setOpen(false)
+            }}>
+            {mockModel.name}
+          </button>
+        )}
+      </>
+    )
   }
 }))
 
@@ -176,7 +194,7 @@ vi.mock('@renderer/hooks/useFiles', () => ({
 }))
 
 const mockModel = {
-  id: 'openai::gpt-4.1',
+  id: 'openai::gpt-4.1' as const,
   providerId: 'openai',
   name: 'GPT-4.1',
   capabilities: [],
@@ -1489,6 +1507,125 @@ describe('TranslatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('translate.error.failed: reason'))
+  })
+
+  it('lets a signed-out user recover from an unavailable paid model by switching models', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': 'cherryai-subscription::paid-model',
+      'feature.translate.page.source_language': 'zh-cn'
+    })
+    translateCoreMock.translateText.mockRejectedValueOnce(
+      Object.assign(new Error('Cherry Cloud model is unavailable'), { name: 'ModelUnavailableError' })
+    )
+
+    const { rerender } = render(<TranslatePage />)
+    fireEvent.change(screen.getByLabelText('translate.input.placeholder'), { target: { value: 'hello' } })
+    rerender(<TranslatePage />)
+    await user.click(screen.getByRole('button', { name: 'translate.button.translate' }))
+
+    expect(await screen.findByText('settings.doctor.error_category.model')).toBeVisible()
+    expect(toast.error).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'chat.input.quota_notice.switch_model' }))
+    await user.click(screen.getByRole('button', { name: 'GPT-4.1' }))
+    rerender(<TranslatePage />)
+
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.translate.model_id')).toBe('openai::gpt-4.1')
+    expect(screen.queryByText('settings.doctor.error_category.model')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeEnabled()
+    expect(translateCoreMock.translateText).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows progress and the streamed result for a usable managed model', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': 'cherryai-subscription::paid-model',
+      'feature.translate.page.source_language': 'zh-cn'
+    })
+    const translation = Promise.withResolvers<string>()
+    let emitResponse!: (text: string, isComplete: boolean) => void
+    translateCoreMock.translateText.mockImplementationOnce(
+      (_text: string, _targetLanguage: string, onResponse: (text: string, isComplete: boolean) => void) => {
+        emitResponse = onResponse
+        return translation.promise
+      }
+    )
+
+    const { rerender } = render(<TranslatePage />)
+    fireEvent.change(screen.getByLabelText('translate.input.placeholder'), { target: { value: 'hello' } })
+    rerender(<TranslatePage />)
+    await user.click(screen.getByRole('button', { name: 'translate.button.translate' }))
+    expect(screen.getByRole('button', { name: 'common.stop' })).toBeVisible()
+
+    act(() => emitResponse('translated ', false))
+    rerender(<TranslatePage />)
+    expect(screen.getByText('translated')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'common.stop' })).toBeVisible()
+
+    await act(async () => {
+      emitResponse('translated result', true)
+      translation.resolve('translated result')
+    })
+
+    expect(screen.getByText('translated result')).toBeVisible()
+    expect(screen.queryByText('settings.doctor.error_category.model')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeEnabled()
+  })
+
+  it('shows the prefixed error toast when the original managed model fails after switching models', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': 'cherryai-subscription::paid-model',
+      'feature.translate.page.source_language': 'zh-cn'
+    })
+    const translation = Promise.withResolvers<string>()
+    translateCoreMock.translateText.mockReturnValueOnce(translation.promise)
+    const { formatErrorMessageWithPrefix } = await vi.importActual<typeof ErrorUtils>('@renderer/utils/error')
+    translateCoreMock.formatErrorMessageWithPrefix.mockImplementationOnce(formatErrorMessageWithPrefix)
+
+    const { rerender } = render(<TranslatePage />)
+    await user.type(screen.getByLabelText('translate.input.placeholder'), 'hello')
+    rerender(<TranslatePage />)
+    await user.click(screen.getByRole('button', { name: 'translate.button.translate' }))
+    expect(screen.getByRole('button', { name: 'common.stop' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'translate.settings.model_placeholder' }))
+    await user.click(screen.getByRole('button', { name: 'GPT-4.1' }))
+    rerender(<TranslatePage />)
+    expect(screen.getByRole('button', { name: 'GPT-4.1' })).toBeVisible()
+
+    await act(async () => {
+      translation.reject(
+        Object.assign(new Error('Cherry Cloud model is unavailable'), { name: 'ModelUnavailableError' })
+      )
+    })
+
+    expect(screen.queryByText('settings.doctor.error_category.model')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.stop' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeEnabled()
+    expect(toast.error).toHaveBeenCalledWith('translate.error.failed: Cherry Cloud model is unavailable')
+  })
+
+  it('keeps the prefixed error toast for an unavailable non-subscription model', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': 'openai::gpt-4.1',
+      'feature.translate.page.source_language': 'zh-cn'
+    })
+    translateCoreMock.translateText.mockRejectedValueOnce(
+      Object.assign(new Error('Model is unavailable'), { name: 'ModelUnavailableError' })
+    )
+    const { formatErrorMessageWithPrefix } = await vi.importActual<typeof ErrorUtils>('@renderer/utils/error')
+    translateCoreMock.formatErrorMessageWithPrefix.mockImplementationOnce(formatErrorMessageWithPrefix)
+
+    const { rerender } = render(<TranslatePage />)
+    fireEvent.change(screen.getByLabelText('translate.input.placeholder'), { target: { value: 'hello' } })
+    rerender(<TranslatePage />)
+    await user.click(screen.getByRole('button', { name: 'translate.button.translate' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('translate.error.failed: Model is unavailable'))
+    expect(screen.queryByText('settings.doctor.error_category.model')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeEnabled()
   })
 
   it('triggers translate on Cmd/Ctrl+Enter keyboard shortcut', async () => {
