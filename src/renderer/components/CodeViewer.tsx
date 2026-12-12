@@ -974,6 +974,7 @@ const VirtualizedRow = memo(
         }}>
         {showLineNumbers && (
           <span
+            data-message-search-exclude
             className="line-number mr-4 shrink-0 overflow-hidden text-right font-[inherit] tabular-nums opacity-[0.35] select-none"
             style={{ width: 'var(--gutter-width, 1.2ch)' }}>
             {index + 1}

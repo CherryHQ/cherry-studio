@@ -1,5 +1,7 @@
 /** Coarse data matching for loaded messages outside the virtualized DOM. */
 
+import MarkdownIt from 'markdown-it'
+
 import { findTextMatches } from '@renderer/utils/contentSearch'
 import { markdownToPlainText } from '@renderer/utils/markdown'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
@@ -62,13 +64,38 @@ interface CachedSearchText {
 
 const partMatchCache = new WeakMap<object, CachedPartMatches>()
 const searchTextCache = new WeakMap<object, CachedSearchText>()
+const markdownParser = new MarkdownIt({ html: true })
+const HTML_BREAK = /^<br[\s/>]/i
+
+function markdownSearchText(source: string): string {
+  if (!/<br[\s/>]/i.test(source)) return markdownToPlainText(source)
+
+  // The plain-text stripper removes <br> even inside code. Tokens keep literal tags and rendered breaks distinct.
+  return markdownParser
+    .parse(source, {})
+    .flatMap((block) => {
+      if (block.type === 'fence' || block.type === 'code_block') return [block.content]
+      if (block.type === 'html_block') return [markdownToPlainText(block.content)]
+      if (!block.children) return []
+      return [
+        block.children
+          .map((token) => {
+            if (token.type === 'html_inline') return HTML_BREAK.test(token.content) ? '\n' : ''
+            if (token.type === 'softbreak' || token.type === 'hardbreak') return '\n'
+            return token.content
+          })
+          .join('')
+      ]
+    })
+    .join('\n')
+}
 
 function getPartSearchText(part: Extract<CherryMessagePart, { type: 'text' }>, renderAsMarkdown: boolean): string {
   const source = part.text ?? ''
   const cached = searchTextCache.get(part)
   if (cached?.source === source && cached.renderAsMarkdown === renderAsMarkdown) return cached.text
 
-  const text = renderAsMarkdown ? markdownToPlainText(source) : source
+  const text = renderAsMarkdown ? markdownSearchText(source) : source
   searchTextCache.set(part, { renderAsMarkdown, source, text })
   return text
 }
