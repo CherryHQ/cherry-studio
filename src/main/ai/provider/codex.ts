@@ -50,7 +50,7 @@ export function buildCodexRequestHeaders(base: HeadersInit | undefined, creds: C
   if (creds.accountId) headers.set('chatgpt-account-id', creds.accountId)
   headers.set('OpenAI-Beta', 'responses=experimental')
   headers.set('originator', 'cherry-studio')
-  // Version from packages/agent-runtime-codex/src/protocol.ts.
-  headers.set('version', '0.172.0')
+  // The backend rejects models that need a newer Codex CLI than this version reports.
+  headers.set('version', '0.177.3')
   return headers
 }
