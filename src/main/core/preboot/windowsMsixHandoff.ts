@@ -21,7 +21,8 @@ export interface MsixHandoff {
 export class MsixProfileRecoveryRequired extends Error {
   constructor(
     readonly locationKey: string,
-    readonly profiles: string[]
+    readonly profiles: string[],
+    readonly reason: 'unavailable' | 'conflict' = 'unavailable'
   ) {
     super('Cannot resolve an existing Cherry Studio data directory for MSIX')
   }
@@ -79,20 +80,23 @@ function getDefaultShortcutPaths(executableName: string, appData: string | undef
 }
 
 export function hasMsixProfileData(profile: string): boolean {
-  const { database, version, indexedDb, localStorage } = getLegacyProfilePaths(profile)
-  return fs.existsSync(database) || fs.existsSync(version) || (fs.existsSync(indexedDb) && fs.existsSync(localStorage))
+  if (!path.isAbsolute(profile)) return false
+  const { database, version, indexedDb, localStorage, config } = getLegacyProfilePaths(profile)
+  try {
+    const sqlite = fs.statSync(database, { throwIfNoEntry: false })
+    if (sqlite?.isFile() && sqlite.size > 0) return true
+    if (fs.existsSync(version) || (fs.existsSync(indexedDb) && fs.existsSync(localStorage))) return true
+    if (!fs.existsSync(config)) return false
+
+    const settings: unknown = JSON.parse(fs.readFileSync(config, 'utf8'))
+    return !!settings && typeof settings === 'object' && !Array.isArray(settings) && Object.keys(settings).length > 0
+  } catch {
+    return false
+  }
 }
 
 function getDefaultNsisProfiles(appData: string | undefined): string[] {
-  if (!appData) return [app.getPath('userData')]
-
-  const historical = path.join(appData, 'CherryStudio')
-  const current = path.join(appData, app.getName())
-  if (comparable(current) === comparable(historical)) return [historical]
-
-  // Electron can derive the folder name from productName in the packaged app.
-  const existingProfiles = [historical, current].filter(hasMsixProfileData)
-  return existingProfiles.length > 0 ? existingProfiles : [historical]
+  return appData ? [path.join(appData, 'CherryStudio'), path.join(appData, 'Cherry Studio')] : [app.getPath('userData')]
 }
 
 /** Resolve the profile before Electron opens Chromium state or SQLite. */
@@ -121,11 +125,19 @@ export function findMsixHandoff(
   }
 
   const configured = locations[locationKey]
-  const matching = [...candidates.values()]
-    .flatMap(({ executable, profiles }) => profiles.map((profile) => ({ executable, profile })))
-    .filter(({ profile }) => !configured || comparable(configured) === comparable(profile))
+  const recorded = [...candidates.values()].flatMap(({ executable, profiles }) =>
+    profiles.map((profile) => ({ executable, profile }))
+  )
+  const matching = recorded.filter(({ profile }) =>
+    configured ? comparable(configured) === comparable(profile) : hasMsixProfileData(profile)
+  )
   const profiles = new Map(matching.map(({ profile }) => [comparable(profile), profile]))
-  if (!configured && profiles.size > 1) throw new MsixProfileRecoveryRequired(locationKey, [...profiles.values()])
+  if (!configured && profiles.size > 1) {
+    throw new MsixProfileRecoveryRequired(locationKey, [...profiles.values()], 'conflict')
+  }
+  if (!configured && !profiles.size && recorded.length > 0) {
+    throw new MsixProfileRecoveryRequired(locationKey, [...new Set(recorded.map(({ profile }) => profile))])
+  }
 
   const profile = configured ?? matching[0]?.profile
   if (!profile) return undefined

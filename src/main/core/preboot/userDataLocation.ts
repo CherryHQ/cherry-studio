@@ -120,7 +120,7 @@ export async function recoverMsixProfile(issue: MsixProfileRecoveryRequired): Pr
   const selectFolder = t('dialog.select_folder', undefined, language)
   const quit = t('appMenu.quit', undefined, language)
   let message =
-    issue.profiles.length > 1
+    issue.reason === 'conflict'
       ? t('startup.msix_profile.conflict', undefined, language)
       : t('startup.msix_profile.unavailable', undefined, language)
   let detail = issue.profiles.join('\n')
