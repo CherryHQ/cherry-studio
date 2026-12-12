@@ -1,0 +1,574 @@
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import http, { type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { defineCollectorHook, definePolicyHook, type ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
+import { SandboxManager } from '@cherrystudio/sandbox'
+import { BaseService } from '@main/core/lifecycle'
+import { createScopedProxyDispatcher } from '@main/services/proxy/NodeProxyBackend'
+import { NodeProxyController } from '@main/services/proxy/NodeProxyController'
+import { SandboxService } from '@main/services/SandboxService'
+
+import { PluginRegistryService } from '../../PluginRegistryService'
+import { PHASE1_CAPABILITY_METHODS } from '../CapabilityRouter'
+import { PluginHostService } from '../PluginHostService'
+
+const hostSupport = new SandboxManager().getHostSupport()
+const bundleDir = path.resolve('out/sandbox-plugin')
+const hasBuiltBundle = existsSync(path.join(bundleDir, 'extHostSupervisor.mjs'))
+
+const SHARED_FIXTURE_SOURCE = `
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { definePolicyHook, defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+
+const anySchema = {
+  '~standard': {
+    version: 1,
+    vendor: 'test',
+    validate: (v) => ({ value: v })
+  }
+}
+
+export const parityPolicyHook = definePolicyHook('parity.policy')
+
+const contract = {
+  greet: oc.input(anySchema),
+  streamTicks: oc.input(anySchema),
+  failStructured: oc.input(anySchema),
+  waitAbort: oc.input(anySchema),
+  storageRoundtrip: oc.input(anySchema),
+  netFetch: oc.input(anySchema),
+  netStream: oc.input(anySchema)
+}
+
+export default defineServerPlugin({
+  id: 'fixture.parity',
+  version: '1.0.0',
+  setup(ctx) {
+    const osContract = implement(contract).$context()
+    ctx.registerRpcRouter(
+      osContract.router({
+        greet: osContract.greet.handler(async ({ input, context }) => ({
+          reply: \`hello:\${input.name}\`,
+          gen: context.generation
+        })),
+        streamTicks: osContract.streamTicks.handler(async function* ({ input, context }) {
+          for (let i = 0; i < Number(input.count ?? 3); i++) {
+            if (context.signal.aborted) return
+            yield { seq: i, tag: input.tag ?? 't' }
+          }
+        }),
+        failStructured: osContract.failStructured.handler(async () => {
+          throw new PluginError(PluginErrorCode.CONFLICT, 'structured conflict error', {
+            outcome: 'response-received',
+            data: { reason: 'duplicate' }
+          })
+        }),
+        waitAbort: osContract.waitAbort.handler(async ({ context }) => {
+          await new Promise((_, reject) => {
+            context.signal.addEventListener(
+              'abort',
+              () => reject(new Error('cancelled-by-signal')),
+              { once: true }
+            )
+          })
+        }),
+        storageRoundtrip: osContract.storageRoundtrip.handler(async ({ input }) => {
+          if (!ctx.storage) return { unsupported: true }
+          await ctx.storage.kv.set('k1', { n: input.n })
+          const got = await ctx.storage.kv.get('k1')
+          let conflictMessage = null
+          try {
+            await ctx.storage.batch([
+              { op: 'setKv', key: 'k2', value: 'should-rollback' },
+              { op: 'assertKvRevision', key: 'k1', expectedRevision: 999 }
+            ])
+          } catch (err) {
+            conflictMessage = err && err.message ? err.message : String(err)
+          }
+          const k2 = await ctx.storage.kv.get('k2')
+          return { gotValue: got?.value, conflictMessage, k2Exists: k2 !== null && k2 !== undefined }
+        }),
+        netFetch: osContract.netFetch.handler(async ({ input }) => {
+          const res = await fetch(input.url, { method: 'POST', body: input.body })
+          return { status: res.status, text: await res.text() }
+        }),
+        netStream: osContract.netStream.handler(async ({ input }) => {
+          const res = await ctx.network.stream(input.url, { method: 'GET' })
+          return { status: res.status, text: await res.text() }
+        })
+      })
+    )
+
+    ctx.hooks.tap(parityPolicyHook, async (input) => {
+      if (input.deny) return { action: 'deny', reason: 'blocked-by-parity-hook' }
+      return { action: 'allow' }
+    })
+  }
+})
+`
+
+async function startHttpServer(
+  handler: (req: IncomingMessage, res: ServerResponse) => void
+): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = http.createServer(handler)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: async () => {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }
+}
+
+describe.skipIf(!hostSupport.supported || !hasBuiltBundle)('Bucket 0 vs Bucket 1 Sandboxed Parity (AC4 & AC2)', () => {
+  const cleanups: Array<() => Promise<void>> = []
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    while (cleanups.length > 0) {
+      await cleanups.pop()!()
+    }
+    BaseService.resetInstances()
+  })
+
+  async function setupSandboxedHarness(options?: {
+    networkOrigin?: string
+    idleTimeoutMs?: number
+    maxCrashesInWindow?: number
+  }) {
+    const baseDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'cherry-parity-')))
+    const pluginsRoot = path.join(baseDir, 'plugins')
+    const storageDir = path.join(baseDir, 'storage')
+    const tempRoot = path.join(baseDir, 'temp')
+    mkdirSync(path.join(pluginsRoot, 'fixture.parity'), { recursive: true })
+    mkdirSync(storageDir, { recursive: true })
+    mkdirSync(tempRoot, { recursive: true })
+
+    const entryFile = path.join(pluginsRoot, 'fixture.parity', 'index.mjs')
+    writeFileSync(entryFile, SHARED_FIXTURE_SOURCE, 'utf8')
+
+    let disabledIds: string[] = []
+    let persistStore: Record<string, Record<string, any>> = {}
+    const broadcastSpy = vi.fn()
+
+    vi.spyOn(application, 'getPath').mockImplementation((key: string) => {
+      if (key === 'app.exe_file') return realpathSync(process.execPath)
+      if (key === 'feature.sandbox.temp') return tempRoot
+      if (key === 'feature.plugins.root') return pluginsRoot
+      if (key === 'feature.plugins.storage') return storageDir
+      if (key === 'app.sandbox_plugin.dir') return realpathSync(bundleDir)
+      return path.join(baseDir, key)
+    })
+
+    const proxyController = new NodeProxyController()
+    const sandboxService = new SandboxService()
+    const hostService = new PluginHostService({
+      sandboxService,
+      proxyService: {
+        appliedProxyKey: 'direct||',
+        createScopedDispatcher: (opts) =>
+          createScopedProxyDispatcher({ endpoint: null, bypassRules: [], options: opts }),
+        resolveActiveUpstreamProxyUrl: async () => undefined
+      },
+      pluginsRoot,
+      sandboxPluginDir: realpathSync(bundleDir),
+      storageDir,
+      idleTimeoutMs: options?.idleTimeoutMs ?? 50
+    })
+
+    const registryService = new PluginRegistryService({
+      hostService,
+      idleTimeoutMs: options?.idleTimeoutMs ?? 50,
+      lifecycleConfig: {
+        retireWaitMs: 300,
+        crashWindowMs: 60_000,
+        maxCrashesInWindow: options?.maxCrashesInWindow ?? 3
+      }
+    })
+
+    vi.spyOn(application, 'get').mockImplementation((name: string) => {
+      if (name === 'SandboxService') return sandboxService
+      if (name === 'PluginHostService') return hostService
+      if (name === 'PluginRegistryService') return registryService
+      if (name === 'CacheService') {
+        return {
+          getPersist: () => persistStore,
+          setPersist: (_k: string, v: any) => {
+            persistStore = v
+          }
+        } as any
+      }
+      if (name === 'PreferenceService') {
+        return {
+          get: () => disabledIds,
+          set: async (_k: string, v: string[]) => {
+            disabledIds = [...v]
+          }
+        } as any
+      }
+      if (name === 'IpcApiService') {
+        return { broadcast: broadcastSpy } as any
+      }
+      throw new Error(`Unexpected service ${name}`)
+    })
+
+    await sandboxService._doInit()
+    await hostService._doInit()
+    await registryService._doInit()
+
+    cleanups.push(async () => {
+      await registryService._doStop()
+      await hostService._doStop()
+      await sandboxService._doStop()
+      rmSync(baseDir, { recursive: true, force: true })
+    })
+
+    return {
+      baseDir,
+      pluginsRoot,
+      entryFile,
+      hostService,
+      registryService,
+      broadcastSpy,
+      proxyController,
+      networkGrants: options?.networkOrigin
+        ? ([{ kind: 'connection-origin', origin: options.networkOrigin }] as const)
+        : ([] as const)
+    }
+  }
+
+  it('produces identical RPC, streaming, structured PluginError, AbortSignal, Hook, storage, and brokered network behavior across Bucket 0 and Bucket 1', async () => {
+    const server = await startHttpServer((req, res) => {
+      if (req.url === '/stream') {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.write('stream-part-1|')
+        res.end('stream-part-2')
+        return
+      }
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.end(`http-echo:${Buffer.concat(chunks).toString('utf8')}`)
+      })
+    })
+    cleanups.push(() => server.close())
+
+    // 1. Bucket 0 (InProcessPluginRuntime) using the exact same fixture module
+    const bucket0Dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'cherry-parity-b0-')))
+    const bucket0Entry = path.join(bucket0Dir, 'index.mjs')
+    writeFileSync(bucket0Entry, SHARED_FIXTURE_SOURCE, 'utf8')
+    cleanups.push(async () => rmSync(bucket0Dir, { recursive: true, force: true }))
+
+    const loadedMod = (await import(pathToFileURL(bucket0Entry).href)) as { default: ServerPluginModule }
+    const bucket0Registry = new PluginRegistryService()
+    await bucket0Registry.registerPlugin(loadedMod.default)
+
+    const b0Greet = await bucket0Registry.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['greet'],
+      input: { name: 'cherry' }
+    })
+    const b0Stream: unknown[] = []
+    for await (const item of bucket0Registry.invokeRpcStream({
+      pluginId: 'fixture.parity',
+      path: ['streamTicks'],
+      input: { count: 3, tag: 'x' }
+    })) {
+      b0Stream.push(item)
+    }
+    const b0Fail = await bucket0Registry.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['failStructured'],
+      input: {}
+    })
+    const b0NotFound = await bucket0Registry.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['missingProc'],
+      input: {}
+    })
+    const b0AbortPromise = bucket0Registry.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['waitAbort'],
+      input: {},
+      callId: 'b0-abort'
+    })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(bucket0Registry.cancelRpc('b0-abort')).toBe(true)
+    const b0AbortRes = await b0AbortPromise
+    const b0HookAllow = await bucket0Registry
+      .getHooks()
+      .runPolicy(definePolicyHook('parity.policy'), { deny: false }, (id, gen) =>
+        bucket0Registry.makeHookContext(id, gen)
+      )
+    const b0HookDeny = await bucket0Registry
+      .getHooks()
+      .runPolicy(definePolicyHook('parity.policy'), { deny: true }, (id, gen) =>
+        bucket0Registry.makeHookContext(id, gen)
+      )
+    await bucket0Registry._doStop()
+    BaseService.resetInstances()
+
+    // 2. Bucket 1 (SandboxedPluginRuntime + real @cherrystudio/sandbox)
+    const harness = await setupSandboxedHarness({ networkOrigin: server.url })
+    // Lazy registration keeps 0 sandbox processes until first call.
+    const summary = await harness.registryService.registerSandboxedPlugin({
+      id: 'fixture.parity',
+      version: '1.0.0',
+      entryPath: 'index.mjs',
+      policy: {
+        capabilityGrants: PHASE1_CAPABILITY_METHODS,
+        networkGrants: harness.networkGrants
+      }
+    })
+    expect(summary.runtimeState).toBe('dormant')
+    expect(harness.hostService.getSandboxStatus().bucket1Running).toBe(false)
+
+    // First call lazily spawns Bucket 1 & Worker
+    const b1Greet = await harness.registryService.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['greet'],
+      input: { name: 'cherry' }
+    })
+    expect(harness.hostService.getSandboxStatus()).toMatchObject({
+      bucket1Running: true,
+      bucket1WorkerCount: 1
+    })
+    expect(b1Greet).toEqual(b0Greet)
+
+    const b1Stream: unknown[] = []
+    for await (const item of harness.registryService.invokeRpcStream({
+      pluginId: 'fixture.parity',
+      path: ['streamTicks'],
+      input: { count: 3, tag: 'x' }
+    })) {
+      b1Stream.push(item)
+    }
+    expect(b1Stream).toEqual(b0Stream)
+
+    const b1Fail = await harness.registryService.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['failStructured'],
+      input: {}
+    })
+    expect(b1Fail).toEqual(b0Fail)
+
+    const b1NotFound = await harness.registryService.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['missingProc'],
+      input: {}
+    })
+    expect(b1NotFound).toEqual(b0NotFound)
+
+    const b1AbortPromise = harness.registryService.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['waitAbort'],
+      input: {},
+      callId: 'b1-abort'
+    })
+    await new Promise((r) => setTimeout(r, 80))
+    expect(harness.registryService.cancelRpc('b1-abort')).toBe(true)
+    const b1AbortRes = await b1AbortPromise
+    expect(b1AbortRes.ok).toBe(false)
+    if (!b1AbortRes.ok && !b0AbortRes.ok) {
+      expect(b1AbortRes.error.code).toBe(b0AbortRes.error.code)
+    }
+
+    const b1HookAllow = await harness.registryService
+      .getHooks()
+      .runPolicy(definePolicyHook('parity.policy'), { deny: false }, (id, gen) =>
+        harness.registryService.makeHookContext(id, gen)
+      )
+    const b1HookDeny = await harness.registryService
+      .getHooks()
+      .runPolicy(definePolicyHook('parity.policy'), { deny: true }, (id, gen) =>
+        harness.registryService.makeHookContext(id, gen)
+      )
+    expect(b1HookAllow).toEqual(b0HookAllow)
+    expect(b1HookDeny).toEqual(b0HookDeny)
+
+    // Storage roundtrip & CAS rollback inside Bucket 1
+    expect(
+      await harness.registryService.invokeRpc({
+        pluginId: 'fixture.parity',
+        path: ['storageRoundtrip'],
+        input: { n: 42 }
+      })
+    ).toEqual({
+      ok: true,
+      data: {
+        gotValue: { n: 42 },
+        conflictMessage: expect.stringContaining('revision mismatch'),
+        k2Exists: false
+      }
+    })
+
+    // Brokered fetch & streaming inside Bucket 1 against real local HTTP server
+    expect(
+      await harness.registryService.invokeRpc({
+        pluginId: 'fixture.parity',
+        path: ['netFetch'],
+        input: { url: `${server.url}/echo`, body: 'from-worker' }
+      })
+    ).toEqual({
+      ok: true,
+      data: { status: 200, text: 'http-echo:from-worker' }
+    })
+
+    expect(
+      await harness.registryService.invokeRpc({
+        pluginId: 'fixture.parity',
+        path: ['netStream'],
+        input: { url: `${server.url}/stream` }
+      })
+    ).toEqual({
+      ok: true,
+      data: { status: 200, text: 'stream-part-1|stream-part-2' }
+    })
+  })
+
+  it('supports dual-generation retireWait update, idle reclamation to 0 processes, crash circuit breaker + retry, and uninstall purge', async () => {
+    const harness = await setupSandboxedHarness({ idleTimeoutMs: 40, maxCrashesInWindow: 2 })
+
+    // Create a second plugin entry that can trigger an uncaught worker crash on demand
+    mkdirSync(path.join(harness.pluginsRoot, 'fixture.crasher'), { recursive: true })
+    writeFileSync(
+      path.join(harness.pluginsRoot, 'fixture.crasher', 'index.mjs'),
+      `
+import { defineCollectorHook, defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+const anySchema = { '~standard': { version: 1, vendor: 'test', validate: (v) => ({ value: v }) } }
+const contract = { ping: oc.input(anySchema), crash: oc.input(anySchema) }
+const crashHook = defineCollectorHook('fixture.crasher.collect')
+export default defineServerPlugin({
+  id: 'fixture.crasher',
+  setup(ctx) {
+    const osContract = implement(contract).$context()
+    ctx.registerRpcRouter(osContract.router({
+      ping: osContract.ping.handler(async () => 'ok'),
+      crash: osContract.crash.handler(async () => {
+        setImmediate(() => { throw new Error('boom') })
+        return await new Promise(() => {})
+      })
+    }))
+    ctx.hooks.tap(crashHook, async (_input, hookCtx) => ({ gen: hookCtx.generation }))
+  }
+})
+`,
+      'utf8'
+    )
+
+    await harness.registryService.registerSandboxedPlugin({
+      id: 'fixture.parity',
+      version: '1.0.0',
+      entryPath: 'index.mjs',
+      policy: { capabilityGrants: PHASE1_CAPABILITY_METHODS, networkGrants: [] }
+    })
+    await harness.registryService.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['greet'],
+      input: { name: 'v1' }
+    })
+
+    // Start an in-flight call on gen 1, then update to v2 -> gen 1 retires after in-flight drains.
+    const gen1Call = harness.registryService.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['waitAbort'],
+      input: {},
+      callId: 'retire-call'
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    const updated = await harness.registryService.updatePlugin('fixture.parity', { version: '2.0.0' })
+    expect(updated.generation).toBe(2)
+    expect(updated.runtimeState).toBe('active')
+    expect(
+      await harness.registryService.invokeRpc({
+        pluginId: 'fixture.parity',
+        path: ['greet'],
+        input: { name: 'v2' }
+      })
+    ).toEqual({ ok: true, data: { reply: 'hello:v2', gen: 2 } })
+
+    harness.registryService.cancelRpc('retire-call')
+    await expect(gen1Call).resolves.toMatchObject({ ok: false })
+
+    // Wait past idleTimeoutMs -> two-tier idle reclamation returns plugin to dormant and stops Bucket 1 to 0 processes.
+    await new Promise((r) => setTimeout(r, 60))
+    const reclaimed = await harness.registryService.reclaimIdlePlugins(Date.now() + 100)
+    expect(reclaimed.reclaimedPlugins).toContain('fixture.parity')
+    expect(reclaimed.stoppedBucket1).toBe(true)
+    expect(harness.hostService.getSandboxStatus().bucket1Running).toBe(false)
+
+    // Crash circuit breaker: 1st crash -> dormant; 2nd crash in window -> faulted; manual retry -> dormant -> recovers!
+    await harness.registryService.registerSandboxedPlugin({
+      id: 'fixture.crasher',
+      version: '1.0.0',
+      entryPath: 'index.mjs',
+      policy: { capabilityGrants: PHASE1_CAPABILITY_METHODS, networkGrants: [] }
+    })
+
+    await harness.registryService.invokeRpc({ pluginId: 'fixture.crasher', path: ['crash'], input: {} })
+    await vi.waitFor(() => {
+      const s = harness.registryService.listPlugins().find((p) => p.id === 'fixture.crasher')
+      expect(s?.runtimeState).toBe('dormant')
+    })
+
+    // Crashed handle's HookRegistry registration must be disposed immediately.
+    const crashCollector = defineCollectorHook<unknown, { gen: number }>('fixture.crasher.collect')
+    expect(
+      await harness.registryService
+        .getHooks()
+        .runCollector(crashCollector, {}, (id, gen) => harness.registryService.makeHookContext(id, gen))
+    ).toEqual([])
+
+    await harness.registryService.invokeRpc({ pluginId: 'fixture.crasher', path: ['crash'], input: {} })
+    await vi.waitFor(() => {
+      const s = harness.registryService.listPlugins().find((p) => p.id === 'fixture.crasher')
+      expect(s?.runtimeState).toBe('faulted')
+    })
+
+    expect(
+      await harness.registryService
+        .getHooks()
+        .runCollector(crashCollector, {}, (id, gen) => harness.registryService.makeHookContext(id, gen))
+    ).toEqual([])
+
+    const rejectedFaulted = await harness.registryService.invokeRpc({
+      pluginId: 'fixture.crasher',
+      path: ['ping'],
+      input: {}
+    })
+    expect(rejectedFaulted.ok).toBe(false)
+
+    const retried = await harness.registryService.retryPlugin('fixture.crasher')
+    expect(retried.runtimeState).toBe('dormant')
+    expect(await harness.registryService.invokeRpc({ pluginId: 'fixture.crasher', path: ['ping'], input: {} })).toEqual(
+      { ok: true, data: 'ok' }
+    )
+    // Recovery after crash must not leave duplicate hook entries from earlier crashed generations.
+    const recoveredCollected = await harness.registryService
+      .getHooks()
+      .runCollector(crashCollector, {}, (id, gen) => harness.registryService.makeHookContext(id, gen))
+    expect(recoveredCollected).toHaveLength(1)
+
+    // Uninstall purges durable storage and removes plugin cleanly.
+    await harness.registryService.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['storageRoundtrip'],
+      input: { n: 7 }
+    })
+    expect(harness.hostService.storageStore.kvGet('fixture.parity', 'k1')?.value).toEqual({ n: 7 })
+    const uninstalled = await harness.registryService.uninstallPlugin('fixture.parity')
+    expect(uninstalled.installState).toBe('uninstalled')
+    expect(uninstalled.runtimeState).toBe('disposed')
+    expect(harness.hostService.storageStore.kvGet('fixture.parity', 'k1')).toBeUndefined()
+  })
+})
