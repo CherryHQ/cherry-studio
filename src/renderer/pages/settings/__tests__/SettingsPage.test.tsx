@@ -124,38 +124,35 @@ describe('SettingsPage', () => {
   })
 
   it('guides a new user to model setup and keeps the complete menu available on demand', () => {
-    const page = (
+    const minimalPage = () => (
       <MinimalModeContext value={{ enabled: true }}>
         <SettingsPage />
       </MinimalModeContext>
     )
     locationMock.pathname = '/settings'
-    const { rerender } = render(page)
+    const { rerender } = render(minimalPage())
     expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
 
     expect(screen.getByText('settings.minimal.connect_model_hint')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'settings.minimal.connect_model' }))
     expect(navigateMock).toHaveBeenLastCalledWith({ to: '/settings/provider' })
     locationMock.pathname = '/settings/provider'
-    rerender(
-      <MinimalModeContext value={{ enabled: true }}>
-        <SettingsPage />
-      </MinimalModeContext>
-    )
+    rerender(minimalPage())
     expect(screen.getByText('Internal settings')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
 
     locationMock.pathname = '/settings'
-    rerender(page)
+    rerender(minimalPage())
     fireEvent.click(screen.getByRole('button', { name: 'settings.minimal.all_settings' }))
-    expect(navigateMock).toHaveBeenLastCalledWith({ to: '/settings/profile' })
-    locationMock.pathname = '/settings/profile'
-    rerender(
-      <MinimalModeContext value={{ enabled: true }}>
-        <SettingsPage />
-      </MinimalModeContext>
-    )
+    expect(navigateMock).toHaveBeenLastCalledWith({ to: '/settings/search' })
+    locationMock.pathname = '/settings/search'
+    rerender(minimalPage())
+    expect(screen.getByPlaceholderText('settings.search.placeholder')).toBeVisible()
+
+    locationMock.pathname = '/settings/general'
+    rerender(minimalPage())
     expect(screen.getByRole('button', { name: '技能' })).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('settings.search.placeholder')).not.toBeInTheDocument()
   })
 
   it('leaves completion notifications in full settings', () => {

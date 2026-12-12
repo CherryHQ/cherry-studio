@@ -10,7 +10,6 @@ import {
   MessageSquare,
   Palette,
   PictureInPicture2,
-  Plus,
   Settings2,
   TextCursorInput,
   UserRound
@@ -51,16 +50,13 @@ const rowClassName = 'min-h-11 py-1.5'
 const selectClassName = cn('ml-auto', settingsControlClasses.compact)
 const dividerClassName = cn(settingsFlatDividerClassName, 'my-0')
 
-function SettingsSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
   const titleId = useId()
   return (
     <section aria-labelledby={titleId} className="min-w-0 px-4">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h2 id={titleId} className="text-sm font-semibold text-foreground">
-          {title}
-        </h2>
-        {action}
-      </div>
+      <h2 id={titleId} className="mb-2 text-sm font-semibold text-foreground">
+        {title}
+      </h2>
       <SettingGroup variant="plain" className="mt-0 border-t-0 pt-0">
         <SettingDivider className={dividerClassName} />
         {children}
@@ -72,11 +68,9 @@ function SettingsSection({ title, action, children }: { title: string; action?: 
 
 function SettingsItemLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
   return (
-    <span className="flex min-w-0 items-center gap-2.5">
-      <span
-        aria-hidden
-        className="flex size-6.5 shrink-0 items-center justify-center rounded-full bg-accent dark:size-4 dark:bg-transparent">
-        <Icon className="lucide-custom size-4 text-foreground/75 dark:text-muted-foreground" />
+    <span className="flex min-w-0 items-center gap-3">
+      <span aria-hidden className="flex size-5 shrink-0 items-center justify-center">
+        <Icon className="lucide-custom size-4.5 text-muted-foreground" strokeWidth={1.75} />
       </span>
       <span>{children}</span>
     </span>
@@ -158,29 +152,14 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
           </span>
         </SettingsLink>
       </SettingsSection>
-      <SettingsSection
-        title={t('settings.model')}
-        action={
-          canSelectModel && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="ml-auto h-8 text-muted-foreground hover:text-foreground"
-              onClick={connect}>
-              <Plus aria-hidden className="size-3.5" />
-              {t('settings.minimal.connect_model')}
-            </Button>
-          )
-        }>
+      <SettingsSection title={t('settings.model')}>
         <SettingRow className={rowClassName}>
           <div className="min-w-0">
             <SettingRowTitle id={modelLabelId}>
               <SettingsItemLabel icon={MessageSquare}>{t('settings.minimal.chat_model')}</SettingsItemLabel>
             </SettingRowTitle>
             {modelCatalogReady && !canSelectModel && (
-              <SettingDescription className="ms-9 mt-1 dark:ms-6.5">
-                {t('settings.minimal.connect_model_hint')}
-              </SettingDescription>
+              <SettingDescription className="ms-8 mt-1">{t('settings.minimal.connect_model_hint')}</SettingDescription>
             )}
           </div>
           {canSelectModel ? (
@@ -202,7 +181,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
           ) : modelCatalogReady ? (
             <div className="ml-auto flex flex-wrap justify-end gap-2">
               {receipt?.status.phase === 'signed-out' && (
-                <Button size="sm" variant="outline" onClick={() => open('/settings/profile')}>
+                <Button size="sm" variant="ghost" onClick={() => open('/settings/profile')}>
                   {t('onboarding.welcome.login_cherry_cloud')}
                 </Button>
               )}

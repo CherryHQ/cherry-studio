@@ -20,7 +20,6 @@ import {
 } from '@renderer/pages/settings/settingsStyles'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
-import { DEFAULT_SETTINGS_PATH } from '@shared/data/types/settingsPath'
 
 import { MinimalSettingsHome } from './MinimalSettingsHome'
 import { SettingsSubmenu, SettingsSubmenuItem } from './SettingsSubmenu'
@@ -178,7 +177,7 @@ const SettingsPage: FC = () => {
                 <MinimalSettingsHome
                   onOpenAll={() => {
                     setAllSettings(true)
-                    void go(DEFAULT_SETTINGS_PATH)
+                    void go('/settings/search')
                   }}
                 />
               ) : (
