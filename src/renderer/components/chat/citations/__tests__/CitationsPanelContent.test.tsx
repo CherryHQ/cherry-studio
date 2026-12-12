@@ -41,6 +41,7 @@ vi.mock('../../messages/hooks/useMessagePlatformActions', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', () => ({
+  Button: MockCherrystudioUI.Button,
   PageSidePanel: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   ScrollArea: MockCherrystudioUI.ScrollArea,
   Skeleton: () => <div data-testid="citation-preview-loading" />
@@ -126,7 +127,8 @@ describe('CitationsPanelContent', () => {
     expect(ipcRequest).not.toHaveBeenCalled()
   })
 
-  it('uses injected copy actions when rendered without a message list provider', async () => {
+  it('copies a knowledge citation from the keyboard without a message list provider', async () => {
+    const user = userEvent.setup()
     mocks.messageListActions = undefined
     const copyText = vi.fn().mockResolvedValue(undefined)
     const notifyError = vi.fn()
@@ -142,7 +144,12 @@ describe('CitationsPanelContent', () => {
 
     render(<CitationsPanelContent citations={citations} actions={{ copyText, notifyError }} />, { wrapper })
 
-    fireEvent.click(screen.getByText('copy'))
+    const copy = screen.getByRole('button', { name: 'common.copy' })
+    await user.tab()
+    expect(screen.getByRole('link', { name: 'doc.md' })).toHaveFocus()
+    await user.tab()
+    expect(copy).toHaveFocus()
+    await user.keyboard('{Enter}')
 
     expect(copyText).toHaveBeenCalledTimes(1)
     expect(copyText).toHaveBeenCalledWith('citation content', { successMessage: 'common.copied' })
@@ -162,6 +169,22 @@ describe('CitationsPanelContent', () => {
     })
 
     expect(fetchMocks.fetchXOEmbed).not.toHaveBeenCalled()
+  })
+
+  it('copies the fetched web citation preview from the keyboard', async () => {
+    const user = userEvent.setup()
+    const citations: Citation[] = [{ number: 1, url: 'https://example.com', title: 'Example', type: 'websearch' }]
+    render(<CitationsPanelContent citations={citations} />, { wrapper })
+
+    const copy = await screen.findByRole('button', { name: 'common.copy' })
+    await user.tab()
+    expect(screen.getByRole('link', { name: 'Example' })).toHaveFocus()
+    await user.tab()
+    expect(copy).toHaveFocus()
+    await user.keyboard(' ')
+    expect(mocks.copyText).toHaveBeenCalledExactlyOnceWith('Fetched citation preview', {
+      successMessage: 'common.copied'
+    })
   })
 
   it('keeps the title and link without a snippet when IpcApi returns empty content', async () => {
