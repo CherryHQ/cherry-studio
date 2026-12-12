@@ -293,7 +293,12 @@ export class ComposerFollowupQueueService extends BaseService {
     const record = this.existingRecord(topicId)
     if (!record || record.paused || record.sendingIds.size > 0) return
     const status = application.get('CacheService').getShared(this.statusKey(record.statusTopicId))
-    if (status?.status !== 'done' || status.lastCompletedAt == null) return
+    // Auto-drain the head once the turn settles. `done` carries `lastCompletedAt`; `error`
+    // does not, so it must not be gated on it — otherwise a 429 that fails the live turn
+    // starves the queued follow-up forever (issue #26769). `aborted` (user Stop) never
+    // auto-drains: the persisted rows stay resendable and the user decides.
+    const settled = status?.status === 'done' ? status.lastCompletedAt != null : status?.status === 'error'
+    if (!settled) return
     const head = record.items.find((item) => !record.editors.has(item.id))
     if (!head) return
     await this.send(topicId, head.id)
