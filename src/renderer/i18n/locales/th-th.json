@@ -606,6 +606,8 @@
   "agent.toolPermission.decisionDenied": "ถูกปฏิเสธ",
   "agent.toolPermission.error.sendFailed": "ไม่สามารถส่งการตัดสินใจของคุณ โปรดลองอีกครั้ง",
   "agent.toolPermission.inputPreview": "พรีวิวอินพุตเครื่องมือ",
+  "agent.toolPermission.knowledge.destinations": "โฟลเดอร์ปลายทางในฐานความรู้",
+  "agent.toolPermission.knowledge.root": "โฟลเดอร์รากของฐานความรู้",
   "agent.toolPermission.pendingBadge": "รอดำเนินการ",
   "agent.toolPermission.reasonLabel": "เหตุผลในการปฏิเสธ (ไม่บังคับ)",
   "agent.toolPermission.reasonPlaceholder": "บอกเอเจนต์ว่าควรทำอะไรแทน",

@@ -606,6 +606,8 @@
   "agent.toolPermission.decisionDenied": "Reddedildi",
   "agent.toolPermission.error.sendFailed": "Karar gönderilemedi. Lütfen tekrar deneyin.",
   "agent.toolPermission.inputPreview": "Araç girdisi önizlemesi",
+  "agent.toolPermission.knowledge.destinations": "Bilgi bankasındaki hedef klasörler",
+  "agent.toolPermission.knowledge.root": "Bilgi bankasının kök klasörü",
   "agent.toolPermission.pendingBadge": "Beklemede",
   "agent.toolPermission.reasonLabel": "Reddetme nedeni (isteğe bağlı)",
   "agent.toolPermission.reasonPlaceholder": "Ajana bunun yerine ne yapması gerektiğini belirtin",

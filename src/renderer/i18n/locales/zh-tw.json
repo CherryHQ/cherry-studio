@@ -606,6 +606,8 @@
   "agent.toolPermission.decisionDenied": "已拒絕",
   "agent.toolPermission.error.sendFailed": "傳送您的決定失敗，請重試。",
   "agent.toolPermission.inputPreview": "工具輸入預覽",
+  "agent.toolPermission.knowledge.destinations": "知識庫寫入位置",
+  "agent.toolPermission.knowledge.root": "知識庫根目錄",
   "agent.toolPermission.pendingBadge": "待確認",
   "agent.toolPermission.reasonLabel": "拒絕原因（選填）",
   "agent.toolPermission.reasonPlaceholder": "告訴智能體可以改用什麼方案",
