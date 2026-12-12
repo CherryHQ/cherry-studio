@@ -11,6 +11,7 @@ const projectRoot = path.resolve(import.meta.dirname, '../..')
 const require = createRequire(import.meta.url)
 const builderRequire = createRequire(require.resolve('electron-builder'))
 const { FileMatcher } = builderRequire('app-builder-lib/out/fileMatcher')
+const { detectUnpackedDirs } = builderRequire('app-builder-lib/out/asar/unpackDetector')
 const config = parse(readFileSync(path.join(projectRoot, 'electron-builder.yml'), 'utf8')) as { files: string[] }
 const fileStat = statSync(path.join(projectRoot, 'package.json'))
 
@@ -22,6 +23,34 @@ function includesFile(filename: string, patterns = config.files): boolean {
 }
 
 describe('packaged dependency contents', () => {
+  it('keeps QuickJS WebAssembly extensions packed while unpacking real native libraries', () => {
+    const quickjsRoot = path.dirname(require.resolve('quickjs-wasi/package.json'))
+    const wasmExtension = require.resolve('quickjs-wasi/url.so')
+    const nativeRoot = path.join(projectRoot, 'node_modules', 'native-example')
+    const nativeLibrary = path.join(nativeRoot, 'library.so')
+    const unpacked = new Set<string>()
+    const metadata = new Map([
+      [
+        wasmExtension,
+        Object.assign(statSync(wasmExtension), {
+          moduleName: 'quickjs-wasi',
+          moduleRootPath: quickjsRoot
+        })
+      ],
+      [
+        nativeLibrary,
+        Object.assign(statSync(wasmExtension), {
+          moduleName: 'native-example',
+          moduleRootPath: nativeRoot
+        })
+      ]
+    ])
+
+    detectUnpackedDirs({ files: [wasmExtension, nativeLibrary], metadata }, unpacked)
+
+    expect(unpacked).toEqual(new Set([nativeRoot]))
+  })
+
   it.each(['node_modules', 'node_modules/consumer/node_modules'])(
     'excludes on-demand Claude binaries under %s while preserving the SDK',
     (modules) => {
