@@ -5,6 +5,7 @@ import { app, shell } from 'electron'
 
 import { loggerService } from '@logger'
 import { bootConfigService } from '@main/data/bootConfig'
+import { updatePackageShortcut } from '@main/services/externalApp'
 
 const logger = loggerService.withContext('WindowsMsixHandoff')
 
@@ -87,7 +88,7 @@ export function findMsixHandoff(
   const defaultProfile = appData ? path.join(appData, path.basename(executableName, '.exe')) : app.getPath('userData')
   for (const shortcut of shortcutPaths) {
     const link = readShortcut(shortcut)
-    if (!link || !isNsisExecutable(link.target, executableName)) continue
+    if (!link?.target || !isNsisExecutable(link.target, executableName)) continue
     const key = comparable(link.target)
     if (!candidates.has(key)) candidates.set(key, { executable: link.target, profile: defaultProfile })
   }
@@ -107,7 +108,7 @@ export function findMsixHandoff(
 }
 
 /** Persist the confirmed profile, then move matching links to the Windows package app ID. */
-export function completeMsixHandoff(handoff: MsixHandoff): void {
+export async function completeMsixHandoff(handoff: MsixHandoff): Promise<void> {
   const { profile, legacyExecutable, shortcutPaths, family, locationKey } = handoff
   const locations = bootConfigService.get('app.user_data_path') ?? {}
   if (locations[locationKey] !== profile) {
@@ -124,20 +125,18 @@ export function completeMsixHandoff(handoff: MsixHandoff): void {
   if (!legacyExecutable) return
 
   const systemRoot = process.env.SystemRoot
-  if (!systemRoot || !path.isAbsolute(systemRoot)) return
-  const explorer = path.join(systemRoot, 'explorer.exe')
+  const explorer = systemRoot && path.isAbsolute(systemRoot) ? path.join(systemRoot, 'explorer.exe') : undefined
   const appUserModelId = family + '!CherryStudio'
+  const pilotArguments = 'shell:AppsFolder\\' + appUserModelId
   for (const shortcut of shortcutPaths) {
     const link = readShortcut(shortcut)
-    if (!link || link.args || comparable(link.target) !== comparable(legacyExecutable)) continue
+    if (!link?.target) continue
+    const args = link.args ?? ''
+    const targetsNsis = !args && comparable(link.target) === comparable(legacyExecutable)
+    const targetsPilot = explorer && args === pilotArguments && comparable(link.target) === comparable(explorer)
+    if (!targetsNsis && !targetsPilot) continue
     try {
-      const updated = shell.writeShortcutLink(shortcut, 'update', {
-        target: explorer,
-        cwd: systemRoot,
-        args: 'shell:AppsFolder\\' + appUserModelId,
-        appUserModelId
-      })
-      if (!updated) logger.warn('Windows did not update the old shortcut', { shortcut })
+      await updatePackageShortcut(shortcut, comparable(link.target), args, appUserModelId)
     } catch (error) {
       logger.warn('Could not update the old shortcut', { shortcut, error })
     }

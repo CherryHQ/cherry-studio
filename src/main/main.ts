@@ -89,7 +89,7 @@ const startApp = async () => {
   await app.whenReady()
   // Wait for lifecycle bootstrap (all core services are now ready)
   await bootstrapPromise
-  if (msixHandoff) completeMsixHandoff(msixHandoff)
+  if (msixHandoff) await completeMsixHandoff(msixHandoff)
 
   // Record current version for upgrade-path tracking
   versionService.recordCurrentVersion()

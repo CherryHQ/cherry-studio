@@ -141,7 +141,7 @@ package update. On first launch it looks up profiles from existing NSIS
 installations by their executable and adjacent uninstaller. It opens a
 matching profile before loading Chromium state or SQLite and saves the
 package-family mapping after startup. When the old installation is unambiguous,
-it then updates its matching desktop and Start menu shortcuts. NSIS and
+it then binds its matching desktop and Start menu shortcuts to the package application in Windows AppsFolder. NSIS and
 portable installations continue to use executable-derived keys.
 
 ### Development profile isolation

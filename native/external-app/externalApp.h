@@ -20,4 +20,8 @@ Listing List(const std::string& path);
 void LoadIcons(Listing& listing);
 #endif
 void Open(const std::string& path, const std::string& applicationId);
+#ifdef _WIN32
+void UpdatePackageShortcut(const std::string& shortcut, const std::string& expectedTarget,
+                           const std::string& expectedArguments, const std::string& applicationId);
+#endif
 }
