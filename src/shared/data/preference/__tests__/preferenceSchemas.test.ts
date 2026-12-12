@@ -46,6 +46,17 @@ describe('DefaultPreferences', () => {
     expect(recognitionModelId).toBe('')
   })
 
+  it('leaves realtime selections unset and defaults to automatic VAD with a near-field mic', () => {
+    expect(DefaultPreferences.default).toMatchObject({
+      'feature.voice.realtime.language': '',
+      'feature.voice.realtime.noise_reduction': 'near_field',
+      'feature.voice.realtime.vad_eagerness': 'auto',
+      'feature.voice.realtime.model_id': '',
+      'feature.voice.realtime.voice_id': '',
+      'feature.voice.realtime.output_device_id': null
+    })
+  })
+
   it('preserves the legacy favorites shape independently of resource shortcut defaults', () => {
     const legacyFavorites: PreferenceSchemas['default']['ui.sidebar.favorites'] = [
       { type: 'app', id: 'agents' },

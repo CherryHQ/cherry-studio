@@ -9,12 +9,16 @@ import {
   InputNumber,
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectSeparator,
   SelectTrigger,
   SelectValue,
   Switch
 } from '@cherrystudio/ui'
+import { clampSpeechSpeed, speechSpeedRange } from '@cherrystudio/voice-runtime/catalog'
+import type { VoiceVendorId } from '@cherrystudio/voice-runtime/contracts'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -27,6 +31,8 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { useModels } from '@renderer/hooks/useModel'
+import { useProviders } from '@renderer/hooks/useProvider'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { appLanguageOptions, isAppLanguage } from '@renderer/i18n/languages'
 import {
@@ -36,6 +42,7 @@ import {
 } from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import {
+  enumerateAudioOutputs,
   enumerateMicrophones,
   subscribeMicrophoneChanges,
   type MicrophoneDevice,
@@ -67,7 +74,15 @@ import {
   type LocalVoiceModelId,
   type LocalTranscriptionModelId
 } from '@shared/ai/localVoice'
+import {
+  isCloudVoiceModelId,
+  resolveCloudVoiceVendor,
+  supportsCloudRealtime,
+  supportsCloudSpeech,
+  supportsCloudTranscription
+} from '@shared/ai/voice'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
+import type { Model } from '@shared/data/types/model'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 import { defaultLanguage as fallbackSampleCatalog } from '@shared/utils/languages'
 
@@ -82,13 +97,13 @@ interface StatusState {
 }
 
 interface QueriedRecognitionStatus {
-  modelId: LocalTranscriptionModelId
+  modelId: Model['id']
   language: string
   result: StatusState
 }
 
 interface QueriedSpeechStatus {
-  modelId: LocalSpeechModelId
+  modelId: Model['id']
   language?: string
   voice?: string
   result: StatusState
@@ -99,6 +114,8 @@ interface VoiceSelectOption {
   label: string
   disabled?: boolean
 }
+
+type ListedVoice = Awaited<ReturnType<typeof voiceService.listVoices>>[number]
 
 const logger = loggerService.withContext('VoiceSettings')
 
@@ -114,6 +131,10 @@ const SPEECH_PREFERENCE_KEYS = {
   modelId: 'feature.voice.speech.model_id',
   voiceId: 'feature.voice.speech.voice_id',
   language: 'feature.voice.speech.language'
+} as const
+const REALTIME_MODEL_PREFERENCE_KEYS = {
+  modelId: 'feature.voice.realtime.model_id',
+  voiceId: 'feature.voice.realtime.voice_id'
 } as const
 const MODEL_LABEL_KEYS: Record<LocalVoiceModelId, string> = {
   [APPLE_ASR_MODEL_ID]: 'settings.voice.model.apple_asr',
@@ -144,6 +165,23 @@ function recognitionStatusKey(status: StatusState): string {
     return 'settings.voice.status.model_required'
   }
   return statusKey(status)
+}
+
+function cloudStatusKey(status: StatusState): string {
+  switch (status.reason) {
+    case 'unauthorized':
+    case 'invalid_request':
+      return 'settings.voice.status.check_provider'
+    case 'unsupported':
+    case 'model_required':
+      return 'settings.voice.status.cloud_model_unavailable'
+    default:
+      return statusKey(status)
+  }
+}
+
+function voiceMatchesLanguage(voice: ListedVoice, language: string): boolean {
+  return voice.language === '' || (voice.languages ?? [voice.language]).includes(language)
 }
 
 function errorKey(error: boolean | string): string {
@@ -216,9 +254,13 @@ function VoiceSettings() {
   const { language: recognitionLanguage, modelId: recognitionModel } = recognitionPreferences
   const [speechPreferences, setSpeechPreferences] = useMultiplePreferences(SPEECH_PREFERENCE_KEYS)
   const { modelId: speechModel, voiceId: speechVoice, language: speechLanguage } = speechPreferences
-  const [speechSpeed, setSpeechSpeed] = usePreference('feature.voice.speech.speed')
+  const [{ modelId: realtimeModel, voiceId: realtimeVoice }, setRealtimeModelPreferences] =
+    useMultiplePreferences(REALTIME_MODEL_PREFERENCE_KEYS)
+  const [outputDeviceId, setOutputDeviceId] = usePreference('feature.voice.realtime.output_device_id')
+  const [savedSpeed, setSpeechSpeed] = usePreference('feature.voice.speech.speed')
   const [microphoneDeviceId, setMicrophoneDeviceId] = usePreference('feature.voice.input.device_id')
   const [microphones, setMicrophones] = useState<readonly MicrophoneDevice[]>([])
+  const [audioOutputs, setAudioOutputs] = useState<Awaited<ReturnType<typeof enumerateAudioOutputs>>>([])
   const [microphonesFailed, setMicrophonesFailed] = useState(false)
   const [testingMicrophone, setTestingMicrophone] = useState(false)
   const [microphoneReady, setMicrophoneReady] = useState(false)
@@ -234,6 +276,36 @@ function VoiceSettings() {
     speechPlaybackService.getSnapshot
   )
   const [models, setModels] = useState<readonly LocalVoiceModelDescriptor[]>([])
+  const { providers, isLoading: providersLoading } = useProviders({ enabled: true })
+  const { models: providerModels, isLoading: providerModelsLoading } = useModels({ enabled: true })
+  const { cloudTranscriptionModels, cloudSpeechModels, realtimeModels } = useMemo(() => {
+    const enabledProviders = new Map(providers.filter((provider) => provider.isEnabled).map((p) => [p.id, p]))
+    const cloudTranscriptionModels: { value: Model['id']; label: string }[] = []
+    const cloudSpeechModels: { value: Model['id']; label: string; vendor: VoiceVendorId }[] = []
+    const realtimeModels: typeof cloudTranscriptionModels = []
+    for (const model of providerModels) {
+      const provider = enabledProviders.get(model.providerId)
+      if (!provider || !model.isEnabled || !isCloudVoiceModelId(model.id)) continue
+      const option = { value: model.id, label: `${model.name} (${provider.name})` }
+      const vendor = resolveCloudVoiceVendor(provider)
+      if (supportsCloudRealtime(model, vendor)) realtimeModels.push(option)
+      if (supportsCloudTranscription(model, vendor)) cloudTranscriptionModels.push(option)
+      if (supportsCloudSpeech(model, vendor)) cloudSpeechModels.push({ ...option, vendor })
+    }
+    return { cloudTranscriptionModels, cloudSpeechModels, realtimeModels }
+  }, [providerModels, providers])
+  const cloudModelsLoading = providersLoading || providerModelsLoading
+  const cloudRecognitionOption = cloudTranscriptionModels.find(({ value }) => value === recognitionModel)
+  const cloudSpeechOption = cloudSpeechModels.find(({ value }) => value === speechModel)
+  const speedRange = speechSpeedRange(cloudSpeechOption?.vendor)
+  const speechSpeed = clampSpeechSpeed(savedSpeed, cloudSpeechOption?.vendor)
+  const availableRealtimeModel = realtimeModels.find(({ value }) => value === realtimeModel)?.value
+  const [realtimeVoiceCatalog, setRealtimeVoiceCatalog] = useState<{
+    modelId: Model['id']
+    voices: ListedVoice[]
+  }>()
+  const realtimeVoices =
+    realtimeVoiceCatalog?.modelId === availableRealtimeModel ? realtimeVoiceCatalog?.voices : undefined
   const asrInstallationStatus = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([snapshots]) =>
     Object.values(DOWNLOADABLE_TRANSCRIPTION_BUNDLES)
       .map((id) => snapshots?.[id]?.status)
@@ -252,9 +324,7 @@ function VoiceSettings() {
   const [defaultSpeechModel, setDefaultSpeechModel] = useState<LocalSpeechModelId>()
   const [defaultVoice, setDefaultVoice] =
     useState<Awaited<ReturnType<typeof voiceService.resolveSpeechConfiguration>>>()
-  const [voices, setVoices] = useState<
-    readonly { id: string; name: string; language: string; languages?: readonly string[] }[]
-  >([])
+  const [voices, setVoices] = useState<readonly ListedVoice[]>([])
   const [voicesLoading, setVoicesLoading] = useState(true)
   const [queriedRecognitionStatus, setQueriedRecognitionStatus] = useState<QueriedRecognitionStatus>()
   const [queriedSpeechStatus, setQueriedSpeechStatus] = useState<QueriedSpeechStatus>()
@@ -344,8 +414,9 @@ function VoiceSettings() {
   }, [models, queryRevision, asrInstallationStatus, ttsInstallationStatus])
 
   const recognitionOff = isVoiceRecognitionOff(recognitionModel)
+  const recognitionIsCloud = !!recognitionModel && isCloudVoiceModelId(recognitionModel)
   const configuredRecognitionModel =
-    recognitionModel && isTranscriptionModelId(recognitionModel) ? recognitionModel : undefined
+    recognitionIsCloud || isTranscriptionModelId(recognitionModel) ? recognitionModel : undefined
   const hasConfiguredRecognitionModel = optionalValue(recognitionModel) !== undefined
   const effectiveRecognitionModel = recognitionOff
     ? undefined
@@ -353,12 +424,13 @@ function VoiceSettings() {
       ? configuredRecognitionModel
       : defaultAsrModel
   const recognitionDescriptor = models.find((model) => model.id === effectiveRecognitionModel)
-  const automaticLanguage = recognitionDescriptor?.localeSelection === null
-  const incompatibleLanguage = automaticLanguage ? languageValue(recognitionLanguage) : undefined
+  const automaticLanguage = recognitionIsCloud || recognitionDescriptor?.localeSelection === null
+  const incompatibleLanguage = automaticLanguage && !recognitionIsCloud ? languageValue(recognitionLanguage) : undefined
   const defaultLanguage = getDefaultVoiceLanguage(i18n.resolvedLanguage ?? i18n.language)
   const effectiveRecognitionLanguage = languageValue(recognitionLanguage) ?? defaultLanguage
   const selectedVoice = voices.find((voice) => voice.id === speechVoice)
   const effectiveSpeechLanguage = languageValue(speechLanguage) ?? defaultLanguage
+  const speechIsCloud = !!speechModel && isCloudVoiceModelId(speechModel)
   useLayoutEffect(() => {
     setPreviewLoading(false)
     return () => {
@@ -370,7 +442,7 @@ function VoiceSettings() {
   const speechLanguageOptions = useMemo<VoiceSelectOption[]>(() => {
     const displayNames = new Intl.DisplayNames([i18n.language], { type: 'language', languageDisplay: 'standard' })
     const worldLabel = t('settings.voice.language.world')
-    const languages = new Set(voices.flatMap((voice) => voice.languages ?? [voice.language]))
+    const languages = new Set(voices.flatMap((voice) => voice.languages ?? [voice.language]).filter(Boolean))
     if (effectiveSpeechLanguage) languages.add(effectiveSpeechLanguage)
     return [
       {
@@ -383,7 +455,7 @@ function VoiceSettings() {
         .map((language) => ({
           value: language,
           label: languageLabel(language, displayNames, worldLabel),
-          disabled: !voices.some((voice) => (voice.languages ?? [voice.language]).includes(language))
+          disabled: !voices.some((voice) => voiceMatchesLanguage(voice, language))
         }))
         .sort((a, b) => a.label.localeCompare(b.label, i18n.language))
     ]
@@ -396,18 +468,21 @@ function VoiceSettings() {
           defaultVoice?.status.status === 'ready'
             ? (voices.find((voice) => voice.id === defaultVoice.voice)?.name ??
               t(voicesLoading ? 'common.loading' : 'settings.voice.status.voice_unavailable'))
-            : t(defaultVoice ? statusKey(defaultVoice.status) : 'common.loading')
+            : t(
+                defaultVoice
+                  ? speechIsCloud
+                    ? cloudStatusKey(defaultVoice.status)
+                    : statusKey(defaultVoice.status)
+                  : 'common.loading'
+              )
       })
     },
     ...voices
-      .filter((voice) => (voice.languages ?? [voice.language]).includes(effectiveSpeechLanguage))
+      .filter((voice) => voiceMatchesLanguage(voice, effectiveSpeechLanguage))
       .map((voice) => ({ value: voice.id, label: voice.name }))
       .sort((a, b) => a.label.localeCompare(b.label, i18n.language))
   ]
-  if (
-    speechVoice &&
-    (!selectedVoice || !(selectedVoice.languages ?? [selectedVoice.language]).includes(effectiveSpeechLanguage))
-  ) {
+  if (speechVoice && (!selectedVoice || !voiceMatchesLanguage(selectedVoice, effectiveSpeechLanguage))) {
     speechVoiceOptions.push({
       value: speechVoice,
       label: selectedVoice
@@ -457,7 +532,7 @@ function VoiceSettings() {
           ? queriedRecognitionStatus.result
           : { status: 'loading' }
   const configuredSpeechModel = speechModel
-    ? isSpeechModelId(speechModel)
+    ? speechIsCloud || isSpeechModelId(speechModel)
       ? speechModel
       : undefined
     : defaultSpeechModel
@@ -485,17 +560,22 @@ function VoiceSettings() {
       if (!current || installingRecognitionLocaleRef.current) return
       setQueriedRecognitionStatus(undefined)
       try {
-        const resolved = await voiceService.resolveTranscriptionConfiguration({
-          modelId: configuredRecognitionModel,
-          language: {
-            source: languageValue(recognitionLanguage)
-              ? TranscriptionLanguageSource.Explicit
-              : TranscriptionLanguageSource.Interface,
-            locale: effectiveRecognitionLanguage
-          }
-        })
+        const resolved = await voiceService.resolveTranscriptionConfiguration(
+          recognitionIsCloud
+            ? { modelId: configuredRecognitionModel }
+            : {
+                modelId: configuredRecognitionModel,
+                language: {
+                  source: languageValue(recognitionLanguage)
+                    ? TranscriptionLanguageSource.Explicit
+                    : TranscriptionLanguageSource.Interface,
+                  locale: effectiveRecognitionLanguage
+                }
+              }
+        )
         if (!current || installingRecognitionLocaleRef.current) return
-        if (!hasConfiguredRecognitionModel) setDefaultAsrModel(resolved.modelId)
+        if (!hasConfiguredRecognitionModel && (!resolved.modelId || isTranscriptionModelId(resolved.modelId)))
+          setDefaultAsrModel(resolved.modelId)
         if (resolved.modelId)
           setQueriedRecognitionStatus({
             modelId: resolved.modelId,
@@ -513,6 +593,8 @@ function VoiceSettings() {
     }
   }, [
     recognitionOff,
+    recognitionIsCloud,
+    cloudRecognitionOption,
     configuredRecognitionModel,
     hasConfiguredRecognitionModel,
     recognitionLanguage,
@@ -565,6 +647,7 @@ function VoiceSettings() {
     }
   }, [
     configuredSpeechLanguage,
+    cloudSpeechOption,
     configuredSpeechModel,
     configuredSpeechVoice,
     effectiveSpeechLanguage,
@@ -577,7 +660,11 @@ function VoiceSettings() {
     if (installingRecognitionLocaleRef.current) return
     let current = true
     setAsrLocales(undefined)
-    if (effectiveRecognitionModel && recognitionDescriptor?.localeSelection) {
+    if (
+      effectiveRecognitionModel &&
+      isTranscriptionModelId(effectiveRecognitionModel) &&
+      recognitionDescriptor?.localeSelection
+    ) {
       const inspection = voiceService.listTranscriptionLocales(effectiveRecognitionModel)
       trackSettingsInspection(pendingSettingsInspectionsRef.current, inspection)
       void inspection
@@ -598,7 +685,7 @@ function VoiceSettings() {
     let current = true
     setVoices([])
     setVoicesLoading(false)
-    if (configuredSpeechModel && models.some((model) => model.id === configuredSpeechModel)) {
+    if (configuredSpeechModel && (speechIsCloud || models.some((model) => model.id === configuredSpeechModel))) {
       setVoicesLoading(true)
       const inspection = voiceService.listVoices(configuredSpeechModel)
       trackSettingsInspection(pendingSettingsInspectionsRef.current, inspection)
@@ -616,12 +703,34 @@ function VoiceSettings() {
     return () => {
       current = false
     }
-  }, [configuredSpeechModel, models, queryRevision])
+  }, [cloudSpeechOption, configuredSpeechModel, models, queryRevision, speechIsCloud])
+
+  useEffect(() => {
+    if (installingRecognitionLocaleRef.current) return
+    setRealtimeVoiceCatalog(undefined)
+    if (!availableRealtimeModel) return
+    let current = true
+    const inspection = voiceService.listVoices(availableRealtimeModel)
+    trackSettingsInspection(pendingSettingsInspectionsRef.current, inspection)
+    void inspection
+      .then((voices) => {
+        if (current) setRealtimeVoiceCatalog({ modelId: availableRealtimeModel, voices })
+      })
+      .catch((error) => {
+        logger.warn('Realtime voice catalog query failed', { error })
+        if (current) setRealtimeVoiceCatalog({ modelId: availableRealtimeModel, voices: [] })
+      })
+    return () => {
+      current = false
+    }
+  }, [availableRealtimeModel, queryRevision])
 
   useEffect(() => {
     let disposed = false
+    let outputQueryGeneration = 0
     const refresh = () => {
       const query = ++microphoneQueryGeneration.current
+      const outputQuery = ++outputQueryGeneration
       void enumerateMicrophones()
         .then((devices) => {
           if (disposed || query !== microphoneQueryGeneration.current) return
@@ -630,6 +739,13 @@ function VoiceSettings() {
         })
         .catch(() => {
           if (!disposed && query === microphoneQueryGeneration.current) setMicrophonesFailed(true)
+        })
+      void enumerateAudioOutputs()
+        .then((devices) => {
+          if (!disposed && outputQuery === outputQueryGeneration) setAudioOutputs(devices)
+        })
+        .catch(() => {
+          if (!disposed && outputQuery === outputQueryGeneration) setAudioOutputs([])
         })
     }
     refresh()
@@ -768,7 +884,7 @@ function VoiceSettings() {
     try {
       await setRecognitionPreferences({ language })
       if (generation !== localeSelectionGeneration.current) return
-      if (install && modelId) {
+      if (install && modelId && isTranscriptionModelId(modelId)) {
         await settleSettingsInspections(pendingSettingsInspectionsRef.current)
         if (generation !== localeSelectionGeneration.current) return
         await voiceService.installTranscriptionAsset({
@@ -837,6 +953,16 @@ function VoiceSettings() {
     }
   }
 
+  const confirmCloudAutoRead = (focusOnClose?: () => void) =>
+    popup.confirm({
+      title: t('settings.voice.auto_read.cloud_disclosure.title'),
+      content: t('settings.voice.auto_read.cloud_disclosure.content'),
+      okText: t('common.confirm'),
+      cancelText: t('common.cancel'),
+      centered: true,
+      focusOnClose
+    })
+
   const updateAutoRead = async (enabled: boolean) => {
     setActionFailed(false)
     try {
@@ -844,7 +970,9 @@ function VoiceSettings() {
         await setAutoRead(false)
         return
       }
-      if (!disclosureConfirmed) {
+      if (speechIsCloud) {
+        if (!(await confirmCloudAutoRead(() => autoReadRef.current?.focus()))) return
+      } else if (!disclosureConfirmed) {
         const confirmed = await popup.confirm({
           title: t('settings.voice.auto_read.disclosure.title'),
           content: t('settings.voice.auto_read.disclosure.content'),
@@ -863,7 +991,11 @@ function VoiceSettings() {
   }
 
   const recognitionStatusText = t(
-    installingLocale ? 'settings.voice.status.installing' : recognitionStatusKey(recognitionStatus)
+    installingLocale
+      ? 'settings.voice.status.installing'
+      : recognitionIsCloud
+        ? cloudStatusKey(recognitionStatus)
+        : recognitionStatusKey(recognitionStatus)
   )
 
   const selectorClassName = cn(settingsControlClasses.model, 'ml-auto [&_[data-slot=select-value]]:truncate')
@@ -989,44 +1121,61 @@ function VoiceSettings() {
               <SelectItem value={VOICE_RECOGNITION_OFF}>{t('settings.voice.recognition.off')}</SelectItem>
               <SelectItem value={EMPTY_VALUE}>
                 {t('settings.voice.automatic')}
-                {!recognitionModel && effectiveRecognitionModel
-                  ? ` · ${t(MODEL_LABEL_KEYS[effectiveRecognitionModel])}`
-                  : ''}
+                {!recognitionModel && defaultAsrModel ? ` · ${t(MODEL_LABEL_KEYS[defaultAsrModel])}` : ''}
               </SelectItem>
               {!recognitionOff &&
               recognitionModel &&
+              !cloudRecognitionOption &&
               !transcriptionModels.some((model) => model.id === recognitionModel) ? (
                 <SelectItem value={recognitionModel} disabled>
                   {isTranscriptionModelId(recognitionModel) ? t(MODEL_LABEL_KEYS[recognitionModel]) : recognitionModel}{' '}
-                  — {t('settings.voice.status.unsupported')}
+                  —{' '}
+                  {t(
+                    recognitionIsCloud
+                      ? 'settings.voice.status.cloud_model_unavailable'
+                      : 'settings.voice.status.unsupported'
+                  )}
                 </SelectItem>
               ) : null}
-              {transcriptionModels.map((model) => {
-                const downloadable = model.resourceOperations.includes(VoiceResourceOperation.Download)
-                const status = downloadableModelStatuses[model.id as LocalTranscriptionModelId]
-                const needsDownload = downloadable && status && status.status !== 'ready'
-                return (
-                  <SelectItem
-                    key={model.id}
-                    value={needsDownload ? `${DOWNLOAD_MODEL_PREFIX}${model.id}` : model.id}
-                    disabled={downloadable && !status}
-                    className="group/model cursor-pointer hover:bg-accent data-[highlighted]:bg-accent [&>span:last-child]:flex-1">
-                    <span>{t(MODEL_LABEL_KEYS[model.id])}</span>
-                    {downloadable && status?.status !== 'ready' ? (
-                      <span className="ml-auto inline-flex items-center gap-1 text-link group-hover/model:underline group-data-[highlighted]/model:underline">
-                        <Download className="size-3" aria-hidden="true" />
-                        {t(
-                          !status
-                            ? 'common.loading'
-                            : status.status === 'installing'
-                              ? 'settings.dependencies.localModels.status.downloading'
-                              : 'settings.dependencies.localModels.download'
-                        )}
-                      </span>
-                    ) : null}
-                  </SelectItem>
-                )
-              })}
+              <SelectGroup>
+                {transcriptionModels.length > 0 && <SelectLabel>{t('settings.voice.model.local')}</SelectLabel>}
+                {transcriptionModels.map((model) => {
+                  const downloadable = model.resourceOperations.includes(VoiceResourceOperation.Download)
+                  const status = downloadableModelStatuses[model.id as LocalTranscriptionModelId]
+                  const needsDownload = downloadable && status && status.status !== 'ready'
+                  return (
+                    <SelectItem
+                      key={model.id}
+                      value={needsDownload ? `${DOWNLOAD_MODEL_PREFIX}${model.id}` : model.id}
+                      disabled={downloadable && !status}
+                      className="group/model cursor-pointer hover:bg-accent data-[highlighted]:bg-accent [&>span:last-child]:flex-1">
+                      <span>{t(MODEL_LABEL_KEYS[model.id])}</span>
+                      {downloadable && status?.status !== 'ready' ? (
+                        <span className="ml-auto inline-flex items-center gap-1 text-link group-hover/model:underline group-data-[highlighted]/model:underline">
+                          <Download className="size-3" aria-hidden="true" />
+                          {t(
+                            !status
+                              ? 'common.loading'
+                              : status.status === 'installing'
+                                ? 'settings.dependencies.localModels.status.downloading'
+                                : 'settings.dependencies.localModels.download'
+                          )}
+                        </span>
+                      ) : null}
+                    </SelectItem>
+                  )
+                })}
+              </SelectGroup>
+              {cloudTranscriptionModels.length > 0 && (
+                <SelectGroup>
+                  <SelectLabel>{t('settings.voice.model.cloud')}</SelectLabel>
+                  {cloudTranscriptionModels.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
             </SelectContent>
           </Select>
         </SettingRow>
@@ -1125,6 +1274,7 @@ function VoiceSettings() {
         <SettingRow id="setting-voice-speech-model" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.voice.speech.model')}</SettingRowTitle>
           {speechModels.length === 1 &&
+          !cloudSpeechModels.length &&
           (!speechModel || speechModel === speechModels[0].id) &&
           !speechModels[0].resourceOperations.includes(VoiceResourceOperation.Download) ? (
             <span className="text-sm text-muted-foreground">{t(MODEL_LABEL_KEYS[speechModels[0].id])}</span>
@@ -1142,7 +1292,10 @@ function VoiceSettings() {
                   }
                   return
                 }
-                savePreference(() => setSpeechPreferences({ modelId: value === EMPTY_VALUE ? '' : value, voiceId: '' }))
+                savePreference(async () => {
+                  if (autoRead && isCloudVoiceModelId(value) && !(await confirmCloudAutoRead())) return
+                  await setSpeechPreferences({ modelId: value === EMPTY_VALUE ? '' : value, voiceId: '' })
+                })
               }}>
               <SelectTrigger size="sm" className={selectorClassName} aria-label={t('settings.voice.speech.model')}>
                 <SelectValue>
@@ -1152,37 +1305,54 @@ function VoiceSettings() {
               <SelectContent>
                 <SelectItem value={EMPTY_VALUE}>
                   {t('settings.voice.automatic')}
-                  {!speechModel && configuredSpeechModel ? ` · ${t(MODEL_LABEL_KEYS[configuredSpeechModel])}` : ''}
+                  {!speechModel && defaultSpeechModel ? ` · ${t(MODEL_LABEL_KEYS[defaultSpeechModel])}` : ''}
                 </SelectItem>
-                {speechModel && !speechModels.some((model) => model.id === speechModel) ? (
+                {speechModel && !cloudSpeechOption && !speechModels.some((model) => model.id === speechModel) ? (
                   <SelectItem value={speechModel} disabled>
                     {isSpeechModelId(speechModel) ? t(MODEL_LABEL_KEYS[speechModel]) : speechModel} —{' '}
-                    {t('settings.voice.status.unsupported')}
+                    {t(
+                      speechIsCloud
+                        ? 'settings.voice.status.cloud_model_unavailable'
+                        : 'settings.voice.status.unsupported'
+                    )}
                   </SelectItem>
                 ) : null}
-                {speechModels.map((model) => {
-                  const downloadable = model.resourceOperations.includes(VoiceResourceOperation.Download)
-                  const status = downloadableModelStatuses[model.id]
-                  const needsDownload = downloadable && status?.status !== 'ready'
-                  return (
-                    <SelectItem
-                      key={model.id}
-                      value={needsDownload ? `${DOWNLOAD_MODEL_PREFIX}${model.id}` : model.id}
-                      disabled={downloadable && !status}>
-                      {t(MODEL_LABEL_KEYS[model.id])}
-                      {needsDownload ? (
-                        <span className="ml-2 inline-flex items-center gap-1 text-link">
-                          <Download className="size-3" aria-hidden="true" />
-                          {t(
-                            status?.status === 'installing'
-                              ? 'settings.dependencies.localModels.status.downloading'
-                              : 'settings.dependencies.localModels.download'
-                          )}
-                        </span>
-                      ) : null}
-                    </SelectItem>
-                  )
-                })}
+                <SelectGroup>
+                  {speechModels.length > 0 && <SelectLabel>{t('settings.voice.model.local')}</SelectLabel>}
+                  {speechModels.map((model) => {
+                    const downloadable = model.resourceOperations.includes(VoiceResourceOperation.Download)
+                    const status = downloadableModelStatuses[model.id]
+                    const needsDownload = downloadable && status?.status !== 'ready'
+                    return (
+                      <SelectItem
+                        key={model.id}
+                        value={needsDownload ? `${DOWNLOAD_MODEL_PREFIX}${model.id}` : model.id}
+                        disabled={downloadable && !status}>
+                        {t(MODEL_LABEL_KEYS[model.id])}
+                        {needsDownload ? (
+                          <span className="ml-2 inline-flex items-center gap-1 text-link">
+                            <Download className="size-3" aria-hidden="true" />
+                            {t(
+                              status?.status === 'installing'
+                                ? 'settings.dependencies.localModels.status.downloading'
+                                : 'settings.dependencies.localModels.download'
+                            )}
+                          </span>
+                        ) : null}
+                      </SelectItem>
+                    )
+                  })}
+                </SelectGroup>
+                {cloudSpeechModels.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>{t('settings.voice.model.cloud')}</SelectLabel>
+                    {cloudSpeechModels.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
               </SelectContent>
             </Select>
           )}
@@ -1252,8 +1422,8 @@ function VoiceSettings() {
           <InputNumber
             className={cn(settingsControlClasses.compact, 'ml-auto h-8 text-right')}
             aria-label={t('settings.voice.speech.speed')}
-            min={0.5}
-            max={2}
+            min={speedRange.min}
+            max={speedRange.max}
             step={0.1}
             value={speechSpeed}
             onBlur={(value) => savePreference(() => setSpeechSpeed(value ?? 1))}
@@ -1267,7 +1437,7 @@ function VoiceSettings() {
           className="scroll-mt-6 space-y-3">
           <SettingRow id="setting-voice-speech-status">
             <span role="status" data-testid="speech-status" className="text-sm text-muted-foreground">
-              {t(statusKey(speechStatus))}
+              {t(speechIsCloud ? cloudStatusKey(speechStatus) : statusKey(speechStatus))}
             </span>
             <Button
               size="sm"
@@ -1299,6 +1469,116 @@ function VoiceSettings() {
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+
+      <SettingGroup theme={theme}>
+        <SettingTitle>{t('settings.voice.realtime.title')}</SettingTitle>
+        <SettingDivider />
+        <SettingRow id="setting-voice-realtime-model" className="scroll-mt-6 flex-wrap gap-3">
+          <SettingRowTitle>{t('settings.voice.realtime.model')}</SettingRowTitle>
+          <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void navigate({ to: '/settings/provider' }).catch(() => setActionFailed(true))}>
+              {t('settings.voice.realtime.open_providers')}
+            </Button>
+            <Select
+              value={realtimeModel || (realtimeModels.length > 0 ? EMPTY_VALUE : '')}
+              disabled={!realtimeModel && !realtimeModels.length}
+              onValueChange={(value) =>
+                savePreference(() =>
+                  setRealtimeModelPreferences({ modelId: value === EMPTY_VALUE ? '' : value, voiceId: '' })
+                )
+              }>
+              <SelectTrigger
+                variant="ghost"
+                size="sm"
+                className={settingsControlClasses.select}
+                aria-label={t('settings.voice.realtime.model')}>
+                <SelectValue
+                  placeholder={t(cloudModelsLoading ? 'common.loading' : 'settings.voice.realtime.no_models')}
+                />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={EMPTY_VALUE}>{t('common.none')}</SelectItem>
+                {realtimeModel && !availableRealtimeModel && (
+                  <SelectItem value={realtimeModel} disabled>
+                    {t('settings.voice.status.cloud_model_unavailable')}
+                  </SelectItem>
+                )}
+                {realtimeModels.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow id="setting-voice-realtime-voice" className="scroll-mt-6 flex-wrap gap-3">
+          <SettingRowTitle>{t('settings.voice.realtime.voice')}</SettingRowTitle>
+          <Select
+            value={realtimeVoice || EMPTY_VALUE}
+            disabled={!availableRealtimeModel || !realtimeVoices?.length}
+            onValueChange={(value) =>
+              savePreference(() => setRealtimeModelPreferences({ voiceId: value === EMPTY_VALUE ? '' : value }))
+            }>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
+              aria-label={t('settings.voice.realtime.voice')}>
+              <SelectValue>
+                {availableRealtimeModel && !realtimeVoices?.length
+                  ? t(realtimeVoices ? 'settings.voice.status.failed' : 'common.loading')
+                  : undefined}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={EMPTY_VALUE}>{t('settings.voice.automatic')}</SelectItem>
+              {realtimeVoice && !realtimeVoices?.some(({ id }) => id === realtimeVoice) && (
+                <SelectItem value={realtimeVoice} disabled>
+                  {t('settings.voice.status.failed')}
+                </SelectItem>
+              )}
+              {realtimeVoices?.map(({ id, name }) => (
+                <SelectItem key={id} value={id}>
+                  {name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SettingRow>
+        <SettingDivider />
+        <SettingRow id="setting-voice-realtime-output-device" className="scroll-mt-6 flex-wrap gap-3">
+          <SettingRowTitle>{t('settings.voice.realtime.output_device')}</SettingRowTitle>
+          <Select
+            value={outputDeviceId ?? EMPTY_VALUE}
+            onValueChange={(value) => savePreference(() => setOutputDeviceId(value === EMPTY_VALUE ? null : value))}>
+            <SelectTrigger
+              variant="ghost"
+              size="sm"
+              className={settingsControlClasses.select}
+              aria-label={t('settings.voice.realtime.output_device')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={EMPTY_VALUE}>{t('settings.voice.microphone.system_default')}</SelectItem>
+              {audioOutputs.map(({ deviceId, label }, index) => (
+                <SelectItem key={deviceId} value={deviceId}>
+                  {label || t('settings.voice.realtime.unnamed_output_device', { number: index + 1 })}
+                </SelectItem>
+              ))}
+              {outputDeviceId && !audioOutputs.some(({ deviceId }) => deviceId === outputDeviceId) && (
+                <SelectItem value={outputDeviceId} disabled>
+                  {t('settings.voice.realtime.output_device_unavailable')}
+                </SelectItem>
+              )}
+            </SelectContent>
+          </Select>
+        </SettingRow>
       </SettingGroup>
 
       {actionFailed ? (
