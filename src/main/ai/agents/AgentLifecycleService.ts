@@ -74,7 +74,7 @@ export class AgentLifecycleService extends BaseService {
       application
         .get('PluginRegistryService')
         .registerProtectedDataPathsProvider((pluginId) =>
-          agentWorkspaceEnvironmentService.listActiveByPlugin(pluginId).map((env) => env.path)
+          agentWorkspaceEnvironmentService.listAllByPlugin(pluginId).map((env) => env.path)
         )
     )
   }
