@@ -297,21 +297,24 @@ describe('launch model binding', () => {
     ['128K', 128_000, 65_536],
     ['200K', 200_000, 131_072],
     ['absent', null, 131_072]
-  ] as const)('preserves CLI defaults for %s context windows in local bindings', async (_label, contextWindow, maxOutputTokens) => {
-    dbh.db.update(userModelTable).set({ contextWindow, maxOutputTokens }).run()
-    const session = (await bindLaunchModel(config('claude'), {}, { terminal: false }))!
-    expect(session.settingsEnv).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
-    expect(session.settingsEnv).not.toHaveProperty('CLAUDE_CODE_MAX_OUTPUT_TOKENS')
-    expect(session.autoCompactWindow).toBeUndefined()
+  ] as const)(
+    'preserves CLI defaults for %s context windows in local bindings',
+    async (_label, contextWindow, maxOutputTokens) => {
+      dbh.db.update(userModelTable).set({ contextWindow, maxOutputTokens }).run()
+      const session = (await bindLaunchModel(config('claude'), {}, { terminal: false }))!
+      expect(session.settingsEnv).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+      expect(session.settingsEnv).not.toHaveProperty('CLAUDE_CODE_MAX_OUTPUT_TOKENS')
+      expect(session.autoCompactWindow).toBeUndefined()
 
-    const terminal = (await bindLaunchModel(config('claude'), {}, { terminal: true }))!
-    const [, file] = terminal.args
-    const payload = JSON.parse(await readFile(file, 'utf8'))
-    expect(payload.env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
-    expect(payload.env).not.toHaveProperty('CLAUDE_CODE_MAX_OUTPUT_TOKENS')
-    expect(payload).not.toHaveProperty('autoCompactWindow')
-    await terminal.dispose()
-  })
+      const terminal = (await bindLaunchModel(config('claude'), {}, { terminal: true }))!
+      const [, file] = terminal.args
+      const payload = JSON.parse(await readFile(file, 'utf8'))
+      expect(payload.env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+      expect(payload.env).not.toHaveProperty('CLAUDE_CODE_MAX_OUTPUT_TOKENS')
+      expect(payload).not.toHaveProperty('autoCompactWindow')
+      await terminal.dispose()
+    }
+  )
 
   it('declares context window and compaction budget at 200,001 tokens', async () => {
     dbh.db.update(userModelTable).set({ contextWindow: 200_001, maxOutputTokens: null }).run()
