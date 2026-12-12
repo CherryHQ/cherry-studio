@@ -151,6 +151,17 @@ required service tier.`,
     expect(failure.context?.statusCode).toBeUndefined()
   })
 
+  it('reads the status from an SDK "Error code: NNN" prefix but not from later prose', () => {
+    const prefixed = toExecutionFailure({
+      name: 'Error',
+      message: 'Error code: 400 - bad request',
+      stack: null
+    }).failure
+    expect(prefixed.context?.statusCode).toBe(400)
+    const prose = toExecutionFailure({ name: 'Error', message: 'The Error code: 400 note', stack: null }).failure
+    expect(prose.context?.statusCode).toBeUndefined()
+  })
+
   it('reads the status from an HTTP-versioned status line', () => {
     const failure = toExecutionFailure({
       name: 'Error',

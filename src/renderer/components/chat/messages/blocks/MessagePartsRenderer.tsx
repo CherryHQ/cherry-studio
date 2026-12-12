@@ -844,7 +844,10 @@ function AudioFileBlock({ url }: { url: string }) {
 function DownloadResourceLink({ url, filename }: { url: string; filename?: string }) {
   const { t } = useTranslation()
   return (
-    <a className="inline-block text-sm text-link hover:underline" download={filename || 'resource'} href={url}>
+    <a
+      className="inline-block text-sm text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
+      download={filename || 'resource'}
+      href={url}>
       {filename || t('common.download')}
     </a>
   )

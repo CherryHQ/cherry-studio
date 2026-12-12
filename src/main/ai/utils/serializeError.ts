@@ -3,9 +3,21 @@ import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'a
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
 import type { SerializedError } from '@shared/types/error'
 import type { Serializable } from '@shared/types/serializable'
-import { classifyErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 import { hasReportingOwner } from '@shared/utils/errorReporting'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
+
+const MAX_PROVIDER_ERROR_TYPE_LENGTH = 500
+
+function readHttpStatus(value: unknown, min: 100 | 400): number | undefined {
+  const status =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^[1-5]\d{2}$/.test(value.trim())
+        ? Number(value.trim())
+        : undefined
+  return status !== undefined && Number.isInteger(status) && status >= min && status <= 599 ? status : undefined
+}
 
 /** Lenient JSON serialization with circular-reference safety.
  *  Returns null for absent values so callers can preserve the `string | null`
@@ -144,11 +156,32 @@ export function serializeError(error: unknown): SerializedError {
     return serialized
   }
   const safeMessage = getSafeProviderErrorMessage({ data: error })
+  let statusCode: number | undefined
+  let category: ErrorCategory | undefined
+  if (typeof error === 'object' && error !== null && !Array.isArray(error)) {
+    const record = error as Record<string, unknown>
+    if (record.errorSource !== 'local' && typeof record.message === 'string') {
+      statusCode =
+        readHttpStatus(record.statusCode, 100) ?? readHttpStatus(record.status, 100) ?? readHttpStatus(record.code, 400)
+      if (statusCode !== undefined) {
+        const errorType =
+          typeof record.type === 'string' && record.type.length <= MAX_PROVIDER_ERROR_TYPE_LENGTH
+            ? record.type.trim()
+            : ''
+        category = classifyErrorCategory({
+          text: [safeMessage, errorType].filter(Boolean).join('\n'),
+          status: statusCode
+        })
+      }
+    }
+  }
   return {
     name: null,
     message: safeMessage || (typeof error === 'object' && error !== null ? null : String(error)),
     stack: null,
-    ...plainErrorFacts(error),
+    ...(statusCode !== undefined
+      ? { statusCode, ...(category && category !== 'unknown' ? { providerErrorCategory: category } : {}) }
+      : plainErrorFacts(error)),
     ...ownership
   }
 }
@@ -183,31 +216,25 @@ function plainErrorFacts(error: unknown): Partial<Pick<SerializedError, 'statusC
   // Status extraction stays on short texts, but classification sees the whole message: a recognized cause
   // (a context-limit message over 500 characters) must not be dropped before it is classified.
   const texts = allTexts.filter((value) => value.length <= 500)
-  const numeric = [record.statusCode, record.status, nested?.statusCode, nested?.status].find(
-    (value): value is number => typeof value === 'number' && value >= 400 && value <= 599
-  )
-  // An explicit wrapper (`429 null`) outranks a numeric status, which the SDK may have synthesized (500) when
-  // the frame had no code. Otherwise recover a status only from explicit formats, never from a bare number.
-  const wrapperStatus = texts.map(wrapperTextStatus).find((value) => value !== undefined)
-  // The adapter assigns 500 to a `response.failed` frame whose code it does not map. When the text itself
-  // names a safety or context-limit failure, that 500 is a fallback and must not override the classification.
-  // Classification is bounded: it runs on the head and tail of the message, where a cause is reported.
+  // An explicit provider status is read by the caller and always wins; only statusless errors reach this
+  // recovery. Recover a status only from explicit formats (a status-only wrapper such as `429 null` or a
+  // labelled `HTTP 429` / `status 429`), never from a bare number such as a token count.
   const joined = allTexts.join('\n')
+  // Classification is bounded: it runs on the head and tail of the message, where a cause is reported.
   const classifyText =
     joined.length <= MAX_CLASSIFY_CHARS
       ? joined
       : `${joined.slice(0, MAX_CLASSIFY_CHARS / 2)}\n${joined.slice(-MAX_CLASSIFY_CHARS / 2)}`
-  const textCategory = classifyErrorCategory({ text: classifyText })
-  const fallbackStatus =
-    numeric === 500 &&
-    (textCategory === 'content' || textCategory === 'context_length' || textCategory === 'rate_limit')
   const status =
-    wrapperStatus ??
-    (fallbackStatus ? undefined : numeric) ??
+    texts.map(wrapperTextStatus).find((value) => value !== undefined) ??
     texts.map(labelledTextStatus).find((value) => value !== undefined)
-  const category = status === undefined ? textCategory : classifyErrorCategory({ text: classifyText, status })
+  const category = classifyErrorCategory(status === undefined ? { text: classifyText } : { text: classifyText, status })
+  // Without a recovered status the record stays statusless; only a recognized cause in the text (a safety or
+  // context-limit failure) is kept, so unrelated provider records do not gain a guessed category.
+  const keepCategory =
+    status !== undefined ? category !== 'unknown' : category === 'content' || category === 'context_length'
   return {
     ...(status === undefined ? {} : { statusCode: status }),
-    ...(category === 'unknown' ? {} : { providerErrorCategory: category })
+    ...(keepCategory ? { providerErrorCategory: category } : {})
   }
 }

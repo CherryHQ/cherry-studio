@@ -65,6 +65,102 @@ describe('serializeError', () => {
     }
   })
   describe('unknown thrown values', () => {
+    it('preserves the HTTP status from a string provider code without a type', () => {
+      const message = 'At most 3 image(s) may be provided in one prompt.'
+      expect(serializeError({ message, code: '400' })).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    })
+
+    it.each([
+      ['content_policy_violation', 'content'],
+      ['invalid_request_error', 'bad_request']
+    ] as const)('classifies provider type %s without exposing it or the raw code', (type, category) => {
+      const message = 'Request rejected by provider.'
+      const result = serializeError({ message, code: 400, type })
+
+      expect(result).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: category
+      })
+      expect(result).not.toHaveProperty('code')
+      expect(result).not.toHaveProperty('type')
+    })
+
+    it.each([{ status: 429 }, { statusCode: 'bad', status: 429 }])(
+      'prefers valid explicit HTTP status fields %j over the code and message',
+      (fields) => {
+        const message = 'Error code: 400 - throttled'
+        expect(serializeError({ ...fields, code: 400, message })).toStrictEqual({
+          name: null,
+          message,
+          stack: null,
+          statusCode: 429,
+          providerErrorCategory: 'rate_limit'
+        })
+      }
+    )
+
+    it('preserves HTTP 200 over provider error code and text', () => {
+      const message = 'Error code: 400 - bad'
+      expect(serializeError({ status: 200, code: 400, message })).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 200
+      })
+    })
+
+    it.each([200, '200'])('ignores a vendor success code %j in an error record', (code) => {
+      const message = 'Error code: 400 - bad'
+      expect(serializeError({ code, message })).toStrictEqual({ name: null, message, stack: null })
+    })
+
+    it('keeps unrelated non-HTTP provider records statusless', () => {
+      const message = 'Upstream idle timeout exceeded'
+      expect(serializeError({ message, type: 'server_error', code: 'mock_error' })).toStrictEqual({
+        name: null,
+        message,
+        stack: null
+      })
+    })
+
+    it('omits metadata from opaque and local records even if they contain a provider code', () => {
+      expect(serializeError({ code: 400, apiKey: 'object-secret', prompt: 'private prompt' })).toStrictEqual({
+        name: null,
+        message: null,
+        stack: null
+      })
+      expect(
+        serializeError({ errorSource: 'local', code: 400, message: 'local detail', apiKey: 'object-secret' })
+      ).toStrictEqual({ name: null, message: 'local detail', stack: null })
+    })
+
+    it('preserves only the safe fields of a structured provider rejection', () => {
+      const message = 'At most 3 image(s) may be provided in one prompt.'
+      const result = serializeError({
+        message,
+        code: 400,
+        type: 'invalid_request_error',
+        apiKey: 'object-secret',
+        prompt: 'private prompt'
+      })
+      expect(result).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    })
+
     it('serializes only the safe message from a structured provider event', () => {
       const result = serializeError({
         type: 'error',
@@ -423,46 +519,46 @@ describe('serializeError', () => {
     expect(serialized.providerErrorCategory).toBe('context_length')
   })
 
-  it('prefers an explicit "429 null" wrapper over an SDK-synthesized 500', () => {
+  // An explicit provider status always wins. Nothing in the error marks a 500 as synthesized by an adapter, so the
+  // message text never overrides it; the same texts without a status still recover their cause.
+  it('keeps an explicit 500 even when the message is a "429 null" wrapper', () => {
     const serialized = serializeError({ message: '429 null', code: null, statusCode: 500 })
+    expect(serialized.statusCode).toBe(500)
+    expect(serialized.providerErrorCategory).toBe('server')
+  })
+
+  it('recovers the 429 wrapper status only when no explicit status exists', () => {
+    const serialized = serializeError({ message: '429 null', code: null })
     expect(serialized.statusCode).toBe(429)
     expect(serialized.providerErrorCategory).toBe('rate_limit')
   })
 
-  it('keeps rate-limit text over an adapter fallback 500 and still reports a genuine 500', () => {
-    const limited = serializeError({ message: 'Too many requests', code: null, statusCode: 500 })
-    expect(limited.statusCode).toBeUndefined()
-    expect(limited.providerErrorCategory).toBe('rate_limit')
-    const genuine = serializeError({ message: 'Internal server error', code: null, statusCode: 500 })
-    expect(genuine.statusCode).toBe(500)
-    expect(genuine.providerErrorCategory).toBe('server')
+  it('keeps an explicit 500 for rate-limit, context-limit and safety text', () => {
+    const longContext = `Input exceeds the context window of this model. ${'x'.repeat(600)}`
+    for (const error of [
+      { message: 'Too many requests', code: null, statusCode: 500 },
+      { message: longContext, code: null, statusCode: 500 },
+      { message: 'Input exceeds the context window of this model', code: null, statusCode: 500 },
+      { message: 'Your request was rejected by the content policy', code: 'content_policy_violation', statusCode: 500 }
+    ]) {
+      const serialized = serializeError(error)
+      expect(serialized.statusCode).toBe(500)
+      expect(serialized.providerErrorCategory).toBe('server')
+    }
   })
 
-  it('classifies a context-limit message longer than 500 characters despite a fallback 500', () => {
-    const message = `Input exceeds the context window of this model. ${'x'.repeat(600)}`
-    const serialized = serializeError({ message, code: null, statusCode: 500 })
-    expect(serialized.statusCode).toBeUndefined()
-    expect(serialized.providerErrorCategory).toBe('context_length')
-  })
-
-  it('keeps a safety classification when the adapter assigned its fallback 500', () => {
-    const serialized = serializeError({
-      message: 'Your request was rejected by the content policy',
-      code: 'content_policy_violation',
-      statusCode: 500
+  it('recovers a context-limit or safety cause from statusless text of any length', () => {
+    const longContext = `Input exceeds the context window of this model. ${'x'.repeat(600)}`
+    expect(serializeError({ message: longContext, code: null })).toMatchObject({
+      providerErrorCategory: 'context_length'
     })
-    expect(serialized.statusCode).toBeUndefined()
-    expect(serialized.providerErrorCategory).toBe('content')
-  })
-
-  it('keeps a context-limit classification when the adapter assigned its fallback 500', () => {
-    const serialized = serializeError({
-      message: 'Input exceeds the context window of this model',
-      code: null,
-      statusCode: 500
+    expect(serializeError({ message: 'Input exceeds the context window of this model', code: null })).toMatchObject({
+      providerErrorCategory: 'context_length'
     })
-    expect(serialized.statusCode).toBeUndefined()
-    expect(serialized.providerErrorCategory).toBe('context_length')
+    expect(
+      serializeError({ message: 'Your request was rejected by the content policy', code: 'content_policy_violation' })
+    ).toMatchObject({ providerErrorCategory: 'content' })
+    expect(serializeError({ message: 'Too many requests', code: null }).statusCode).toBeUndefined()
   })
 
   it('keeps a genuine 500 server failure as a server error', () => {
