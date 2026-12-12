@@ -296,6 +296,28 @@ describe('OpenAiMessageConverter', () => {
     expect(converter.extractStreamOptions(params({ tool_choice: 'none' })).toolChoice).toBe('none')
   })
 
+  it('passes the text of array-form tool message content to the model', () => {
+    const messages = converter.toUIMessages(
+      params({
+        messages: [
+          {
+            role: 'assistant',
+            tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_time', arguments: '{}' } }]
+          },
+          {
+            role: 'tool',
+            tool_call_id: 'c1',
+            content: [
+              { type: 'text', text: 'Time: 12:00' },
+              { type: 'text', text: 'Zone: UTC' }
+            ]
+          }
+        ]
+      })
+    )
+    expect(messages[0].parts).toMatchObject([{ toolCallId: 'c1', output: 'Time: 12:00\nZone: UTC' }])
+  })
+
   it.each(['', null])('replays a zero-arg tool call with arguments %j as an empty input object', (args) => {
     const messages = converter.toUIMessages(
       params({
