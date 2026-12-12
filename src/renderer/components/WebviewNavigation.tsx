@@ -26,6 +26,9 @@ import type { WebviewAnnotationTarget } from '@shared/types/webviewAnnotation'
 import { isHttpUrl } from '@shared/utils/url'
 
 import { WebviewAnnotationControls, type WebviewAnnotationSavedPayload } from './WebviewAnnotationControls'
+import { WebviewDownloads } from './WebviewDownloads'
+import { WebviewPermissionPrompt } from './WebviewPermissionPrompt'
+import { WebviewSiteInfo } from './WebviewSiteInfo'
 
 const logger = loggerService.withContext('WebviewNavigation')
 
@@ -99,6 +102,7 @@ export function WebviewNavigation({
     autoFocusingRef.current = false
   }, [autoFocusAddress, isWebviewReady, isHostActive])
   const [isAddressFocused, setIsAddressFocused] = useState(false)
+  const [siteInfoOpen, setSiteInfoOpen] = useState(false)
   const historyListId = useId()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [search, setSearchState] = useState('')
@@ -106,6 +110,14 @@ export function WebviewNavigation({
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [activeSuggestion, setActiveSuggestion] = useState(-1)
   const showHistory = historyEnabled && historyOpen && isHostActive && isWebviewReady
+  const showSiteInfo = isWebviewReady && isHttpUrl(currentPageUrl)
+  useEffect(() => {
+    setSiteInfoOpen(false)
+  }, [currentPageUrl, isHostActive])
+  const handleSiteInfoOpenChange = useCallback((nextOpen: boolean) => {
+    setSiteInfoOpen(nextOpen)
+    if (nextOpen) setHistoryOpen(false)
+  }, [])
   const previousCommittedUrlRef = useRef(currentPageUrl)
   useEffect(() => {
     if (previousCommittedUrlRef.current === currentPageUrl) return
@@ -211,6 +223,7 @@ export function WebviewNavigation({
     isAddressEditingRef.current = !programmatic
     userEditedRef.current = false
     setIsAddressFocused(true)
+    setSiteInfoOpen(false)
     setHistoryOpen(!programmatic)
     setSearch('')
     setActiveSuggestion(-1)
@@ -313,6 +326,25 @@ export function WebviewNavigation({
               event.preventDefault()
               navigateToAddress(addressValue)
             }}>
+            {showSiteInfo && (
+              <>
+                <WebviewSiteInfo
+                  webviewRef={webviewRef}
+                  webviewRevision={webviewRevision}
+                  currentUrl={currentPageUrl}
+                  isWebviewReady={isWebviewReady}
+                  isHostActive={isHostActive}
+                  open={siteInfoOpen && isHostActive}
+                  onOpenChange={handleSiteInfoOpenChange}
+                />
+                <WebviewPermissionPrompt
+                  webviewRef={webviewRef}
+                  isWebviewReady={isWebviewReady}
+                  isHostActive={isHostActive}
+                  suppressed={siteInfoOpen}
+                />
+              </>
+            )}
             <Input
               ref={addressInputRef}
               type="text"
@@ -355,14 +387,18 @@ export function WebviewNavigation({
               autoCorrect="off"
               spellCheck={false}
               className={cn(
-                'h-7 truncate rounded-md border-input bg-background px-2.5 text-xs shadow-none',
+                'h-7 truncate rounded-md border-input bg-background text-xs shadow-none',
+                showSiteInfo ? 'ps-7.5 pe-2.5' : 'px-2.5',
                 isAddressFocused ? 'text-foreground' : 'text-transparent'
               )}
             />
             {!isAddressFocused && (
               <span
                 aria-hidden
-                className="pointer-events-none absolute inset-0 flex items-center gap-1.5 overflow-hidden px-2.5 text-xs md:text-sm">
+                className={cn(
+                  'pointer-events-none absolute inset-0 flex items-center gap-1.5 overflow-hidden text-xs md:text-sm',
+                  showSiteInfo ? 'ps-7.5 pe-2.5' : 'px-2.5'
+                )}>
                 <span className="truncate text-muted-foreground @sm/address:shrink-0">{addressHost}</span>
                 {addressTitle && (
                   <span className="hidden min-w-0 items-center gap-1.5 @sm/address:flex">
@@ -442,6 +478,7 @@ export function WebviewNavigation({
             onAnnotationSaved={onAnnotationSaved}
           />
         )}
+        <WebviewDownloads visible={historyEnabled} isHostActive={isHostActive} />
         {canOpenExternal ? (
           <Tooltip content={t('webview.navigation.open_external')} placement="bottom">
             <Button
