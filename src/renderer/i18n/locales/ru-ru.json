@@ -5382,7 +5382,6 @@
   "settings.dependencies.tools.opencode": "ИИ-агент для программирования с открытым исходным кодом, поддержкой более 75 моделей и интеграцией с GitHub Actions для автоматизации рабочих процессов.",
   "settings.dependencies.tools.pi": "Набор инструментов ИИ-агента с CLI для программирования, единым API LLM, интерфейсами TUI и Web UI, а также ботом Slack.",
   "settings.dependencies.tools.rg": "Быстрый инструмент поиска текста (ripgrep), альтернатива grep.",
-  "settings.dependencies.tools.rtk": "Прокси CLI, который сокращает расход токенов LLM, сжимая вывод терминала до его передачи в контекст ИИ.",
   "settings.dependencies.tools.uv": "Менеджер пакетов Python для служб MCP и установки зависимостей.",
   "settings.dependencies.uninstall": "Удалить",
   "settings.dependencies.uninstallConfirmMessage": "Удалить «{{name}}»? Копия серверной части Cherry Studio будет удалена.",

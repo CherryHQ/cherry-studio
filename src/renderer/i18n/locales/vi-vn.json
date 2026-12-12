@@ -5292,7 +5292,6 @@
   "settings.dependencies.tools.opencode": "Agent lập trình AI mã nguồn mở, hỗ trợ hơn 75 mô hình và tích hợp GitHub Actions cho quy trình tự động.",
   "settings.dependencies.tools.pi": "Bộ công cụ AI Agent gồm CLI Agent lập trình, API LLM hợp nhất, TUI/giao diện web và bot Slack.",
   "settings.dependencies.tools.rg": "Công cụ tìm kiếm văn bản nhanh (ripgrep), thay thế cho grep.",
-  "settings.dependencies.tools.rtk": "Proxy CLI giúp giảm lượng token LLM bằng cách nén đầu ra terminal trước khi đưa vào cửa sổ ngữ cảnh AI.",
   "settings.dependencies.tools.uv": "Trình quản lý gói Python cho dịch vụ MCP và cài đặt phần phụ thuộc.",
   "settings.dependencies.uninstall": "Gỡ cài đặt",
   "settings.dependencies.uninstallConfirmMessage": "Bạn có chắc chắn muốn gỡ cài đặt \"{{name}}\"? Bản sao backend của Cherry Studio sẽ bị xóa.",

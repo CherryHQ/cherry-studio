@@ -5292,7 +5292,6 @@
   "settings.dependencies.tools.opencode": "开源 AI 编程代理，支持 75+ 模型并集成 GitHub Actions 自动化工作流。",
   "settings.dependencies.tools.pi": "AI 代理工具包，包含编程代理 CLI、统一 LLM API、TUI/Web UI 和 Slack 机器人。",
   "settings.dependencies.tools.rg": "快速文本搜索工具 (ripgrep)，grep 的替代品。",
-  "settings.dependencies.tools.rtk": "CLI 代理工具，通过压缩终端输出来减少 LLM token 消耗。",
   "settings.dependencies.tools.uv": "用于 MCP 服务与依赖安装的 Python 包管理工具。",
   "settings.dependencies.uninstall": "卸载",
   "settings.dependencies.uninstallConfirmMessage": "确定要卸载 \"{{name}}\" 吗？Cherry Studio 管理的后端副本将被删除。",

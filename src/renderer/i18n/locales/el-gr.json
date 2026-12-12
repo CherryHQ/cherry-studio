@@ -5292,7 +5292,6 @@
   "settings.dependencies.tools.opencode": "Πράκτορας προγραμματισμού AI ανοικτού κώδικα που υποστηρίζει πάνω από 75 μοντέλα και ενσωματώνεται με το GitHub Actions για αυτοματοποιημένες ροές εργασίας.",
   "settings.dependencies.tools.pi": "Εργαλειοθήκη πρακτόρων AI με CLI πράκτορα προγραμματισμού, ενοποιημένο LLM API, TUI/Web UI και bot για το Slack.",
   "settings.dependencies.tools.rg": "Γρήγορο εργαλείο αναζήτησης κειμένου (ripgrep), εναλλακτικό του grep.",
-  "settings.dependencies.tools.rtk": "Διαμεσολαβητής CLI που μειώνει την κατανάλωση token του LLM συμπιέζοντας την έξοδο τερματικού πριν φτάσει στο παράθυρο περιβάλλοντος του AI.",
   "settings.dependencies.tools.uv": "Διαχειριστής πακέτων Python για υπηρεσίες MCP και εγκατάσταση εξαρτήσεων.",
   "settings.dependencies.uninstall": "Απεγκατάσταση",
   "settings.dependencies.uninstallConfirmMessage": "Είστε σίγουροι ότι θέλετε να απεγκαταστήσετε το \"{{name}}\"; Το αντίγραφο backend του Cherry Studio θα διαγραφεί.",

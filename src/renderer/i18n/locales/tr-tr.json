@@ -5292,7 +5292,6 @@
   "settings.dependencies.tools.opencode": "Otomatik iş akışları için GitHub Actions entegrasyonuyla 75+ modeli destekleyen açık kaynaklı AI kodlama ajanı.",
   "settings.dependencies.tools.pi": "Kodlama ajanı CLI'si, birleşik LLM API'si, TUI/web kullanıcı arayüzü ve Slack botu içeren AI ajan araç seti.",
   "settings.dependencies.tools.rg": "grep'e alternatif, hızlı metin arama aracı (ripgrep).",
-  "settings.dependencies.tools.rtk": "Terminal çıktısını AI bağlam penceresine ulaşmadan önce sıkıştırarak LLM token tüketimini azaltan CLI proxy'si.",
   "settings.dependencies.tools.uv": "MCP hizmetleri ve bağımlılık kurulumu için Python paket yöneticisi.",
   "settings.dependencies.uninstall": "Kaldır",
   "settings.dependencies.uninstallConfirmMessage": "\"{{name}}\" aracını kaldırmak istediğinizden emin misiniz? Cherry Studio'nun arka uç kopyası silinecek.",

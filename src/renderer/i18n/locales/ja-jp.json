@@ -5292,7 +5292,6 @@
   "settings.dependencies.tools.opencode": "75以上のモデルに対応し、自動ワークフロー向けに GitHub Actions と統合できるオープンソースの AI コーディングエージェントです。",
   "settings.dependencies.tools.pi": "コーディングエージェント CLI、統一 LLM API、TUI/Web UI、Slack ボットを備えた AI エージェントツールキットです。",
   "settings.dependencies.tools.rg": "grep の代替となる高速なテキスト検索ツール（ripgrep）です。",
-  "settings.dependencies.tools.rtk": "ターミナル出力を AI のコンテキストウィンドウに渡す前に圧縮し、LLM のトークン消費量を削減する CLI プロキシです。",
   "settings.dependencies.tools.uv": "MCP サービスと依存関係のインストールに使用する Python パッケージマネージャーです。",
   "settings.dependencies.uninstall": "アンインストール",
   "settings.dependencies.uninstallConfirmMessage": "\"{{name}}\"をアンインストールしてもよろしいですか？Cherry Studioのバックエンドコピーが削除されます。",

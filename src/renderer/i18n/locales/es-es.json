@@ -5292,7 +5292,6 @@
   "settings.dependencies.tools.opencode": "Agente de programación de código abierto compatible con más de 75 modelos e integrado con GitHub Actions para automatizar flujos de trabajo.",
   "settings.dependencies.tools.pi": "Kit de herramientas para agentes de IA con CLI de programación, API unificada para LLM, interfaz TUI/web y bot de Slack.",
   "settings.dependencies.tools.rg": "Herramienta rápida de búsqueda de texto (ripgrep), alternativa a grep.",
-  "settings.dependencies.tools.rtk": "Proxy de CLI que reduce el consumo de tokens de los LLM comprimiendo la salida del terminal antes de que llegue a la ventana de contexto de la IA.",
   "settings.dependencies.tools.uv": "Gestor de paquetes de Python para servicios MCP e instalación de dependencias.",
   "settings.dependencies.uninstall": "Desinstalar",
   "settings.dependencies.uninstallConfirmMessage": "¿Estás seguro de que quieres desinstalar \"{{name}}\"? Se eliminará la copia de backend de Cherry Studio.",
