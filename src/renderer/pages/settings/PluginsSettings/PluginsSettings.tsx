@@ -173,7 +173,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
               variant="settings"
             />
             {extensionsCtx ? (
-              <ExtensionsAddMenu />
+              <ExtensionsAddMenu context="plugins" />
             ) : (
               <Button variant="default" size="sm" className="h-8" onClick={() => setInstallOpen(true)}>
                 <Plus className="size-3.5" />

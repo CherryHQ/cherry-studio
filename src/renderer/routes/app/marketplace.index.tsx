@@ -7,6 +7,7 @@ export const Route = createFileRoute('/app/marketplace/')({
   validateSearch: z.object({
     mcpView: z.enum(['curated', 'sources']).optional(),
     mcpProvider: z.enum(['bailian', 'modelscope']).optional(),
+    source: z.string().optional(),
     type: z.enum(['all', 'skill', 'agent', 'mcp']).optional()
   }),
   component: MarketplacePage

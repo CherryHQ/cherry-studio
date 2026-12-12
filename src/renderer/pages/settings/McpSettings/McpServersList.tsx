@@ -316,7 +316,7 @@ const McpServersList: FC = () => {
               variant="settings"
             />
             {extensionsCtx ? (
-              <ExtensionsAddMenu />
+              <ExtensionsAddMenu context="mcp" />
             ) : (
               <DropdownMenu open={isAddMenuOpen} onOpenChange={setIsAddMenuOpen}>
                 <DropdownMenuTrigger asChild>

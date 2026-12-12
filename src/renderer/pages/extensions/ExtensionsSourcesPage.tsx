@@ -1,10 +1,11 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ExternalLink, Globe, Rss, Trash2 } from 'lucide-react'
+import { Blocks, ChevronRight, Rss, Sparkles, Terminal, Trash2 } from 'lucide-react'
 import { type KeyboardEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, ConfirmDialog, EmptyState, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import AppLogo from '@renderer/assets/images/logo.png'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
@@ -48,6 +49,24 @@ const BUILTIN_SOURCES = [
   }
 ] as const
 
+type BuiltinSourceId = (typeof BUILTIN_SOURCES)[number]['id']
+
+function BuiltinSourceLogo({ id }: { id: BuiltinSourceId }) {
+  return (
+    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background-subtle text-foreground">
+      {id === 'curated' ? (
+        <img src={AppLogo} alt="" className="size-5 rounded object-contain" aria-hidden />
+      ) : id === 'skills.sh' ? (
+        <Terminal className="size-4" aria-hidden />
+      ) : id === 'claude-plugins.dev' ? (
+        <Blocks className="size-4" aria-hidden />
+      ) : (
+        <Sparkles className="size-4" aria-hidden />
+      )}
+    </div>
+  )
+}
+
 function activateRowOnKeyDown(event: KeyboardEvent<HTMLDivElement>, activate: () => void) {
   if (event.target !== event.currentTarget) return
   if (event.key === 'Enter' || event.key === ' ') {
@@ -59,7 +78,7 @@ function activateRowOnKeyDown(event: KeyboardEvent<HTMLDivElement>, activate: ()
 export function ExtensionsSourcesPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { openAddSource, openSkillMarketplaceDialog } = useExtensionsContext()
+  const { openAddSource } = useExtensionsContext()
   const [sources] = usePreference('ui.marketplace.skill_sources')
   const [removeId, setRemoveId] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
@@ -85,7 +104,7 @@ export function ExtensionsSourcesPage() {
         title={t('extensions.nav.sources')}
         help={t('extensions.sources.description')}
         className="mb-5"
-        action={<ExtensionsAddMenu />}
+        action={<ExtensionsAddMenu context="sources" />}
       />
 
       <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
@@ -148,11 +167,10 @@ export function ExtensionsSourcesPage() {
         <div role="list" aria-label={t('extensions.sources.builtin_registries_title')}>
           {BUILTIN_SOURCES.map((registry) => {
             const openRegistry = () => {
-              if (registry.id === 'clawhub.ai') {
-                openSkillMarketplaceDialog()
-              } else {
-                void navigate({ to: registry.to })
-              }
+              void navigate({
+                to: registry.to,
+                search: { type: 'skill', source: registry.id }
+              })
             }
 
             return (
@@ -166,23 +184,13 @@ export function ExtensionsSourcesPage() {
                   className="cursor-pointer bg-transparent py-1">
                   <SettingRow className="flex-nowrap gap-4">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <Globe className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <BuiltinSourceLogo id={registry.id} />
                       <div className="min-w-0 flex-1">
                         <SettingRowTitle className="font-medium">{registry.title}</SettingRowTitle>
                         <p className="mt-0.5 truncate text-xs text-muted-foreground">{t(registry.descriptionKey)}</p>
                       </div>
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        openRegistry()
-                      }}>
-                      <span>{t('extensions.sources.browse_action')}</span>
-                      <ExternalLink className="size-3.5" aria-hidden />
-                    </Button>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                   </SettingRow>
                 </div>
                 <SettingDivider className={settingsFlatDividerClassName} />

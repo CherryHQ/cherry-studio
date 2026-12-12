@@ -5,10 +5,12 @@ import { useTranslation } from 'react-i18next'
 import { Button, ConfirmDialog, ScrollArea } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { AddSubscriptionDialog } from '@renderer/components/extensions/AddSubscriptionDialog'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 
 import { SKILL_REGISTRY_SOURCES } from './RegistrySkillsCatalog'
 
@@ -26,6 +28,7 @@ export function SkillSubscriptionBar({
   active: boolean
 }) {
   const { t } = useTranslation()
+  const extensionsCtx = useOptionalExtensionsContext()
   const [sources] = usePreference('ui.marketplace.skill_sources')
   const [adding, setAdding] = useState(false)
   const addDialog = useExitPresence(active && adding ? true : null)
@@ -49,9 +52,11 @@ export function SkillSubscriptionBar({
         aria-label={t('marketplace.subscription.sources')}>
         <Button
           size="sm"
-          variant={sourceId === null ? 'default' : 'ghost'}
-          className="shrink-0 rounded-full"
-          style={sourceId === null ? { backgroundColor: 'var(--primary)' } : undefined}
+          variant="ghost"
+          className={cn(
+            'h-7 shrink-0 rounded-full px-3 text-xs',
+            sourceId === null ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'
+          )}
           aria-pressed={sourceId === null}
           onClick={() => onSelect(null)}>
           {t('marketplace.curated')}
@@ -60,8 +65,13 @@ export function SkillSubscriptionBar({
           <Button
             key={source}
             size="sm"
-            variant={sourceId === source ? 'default' : 'ghost'}
-            className="shrink-0 rounded-full"
+            variant="ghost"
+            className={cn(
+              'h-7 shrink-0 rounded-full px-3 text-xs',
+              sourceId === source
+                ? 'bg-accent font-medium text-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
             aria-pressed={sourceId === source}
             onClick={() => onSelect(source)}>
             {source === 'claude-plugins.dev' ? 'claude-plugins' : source}
@@ -71,18 +81,23 @@ export function SkillSubscriptionBar({
           ref={addRef}
           size="icon-sm"
           variant="ghost"
-          className="shrink-0 rounded-full text-muted-foreground"
+          className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
           title={t('marketplace.subscription.add')}
           aria-label={t('marketplace.subscription.add')}
           onClick={() => setAdding(true)}>
-          <Plus className="size-4" />
+          <Plus className="size-3.5" />
         </Button>
         {sources.map((source) => (
           <Button
             key={source.id}
             size="sm"
-            variant={sourceId === source.id ? 'default' : 'ghost'}
-            className="max-w-48 shrink-0 rounded-full"
+            variant="ghost"
+            className={cn(
+              'h-7 max-w-48 shrink-0 rounded-full px-3 text-xs',
+              sourceId === source.id
+                ? 'bg-accent font-medium text-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
             title={source.name}
             aria-pressed={sourceId === source.id}
             onClick={() => onSelect(source.id)}>
@@ -113,10 +128,12 @@ export function SkillSubscriptionBar({
           </Button>
         </>
       ) : null}
-      <Button size="sm" variant="ghost" className="shrink-0" onClick={() => openRoute('/app/marketplace/skills')}>
-        <Settings2 className="size-4" />
-        {t('plugins.manage_skills')}
-      </Button>
+      {!extensionsCtx && (
+        <Button size="sm" variant="ghost" className="shrink-0" onClick={() => openRoute('/app/marketplace/skills')}>
+          <Settings2 className="size-4" />
+          {t('plugins.manage_skills')}
+        </Button>
+      )}
       {addDialog.isPresent ? (
         <AddSubscriptionDialog
           open={active && adding}

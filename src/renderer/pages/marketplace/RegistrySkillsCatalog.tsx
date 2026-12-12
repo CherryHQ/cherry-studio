@@ -78,7 +78,7 @@ export function RegistrySkillsCatalog({
 
   useEffect(() => {
     clear()
-    content.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')?.scrollTo({ top: 0 })
+    content.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')?.scrollTo?.({ top: 0 })
     setVisibleCount(DISPLAY_PAGE_SIZE)
     if (!active || !keyword) {
       setDebouncing(false)

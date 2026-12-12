@@ -64,6 +64,7 @@ import { Route as SettingsUsageRouteImport } from './routes/settings/usage'
 import { Route as SettingsVoiceRouteImport } from './routes/settings/voice'
 import { Route as SettingsWebsearchRouteImport } from './routes/settings/websearch'
 import { Route as AppMarketplaceIndexRouteImport } from './routes/app/marketplace.index'
+import { Route as AppMarketplaceScanRouteImport } from './routes/app/marketplace/scan'
 import { Route as AppMarketplaceSourcesRouteImport } from './routes/app/marketplace/sources'
 import { Route as AppMiniAppIndexRouteImport } from './routes/app/mini-app.index'
 import { Route as AppMiniAppAppIdRouteImport } from './routes/app/mini-app/$appId'
@@ -367,6 +368,11 @@ const AppMarketplaceIndexRoute = AppMarketplaceIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppMarketplaceRoute,
 } as any)
+const AppMarketplaceScanRoute = AppMarketplaceScanRouteImport.update({
+  id: '/scan',
+  path: '/scan',
+  getParentRoute: () => AppMarketplaceRoute,
+} as any)
 const AppMarketplaceSourcesRoute = AppMarketplaceSourcesRouteImport.update({
   id: '/sources',
   path: '/sources',
@@ -556,6 +562,7 @@ export interface FileRoutesByFullPath {
   '/settings/voice': typeof SettingsVoiceRoute
   '/settings/websearch': typeof SettingsWebsearchRoute
   '/settings/': typeof SettingsIndexRoute
+  '/app/marketplace/scan': typeof AppMarketplaceScanRoute
   '/app/marketplace/sources': typeof AppMarketplaceSourcesRoute
   '/app/mini-app/$appId': typeof AppMiniAppAppIdRoute
   '/app/paintings/$': typeof AppPaintingsSplatRoute
@@ -632,6 +639,7 @@ export interface FileRoutesByTo {
   '/settings/voice': typeof SettingsVoiceRoute
   '/settings/websearch': typeof SettingsWebsearchRoute
   '/settings': typeof SettingsIndexRoute
+  '/app/marketplace/scan': typeof AppMarketplaceScanRoute
   '/app/marketplace/sources': typeof AppMarketplaceSourcesRoute
   '/app/mini-app/$appId': typeof AppMiniAppAppIdRoute
   '/app/paintings/$': typeof AppPaintingsSplatRoute
@@ -715,6 +723,7 @@ export interface FileRoutesById {
   '/settings/voice': typeof SettingsVoiceRoute
   '/settings/websearch': typeof SettingsWebsearchRoute
   '/settings/': typeof SettingsIndexRoute
+  '/app/marketplace/scan': typeof AppMarketplaceScanRoute
   '/app/marketplace/sources': typeof AppMarketplaceSourcesRoute
   '/app/mini-app/$appId': typeof AppMiniAppAppIdRoute
   '/app/paintings/$': typeof AppPaintingsSplatRoute
@@ -799,6 +808,7 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/websearch'
     | '/settings/'
+    | '/app/marketplace/scan'
     | '/app/marketplace/sources'
     | '/app/mini-app/$appId'
     | '/app/paintings/$'
@@ -875,6 +885,7 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/websearch'
     | '/settings'
+    | '/app/marketplace/scan'
     | '/app/marketplace/sources'
     | '/app/mini-app/$appId'
     | '/app/paintings/$'
@@ -957,6 +968,7 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/websearch'
     | '/settings/'
+    | '/app/marketplace/scan'
     | '/app/marketplace/sources'
     | '/app/mini-app/$appId'
     | '/app/paintings/$'
@@ -1377,6 +1389,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMarketplaceIndexRouteImport
       parentRoute: typeof AppMarketplaceRoute
     }
+    '/app/marketplace/scan': {
+      id: '/app/marketplace/scan'
+      path: '/scan'
+      fullPath: '/app/marketplace/scan'
+      preLoaderRoute: typeof AppMarketplaceScanRouteImport
+      parentRoute: typeof AppMarketplaceRoute
+    }
     '/app/marketplace/sources': {
       id: '/app/marketplace/sources'
       path: '/sources'
@@ -1556,6 +1575,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppMarketplaceRouteChildren {
+  AppMarketplaceScanRoute: typeof AppMarketplaceScanRoute
   AppMarketplaceSourcesRoute: typeof AppMarketplaceSourcesRoute
   AppMarketplaceIndexRoute: typeof AppMarketplaceIndexRoute
   AppMarketplaceMcpServerIdRoute: typeof AppMarketplaceMcpServerIdRoute
@@ -1567,6 +1587,7 @@ interface AppMarketplaceRouteChildren {
 }
 
 const AppMarketplaceRouteChildren: AppMarketplaceRouteChildren = {
+  AppMarketplaceScanRoute: AppMarketplaceScanRoute,
   AppMarketplaceSourcesRoute: AppMarketplaceSourcesRoute,
   AppMarketplaceIndexRoute: AppMarketplaceIndexRoute,
   AppMarketplaceMcpServerIdRoute: AppMarketplaceMcpServerIdRoute,

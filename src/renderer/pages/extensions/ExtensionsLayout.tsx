@@ -29,13 +29,14 @@ function ExtensionsShell() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const isMacTransparentWindow = useMacTransparentWindow()
-  const { counts, recentInstalls, openLocalScan } = useExtensionsContext()
+  const { counts, recentInstalls } = useExtensionsContext()
 
   const isDiscoverActive = pathname === '/app/marketplace' || pathname === '/app/marketplace/'
   const isPluginsActive = pathname.startsWith('/app/marketplace/plugins')
   const isSkillsActive = pathname.startsWith('/app/marketplace/skills')
   const isMcpActive = pathname.startsWith('/app/marketplace/mcp')
   const isSourcesActive = pathname.startsWith('/app/marketplace/sources')
+  const isScanActive = pathname.startsWith('/app/marketplace/scan')
 
   const openExternalLink = (event: MouseEvent<HTMLDivElement>) => {
     if (event.type === 'auxclick' && event.button !== 1) return
@@ -142,8 +143,8 @@ function ExtensionsShell() {
             <SettingsSubmenuItem
               icon={<ScanSearch />}
               label={t('extensions.sources.scan_local_button')}
-              active={false}
-              onClick={openLocalScan}
+              active={isScanActive}
+              onClick={() => void navigate({ to: '/app/marketplace/scan' })}
             />
 
             {recentInstalls.length > 0 && (

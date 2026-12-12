@@ -2,7 +2,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { createContext, type PropsWithChildren, use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { SkillMarketplaceDialog, SystemSkillDialog } from '@renderer/components/resourceCatalog/dialogs/skill'
+import { SkillMarketplaceDialog } from '@renderer/components/resourceCatalog/dialogs/skill'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
@@ -71,7 +71,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const [mcpDialogOpen, setMcpDialogOpen] = useState(false)
   const [mcpDialogOpts, setMcpDialogOpts] = useState<ExtensionsCustomMcpOptions>({})
 
-  const [localScanOpen, setLocalScanOpen] = useState(false)
   const [skillMarketplaceOpen, setSkillMarketplaceOpen] = useState(false)
   const [addSourceOpen, setAddSourceOpen] = useState(false)
 
@@ -184,8 +183,8 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   }, [launchSkill, skills, t])
 
   const openLocalScan = useCallback(() => {
-    setLocalScanOpen(true)
-  }, [])
+    void navigate({ to: '/app/marketplace/scan' })
+  }, [navigate])
 
   const openAddSource = useCallback(() => {
     setAddSourceOpen(true)
@@ -270,8 +269,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
           openInstallPackage({ tab: 'zip', file })
         }}
       />
-
-      <SystemSkillDialog mode="manage" open={localScanOpen} onOpenChange={setLocalScanOpen} />
 
       <SkillMarketplaceDialog open={skillMarketplaceOpen} onOpenChange={setSkillMarketplaceOpen} settingsLayout />
 

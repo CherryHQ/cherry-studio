@@ -58,7 +58,32 @@ const mocks = vi.hoisted(() => ({
   launchSkill: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
-  fileSave: vi.fn()
+  fileSave: vi.fn(),
+  importSystemSkill: vi.fn(),
+  refreshSystemSkills: vi.fn(),
+  systemSkillsState: {
+    skills: [
+      {
+        id: 'sys-1',
+        name: 'claude-helper',
+        description: 'System skill from Claude Code',
+        directoryPath: '/Users/demo/.claude/skills/claude-helper',
+        status: 'available',
+        placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/skills/claude-helper' }]
+      },
+      {
+        id: 'sys-2',
+        name: 'cursor-imported',
+        description: 'Already imported skill',
+        directoryPath: '/Users/demo/.cursor/skills/cursor-imported',
+        status: 'registered',
+        placements: [{ sourceName: 'Cursor', directoryPath: '/Users/demo/.cursor/skills/cursor-imported' }]
+      }
+    ] as Array<Record<string, unknown>>,
+    loading: false,
+    error: null as string | null,
+    importing: new Set<string>()
+  }
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
@@ -90,7 +115,12 @@ vi.mock('@renderer/hooks/useMcpServer', () => ({
 
 vi.mock('@renderer/hooks/useSkills', () => ({
   useInvalidateSkills: () => vi.fn(),
-  useSkillInstall: () => ({ install: mocks.installSkill })
+  useSkillInstall: () => ({ install: mocks.installSkill }),
+  useSystemSkills: () => ({
+    ...mocks.systemSkillsState,
+    importSkill: mocks.importSystemSkill,
+    refresh: mocks.refreshSystemSkills
+  })
 }))
 
 vi.mock('@renderer/hooks/useSkillLauncher', () => ({
@@ -129,6 +159,7 @@ import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsCo
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
+import { ExtensionsScanPage } from '../ExtensionsScanPage'
 import { ExtensionsSourcesPage } from '../ExtensionsSourcesPage'
 
 beforeEach(async () => {
@@ -204,6 +235,9 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     await user.click(within(nav).getByRole('button', { name: 'Sources' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/sources' })
 
+    await user.click(within(nav).getByRole('button', { name: 'Scan local tools' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/scan' })
+
     await user.click(within(nav).getByRole('button', { name: 'Recent Skill' }))
     expect(mocks.navigate).toHaveBeenCalledWith({
       to: '/app/marketplace/skills/$skillId',
@@ -273,6 +307,53 @@ describe('ExtensionsAddMenu', () => {
 
     await user.click(screen.getByTestId('extensions-add-mcp'))
     expect(await screen.findByTestId('add-custom-mcp-dialog')).toBeVisible()
+  })
+
+  it('scopes ExtensionsAddMenu actions cleanly per context', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="plugins" />
+      </ExtensionsProvider>
+    )
+    const pluginTrigger = screen.getByTestId('extensions-add-menu-trigger')
+    expect(pluginTrigger).toHaveTextContent('Install Plugin')
+    await user.click(pluginTrigger)
+    expect(await screen.findByTestId('install-extension-dialog')).toBeVisible()
+
+    cleanup()
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="skills" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    expect(screen.getByTestId('extensions-add-create-skill')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-package')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-scan')).toBeVisible()
+    expect(screen.queryByTestId('extensions-add-mcp')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('extensions-add-source')).not.toBeInTheDocument()
+
+    cleanup()
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    expect(screen.getByTestId('extensions-add-mcp')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-mcp-json')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-mcp-package')).toBeVisible()
+    expect(screen.queryByTestId('extensions-add-create-skill')).not.toBeInTheDocument()
+
+    cleanup()
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="sources" />
+      </ExtensionsProvider>
+    )
+    expect(screen.getByTestId('extensions-add-menu-trigger')).toHaveTextContent('Add subscription source')
   })
 })
 
@@ -355,14 +436,25 @@ describe('ExtensionsSourcesPage', () => {
     )
 
     expect(screen.getByRole('heading', { name: 'Sources' })).toBeVisible()
-    expect(screen.getByTestId('extensions-add-menu-trigger')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-menu-trigger')).toHaveTextContent('Add subscription source')
     expect(screen.getByText('No custom sources added')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Add subscription source' })).toBeVisible()
+    expect(screen.getAllByRole('button', { name: 'Add subscription source' }).length).toBeGreaterThanOrEqual(2)
 
     const skillsRow = screen.getByText('skills.sh').closest('[role="button"]')
     expect(skillsRow).not.toBeNull()
     await user.click(skillsRow!)
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace' })
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/app/marketplace',
+      search: { type: 'skill', source: 'skills.sh' }
+    })
+
+    const clawhubRow = screen.getByText('clawhub.ai').closest('[role="button"]')
+    expect(clawhubRow).not.toBeNull()
+    await user.click(clawhubRow!)
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/app/marketplace',
+      search: { type: 'skill', source: 'clawhub.ai' }
+    })
   })
 
   it('removes a custom source via ConfirmDialog', async () => {
@@ -384,5 +476,26 @@ describe('ExtensionsSourcesPage', () => {
     await waitFor(() => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith('skill.subscription.remove', { sourceId: 'team-feed' })
     })
+  })
+})
+
+describe('ExtensionsScanPage', () => {
+  it('groups discovered skills by source tool, imports on click, and refreshes', async () => {
+    const user = userEvent.setup()
+    mocks.importSystemSkill.mockResolvedValue({ id: 'installed-sys-1', name: 'claude-helper' })
+    render(<ExtensionsScanPage />)
+
+    expect(screen.getByRole('heading', { name: 'Scan local tools' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Claude Code' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Cursor' })).toBeVisible()
+    expect(screen.getByText('claude-helper')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Import' }))
+    await waitFor(() => {
+      expect(mocks.importSystemSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'sys-1' }))
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(mocks.refreshSystemSkills).toHaveBeenCalledTimes(1)
   })
 })

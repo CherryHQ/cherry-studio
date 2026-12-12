@@ -177,7 +177,7 @@ export function SkillsSettings() {
                 </Dialog>
               )
             }
-            addActions={extensionsCtx ? <ExtensionsAddMenu /> : undefined}
+            addActions={extensionsCtx ? <ExtensionsAddMenu context="skills" /> : undefined}
             toolbarLeading={
               <DropdownMenu>
                 <Tooltip title={t('settings.skills.filterLabel')} asChild>
