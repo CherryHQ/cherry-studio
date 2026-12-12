@@ -37,6 +37,7 @@ import {
   isNanoBanana3Upscale8kTier,
   meetsNanoBanana3Upscale8kInputSize
 } from '@shared/ai/nanoBanana3Upscale'
+import type { FileEntry } from '@shared/data/types/file'
 import type { Model } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
 import { imageExts, toSafeFileUrl } from '@shared/utils/file'
@@ -167,6 +168,19 @@ export interface PaintingComposerProps {
   onModelSelect: (selection: { providerId: string; modelId: string }) => void
   onConfigChange: (updates: Partial<PaintingData>) => void
   onGenerateRandomSeed?: (key: string) => void
+  /**
+   * One-click iterate request from the Artboard. When set, the composer
+   * appends the entry as a reference-image chip without disturbing other
+   * draft attachments. Bound to its originating painting id; stale signals
+   * for other paintings are ignored.
+   */
+  iterateSignal?: { entry: FileEntry; nonce: number; paintingId: string } | null
+  /**
+   * Acknowledges a delivered (or clear-invalidated) iterate signal so the
+   * parent drops it. Prevents a dock remount from replaying a retained
+   * signal after a model-switch clear.
+   */
+  onIterateSignalConsumed?: (nonce: number) => void
 }
 
 /** Bottom-toolbar popover hosting the image-generation parameter list. */
@@ -244,6 +258,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   onModelSelect,
   onConfigChange,
   onGenerateRandomSeed,
+  iterateSignal,
+  onIterateSignalConsumed,
   model,
   couldAddImageFile
 }) => {
@@ -323,6 +339,11 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
     }
   }, [imageSourcesKey])
   const upscale8kBlocked = upscale8kInputTooSmall && isNanoBanana3Upscale8kTier(painting.params?.imageResolution)
+  // A generate-only model (e.g. Imagen) cannot consume images: an iterate
+  // reference attached while it is selected must block the send with guidance
+  // instead of reaching the vendor adapter, which rejects image payloads.
+  // The reference is kept so switching to an edit-capable model preserves it.
+  const hasUnsupportedImage = !couldAddImageFile && draftImageCount > 0
 
   const placeholder = upscaleActive
     ? t('paintings.upscale.prompt_placeholder')
@@ -383,7 +404,9 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
     files,
     setFiles,
     inputCapability,
-    providerId: painting.providerId
+    providerId: painting.providerId,
+    appendSignal: iterateSignal ?? null,
+    onAppendSignalConsumed: onIterateSignalConsumed
   })
 
   // Edit-image models: images live in the top reference-image tray (reads `files` from
@@ -435,7 +458,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
           (text.trim().length === 0 && files.length === 0) ||
           missingRequiredImage ||
           maskSvgConflict ||
-          upscale8kBlocked
+          upscale8kBlocked ||
+          hasUnsupportedImage
         }
         sendBlockedReason={
           missingRequiredImage
@@ -444,7 +468,9 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
               ? t('paintings.mask.svg_conflict')
               : upscale8kBlocked
                 ? t('paintings.upscale.requires_2k_for_8k')
-                : undefined
+                : hasUnsupportedImage
+                  ? t('paintings.iterate_needs_edit_model')
+                  : undefined
         }
         isLoading={generating}
         onSendDraft={handleSendDraft}

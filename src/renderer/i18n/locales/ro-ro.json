@@ -3929,6 +3929,8 @@
   "paintings.inference_steps": "Pași de inferență",
   "paintings.inference_steps_tip": "Numărul de pași de inferență ({{min}}-{{max}}). Mai mulți pași oferă o calitate mai bună, dar durează mai mult",
   "paintings.input_image_limit_exceeded": "Prea multe imagini de referință pentru modelul selectat. Eliminați câteva imagini și încercați din nou.",
+  "paintings.iterate_as_input": "Utilizează ca intrare",
+  "paintings.iterate_needs_edit_model": "Acest model nu poate edita imagini. Comutați la un model compatibil cu editarea pentru a itera.",
   "paintings.magic_prompt_option": "Prompt magic",
   "paintings.mask.active": "Mască aplicată",
   "paintings.mask.apply": "Aplică masca",

@@ -5,6 +5,7 @@ import { loggerService } from '@logger'
 import type { Painting } from '@shared/data/types/painting'
 
 import { recordsToPaintingDataList } from '../model/mappers/recordToPaintingData'
+import { withRecalledPaintingParams } from '../model/paintingParamsCache'
 import type { PaintingData } from '../model/types/paintingData'
 
 const PAGE_SIZE = 30
@@ -104,7 +105,10 @@ export function usePaintingHistory(): {
   const currentHydration = hydration?.records === records ? hydration : null
 
   return {
-    items: hydration?.items ?? [],
+    // Merge the session params snapshot at read time (not only at hydration)
+    // so a generation remembered after the history cache was built still
+    // restores size/quality on re-select without waiting for a refetch.
+    items: (hydration?.items ?? []).map((item) => withRecalledPaintingParams(item)),
     isLoading: isQueryLoading || isRefreshing || !currentHydration,
     hasMore: hasNext,
     loadMore: loadNext

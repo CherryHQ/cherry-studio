@@ -2,9 +2,18 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import { type FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { dataApiService } from '@data/DataApiService'
 import { useCache } from '@data/hooks/useCache'
+import { loggerService } from '@logger'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import { useIsActiveTab, useTabInputFocus } from '@renderer/hooks/tab'
+import { useModels } from '@renderer/hooks/useModel'
+import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
+import type { FileMetadata } from '@renderer/types/file'
+import type { FileEntry } from '@shared/data/types/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { isEditImageModel } from '@shared/utils/model'
 
 import Artboard from './components/Artboard'
 import PaintingComposer from './components/PaintingComposer'
@@ -31,8 +40,15 @@ const PaintingPage: FC = () => {
   const { templates: promptPresets } = usePaintingTemplateCatalog()
   const providerOptions = usePaintingProviderOptions()
   const draftDefaults = usePaintingDraftDefaults(providerOptions)
+  const logger = useMemo(() => loggerService.withContext('paintings/PaintingPage'), [])
 
   const [currentPainting, setCurrentPainting] = useState<PaintingData>(() => createDefaultPainting(draftDefaults))
+  const [iterateSignal, setIterateSignal] = useState<{ entry: FileEntry; nonce: number; paintingId: string } | null>(
+    null
+  )
+  const currentPaintingIdRef = useRef(currentPainting.id)
+  currentPaintingIdRef.current = currentPainting.id
+  const { models } = useModels()
   // After generate, collapse the prompt dock so the artboard keeps the space
   // long prompts used to steal (#20739). Blank drafts stay expanded for typing.
   const [promptDockCollapsed, setPromptDockCollapsed] = useState(false)
@@ -43,6 +59,78 @@ const PaintingPage: FC = () => {
 
   const patchPainting = useCallback((updates: Partial<PaintingData>) => {
     setCurrentPainting((current) => ({ ...current, ...updates }))
+  }, [])
+
+  /**
+   * One-click iterate (#16637, #25593): load the displayed output back as the
+   * next request's input without a download/upload round-trip. Params, mode
+   * and prompt are preserved — only `inputFiles` gains the entry — so the
+   * user's size/quality choice survives. The next `generate` creates a new
+   * painting row (see `usePaintingGeneration`), leaving the original in history.
+   */
+  const handleIterateAsInput = useCallback(
+    async (file: FileMetadata) => {
+      const originId = currentPainting.id
+      const originProviderId = currentPainting.providerId
+      const originModelId = currentPainting.model
+      let entry: FileEntry | null = null
+      try {
+        entry = (await dataApiService.get(`/files/entries/${file.id}` as never)) as FileEntry
+      } catch (error) {
+        logger.debug('iterate input entry lookup missed, falling back to path import', { error, fileId: file.id })
+      }
+      if (!entry) {
+        try {
+          const physicalPath = file.path
+          if (!physicalPath) throw new Error('missing physical path for iterate input')
+          entry = await ipcApi.request('file.create_internal_entry', {
+            source: 'path',
+            path: AbsoluteFilePathSchema.parse(physicalPath),
+            cleanupPolicy: 'delete_when_unreferenced'
+          })
+        } catch (error) {
+          logger.warn('Failed to prepare iterate input', error as Error)
+          toast.error(t('paintings.operation_failed'))
+          return
+        }
+      }
+      const resolved: FileEntry | null = entry
+      if (!resolved) return
+      if (currentPaintingIdRef.current !== originId) return
+      setCurrentPainting((current) => {
+        if (current.id !== originId) return current
+        const existing = current.inputFiles ?? []
+        if (existing.some((item) => item.id === resolved.id)) return current
+        return { ...current, inputFiles: [...existing, resolved] }
+      })
+      setIterateSignal({ entry: resolved, nonce: Date.now(), paintingId: originId })
+      // Guide to an edit-capable model instead of failing silently (#16637):
+      // generate-only models declare no edit mode, so the input would
+      // otherwise be sent to a model that cannot consume it. The reference is
+      // kept so the user can switch models without losing it; the composer
+      // blocks the unsupported send until then.
+      const currentModel = models.find(
+        (model) => model.providerId === originProviderId && model.apiModelId === originModelId
+      )
+      if (currentModel && !isEditImageModel(currentModel)) {
+        toast.info(t('paintings.iterate_needs_edit_model'))
+      }
+    },
+    [currentPainting.id, currentPainting.model, currentPainting.providerId, logger, models, t]
+  )
+
+  // A delivered iterate signal belongs to its originating painting only. Clear
+  // it on navigation so a fresh draft (New image) or another painting never
+  // receives the retained entry, and returning to the origin does not replay it.
+  useEffect(() => {
+    setIterateSignal((current) => (current && current.paintingId !== currentPainting.id ? null : current))
+  }, [currentPainting.id])
+
+  // Acknowledge a delivered (or clear-invalidated) signal so a dock remount
+  // cannot replay it. Without this a model-switch clear followed by a
+  // collapse + reopen would restore the cleared chip from the retained signal.
+  const handleIterateSignalConsumed = useCallback((nonce: number) => {
+    setIterateSignal((current) => (current && current.nonce === nonce ? null : current))
   }, [])
 
   const history = usePaintingHistory()
@@ -170,7 +258,12 @@ const PaintingPage: FC = () => {
               <div className={paintingClasses.centerPane} data-composer-stage="">
                 <div className={paintingClasses.centerStage}>
                   {!showTemplateShowcase && (
-                    <Artboard painting={composerPainting} isLoading={generating} outputModel={outputModel} />
+                    <Artboard
+                      painting={composerPainting}
+                      isLoading={generating}
+                      outputModel={outputModel}
+                      onIterateAsInput={handleIterateAsInput}
+                    />
                   )}
                 </div>
                 {showTemplateShowcase && (
@@ -244,6 +337,10 @@ const PaintingPage: FC = () => {
                           onCancel={onCancel}
                           onModelSelect={switchModel}
                           onConfigChange={patchPainting}
+                          iterateSignal={
+                            iterateSignal && iterateSignal.paintingId === currentPainting.id ? iterateSignal : null
+                          }
+                          onIterateSignalConsumed={handleIterateSignalConsumed}
                           onGenerateRandomSeed={(key) =>
                             patchPainting({
                               params: {

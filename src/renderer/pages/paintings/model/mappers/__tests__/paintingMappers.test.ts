@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileMetadata } from '@renderer/types/file'
 import type { Painting as PaintingRecord } from '@shared/data/types/painting'
 
+import { clearPaintingParamsCache, rememberPaintingParams } from '../../paintingParamsCache'
 import { paintingDataToCreateDto } from '../paintingDataToCreateDto'
 import { paintingDataToUpdateDto } from '../paintingDataToUpdateDto'
 import { recordsToPaintingDataList, recordToPaintingData } from '../recordToPaintingData'
@@ -57,6 +58,7 @@ describe('paintingMappers', () => {
   beforeEach(() => {
     mockDataApiGet.mockReset()
     mockGetPhysicalPath.mockReset()
+    clearPaintingParamsCache()
     mockDataApiGet.mockImplementation(async (path: string) => {
       // DataApi path is `/files/entries/${id}` after template-literal resolution.
       const id = path.split('/').pop() ?? ''
@@ -203,5 +205,23 @@ describe('paintingMappers', () => {
         input: ['input-file-1']
       }
     })
+  })
+
+  it('hydrates the raw receipt so read-time recall applies the latest snapshot (#25593)', async () => {
+    rememberPaintingParams('painting-1', {
+      params: { size: 'auto', quality: 'high' },
+      mode: 'generate',
+      requestTimeoutMs: 60000
+    })
+    const raw = await recordToPaintingData(record)
+    // The receipt itself carries no params; history caches this raw shape and
+    // merges the session snapshot at read time, so a retry remembered after
+    // hydration still wins on re-select.
+    expect(raw.params).toBeUndefined()
+    expect(raw.requestTimeoutMs).toBeUndefined()
+    const { withRecalledPaintingParams } = await import('../../paintingParamsCache')
+    const result = withRecalledPaintingParams(raw)
+    expect(result.params).toEqual({ size: 'auto', quality: 'high' })
+    expect(result.requestTimeoutMs).toBe(60000)
   })
 })

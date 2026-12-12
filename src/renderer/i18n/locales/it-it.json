@@ -3925,6 +3925,8 @@
   "paintings.inference_steps": "Passaggi di inferenza",
   "paintings.inference_steps_tip": "Numero di passaggi di inferenza da eseguire ({{min}}-{{max}}). Più passaggi migliorano la qualità ma richiedono più tempo",
   "paintings.input_image_limit_exceeded": "Troppe immagini di riferimento per il modello selezionato. Rimuovi alcune immagini e riprova.",
+  "paintings.iterate_as_input": "Usa come input",
+  "paintings.iterate_needs_edit_model": "Questo modello non può modificare le immagini. Passa a un modello in grado di modificarle per iterare.",
   "paintings.magic_prompt_option": "Potenziamento del prompt",
   "paintings.mask.active": "Maschera applicata",
   "paintings.mask.apply": "Applica maschera",
