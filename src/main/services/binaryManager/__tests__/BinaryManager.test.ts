@@ -1,4 +1,3 @@
-import type * as NodeFs from 'node:fs'
 import type * as NodeFsPromises from 'node:fs/promises'
 import type * as NodeModule from 'node:module'
 import type * as NodeOs from 'node:os'

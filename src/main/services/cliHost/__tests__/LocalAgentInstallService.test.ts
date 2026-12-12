@@ -1402,6 +1402,60 @@ else process.exit(1);
     expect(result).toMatchObject({ ok: true, reused: false, path: '/managed/dsh' })
   })
 
+  it('accepts a latest-tagged managed DSH repair when verification loses version evidence but discovery selected managed (#19313)', async () => {
+    // A transient failure of the second `mise ls` query must not turn a
+    // successful repair into `unsupported` when post-repair discovery already
+    // selected the repaired managed shim with a concrete version. A shadowing
+    // system copy still fails closed (covered by the rejection test above).
+    const repairedVersion = '0.2.1'
+    const binaryManager = application.get('BinaryManager') as any
+    let repaired = false
+    let postRepairCalls = 0
+    const installByName = vi.fn(async ({ name, targetVersion }: { name: string; targetVersion?: string }) => {
+      expect(name).toBe('dsh')
+      expect(targetVersion).toBe('latest')
+      repaired = true
+      state.managed.dsh = '/managed/dsh'
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        if (!repaired) {
+          return {
+            ...base,
+            dsh: { name: 'dsh', availability: { source: 'none' }, application: { status: 'broken' } }
+          }
+        }
+        postRepairCalls += 1
+        if (postRepairCalls === 1) {
+          // Post-repair discovery selects the repaired managed shim.
+          return {
+            ...base,
+            dsh: {
+              name: 'dsh',
+              availability: { source: 'mise', path: '/managed/dsh', version: repairedVersion },
+              application: { status: 'applied', version: repairedVersion }
+            }
+          }
+        }
+        // Verification lookup transiently loses version evidence.
+        return {
+          ...base,
+          dsh: {
+            name: 'dsh',
+            availability: { source: 'mise', path: '/managed/dsh', version: repairedVersion },
+            application: { status: 'applied' }
+          }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const result = await new LocalAgentInstallService().install('deepseek-harness', 'latest')
+    expect(installByName).toHaveBeenCalledWith({ name: 'dsh', targetVersion: 'latest' })
+    expect(result).toMatchObject({ ok: true, reused: false, path: '/managed/dsh' })
+  })
+
   it('rejects a latest-tagged managed DSH repair when the managed version cannot be verified (#19313)', async () => {
     // If the post-repair snapshot loses version evidence while a shadowing
     // system copy wins detection, the installer must fail verification

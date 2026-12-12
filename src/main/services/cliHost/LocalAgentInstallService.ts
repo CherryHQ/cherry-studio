@@ -1035,11 +1035,19 @@ export class LocalAgentInstallService extends BaseService {
           if (abortSignal.aborted) return { ok: false, reason: 'stopping' }
           managedVersion = undefined
         }
-        // Without managed version evidence the selected executable cannot be
-        // proven to be the repaired copy rather than a shadowing system
-        // install, so fail verification instead of reporting success (#19313).
-        if (managedVersion === undefined || normalize(detectedVersion) !== normalize(managedVersion)) {
-          return { ok: false, reason: 'unsupported' }
+        if (managedVersion !== undefined) {
+          if (normalize(detectedVersion) !== normalize(managedVersion)) {
+            return { ok: false, reason: 'unsupported' }
+          }
+        } else {
+          // Transient second-query failure: fall back to the discovery source
+          // already covered by the post-repair abort race. A managed (`mise`)
+          // selection proves the repaired copy won detection; a system or
+          // otherwise unverified selection cannot be proven, so fail closed
+          // instead of reporting success for a shadowing copy (#19313).
+          if (detected.source !== 'mise' || !detectedVersion) {
+            return { ok: false, reason: 'unsupported' }
+          }
         }
       } else if (normalize(detectedVersion) !== normalize(targetVersion)) {
         return { ok: false, reason: 'unsupported' }
