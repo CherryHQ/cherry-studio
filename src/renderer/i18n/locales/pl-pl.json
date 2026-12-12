@@ -4665,7 +4665,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "Serwer odrzucił to zgłoszenie problemu. Skorzystaj z ręcznego przesyłania opinii i w razie potrzeby dołącz zapisany plik diagnostyczny.",
   "settings.about.diagnostics.report.feedback_id": "ID opinii",
   "settings.about.diagnostics.report.history_save_failed": "Zgłoszenie zostało przesłane, ale nie udało się go zapisać w historii tego urządzenia. Zachowaj ID opinii lub link do statusu.",
-  "settings.about.diagnostics.report.include_chat_history": "Dołącz historię tej rozmowy (ostatnie 24 godziny), aby pomóc nam zdiagnozować i naprawić problem.",
+  "settings.about.diagnostics.report.include_incident_context": "Dołącz historię tej rozmowy oraz żądania i odpowiedzi modelu z nieudanego kroku, jeśli są dostępne.",
   "settings.about.diagnostics.report.open_failed": "Nie udało się otworzyć strony statusu diagnostyki.",
   "settings.about.diagnostics.report.open_location": "Otwórz lokalizację",
   "settings.about.diagnostics.report.open_manual_form": "Ręczna opinia",

@@ -4603,7 +4603,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "Le serveur a refusé ce signalement de problème. Utilisez le formulaire manuel et joignez les informations de diagnostic enregistrées si nécessaire.",
   "settings.about.diagnostics.report.feedback_id": "Identifiant du retour",
   "settings.about.diagnostics.report.history_save_failed": "Le rapport a été envoyé, mais son enregistrement dans l’historique de cet appareil a échoué. Conservez l’identifiant du retour ou le lien de suivi.",
-  "settings.about.diagnostics.report.include_chat_history": "Inclure l’historique de cette conversation (dernières 24 heures) pour nous aider à diagnostiquer et à résoudre le problème.",
+  "settings.about.diagnostics.report.include_incident_context": "Joindre l’historique de cette conversation et, si elles sont disponibles, les requêtes et les réponses du modèle pour le tour ayant échoué.",
   "settings.about.diagnostics.report.open_failed": "Impossible d’ouvrir la page de suivi du diagnostic.",
   "settings.about.diagnostics.report.open_location": "Ouvrir l’emplacement",
   "settings.about.diagnostics.report.open_manual_form": "Retour manuel",

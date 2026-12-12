@@ -4603,7 +4603,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "Máy chủ đã từ chối báo cáo sự cố này. Hãy dùng phản hồi thủ công và đính kèm gói chẩn đoán đã lưu nếu cần.",
   "settings.about.diagnostics.report.feedback_id": "Mã phản hồi",
   "settings.about.diagnostics.report.history_save_failed": "Báo cáo đã được gửi nhưng không thể lưu vào lịch sử trên thiết bị này. Hãy giữ ID phản hồi hoặc liên kết trạng thái.",
-  "settings.about.diagnostics.report.include_chat_history": "Đính kèm lịch sử cuộc trò chuyện này (24 giờ qua) để giúp chúng tôi xác định nguyên nhân và khắc phục sự cố.",
+  "settings.about.diagnostics.report.include_incident_context": "Đính kèm lịch sử cuộc trò chuyện này cùng các yêu cầu và phản hồi của mô hình trong lượt gặp lỗi, nếu có.",
   "settings.about.diagnostics.report.open_failed": "Không thể mở trang trạng thái chẩn đoán.",
   "settings.about.diagnostics.report.open_location": "Mở vị trí",
   "settings.about.diagnostics.report.open_manual_form": "Phản hồi thủ công",

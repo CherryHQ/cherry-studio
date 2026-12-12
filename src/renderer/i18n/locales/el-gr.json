@@ -4603,7 +4603,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "Ο διακομιστής απέρριψε αυτή την αναφορά προβλήματος. Χρησιμοποιήστε τη μη αυτόματη αναφορά προβλήματος και επισυνάψτε το αποθηκευμένο διαγνωστικό αρχείο, αν χρειάζεται.",
   "settings.about.diagnostics.report.feedback_id": "Αναγνωριστικό σχολίων",
   "settings.about.diagnostics.report.history_save_failed": "Η αναφορά υποβλήθηκε, αλλά δεν αποθηκεύτηκε στο ιστορικό αυτής της συσκευής. Κρατήστε το αναγνωριστικό ανατροφοδότησης ή τον σύνδεσμο κατάστασης.",
-  "settings.about.diagnostics.report.include_chat_history": "Συμπερίληψη ιστορικού αυτής της συνομιλίας (τελευταίες 24 ώρες). Αυτό μας βοηθά να εντοπίσουμε την αιτία και να διορθώσουμε το πρόβλημα.",
+  "settings.about.diagnostics.report.include_incident_context": "Συμπερίληψη του ιστορικού αυτής της συνομιλίας και, αν είναι διαθέσιμα, των αιτημάτων και των απαντήσεων του μοντέλου για τον αποτυχημένο γύρο.",
   "settings.about.diagnostics.report.open_failed": "Δεν ήταν δυνατό το άνοιγμα της σελίδας κατάστασης διαγνωστικών.",
   "settings.about.diagnostics.report.open_location": "Άνοιγμα τοποθεσίας",
   "settings.about.diagnostics.report.open_manual_form": "Μη αυτόματα σχόλια",
