@@ -1373,16 +1373,15 @@ function groupNestedHistoryEntries(entries: readonly PartEntry[]): NestedHistory
   return result
 }
 
-function hasVisibleReasoningInCompletedHistory(entries: readonly PartEntry[], messageId: string): boolean {
-  // Follow the history disclosure so tool-intent-hidden reasoning does not change the outer fold state.
+function hasVisibleReasoningInCompletedHistory(entries: readonly PartEntry[]): boolean {
+  // Reasoning stays visible as its own Thought row even when tool calls carry
+  // intents, so it must still drive the outer fold state.
   if (!entries.some((entry) => isReasoningMessagePart(entry.part))) return false
 
   for (const item of groupNestedHistoryEntries(entries)) {
     if (item.kind !== 'process') continue
     if (!item.entries.some((entry) => isReasoningMessagePart(entry.part))) continue
-    const toolItems = buildToolRenderItems(item.entries, messageId, true)
-    if (toolItems.length === 0) return true
-    if (!toolItems.some(hasToolIntent)) return true
+    return true
   }
 
   return false
@@ -1443,11 +1442,9 @@ function renderNestedHistory(
     const lastProcessEntry = item.entries.at(-1)
     const thinkingPart = isCurrentProcess && lastProcessEntry?.part.type === 'reasoning' ? lastProcessEntry : undefined
 
-    // Stated intents already say what each step is for, so thinking blocks between them only add noise.
-    const showsReasoning = !toolItems.some(hasToolIntent)
-    const visibleEntries = groupPartEntries(item.entries).filter(
-      (entry) => showsReasoning || Array.isArray(entry) || !isReasoningMessagePart(entry.part)
-    )
+    // Reasoning stays attached as a collapsible Thought block even when tool
+    // calls carry stated intents, matching what was shown while streaming.
+    const visibleEntries = groupPartEntries(item.entries)
     // Live and completed histories have separate defaults: Agent keeps running
     // steps visible while the turn runs, while ordinary chat keeps them folded
     // behind the group header until clicked. The completed `expandToolSteps`
@@ -1457,7 +1454,7 @@ function renderNestedHistory(
     // closed child group.
     const isLiveNested = liveProcessMode !== undefined
     const containsReasoning = item.entries.some((entry) => isReasoningMessagePart(entry.part))
-    const keepReasoningVisible = options.thoughtAutoCollapse === false && containsReasoning && showsReasoning
+    const keepReasoningVisible = options.thoughtAutoCollapse === false && containsReasoning
     const nestedDefaultExpanded = isLiveNested
       ? (options.expandLiveToolGroups ?? false) || keepReasoningVisible
       : (options.expandToolGroups ?? false) || keepReasoningVisible
@@ -1761,9 +1758,13 @@ function CompletedProcessHistory({
   options: RenderGroupedEntryOptions
 }) {
   const { expandToolSteps, thoughtAutoCollapse } = useMessageRenderConfig()
-  const reasoningSyncTarget = hasVisibleReasoningInCompletedHistory(entries, message.id)
-    ? !thoughtAutoCollapse
-    : undefined
+  // Manual outer fold persists across re-renders: MessageProcessGroup only
+  // re-syncs when this target changes. Toggling Thought auto-collapse is an
+  // explicit request for visible reasoning, so it re-opens a manually closed
+  // history to surface the retained Thought rows (same contract as non-intent
+  // reasoning groups). Intent-bearing histories now participate because their
+  // Thought rows stay rendered in completed history.
+  const reasoningSyncTarget = hasVisibleReasoningInCompletedHistory(entries) ? !thoughtAutoCollapse : undefined
   const renderHistory = (isExpanded: boolean) =>
     isExpanded
       ? renderNestedHistory(entries, message, {

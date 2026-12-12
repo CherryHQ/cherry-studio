@@ -3344,7 +3344,7 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Deep thought')
     })
 
-    it('drops thinking between steps whose calls state an intent, and keeps it otherwise', () => {
+    it('keeps thinking when calls state an intent, matching the live stream', () => {
       const withIntent = (id: string) => ({ ...toolPart(id), input: { path: `${id}.txt`, intent: `check ${id}` } })
       const reasoning = { type: 'reasoning', text: 'Weighing the next step', state: 'done' }
       const config = { ...defaultMessageRenderConfig, expandToolSteps: true }
@@ -3361,8 +3361,12 @@ describe('MessagePartsRenderer', () => {
         {},
         config
       )
+      // Head restores the completed-history Thought rows the base suppressed:
+      // the outer history stays open and each reasoning block renders alongside
+      // its intent-bearing tool step, matching the live stream.
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
       expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
-      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      expect(screen.getAllByTestId('mock-thinking-block')).toHaveLength(2)
       unmount()
 
       renderParts(
@@ -3374,7 +3378,39 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Weighing the next step')
     })
 
-    it('leaves intent-hidden reasoning history alone when thinking auto-collapse toggles', () => {
+    it('reveals intent-accompanied Thought after expanding a collapsed history', () => {
+      // Regression cover for the base behavior: the same intent-bearing reply
+      // rendered with collapsed defaults must still disclose its reasoning once
+      // the user opens the outer history. At base the Thought rows were filtered
+      // out, so this expansion showed tools only; at head it shows both.
+      const withIntent = (id: string) => ({ ...toolPart(id), input: { path: `${id}.txt`, intent: `check ${id}` } })
+      const reasoning = { type: 'reasoning', text: 'Weighing the next step', state: 'done' }
+      renderParts(
+        [
+          reasoning,
+          withIntent('read'),
+          reasoning,
+          withIntent('grep'),
+          { type: 'text', text: 'done' }
+        ] as unknown as CherryMessagePart[],
+        msg(),
+        {},
+        { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: true }
+      )
+
+      const historyTrigger = screen.getByTestId('completed-process-trigger')
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+
+      fireEvent.click(historyTrigger)
+      expect(historyTrigger).toHaveAttribute('aria-expanded', 'true')
+      expandCollapsedChildToolGroups()
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+      expect(screen.getAllByTestId('mock-thinking-block')).toHaveLength(2)
+      expect(screen.getAllByTestId('mock-thinking-block')[0]).toHaveTextContent('Weighing the next step')
+    })
+
+    it('keeps intent-accompanied reasoning visible when thinking auto-collapse toggles', () => {
       const withIntent = (id: string) => ({ ...toolPart(id), input: { path: `${id}.txt`, intent: `check ${id}` } })
       const reasoning = { type: 'reasoning', text: 'Weighing the next step', state: 'done' }
       const parts = [
@@ -3392,16 +3428,26 @@ describe('MessagePartsRenderer', () => {
       })
 
       const { rerender } = render(renderPartsTree(parts, message, {}, config(true)))
-      // Reasoning is hidden behind intents, so the outer group shows only tool steps.
-      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      // Reasoning stays attached as Thought rows even when intents are present.
+      expect(screen.getAllByTestId('mock-thinking-block')).toHaveLength(2)
       const historyTrigger = screen.getByTestId('completed-process-trigger')
       expect(historyTrigger).toHaveAttribute('aria-expanded', 'true')
 
       fireEvent.click(historyTrigger)
       expect(historyTrigger).toHaveAttribute('aria-expanded', 'false')
 
-      rerender(renderPartsTree(parts, message, {}, config(false)))
+      // Manual outer fold persists across re-renders with the same Thought
+      // preference, matching AC5 and the tool-only history contract.
+      rerender(renderPartsTree(parts, message, {}, config(true)))
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+
+      // Turning Thought auto-collapse off is an explicit request for visible
+      // reasoning, so it re-syncs the outer fold open. This mirrors the
+      // non-intent reasoning-group contract covered by the
+      // expands/collapses-when-auto-collapse-toggles tests above.
+      rerender(renderPartsTree(parts, message, {}, config(false)))
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getAllByTestId('mock-thinking-block')).toHaveLength(2)
     })
 
     it('keeps a finished turn’s steps open when tool steps expand, until the user closes them', () => {
