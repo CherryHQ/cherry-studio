@@ -343,14 +343,15 @@ export function createTaskPlanProjector() {
     applyMessage(messageId: string, parts: readonly CherryMessagePart[]): AppliedTaskPlanMessage {
       let writer: 'tool' | 'native' | 'none' = 'none'
 
-      parts.forEach((part, partIndex) => {
-        if (hasParentToolCallId(part)) return
+      for (let partIndex = 0; partIndex < parts.length; partIndex += 1) {
+        const part = parts[partIndex]
+        if (hasParentToolCallId(part)) continue
 
         if (isDataUIPart(part) && part.type === 'data-agent-plan') {
           const planId = 'id' in part && typeof part.id === 'string' ? part.id : undefined
-          if (planId === SYNTHETIC_TASK_PLAN_DATA_ID) return
+          if (planId === SYNTHETIC_TASK_PLAN_DATA_ID) continue
           const parsed = LocalAgentPlanSchema.safeParse(part.data)
-          if (!parsed.success) return
+          if (!parsed.success) continue
 
           if (parsed.data.removed === true) {
             if (
@@ -363,7 +364,7 @@ export function createTaskPlanProjector() {
               activeNativePlanId = undefined
               writer = 'native'
             }
-            return
+            continue
           }
 
           if (Array.isArray(parsed.data.entries)) {
@@ -372,12 +373,12 @@ export function createTaskPlanProjector() {
             activeNativePlanId = planId
             writer = 'native'
           }
-          return
+          continue
         }
 
-        if (!isToolUIPart(part)) return
+        if (!isToolUIPart(part)) continue
         const resolved = resolveTaskPlanTool(part)
-        if (!resolved) return
+        if (!resolved) continue
 
         const fallbackId = part.toolCallId || `${messageId}-${partIndex}`
         if (resolved.name === 'TodoWrite') {
@@ -388,7 +389,7 @@ export function createTaskPlanProjector() {
             activeNativePlanId = undefined
             writer = 'tool'
           }
-          return
+          continue
         }
 
         if (applyTaskLedgerPart(ledgerState, part, resolved.canonical, fallbackId, resolved.name, messageId)) {
@@ -397,7 +398,7 @@ export function createTaskPlanProjector() {
           activeNativePlanId = undefined
           writer = 'tool'
         }
-      })
+      }
 
       if (writer !== 'tool') return { writer }
       return {
