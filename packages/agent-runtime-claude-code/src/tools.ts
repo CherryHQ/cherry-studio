@@ -96,6 +96,7 @@ export interface ClaudeBuiltinToolMap {
   Grep: { input: GrepInput; output: GrepOutput }
   Glob: { input: GlobInput; output: GlobOutput }
   Bash: { input: BashInput; output: BashOutput }
+  PowerShell: { input: BashInput; output: BashOutput }
   BashOutput: { input: BashOutputInput; output: BashOutput | string }
   WebSearch: { input: WebSearchInput; output: WebSearchOutput }
   WebFetch: { input: WebFetchInput; output: WebFetchOutput }
@@ -135,6 +136,7 @@ const CLAUDE_BUILTIN_TOOL_NAMES = new Set<string>([
   'Grep',
   'Glob',
   'Bash',
+  'PowerShell',
   'BashOutput',
   'WebSearch',
   'WebFetch',
@@ -323,7 +325,8 @@ export function projectClaudeBuiltinToolCall(call: ClaudeBuiltinToolCall): Canon
         ...(output !== undefined && { output })
       }
     }
-    case 'Bash': {
+    case 'Bash':
+    case 'PowerShell': {
       const command = asString(call.input.command)
       const description = asString(call.input.description)
       const timeout = asNumber(call.input.timeout)
