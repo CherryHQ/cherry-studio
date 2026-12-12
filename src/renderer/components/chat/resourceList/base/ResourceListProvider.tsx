@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef } from 'react'
 
 import { useLatest } from '@renderer/hooks/useLatest'
 import { matchesSearchText } from '@renderer/utils/pinyin'
@@ -931,12 +931,14 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
     [state.filters, state.query, state.sort, status]
   )
 
+  const listId = useId()
   const itemAccessors = useMemo<ResourceListItemAccessors<T>>(
     () => ({
       getItemId,
-      getItemLabel
+      getItemLabel,
+      getOptionDomId: (itemId) => `resource-list-option-${listId}-${encodeURIComponent(itemId)}`
     }),
-    [getItemId, getItemLabel]
+    [getItemId, getItemLabel, listId]
   )
 
   const meta = useMemo<ResourceListMeta<T>>(

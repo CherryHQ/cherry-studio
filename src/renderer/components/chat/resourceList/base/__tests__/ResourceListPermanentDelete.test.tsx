@@ -173,7 +173,7 @@ describe('ResourceList permanent delete shortcut', () => {
     const event = pressDelete(beta)
 
     expect(beta).toHaveFocus()
-    expect(box).toHaveAttribute('aria-activedescendant', 'resource-list-option-alpha')
+    expect(box).toHaveAttribute('aria-activedescendant', alpha.id)
     expect(alpha).toHaveAttribute('aria-selected', 'true')
     expect(onDelete).toHaveBeenCalledTimes(1)
     expect(onDelete.mock.calls[0]?.[0]).toMatchObject({ id: 'beta', name: 'Beta' })
