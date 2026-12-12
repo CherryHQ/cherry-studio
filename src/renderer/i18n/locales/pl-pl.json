@@ -3424,6 +3424,8 @@
   "message.tools.workflow.started": "Uruchomiono przepływ pracy",
   "message.tools.workflow.summary": "Podsumowanie",
   "message.tools.workflow.workflow": "przepływ pracy",
+  "message.video.error.local_file_missing": "Nie udało się odtworzyć tego wideo",
+  "message.video.error.unsupported_type": "Nieobsługiwany typ wideo",
   "message.warn.export.exporting": "Trwa inny eksport. Poczekaj na zakończenie poprzedniego eksportu i spróbuj ponownie.",
   "message.websearch.fetch_complete": "Wyniki wyszukiwania: {{count}}",
   "message.websearch.fetch_empty": "Nie znaleziono wyników wyszukiwania",

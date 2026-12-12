@@ -3364,6 +3364,8 @@
   "message.tools.workflow.started": "Iniciado flujo de trabajo",
   "message.tools.workflow.summary": "Resumen",
   "message.tools.workflow.workflow": "flujo de trabajo",
+  "message.video.error.local_file_missing": "No se pudo reproducir este video",
+  "message.video.error.unsupported_type": "Tipo de video no compatible",
   "message.warn.export.exporting": "Realizando otra exportación, espere a que finalice la anterior para intentarlo de nuevo",
   "message.websearch.fetch_complete": "{{count}} resultados de búsqueda",
   "message.websearch.fetch_empty": "No se encontraron resultados de búsqueda",

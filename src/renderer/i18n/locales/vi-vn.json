@@ -3364,6 +3364,8 @@
   "message.tools.workflow.started": "Đã bắt đầu quy trình làm việc",
   "message.tools.workflow.summary": "Tóm tắt",
   "message.tools.workflow.workflow": "quy trình làm việc",
+  "message.video.error.local_file_missing": "Không thể phát video này",
+  "message.video.error.unsupported_type": "Loại video không được hỗ trợ",
   "message.warn.export.exporting": "Một quá trình xuất khác đang diễn ra. Vui lòng đợi quá trình xuất trước hoàn thành rồi thử lại.",
   "message.websearch.fetch_complete": "{{count}} kết quả tìm kiếm",
   "message.websearch.fetch_empty": "Không tìm thấy kết quả tìm kiếm",

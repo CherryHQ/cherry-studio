@@ -3364,6 +3364,8 @@
   "message.tools.workflow.started": "เริ่มเวิร์กโฟลว์",
   "message.tools.workflow.summary": "สรุป",
   "message.tools.workflow.workflow": "เวิร์กโฟลว์",
+  "message.video.error.local_file_missing": "เล่นวิดีโอนี้ไม่ได้",
+  "message.video.error.unsupported_type": "ไม่รองรับประเภทวิดีโอ",
   "message.warn.export.exporting": "กำลังส่งออกรายการอื่นอยู่ โปรดรอให้การส่งออกก่อนหน้าเสร็จแล้วจึงลองอีกครั้ง",
   "message.websearch.fetch_complete": "ผลการค้นหา {{count}} รายการ",
   "message.websearch.fetch_empty": "ไม่พบผลการค้นหา",

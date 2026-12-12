@@ -3364,6 +3364,8 @@
   "message.tools.workflow.started": "워크플로를 시작했습니다",
   "message.tools.workflow.summary": "요약",
   "message.tools.workflow.workflow": "워크플로",
+  "message.video.error.local_file_missing": "이 동영상을 재생하지 못했습니다",
+  "message.video.error.unsupported_type": "지원하지 않는 동영상 형식",
   "message.warn.export.exporting": "다른 내보내기 작업이 진행 중입니다. 이전 작업이 완료된 후 다시 시도하세요.",
   "message.websearch.fetch_complete": "검색 결과 {{count}}개",
   "message.websearch.fetch_empty": "검색 결과가 없습니다",
