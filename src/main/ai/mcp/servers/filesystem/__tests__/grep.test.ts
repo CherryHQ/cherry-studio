@@ -1,8 +1,12 @@
 import fs from 'fs/promises'
 import { spawnSync } from 'node:child_process'
+import os from 'os'
 import path from 'path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTestUtils'
+import * as binaryResolver from '@main/utils/binaryResolver'
 
 import { callBuiltinTool, toolText } from '../../__tests__/builtinMcpClient'
 import { createFileSystemServer } from '../server'
@@ -311,5 +315,76 @@ describe('grep MCP ripgrep integration', () => {
     expect(text).toContain('match.tsx')
     expect(text).toContain('match.md')
     expect(text).not.toContain('match.js')
+  })
+
+  const rgPath = tryTestRipgrepPath()
+
+  it.skipIf(!rgPath)('matches path-scoped include patterns relative to the searched directory', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'grep-path-include-')))
+    tempDirs.push(root)
+    await Promise.all([
+      fs.mkdir(path.join(root, 'src', 'nested'), { recursive: true }),
+      fs.mkdir(path.join(root, 'other'), { recursive: true })
+    ])
+    const srcTop = path.join(root, 'src', 'a.ts')
+    const srcNested = path.join(root, 'src', 'nested', 'b.ts')
+    const otherFile = path.join(root, 'other', 'c.ts')
+    const rootFile = path.join(root, 'root.ts')
+    await Promise.all([
+      fs.writeFile(srcTop, 'needle'),
+      fs.writeFile(srcNested, 'needle'),
+      fs.writeFile(otherFile, 'needle'),
+      fs.writeFile(rootFile, 'needle')
+    ])
+
+    const rootText = getTextContent(await grepTool({ pattern: 'needle', path: root, include: 'src/*.ts' }, root))
+    expect(rootText).toContain(srcTop)
+    expect(rootText).not.toContain(srcNested)
+    expect(rootText).not.toContain(otherFile)
+    expect(rootText).not.toContain(rootFile)
+
+    const subText = getTextContent(
+      await grepTool({ pattern: 'needle', path: path.join(root, 'src'), include: 'nested/*.ts' }, root)
+    )
+    expect(subText).toContain(srcNested)
+    expect(subText).not.toContain(srcTop)
+  })
+
+  it.skipIf(!rgPath)('excludes default ignored directories both with and without include globs', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    // Create temp workspaces outside the repo so `.gitignore` does not mask missing `--glob` exclusions.
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'grep-default-excludes-')))
+    tempDirs.push(root)
+    await Promise.all([
+      fs.mkdir(path.join(root, 'src'), { recursive: true }),
+      fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true }),
+      fs.mkdir(path.join(root, '.git'), { recursive: true }),
+      fs.mkdir(path.join(root, 'dist'), { recursive: true }),
+      fs.mkdir(path.join(root, 'build'), { recursive: true }),
+      fs.mkdir(path.join(root, '__pycache__'), { recursive: true })
+    ])
+    const kept = path.join(root, 'src', 'a.ts')
+    const excluded = [
+      path.join(root, 'node_modules', 'top.ts'),
+      path.join(root, 'node_modules', 'pkg', 'deep.ts'),
+      path.join(root, '.git', 'config.ts'),
+      path.join(root, 'dist', 'bundle.ts'),
+      path.join(root, 'build', 'out.ts'),
+      path.join(root, '__pycache__', 'mod.ts')
+    ]
+    await Promise.all([fs.writeFile(kept, 'needle'), ...excluded.map((filePath) => fs.writeFile(filePath, 'needle'))])
+
+    const noIncludeText = getTextContent(await grepTool({ pattern: 'needle', path: root }, root))
+    expect(noIncludeText).toContain(kept)
+    for (const filePath of excluded) {
+      expect(noIncludeText).not.toContain(filePath)
+    }
+
+    const withIncludeText = getTextContent(await grepTool({ pattern: 'needle', path: root, include: '*.ts' }, root))
+    expect(withIncludeText).toContain(kept)
+    for (const filePath of excluded) {
+      expect(withIncludeText).not.toContain(filePath)
+    }
   })
 })
