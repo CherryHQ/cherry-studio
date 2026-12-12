@@ -12,17 +12,22 @@ const SEARCH_SNIPPET_MAX_LINE_FRAGMENTS = 3
 
 const markdownParser = unified().use(remarkParse)
 
-function stripHtmlComments(text: string): string {
-  if (!text.includes('<!--')) return text
+function normalizeHtmlCommentsAndEmailAutolinks(text: string): string {
+  if (!text.includes('<!--') && !/<[^<>\s]+@[^<>\s]+>/.test(text)) return text
 
   let result = ''
   let offset = 0
-  visit(markdownParser.parse(text), 'html', (node) => {
+  visit(markdownParser.parse(text), ['html', 'link'], (node) => {
     const start = node.position?.start.offset
     const end = node.position?.end.offset
     if (start === undefined || end === undefined) return
     const raw = text.slice(start, end)
-    const visible = raw.replace(/<!--[\s\S]*?-->/g, '')
+    let visible = raw
+    if (node.type === 'html') {
+      visible = raw.replace(/<!--[\s\S]*?-->/g, '')
+    } else if (node.url.startsWith('mailto:') && raw.startsWith('<')) {
+      visible = raw.slice(1, -1)
+    }
     if (visible === raw) return
     result += text.slice(offset, start) + visible
     offset = end
@@ -31,7 +36,7 @@ function stripHtmlComments(text: string): string {
 }
 
 export function stripMarkdownFormatting(text: string) {
-  return stripHtmlComments(text)
+  return normalizeHtmlCommentsAndEmailAutolinks(text)
     .replace(/```(?:[^\n]*\n)?([\s\S]*?)```/g, '$1')
     .replace(/!\[(.*?)\]\((.*?)\)/g, '$1')
     .replace(/\[(.*?)\]\((.*?)\)/g, '$1')

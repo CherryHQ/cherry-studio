@@ -49,6 +49,10 @@ describe('searchSnippet', () => {
     expect(buildSearchSnippet(text, ['exampleTerm'], 'substring')).toContain('exampleTerm')
   })
 
+  it('keeps literal email delimiters inside inline code', () => {
+    expect(stripMarkdownFormatting('Example: `<314qa@example.invalid>`.')).toBe('Example: <314qa@example.invalid>.')
+  })
+
   it('fragments long lines around search matches', () => {
     const line = `${'a'.repeat(90)}needle${'b'.repeat(90)}target${'c'.repeat(90)}`
 

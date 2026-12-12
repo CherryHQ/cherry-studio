@@ -1268,6 +1268,23 @@ describe('MessageService', () => {
       expect(publicMatch.snippet).not.toContain('hiddenTerm')
     })
 
+    it.each(['314qa@example.invalid', 'qa@example.invalid'])(
+      'returns the visible address from an email autolink for %s',
+      async (email) => {
+        const topicId = 'topic-email-autolink'
+        const message = messageService.create(topicId, {
+          parentId: await seedTopicWithRoot(topicId),
+          role: 'assistant',
+          data: partsText(`Contact <${email}> if 41<42 and demand > 10.`),
+          status: 'success'
+        })
+
+        expect(messageService.search({ q: email }).items).toMatchObject([
+          { messageId: message.id, snippet: `Contact ${email} if 41<42 and demand > 10.` }
+        ])
+      }
+    )
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(
