@@ -267,6 +267,8 @@
   "dialog.select_folder": "Wybierz folder",
   "dialog.word_document": "Dokument programu Word",
   "file_processing.errors.document_size_limit_exceeded": "Bieżąca usługa analizy dokumentów wymaga plików mniejszych niż {{maxSize}}. Skompresuj lub podziel ten plik, a następnie dodaj go ponownie.",
+  "file_processing.errors.local_ocr_no_readable_text": "Lokalny OCR nie rozpoznał czytelnego tekstu na żadnej ze stron (liczba stron: {{pageCount}}, wyrenderowano: {{renderedCount}}/{{pageCount}}, rozpoznano: {{recognizedCount}}/{{pageCount}}). Skan może być pusty, mieć zbyt niski kontrast, zawierać pismo odręczne lub tekst w nieobsługiwanym języku. Jeśli strony zawierają czytelny tekst, pobierz ponownie lokalny model OCR (Ustawienia → Modele lokalne → OCR) i ponownie zindeksuj dokument. Uwaga: ustawienia języka systemowego OCR nie wpływają na lokalne przetwarzanie dokumentów, które wykorzystuje model PaddleOCR.",
+  "file_processing.errors.local_ocr_render_failed": "Lokalny OCR nie zdołał wyrenderować żadnej strony pliku PDF (liczba stron: {{pageCount}}), więc nie było treści do rozpoznania. Plik może być uszkodzony lub używać nieobsługiwanego kodowania. Jeśli plik otwiera się normalnie, pobierz ponownie lokalny model OCR (Ustawienia → Modele lokalne → OCR) i ponownie zindeksuj dokument.",
   "file_processing.errors.open_mineru_endpoint_changed": "Adres serwera Open MinerU uległ zmianie. Przetwórz dokument ponownie, aby użyć nowego serwera.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU zwrócił nieprawidłową lub nieobsługiwaną odpowiedź.",
   "file_processing.errors.open_mineru_request_failed": "Żądanie do Open MinerU nie powiodło się (HTTP {{status}}). Sprawdź adres serwera i klucz API.",

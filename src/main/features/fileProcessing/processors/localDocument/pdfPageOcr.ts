@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { t } from '@main/i18n'
 import { ensureDir, remove, removeDir, write } from '@main/utils/file'
 import { createPdfParser } from '@main/utils/pdf'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -73,11 +74,7 @@ export async function ocrPdfPagesToMarkdown(
           logger.warn('Local OCR rendered none of the PDF pages; failing instead of emitting empty markdown', {
             pageCount
           })
-          throw new Error(
-            `Local OCR could not render any of ${pageCount} PDF pages, so there was nothing to recognize. ` +
-              `The file may be corrupted or use an unsupported encoding. ` +
-              `If the file opens normally, re-download the local OCR model (Settings → Local Models → OCR) and reindex.`
-          )
+          throw new Error(t('file_processing.errors.local_ocr_render_failed', { pageCount }))
         }
         logger.warn('Local OCR recognized no text; failing instead of emitting empty markdown', {
           pageCount,
@@ -85,11 +82,11 @@ export async function ocrPdfPagesToMarkdown(
           recognizedCount
         })
         throw new Error(
-          `Local OCR produced no readable text for ${pageCount} pages ` +
-            `(rendered ${renderedCount}/${pageCount}, recognized ${recognizedCount}/${pageCount}). ` +
-            `The scan may be blank, too low-contrast, handwritten, or in an unsupported language. ` +
-            `If the pages contain readable text, re-download the local OCR model (Settings → Local Models → OCR) and reindex. ` +
-            `Note: System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.`
+          t('file_processing.errors.local_ocr_no_readable_text', {
+            pageCount,
+            renderedCount,
+            recognizedCount
+          })
         )
       }
 

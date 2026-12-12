@@ -267,6 +267,8 @@
   "dialog.select_folder": "選擇資料夾",
   "dialog.word_document": "Word 文件",
   "file_processing.errors.document_size_limit_exceeded": "目前的文件解析服務要求檔案小於 {{maxSize}}。請壓縮或分割此檔案，然後重新加入。",
+  "file_processing.errors.local_ocr_no_readable_text": "這份 PDF 共 {{pageCount}} 頁，本機 OCR 未辨識出可讀文字（已轉成影像 {{renderedCount}}/{{pageCount}}，已辨識 {{recognizedCount}}/{{pageCount}}）。掃描檔可能是空白、對比度過低、包含手寫內容，或使用不支援的語言。如果頁面含有可讀文字，請重新下載本機 OCR 模型（設定 → 本機模型 → OCR），再重新建立索引。注意：系統 OCR 的語言設定不會影響本機文件解析，本機文件解析使用 PaddleOCR 模型。",
+  "file_processing.errors.local_ocr_render_failed": "這份 PDF 共 {{pageCount}} 頁，本機 OCR 無法將任何頁面轉成影像，因此沒有可辨識的內容。檔案可能已損毀，或使用不支援的編碼。如果檔案可以正常開啟，請重新下載本機 OCR 模型（設定 → 本機模型 → OCR），再重新建立索引。",
   "file_processing.errors.open_mineru_endpoint_changed": "Open MinerU 服務位址已變更。請重試該文件以使用新服務。",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU 傳回了無效或不支援的回應。",
   "file_processing.errors.open_mineru_request_failed": "Open MinerU 請求失敗（HTTP {{status}}）。請檢查服務位址和 API 金鑰。",

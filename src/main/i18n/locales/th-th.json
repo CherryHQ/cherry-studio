@@ -267,6 +267,8 @@
   "dialog.select_folder": "เลือกโฟลเดอร์",
   "dialog.word_document": "เอกสาร Word",
   "file_processing.errors.document_size_limit_exceeded": "บริการประมวลผลเอกสารปัจจุบันต้องการไฟล์ที่มีขนาดเล็กกว่า {{maxSize}} โปรดบีบอัดหรือแบ่งไฟล์นี้แล้วเพิ่มใหม่อีกครั้ง",
+  "file_processing.errors.local_ocr_no_readable_text": "OCR ในเครื่องไม่พบข้อความที่อ่านได้จากเอกสารทั้งหมด {{pageCount}} หน้า (เรนเดอร์แล้ว {{renderedCount}}/{{pageCount}} หน้า รู้จำข้อความได้ {{recognizedCount}}/{{pageCount}} หน้า) เอกสารสแกนอาจเป็นหน้าว่าง มีคอนทราสต์ต่ำเกินไป เป็นลายมือ หรือใช้ภาษาที่ไม่รองรับ หากหน้าเอกสารมีข้อความที่อ่านได้ ให้ดาวน์โหลดโมเดล OCR ในเครื่องอีกครั้ง (การตั้งค่า → โมเดลในเครื่อง → OCR) แล้วจัดทำดัชนีเอกสารใหม่ หมายเหตุ: การตั้งค่าภาษาของ OCR ระบบไม่มีผลต่อการวิเคราะห์เอกสารในเครื่อง ซึ่งใช้โมเดล PaddleOCR",
+  "file_processing.errors.local_ocr_render_failed": "OCR ในเครื่องไม่สามารถเรนเดอร์ PDF ได้เลยจากทั้งหมด {{pageCount}} หน้า จึงไม่มีเนื้อหาให้รู้จำ ไฟล์อาจเสียหายหรือใช้การเข้ารหัสที่ไม่รองรับ หากเปิดไฟล์ได้ตามปกติ ให้ดาวน์โหลดโมเดล OCR ในเครื่องอีกครั้ง (การตั้งค่า → โมเดลในเครื่อง → OCR) แล้วจัดทำดัชนีเอกสารใหม่",
   "file_processing.errors.open_mineru_endpoint_changed": "ที่อยู่เซิร์ฟเวอร์ Open MinerU เปลี่ยนไป ลองประมวลผลเอกสารใหม่เพื่อใช้เซิร์ฟเวอร์ใหม่",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU ตอบกลับมาแบบไม่ถูกต้องหรือไม่รองรับ",
   "file_processing.errors.open_mineru_request_failed": "คำขอไปยัง Open MinerU ล้มเหลว (HTTP {{status}}) ตรวจที่อยู่เซิร์ฟเวอร์และ API Key",

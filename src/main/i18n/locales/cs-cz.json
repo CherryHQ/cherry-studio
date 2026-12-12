@@ -267,6 +267,8 @@
   "dialog.select_folder": "Vybrat složku",
   "dialog.word_document": "Dokument Word",
   "file_processing.errors.document_size_limit_exceeded": "Aktuální služba pro zpracování dokumentů vyžaduje soubory menší než {{maxSize}}. Tento soubor zmenšete nebo rozdělte a přidejte jej znovu.",
+  "file_processing.errors.local_ocr_no_readable_text": "Místní OCR v dokumentu o počtu stran {{pageCount}} nerozpoznalo žádný čitelný text (vykresleno {{renderedCount}}/{{pageCount}}, rozpoznáno {{recognizedCount}}/{{pageCount}}). Sken může být prázdný, málo kontrastní, psaný rukou nebo v nepodporovaném jazyce. Pokud strany obsahují čitelný text, stáhněte znovu místní model OCR (Nastavení → Lokální modely → OCR) a dokument znovu zaindexujte. Poznámka: Nastavení jazyka systémového OCR nemá vliv na místní zpracování dokumentů, které používá model PaddleOCR.",
+  "file_processing.errors.local_ocr_render_failed": "Místní OCR nedokázalo vykreslit ani jednu stranu PDF (celkový počet stran: {{pageCount}}), takže nebylo co rozpoznat. Soubor může být poškozený nebo může používat nepodporované kódování. Pokud se soubor otevírá normálně, stáhněte znovu místní model OCR (Nastavení → Lokální modely → OCR) a dokument znovu zaindexujte.",
   "file_processing.errors.open_mineru_endpoint_changed": "Adresa serveru Open MinerU se změnila. Zkuste dokument zpracovat znovu, aby se použil nový server.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU vrátil neplatnou nebo nepodporovanou odpověď.",
   "file_processing.errors.open_mineru_request_failed": "Požadavek na Open MinerU selhal (HTTP {{status}}). Zkontrolujte adresu serveru a klíč API.",

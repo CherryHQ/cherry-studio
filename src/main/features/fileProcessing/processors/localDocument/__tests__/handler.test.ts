@@ -1,6 +1,8 @@
 import type * as FsPromises from 'node:fs/promises'
 import path from 'node:path'
 
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { app } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as MainFileUtils from '@main/utils/file'
@@ -144,6 +146,7 @@ async function prepareBackground(file = pdfFile, signal?: AbortSignal) {
 describe('localDocumentToMarkdownHandler', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     isLocalModelReadyMock.mockReturnValue(true)
     formatFromExtensionMock.mockReturnValue('pdf')
     readFileMock.mockResolvedValue(PDF_BYTES)
@@ -445,6 +448,75 @@ describe('localDocumentToMarkdownHandler', () => {
 
       expect(recognizeMock).not.toHaveBeenCalled()
       expect(removeDirMock).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      {
+        language: 'zh-CN',
+        osLocale: 'en-US',
+        expected: [
+          '这份 PDF 共 15 页，本地 OCR 未识别出可读文本',
+          '已渲染 15/15，已识别 0/15',
+          '设置 → 本地模型 → OCR',
+          '重新索引',
+          'PaddleOCR'
+        ]
+      },
+      {
+        language: 'en-US',
+        osLocale: 'zh-CN',
+        expected: [
+          'Local OCR produced no readable text for 15 pages (rendered 15/15, recognized 0/15)',
+          'Settings → Local Models → OCR'
+        ]
+      }
+    ] as const)('reports a blank scan in $language when the OS locale is $osLocale', async (scenario) => {
+      const { language, osLocale, expected } = scenario
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+      vi.mocked(app.getLocale).mockReturnValueOnce(osLocale)
+      getTextMock.mockResolvedValue({
+        total: 15,
+        pages: Array.from({ length: 15 }, (_, index) => ({ num: index + 1, text: '' }))
+      })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockResolvedValue({ pages: [{ data: new Uint8Array([1]) }] })
+      recognizeMock.mockResolvedValue({ text: '   \n', lines: [] })
+
+      const result = prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })
+
+      for (const fragment of expected) {
+        await expect(result).rejects.toThrow(fragment)
+      }
+      if (language === 'zh-CN') {
+        await expect(result).rejects.toHaveProperty(
+          'message',
+          expect.not.stringMatching(/Local OCR|rendered|recognized|Settings|reindex/i)
+        )
+      }
+    })
+
+    it('reports in Chinese when no PDF page can be rasterized', async () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+      getTextMock.mockResolvedValue({
+        total: 3,
+        pages: [
+          { num: 1, text: '' },
+          { num: 2, text: '' },
+          { num: 3, text: '' }
+        ]
+      })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockResolvedValue({ pages: [] })
+
+      const result = prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })
+
+      await expect(result).rejects.toThrow('这份 PDF 共 3 页，本地 OCR 未能渲染任何页面')
+      await expect(result).rejects.toThrow('设置 → 本地模型 → OCR')
+      await expect(result).rejects.toThrow('重新索引')
+      await expect(result).rejects.toHaveProperty(
+        'message',
+        expect.not.stringMatching(/Local OCR|PDF pages|Settings|reindex/i)
+      )
     })
   })
 })

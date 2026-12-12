@@ -267,6 +267,8 @@
   "dialog.select_folder": "Selectează directorul",
   "dialog.word_document": "Document Word",
   "file_processing.errors.document_size_limit_exceeded": "Serviciul curent de analiză a documentelor necesită fișiere mai mici de {{maxSize}}. Comprimă sau împarte acest fișier, apoi adaugă-l din nou.",
+  "file_processing.errors.local_ocr_no_readable_text": "OCR-ul local nu a recunoscut text lizibil pe nicio pagină (total: {{pageCount}}, pagini randate: {{renderedCount}}/{{pageCount}}, pagini cu text recunoscut: {{recognizedCount}}/{{pageCount}}). Documentul scanat poate fi gol, poate avea un contrast prea scăzut, poate conține text scris de mână sau poate fi într-o limbă neacceptată. Dacă paginile conțin text lizibil, descarcă din nou modelul OCR local (Setări → Modele Locale → OCR) și reindexează documentul. Notă: setările de limbă ale OCR de sistem nu afectează analiza locală a documentelor, care folosește modelul PaddleOCR.",
+  "file_processing.errors.local_ocr_render_failed": "OCR-ul local nu a putut randa nicio pagină din PDF (total: {{pageCount}}), așa că nu a avut niciun conținut de recunoscut. Fișierul poate fi deteriorat sau poate folosi o codificare neacceptată. Dacă fișierul se deschide normal, descarcă din nou modelul OCR local (Setări → Modele Locale → OCR) și reindexează documentul.",
   "file_processing.errors.open_mineru_endpoint_changed": "Adresa serverului Open MinerU s-a schimbat. Reîncercați procesarea documentului pentru a utiliza noul server.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU a returnat un răspuns nevalid sau neacceptat.",
   "file_processing.errors.open_mineru_request_failed": "Cererea către Open MinerU a eșuat (HTTP {{status}}). Verificați adresa serverului și cheia API.",
