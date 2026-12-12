@@ -462,7 +462,7 @@ function DirectoryPath({
   return (
     <button
       type="button"
-      className="min-w-0 cursor-pointer truncate text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-ring"
+      className="min-w-0 cursor-pointer truncate rounded-sm text-start text-xs text-muted-foreground hover:text-foreground"
       title={path}
       onClick={() => onOpen(path)}>
       {displayPath}

@@ -452,7 +452,7 @@ function PromptRow({
         variant="ghost"
         aria-label={`${t('common.edit')} ${prompt.title}`}
         onClick={onEdit}
-        className="h-auto min-w-0 flex-1 cursor-pointer justify-start rounded-md px-0 py-1 text-left whitespace-normal hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset">
+        className="h-auto min-w-0 flex-1 cursor-pointer justify-start rounded-md px-0 py-1 text-left whitespace-normal hover:bg-transparent focus-visible:bg-transparent">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm leading-5 font-medium text-foreground">{prompt.title}</span>
           <span className="mt-0.5 block truncate text-xs leading-5 text-muted-foreground">{summary}</span>

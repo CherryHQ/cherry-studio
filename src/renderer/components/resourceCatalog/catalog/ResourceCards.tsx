@@ -97,8 +97,7 @@ export function ResourceCard({
         isSettings
           ? 'hover:border-border-strong rounded-xl border-border'
           : 'rounded-lg border-border-subtle hover:border-border-subtle',
-        isSkillSettings &&
-          'rounded-none border-0 bg-transparent shadow-none hover:shadow-none focus-visible:shadow-[inset_0_0_0_1px_var(--ring)] focus-visible:outline-hidden'
+        isSkillSettings && 'rounded-none border-0 bg-transparent shadow-none hover:shadow-none'
       )}
       style={
         r.type === 'skill' && !isSkillSettings
