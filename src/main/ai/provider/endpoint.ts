@@ -37,6 +37,14 @@ export function resolveWireModelId(model: Model, endpointType: EndpointType | un
   return endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ? rawId.replace(/^models\//, '') : rawId
 }
 
+// DeepSeek rejects its provider ID and the Flash version label as request model IDs.
+export function isRejectedDeepSeekModelId(modelId: string, baseUrl: string): boolean {
+  return (
+    /^(?:deepseek|(?:deepseek-)?v4\.1-flash-1017)$/i.test(modelId) &&
+    URL.parse(baseUrl)?.hostname === 'api.deepseek.com'
+  )
+}
+
 /**
  * Priority: `preferredEndpointType` → `model.endpointTypes[0]` → gateway per-model route →
  * `provider.defaultChatEndpoint` → `undefined`. The gateway step resolves the wire endpoint from the

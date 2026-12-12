@@ -1844,6 +1844,41 @@ describe('listModels — openAICompatibleFetcher display names', () => {
   })
 })
 
+describe('listModels — DeepSeek model IDs', () => {
+  it.each([
+    ['https://api.deepseek.com/v1', ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash']],
+    [
+      'https://relay.example.com/v1',
+      ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek', 'V4.1-Flash-1017']
+    ]
+  ])('lists usable model IDs at %s', async (baseUrl, expectedIds) => {
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash-1017' },
+          { id: 'deepseek-v4-pro' },
+          { id: 'deepseek-v4-flash' },
+          { id: 'deepseek' },
+          { id: 'V4.1-Flash-1017' }
+        ]
+      }
+    })
+
+    const { models } = await listModels(
+      makeProvider({
+        id: 'deepseek',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'deepseek' }
+        }
+      })
+    )
+
+    expect(models.map((model) => model.apiModelId)).toEqual(expectedIds)
+    expect(models[0]?.name).toBe('DeepSeek-V4.1-Flash-1017')
+  })
+})
+
 describe('listModels — Rapid-MLX', () => {
   it.each(['http://localhost:8000', 'http://localhost:8009'])(
     'discovers local models without credentials at %s/v1/models',

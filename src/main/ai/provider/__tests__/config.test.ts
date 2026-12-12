@@ -111,6 +111,44 @@ async function expectFetchDelegatesToCustomFetch(fetchFn: unknown) {
   expect(net.fetch).toHaveBeenCalled()
 }
 
+describe('resolveSdkConfig — DeepSeek model IDs', () => {
+  const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  function deepseekProvider(baseUrl: string) {
+    return makeProvider({
+      id: 'deepseek',
+      defaultChatEndpoint: endpointType,
+      endpointConfigs: { [endpointType]: { baseUrl, adapterFamily: 'deepseek' } }
+    })
+  }
+
+  it.each(['deepseek', 'V4.1-Flash-1017', 'DeepSeek-V4.1-Flash-1017'])(
+    'rejects the stored ID %s before configuring a first-party request',
+    async (modelId) => {
+      const provider = deepseekProvider('https://api.deepseek.com/v1')
+      const model = makeModel({ id: `deepseek::${modelId}`, providerId: provider.id })
+
+      await expect(resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))).rejects.toMatchObject({
+        name: 'AI_NoSuchModelError',
+        modelId
+      })
+      expect(resolveApiKeyMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    ['https://api.deepseek.com', 'deepseek-flash'],
+    ['https://api.deepseek.com', 'deepseek-v4-pro'],
+    ['https://api.deepseek.com', 'deepseek-v4-flash-vision-exp'],
+    ['https://relay.example.com/v1', 'deepseek']
+  ])('keeps the API model ID %s / %s', async (baseUrl, apiModelId) => {
+    const provider = deepseekProvider(baseUrl)
+    const model = makeModel({ id: `deepseek::${apiModelId}`, apiModelId, providerId: provider.id })
+
+    const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
+    expect(sdkConfig.modelId).toBe(apiModelId)
+  })
+})
+
 describe('providerToAiSdkConfig — builder dispatch matrix', () => {
   it.each([
     { host: 'api.groq.com', implicitEndpoint: false },
