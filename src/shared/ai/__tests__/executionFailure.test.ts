@@ -24,6 +24,26 @@ required service tier.`,
     })
   })
 
+  it('does not read a prose token count as an HTTP status', () => {
+    const failure = toExecutionFailure(
+      { name: 'Error', stack: null, message: 'Input exceeds the context limit by 500 tokens' },
+      'openai::gpt-5'
+    )
+    expect(failure.failure.context?.statusCode).toBeUndefined()
+    expect(failure.failure.reasonCode).not.toBe('provider_unavailable')
+  })
+
+  it('still reads an explicit status stated in the text', () => {
+    expect(
+      toExecutionFailure({ name: 'Error', stack: null, message: '429 null' }, 'openai::gpt-5').failure.context
+        ?.statusCode
+    ).toBe(429)
+    expect(
+      toExecutionFailure({ name: 'Error', stack: null, message: 'HTTP 503 from upstream' }, 'openai::gpt-5').failure
+        .context?.statusCode
+    ).toBe(503)
+  })
+
   it('extracts a subscription rejection from CLI-style errors without confusing it with remote authorization', () => {
     const failure = toExecutionFailure(
       {
@@ -110,5 +130,33 @@ required service tier.`,
     expect(failure.message).toContain('messages.1.content')
     expect(failure.message).toContain('String must not contain null bytes')
     expect(executionFailureSchema.safeParse(failure).success).toBe(true)
+  })
+
+  it.each([
+    ['429 rate limit exceeded', 429],
+    ['429 [object Object]', 429],
+    ['API Error: 403 forbidden', 403],
+    ['400 null (request id: abc)', 400]
+  ])('keeps the explicit status of a plain error: %s', (message, statusCode) => {
+    const failure = toExecutionFailure({ name: 'Error', message, stack: null }).failure
+    expect(failure.context?.statusCode).toBe(statusCode)
+  })
+
+  it('does not read a token count in prose as a status', () => {
+    const failure = toExecutionFailure({
+      name: 'Error',
+      message: 'Input exceeds the context limit by 500 tokens',
+      stack: null
+    }).failure
+    expect(failure.context?.statusCode).toBeUndefined()
+  })
+
+  it('reads the status from an HTTP-versioned status line', () => {
+    const failure = toExecutionFailure({
+      name: 'Error',
+      message: 'HTTP/1.1 429 Too Many Requests',
+      stack: null
+    }).failure
+    expect(failure.context?.statusCode).toBe(429)
   })
 })

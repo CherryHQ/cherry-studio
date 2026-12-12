@@ -454,7 +454,8 @@ async function sdkSseFailure() {
     await drain
     expect(captured).toHaveLength(1)
     const serialized = serializeError(captured[0])
-    expect(serialized).toEqual({ name: null, message: phrases[0], stack: null })
+    // The plain upstream-idle error keeps its allowlisted category so it still classifies as a network failure.
+    expect(serialized).toEqual({ name: null, message: phrases[0], stack: null, providerErrorCategory: 'network' })
     return serialized
   } finally {
     await fixture.close()
@@ -1238,6 +1239,25 @@ describe('statusless context-overflow classification (#24258)', () => {
     expect(openaiErr.error).toEqual({
       error: { type: 'invalid_request_error', code: 'context_length_exceeded', message: overflowText }
     })
+  })
+})
+
+describe.each([
+  [400, 'Invalid request'],
+  [403, 'Access denied'],
+  [429, 'Rate limit exceeded']
+])('opaque upstream %i provider failure', (statusCode, expected) => {
+  it.each(['openai', 'openai-responses'] as const)('keeps a client-error message in the %s stream frame', (format) => {
+    const frame = buildStreamErrorFrame(format, {
+      name: 'AI_APICallError',
+      // serializeError drops the opaque `NNN null` text, so the gateway sees an empty message with the status.
+      message: null,
+      statusCode,
+      responseBody: 'null',
+      isRetryable: false
+    })
+    expect(frame).toContain(expected)
+    expect(frame).not.toContain('Internal server error')
   })
 })
 

@@ -366,6 +366,26 @@ describe('error', () => {
       ).toBe('concurrency limit reached')
     })
 
+    it("does not borrow an earlier attempt's detail when the terminal attempt is opaque", () => {
+      const retry = (lastError: object, errors: object[]) => ({
+        name: 'AI_RetryError',
+        message: 'Failed after 2 attempts. Last error: 429 null',
+        stack: null,
+        cause: null,
+        reason: 'maxRetriesExceeded',
+        lastError,
+        errors
+      })
+      const outage = {
+        name: 'AI_APICallError',
+        statusCode: 503,
+        responseBody: '{"error":{"message":"upstream outage"}}'
+      }
+      const opaque = { name: 'AI_APICallError', statusCode: 429, message: '429 null', responseBody: 'null' }
+      expect(providerErrorText(retry(opaque, [outage, opaque]) as never)).toBe('')
+      expect(providerErrorText(retry(opaque, [opaque, opaque]) as never)).toBe('')
+    })
+
     it('preserves only safe provider details when serializing a retry error', () => {
       const providerError = new APICallError({
         message: 'Forbidden',
