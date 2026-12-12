@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-05-agent-async-background-subagents.md
-2026-12-05-agent-async-background-subagents.md: 5ac7627f2acee0bebafff6ceb4aba2b1ed33978b
-2026-12-05-agent-async-background-subagents.zh.md: a7efe9b1037749f55845d052759a0863d7a495cc
+2026-12-05-agent-async-background-subagents.md: e6dbbea3e11ce109c29480d2be621ee6375dacc3
+2026-12-05-agent-async-background-subagents.zh.md: 87bf28f97ab32021ef30ef327f681778a7a3a9ec
