@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { mockUseInfiniteFlatItems, mockUseInfiniteQuery, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ReactNode, StrictMode } from 'react'
 import { SWRConfig } from 'swr'
@@ -128,6 +128,8 @@ const imageEntry = {
   createdAt: 1_719_216_000_000,
   updatedAt: 1_719_216_000_000
 } as unknown as FileEntry
+
+const historicalPng = { ...imageEntry, id: 'file-historical-png', name: 'IMG_8054.png' }
 
 const externalEntry = {
   id: 'file-external',
@@ -278,6 +280,25 @@ describe('FilesPage navigation', () => {
     renderFilesPage()
 
     expect(screen.queryByText('files.trash')).not.toBeInTheDocument()
+  })
+
+  it('shows file extensions once in the All files list and preserves the original casing', () => {
+    renderFilesPage([
+      historicalPng,
+      { ...historicalPng, id: 'file-uppercase-png', name: 'IMG_8054.PNG' },
+      imageEntry,
+      { ...imageEntry, id: 'file-uppercase-ext', name: 'snapshot', ext: 'PNG' },
+      { ...entry, id: 'file-readme', name: 'README', ext: null }
+    ])
+
+    expect(screen.getByText('IMG_8054.png')).toBeVisible()
+    expect(screen.getByText('IMG_8054.PNG')).toBeVisible()
+    expect(screen.getByText('photo.png')).toBeVisible()
+    expect(screen.getByText('snapshot.PNG')).toBeVisible()
+    expect(screen.getByText('README')).toBeVisible()
+    expect(screen.queryByText('IMG_8054.png.png')).not.toBeInTheDocument()
+    expect(screen.queryByText('IMG_8054.PNG.png')).not.toBeInTheDocument()
+    expect(screen.queryByText('photo.png.png')).not.toBeInTheDocument()
   })
 })
 
@@ -1137,6 +1158,23 @@ describe('FilesPage file operations', () => {
     expect(onEntryIdChange).toHaveBeenCalledWith()
   })
 
+  it('shows the historical filename once in the route-targeted preview label and header', async () => {
+    dataApiMocks.get.mockResolvedValue(historicalPng)
+    ipcMocks.request.mockImplementation((route: string) => {
+      if (route === 'file.batch_get_physical_paths') {
+        return Promise.resolve({ [historicalPng.id]: '/tmp/IMG_8054.png' })
+      }
+      return Promise.resolve({})
+    })
+
+    render(<FilesPage entryId={historicalPng.id} onEntryIdChange={vi.fn()} />)
+
+    const preview = await screen.findByRole('region', { name: 'IMG_8054.png' })
+    expect(within(preview).getByText('IMG_8054.png')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'IMG_8054.png.png' })).not.toBeInTheDocument()
+    expect(within(preview).queryByText('IMG_8054.png.png')).not.toBeInTheDocument()
+  })
+
   it('does not cancel a pending document reveal when opening an image', async () => {
     let resolveEntry!: (value: FileEntry) => void
     dataApiMocks.get.mockReturnValue(
@@ -1799,6 +1837,78 @@ describe('FilesPage file operations', () => {
     await waitFor(() => {
       expect(ipcMocks.request).toHaveBeenCalledWith('file.rename', { id: entry.id, newName: 'summary' })
     })
+  })
+
+  it('does not rename a historical file when its displayed filename is blurred untouched', () => {
+    renderFilesPage([historicalPng])
+
+    selectFileAt(0)
+    fireEvent.keyDown(document, { key: 'Enter' })
+    const input = screen.getByDisplayValue('IMG_8054.png')
+    fireEvent.blur(input)
+
+    expect(ipcMocks.request).not.toHaveBeenCalledWith('file.rename', expect.anything())
+    expect(input).not.toBeInTheDocument()
+  })
+
+  it('renames a historical file when the editor is changed to its stem', async () => {
+    renderFilesPage([historicalPng])
+
+    selectFileAt(0)
+    fireEvent.keyDown(document, { key: 'Enter' })
+    const input = screen.getByDisplayValue('IMG_8054.png')
+    fireEvent.change(input, { target: { value: 'IMG_8054' } })
+    fireEvent.blur(input)
+
+    await waitFor(() => {
+      expect(ipcMocks.request).toHaveBeenCalledWith('file.rename', { id: historicalPng.id, newName: 'IMG_8054' })
+      expect(input).not.toBeInTheDocument()
+    })
+  })
+
+  it('preserves a linked filename with two extensions and lets the user remove one', async () => {
+    const externalDoublePng = {
+      ...externalImageEntry,
+      id: 'file-external-double-png',
+      name: 'photo.png',
+      ext: 'png',
+      externalPath: '/tmp/photo.png.png'
+    } as unknown as FileEntry
+    renderFilesPage([externalDoublePng])
+
+    expect(screen.getByText('photo.png.png')).toBeVisible()
+    expect(screen.queryByText('photo.png')).not.toBeInTheDocument()
+
+    const user = userEvent.setup()
+    const rename = () => user.click(screen.getByLabelText('files.rename'))
+
+    await rename()
+    fireEvent.blur(screen.getByDisplayValue('photo.png.png'))
+    expect(ipcMocks.request).not.toHaveBeenCalledWith('file.rename', expect.anything())
+
+    await rename()
+    const input = screen.getByDisplayValue('photo.png.png')
+    await user.clear(input)
+    await user.type(input, 'photo.png')
+    fireEvent.blur(input)
+
+    await waitFor(() => {
+      expect(ipcMocks.request).toHaveBeenCalledWith('file.rename', { id: externalDoublePng.id, newName: 'photo' })
+      expect(input).not.toBeInTheDocument()
+    })
+  })
+
+  it('does not rename a normal file when the editor is changed to its unchanged stem', () => {
+    renderFilesPage()
+
+    selectFileAt(0)
+    fireEvent.keyDown(document, { key: 'Enter' })
+    const input = screen.getByDisplayValue('report.md')
+    fireEvent.change(input, { target: { value: 'report' } })
+    fireEvent.blur(input)
+
+    expect(ipcMocks.request).not.toHaveBeenCalledWith('file.rename', expect.anything())
+    expect(input).not.toBeInTheDocument()
   })
 
   it('does not rename when stripping the current extension leaves an empty name', () => {

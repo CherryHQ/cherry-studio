@@ -34,7 +34,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFileEntryHandle, getFileTypeByExt, toSafeFileUrl } from '@shared/utils/file'
 
 import { FileContextMenu, type FileContextMenuActions } from './FileContextMenu'
-import type { FileItem } from './fileDisplay'
+import { type FileItem, getFileIconPath } from './fileDisplay'
 import { FileGrid } from './FileGrid'
 import type { SortDir, SortKey } from './FileList'
 import { FileList, FileListHeader } from './FileList'
@@ -124,7 +124,10 @@ function formatDateTime(timestamp: number): string {
 }
 
 function displayNameOf(entry: FileEntry): string {
-  return entry.ext ? `${entry.name}.${entry.ext}` : entry.name
+  if (entry.origin === 'external') {
+    return entry.ext ? `${entry.name}.${entry.ext}` : entry.name
+  }
+  return getFileIconPath({ name: entry.name, format: entry.ext ?? '' })
 }
 
 function stripCurrentExtension(name: string, format: string): string {
@@ -774,18 +777,24 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
 
   const handleRename = useCallback(
     async (id: string, newName: string) => {
-      const file = files.find((item) => item.id === id)
-      if (!file) {
+      const entry = displayEntries.find((item) => item.id === id)
+      if (!entry) {
         setRenamingId(null)
         return
       }
 
-      const entryName = stripCurrentExtension(newName.trim(), file.format).trim()
+      const trimmedNewName = newName.trim()
+      if (trimmedNewName === displayNameOf(entry).trim()) {
+        setRenamingId(null)
+        return
+      }
+
+      const entryName = stripCurrentExtension(trimmedNewName, entry.ext ?? '').trim()
       if (!entryName) {
         setRenamingId(null)
         return
       }
-      if (entryName === stripCurrentExtension(file.name, file.format).trim()) {
+      if (entryName === entry.name.trim()) {
         setRenamingId(null)
         return
       }
@@ -800,7 +809,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
         setRenamingId(null)
       }
     },
-    [files, refetchFiles, t]
+    [displayEntries, refetchFiles, t]
   )
 
   const startInlineRename = useCallback((id: string) => {
