@@ -20,6 +20,7 @@ export const BuiltinMcpServerNames = {
   didiMcp: '@cherry/didi-mcp',
   browser: '@cherry/browser',
   nowledgeMem: '@cherry/nowledge-mem',
+  dejaVu: '@cherry/deja-vu',
   hub: '@cherry/hub'
 } as const
 
