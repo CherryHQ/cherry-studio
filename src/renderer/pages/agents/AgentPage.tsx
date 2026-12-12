@@ -64,6 +64,7 @@ import {
   type FeedbackComposerLaunch,
   getFeedbackIntentGuardCacheKey
 } from './feedbackComposerLaunch'
+import type { AgentConversationMode } from './routeSearch'
 import {
   createSkillComposerLaunch,
   getSkillIntentGuardCacheKey,
@@ -129,6 +130,13 @@ const AgentPage = () => {
   const routeAgentId = routeSearch.agentId
   const routeSkillId = routeSearch.skillId
   const routeActiveSessionId = routeSessionId ?? null
+  const [explicitMode, setExplicitMode] = useState<AgentConversationMode | null>(() => routeSearch.mode ?? null)
+  const lastSessionIdByModeRef = useRef<{ chat: string | null; work: string | null }>({ chat: null, work: null })
+  useEffect(() => {
+    if (routeSearch.mode) {
+      setExplicitMode(routeSearch.mode)
+    }
+  }, [routeSearch.mode])
   // Shared full-list source for session UI plus exact latest/reusable lookups.
   const agentSessionsSource = useAgentSessionsSource()
   const { sessions: agentSessions, loadLatestSession, reuseOrCreateSession } = agentSessionsSource
@@ -432,6 +440,25 @@ const AgentPage = () => {
   useEffect(() => {
     if (activeSession) lastVisibleSessionRef.current = activeSession
   }, [activeSession])
+
+  useEffect(() => {
+    if (!visibleSession) return
+    if (isUserWorkspaceSession(visibleSession)) {
+      lastSessionIdByModeRef.current.work = visibleSession.id
+      setExplicitMode((current) => (current === 'work' ? null : current))
+    } else {
+      lastSessionIdByModeRef.current.chat = visibleSession.id
+      setExplicitMode((current) => (current === 'chat' ? null : current))
+    }
+  }, [visibleSession])
+
+  const conversationMode: AgentConversationMode = visibleSession
+    ? explicitMode === 'work' && isSystemWorkspaceSession(visibleSession)
+      ? 'work'
+      : isUserWorkspaceSession(visibleSession)
+        ? 'work'
+        : 'chat'
+    : (explicitMode ?? routeSearch.mode ?? 'chat')
 
   const rememberLastUsedSession = useCallback(
     (agentId: string, userWorkspaceId?: string) => {
@@ -931,6 +958,7 @@ const AgentPage = () => {
 
   const setActiveSessionAndClearTransient = useCallback(
     (sessionId: string | null, session?: AgentSessionEntity | null) => {
+      setExplicitMode(null)
       closeSurface()
       clearLocate()
       if (!sessionId) {
@@ -942,6 +970,66 @@ const AgentPage = () => {
       selectSession(sessionId, session)
     },
     [clearLocate, closeSurface, reenterAgentRoute, selectSession]
+  )
+
+  const handleConversationModeChange = useCallback(
+    async (nextMode: AgentConversationMode) => {
+      if (nextMode === conversationMode) return
+      closeSurface()
+      setExplicitMode(nextMode)
+
+      if (nextMode === 'chat') {
+        const rememberedId = lastSessionIdByModeRef.current.chat
+        const targetSession =
+          (rememberedId
+            ? agentSessions.find((session) => session.id === rememberedId && isSystemWorkspaceSession(session))
+            : undefined) ?? agentSessions.find((session) => isSystemWorkspaceSession(session))
+        if (targetSession) {
+          activateSession(targetSession)
+          return
+        }
+        await createAndActivateEmptySession({ workspaceMode: 'system' })
+        return
+      }
+
+      const rememberedId = lastSessionIdByModeRef.current.work
+      const targetSession =
+        (rememberedId
+          ? agentSessions.find((session) => session.id === rememberedId && isUserWorkspaceSession(session))
+          : undefined) ?? agentSessions.find((session) => isUserWorkspaceSession(session))
+      if (targetSession) {
+        activateSession(targetSession)
+        return
+      }
+
+      let targetWorkspaceId: string | undefined
+      if (lastUsedWorkspaceId) {
+        try {
+          const workspace = await dataApiService.get(`/agent-workspaces/${lastUsedWorkspaceId}`)
+          if (workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM) {
+            targetWorkspaceId = workspace.id
+          }
+        } catch {
+          targetWorkspaceId = undefined
+        }
+      }
+      if (!targetWorkspaceId) {
+        try {
+          const workspaces = await dataApiService.get('/agent-workspaces')
+          const firstUserWorkspace = workspaces.find((workspace) => workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM)
+          if (firstUserWorkspace) {
+            targetWorkspaceId = firstUserWorkspace.id
+          }
+        } catch (err) {
+          logger.warn('Failed to list agent workspaces while switching to work mode', err as Error)
+        }
+      }
+
+      if (targetWorkspaceId) {
+        await createAndActivateEmptySession({ workspaceId: targetWorkspaceId })
+      }
+    },
+    [activateSession, agentSessions, closeSurface, conversationMode, createAndActivateEmptySession, lastUsedWorkspaceId]
   )
   const handleResourceSessionSelect = useCallback(
     (sessionId: string, session: AgentSessionEntity) => {
@@ -1198,6 +1286,8 @@ const AgentPage = () => {
             onSessionPaneOpenChange={isClassicSessionLayout ? setSessionPaneOpen : undefined}
             sessionPaneUserOpenIntentSeq={sessionPaneUserOpenIntentSeq}
             composerLaunchOptions={composerLaunchOptions}
+            conversationMode={conversationMode}
+            onConversationModeChange={handleConversationModeChange}
           />
         </div>
         <AgentCreateDialog

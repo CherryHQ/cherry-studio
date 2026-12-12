@@ -2,7 +2,11 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import AgentPage from '@renderer/pages/agents/AgentPage'
 import { parseAgentRouteSearch } from '@renderer/pages/agents/routeSearch'
-import { resolveAgentEntrySessionId, resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
+import {
+  resolveAgentEntrySessionId,
+  resolveAgentEntrySessionIdForAgent,
+  resolveAgentEntrySessionIdForMode
+} from '@renderer/utils/conversationEntry'
 
 export const Route = createFileRoute('/app/agents')({
   validateSearch: (search) => parseAgentRouteSearch(search),
@@ -23,6 +27,14 @@ export const Route = createFileRoute('/app/agents')({
 
     if (search.agentId) {
       const sessionId = await resolveAgentEntrySessionIdForAgent(search.agentId)
+      if (sessionId) {
+        throw redirect({ to: '/app/agents', search: { sessionId }, replace: true })
+      }
+      return
+    }
+
+    if (search.mode) {
+      const sessionId = await resolveAgentEntrySessionIdForMode(search.mode)
       if (sessionId) {
         throw redirect({ to: '/app/agents', search: { sessionId }, replace: true })
       }

@@ -8,6 +8,7 @@ import AgentContent from './AgentContent'
 
 interface Props {
   activeAgent: AgentEntity | null
+  centerControls?: ReactNode
   conversationControls?: ReactNode
   tools?: ReactNode
   className?: string
@@ -18,6 +19,7 @@ interface Props {
 
 const AgentChatNavbar = ({
   activeAgent,
+  centerControls,
   conversationControls,
   tools,
   className,
@@ -30,6 +32,7 @@ const AgentChatNavbar = ({
       <div className="-mx-1 flex h-full min-w-0 flex-1 items-center justify-between overflow-hidden">
         <AgentContent
           activeAgent={activeAgent}
+          centerControls={centerControls}
           conversationControls={conversationControls}
           tools={tools}
           showSidebarControls={showSidebarControls}

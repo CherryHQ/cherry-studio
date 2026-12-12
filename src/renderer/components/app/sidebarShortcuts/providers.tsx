@@ -6,10 +6,7 @@ import { dataApiService } from '@renderer/data/DataApiService'
 import { preferenceService } from '@renderer/data/PreferenceService'
 import { getSidebarIconLabelKey } from '@renderer/i18n/label'
 import i18n from '@renderer/i18n/resolver'
-import {
-  resolveAgentEntrySessionIdForAgent,
-  resolveChatEntryTopicIdForAssistant
-} from '@renderer/utils/conversationEntry'
+import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
 import { miniAppIdFromTabUrl } from '@renderer/utils/miniAppKeepAlive'
 import {
   getSidebarApp,
@@ -265,17 +262,19 @@ const assistantProvider: SidebarShortcutProvider = {
   subscribe: resourceIconSubscription('/assistants', 'assistant.icon_type'),
   async activate(target, gateway) {
     if (!this.validate(target)) return
-    const topicId = await resolveChatEntryTopicIdForAssistant(target.locator.resourceId)
+    const sessionId = await resolveAgentEntrySessionIdForAgent(target.locator.resourceId)
     gateway.openWorkspace({
-      url: topicId
-        ? getSidebarApp('assistants')!.conversationRoute!.urlForKey(topicId)
-        : `/app/chat?assistantId=${encodeURIComponent(target.locator.resourceId)}`,
-      conversation: topicId ? { conversationType: 'assistant', conversationId: topicId } : undefined,
+      url: sessionId
+        ? getSidebarApp('agents')!.conversationRoute!.urlForKey(sessionId)
+        : `/app/agents?agentId=${encodeURIComponent(target.locator.resourceId)}&mode=chat`,
+      conversation: sessionId ? { conversationType: 'agent', conversationId: sessionId } : undefined,
       title: target.locator.resourceId
     })
   },
   isActive: (target, navigation) =>
+    navigation.agentId === target.locator.resourceId ||
     navigation.assistantId === target.locator.resourceId ||
+    isActiveResourceUrl(navigation.url, '/app/agents', 'agentId', target.locator.resourceId) ||
     isActiveResourceUrl(navigation.url, '/app/chat', 'assistantId', target.locator.resourceId)
 }
 
@@ -329,12 +328,13 @@ const topicProvider: SidebarShortcutProvider = {
   activate(target, gateway) {
     if (!this.validate(target)) return
     gateway.openWorkspace({
-      url: `/app/chat?topicId=${encodeURIComponent(target.locator.resourceId)}`,
-      conversation: { conversationType: 'assistant', conversationId: target.locator.resourceId },
+      url: `/app/agents?sessionId=${encodeURIComponent(target.locator.resourceId)}`,
+      conversation: { conversationType: 'agent', conversationId: target.locator.resourceId },
       title: target.locator.resourceId
     })
   },
   isActive: (target, navigation) =>
+    isActiveResourceUrl(navigation.url, '/app/agents', 'sessionId', target.locator.resourceId) ||
     isActiveResourceUrl(navigation.url, '/app/chat', 'topicId', target.locator.resourceId)
 }
 

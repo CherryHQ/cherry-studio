@@ -59,6 +59,7 @@ export interface AgentConversationControlsProps {
   iconOnly?: boolean
   agentTriggerMode: 'selector' | 'edit'
   canChangeModel: boolean
+  showWorkspaceControl?: boolean
   onAgentChange: (agentId: string | null) => void | Promise<void>
   onModelSelect: (model: Model | undefined) => void
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
@@ -427,7 +428,7 @@ export function AgentConversationControls(props: AgentConversationControlsProps)
       ) : (
         <ModelControl {...props} />
       )}
-      <WorkspaceControl {...props} />
+      {props.showWorkspaceControl !== false && <WorkspaceControl {...props} />}
     </>
   )
 }

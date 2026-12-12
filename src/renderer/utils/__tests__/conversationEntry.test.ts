@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   resolveAgentEntrySessionId,
   resolveAgentEntrySessionIdForAgent,
+  resolveAgentEntrySessionIdForMode,
   resolveChatEntryTopicId,
   resolveChatEntryTopicIdForAssistant
 } from '@renderer/utils/conversationEntry'
@@ -155,5 +156,54 @@ describe('resolveAgentEntrySessionIdForAgent', () => {
 
     await expect(resolveAgentEntrySessionIdForAgent('agent-1')).resolves.toBe('session-agent')
     expect(mocks.getPersist).not.toHaveBeenCalled()
+  })
+})
+
+describe('resolveAgentEntrySessionIdForMode', () => {
+  it('prefers the remembered session when it matches the requested chat/work workspace mode', async () => {
+    mocks.getPersist.mockReturnValue('session-work-1')
+    mocks.get.mockResolvedValue({
+      id: 'session-work-1',
+      workspaceId: 'ws-user-1',
+      workspace: { type: 'user' }
+    })
+
+    await expect(resolveAgentEntrySessionIdForMode('work')).resolves.toBe('session-work-1')
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('scans active sessions when the remembered session belongs to the opposite mode', async () => {
+    mocks.getPersist.mockReturnValue('session-chat-1')
+    mocks.get
+      .mockResolvedValueOnce({
+        id: 'session-chat-1',
+        workspaceId: 'ws-sys-1',
+        workspace: { type: 'system' }
+      })
+      .mockResolvedValueOnce({
+        items: [
+          { id: 'session-chat-1', workspaceId: 'ws-sys-1', workspace: { type: 'system' } },
+          { id: 'session-work-2', workspaceId: 'ws-user-2', workspace: { type: 'user' } }
+        ]
+      })
+
+    await expect(resolveAgentEntrySessionIdForMode('work')).resolves.toBe('session-work-2')
+  })
+
+  it('resolves system-workspace sessions in chat mode and returns null when none exist', async () => {
+    mocks.getPersist.mockReturnValue(null)
+    mocks.get.mockResolvedValueOnce({
+      items: [
+        { id: 'session-work-1', workspaceId: 'ws-user-1', workspace: { type: 'user' } },
+        { id: 'session-chat-2', workspaceId: 'ws-sys-2', workspace: { type: 'system' } }
+      ]
+    })
+
+    await expect(resolveAgentEntrySessionIdForMode('chat')).resolves.toBe('session-chat-2')
+
+    mocks.get.mockResolvedValueOnce({
+      items: [{ id: 'session-work-1', workspaceId: 'ws-user-1', workspace: { type: 'user' } }]
+    })
+    await expect(resolveAgentEntrySessionIdForMode('chat')).resolves.toBeNull()
   })
 })

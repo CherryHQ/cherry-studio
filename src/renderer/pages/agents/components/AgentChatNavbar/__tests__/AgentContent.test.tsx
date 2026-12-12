@@ -74,4 +74,12 @@ describe('AgentContent', () => {
 
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
   })
+
+  it('renders centerControls in the dedicated center occupant alongside the sidebar toggle', () => {
+    render(<AgentContent activeAgent={agentA} centerControls={<div data-testid="mode-switch">Chat | Work</div>} />)
+
+    const modeSwitch = screen.getByTestId('mode-switch')
+    expect(modeSwitch.parentElement).toHaveAttribute('data-navbar-center-occupant')
+    expect(screen.getAllByRole('button')[0]).toHaveAttribute('aria-pressed', 'false')
+  })
 })

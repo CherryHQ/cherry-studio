@@ -43,9 +43,9 @@ describe('core sidebar shortcut providers', () => {
     ['core.app', 'code_tools', 'workspace', '/settings/local-agents'],
     ['core.mini-app', 'mini app/one', 'workspace', '/app/mini-app/mini%20app%2Fone'],
     ['core.agent', 'agent/one', 'workspace', '/app/agents?agentId=agent%2Fone'],
-    ['core.assistant', 'assistant/one', 'workspace', '/app/chat?assistantId=assistant%2Fone'],
+    ['core.assistant', 'assistant/one', 'workspace', '/app/agents?agentId=assistant%2Fone&mode=chat'],
     ['core.knowledge-base', 'base/one', 'workspace', '/app/knowledge?baseId=base%2Fone'],
-    ['core.topic', 'topic/one', 'workspace', '/app/chat?topicId=topic%2Fone'],
+    ['core.topic', 'topic/one', 'workspace', '/app/agents?sessionId=topic%2Fone'],
     ['core.agent-session', 'session/one', 'workspace', '/app/agents?sessionId=session%2Fone'],
     ['core.code-cli', CodeCli.OPENAI_CODEX, 'workspace', '/settings/local-agents?tool=openai-codex'],
     [
@@ -95,7 +95,7 @@ describe('core sidebar shortcut providers', () => {
   })
 
   it.each([
-    ['core.assistant', '/topics/latest', 'topic', 'assistant', '/app/chat?topicId=conversation-1'],
+    ['core.assistant', '/agent-sessions/latest', 'session', 'agent', '/app/agents?sessionId=conversation-1'],
     ['core.agent', '/agent-sessions/latest', 'session', 'agent', '/app/agents?sessionId=conversation-1']
   ])(
     'resolves %s to a stable conversation before opening',
@@ -131,7 +131,7 @@ describe('core sidebar shortcut providers', () => {
   })
 
   it.each([
-    ['core.assistant', 'assistantId', '/app/chat?topicId=topic-1'],
+    ['core.assistant', 'agentId', '/app/agents?sessionId=topic-1'],
     ['core.agent', 'agentId', '/app/agents?sessionId=session-1']
   ])('highlights %s by the current conversation owner after redirect', (providerId, ownerKey, url) => {
     const target = createSidebarShortcutTarget(providerId, 'owner-1')
