@@ -773,6 +773,16 @@ const originalFetch = globalThis.fetch
 
 describe('ChatComposer', () => {
   beforeEach(() => {
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: (_key: string, action: () => void) => {
+          action()
+          return Promise.resolve()
+        }
+      }
+    })
+
     mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
     mocks.contextWindow = 100
     mocks.quotaExhaustion = null
@@ -6370,6 +6380,256 @@ describe('ChatComposer', () => {
 
     view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
     await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([base]))
+  })
+
+  it('saves the first edit after switching to a saved draft with a knowledge base chip', async () => {
+    const base = { id: 'base-1', name: 'Base 1' } as KnowledgeBase
+    mocks.knowledgeBases = [base]
+    mocks.knowledgeBasesOnlyWhenEnabled = true
+    const drafts = new Map<string, unknown>([
+      [
+        'chat.composer_draft.topic-2',
+        {
+          text: 'topic 2 kb draft',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: ['base-1'],
+          mentionedModelIds: [],
+          modelMultiSelectMode: false
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([base]))
+
+    act(() => mocks.surfaceProps?.onTextChange('topic 2 kb draft, edited'))
+
+    await waitFor(() =>
+      expect(drafts.get('chat.composer_draft.topic-2')).toMatchObject({
+        text: 'topic 2 kb draft, edited',
+        knowledgeBaseIds: ['base-1']
+      })
+    )
+  })
+
+  it('does not let an in-place switch erase a newer shared draft with stale memory content', async () => {
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+
+    // This window's memory tier holds an older snapshot of topic-2, while another
+    // window's newer write owns the shared mirror and revision.
+    const staleMemory = {
+      text: 'stale window text',
+      tokens: [],
+      files: [],
+      knowledgeBaseIds: [],
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    }
+    cacheService.set('chat.composer_draft.topic-2', staleMemory)
+    localStorage.setItem(
+      'chat.composer_draft.topic-2',
+      JSON.stringify({
+        expiresAt: Date.now() + 60_000,
+        value: { ...staleMemory, text: 'newer shared draft' }
+      })
+    )
+    localStorage.setItem('chat.composer_draft.topic-2.revision', 'foreign-revision')
+    const newerMirror = localStorage.getItem('chat.composer_draft.topic-2')
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.surfaceProps).toBeTruthy())
+
+    // The in-place switch restores this window's stale memory content...
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('stale window text'))
+
+    // ...but leaving the topic must not pair that stale snapshot with the borrowed
+    // shared revision and erase the newer draft.
+    view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(localStorage.getItem('chat.composer_draft.topic-2')).toBe(newerMirror)
+
+    localStorage.removeItem('chat.composer_draft.topic-2')
+    localStorage.removeItem('chat.composer_draft.topic-2.revision')
+  })
+
+  it('does not treat the editor dropping an unavailable knowledge chip as an edit over a newer shared draft', async () => {
+    mocks.knowledgeBases = []
+    const chip = { id: 'knowledge:gone-base', kind: 'knowledge', label: 'Gone base', index: 0, textOffset: 0 }
+    const staleMemory = {
+      text: 'stale window text',
+      tokens: [chip],
+      files: [],
+      knowledgeBaseIds: ['gone-base'],
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    }
+    const drafts = new Map<string, unknown>([['chat.composer_draft.topic-2', staleMemory]])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    localStorage.setItem(
+      'chat.composer_draft.topic-2',
+      JSON.stringify({
+        expiresAt: Date.now() + 60_000,
+        value: { ...staleMemory, text: 'newer shared draft', tokens: [] }
+      })
+    )
+    localStorage.setItem('chat.composer_draft.topic-2.revision', 'foreign-revision')
+    const newerMirror = localStorage.getItem('chat.composer_draft.topic-2')
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.surfaceProps?.text).toBe('stale window text'))
+
+    // The editor removes the chip of the deleted base without any user input.
+    mocks.getDraft.mockReturnValue({ text: 'stale window text', tokens: [] })
+    act(() => {
+      mocks.surfaceProps?.onTokensChange([])
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(localStorage.getItem('chat.composer_draft.topic-2')).toBe(newerMirror)
+
+    localStorage.removeItem('chat.composer_draft.topic-2')
+    localStorage.removeItem('chat.composer_draft.topic-2.revision')
+  })
+
+  it('does not treat the editor dropping an unavailable knowledge chip as an edit when its prompt sentence leaves the text too', async () => {
+    mocks.knowledgeBases = []
+    const promptText = 'The user attached knowledge base "Gone base".'
+    const chip = {
+      id: 'knowledge:gone-base',
+      kind: 'knowledge',
+      label: 'Gone base',
+      promptText,
+      index: 0,
+      textOffset: 0
+    }
+    const staleMemory = {
+      text: `${promptText} stale window text`,
+      tokens: [chip],
+      files: [],
+      knowledgeBaseIds: ['gone-base'],
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    }
+    const drafts = new Map<string, unknown>([['chat.composer_draft.topic-2', staleMemory]])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    localStorage.setItem(
+      'chat.composer_draft.topic-2',
+      JSON.stringify({
+        expiresAt: Date.now() + 60_000,
+        value: { ...staleMemory, text: 'newer shared draft', tokens: [] }
+      })
+    )
+    localStorage.setItem('chat.composer_draft.topic-2.revision', 'foreign-revision')
+    const newerMirror = localStorage.getItem('chat.composer_draft.topic-2')
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.surfaceProps?.text).toContain('stale window text'))
+
+    // The editor removes the chip of the deleted base without any user input.
+    mocks.getDraft.mockReturnValue({ text: 'stale window text', tokens: [] })
+    act(() => {
+      mocks.surfaceProps?.onTokensChange([])
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(localStorage.getItem('chat.composer_draft.topic-2')).toBe(newerMirror)
+
+    localStorage.removeItem('chat.composer_draft.topic-2')
+    localStorage.removeItem('chat.composer_draft.topic-2.revision')
+  })
+
+  it('does not treat the editor dropping an unavailable knowledge chip as an edit when the editor keeps the separator space after the chip', async () => {
+    mocks.knowledgeBases = []
+    const promptText = 'The user attached knowledge base "Gone base".'
+    const chip = {
+      id: 'knowledge:gone-base',
+      kind: 'knowledge',
+      label: 'Gone base',
+      promptText,
+      index: 0,
+      textOffset: 0
+    }
+    const staleMemory = {
+      text: `${promptText} stale window text`,
+      tokens: [chip],
+      files: [],
+      knowledgeBaseIds: ['gone-base'],
+      mentionedModelIds: [],
+      modelMultiSelectMode: false
+    }
+    const drafts = new Map<string, unknown>([['chat.composer_draft.topic-2', staleMemory]])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.getDraft.mockImplementation((surfaceProps?: ComposerSurfaceProps) => ({
+      text: surfaceProps?.text ?? '',
+      tokens: surfaceProps?.draftTokens?.map(serializeComposerToken) ?? []
+    }))
+    localStorage.setItem(
+      'chat.composer_draft.topic-2',
+      JSON.stringify({
+        expiresAt: Date.now() + 60_000,
+        value: { ...staleMemory, text: 'newer shared draft', tokens: [] }
+      })
+    )
+    localStorage.setItem('chat.composer_draft.topic-2.revision', 'foreign-revision')
+    const newerMirror = localStorage.getItem('chat.composer_draft.topic-2')
+
+    const topicTwo = { ...topic, id: 'topic-2' }
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    await waitFor(() => expect(mocks.surfaceProps?.text).toContain('stale window text'))
+
+    // The editor removes the chip of the deleted base without any user input.
+    mocks.getDraft.mockReturnValue({ text: ' stale window text', tokens: [] })
+    act(() => {
+      mocks.surfaceProps?.onTokensChange([])
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(localStorage.getItem('chat.composer_draft.topic-2')).toBe(newerMirror)
+
+    localStorage.removeItem('chat.composer_draft.topic-2')
+    localStorage.removeItem('chat.composer_draft.topic-2.revision')
   })
 
   it('clears an active message edit across A -> B -> A topic switches so returning to A sends a new turn', async () => {
