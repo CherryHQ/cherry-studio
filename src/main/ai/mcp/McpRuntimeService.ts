@@ -1106,6 +1106,10 @@ export class McpRuntimeService extends BaseService {
 
   public async listResourceTemplates(serverId: string, cacheMode: CacheMode = 'use') {
     const server = this.getServerById(serverId)
+    // A disabled server has no capabilities to read. Turning the server off cancels the
+    // startup work behind it, so answering with an empty list keeps that cancellation out
+    // of the error path the settings page reports as a startup failure.
+    if (!server.isActive) return []
     const templates = await this.runRequest(server, 'mcp.resources.templates', async () =>
       (await this.getOrCreateConnection(server, null)).listResourceTemplates(cacheMode)
     )
@@ -1114,6 +1118,9 @@ export class McpRuntimeService extends BaseService {
 
   public async listResources(serverId: string, cacheMode: CacheMode = 'use'): Promise<McpResource[]> {
     const server = this.getServerById(serverId)
+    // Same cancellation rule as `listResourceTemplates`: a server the user just disabled
+    // answers with nothing instead of turning the aborted startup into a failure.
+    if (!server.isActive) return []
     try {
       const resources = await (await this.getOrCreateConnection(server, null)).listResources(cacheMode)
       return resources.map((resource) => ({
