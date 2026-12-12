@@ -87,4 +87,21 @@ describe('structured shell syntax', () => {
     const invalid = await parseCommand('sh >/dev/null << < file', 'bash')
     expect(invalid.diagnostics).toMatchObject([{ reason: 'syntax-error' }])
   })
+
+  it('leaves active Bash brace expansions unresolved while keeping quoted or literal braces static', async () => {
+    const result = await parseCommand(
+      "git -C 'repo'{,checkout} branch --format='{foo,bar}' --format='x'{a,b} {} {1..2}",
+      'bash'
+    )
+    expect(result.commands[0].words.map(({ value, quoted }) => ({ value, quoted }))).toEqual([
+      { value: 'git', quoted: false },
+      { value: '-C', quoted: false },
+      { value: undefined, quoted: false },
+      { value: 'branch', quoted: false },
+      { value: '--format={foo,bar}', quoted: false },
+      { value: undefined, quoted: false },
+      { value: '{}', quoted: false },
+      { value: undefined, quoted: false }
+    ])
+  })
 })
