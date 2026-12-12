@@ -32,7 +32,12 @@ import { topicNamingService } from '@main/services/TopicNamingService'
 import { isAbortError } from '@main/utils/error'
 import { projectAgentNonTextPart } from '@main/utils/messageOutputProjection'
 import { StreamIdleTimeoutError, withIdleTimeout } from '@main/utils/withIdleTimeout'
-import { extractAgentContextId, extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import {
+  buildAgentSessionTopicId,
+  extractAgentContextId,
+  extractAgentSessionId,
+  isAgentSessionTopic
+} from '@shared/ai/agentSessionTopic'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { ExecutionId } from '@shared/ai/executionIdentity'
 import type { MessageProjectionUpdate, MessageProjectionView } from '@shared/ai/messageProjection'
@@ -52,9 +57,17 @@ import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/mod
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { SerializedError } from '@shared/types/error'
 import { KeyedMutex } from '@shared/utils/async'
+import { extractProviderRequestStatus } from '@shared/utils/errorCategory'
 
 import type { AiRequestOptions, AsInProcess } from '../AiService'
-import { applyTurnOutputAttributes } from '../observability'
+import {
+  applyTurnOutputAttributes,
+  beginProviderExchangeAttempt,
+  findProviderExchangeAttempt,
+  finishProviderExchangeAttempt,
+  parkProviderExchangeAttempt,
+  withProviderExchangeAttempt
+} from '../observability'
 import type {
   AiStreamRequest,
   ApprovalRequestedEvent,
@@ -189,6 +202,7 @@ type LiveExecutionChange =
 
 export interface SendInput {
   topicId: string
+  resumeApproval?: boolean
   /** `models.length > 1` → multi-model topic. */
   models: ReadonlyArray<SendModelSpec>
   /** Upserted by id. */
@@ -292,11 +306,15 @@ function toActiveExecution(exec: StreamExecution): ActiveExecution {
 }
 
 function errorFromStreamChunk(errorText: string): SerializedError {
+  // The AI SDK `error` chunk carries only `error.message`; recover an explicit HTTP status marker
+  // from that text so a provider's 400 is not relabeled as a stream interruption (#25617).
+  const statusCode = extractProviderRequestStatus(errorText)
   return {
     name: 'StreamError',
     message: getSafeProviderErrorMessage({ message: errorText }),
     stack: null,
-    streamStage: 'response-stream'
+    streamStage: 'response-stream',
+    ...(statusCode !== undefined ? { statusCode } : {})
   }
 }
 
@@ -1019,7 +1037,8 @@ export class AiStreamManager extends BaseService {
         runtimeTimingSeed,
         seedFromEmpty,
         rootSpan,
-        abortController
+        abortController,
+        input.resumeApproval
       )
       executions.set(modelId, exec)
     }
@@ -1412,6 +1431,14 @@ export class AiStreamManager extends BaseService {
         exec.finalMessage = withResolvedApprovals(exec.finalMessage, exec)
         this.projections.get(topicId)?.accumulate(exec.modelId, exec.attemptId, exec.finalMessage)
       }
+      for (const [id, listener] of stream.listeners) {
+        if (!listener.isAlive()) continue
+        try {
+          listener.onApprovalResolved?.(approvalId, toolCallId, approved)
+        } catch (err) {
+          logger.warn('Listener threw', { topicId, listenerId: id, event: 'onApprovalResolved', err })
+        }
+      }
       if (pendingApprovals.size === 0) pendingApprovalFlipped = true
     }
     if (pendingApprovalFlipped && isLiveStatus(stream.status)) stream.lifecycle.onApprovalPendingChanged(stream)
@@ -1668,6 +1695,7 @@ export class AiStreamManager extends BaseService {
     if (!exec || (expectedExecution && exec !== expectedExecution) || exec.status !== 'streaming') return
 
     exec.status = 'done'
+    if (exec.pendingApprovalToolCallIds?.size) parkProviderExchangeAttempt(exec.providerExchangeAttempt)
     exec.runtimeTiming.closeOpenToolSpans()
     if ((exec.pendingApprovalToolCallIds?.size ?? 0) === 0) {
       exec.runtimeTiming.closeOpenSpans()
@@ -1792,8 +1820,17 @@ export class AiStreamManager extends BaseService {
     const exec = stream.executions.get(modelId)
     if (!exec || (expectedExecution && exec !== expectedExecution)) return
 
+    const nativeTraceAttempt =
+      exec.nativeTurnId && exec.anchorMessageId && isAgentSessionTopic(topicId)
+        ? findProviderExchangeAttempt(buildAgentSessionTopicId(extractAgentSessionId(topicId)), exec.anchorMessageId)
+        : undefined
+    const traceAttempt =
+      exec.providerExchangeAttempt ??
+      (nativeTraceAttempt?.executionId === exec.nativeTurnId ? nativeTraceAttempt : undefined)
+    if (traceAttempt) error = { ...error, traceAttemptId: traceAttempt.reference }
     exec.status = 'error'
     exec.error = error
+    finishProviderExchangeAttempt(exec.providerExchangeAttempt, true)
     endRootSpan(exec, 'error', error)
 
     // Mirror of onExecutionPaused: clear the set so the status anchor drops;
@@ -2249,7 +2286,8 @@ export class AiStreamManager extends BaseService {
     runtimeTimingSeed?: MessageRuntimeTiming,
     seedFromEmpty?: boolean,
     rootSpan?: Span,
-    abortController?: AbortController
+    abortController?: AbortController,
+    resumeApproval = false
   ): StreamExecution {
     // `loopPromise` is overwritten right after launch; initialise to a resolved sentinel
     // so the `exec` object reference is stable inside the arrow function below.
@@ -2263,6 +2301,7 @@ export class AiStreamManager extends BaseService {
           : undefined,
       attemptId: ++this.nextExecutionAttemptSequence,
       anchorMessageId: request.messageId,
+      nativeTurnId: request.runtime?.kind === 'agent-session' ? request.runtime.turnId : undefined,
       seedFromEmpty,
       abortController: abortController ?? new AbortController(),
       status: 'streaming',
@@ -2284,12 +2323,23 @@ export class AiStreamManager extends BaseService {
       : () => this.runExecutionLoop(topicId, modelId, request, exec)
 
     const activity = application.get('RuntimeActivityService').begin(`ai:stream:${topicId}:${modelId}`)
-    exec.loopPromise = launchLoop()
+    if (request.messageId && request.runtime?.kind !== 'agent-session' && !request.utilityTask) {
+      exec.providerExchangeAttempt = beginProviderExchangeAttempt(
+        topicId,
+        request.messageId,
+        exec.attemptId,
+        resumeApproval
+      )
+    }
+    exec.loopPromise = withProviderExchangeAttempt(exec.providerExchangeAttempt, launchLoop)
       .catch((err) => {
         // Defensive funnel for sync throws (e.g. `streamText` rejects before returning a stream).
         return this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
       })
-      .finally(() => activity.dispose())
+      .finally(() => {
+        finishProviderExchangeAttempt(exec.providerExchangeAttempt, false)
+        activity.dispose()
+      })
 
     return exec
   }
@@ -2493,7 +2543,8 @@ export class AiStreamManager extends BaseService {
         !signal.aborted &&
         !hasHttpMetadata(fromThrow) &&
         !fromThrow.providerErrorCategory &&
-        !fromThrow.i18nKey
+        !fromThrow.i18nKey &&
+        fromThrow.errorSource !== 'local'
           ? errorFromStreamChunk(result.streamErrorText)
           : fromThrow
       if (fromThrow.reportingHandled === true) serialized.reportingHandled = true

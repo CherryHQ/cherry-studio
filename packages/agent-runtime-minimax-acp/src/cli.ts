@@ -1,10 +1,13 @@
 import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const minimaxCli = {
-  modelConfig: { target: 'minimax-config', overrides: [] },
+  legacyCliId: 'minimax-code',
+  modelConfig: { tool: 'minimax-code', target: 'minimax-config', overrides: [] },
+  modelSupport: { endpoints: ['anthropic-messages', 'openai-chat-completions', 'openai-responses'] },
   id: 'minimax',
   terminalArgs: [],
   loginArgs: ['login'],
+  externalCredentialMethods: ['minimax-code-login', 'minimax-code-login-global'],
   cliLogin: [
     {
       id: 'minimax-browser',

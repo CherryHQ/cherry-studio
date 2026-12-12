@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
@@ -69,9 +70,9 @@ beforeEach(async () => {
     return this.classList.contains('dynamic-virtual-list') ? new DOMRect(0, 0, 400, 320) : getRect.call(this)
   })
   updateNativeModel.mockReset()
-  vi.mocked(ipcApi.request).mockImplementation(
-    async () => ({ files: [{ target: 'opencode-config', path: '/test/opencode.json', content: null }] }) as never
-  )
+  vi.mocked(ipcApi.request).mockImplementation(async () => ({
+    files: [{ target: 'opencode-config', path: '/test/opencode.json', content: null }]
+  }))
 })
 
 afterEach(() => vi.restoreAllMocks())
@@ -226,12 +227,19 @@ describe('local agent model persistence', () => {
     const key = 'feature.code_cli.configs'
     const previous = mockPreferenceState.get(key)
     mockPreferenceState.set(key, saved(first.id))
-    catalog.models = [first, second]
-    catalog.providers = [{ id: 'test', isEnabled: true }]
+    catalog.models = [
+      { ...model, id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, providerId: CHERRYAI_PROVIDER_ID, name: 'CherryAI' },
+      first,
+      second
+    ]
+    catalog.providers = [
+      { id: CHERRYAI_PROVIDER_ID, isEnabled: true },
+      { id: 'test', isEnabled: true }
+    ]
     vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
       if (route !== 'deepseek_harness.select_gateway_model') throw new Error(`Unexpected route: ${route}`)
       mockPreferenceState.set(key, saved((input as { uniqueModelId: Model['id'] }).uniqueModelId))
-      return undefined as never
+      return undefined
     })
 
     try {

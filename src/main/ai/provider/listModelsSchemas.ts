@@ -7,6 +7,26 @@
  */
 import * as z from 'zod'
 
+export const AceDataCloudModelsResponseSchema = z.object({
+  data: z.array(
+    z.object({
+      id: z.string(),
+      type: z.string(),
+      capabilities: z.array(z.string()).default([]),
+      endpoints: z
+        .array(
+          z.object({
+            protocol: z.string(),
+            base_url: z.string(),
+            path: z.string(),
+            auth: z.string()
+          })
+        )
+        .min(1)
+    })
+  )
+})
+
 // === OpenAI-compatible (also used by OpenRouter, PPIO, etc.) ===
 
 const OpenAIModelSchema = z.looseObject({
@@ -56,6 +76,18 @@ export const PoeModelsResponseSchema = z
     const data = response.data.filter((model): model is z.output<typeof PoeModelSchema> => model !== undefined)
     return { ...response, data, skippedModelCount: response.data.length - data.length }
   })
+
+// === OpenAI Codex (/models?client_version=) ===
+export const CodexModelsResponseSchema = z.object({
+  models: z.array(
+    z.looseObject({
+      slug: z.string(),
+      display_name: z.string().nullish(),
+      visibility: z.string().nullish(),
+      context_window: z.number().nullish()
+    })
+  )
+})
 
 // === GitHub Copilot (/models) ===
 export const CopilotModelsResponseSchema = z.object({

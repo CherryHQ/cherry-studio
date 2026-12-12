@@ -13,7 +13,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  InfoTooltip,
+  HelpTooltip,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -31,12 +31,18 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useAssistants } from '@renderer/hooks/useAssistant'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 import { cn } from '@renderer/utils/style'
@@ -79,6 +85,7 @@ const QuickAssistantSettings: FC = () => {
   }
 
   const handleEnableQuickAssistant = async (enable: boolean) => {
+    if (!enable) setAssistantSelectOpen(false)
     await setEnableQuickAssistant(enable)
 
     void (!enable && ipcApi.request('quick_assistant.close'))
@@ -106,146 +113,158 @@ const QuickAssistantSettings: FC = () => {
     void ipcApi.request('quick_assistant.close')
   }
 
+  const subordinateLabelClassName = enableQuickAssistant ? undefined : 'text-foreground-disabled'
+
   return (
     <SettingsContentColumn theme={theme}>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.quickAssistant.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingsPageHeader title={t('settings.quickAssistant.title')} help={t('settings.quickAssistant.description')} />
+      <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-quick-assistant-enable-quick-assistant" className="scroll-mt-6">
-          <SettingRowTitle style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <SettingRowTitle>
             <span>{t('settings.quickAssistant.enable_quick_assistant')}</span>
-            <InfoTooltip
-              content={t('settings.quickAssistant.use_shortcut_to_show')}
-              placement="right"
-              iconProps={{ className: 'cursor-pointer' }}
-            />
+            <HelpTooltip content={t('settings.quickAssistant.use_shortcut_to_show')} placement="right" />
           </SettingRowTitle>
-          <Switch checked={enableQuickAssistant} onCheckedChange={handleEnableQuickAssistant} />
+          <Switch
+            aria-label={t('settings.quickAssistant.enable_quick_assistant')}
+            checked={enableQuickAssistant}
+            onCheckedChange={handleEnableQuickAssistant}
+          />
         </SettingRow>
-        {enableQuickAssistant && (
-          <>
-            <SettingDivider />
-            <SettingRow>
-              <SettingRowTitle>{t('settings.quickAssistant.click_tray_to_show')}</SettingRowTitle>
-              <Switch checked={clickTrayToShowQuickAssistant} onCheckedChange={handleClickTrayToShowQuickAssistant} />
-            </SettingRow>
-          </>
-        )}
-        {enableQuickAssistant && (
-          <>
-            <SettingDivider />
-            <SettingRow>
-              <SettingRowTitle>{t('settings.quickAssistant.read_clipboard_at_startup')}</SettingRowTitle>
-              <Switch checked={readClipboardAtStartup} onCheckedChange={handleClickReadClipboardAtStartup} />
-            </SettingRow>
-          </>
-        )}
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle className={subordinateLabelClassName}>
+            {t('settings.quickAssistant.click_tray_to_show')}
+          </SettingRowTitle>
+          <Switch
+            aria-label={t('settings.quickAssistant.click_tray_to_show')}
+            checked={clickTrayToShowQuickAssistant}
+            disabled={!enableQuickAssistant}
+            onCheckedChange={handleClickTrayToShowQuickAssistant}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle className={subordinateLabelClassName}>
+            {t('settings.quickAssistant.read_clipboard_at_startup')}
+          </SettingRowTitle>
+          <Switch
+            aria-label={t('settings.quickAssistant.read_clipboard_at_startup')}
+            checked={readClipboardAtStartup}
+            disabled={!enableQuickAssistant}
+            onCheckedChange={handleClickReadClipboardAtStartup}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      {enableQuickAssistant && (
-        <SettingGroup theme={theme}>
-          <SettingTitle>{t('settings.models.quick_assistant_response_settings')}</SettingTitle>
-          <SettingDivider />
-          <SettingRow role="group" aria-labelledby={usageMethodTitleId} className="min-h-8.5 gap-3">
-            <SettingRowTitle id={usageMethodTitleId}>
-              {t('settings.models.quick_assistant_usage_method')}
-            </SettingRowTitle>
-            <SegmentedControl<'assistant' | 'model'>
-              aria-label={t('settings.models.quick_assistant_usage_method')}
-              size="sm"
-              value={isAssistantMode ? 'assistant' : 'model'}
-              options={[
-                {
-                  value: 'assistant',
-                  label: t('settings.models.use_assistant'),
-                  disabled: assistantOptions.length === 0
-                },
-                { value: 'model', label: t('settings.models.use_model') }
-              ]}
-              onValueChange={(value) => void setQuickAssistantId(value === 'assistant' ? (firstAssistantId ?? '') : '')}
-            />
-          </SettingRow>
-          <SettingDivider />
-          <SettingRow role="group" aria-labelledby={configurationTitleId} className="min-h-8.5 flex-nowrap gap-3">
-            <SettingRowTitle id={configurationTitleId} className={isAssistantMode ? 'gap-2.5' : undefined}>
-              {t(
-                isAssistantMode
-                  ? 'settings.models.quick_assistant_selection'
-                  : 'settings.models.default_assistant_model'
-              )}
-              {isAssistantMode && (
-                <InfoTooltip
-                  content={t('selection.settings.user_modal.model.tooltip')}
-                  showArrow
-                  iconProps={{ className: 'cursor-pointer' }}
-                />
-              )}
-            </SettingRowTitle>
-            {isAssistantMode ? (
-              selectedAssistant ? (
-                <RowFlex className="items-center">
-                  <Popover open={assistantSelectOpen} onOpenChange={setAssistantSelectOpen}>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        className="h-8.5 w-75 justify-between px-2 shadow-none"
-                        aria-expanded={assistantSelectOpen}>
-                        <AssistantOption
-                          assistant={selectedAssistant}
-                          firstAssistantId={firstAssistantId}
-                          defaultModel={defaultModel}
-                        />
-                        <ChevronDown size={16} className="shrink-0 opacity-50" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent
-                      className="w-75 p-0"
-                      align="end"
-                      onFocusOutside={(event) => {
-                        // The embedded quick assistant preview auto-focuses its input on render.
-                        event.preventDefault()
-                      }}>
-                      <Command>
-                        <CommandInput placeholder={t('settings.models.quick_assistant_selection')} />
-                        <CommandList>
-                          <CommandEmpty>{t('common.no_results')}</CommandEmpty>
-                          <CommandGroup>
-                            {assistantOptions.map((assistant) => (
-                              <CommandItem
-                                key={assistant.id}
-                                value={`${assistant.name} ${assistant.id}`}
-                                keywords={[assistant.name, assistant.id]}
-                                onSelect={() => {
-                                  handleAssistantSelect(assistant.id)
-                                }}>
-                                <AssistantOption
-                                  assistant={assistant}
-                                  firstAssistantId={firstAssistantId}
-                                  defaultModel={defaultModel}
-                                />
-                                {assistant.id === quickAssistantId && (
-                                  <Check size={14} className="ml-auto text-primary" />
-                                )}
-                              </CommandItem>
-                            ))}
-                          </CommandGroup>
-                        </CommandList>
-                      </Command>
-                    </PopoverContent>
-                  </Popover>
-                </RowFlex>
-              ) : null
-            ) : (
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.models.quick_assistant_response_settings')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow role="group" aria-labelledby={usageMethodTitleId} className="min-h-8.5 gap-3">
+          <SettingRowTitle id={usageMethodTitleId} className={subordinateLabelClassName}>
+            {t('settings.models.quick_assistant_usage_method')}
+          </SettingRowTitle>
+          <SegmentedControl<'assistant' | 'model'>
+            aria-label={t('settings.models.quick_assistant_usage_method')}
+            size="sm"
+            className="ml-auto"
+            disabled={!enableQuickAssistant}
+            value={isAssistantMode ? 'assistant' : 'model'}
+            options={[
+              {
+                value: 'assistant',
+                label: t('settings.models.use_assistant'),
+                disabled: assistantOptions.length === 0
+              },
+              { value: 'model', label: t('settings.models.use_model') }
+            ]}
+            onValueChange={(value) => void setQuickAssistantId(value === 'assistant' ? (firstAssistantId ?? '') : '')}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow role="group" aria-labelledby={configurationTitleId} className="gap-3">
+          <SettingRowTitle id={configurationTitleId} className={subordinateLabelClassName}>
+            {t(
+              isAssistantMode ? 'settings.models.quick_assistant_selection' : 'settings.models.default_assistant_model'
+            )}
+            {isAssistantMode && <HelpTooltip content={t('selection.settings.user_modal.model.tooltip')} />}
+          </SettingRowTitle>
+          {isAssistantMode ? (
+            selectedAssistant ? (
+              <RowFlex className={cn('ml-auto items-center', settingsControlClasses.model)}>
+                <Popover open={assistantSelectOpen} onOpenChange={setAssistantSelectOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="min-h-8 w-full justify-between px-2 shadow-none"
+                      disabled={!enableQuickAssistant}
+                      aria-expanded={assistantSelectOpen}>
+                      <AssistantOption
+                        assistant={selectedAssistant}
+                        firstAssistantId={firstAssistantId}
+                        defaultModel={defaultModel}
+                      />
+                      <ChevronDown size={16} className="shrink-0 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    className="w-(--radix-popover-trigger-width) p-0"
+                    align="end"
+                    onFocusOutside={(event) => {
+                      // The embedded quick assistant preview auto-focuses its input on render.
+                      event.preventDefault()
+                    }}>
+                    <Command>
+                      <CommandInput placeholder={t('settings.models.quick_assistant_selection')} />
+                      <CommandList>
+                        <CommandEmpty>{t('common.no_results')}</CommandEmpty>
+                        <CommandGroup>
+                          {assistantOptions.map((assistant) => (
+                            <CommandItem
+                              key={assistant.id}
+                              value={`${assistant.name} ${assistant.id}`}
+                              keywords={[assistant.name, assistant.id]}
+                              onSelect={() => {
+                                handleAssistantSelect(assistant.id)
+                              }}>
+                              <AssistantOption
+                                assistant={assistant}
+                                firstAssistantId={firstAssistantId}
+                                defaultModel={defaultModel}
+                              />
+                              {assistant.id === quickAssistantId && (
+                                <Check size={14} className="ml-auto text-primary" />
+                              )}
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
+              </RowFlex>
+            ) : null
+          ) : (
+            <fieldset
+              disabled={!enableQuickAssistant}
+              className="ml-auto min-w-0 disabled:opacity-60 [&_button]:min-h-8">
               <ModelSettingsNavigation
                 model={defaultModel}
                 onNavigate={() => void navigate({ to: '/settings/model', search: { focus: 'default' } })}
               />
-            )}
-          </SettingRow>
-        </SettingGroup>
-      )}
+            </fieldset>
+          )}
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
       {enableQuickAssistant && (
-        <div className="mx-auto mt-5 h-115 w-full overflow-hidden rounded-[10px] border-[0.5px] border-border bg-background">
-          <QuickAssistantView />
+        <div className="mt-8 px-4">
+          <div className="h-115 overflow-hidden rounded-xl border border-border bg-background">
+            <QuickAssistantView />
+          </div>
         </div>
       )}
     </SettingsContentColumn>

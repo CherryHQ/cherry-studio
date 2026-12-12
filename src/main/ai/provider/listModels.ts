@@ -24,6 +24,7 @@ import { providerRegistryService } from '@main/data/services/ProviderRegistrySer
 import { providerService } from '@main/data/services/ProviderService'
 import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import type { EndpointType, ListedModels, Model } from '@shared/data/types/model'
 import {
   createUniqueModelId,
@@ -52,6 +53,8 @@ import {
   getProviderAppHeaders,
   headersWithoutCredentials
 } from '../utils/provider'
+import { refreshCodexClientVersion } from './codexClientVersion'
+import { buildCodexFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
@@ -63,8 +66,10 @@ import {
   isSupportedVertexPublisherModel
 } from './listModels/vertex'
 import {
+  AceDataCloudModelsResponseSchema,
   AIHubMixModelsResponseSchema,
   AnthropicModelsResponseSchema,
+  CodexModelsResponseSchema,
   CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
@@ -166,12 +171,14 @@ async function getFromApi<T>({
   url,
   headers,
   responseSchema,
-  abortSignal
+  abortSignal,
+  fetch = modelListFetch
 }: {
   url: string
   headers?: Record<string, string>
   responseSchema: z.ZodType<T>
   abortSignal?: AbortSignal
+  fetch?: FetchFunction
 }): Promise<T> {
   const { value } = await aiSdkGetFromApi({
     url,
@@ -182,7 +189,7 @@ async function getFromApi<T>({
       errorToMessage: (error: ApiError) => error.error?.message || error.message || 'Unknown error'
     }),
     abortSignal,
-    fetch: modelListFetch
+    fetch
   })
 
   return value
@@ -490,7 +497,7 @@ const copilotFetcher: ModelFetcher = {
     // getToken exchanges the stored GitHub OAuth token for a Copilot session token.
     // It must NOT carry the provider's `Authorization: Bearer <apiKey>` (added by
     // defaultHeaders) — GitHub's token endpoint rejects the conflicting header with 401.
-    const { token } = await copilotService.getToken(null as any, copilotHeaders)
+    const { token } = await copilotService.getToken(copilotHeaders)
     const response = await getFromApi({
       url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))}/models`,
       headers: mergeHeaders(copilotHeaders, { Authorization: `Bearer ${token}` }),
@@ -508,6 +515,32 @@ const copilotFetcher: ModelFetcher = {
     })
 
     return listing(dedup(filtered, (m) => m.id).map((m) => toModel(m.id, provider, { ownedBy: m.owned_by })))
+  }
+}
+
+const codexFetcher: ModelFetcher = {
+  match: (p) => p.id === OPENAI_CODEX_PROVIDER_ID,
+  fetch: async (provider, signal) => {
+    const clientVersion = await refreshCodexClientVersion()
+    const codexFetch = buildCodexFetch()
+    const response = await getFromApi({
+      url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_RESPONSES))}/models?client_version=${clientVersion}`,
+      headers: mergeHeaders(getProviderAppHeaders(provider), getExtraHeaders(provider)),
+      responseSchema: CodexModelsResponseSchema,
+      abortSignal: signal,
+      fetch: (input, init) => codexFetch(input, { ...init, cache: 'no-store' })
+    })
+    return listing(
+      dedup(response.models, (m) => m.slug).flatMap((m) => {
+        const inCatalog = providerRegistryService.resolveModel(provider, m.slug).registryOverride !== null
+        // Hidden models still accept requests: keep the ones the catalog offers, drop internal ones.
+        if (m.visibility !== 'list' && !inCatalog) return []
+        return toModel(m.slug, provider, {
+          ...(!inCatalog && m.display_name ? { name: m.display_name } : {}),
+          ...(m.context_window ? { contextWindow: m.context_window } : {})
+        })
+      })
+    )
   }
 }
 
@@ -704,6 +737,14 @@ const tokenDanceFetcher: ModelFetcher = {
   }
 }
 
+// These Jev IDs use the Decisions API, not chat (#20806). Jev Router supports chat,
+// so exclude only known decision-only IDs rather than the entire Jev name family.
+const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
+
+function isSupportedOpenRouterChatModel(modelId: string): boolean {
+  return !EXCLUDED_OPENROUTER_DECISION_MODEL_IDS.has(modelId.toLowerCase())
+}
+
 const openRouterFetcher: ModelFetcher = {
   match: (p) => p.id === SystemProviderIds.openrouter,
   fetch: async (provider, signal, options) => {
@@ -764,7 +805,7 @@ const openRouterFetcher: ModelFetcher = {
       ...embedModelsResponse.data,
       ...imageModelsResponse.data,
       ...rerankModelsResponse.data
-    ]
+    ].filter((m) => isSupportedOpenRouterChatModel(m.id))
     return listing(
       dedup(all, (m) => m.id).map((m) => {
         const imageModel = imageModelsById.get(m.id)
@@ -1130,6 +1171,63 @@ const poeFetcher: ModelFetcher = {
   }
 }
 
+const aceDataCloudFetcher: ModelFetcher = {
+  match: (provider) =>
+    matchesPreset(provider, SystemProviderIds.acedatacloud) &&
+    formatApiHost(getBaseUrl(provider)) === 'https://api.acedata.cloud/v1',
+  fetch: async (provider, signal) => {
+    const headers = { ...defaultHeaders(provider) }
+    for (const key of Object.keys(headers)) if (key.toLowerCase() === 'x-api-key') delete headers[key]
+    const [catalog, available] = await Promise.all([
+      getFromApi({
+        url: 'https://platform.acedata.cloud/api/v1/models/?type=chat',
+        responseSchema: AceDataCloudModelsResponseSchema,
+        abortSignal: signal
+      }),
+      getFromApi({
+        url: 'https://api.acedata.cloud/v1/models',
+        headers,
+        responseSchema: OpenAIModelsResponseSchema,
+        abortSignal: signal
+      })
+    ])
+    const ids = new Set(available.data.map((model) => model.id))
+    const protocols = [
+      ['chat_completions', '/v1/chat/completions', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      ['responses', '/v1/responses', ENDPOINT_TYPE.OPENAI_RESPONSES],
+      ['messages', '/v1/messages', ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    ] as const
+    return listing(
+      dedup(catalog.data, (model) => model.id).flatMap((model) => {
+        if (model.type !== 'chat' || !ids.has(model.id)) return []
+        const endpointTypes = protocols
+          .filter(([protocol, path]) =>
+            model.endpoints.some(
+              (endpoint) =>
+                endpoint.protocol === protocol &&
+                endpoint.path === path &&
+                endpoint.auth === 'bearer' &&
+                endpoint.base_url ===
+                  (protocol === 'messages' ? 'https://api.acedata.cloud' : 'https://api.acedata.cloud/v1')
+            )
+          )
+          .map(([, , endpoint]) => endpoint)
+        if (!endpointTypes.length) return []
+        return [
+          toModel(model.id, provider, {
+            endpointTypes,
+            inputModalities: model.capabilities.includes('vision') ? [MODALITY.TEXT, MODALITY.IMAGE] : [MODALITY.TEXT],
+            capabilities: [
+              ...(model.capabilities.includes('reasoning') ? [MODEL_CAPABILITY.REASONING] : []),
+              ...(model.capabilities.includes('vision') ? [MODEL_CAPABILITY.IMAGE_RECOGNITION] : [])
+            ]
+          })
+        ]
+      })
+    )
+  }
+}
+
 const openAICompatibleFetcher: ModelFetcher = {
   match: () => true,
   fetch: (provider, signal) => listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
@@ -1307,6 +1405,7 @@ const fetchers: ModelFetcher[] = [
   geminiFetcher,
   vertexFetcher,
   copilotFetcher,
+  codexFetcher,
   ovmsFetcher,
   comfyuiFetcher,
   togetherFetcher,
@@ -1321,6 +1420,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  aceDataCloudFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 

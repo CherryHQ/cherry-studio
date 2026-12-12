@@ -2,7 +2,6 @@ import { ChevronDown, Loader2 } from 'lucide-react'
 import { type ComponentProps, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
 import { Button } from '@cherrystudio/ui'
 import { LocalAgentModelAvatar } from '@renderer/components/localAgent/LocalAgentModelAvatar'
 import { LocalAgentModelSelector } from '@renderer/components/LocalAgentModelSelector'
@@ -11,11 +10,17 @@ import { useLocalAgentModelSelection } from '@renderer/hooks/agent/useLocalAgent
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { getErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
-import { getLocalAgentProtocol, type LocalAgentSessionInfo, type LocalAgentSessionView } from '@shared/ai/localAgent'
+import {
+  getLocalRuntimeCapabilities,
+  isAcpLocalAgentProtocol,
+  type LocalAgentSessionInfo,
+  type LocalAgentSessionView
+} from '@shared/ai/localAgent'
+import { formatLocalAgentGatewayModelAlias } from '@shared/ai/localAgentModel'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { parseUniqueModelId } from '@shared/data/types/model'
-import { formatGatewayModelId } from '@shared/utils/apiGateway'
 
 import {
   COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
@@ -55,14 +60,17 @@ export function LocalAgentModelControl({
     false,
     agent
   )
-  const isQwen = presetId === qwenPreset.id
+  const capabilities = getLocalRuntimeCapabilities(presetId)
+  const defersCatalog = isAcpLocalAgentProtocol(presetId)
+  const hideCurrentOnly = capabilities.modelPicker?.hideWhenCurrentOnly === true
+  const ignoreLiveModels = capabilities.modelPicker?.ignoreLiveModelsInCatalogPicker === true
   const status = info?.modelSelection
-  const isAcp = getLocalAgentProtocol(presetId) === 'acp'
-  const awaitingSession = (isAcp || (separateProvider && !info)) && !!sessionId && !status
-  const sessionPicker = !!info && !!status && (separateProvider || (isAcp && !(isQwen && status === 'current-only')))
+  const awaitingSession = (defersCatalog || (separateProvider && !info)) && !!sessionId && !status
+  const sessionPicker =
+    !!info && !!status && (separateProvider || (defersCatalog && !(hideCurrentOnly && status === 'current-only')))
   const awaitingModelOptions = awaitingSession && (connecting === true || !!info)
   const catalogModels = (freshCatalog ?? catalog)?.models ?? []
-  const liveModels = isQwen ? undefined : info?.models
+  const liveModels = ignoreLiveModels ? undefined : info?.models
   let nativeModels = sessionPicker ? info.models : awaitingSession ? [] : catalogModels
   if (!awaitingSession && !sessionPicker && liveModels?.length) {
     const catalogById = new Map(catalogModels.map((model) => [model.id, model]))
@@ -73,16 +81,15 @@ export function LocalAgentModelControl({
   }
   const selection = useLocalAgentModelSelection(config, nativeModels, sessionPicker ? info.activeModel?.id : undefined)
   const sourceModel =
-    isQwen && config?.sourceModelViaGateway && config.sourceModelId
-      ? parseUniqueModelId(config.sourceModelId)
-      : undefined
+    config?.sourceModelViaGateway && config.sourceModelId ? parseUniqueModelId(config.sourceModelId) : undefined
   const gatewayOption = sourceModel && selection.models.find(({ id }) => id === selection.value)
-  const gatewayAlias =
-    sourceModel && !sourceModel.providerId.includes(':')
-      ? qwenPreset.catalogId(
-          formatGatewayModelId(sourceModel.providerId, gatewayOption?.apiModelId ?? sourceModel.modelId)
-        )
-      : undefined
+  const gatewayAlias = sourceModel
+    ? formatLocalAgentGatewayModelAlias(
+        presetId,
+        sourceModel.providerId,
+        gatewayOption?.apiModelId ?? sourceModel.modelId
+      )
+    : undefined
   const models = selection.models.filter(
     ({ id, source }) => source === 'gateway' || (!awaitingSession && id !== gatewayAlias)
   )
@@ -123,7 +130,7 @@ export function LocalAgentModelControl({
       }
       return !!config && !!(await selection.select(agent, modelId))
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
       return false
     } finally {
       setSaving(false)

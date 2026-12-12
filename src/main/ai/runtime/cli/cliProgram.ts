@@ -17,7 +17,7 @@ import { autoDiscoverGitBash, findExecutableInEnv } from '@main/utils/commandRes
 import { getEnvironmentValue, mergeEnvironment } from '@main/utils/env'
 import { getRawShellEnv } from '@main/utils/shellEnv'
 import { getLocalAgentPreset, type LocalAgentConfiguration } from '@shared/ai/localAgent'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
+import type { CliConfigTarget } from '@shared/cliConfig'
 
 import { readModelProfile, type CliModelBinding, type CliModelProfile } from './cliModelProfile'
 import { getClaudeSdkFallback, type InstalledBinary, selectAvailableInstallation } from './installedCli'
@@ -29,7 +29,7 @@ type LaunchPurpose = 'session' | 'chat' | 'models' | 'account' | 'terminal-accou
 type CliCommand = { executable: string; args: string[]; env: Record<string, string> }
 export type PrepareCliCommand = (command: CliCommand) => Promise<CliCommand & { source: InstalledBinary['source'] }>
 
-type CliLaunchPolicy = CliModelBinding & {
+export type CliLaunchPolicy = CliModelBinding & {
   componentId?: string
   defaultEnv?(): Record<string, string>
   hostBinary?: AcpHostBinary

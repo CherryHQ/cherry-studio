@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/remote-transport",
-  "version": "0.2.8",
+  "version": "0.3.0",
   "description": "Cherry Studio encrypted remote access transport using Noise XX and JSON-RPC.",
   "license": "MIT",
   "repository": {
@@ -17,6 +17,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./p2p": {
+      "types": "./dist/p2p.d.ts",
+      "default": "./dist/p2p.js"
     }
   },
   "publishConfig": {
@@ -40,8 +44,8 @@
   "devDependencies": {
     "@types/node": "^22.18.6",
     "@types/ws": "^8.18.1",
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc",
     "vitest": "^5.1.2",
     "ws": "^8.18.3"
   }

@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import type { EntityType as ProtocolEntityType } from '@cherrystudio/protocol/domain/entity'
+
 import { CHERRY_SUPPORT_AGENT_ID } from '../../ai/builtinAgent'
 import { UniqueModelIdSchema } from './model'
 
@@ -23,8 +25,23 @@ import { UniqueModelIdSchema } from './model'
  *   so we trust the renderer-side contract instead of paying for a second layer
  *   of schema-level cross-field validation.
  */
-export const EntityTypeSchema = z.enum(['assistant', 'topic', 'model', 'agent', 'knowledge', 'session', 'workspace'])
-export type EntityType = z.infer<typeof EntityTypeSchema>
+const ENTITY_TYPE_VALUES = [
+  'assistant',
+  'topic',
+  'model',
+  'agent',
+  'knowledge',
+  'session',
+  'workspace'
+] as const satisfies readonly ProtocolEntityType[]
+
+type RequireAllProtocolEntityTypes<T extends readonly ProtocolEntityType[]> =
+  Exclude<ProtocolEntityType, T[number]> extends never ? T : never
+
+export const EntityTypeSchema = z.enum(
+  ENTITY_TYPE_VALUES satisfies RequireAllProtocolEntityTypes<typeof ENTITY_TYPE_VALUES>
+)
+export type EntityType = ProtocolEntityType
 
 /**
  * Canonical ID schema for any entity referenced polymorphically

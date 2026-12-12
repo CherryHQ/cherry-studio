@@ -24,14 +24,15 @@ describe('OpenAI catalog', () => {
   })
 
   it.each([
-    ['astra', 8, 0.4, 10, 40, 272000, 144000],
-    ['sol', 2, 0.1, 2.5, 10, 500000, 372000]
+    ['6.2', 'astra', 8, 0.4, 10, 40, 272000, 144000, 'low'],
+    ['6.2', 'sol', 2, 0.1, 2.5, 10, 500000, 372000, 'low'],
+    ['6.3', 'astra', 8, 0.4, 10, 40, 272000, 144000, 'medium']
   ])(
-    'resolves GPT-6.2 %s with API and Codex contracts',
-    (variant, input, cacheRead, cacheWrite, output, contextWindow, maxInputTokens) => {
-      const apiModelId = `gpt-6.2-${variant}`
+    'resolves GPT-%s %s with API and Codex contracts',
+    (version, variant, input, cacheRead, cacheWrite, output, contextWindow, maxInputTokens, codexDefault) => {
+      const apiModelId = `gpt-${version}-${variant}`
       expect(loader.findModel(apiModelId)).toMatchObject({
-        name: `GPT-6.2 ${variant === 'astra' ? 'Astra' : 'Sol'}`,
+        name: `GPT-${version} ${variant === 'astra' ? 'Astra' : 'Sol'}`,
         ownedBy: 'openai',
         contextWindow: 1050000,
         maxInputTokens: 922000,
@@ -75,7 +76,7 @@ describe('OpenAI catalog', () => {
         reasoningContracts: {
           'openai-responses': {
             support: {
-              controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'low' }]
+              controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: codexDefault }]
             }
           }
         }
@@ -89,7 +90,10 @@ describe('OpenAI catalog', () => {
     'openai/gpt-6.2-astra',
     'gpt-6.2-sol',
     'gpt-6-2-sol',
-    'openai/gpt-6.2-sol'
+    'openai/gpt-6.2-sol',
+    'gpt-6.3-astra',
+    'gpt-6-3-astra',
+    'openai/gpt-6.3-astra'
   ])('does not offer rejected reasoning efforts for custom model %s', (id) => {
     expect(inferReasoningControls(id)).toEqual([{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }])
   })

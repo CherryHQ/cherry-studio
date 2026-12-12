@@ -760,9 +760,9 @@
       "id": "radeon-cloud",
       "metadata": {
         "website": {
-          "apiKey": "https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio",
+          "apiKey": "https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory",
           "docs": "https://developer.amd.com.cn/radeon/",
-          "models": "https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio",
+          "models": "https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory",
           "official": "https://developer.amd.com.cn/radeon/"
         }
       },
@@ -1077,7 +1077,6 @@
           "official": "https://openai.com/codex"
         }
       },
-      "modelListSource": "registry",
       "name": "OpenAI Codex"
     },
     {
@@ -2999,7 +2998,46 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Ace Data Cloud - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.acedata.cloud"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.acedata.cloud/v1"
+        },
+        "openai-responses": {
+          "adapterFamily": "open-responses",
+          "baseUrl": "https://api.acedata.cloud/v1"
+        }
+      },
+      "id": "acedatacloud",
+      "metadata": {
+        "website": {
+          "apiKey": "https://platform.acedata.cloud/console/applications?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_api_key",
+          "docs": "https://platform.acedata.cloud/documents/openai-chat-completions?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_docs",
+          "models": "https://platform.acedata.cloud/models?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_models",
+          "official": "https://platform.acedata.cloud?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_website"
+        }
+      },
+      "modelResolution": {
+        "defaults": {
+          "capabilities": [],
+          "endpointTypes": [],
+          "inputModalities": ["text"],
+          "outputModalities": ["text"],
+          "supportsStreaming": true
+        },
+        "source": "provider"
+      },
+      "name": "Ace Data Cloud"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "6ab92ea68ba73d21"
 }

@@ -77,10 +77,19 @@ export function encodeSearchCursor(createdAt: number, id: string): string {
   return encodeCursor(createdAt, id)
 }
 
-export function buildFtsLikePattern(term: string): string {
-  // Keep LIKE free of ESCAPE so SQLite can use the trigram FTS LIKE index;
-  // regex validation below preserves literal substring semantics.
-  return `%${term}%`
+function buildFtsCondition(term: string, regex: RegExp): SQL {
+  // FTS5 uses older Unicode case tables. Only use a literal fragment whose case it can match reliably.
+  const fragment = term.split(/[\p{Cased}--\p{ASCII}]|\0/v).find((part) => [...part].length >= 3)
+  const literalMatch = sql`search_regexp(${regex.source}, fts.searchable_text)`
+  const wildcard = term.match(/[%_]/)?.[0]
+  if (wildcard) {
+    // Markdown can split the visible term. The literal wildcard must still occur in the source.
+    return sql`(instr(fts.searchable_text, ${wildcard}) > 0 AND ${literalMatch})`
+  }
+  if (!fragment) return literalMatch
+
+  const indexedMatch = sql`fts.searchable_text MATCH ${`"${fragment.replaceAll('"', '""')}"`}`
+  return fragment === term ? indexedMatch : sql`(${indexedMatch} AND ${literalMatch})`
 }
 
 export function getCreatedAtFromMs(createdAtFrom: string | undefined): number | undefined {
@@ -107,7 +116,7 @@ export function searchWithCursor<Row, PublicItem>({
   const matchMode: KeywordMatchMode = 'substring'
   const fetchLimit = limit + 1
   const regexes = buildKeywordRegexes(terms, { matchMode, flags: 'i' })
-  const ftsConditions = terms.map((term) => sql`fts.searchable_text LIKE ${buildFtsLikePattern(term)}`)
+  const ftsConditions = terms.map((term, index) => buildFtsCondition(term, regexes[index]))
   const cursor = rawCursor !== undefined ? decodeSearchCursor(rawCursor, cursorConfig) : undefined
   const createdAtFromMs = getCreatedAtFromMs(createdAtFrom)
   const results: Array<SearchMappedItem<PublicItem>> = []

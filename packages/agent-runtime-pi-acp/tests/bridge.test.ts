@@ -11,7 +11,7 @@ import { expect, it } from 'vitest'
 
 import { piAcpAdapter } from '../src/adapter'
 
-async function startBridge() {
+async function startBridge(compaction = false) {
   const root = await mkdtemp(path.join(tmpdir(), 'pi-adapter-contract-'))
   const fixture = fileURLToPath(new URL('./fixtures/piRpc.mjs', import.meta.url))
   await mkdir(path.join(root, 'agent'))
@@ -24,12 +24,48 @@ async function startBridge() {
       HOME: root,
       PI_CODING_AGENT_DIR: path.join(root, 'agent'),
       PI_ACP_PI_COMMAND: fixture,
-      PI_FIXTURE_STATS_LOG: statsLog
+      PI_FIXTURE_STATS_LOG: statsLog,
+      ...(compaction && { PI_ACP_COMPACTION_EVENTS: '1' })
     },
     stdio: ['pipe', 'pipe', 'pipe']
   })
   return { root, statsLog, child }
 }
+
+// oxlint-disable-next-line native-platform/explicit-tags -- The bridge fixture launches a POSIX executable.
+it.skipIf(process.platform === 'win32')('sends manual and automatic Pi summaries as timeline updates', async () => {
+  const { root, child } = await startBridge(true)
+  const summaries: string[] = []
+  const replyText: string[] = []
+  const connection = client({ name: 'cherry-test' })
+    .onNotification('session/update', ({ params: { update } }) => {
+      if (update.sessionUpdate === 'compaction_update' && update.status === 'completed') {
+        for (const block of update.summary ?? []) {
+          if (block.type === 'text') summaries.push(block.text)
+        }
+      }
+      if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
+        replyText.push(update.content.text)
+      }
+    })
+    .connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>))
+  try {
+    await connection.agent.request('initialize', {
+      protocolVersion: 1,
+      clientCapabilities: { session: { compaction: {} } }
+    })
+    const { sessionId } = await connection.agent.request('session/new', { cwd: root, mcpServers: [] })
+    for (const text of ['/compact', 'auto-compact']) {
+      await connection.agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] })
+    }
+    expect(summaries).toEqual(['## Retained Pi workspace', '## Automatic Pi summary'])
+    expect(replyText.join('\n')).not.toContain('## Retained Pi workspace')
+  } finally {
+    connection.close()
+    child.kill()
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 // oxlint-disable-next-line native-platform/explicit-tags -- The bridge fixture launches a POSIX executable.
 it.skipIf(process.platform === 'win32').each([
