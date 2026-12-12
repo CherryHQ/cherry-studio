@@ -10,6 +10,7 @@ import {
   delNode,
   HiddenNoteNameError
 } from '@renderer/services/NotesService'
+import type * as NotesServiceModule from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
 import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 
@@ -297,8 +298,7 @@ vi.mock('@renderer/hooks/useFileEditSession', () => ({
 }))
 
 vi.mock('@renderer/services/NotesService', async (importOriginal) => ({
-  HiddenNoteNameError: (await importOriginal<{ HiddenNoteNameError: typeof HiddenNoteNameError }>())
-    .HiddenNoteNameError,
+  ...(await importOriginal<typeof NotesServiceModule>()),
   projectNotesTree: vi.fn(() => mocks.projectedNodes),
   sortTree: mocks.sortTree,
   addDir: vi.fn(),
@@ -1327,6 +1327,12 @@ describe('NotesPage print payloads', () => {
     expect(mocks.rewritePath).toHaveBeenCalledWith('/notes/note.md', '/notes/Roadmap.md', false)
     expect(toast.error).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('keeps the displayed title when the note’s filename is entered', async () => {
+    expect(await rename('note.md')).toEqual({ ok: true, name: 'note' })
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(mocks.prepareMutation).not.toHaveBeenCalled()
   })
 
   it.each([
