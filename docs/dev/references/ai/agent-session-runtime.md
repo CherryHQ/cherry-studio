@@ -402,6 +402,14 @@ do not start while an interactive turn's background work runs and reports back
 (`isSessionBusyForHeadless`); its drain fires `onRuntimeIdle` so a waiting delivery retries. Detached
 commands that never wake the main agent (`awaitingReply: false`) do not hold them.
 
+Rebuilding a connection would end its background work, so a configuration change that requires
+a rebuild does not close a connection that background work holds. A new turn runs on that
+connection with its earlier settings, and its reply records the connection's model rather than
+the newly selected one. The first turn after the background work ends rebuilds the connection.
+Deleting, archiving and saving an edited message instead end the work explicitly:
+`stopBackgroundWork()` stops each task through the connection, then closes the session.
+Reassigning the session to another agent is refused while background work runs.
+
 An independent receive-only autonomous generation cannot be steered. Follow-ups
 remain in `runtimeState.queue` until terminal persistence releases runtime ownership,
 unless the driver admits them natively (case 2 above).

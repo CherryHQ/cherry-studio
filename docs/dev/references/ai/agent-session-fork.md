@@ -81,7 +81,11 @@ For the first input, an empty prefix records a fresh intended native identity;
 Pi creates that context on dispatch. A nonempty prefix requires a valid native
 checkpoint from the preceding Run in execution order. In-Run steer inputs remain
 ineligible for editing. Editing is rejected while the session has unsettled work,
-including outgoing cross-session deliveries. Inputs accepted inside a Run cannot use its final
+including outgoing cross-session deliveries. Running background work alone still lets the
+editor open, but saving the edit is rejected while it runs. Before saving, the renderer
+asks the user to stop the running tasks through `ai.agent.session.edit_stop_background_work` with
+the edit target. Main rejects a changed history before stopping anything, then returns the
+version that includes the stopped task cards, and the save uses that version. Inputs accepted inside a Run cannot use its final
 checkpoint as their preceding edit boundary. Failed preparation or publication preserves the original tree.
 Eligibility and native preparation share the resolver's edit resolution. Steer and
 known unplaced inputs cannot produce an edit plan. Withdrawn inputs cannot supply
