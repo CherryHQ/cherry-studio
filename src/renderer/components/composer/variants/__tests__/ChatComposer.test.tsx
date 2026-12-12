@@ -15,7 +15,7 @@ import {
   useEffect
 } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
@@ -773,6 +773,7 @@ const originalFetch = globalThis.fetch
 
 describe('ChatComposer', () => {
   beforeEach(() => {
+    sessionStorage.clear()
     mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
     mocks.contextWindow = 100
     mocks.quotaExhaustion = null
@@ -3094,6 +3095,100 @@ describe('ChatComposer', () => {
     view.rerender(<ChatComposer topic={topic} onSend={vi.fn()} />)
     expect(screen.getByTestId('composer-below-controls')).toBe(composerControlsNode)
     expect(mocks.surfaceProps?.text).toBe('topic one draft')
+  })
+
+  it.each([true, false])(
+    'retains only unaccepted text after switching topics during a send (accepted: %s)',
+    async (accepted) => {
+      const pendingSend = createDeferred<boolean>()
+      const onSend = vi.fn(() => pendingSend.promise)
+      mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+      const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+      act(() => mocks.surfaceProps?.onTextChange('Submitted draft'))
+      let sending: Promise<unknown> | undefined
+      act(() => {
+        sending = Promise.resolve(mocks.surfaceProps?.onSendDraft({ text: 'Submitted draft', tokens: [] }))
+      })
+      await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+      view.rerender(<ChatComposer topic={{ ...topic, id: 'topic-2' }} onSend={onSend} />)
+      act(() => mocks.surfaceProps?.onTextChange('Other topic draft'))
+
+      await act(async () => {
+        pendingSend.resolve(accepted)
+        await sending
+      })
+      view.unmount()
+      MockCacheUtils.resetMocks()
+      const reloaded = render(<ChatComposer topic={topic} onSend={onSend} />)
+      expect(mocks.surfaceProps?.text).toBe(accepted ? '' : 'Submitted draft')
+      reloaded.rerender(<ChatComposer topic={{ ...topic, id: 'topic-2' }} onSend={onSend} />)
+      expect(mocks.surfaceProps?.text).toBe('Other topic draft')
+    }
+  )
+
+  it('preserves newer text when an old topic send finishes after remounting', async () => {
+    const pendingSend = createDeferred<boolean>()
+    const onSend = vi.fn(() => pendingSend.promise)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+    act(() => mocks.surfaceProps?.onTextChange('Submitted draft'))
+    let sending: Promise<unknown> | undefined
+    act(() => {
+      sending = Promise.resolve(mocks.surfaceProps?.onSendDraft({ text: 'Submitted draft', tokens: [] }))
+    })
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+    view.rerender(<ChatComposer topic={{ ...topic, id: 'topic-2' }} onSend={onSend} />)
+    view.rerender(<ChatComposer topic={topic} onSend={onSend} />)
+    act(() => mocks.surfaceProps?.onTextChange('New draft'))
+
+    await act(async () => {
+      pendingSend.resolve(true)
+      await sending
+    })
+    expect(mocks.surfaceProps?.text).toBe('New draft')
+    view.unmount()
+    MockCacheUtils.resetMocks()
+    render(<ChatComposer topic={topic} onSend={onSend} />)
+    expect(mocks.surfaceProps?.text).toBe('New draft')
+  })
+
+  it('preserves a newer token revision with unchanged text when an old send is accepted', async () => {
+    const drafts = new Map<string, unknown>()
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    let liveTokens: ComposerSerializedToken[] = []
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({
+      text: props?.text ?? '',
+      tokens: liveTokens
+    }))
+    const pendingSend = createDeferred<boolean>()
+    const onSend = vi.fn(() => pendingSend.promise)
+    const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+    act(() => mocks.surfaceProps?.onTextChange('Submitted draft'))
+    let sending: Promise<unknown> | undefined
+    act(() => {
+      sending = Promise.resolve(mocks.surfaceProps?.onSendDraft({ text: 'Submitted draft', tokens: [] }))
+    })
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+    view.rerender(<ChatComposer topic={{ ...topic, id: 'topic-2' }} onSend={onSend} />)
+    view.rerender(<ChatComposer topic={topic} onSend={onSend} />)
+    liveTokens = [{ id: 'new-quote', kind: 'quote', label: 'New quote', index: 0, textOffset: 0 }]
+    act(() => mocks.surfaceProps?.onTokensChange(liveTokens))
+    await waitFor(() => expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ tokens: liveTokens }))
+
+    await act(async () => {
+      pendingSend.resolve(true)
+      await sending
+    })
+    expect(mocks.surfaceProps?.text).toBe('Submitted draft')
+    expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'Submitted draft', tokens: liveTokens })
+    view.unmount()
+    MockCacheUtils.resetMocks()
+    vi.mocked(cacheService.get).mockReturnValue(undefined)
+    render(<ChatComposer topic={topic} onSend={onSend} />)
+    expect(mocks.surfaceProps?.text).toBe('Submitted draft')
   })
 
   it('restores knowledge tokens and selection from the topic draft cache', async () => {
@@ -6458,6 +6553,63 @@ describe('ChatComposer', () => {
     expect(onSend).toHaveBeenCalledWith('pre-edit draft A', expect.anything())
     expect(forkAndResend).not.toHaveBeenCalled()
   })
+
+  it.each([true, false])(
+    'does not resurrect accepted text after returning before send acceptance (accepted: %s)',
+    async (accepted) => {
+      const user = userEvent.setup()
+      const createRange = document.createRange.bind(document)
+      const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
+        const range = createRange()
+        range.getBoundingClientRect = () => new DOMRect()
+        range.getClientRects = () => [] as unknown as DOMRectList
+        return range
+      })
+      onTestFinished(() => rangeSpy.mockRestore())
+      mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurfaceRuntime')).default
+      const pendingSend = createDeferred<boolean>()
+      const onSend = vi.fn(() => pendingSend.promise)
+      const topicTwo = { ...topic, id: 'topic-2' }
+      const composer = (activeTopic: typeof topic) => (
+        <QuickPanelProvider>
+          <ChatComposer topic={activeTopic} onSend={onSend} />
+        </QuickPanelProvider>
+      )
+      const view = render(composer(topic))
+      const editor = () => view.container.querySelector('[data-ui~="part:composer-input"] [contenteditable]')!
+      await waitFor(() => expect(editor()).toBeInTheDocument())
+      act(() => (editor() as HTMLElement).focus())
+      await user.paste('Submitted draft')
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(onSend).toHaveBeenCalledWith('Submitted draft', expect.anything()))
+      view.rerender(composer(topicTwo))
+      act(() => (editor() as HTMLElement).focus())
+      await user.paste('Other topic draft')
+      view.rerender(composer(topic))
+      await waitFor(() => expect(editor()).toHaveTextContent('Submitted draft'))
+
+      await act(async () => {
+        pendingSend.resolve(accepted)
+        await pendingSend.promise
+      })
+      const assertDraft = () => {
+        if (accepted) expect(editor()).toHaveTextContent(/^$/)
+        else expect(editor()).toHaveTextContent('Submitted draft')
+      }
+      await waitFor(assertDraft)
+      view.rerender(composer(topicTwo))
+      await waitFor(() => expect(editor()).toHaveTextContent('Other topic draft'))
+      view.rerender(composer(topic))
+      await waitFor(assertDraft)
+      view.unmount()
+      MockCacheUtils.resetMocks()
+      const reloaded = render(composer(topic))
+      await waitFor(() => {
+        const reopenedEditor = reloaded.container.querySelector('[data-ui~="part:composer-input"] [contenteditable]')
+        expect(reopenedEditor).toHaveTextContent(accepted ? /^$/ : 'Submitted draft')
+      })
+    }
+  )
 
   describe('Codex provider sign-in', () => {
     const codexModel = {
