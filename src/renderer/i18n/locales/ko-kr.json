@@ -6451,6 +6451,7 @@
   "settings.provider.no_models_for_check": "확인 가능한 모델(예: 채팅 모델)이 없습니다",
   "settings.provider.not_checked": "확인하지 않음",
   "settings.provider.oauth.balance": "잔액",
+  "settings.provider.oauth.balance_load_failed": "불러오지 못했습니다",
   "settings.provider.oauth.button": "{{provider}}로 로그인",
   "settings.provider.oauth.cherryIn.logged_in": "OAuth로 로그인됨",
   "settings.provider.oauth.cherryIn.login_button": "CherryIN으로 인증",

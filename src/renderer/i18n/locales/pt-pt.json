@@ -6451,6 +6451,7 @@
   "settings.provider.no_models_for_check": "Não há modelos disponíveis para verificação (por exemplo, modelos de conversa)",
   "settings.provider.not_checked": "Não verificado",
   "settings.provider.oauth.balance": "Saldo",
+  "settings.provider.oauth.balance_load_failed": "Falha ao carregar",
   "settings.provider.oauth.button": "Entrar com a conta {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "Conectado via OAuth",
   "settings.provider.oauth.cherryIn.login_button": "Autorizar com CherryIN",

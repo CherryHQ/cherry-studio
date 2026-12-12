@@ -6451,6 +6451,7 @@
   "settings.provider.no_models_for_check": "沒有可以被檢查的模型（例如對話模型）",
   "settings.provider.not_checked": "未檢查",
   "settings.provider.oauth.balance": "餘額",
+  "settings.provider.oauth.balance_load_failed": "載入失敗",
   "settings.provider.oauth.button": "使用 {{provider}} 帳號登入",
   "settings.provider.oauth.cherryIn.logged_in": "已透過 OAuth 登入",
   "settings.provider.oauth.cherryIn.login_button": "CherryIN 授權登入",

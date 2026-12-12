@@ -6549,6 +6549,7 @@
   "settings.provider.no_models_for_check": "Нет моделей для проверки (например, диалоговые модели)",
   "settings.provider.not_checked": "Не проверено",
   "settings.provider.oauth.balance": "Баланс",
+  "settings.provider.oauth.balance_load_failed": "Не удалось загрузить",
   "settings.provider.oauth.button": "Войти с {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "Вошёл через OAuth",
   "settings.provider.oauth.cherryIn.login_button": "Авторизоваться через CherryIN",

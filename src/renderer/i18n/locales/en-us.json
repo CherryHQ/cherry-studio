@@ -6451,6 +6451,7 @@
   "settings.provider.no_models_for_check": "No models available for checking (e.g. chat models)",
   "settings.provider.not_checked": "Not Checked",
   "settings.provider.oauth.balance": "Balance",
+  "settings.provider.oauth.balance_load_failed": "Failed to load",
   "settings.provider.oauth.button": "Login with {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "Logged in via OAuth",
   "settings.provider.oauth.cherryIn.login_button": "Authorize with CherryIN",

@@ -6451,6 +6451,7 @@
   "settings.provider.no_models_for_check": "ไม่มีโมเดลสำหรับตรวจสอบ (เช่น โมเดลแชท)",
   "settings.provider.not_checked": "ยังไม่ได้ตรวจสอบ",
   "settings.provider.oauth.balance": "ยอดคงเหลือ",
+  "settings.provider.oauth.balance_load_failed": "โหลดไม่สำเร็จ",
   "settings.provider.oauth.button": "เข้าสู่ระบบด้วย {{provider}}",
   "settings.provider.oauth.cherryIn.logged_in": "เข้าสู่ระบบผ่าน OAuth แล้ว",
   "settings.provider.oauth.cherryIn.login_button": "อนุญาตด้วย CherryIN",
