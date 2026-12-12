@@ -207,13 +207,13 @@ are opaque to the host and data layer. Native schemas live in each adapter's
 message reads strip `runtimeAnchor`. Remote MCP skills have no activation state to inherit;
 supporting files are read on demand against the current manifest. See [MCP Skills Client](./mcp-skills-client.md). The child copies the active `agent_session_context` provenance and uses the normal runtime resume path.
 
-The message-list API and single-message GET with `deferToolOutputs: true` return
-Main-authored `historyActions` and sibling IDs alongside compact message content.
-The single-message GET looks up the addressed row directly. Both handlers use
-`readHistoryActions` to obtain the requested messages and their parent boundary facts
-from `AgentSessionForkService` and apply the shared fork-domain rules. Ordinary
-`AgentSessionMessageService.listSessionMessages()` reads neither compute these actions nor
-accept runtime callbacks. Raw anchors stay in Main.
+The message-list API returns Main-authored `historyActions` alongside the message rows.
+It uses `readHistoryActions` to obtain branch boundaries from `AgentSessionForkService`
+and apply the shared fork-domain rules. The compact single-message GET returns the
+addressed row and its sibling IDs. When refreshing that row, the renderer keeps the
+action availability from its loaded page. Changes to checkpoints or run ordering
+invalidate history pages so the renderer picks up new availability for affected rows.
+Raw anchors stay in Main.
 Fork requires a successful native-backed assistant boundary; editing requires either
 the first input or such a boundary immediately before the input. The renderer
 uses these decisions without receiving the private anchor. Missing edit parents and

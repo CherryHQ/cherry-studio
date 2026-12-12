@@ -1032,9 +1032,11 @@ describe('AgentSessionMessageService', () => {
         expect(row.data).not.toHaveProperty('runtimeAnchor')
         if (status === 'success') {
           expect(agentSessionContextService.readCheckpointTx(dbh.db, context.id, run.id)).toEqual(anchor)
-          expect(notifyDataApiDataChangeMock.mock.calls.flat(2)).toContainEqual(
-            expect.objectContaining({ entityIds: [run.id] })
-          )
+          expect(notifyDataApiDataChangeMock.mock.calls.flat(2)).toContainEqual({
+            endpoint: '/agent-sessions/:sessionId/messages',
+            kind: 'projection',
+            routeParams: { sessionId: SESSION_ID }
+          })
           notifyDataApiDataChangeMock.mockClear()
           agentSessionMessageService.saveRunCheckpoint(SESSION_ID, run.id, anchor)
         } else expect(agentSessionContextService.readCheckpointTx(dbh.db, context.id, run.id)).toBeUndefined()
@@ -3135,6 +3137,28 @@ describe('AgentSessionMessageService', () => {
     ])
   })
 
+  it('invalidates history action availability when a reply finishes', () => {
+    const save = (status: 'pending' | 'success') =>
+      agentSessionMessageService.saveMessage(
+        {
+          sessionId: SESSION_ID,
+          message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status, data: { parts: [] } }
+        },
+        { publishDataChange: true }
+      )
+
+    save('pending')
+    notifyDataApiDataChangeMock.mockClear()
+    save('success')
+
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).status).toBe('success')
+    expect(notifyDataApiDataChangeMock.mock.calls.flat(2)).toContainEqual({
+      endpoint: '/agent-sessions/:sessionId/messages',
+      kind: 'projection',
+      routeParams: { sessionId: SESSION_ID }
+    })
+  })
+
   it('reads and updates message data within the owning Agent session', async () => {
     const otherSessionId = 'session-other-update'
     await seedSession({ id: otherSessionId, name: 'Other Session', orderKey: 'b0' })
@@ -3588,8 +3612,7 @@ describe('AgentSessionMessageService', () => {
       {
         endpoint: '/agent-sessions/:sessionId/messages',
         kind: 'projection',
-        routeParams: { sessionId: SESSION_ID },
-        entityIds: [input.id]
+        routeParams: { sessionId: SESSION_ID }
       }
     ])
     notifyDataApiDataChangeMock.mockClear()

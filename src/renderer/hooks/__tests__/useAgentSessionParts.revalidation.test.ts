@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
 import { createSWRTestWrapper, installCacheApiMock } from '@renderer/data/hooks/__tests__/testUtils'
+import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 
 import { useAgentSessionParts } from '../useAgentSessionParts'
 
@@ -12,7 +13,8 @@ vi.unmock('@data/CacheService')
 
 const sessionId = 'session'
 const path = '/agent-sessions/session/messages'
-const row = (id: string) => ({ id, sessionId, role: 'user', status: 'success', data: { parts: [] } })
+type TestRow = Pick<AgentSessionMessageEntity, 'id' | 'sessionId' | 'role' | 'status' | 'data' | 'historyActions'>
+const row = (id: string): TestRow => ({ id, sessionId, role: 'user', status: 'success', data: { parts: [] } })
 const rows = (start: number, count: number) => Array.from({ length: count }, (_, i) => row(`message-${i + start}`))
 
 function history(initial: ReturnType<typeof rows>) {
@@ -79,4 +81,36 @@ it('discards a pending append when the selected branch changes', async () => {
   await waitFor(() => expect(ids()).toEqual(['different-branch']))
   await act(async () => pending.resolve(stale))
   expect(ids()).toEqual(['different-branch'])
+})
+
+it('refreshes a reply body without dropping its actions and updates them on branch invalidation', async () => {
+  const saved: TestRow = {
+    ...row('reply'),
+    role: 'assistant',
+    data: { parts: [{ type: 'text', text: 'Saved reply' }] }
+  }
+  const historyActions = { edit: 'invalid_target', fork: null } as const
+  const input = { ...row('input'), historyActions: { edit: null, fork: 'not_turn_boundary' } } as const
+  const { hook, select } = history([{ ...saved, historyActions }, input])
+  const projection = (entityIds?: string[]) =>
+    mockDataApiService._emitDataChange([
+      { endpoint: '/agent-sessions/:sessionId/messages', routeParams: { sessionId }, kind: 'projection', entityIds }
+    ])
+
+  await waitFor(() => expect(hook.result.current.historyActions.reply).toEqual(historyActions))
+  const updated: TestRow = { ...saved, data: { parts: [{ type: 'text', text: 'Updated reply' }] } }
+  mockDataApiService.get.mockResolvedValueOnce(updated)
+  await act(async () => projection(['reply']))
+  expect(hook.result.current.messages[0].parts).toEqual(updated.data.parts)
+  expect(hook.result.current.historyActions.reply).toEqual(historyActions)
+  expect(hook.result.current.historyActions.input?.edit).toBeNull()
+
+  const unavailable = { ...historyActions, fork: 'legacy_history' } as const
+  select([
+    { ...updated, historyActions: unavailable },
+    { ...input, historyActions: { ...input.historyActions, edit: 'checkpoint_unsupported' } }
+  ])
+  await act(async () => projection())
+  await waitFor(() => expect(hook.result.current.historyActions.reply).toEqual(unavailable))
+  expect(hook.result.current.historyActions.input?.edit).toBe('checkpoint_unsupported')
 })

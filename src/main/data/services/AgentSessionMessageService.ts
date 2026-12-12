@@ -405,7 +405,19 @@ type SaveAgentSessionMessageOptions = {
 type SavedAgentSessionMessage = {
   entity: AgentSessionMessageEntity
   dataChange: 'membership' | 'projection'
+  historyActionsChanged?: boolean
   activityTimestamp: number | null
+}
+
+function hasHistoryClear(parts: readonly CherryMessagePart[] | undefined): boolean {
+  return parts?.some((part) => part.type === 'data-clear') ?? false
+}
+
+function notifyHistoryActionsChanged(sessionId: string): void {
+  // Checkpoints and run ordering can change availability for other rows in the branch.
+  notifyDataApiDataChange([
+    { endpoint: '/agent-sessions/:sessionId/messages', kind: 'projection', routeParams: { sessionId } }
+  ])
 }
 
 function replaceAgentSessionMessageFileRefsTx(
@@ -700,15 +712,7 @@ export class AgentSessionMessageService {
       }
       return true
     })
-    if (changed)
-      notifyDataApiDataChange([
-        {
-          endpoint: '/agent-sessions/:sessionId/messages',
-          kind: 'projection',
-          routeParams: { sessionId },
-          entityIds: [runId]
-        }
-      ])
+    if (changed) notifyHistoryActionsChanged(sessionId)
   }
 
   readWorkspaceRelocationHistory(workspaceId: string) {
@@ -802,17 +806,8 @@ export class AgentSessionMessageService {
           or(isNull(sessionMessagesTable.replyId), ne(sessionMessagesTable.replyId, replyId))
         )
       )
-      .returning({ id: sessionMessagesTable.id })
-      .all()
-    if (changed.length)
-      notifyDataApiDataChange([
-        {
-          endpoint: '/agent-sessions/:sessionId/messages',
-          kind: 'projection',
-          routeParams: { sessionId },
-          entityIds: changed.map(({ id }) => id)
-        }
-      ])
+      .run()
+    if (changed.changes) notifyHistoryActionsChanged(sessionId)
   }
 
   /**
@@ -1267,15 +1262,7 @@ export class AgentSessionMessageService {
         })),
         [sessionId]
       )
-    else if (result)
-      notifyDataApiDataChange([
-        {
-          endpoint: '/agent-sessions/:sessionId/messages',
-          kind: 'projection',
-          routeParams: { sessionId },
-          entityIds: [messageId]
-        }
-      ])
+    else if (result) notifyHistoryActionsChanged(sessionId)
     return result?.pos
   }
 
@@ -3046,7 +3033,10 @@ export class AgentSessionMessageService {
       replaceAgentSessionMessageFileRefsTx(tx, messageId, { parts })
       return true
     })
-    if (changed) this.publishDeliveryChange(sessionId, messageId, 'projection')
+    if (changed) {
+      notifyHistoryActionsChanged(sessionId)
+      agentSessionService.notifySessionUpdated(sessionId)
+    }
   }
 
   /** A `paused` user message is one the runtime withdrew before the agent received it. */
@@ -3365,6 +3355,14 @@ export class AgentSessionMessageService {
           updatedAt: updatedAtMs
         }),
         dataChange: 'projection',
+        historyActionsChanged:
+          existingRow.role !== message.role ||
+          existingRow.status !== status ||
+          existingRow.contextId !== resolvedContextId ||
+          Boolean(existingRow.delivery) !== Boolean(delivery) ||
+          Boolean(existingRow.data.importedHistory) !== Boolean(data.importedHistory) ||
+          hasHistoryClear(existingRow.data.parts) !== hasHistoryClear(storedParts) ||
+          (resolvedContextId !== null && params.runtimeAnchor !== undefined),
         activityTimestamp
       }
     }
@@ -3435,6 +3433,7 @@ export class AgentSessionMessageService {
         result.entity.id,
         params.nativeThreadId
       ).superseded
+      result.historyActionsChanged = true
     }
     agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
     if (result.activityTimestamp !== null) {
@@ -3483,8 +3482,11 @@ export class AgentSessionMessageService {
         {
           endpoint: '/agent-sessions/:sessionId/messages',
           kind: result.dataChange,
-          routeParams: { sessionId: sessionId },
-          entityIds: [result.entity.id]
+          routeParams: { sessionId },
+          // Action availability can change for other rows in the branch.
+          ...(!result.historyActionsChanged || result.dataChange === 'membership'
+            ? { entityIds: [result.entity.id] }
+            : {})
         },
         { endpoint: '/agent-sessions/:sessionId/messages/:messageId', entityIds: [result.entity.id] }
       ])
@@ -4399,7 +4401,7 @@ export class AgentSessionMessageService {
     parts: MessagePartBody | AgentSessionMessageEntity['data']['parts'],
     projection?: RootProjectionCheckpoint
   ): AgentSessionMessageEntity {
-    const saved = application.get('DbService').withWriteTx((tx) => {
+    const { saved, historyActionsChanged } = application.get('DbService').withWriteTx((tx) => {
       const existingRow = this.findExistingMessageRow(tx, sessionId, messageId)
       if (!existingRow) throw DataApiErrorFactory.notFound('Message', messageId)
 
@@ -4447,11 +4449,14 @@ export class AgentSessionMessageService {
       replaceAgentSessionMessageFileRefsTx(tx, messageId, data)
       if (projection) agentSessionContextService.saveRootProjectionTx(tx, sessionId, projection)
       agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
-      return this.rowToEntity({
-        ...updated,
-        provenance: existingRow.provenance,
-        data: hasDeferredInput ? hydrateAgentSessionMessageDataTx(tx, messageId, data, mergedBody.partIds()) : data
-      })
+      return {
+        saved: this.rowToEntity({
+          ...updated,
+          provenance: existingRow.provenance,
+          data: hasDeferredInput ? hydrateAgentSessionMessageDataTx(tx, messageId, data, mergedBody.partIds()) : data
+        }),
+        historyActionsChanged: hasHistoryClear(existingRow.data.parts) !== hasHistoryClear(data.parts)
+      }
     })
 
     notifyDataApiDataChange([
@@ -4459,7 +4464,7 @@ export class AgentSessionMessageService {
         endpoint: '/agent-sessions/:sessionId/messages',
         kind: 'projection',
         routeParams: { sessionId },
-        entityIds: [messageId]
+        ...(!historyActionsChanged ? { entityIds: [messageId] } : {})
       }
     ])
     agentSessionService.notifySessionUpdated(sessionId)

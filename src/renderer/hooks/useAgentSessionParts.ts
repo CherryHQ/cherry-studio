@@ -36,7 +36,8 @@ const HISTORY_QUERY = { deferToolOutputs: true } as const
 
 const sessionRows: PageRows<AgentSessionMessageEntity, AgentSessionMessageEntity> = {
   get: (items, { item }) => items[item],
-  replace: (items, { item }, row) => items.with(item, row)
+  // The detail response refreshes the message. History pages own branch action availability.
+  replace: (items, { item }, row) => items.with(item, { ...row, historyActions: items[item].historyActions })
 }
 
 type SessionPage = CursorPaginationResponse<AgentSessionMessageEntity>
