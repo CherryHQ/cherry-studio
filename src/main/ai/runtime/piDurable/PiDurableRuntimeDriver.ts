@@ -19,7 +19,12 @@ import { SequencerByKey } from '@shared/utils/async'
 
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { AgentSessionForkError, type RuntimeForkInput } from '../fork'
-import { type AgentRuntimeConnectInput, type AgentSessionRuntimeDriver, unavailableNativeContext } from '../types'
+import {
+  type AgentRuntimeConnectInput,
+  type AgentSessionRuntimeDriver,
+  NativeContextUnavailableError,
+  unavailableNativeContext
+} from '../types'
 import { DurableBackend, type DurableRoot } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import { forkDurable } from './durableFork'
@@ -240,7 +245,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     const opened = await this.connectBranch(input, context)
     if (!('status' in opened)) return opened
     // An idle reopen may be waiting for an already-admitted delivery to resume.
-    if (input.headless === undefined) throw new Error(opened.reason)
+    if (input.headless === undefined) throw new NativeContextUnavailableError(opened.reason)
     logger.warn('Rebuilding a missing Durable context from session messages', {
       sessionId: input.sessionId,
       contextId: context.id,
@@ -253,7 +258,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       }
     }
     const rebuilt = await this.connectBranch(input, replacement)
-    if ('status' in rebuilt) throw new Error(rebuilt.reason)
+    if ('status' in rebuilt) throw new NativeContextUnavailableError(rebuilt.reason)
     return rebuilt
   }
 

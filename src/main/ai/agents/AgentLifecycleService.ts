@@ -8,6 +8,7 @@ import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/se
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
+import { prepareAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { protectLocalAgentEnvironment } from '@main/services/localAgentCredentials'
 import { terminalConversationId } from '@main/services/terminal/contracts'
@@ -21,6 +22,7 @@ import type {
   ReuseOrCreateAgentSessionDto,
   UpdateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
+import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { KeyedMutex } from '@shared/utils/async'
 
 import {
@@ -28,7 +30,6 @@ import {
   ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX
 } from './agentArchiveWorkspaceJobHandler'
 import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
-import { agentWorkspaceStorageService } from './AgentWorkspaceStorageService'
 import { reclaimHeartbeatWorkspacesTx } from './heartbeatSchedule'
 
 const logger = loggerService.withContext('AgentLifecycleService')
@@ -58,7 +59,8 @@ export class AgentSessionArchiveBusyError extends Error {
   'AgentSessionRuntimeService',
   'AiStreamManager',
   'ChannelManager',
-  'TerminalService'
+  'TerminalService',
+  'AgentWorkspaceStorageService'
 ])
 export class AgentLifecycleService extends BaseService {
   private readonly agentLocks = new KeyedMutex()
@@ -144,9 +146,9 @@ export class AgentLifecycleService extends BaseService {
           const archiveHold = this.acquireWorkspaceArchiveHold(workspaces)
           try {
             await this.settlePendingWorkspaceArchives(workspaces)
-            const { agent, scheduleIds, restoredSessionIds } = await agentWorkspaceStorageService.restoreWorkspaces(
-              workspaces,
-              () => {
+            const { agent, scheduleIds, restoredSessionIds } = await application
+              .get('AgentWorkspaceStorageService')
+              .restoreWorkspaces(workspaces, () => {
                 const settings = launchSettings && protectLocalAgentEnvironment(launchSettings, agentId)
                 return application.get('DbService').withWriteTx((tx) => {
                   const { agent, restoredSessionIds } = agentService.restoreAgentTx(tx, agentId, settings)
@@ -162,8 +164,7 @@ export class AgentLifecycleService extends BaseService {
                     ).scheduleIds
                   }
                 })
-              }
-            )
+              })
             // Cancel the queued packs only after activation committed (see
             // restoreSession; issue #21645).
             await this.cancelQueuedWorkspaceArchives(workspaces, 'Workspace restored before its archive ran')
@@ -238,6 +239,77 @@ export class AgentLifecycleService extends BaseService {
     )
   }
 
+  async retryWorkspaceCleanup(id: string): Promise<{ status: 'confirmed' | 'unconfirmed' | 'unavailable' }> {
+    const storage = application.get('AgentWorkspaceStorageService')
+    if (await storage.discardFailedAdmission(id)) return { status: 'confirmed' }
+    const record = (await storage.listUnconfirmedUsage()).find((item) => item.id === id)
+    if (!record) {
+      await storage.releaseUsage(id)
+      return { status: (await storage.cleanupStatus()).recoveryFailed ? 'unavailable' : 'confirmed' }
+    }
+    const owner = record.owner
+    if (owner.kind === 'terminal') {
+      const terminal = application.get('TerminalService')
+      const resource = terminal
+        .list(terminalConversationId.parse(record.sessionId))
+        .find((item) => item.id === owner.resourceId && item.host.generation === owner.generation)
+      if (!resource) return { status: 'unavailable' }
+      const receipt = await terminal.mutate(
+        { host: resource.host, id: resource.id },
+        {
+          kind: 'stop',
+          id: resource.id,
+          actor: { kind: 'user' },
+          controlRevision: resource.controlRevision,
+          cancelRevision: resource.cancelRevision,
+          reason: 'user'
+        },
+        crypto.randomUUID()
+      )
+      if (receipt.kind !== 'resource' || receipt.resource.cleanup !== 'confirmed') return { status: 'unconfirmed' }
+      await storage.releaseUsage(id)
+      return { status: 'confirmed' }
+    }
+    if (owner.kind === 'runtime' && (await application.get('AgentSessionRuntimeService').retryWorkspaceCleanup(id))) {
+      await storage.releaseUsage(id)
+      return { status: 'confirmed' }
+    }
+    return { status: 'unavailable' }
+  }
+
+  createUserTerminal(input: { sessionId: string; shell: 'default' | 'bash' | 'powershell'; operationId: string }) {
+    return this.runOperation('create-user-terminal:' + input.sessionId, async () => {
+      const session = agentSessionService.getById(input.sessionId)
+      const terminal = application.get('TerminalService')
+      const revision = terminal.workspaceRevision(input.sessionId)
+      return terminal.createUserTerminal(
+        input.sessionId,
+        session.workspace.path,
+        input.shell,
+        input.operationId,
+        revision,
+        () => prepareAgentSessionWorkspaceDirectory(session)
+      )
+    })
+  }
+
+  setSessionWorkspace(id: string, source: AgentSessionWorkspaceSource) {
+    return this.runOperation('set-session-workspace:' + id, () =>
+      this.sessionLocks.runExclusive(id, async () => {
+        const current = agentSessionService.getConversationById(id)
+        const unchanged =
+          source.type === 'system' ? current.workspace.type === 'system' : current.workspaceId === source.workspaceId
+        if (unchanged) return current
+        agentSessionService.assertWorkspaceChangeAllowed(id)
+        return application
+          .get('AgentSessionRuntimeService')
+          .changeWorkspace(id, () =>
+            application.get('TerminalService').changeWorkspace(id, () => agentSessionService.setWorkspace(id, source))
+          )
+      })
+    )
+  }
+
   restoreSession(id: string) {
     return this.runOperation('restore-session:' + id, () =>
       this.sessionLocks.runExclusive(id, async () => {
@@ -247,9 +319,9 @@ export class AgentLifecycleService extends BaseService {
         const archiveHold = this.acquireWorkspaceArchiveHold(workspaces)
         try {
           await this.settlePendingWorkspaceArchives(workspaces)
-          const restored = await agentWorkspaceStorageService.restoreWorkspaces(workspaces, () =>
-            agentSessionService.restore(id)
-          )
+          const restored = await application
+            .get('AgentWorkspaceStorageService')
+            .restoreWorkspaces(workspaces, () => agentSessionService.restore(id))
           // Cancel the queued packs only after activation committed: a rollback
           // leaves them replayable so the still-archived session packs later
           // (issue #21645).
@@ -312,7 +384,7 @@ export class AgentLifecycleService extends BaseService {
         await this.sessionLocks.runExclusive(id, async () => {
           for (const workspace of agentSessionService.listSystemWorkspaceSessions([id])) {
             try {
-              await agentWorkspaceStorageService.reconcileWorkspace(
+              await application.get('AgentWorkspaceStorageService').reconcileWorkspace(
                 workspace,
                 workspace.deletedAt === null ? 'active' : 'archived',
                 workspace.deletedAt === null
@@ -766,7 +838,7 @@ export class AgentLifecycleService extends BaseService {
     const deferred: string[] = []
     for (const workspace of workspaces) {
       try {
-        if (!(await agentWorkspaceStorageService.purgeWorkspace(workspace))) {
+        if (!(await application.get('AgentWorkspaceStorageService').purgeWorkspace(workspace))) {
           deferred.push(workspace.path)
           logger.warn('Workspace cleanup deferred to the orphan sweep', { workspacePath: workspace.path })
         }

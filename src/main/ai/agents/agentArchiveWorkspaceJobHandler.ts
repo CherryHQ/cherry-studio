@@ -11,11 +11,10 @@
  * the task was queued is skipped instead of re-archived.
  */
 
+import { application } from '@application'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import type { JobHandler } from '@main/core/job/types'
-
-import { agentWorkspaceStorageService } from './AgentWorkspaceStorageService'
 
 declare module '@main/core/job/jobRegistry' {
   interface JobRegistry {
@@ -54,6 +53,7 @@ export const agentArchiveWorkspaceJobHandler: JobHandler<{ sessionId: string }> 
       })
       return { skipped: true }
     }
+    const agentWorkspaceStorageService = application.get('AgentWorkspaceStorageService')
     let outcome: Awaited<ReturnType<typeof agentWorkspaceStorageService.archiveWorkspace>>
     try {
       outcome = await agentWorkspaceStorageService.archiveWorkspace(
