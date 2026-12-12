@@ -2,6 +2,7 @@ import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { describe, expect, it } from 'vitest'
 
 import type { FileProcessingTaskId } from '@main/features/fileProcessing'
+import { ErrorCode } from '@shared/data/api/errors'
 import { KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED } from '@shared/data/types/knowledge'
 import { KeyedMutex } from '@shared/utils/async'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
@@ -74,6 +75,33 @@ describe('reindex-subtree job handler', () => {
       )
     }
   )
+
+  it('preserves a completed file in a dependency directory before activating its completed root', async () => {
+    const root = createDirectoryItem('folder-a', 'completed')
+    const file = createFileItem('independent-dependency-note', 'completed')
+    file.groupId = root.id
+    file.data.source = '/folder-a/node_modules/independent-dependency-note.md'
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) =>
+      options.includeRoots && !options.leafOnly ? [root, file] : [file]
+    )
+    const handler = createReindexSubtreeJobHandler(
+      knowledgeLockManager as never,
+      ingestionService,
+      new FileProcessingWaitManager()
+    )
+
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: [root.id] }))).rejects.toThrow(
+      expect.objectContaining({
+        code: ErrorCode.VALIDATION_ERROR,
+        message: expect.stringContaining('independently added documents')
+      })
+    )
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
+    expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+    expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+    expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalled()
+    expect(scheduleItemMock).not.toHaveBeenCalled()
+  })
 
   it('rechecks a note added between activation and the reset lock', async () => {
     const root = createDirectoryItem('dir-1')
