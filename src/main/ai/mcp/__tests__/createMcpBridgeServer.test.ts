@@ -126,6 +126,19 @@ describe('createMcpBridgeServer', () => {
     ])
   })
 
+  it.each([null, 'Use the document URI.'])(
+    'sends the captured instructions at bridge initialization (%s)',
+    async (instructions) => {
+      mocks.getConnectedServerInstructions.mockReturnValue({ text: 'Use the title instead.' })
+      const client = await connectClient(createMcpBridgeServer('server-1', undefined, { instructions }))
+      try {
+        expect(client.getInstructions()).toBe(instructions ?? undefined)
+      } finally {
+        await client.close()
+      }
+    }
+  )
+
   it('exposes upstream instructions to the real Claude-compatible client', async () => {
     mocks.getConnectedServerInstructions.mockReturnValue({ text: 'Use the document URI, not its title.' })
     const client = await connectClient(createMcpBridgeServer('server-1'))

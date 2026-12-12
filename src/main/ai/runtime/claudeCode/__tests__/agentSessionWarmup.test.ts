@@ -2315,7 +2315,8 @@ describe('deriveConnectionConfig', () => {
       truncated: false
     })
     const instructionsArrived = await deriveSignature()
-    expect(instructionsArrived.rebuildSignature).not.toBe(mcpDefinitionChanged.rebuildSignature)
+    expect(instructionsArrived.rebuildSignature).toBe(mcpDefinitionChanged.rebuildSignature)
+    expect((await deriveSignature()).rebuildSignature).toBe(instructionsArrived.rebuildSignature)
   })
 
   it('fingerprints knowledge-base bindings as a set', async () => {

@@ -125,7 +125,8 @@ function gatewayBypassRule(route: Pick<ClaudeCodeRouteFacts, 'branch' | 'baseUrl
 
 interface ConnectionMaterializationFacts {
   route: ClaudeCodeRouteFacts
-  mcp: unknown[]
+  mcpServerSnapshots: McpServerSnapshotMap
+  mcpInstructionSnapshots: ReadonlyMap<string, string>
   skills: string[]
   skillRoots: string[]
   notificationContext: AgentNotificationContext
@@ -287,6 +288,7 @@ export interface ConnectionConfig {
   rebuildSignature: string
   /** Per-field hashes used only to identify which spawn-frozen facts caused a rebuild. */
   rebuildFactFingerprints: Readonly<Record<string, string>>
+  mcpInstructionFingerprints?: Readonly<Record<string, string>>
   live: {
     toolPolicy: ToolPolicyFacts
   }
@@ -432,6 +434,7 @@ async function deriveConnectionConfigFromSnapshot(
     materialized ?? (await buildClaudeSkillScope(agent, cwd, notificationContext.sourceChannel !== null))
   const proxyEnvironmentFingerprint =
     materialized?.proxyEnvironmentFingerprint ?? (await deriveAgentProxyEnvironmentFingerprint(agent, routeFacts))
+  const mcpServerSnapshots = materialized?.mcpServerSnapshots ?? captureMcpServerSnapshots(agent.mcps)
   const rebuildFacts = {
     promptSuggestions: !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled'),
     modelId: uniqueModelId,
@@ -475,7 +478,7 @@ async function deriveConnectionConfigFromSnapshot(
     disabledTools: [...(agent.disabledTools ?? [])].sort(),
     hideFileWriteTools: agent.configuration?.permission_mode === 'plan',
     knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
-    mcp: materialized?.mcp ?? deriveMcpDefinitionFacts(agent.mcps),
+    mcp: deriveMcpDefinitionFacts(agent.mcps, mcpServerSnapshots),
     notificationContext
   }
   const rebuildFactFingerprints = Object.fromEntries(
@@ -490,6 +493,11 @@ async function deriveConnectionConfigFromSnapshot(
   return {
     rebuildSignature: createHash('sha256').update(JSON.stringify(rebuildFacts)).digest('hex'),
     rebuildFactFingerprints,
+    mcpInstructionFingerprints: Object.fromEntries(
+      [...(materialized?.mcpInstructionSnapshots ?? captureMcpInstructionSnapshots(mcpServerSnapshots))].map(
+        ([id, text]) => [id, createHash('sha256').update(text).digest('hex')]
+      )
+    ),
     live: {
       toolPolicy: {
         permissionMode: agent.configuration?.permission_mode ?? null,
@@ -500,16 +508,14 @@ async function deriveConnectionConfigFromSnapshot(
   }
 }
 
-/** Server definitions and connected metadata; never starts client connections. */
-function deriveMcpDefinitionFacts(mcpIds: string[] | null | undefined, snapshots?: McpServerSnapshotMap): unknown[] {
+function deriveMcpDefinitionFacts(mcpIds: string[] | null | undefined, snapshots: McpServerSnapshotMap): unknown[] {
   return [...(mcpIds ?? [])].sort().map((mcpId) => {
-    const server = snapshots ? snapshots.get(mcpId) : mcpServerService.findByIdOrName(mcpId)
+    const server = snapshots.get(mcpId)
     if (!server) return { mcpId, missing: true }
     return {
       mcpId,
       id: server.id,
       name: server.name,
-      instructions: application.get('McpRuntimeService').getConnectedServerInstructions(server.id) ?? null,
       type: server.type,
       command: server.command ?? null,
       args: server.args ?? null,
@@ -518,6 +524,16 @@ function deriveMcpDefinitionFacts(mcpIds: string[] | null | undefined, snapshots
       headers: Object.entries(server.headers ?? {}).sort(([a], [b]) => a.localeCompare(b))
     }
   })
+}
+
+function captureMcpInstructionSnapshots(snapshots: McpServerSnapshotMap): ReadonlyMap<string, string> {
+  const instructionsById = new Map<string, string>()
+  for (const server of snapshots.values()) {
+    if (!server || instructionsById.has(server.id)) continue
+    const instructions = application.get('McpRuntimeService').getConnectedServerInstructions(server.id)?.text
+    if (instructions) instructionsById.set(server.id, instructions)
+  }
+  return instructionsById
 }
 
 function captureMcpServerSnapshots(mcpIds: string[] | null | undefined): McpServerSnapshotMap {
@@ -603,6 +619,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       : effectiveResume) ?? undefined
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const promptModelName = resolvePromptModelName(uniqueModelId, agent)
+  const mcpInstructionSnapshots = captureMcpInstructionSnapshots(mcpServerSnapshots)
   const settings = mergeRuntimeSettings(
     await buildClaudeCodeSessionSettings(
       session,
@@ -613,6 +630,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
         maxOutputTokens,
         lastAgentSessionId: resumeSessionId,
         mcpServerSnapshots,
+        mcpInstructionSnapshots,
         linkedChannelSnapshot,
         notificationContext,
         knowledgeBaseIds: selectedKnowledgeBaseIds,
@@ -641,7 +659,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     selectedKnowledgeBaseIds,
     {
       route: toConnectionRouteFacts(route),
-      mcp: deriveMcpDefinitionFacts(agent.mcps, mcpServerSnapshots),
+      mcpServerSnapshots,
+      mcpInstructionSnapshots,
       skills: settings.skills ?? [],
       // Agent data is the first additional directory; the remaining entries are the skill scope.
       skillRoots: settings.additionalDirectories?.slice(1) ?? [],
@@ -1009,6 +1028,7 @@ export async function buildClaudeCodeWarmQueryRequestForAgentSession(
     options: request.options,
     initializeTimeoutMs: request.initializeTimeoutMs,
     connectionRebuildSignature: request.connectionConfig.rebuildSignature,
+    mcpInstructionFingerprints: request.connectionConfig.mcpInstructionFingerprints,
     credentialsFingerprint: request.credentialsFingerprint,
     usageCapture: request.usageCapture,
     knowledgeBaseIds: request.knowledgeBaseIds,
