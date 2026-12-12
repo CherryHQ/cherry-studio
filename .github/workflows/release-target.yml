@@ -154,7 +154,7 @@ jobs:
 
       - name: Enable Linux ARM64 addon builds
         if: fromJSON(inputs.target).platform == 'linux' && fromJSON(inputs.target).arch == 'arm64'
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
         with:
           platforms: arm64
 
