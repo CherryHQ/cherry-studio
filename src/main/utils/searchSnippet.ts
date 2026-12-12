@@ -7,7 +7,7 @@ const SEARCH_SNIPPET_LINE_FRAGMENT_RADIUS = 40
 const SEARCH_SNIPPET_MAX_LINE_FRAGMENTS = 3
 
 const HTML_COMMENT_OUTSIDE_CODE_REGEX =
-  /^[ ]{0,3}(`{3,})[^`\r\n]*\r?\n[\s\S]*?(?:^[ ]{0,3}\1`*[ \t]*(?=\r?$)|(?![\s\S]))|(?<!`)(`+)(?!`)[^\r\n]*?(?<!`)\2(?!`)|<!--(?:>|->|[\s\S]*?--!?>)/gm
+  /^[ ]{0,3}(`{3,})[^`\r\n]*(?:\r\n?|\n)[\s\S]*?(?:^[ ]{0,3}\1`*[ \t]*(?=\r?$)|(?![\s\S]))|\\.|(`+)(?!`)[^\r\n]*?(?<!`)\2(?!`)|(`+)(?!`)|<!--(?:>|->|[\s\S]*?--!?>)/gm
 
 // Strip closed HTML comments outside code spans/fences first so internal `>` or
 // unmatched delimiters cannot leak, while an unclosed `<!--` in code cannot eat later text.

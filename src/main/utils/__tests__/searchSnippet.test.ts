@@ -198,6 +198,75 @@ describe('searchSnippet', () => {
     expect(stripMarkdownFormatting(text)).toBe('\n//  0 and FenceNeedle > 10 -->\n\n\n\nPublic')
   })
 
+  it('U22 keeps visible prose after an escaped backtick and an inline code opener', () => {
+    const text = 'Write \\` as a literal and `<!--` when x > 0. Public status is ready. <!-- internal -->'
+
+    expect(buildSearchSnippet(text, ['Public'], 'substring')).toBe(
+      'Write \\ as a literal and  0. Public status is ready. '
+    )
+  })
+
+  it('U23 keeps comparison text after an escaped comment opener', () => {
+    const text = '\\<!-- progress > 0 and VisibleNeedle > 10 -->'
+
+    expect(buildSearchSnippet(text, ['VisibleNeedle'], 'substring')).toBe('\\ 0 and VisibleNeedle > 10 -->')
+  })
+
+  it('U24 keeps comparison text in a bare-CR fence', () => {
+    const text = ['```js', '<!-- progress > 0 and FenceNeedle > 10 -->', '```'].join('\r')
+
+    expect(buildSearchSnippet(text, ['FenceNeedle'], 'substring')).toBe('js\n 0 and FenceNeedle > 10 -->\n')
+  })
+
+  it('U25 strips a real comment after an inline code span', () => {
+    const text = '`code` <!-- hidden > 0 --> visible'
+
+    expect(buildSearchSnippet(text, ['visible'], 'substring')).toBe('code  visible')
+  })
+
+  it('U26 strips a comment after an escaped backslash', () => {
+    const text = 'Path separator \\\\<!-- h > 0 and HiddenNeedle > 10 --> is literal.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Path separator \\\\ is literal.')
+  })
+
+  it('U27 keeps visible prose after an inline code opener preceded by an escaped backslash', () => {
+    const text = 'Write \\\\`<!--` when x > 0. Public status is ready. <!-- internal -->'
+    const stripped = stripMarkdownFormatting(text)
+
+    expect(stripped).toContain('Public status is ready.')
+    expect(stripped).not.toContain('-->')
+  })
+
+  it('U28 keeps visible prose when inline code opens immediately after an escaped backtick', () => {
+    const text = 'Write \\``<!--` when x > 0. Public status is ready. <!-- internal -->'
+    const stripped = stripMarkdownFormatting(text)
+
+    expect(stripped).toContain('Public status is ready.')
+    expect(stripped).not.toContain('-->')
+  })
+
+  it('U29 preserves an escaped backslash in plain text', () => {
+    const text = 'path \\\\ server'
+
+    expect(stripMarkdownFormatting(text)).toBe(text)
+  })
+
+  it('U30 keeps visible prose after an unmatched double-backtick run and inline code', () => {
+    const text =
+      'The double-backtick delimiter (``) lets you write `<!--` when x > 0. Public status is ready. <!-- internal -->'
+    const stripped = stripMarkdownFormatting(text)
+
+    expect(stripped).toContain('Public status is ready.')
+    expect(stripped).not.toContain('-->')
+  })
+
+  it('U31 keeps surrounding text intact when stripping double backticks without a comment', () => {
+    const text = 'a `` b `` c'
+
+    expect(stripMarkdownFormatting(text)).toBe('a  b  c')
+  })
+
   it('fragments long lines around search matches', () => {
     const line = `${'a'.repeat(90)}needle${'b'.repeat(90)}target${'c'.repeat(90)}`
 
