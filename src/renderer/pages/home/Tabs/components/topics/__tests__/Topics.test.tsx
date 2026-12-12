@@ -28,6 +28,13 @@ await vi.hoisted(async () => {
 
   vi.doMock('@cherrystudio/ui', () => ({
     ...mockedUi,
+    Dialog: actual.Dialog,
+    DialogContent: actual.DialogContent,
+    DialogFooter: actual.DialogFooter,
+    DialogHeader: actual.DialogHeader,
+    DialogTitle: actual.DialogTitle,
+    FieldError: actual.FieldError,
+    Input: actual.Input,
     DropdownMenu: actual.DropdownMenu,
     DropdownMenuContent: actual.DropdownMenuContent,
     DropdownMenuItem: actual.DropdownMenuItem,
@@ -391,6 +398,8 @@ vi.mock('react-i18next', () => ({
           return 'Conversations in this group will not be deleted.'
         if (key === 'chat.list.custom_groups.error.assign_failed_after_create')
           return `Group "${options?.name ?? ''}" created, assign failed`
+        if (key === 'common.group.name_max_length') return `Group name must be ${options?.max} characters or fewer`
+        if (key === 'chat.list.custom_groups.error.rename_failed') return 'Failed to rename group'
         if (key === 'common.group.create') return 'New Group'
         if (key === 'common.add') return 'Add'
         if (key === 'assistants.groups.create') return 'New Group'
@@ -4768,6 +4777,56 @@ describe('Topics', () => {
       }
     )
 
+    it('keeps custom group rename open on invalid input and write failure, then saves on retry', async () => {
+      const user = userEvent.setup()
+      const groupId = '103e4567-e89b-42d3-a456-426614174000'
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
+      groupReorderMocks.topicGroups = [{ ...TOPIC_GROUP_A, id: groupId }]
+      renderTopicList()
+
+      const groupHeader = screen
+        .getAllByRole('button', { name: 'Focus Group' })
+        .find((element) => element.hasAttribute('aria-expanded'))!
+        .closest('div')!
+      await user.click(within(groupHeader).getByRole('button', { name: 'More' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Rename Group' })
+      const input = within(dialog).getByRole('textbox')
+      const save = within(dialog).getByRole('button', { name: 'Save' })
+      const validName = 'A'.repeat(64)
+      const longName = validName + 'A'
+      await user.clear(input)
+      await user.paste(longName)
+      await user.click(save)
+      expect(groupReorderMocks.updateGroup).toHaveBeenCalledTimes(0)
+      await user.click(save)
+      expect(groupReorderMocks.updateGroup).toHaveBeenCalledTimes(0)
+      await user.click(input)
+      await user.keyboard('{Enter}')
+
+      expect(groupReorderMocks.updateGroup).toHaveBeenCalledTimes(0)
+      expect(dialog).toBeInTheDocument()
+      expect(input).toHaveValue(longName)
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('Group name must be 64 characters or fewer')
+      expect(toast.error).not.toHaveBeenCalled()
+
+      groupReorderMocks.updateGroup.mockRejectedValueOnce(new Error(`Validation failed in PATCH /groups/${groupId}`))
+      await user.keyboard('{End}{Backspace}')
+      await user.click(save)
+
+      const request = { params: { id: groupId }, body: { name: validName } }
+      expect(groupReorderMocks.updateGroup).toHaveBeenCalledExactlyOnceWith(request)
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to rename group')
+      expect(dialog).toBeInTheDocument()
+      expect(input).toHaveValue(validName)
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+
+      await user.click(save)
+
+      expect(groupReorderMocks.updateGroup).toHaveBeenNthCalledWith(2, request)
+      await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    })
+
     it('creates, renames, deletes custom groups, and moves topics via context menu', async () => {
       const user = userEvent.setup()
       MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
@@ -4846,6 +4905,7 @@ describe('Topics', () => {
           params: { id: TOPIC_GROUP_A.id }
         })
       )
+      await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('Deleted'))
 
       // Context menu Move to Group on regular topic + Remove from Group on grouped topic + New Group
       fireEvent.contextMenu(getByRowText('Regular topic'))

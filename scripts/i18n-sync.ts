@@ -1,16 +1,19 @@
 import * as fs from 'fs'
 import * as path from 'path'
 
+import { discoverPluginLocaleDirectories } from './i18n-check-values'
 import { type LocaleKeySpec, localeKeySpec } from './i18n-plurals'
 import { sortedObjectByKeys } from './sort'
 
 const baseLocale = process.env.TRANSLATION_BASE_LOCALE ?? 'en-us'
 const baseFileName = `${baseLocale}.json`
 
+const repoRoot = path.resolve(__dirname, '..')
 const catalogDirectories = [
   path.join(__dirname, '../src/renderer/i18n/locales'),
   path.join(__dirname, '../src/main/i18n/locales'),
-  path.join(__dirname, '../packages/file-preview/src/locales')
+  path.join(__dirname, '../packages/file-preview/src/locales'),
+  ...discoverPluginLocaleDirectories(repoRoot).map((rel) => path.join(repoRoot, rel))
 ]
 
 /** Catalogs are flat: every key is a dotted path mapping straight to its translated string. */

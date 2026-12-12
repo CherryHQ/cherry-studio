@@ -127,8 +127,9 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
   const searchPath = data.path || baseDir
   const validPath = await validatePath(searchPath, baseDir)
+  let isDirectory: boolean
   try {
-    await fs.stat(validPath)
+    isDirectory = (await fs.stat(validPath)).isDirectory()
   } catch (error: unknown) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
       throw new Error(`Path not found: ${validPath}`)
@@ -149,7 +150,17 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
     'auto',
     '--max-filesize',
     String(MAX_READ_FILE_BYTES),
-    '--ignore-case',
+    '--ignore-case'
+  ]
+
+  if (data.include) {
+    for (const pat of splitIncludePatterns(data.include)) {
+      rgArgs.push('--glob', pat)
+    }
+  }
+
+  // Apply default exclusions after user includes so broad patterns like `*.ts` do not re-include them.
+  rgArgs.push(
     '--glob',
     '!.git/**',
     '--glob',
@@ -160,20 +171,18 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
     '!build/**',
     '--glob',
     '!__pycache__/**'
-  ]
-
-  if (data.include) {
-    for (const pat of splitIncludePatterns(data.include)) {
-      rgArgs.push('--glob', pat)
-    }
-  }
+  )
 
   // `--` ends ripgrep option parsing so a pattern like `--pre=<cmd>` is treated as a
   // literal search pattern instead of the preprocessor flag (arg-injection → RCE).
-  rgArgs.push('--', data.pattern, validPath)
+  rgArgs.push('--', data.pattern, isDirectory ? '.' : validPath)
 
   const binaryFileCache = new Map<string, boolean>()
-  const rg = await streamRipgrep(rgArgs, { timeoutMs: RIPGREP_TIMEOUT_MS })
+  const rg = await streamRipgrep(rgArgs, {
+    timeoutMs: RIPGREP_TIMEOUT_MS,
+    ...(isDirectory ? { cwd: validPath } : {})
+  })
+  const matchBaseDir = isDirectory ? validPath : baseDir
   let sawOutput = false
   for await (const line of rg.lines) {
     if (!line) continue
@@ -183,7 +192,7 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
     const absoluteFilePath = path.isAbsolute(parsedMatch.file)
       ? parsedMatch.file
-      : path.resolve(baseDir, parsedMatch.file)
+      : path.resolve(matchBaseDir, parsedMatch.file)
 
     // Re-validate each result to filter out symlink escapes
     try {

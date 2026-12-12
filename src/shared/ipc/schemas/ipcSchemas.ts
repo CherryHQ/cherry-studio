@@ -38,6 +38,7 @@ import { oauthRequestSchemas } from './oauth'
 import { openclawRequestSchemas } from './openclaw'
 import { ovmsRequestSchemas } from './ovms'
 import { pdfjsRequestSchemas } from './pdfjs'
+import { type PluginEventSchemas, pluginRequestSchemas } from './plugin'
 import { printRequestSchemas } from './print'
 import { profileRequestSchemas } from './profile'
 import { providerRequestSchemas } from './provider'
@@ -106,6 +107,7 @@ export const ipcRequestSchemas = {
   ...openclawRequestSchemas,
   ...ovmsRequestSchemas,
   ...pdfjsRequestSchemas,
+  ...pluginRequestSchemas,
   ...printRequestSchemas,
   ...assistantRequestSchemas,
   ...profileRequestSchemas,
@@ -151,6 +153,7 @@ export type IpcEventSchemas = AiEventSchemas &
   MiniAppEventSchemas &
   NavigationEventSchemas &
   NotificationEventSchemas &
+  PluginEventSchemas &
   QuickAssistantEventSchemas &
   ScreenshotEventSchemas &
   ScreenshotChatEventSchemas &

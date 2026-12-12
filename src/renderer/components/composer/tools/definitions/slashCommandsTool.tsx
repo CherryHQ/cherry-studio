@@ -24,9 +24,9 @@ import type { ComposerToolLauncher } from '@renderer/components/composer/toolLau
 import { defineTool, TopicType } from '@renderer/components/composer/tools/types'
 import { type QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { findLocalPlanModeOption } from '@renderer/utils/agent/localAgentLabels'
-import { getLocalAgentPreset, type LocalAgentSlashCommandIcon } from '@shared/ai/localAgent'
 
 import { getBuiltinSlashCommands } from './agentSlashCommands'
+import { getLocalAgentSlashCommandUi, type LocalAgentSlashCommandIcon } from './localAgentSlashCommandPresentations'
 
 const SLASH_COMMAND_DESCRIPTION_KEYS: Record<string, string> = {
   '/clear': 'chat.input.slash_commands.commands.clear',
@@ -116,7 +116,7 @@ const slashCommandsTool = defineTool({
       createItems: (context) => {
         const { session, actions, t } = context
         const slashCommandsLabel = t('chat.input.slash_commands.title')
-        const slashCommandUi = getLocalAgentPreset(session?.localPermission?.presetId)?.slashCommandUi
+        const slashCommandUi = getLocalAgentSlashCommandUi(session?.localPermission?.presetId)
         const hidePlanInRoot =
           slashCommandUi?.hidePlanWhenModeTogglePresent === true &&
           Boolean(findLocalPlanModeOption(session?.localPermission?.mode))

@@ -248,7 +248,9 @@ export default defineConfig({
         ['cherry-avatar', 'src'],
         ['remote-protocol', 'tests'],
         ['remote-transport', 'tests'],
-        ['gen-ui-protocol', 'tests']
+        ['gen-ui-protocol', 'tests'],
+        ['protocol', 'tests'],
+        ['plugin-sdk', 'tests']
       ].map(([name, directory]) => ({
         extends: true as const,
         test: {
