@@ -34,6 +34,7 @@ export interface SidebarProps {
   userAction?: SidebarFooterActions
   onHoverChange?: (visible: boolean) => void
   onResizePreview?: (width: number | null) => void
+  onResizeCollapse?: (previousWidth: number) => void
   onSearchClick?: () => void
   onExtensionsClick?: () => void
   renderUserTrigger?: (trigger: React.ReactElement) => React.ReactElement
@@ -56,6 +57,7 @@ export function Sidebar({
   userAction,
   onHoverChange,
   onResizePreview,
+  onResizeCollapse,
   onSearchClick,
   onExtensionsClick,
   renderUserTrigger,
@@ -64,7 +66,7 @@ export function Sidebar({
 }: SidebarProps) {
   const isMacTransparentWindow = useMacTransparentWindow()
   const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
-  const { sidebarRef, startResizing } = useSidebarResize(width, setWidth, onResizePreview)
+  const { sidebarRef, startResizing } = useSidebarResize(width, setWidth, onResizePreview, onResizeCollapse)
   const { isPresent: floatingPresent } = useExitPresence(
     isFloating && floatingOpen ? true : null,
     FLOATING_SIDEBAR_ANIMATION_MS

@@ -76,6 +76,7 @@ export default function Sidebar({
   const navigation = useSidebarNavigationSnapshot()
 
   const [sidebarWidth, setSidebarWidth] = usePersistCache('ui.sidebar.width')
+  const [, setLastVisibleWidth] = usePersistCache('ui.sidebar.last_visible_width')
   const [previewSidebarWidth, setPreviewSidebarWidth] = useState<number | null>(null)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [hoverVisible, setHoverVisible] = useState(false)
@@ -269,6 +270,7 @@ export default function Sidebar({
           setWidth={setSidebarWidth}
           onHoverChange={setHoverVisible}
           onResizePreview={setPreviewSidebarWidth}
+          onResizeCollapse={setLastVisibleWidth}
           {...sidebarProps}
         />
         {layout === 'hidden' && (
