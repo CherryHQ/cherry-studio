@@ -14,6 +14,7 @@ import type { LanguageModelMiddleware } from 'ai'
 import * as z from 'zod'
 
 import { definePlugin } from '@cherrystudio/ai-core'
+import { openAIResponsesAudioRejection } from '@shared/ai/nativeAudio'
 
 import type { RequestFeature } from '../feature'
 import { supportsOpenAIResponsesMedia } from '../nativeFileSupport'
@@ -29,11 +30,28 @@ export function createOpenAIVideoMiddleware(settings: OpenAIProviderSettings): L
   return {
     specificationVersion: 'v3',
     transformParams: async ({ params }) => {
+      const hasVideo = params.prompt.some(
+        (message) =>
+          message.role === 'user' &&
+          message.content.some((part) => part.type === 'file' && part.mediaType.startsWith('video/'))
+      )
+      if (hasVideo && params.tools?.some((tool) => tool.type === 'function' && tool.name === 'video_read')) {
+        throw new Error('video_read tool conflict: native video requires the OpenAI hosted tool')
+      }
       const prompt = await Promise.all(
         params.prompt.map(async (message) => {
           if (message.role !== 'user') return message
           const content = await Promise.all(
             message.content.map(async (part) => {
+              if (part.type === 'file' && part.mediaType.startsWith('audio/') && !(part.data instanceof URL)) {
+                const encodedBytes =
+                  typeof part.data === 'string' ? part.data.length : 4 * Math.ceil(part.data.byteLength / 3)
+                const reason = openAIResponsesAudioRejection(
+                  part.mediaType,
+                  encodedBytes + `data:${part.mediaType};base64,`.length
+                )
+                if (reason) return { type: 'text' as const, text: `[audio attachment omitted: ${reason}]` }
+              }
               if (part.type !== 'file' || !part.mediaType.startsWith('video/')) return part
               if (typeof part.data === 'string' && part.data.startsWith('file-')) return part
               if (part.data instanceof URL) {
@@ -100,12 +118,7 @@ export const openaiVideoFeature: RequestFeature = {
       aiSdkProviderId: scope.aiSdkProviderId,
       runtimeProviderId: scope.sdkConfig.providerId,
       endpointType: scope.endpointType
-    }) &&
-    Boolean(
-      scope.request.messages?.some((message) =>
-        message.parts.some((part) => part.type === 'file' && part.mediaType.startsWith('video/'))
-      )
-    ),
+    }),
   contributeModelAdapters: (scope) => [
     definePlugin({
       name: 'openai-video',
@@ -117,7 +130,7 @@ export const openaiVideoFeature: RequestFeature = {
       },
       transformParams: (params) => ({
         ...params,
-        tools: { ...params.tools, video_read: openai.tools.videoRead({ execution: 'server' }) }
+        tools: { video_read: openai.tools.videoRead({ execution: 'server' }), ...params.tools }
       })
     })
   ]

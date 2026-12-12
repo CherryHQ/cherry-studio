@@ -71,6 +71,11 @@ export default defineProvider({
   modelsDevProvider: 'openrouter',
   standaloneModelIds: ['gpt-5-4-image-2'],
   modelTemplates: [
+    {
+      modelId: 'gpt-6-3-astra',
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image', 'audio']
+    },
     // OpenRouter owns this moving router alias; DeepSeek does not publish it as
     // a model. Actual usage cost is authoritative, so omit a static alias price.
     { modelId: 'deepseek-v4-flash-latest', name: 'DeepSeek V4 Flash Latest', pricing: undefined },

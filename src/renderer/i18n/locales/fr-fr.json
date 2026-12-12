@@ -1006,6 +1006,7 @@
   "chat.input.tools.reveal_in_file_manager": "Afficher dans le gestionnaire de fichiers",
   "chat.input.tools.reveal_in_finder": "Afficher dans le Finder",
   "chat.input.translating": "Traduction en cours...",
+  "chat.input.unsupported_audio_file": "Ce modèle accepte les fichiers audio MP3, WAV ou OGG de moins de 37,5 MiB avant encodage. Choisissez un fichier compatible plus petit.",
   "chat.input.upload.attachment": "Télécharger la pièce jointe",
   "chat.input.upload.document_only": "Documents uniquement",
   "chat.input.upload.image_not_supported": "Ce modèle ne prend pas en charge le téléchargement d'images. Documents uniquement.",

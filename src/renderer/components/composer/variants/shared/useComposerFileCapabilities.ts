@@ -1,6 +1,11 @@
 import { useMemo } from 'react'
 
 import { anyFileExt } from '@renderer/utils/file'
+import {
+  acceptsOpenAIResponsesAudioFile,
+  OPENAI_RESPONSES_AUDIO_EXTENSIONS,
+  usesOpenAIResponsesAudio
+} from '@shared/ai/nativeAudio'
 import type { Model } from '@shared/data/types/model'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 import { isAudioModel, isVideoModel } from '@shared/utils/model'
@@ -9,6 +14,7 @@ export interface ComposerFileCapabilities {
   canAddImageFile: boolean
   canAddTextFile: boolean
   supportedExts: string[]
+  acceptsFile: (file: { ext: string; size: number }) => boolean
 }
 
 interface ComposerFileCapabilitiesArgs {
@@ -63,6 +69,7 @@ export function useComposerFileCapabilities(
       // The modality lists stay for callers that read them as a catalog (dialog
       // filters, image-paste detection); `anyFileExt` is what lifts the filter.
       return {
+        acceptsFile: () => enabled,
         canAddImageFile: enabled,
         canAddTextFile: enabled,
         supportedExts: enabled ? [...ALL_FILE_EXTS, anyFileExt] : []
@@ -71,14 +78,20 @@ export function useComposerFileCapabilities(
 
     const supports = (predicate: (model: Model) => boolean) =>
       models.length > 0 ? models.every(predicate) : fallbackModel ? predicate(fallbackModel) : false
+    const selectedModels = models.length ? models : fallbackModel ? [fallbackModel] : []
+    const restrictedAudio = selectedModels.some(usesOpenAIResponsesAudio)
     const audio = supports(MEDIA_INPUT_PREDICATES.audio)
     const video = supports(MEDIA_INPUT_PREDICATES.video)
     return {
+      acceptsFile: (file) =>
+        !restrictedAudio ||
+        !audioExts.includes(file.ext.toLowerCase()) ||
+        acceptsOpenAIResponsesAudioFile(file.ext, file.size),
       canAddImageFile: true,
       canAddTextFile: true,
       supportedExts: [
         ...imageExts,
-        ...(audio ? audioExts : []),
+        ...(audio ? (restrictedAudio ? OPENAI_RESPONSES_AUDIO_EXTENSIONS : audioExts) : []),
         ...(video ? videoExts : []),
         ...documentExts,
         ...textExts

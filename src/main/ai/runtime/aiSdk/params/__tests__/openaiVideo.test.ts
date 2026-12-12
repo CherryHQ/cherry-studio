@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { createOpenAI, openai, type OpenAIProviderSettings } from '@ai-sdk/openai'
-import { generateText, streamText, type ModelMessage, wrapLanguageModel } from 'ai'
+import { generateText, streamText, tool, jsonSchema, type ModelMessage, wrapLanguageModel } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createOpenAIVideoMiddleware } from '../features/openaiVideo'
@@ -46,6 +46,49 @@ function setup(fetch: typeof globalThis.fetch) {
 const tools = { video_read: openai.tools.videoRead({ execution: 'server' }) }
 
 describe('OpenAI native media wire contract', () => {
+  it('rejects caller video_read functions before uploading', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    await expect(
+      generateText({
+        model: setup(fetch),
+        messages: videoMessages,
+        maxRetries: 0,
+        tools: { video_read: tool({ inputSchema: jsonSchema({ type: 'object', properties: {} }) }) }
+      })
+    ).rejects.toThrow(/video_read.*conflict/i)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['audio/aac', 'audio/flac', 'audio/wav'])(
+    'omits incompatible %s before the serving adapter serializes it',
+    async (mediaType) => {
+      let body: any
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+        body = JSON.parse(init!.body as string)
+        return completion()
+      })
+      await generateText({
+        model: setup(fetch),
+        maxRetries: 0,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'file', mediaType, data: mediaType === 'audio/wav' ? Buffer.alloc(40 * 1024 * 1024) : audio },
+              { type: 'text', text: 'Continue' }
+            ]
+          }
+        ]
+      })
+      expect(body.input[0].content[0]).toMatchObject({
+        type: 'input_text',
+        text: expect.stringMatching(/audio.*omitted/)
+      })
+      expect(body.input[0].content[1]).toMatchObject({ type: 'input_text', text: 'Continue' })
+      expect(fetch).toHaveBeenCalledTimes(1)
+    }
+  )
+
   it('sends the original WAV as native audio without uploading or transcribing it', async () => {
     let body: any
     const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {

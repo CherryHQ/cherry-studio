@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createAzure } from '@ai-sdk/azure'
@@ -20,6 +20,7 @@ import {
   streamText
 } from '@cherrystudio/ai-core'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -629,68 +630,102 @@ describe('buildAgentParams provider resolution', () => {
     expect(result.options.providerOptions).toBeUndefined()
   })
 
-  it('connects Astra video attachments to the upload and native tool through the agent builder', async () => {
-    const sent: any[] = []
-    const video = readFileSync(path.resolve('scripts/e2e/regression/fixtures/media/sample-5s.mp4'))
-    resolveProviderAiSdkConfigMock.mockResolvedValue({
-      config: {
-        providerId: 'openai',
-        providerSettings: {
-          apiKey: 'test-key',
-          baseURL: 'https://astra.test/v1',
-          fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
-            if (String(url).endsWith('/files')) return Response.json({ id: 'file-astra' })
-            sent.push(JSON.parse(String(init?.body)))
-            return Response.json({
-              id: 'resp_astra',
-              created_at: 0,
-              model: 'gpt-6.3-astra',
-              status: 'completed',
-              output: [],
-              usage: { input_tokens: 1, output_tokens: 1 }
-            })
+  it.each(['video/mp4', 'application/octet-stream', 'caller-tool-collision'])(
+    'connects Astra %s attachments to upload after materialization',
+    async (mediaType) => {
+      const sent: any[] = []
+      let uploads = 0
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: {
+          providerId: 'openai',
+          providerSettings: {
+            apiKey: 'test-key',
+            baseURL: 'https://astra.test/v1',
+            fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
+              if (String(url).endsWith('/files')) {
+                uploads++
+                return Response.json({ id: 'file-astra' })
+              }
+              sent.push(JSON.parse(String(init?.body)))
+              return Response.json({
+                id: 'resp_astra',
+                created_at: 0,
+                model: 'gpt-6.3-astra',
+                status: 'completed',
+                output: [],
+                usage: { input_tokens: 1, output_tokens: 1 }
+              })
+            }
           }
+        },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const params = await buildAgentParams({
+        request: {
+          conversation: CONVERSATION,
+          messages: [
+            {
+              id: 'video-message',
+              role: 'user',
+              parts: [
+                {
+                  type: 'file',
+                  mediaType,
+                  url: pathToFileURL(path.resolve('scripts/e2e/regression/fixtures/media/sample-5s.mp4')).href
+                }
+              ]
+            }
+          ]
+        },
+        signal: undefined,
+        provider: makeProvider({ id: 'openai', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES }),
+        model: makeModel({
+          apiModelId: 'gpt-6.3-astra',
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+          inputModalities: ['text', 'image', 'audio', 'video']
+        })
+      })
+      expect(params.nativeFileSupport).toMatchObject({ audio: true, video: true })
+      const agent = await createAgent<AppProviderSettingsMap>({
+        providerId: params.sdkConfig.providerId,
+        providerSettings: params.sdkConfig.providerSettings,
+        modelId: params.sdkConfig.modelId,
+        plugins: params.plugins,
+        agentSettings: {
+          providerOptions: params.options.providerOptions,
+          tools: mediaType === 'caller-tool-collision' ? { video_read: { inputSchema: z.object({}) } } : params.tools,
+          maxRetries: 0
         }
-      },
-      credentialReceipt: { attribution: 'unknown' }
-    })
-    const params = await buildAgentParams({
-      request: {
-        conversation: CONVERSATION,
+      })
+      const materialized = await materializeNativeFilePart({
+        type: 'file',
+        mediaType,
+        url: pathToFileURL(path.resolve('scripts/e2e/regression/fixtures/media/sample-5s.mp4')).href
+      })
+      expect(materialized?.mediaType).toBe('video/mp4')
+      const generation = agent.generate({
         messages: [
           {
-            id: 'video-message',
             role: 'user',
-            parts: [{ type: 'file', mediaType: 'video/mp4', url: `data:video/mp4;base64,${video.toString('base64')}` }]
+            content: [{ type: 'file', mediaType: materialized!.mediaType, data: new URL(materialized!.url) }]
           }
         ]
-      },
-      signal: undefined,
-      provider: makeProvider({ id: 'openai', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES }),
-      model: makeModel({
-        apiModelId: 'gpt-6.3-astra',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
-        inputModalities: ['text', 'image', 'audio', 'video']
       })
-    })
-    expect(params.nativeFileSupport).toMatchObject({ audio: true, video: true })
-    const agent = await createAgent<AppProviderSettingsMap>({
-      providerId: params.sdkConfig.providerId,
-      providerSettings: params.sdkConfig.providerSettings,
-      modelId: params.sdkConfig.modelId,
-      plugins: params.plugins,
-      agentSettings: { providerOptions: params.options.providerOptions, tools: params.tools, maxRetries: 0 }
-    })
-    await agent.generate({
-      messages: [{ role: 'user', content: [{ type: 'file', mediaType: 'video/mp4', data: video }] }]
-    })
-    expect(sent[0].input[0].content[0]).toEqual({
-      type: 'input_video_reference',
-      execution: 'server',
-      file_id: 'file-astra'
-    })
-    expect(sent[0].tools).toContainEqual({ type: 'video_read', execution: 'server' })
-  })
+      if (mediaType === 'caller-tool-collision') {
+        await expect(generation).rejects.toThrow(/video_read.*conflict/i)
+        expect(uploads).toBe(0)
+        expect(sent).toHaveLength(0)
+        return
+      }
+      await generation
+      expect(sent[0].input[0].content[0]).toEqual({
+        type: 'input_video_reference',
+        execution: 'server',
+        file_id: 'file-astra'
+      })
+      expect(sent[0].tools).toContainEqual({ type: 'video_read', execution: 'server' })
+    }
+  )
 
   it('uses the resolved Vertex MaaS adapter, wire profile, and provider-options namespace', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({

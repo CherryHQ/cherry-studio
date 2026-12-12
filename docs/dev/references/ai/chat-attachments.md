@@ -58,7 +58,15 @@ Decided per file part in `prepareChatMessages`
   Uploads reuse the request credentials and transport, are deduplicated within
   the request, and expire after 24 hours. Local attachments remain unchanged;
   later turns upload from those attachments again. Upload errors or cancellation
-  stop generation. Subscription Codex routes retain text/image input only.
+  stop generation. The adapter inspects materialized parts, including files whose
+  original MIME was generic. A caller-owned `video_read` function causes an
+  explicit conflict error before upload; it is never overwritten.
+  Responses audio is checked against the adapter's supported MIME types and a
+  50 MiB encoded data-URL limit. Unsupported or oversized historical audio becomes
+  a readable omission note. The chat composer restricts Astra audio to MP3, WAV,
+  and OGG and checks base64 growth before accepting a send.
+  Subscription Codex routes retain text/image input only. OpenRouter Astra keeps
+  audio but excludes video; Vercel AI Gateway Astra keeps text/image only.
   Locally decoded PNG, JPEG, WebP, and GIF images with a short edge below the
   15 px attachment compatibility target are padded with opaque white before
   the request bytes leave the main process; stored FileEntry and persisted message

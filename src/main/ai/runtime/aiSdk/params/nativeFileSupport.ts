@@ -29,6 +29,7 @@ export interface NativeFileSupport {
   readonly pdf: boolean
   readonly audio: boolean
   readonly video: boolean
+  readonly audioInputPolicy?: 'openai-responses'
 }
 
 /** Resolved request routing needed to identify the actual AI SDK converter. */
@@ -168,6 +169,9 @@ export function resolveNativeFileSupport(
     ? { audio: true, video: true }
     : resolveNativeAudioVideoSupport(routing.runtimeProviderId, routing.endpointType)
   return {
+    ...(supportsOpenAIResponsesMedia(provider, model, routing)
+      ? { audioInputPolicy: 'openai-responses' as const }
+      : {}),
     image: isVisionModel(model),
     pdf: supportsNativePdf(provider, model, routing.aiSdkProviderId),
     audio: mediaSupport.audio && isAudioModel(model),

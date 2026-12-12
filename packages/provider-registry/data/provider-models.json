@@ -14690,6 +14690,10 @@
     },
     {
       "apiModelId": "openai/gpt-6.3-astra",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
       "modelId": "gpt-6-3-astra",
       "pricing": {
         "cacheRead": {
@@ -30533,6 +30537,10 @@
     },
     {
       "apiModelId": "openai/gpt-6.3-astra",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image", "audio"],
       "modelId": "gpt-6-3-astra",
       "pricing": {
         "cacheRead": {
@@ -47225,5 +47233,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "dd6da47c20943fff"
+  "version": "a3c577e8b59b9374"
 }

@@ -2,7 +2,7 @@ import { renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { anyFileExt } from '@renderer/utils/file'
-import { type Model, MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
+import { type Model, ENDPOINT_TYPE, MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
 import { audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 
 import { useComposerFileCapabilities } from '../useComposerFileCapabilities'
@@ -75,4 +75,20 @@ describe('useComposerFileCapabilities', () => {
       expect(containsAll(result.current.supportedExts, audioExts)).toBe(true)
     })
   })
+})
+
+it('restricts Astra composer formats and accounts for base64 growth without restricting agent files', () => {
+  const astra = {
+    ...model('astra', [MODEL_CAPABILITY.AUDIO_RECOGNITION]),
+    apiModelId: 'gpt-6.3-astra',
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+  }
+  const { result } = renderHook(() => useComposerFileCapabilities({ models: [astra], fallbackModel: undefined }))
+  expect(result.current.supportedExts).not.toContain('.aac')
+  expect(result.current.supportedExts).not.toContain('.flac')
+  expect(result.current.supportedExts).toContain('.wav')
+  expect(result.current.acceptsFile({ ext: '.wav', size: 40 * 1024 * 1024 })).toBe(false)
+  expect(result.current.acceptsFile({ ext: '.wav', size: 1024 })).toBe(true)
+  const { result: agent } = renderHook(() => useComposerFileCapabilities(astra))
+  expect(agent.current.acceptsFile({ ext: '.flac', size: 40 * 1024 * 1024 })).toBe(true)
 })

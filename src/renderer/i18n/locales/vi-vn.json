@@ -1006,6 +1006,7 @@
   "chat.input.tools.reveal_in_file_manager": "Hiển thị trong trình quản lý tệp",
   "chat.input.tools.reveal_in_finder": "Hiển thị trong Finder",
   "chat.input.translating": "Đang dịch...",
+  "chat.input.unsupported_audio_file": "Mô hình này hỗ trợ âm thanh MP3, WAV hoặc OGG dưới 37,5 MiB trước khi mã hóa. Hãy chọn tệp nhỏ hơn có định dạng được hỗ trợ.",
   "chat.input.upload.attachment": "Tải lên tập tin đính kèm",
   "chat.input.upload.document_only": "Chỉ tài liệu",
   "chat.input.upload.image_not_supported": "Mô hình này không hỗ trợ tải lên hình ảnh. Chỉ hỗ trợ tài liệu.",
