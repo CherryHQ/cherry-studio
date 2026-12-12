@@ -74,7 +74,7 @@ describe('delegated task card', () => {
       if (route === 'ai.agent.delegation.respond') {
         decision = input
         current.approvals = []
-        return true as never
+        return true
       }
       // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
       return structuredClone(current) as never
@@ -98,7 +98,7 @@ describe('delegated task card', () => {
       if (route === 'ai.agent.delegation.respond') {
         decision = input
         current.approvals = []
-        return true as never
+        return true
       }
       // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
       return structuredClone(current) as never
@@ -130,7 +130,7 @@ describe('delegated task card', () => {
         current.terminal = true
         current.delivery.status = 'consumed'
         current.delivery.outcome = 'interrupted'
-        return undefined as never
+        return undefined
       }
       // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
       return structuredClone(current) as never
