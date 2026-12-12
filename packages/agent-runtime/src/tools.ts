@@ -355,9 +355,12 @@ export function extractCanonicalWrittenPaths(tool: CanonicalToolCall): string[] 
         const trimmed = value?.trim()
         if (trimmed) seen.add(trimmed)
       }
-      for (const path of tool.writtenPaths ?? []) add(path)
-      for (const block of tool.blocks ?? []) {
-        if (block.type === 'diff') add(block.path)
+      if (tool.writtenPaths !== undefined) {
+        for (const path of tool.writtenPaths) add(path)
+      } else {
+        for (const block of tool.blocks ?? []) {
+          if (block.type === 'diff') add(block.path)
+        }
       }
       return Array.from(seen)
     }

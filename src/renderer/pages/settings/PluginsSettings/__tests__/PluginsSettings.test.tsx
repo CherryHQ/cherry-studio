@@ -217,7 +217,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
           generation: 2
         }
       }
-      return undefined as any
+      return undefined
     })
 
     try {
@@ -309,7 +309,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
           }
         ]
       }
-      return undefined as any
+      return undefined
     })
 
     try {
@@ -756,6 +756,65 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Alpha Toolkit' })).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Beta Utilities' })).toBeInTheDocument()
+    })
+  })
+
+  it('navigates from projected Skill and MCP rows in PluginSettingsDetail when IDs are present', async () => {
+    const registry = new UiPluginRegistry()
+    const itemWithIds = {
+      id: 'acme-tools',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled' as const,
+      runtimeState: 'active' as const,
+      generation: 1,
+      source: 'local' as const,
+      display: { displayName: 'Acme Tools', shortDescription: 'Projected components' },
+      skills: [
+        {
+          id: 'acme-lint',
+          name: 'acme-lint',
+          description: 'Run lint',
+          relativeDir: 'skills/lint',
+          installedSkillId: 'skill-row-1'
+        }
+      ],
+      mcpServers: [
+        {
+          key: 'runner',
+          name: 'Acme Runner',
+          type: 'stdio' as const,
+          command: 'node',
+          args: ['server.js'],
+          sourceFile: 'mcp.json',
+          installedServerId: 'mcp-row-1'
+        }
+      ],
+      diagnostics: []
+    }
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [itemWithIds]
+      if (route === 'plugin.settings.get') return {}
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId="acme-tools" registry={registry} />)
+
+    const skillRow = (await screen.findByText('acme-lint')).closest('[role="button"]')!
+    expect(skillRow).toBeTruthy()
+    fireEvent.click(skillRow)
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: '/settings/skills/$skillId',
+      params: { skillId: 'skill-row-1' }
+    })
+
+    const mcpRow = screen.getByText('Acme Runner').closest('[role="button"]')!
+    expect(mcpRow).toBeTruthy()
+    fireEvent.click(mcpRow)
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: '/settings/mcp/settings/$serverId',
+      params: { serverId: 'mcp-row-1' }
     })
   })
 })

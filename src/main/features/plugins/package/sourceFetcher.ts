@@ -20,7 +20,8 @@ import {
   MAX_PLUGIN_PACKAGE_FILES,
   MAX_PLUGIN_PACKAGE_SIZE,
   type PluginDirectoryLimits,
-  unwrapSingleTopLevelDir
+  unwrapSingleTopLevelDir,
+  validateArchiveUploadPayload
 } from './archive'
 import { resolveContainedLexicalPath, resolveContainedPath, sanitizeStagedPackageTree } from './containment'
 
@@ -107,17 +108,21 @@ function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
   let ref: string | undefined
   let subpath: string | undefined
 
-  if (segments[2] === 'tree' && segments.length >= 4) {
-    ref = segments[3]
-    if (segments.length > 4) {
-      subpath = segments.slice(4).join('/')
-    }
-  } else if (segments[2] === 'blob' && segments.length >= 5) {
-    // Allow pasting a link to plugin.json or SKILL.md inside a repo
-    ref = segments[3]
-    const dirSegments = segments.slice(4, -1)
-    if (dirSegments.length > 0) {
-      subpath = dirSegments.join('/')
+  if (segments.length > 2) {
+    if (segments[2] === 'tree' && segments.length >= 4) {
+      ref = segments[3]
+      if (segments.length > 4) {
+        subpath = segments.slice(4).join('/')
+      }
+    } else if (segments[2] === 'blob' && segments.length >= 5) {
+      // Allow pasting a link to plugin.json or SKILL.md inside a repo
+      ref = segments[3]
+      const dirSegments = segments.slice(4, -1)
+      if (dirSegments.length > 0) {
+        subpath = dirSegments.join('/')
+      }
+    } else {
+      return null
     }
   }
 
@@ -516,7 +521,7 @@ async function fetchRemoteUrl(
       sourceUrl: trimmed,
       commitSha: null,
       packageRoot,
-      fallbackName: path.basename(parsed.pathname, '.zip')
+      fallbackName: path.basename(parsed.pathname).replace(/\.zip$/i, '') || undefined
     }
   }
 
@@ -694,4 +699,37 @@ export async function fetchPluginSource(
   }
 
   return fetchRemoteUrl(input.target, stagingDir, signal, limits)
+}
+
+/**
+ * Stage a renderer-uploaded archive buffer (`.zip`, `.dxt`, `.mcpb`) into `stagingDir`
+ * with filename, payload size, zip-slip, folded-collision, and tree-limit checks.
+ */
+export async function fetchPluginArchiveBuffer(
+  buffer: ArrayBuffer | NodeJS.ArrayBufferView,
+  fileName: string,
+  stagingDir: string,
+  limits?: PluginFetchLimits
+): Promise<FetchedPluginSource> {
+  const fileData = validateArchiveUploadPayload(buffer, fileName, ['zip', 'dxt', 'mcpb'])
+  await fs.promises.mkdir(stagingDir, { recursive: true })
+  const safeName = path.basename(fileName)
+  const tempArchivePath = path.join(stagingDir, safeName)
+  await fs.promises.writeFile(tempArchivePath, fileData)
+  try {
+    const unpackDir = path.join(stagingDir, 'unpacked')
+    await extractPluginZip(tempArchivePath, unpackDir)
+    const packageRoot = await unwrapSingleTopLevelDir(unpackDir)
+    await sanitizeStagedPackageTree(packageRoot)
+    await assertPluginDirectoryWithinLimits(packageRoot, limits)
+    return {
+      sourceKind: 'archive',
+      sourceUrl: safeName,
+      commitSha: null,
+      packageRoot,
+      fallbackName: path.basename(safeName, path.extname(safeName)) || undefined
+    }
+  } finally {
+    await fs.promises.rm(tempArchivePath, { force: true }).catch(() => {})
+  }
 }

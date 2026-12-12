@@ -285,9 +285,16 @@ describe('skillHandlers', () => {
     getByIdMock
       .mockResolvedValueOnce({ id: 'local', folderName: 'local-skill', source: 'local' })
       .mockResolvedValueOnce({ id: 'builtin', folderName: 'builtin-skill', source: 'builtin' })
+      .mockResolvedValueOnce({
+        id: 'plugin-skill',
+        folderName: 'plugin-acme-skill',
+        source: 'plugin',
+        sourcePluginId: 'acme-tools'
+      })
     getInstalledSkillDirectoryMock
       .mockReturnValueOnce('/managed/skills/local-skill')
       .mockReturnValueOnce('/managed/skills/builtin-skill')
+      .mockReturnValueOnce('/managed/skills/plugin-acme-skill')
 
     await expect(skillHandlers['skill.folder.resolve']({ skillId: 'local' }, ctx)).resolves.toEqual({
       rootPath: '/managed/skills/local-skill',
@@ -297,6 +304,11 @@ describe('skillHandlers', () => {
       rootPath: '/managed/skills/builtin-skill',
       access: 'read_only',
       readOnlyReason: 'builtin'
+    })
+    await expect(skillHandlers['skill.folder.resolve']({ skillId: 'plugin-skill' }, ctx)).resolves.toEqual({
+      rootPath: '/managed/skills/plugin-acme-skill',
+      access: 'read_only',
+      readOnlyReason: 'plugin'
     })
   })
 

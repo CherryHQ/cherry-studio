@@ -654,18 +654,17 @@ async function buildToolPermissions(
         skillAccess && permissionMode === 'bypassPermissions'
           ? { approval: 'auto' }
           : (skillAccess ?? snapshot.resolve(toolName))
-      // PreToolUse allows guard-cleared Bash calls in `auto` mode even when snapshot.resolve('Bash')
-      // returns `prompt`; mirror that here so parked safe Bash calls settle on mode switch while
-      // preserving explicit approval holds.
-      const autoModeBashAllow =
-        toolName === 'Bash' && permissionMode === 'auto' && !shellGuard && opts.matchedAskRule === undefined
+      // Mirror PreToolUse's `auto` shell allow when snapshot.resolve() does not auto-allow shell
+      // tools, so safe Bash/PowerShell calls allow or settle on mode switch while keeping holds.
+      const autoModeShellAllow =
+        commandPolicy !== undefined && permissionMode === 'auto' && !shellGuard && opts.matchedAskRule === undefined
       // AskUserQuestion produces user-authored tool input; it is not an operation that a permission
       // mode can meaningfully approve on the user's behalf. Keep it on the response path even when
       // bypassPermissions marks every ordinary tool as auto-approved.
       if (
         toolName !== ASK_USER_QUESTION_TOOL_NAME &&
         !approvalHoldsInThisMode &&
-        (policy?.approval === 'auto' || access?.approval === 'auto' || autoModeBashAllow)
+        (policy?.approval === 'auto' || access?.approval === 'auto' || autoModeShellAllow)
       ) {
         return { kind: 'allow' as const, result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult }
       }

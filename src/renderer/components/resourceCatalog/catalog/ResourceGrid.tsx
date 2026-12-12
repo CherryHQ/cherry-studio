@@ -82,6 +82,7 @@ interface Props {
   onOpenSystemSkills?: () => void
   onCreateSkillWithAgent?: () => void
   onLaunchSkill?: (resource: ResourceItem) => void
+  onManagePlugin?: (pluginId?: string) => void
   groups: GroupItem[]
   activeGroupId: string | null
   onGroupFilter: (groupId: string | null) => void
@@ -240,6 +241,7 @@ export const ResourceGrid: FC<Props> = ({
   onOpenSystemSkills,
   onCreateSkillWithAgent,
   onLaunchSkill,
+  onManagePlugin,
   groups,
   activeGroupId,
   onGroupFilter,
@@ -593,6 +595,7 @@ export const ResourceGrid: FC<Props> = ({
               onEdit={onEdit}
               onExport={onExport}
               onLaunchSkill={onLaunchSkill}
+              onManagePlugin={onManagePlugin}
             />
           )}
         </div>
@@ -652,6 +655,7 @@ interface VirtualizedResourceGridProps {
   onEdit: (r: ResourceItem) => void
   onExport: (r: ResourceItem) => void
   onLaunchSkill?: (r: ResourceItem) => void
+  onManagePlugin?: (pluginId?: string) => void
 }
 
 function VirtualizedResourceGrid({
@@ -664,7 +668,8 @@ function VirtualizedResourceGrid({
   onDuplicate,
   onEdit,
   onExport,
-  onLaunchSkill
+  onLaunchSkill,
+  onManagePlugin
 }: VirtualizedResourceGridProps) {
   const isSkillList = variant === 'settings' && columnCount === 1 && resources[0]?.type === 'skill'
   const rows = useMemo(() => {
@@ -711,6 +716,7 @@ function VirtualizedResourceGrid({
                 onEdit={onEdit}
                 onExport={onExport}
                 onLaunchSkill={onLaunchSkill}
+                onManagePlugin={onManagePlugin}
               />
             ))}
             {isSkillList && <SettingDivider className={settingsFlatDividerClassName} />}
