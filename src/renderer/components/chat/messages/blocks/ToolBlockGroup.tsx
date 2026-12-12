@@ -18,23 +18,50 @@ import {
 } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { BeatLoader } from 'react-spinners'
 
+import { type CanonicalToolCall, getCanonicalToolDisplayTitle } from '@cherrystudio/agent-runtime/tools'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { useProjectionPart, useProjectionPartValue } from '@renderer/hooks/agent/useProjectionPart'
+import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
+import { genericCategoryIcon, getSubagentControlActionIcon, getSubagentControlActionLabelKey } from '../tools/agent'
 import MessageTools from '../tools/MessageTools'
 import { AgentToolsType } from '../tools/shared/agentToolTypes'
 import { getEffectiveStatus, type ToolStatus } from '../tools/shared/GenericTools'
 import ToolHeader, { getReadableToolActivity } from '../tools/ToolHeader'
-import { isToolPartAwaitingApproval, type ToolRenderItem, type ToolResponseLike } from '../tools/toolResponse'
+import {
+  buildToolResponseFromPart,
+  isToolPartAwaitingApproval,
+  type ToolRenderItem,
+  type ToolResponseLike
+} from '../tools/toolResponse'
 import BlockErrorFallback from './BlockErrorFallback'
-import { PartsContext, PartsProvider, usePartsMap } from './MessagePartsContext'
+import { MessageDisclosure } from './MessageDisclosure'
+import {
+  PartsContext,
+  PartsProvider,
+  ToolPartScopeProvider,
+  useMessagePartsScopeId,
+  usePartsMap
+} from './MessagePartsContext'
 import { PlaceholderShimmerText } from './PlaceholderShimmerText'
+import {
+  digestToolItems,
+  foldToolItems,
+  formatExploreFoldTitle,
+  formatToolGroupDigest,
+  getDigestEditCount,
+  getDigestReadCount,
+  getToolIntent,
+  hasToolIntent as hasToolIntentFromDigest,
+  isToolItemError,
+  type ToolGroupDigest
+} from './toolGroupDigest'
 import { useMinimumDisplayDuration } from './useMinimumDisplayDuration'
 import { useScrollAnchor } from './useScrollAnchor'
 
@@ -46,16 +73,14 @@ function isToolGroupItemCompleted(status: ToolResponseLike['status'] | undefined
 
 // Calculate actual waiting state for a tool item (not depending on hooks).
 // AI-SDK-v6 ToolUIPart state (`approval-requested`) is the sole source of truth.
-function getItemIsWaiting(item: ToolRenderItem, partsMap: Record<string, CherryMessagePart[]> | null): boolean {
+function getItemIsWaiting(item: ToolRenderItem, partsMap: MessagePartRows | null): boolean {
   if (item.toolResponse.status !== 'pending') return false
+  if (item.part && 'state' in item.part) return item.part.state === 'approval-requested'
   return isToolPartAwaitingApproval(partsMap, item.toolResponse.toolCallId)
 }
 
 // Get effective UI status for an item
-function getItemEffectiveStatus(
-  item: ToolRenderItem,
-  partsMap: Record<string, CherryMessagePart[]> | null
-): ToolStatus {
+function getItemEffectiveStatus(item: ToolRenderItem, partsMap: MessagePartRows | null): ToolStatus {
   const isWaiting = getItemIsWaiting(item, partsMap)
   return getEffectiveStatus(item.toolResponse?.status, isWaiting)
 }
@@ -63,12 +88,11 @@ function getItemEffectiveStatus(
 // ============ Sub-Components ============
 
 const LIVE_HEADER_MIN_DURATION_MS = 1200
-const TOOL_GROUP_PROGRESS_COLOR = 'var(--foreground-tertiary)'
 
 type ToolHeaderCandidate =
   | { key: string; kind: 'summary'; label: React.ReactNode }
   | { key: string; kind: 'activity'; label: React.ReactNode }
-  | { key: string; kind: 'tool'; item: ToolRenderItem; status: ToolStatus }
+  | { key: string; kind: 'tool'; item: ToolRenderItem; status: ToolStatus; waitingCount?: number }
 
 function getToolHeaderCandidateKey(candidate: ToolHeaderCandidate): string {
   return candidate.key
@@ -128,14 +152,25 @@ interface McpToolGroupPresentation {
 }
 
 const MCP_LABEL_KEYS_BY_ACTION: Record<McpActivityAction, [inactive: string, active: string]> = {
-  analyze: ['analyze', 'analyzing'],
-  create: ['create', 'creating'],
-  delete: ['delete', 'deleting'],
-  execute: ['executeCommand', 'executingCommand'],
-  modify: ['modify', 'modifying'],
-  search: ['search', 'searching'],
-  send: ['send', 'sending'],
-  view: ['view', 'viewing']
+  analyze: ['message.tools.activity.analyze', 'message.tools.activity.analyzing'],
+  create: ['message.tools.activity.create', 'message.tools.activity.creating'],
+  delete: ['message.tools.activity.delete', 'message.tools.activity.deleting'],
+  execute: ['message.tools.activity.executeCommand', 'message.tools.activity.executingCommand'],
+  modify: ['message.tools.activity.modify', 'message.tools.activity.modifying'],
+  search: ['message.tools.activity.search', 'message.tools.activity.searching'],
+  send: ['message.tools.activity.send', 'message.tools.activity.sending'],
+  view: ['message.tools.activity.view', 'message.tools.activity.viewing']
+}
+const mcpTargetKeys: Record<McpActivityTarget, string> = {
+  calendar: 'message.tools.activity.calendar',
+  data: 'message.tools.activity.data',
+  documentFiles: 'message.tools.activity.documentFiles',
+  email: 'message.tools.activity.email',
+  imageFiles: 'message.tools.activity.imageFiles',
+  relatedContent: 'message.tools.activity.relatedContent',
+  taskList: 'message.tools.activity.taskList',
+  webPage: 'message.tools.activity.webPage',
+  webSearch: 'message.tools.activity.webSearch'
 }
 const MCP_ANALYZE_PATTERN = /_(?:analyze|inspect|summarize)_/
 const MCP_CALENDAR_PATTERN = /_(?:calendar|event|schedule)_/
@@ -233,14 +268,36 @@ function getMcpToolGroupPresentation(
   return { action, icon, target: target ?? (action ? 'relatedContent' : undefined) }
 }
 
-export function getToolGroupIcon(tool: ToolGroupTool | undefined, toolArguments?: unknown): LucideIcon {
-  return (
-    (tool && TOOL_GROUP_ICON_BY_NAME[tool.name]) || getMcpToolGroupPresentation(tool, toolArguments)?.icon || Wrench
-  )
+export function getToolGroupIcon(
+  tool: ToolGroupTool | undefined,
+  toolArguments?: unknown,
+  canonicalTool?: CanonicalToolCall
+): LucideIcon {
+  if (canonicalTool?.kind === 'subagent_control') {
+    return getSubagentControlActionIcon(canonicalTool.action)
+  }
+  if (tool && TOOL_GROUP_ICON_BY_NAME[tool.name]) {
+    return TOOL_GROUP_ICON_BY_NAME[tool.name]
+  }
+  if (canonicalTool?.kind === 'generic') {
+    return genericCategoryIcon(canonicalTool.category)
+  }
+  if (canonicalTool?.kind === 'custom') {
+    return genericCategoryIcon(canonicalTool.fallback.category)
+  }
+  return getMcpToolGroupPresentation(tool, toolArguments)?.icon || Wrench
 }
 
-function ToolGroupContentIcon({ tool, toolArguments }: { tool?: ToolGroupTool; toolArguments?: unknown }) {
-  const Icon = getToolGroupIcon(tool, toolArguments)
+function ToolGroupContentIcon({
+  tool,
+  toolArguments,
+  canonicalTool
+}: {
+  tool?: ToolGroupTool
+  toolArguments?: unknown
+  canonicalTool?: CanonicalToolCall
+}) {
+  const Icon = getToolGroupIcon(tool, toolArguments, canonicalTool)
   return <Icon aria-hidden="true" className={TOOL_GROUP_ICON_CLASS_NAME} />
 }
 
@@ -266,12 +323,39 @@ function shouldBypassHeaderStabilization(
   )
 }
 
+function DigestSummaryIcon({
+  digest,
+  tool,
+  toolArguments,
+  canonicalTool
+}: {
+  digest: ToolGroupDigest
+  tool?: ToolGroupTool
+  toolArguments?: unknown
+  canonicalTool?: CanonicalToolCall
+}) {
+  if (digest.visibleCount > 1 || (digest.visibleCount === 0 && digest.planCount > 0)) {
+    let Icon: LucideIcon | undefined
+    if (getDigestEditCount(digest) > 0) Icon = FileText
+    else if (digest.shellCount > 0) Icon = SquareTerminal
+    else if (getDigestReadCount(digest) > 0 || digest.searchCount > 0) Icon = FileSearch
+    else if (digest.webCount > 0) Icon = Globe
+    else if (digest.subagentCount > 0) Icon = Sparkles
+    else if (digest.planCount > 0 && digest.visibleCount === 0) Icon = ListChecks
+    if (Icon) return <Icon aria-hidden="true" className={TOOL_GROUP_ICON_CLASS_NAME} />
+  }
+  return <ToolGroupContentIcon tool={tool} toolArguments={toolArguments} canonicalTool={canonicalTool} />
+}
+
 interface ToolBlockGroupHeaderContentProps {
   items: ToolRenderItem[]
+  count?: number
+  digest?: ToolGroupDigest
   activityLabel?: React.ReactNode
   activityIcon?: React.ReactNode
   elapsedText?: React.ReactNode
   summary?: React.ReactNode
+  suppressErrorBadge?: boolean
   isLiveProgress?: boolean
   preferSummary?: boolean
   semanticToolTitle?: boolean
@@ -286,26 +370,17 @@ function getMcpToolGroupActivity(
   t: ReturnType<typeof useTranslation>['t']
 ) {
   if (!presentation.action) {
-    return { label: t(`message.tools.activity.${isActive ? 'usingExtension' : 'usedExtension'}`) }
+    return { label: t(isActive ? 'message.tools.activity.usingExtension' : 'message.tools.activity.usedExtension') }
   }
 
   const [inactiveLabelKey, activeLabelKey] = MCP_LABEL_KEYS_BY_ACTION[presentation.action]
   return {
-    label: t(`message.tools.activity.${isActive ? activeLabelKey : inactiveLabelKey}`),
-    description: presentation.target ? t(`message.tools.activity.${presentation.target}`) : undefined
+    label: t(isActive ? activeLabelKey : inactiveLabelKey),
+    description: presentation.target ? t(mcpTargetKeys[presentation.target]) : undefined
   }
 }
 
-/** What the model said the call is for; DeepSeek models are offered an `intent` argument because they call tools silently. */
-function getToolIntent(args: unknown): string | undefined {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
-  const intent = (args as Record<string, unknown>).intent
-  return typeof intent === 'string' && intent.trim() ? intent.trim() : undefined
-}
-
-export function hasToolIntent(item: ToolRenderItem): boolean {
-  return getToolIntent(item.toolResponse.arguments) !== undefined
-}
+export { hasToolIntentFromDigest as hasToolIntent }
 
 export function getToolGroupSemanticTitle(
   toolResponse: ToolResponseLike,
@@ -321,6 +396,22 @@ function getToolTitle(
   t: ReturnType<typeof useTranslation>['t'],
   withIntent: boolean
 ) {
+  if (toolResponse.canonicalTool?.kind === 'subagent_control') {
+    const sc = toolResponse.canonicalTool
+    const label = t(getSubagentControlActionLabelKey(sc.action))
+    const preview =
+      sc.targetLabel?.trim() ||
+      sc.message
+        ?.split(/\r?\n/)
+        .find((line) => line.trim())
+        ?.trim()
+    return preview ? `${label} · ${preview}` : label
+  }
+  const canonicalTitle = toolResponse.canonicalTool
+    ? getCanonicalToolDisplayTitle(toolResponse.canonicalTool)
+    : undefined
+  if (canonicalTitle) return canonicalTitle
+
   const isActive = status === 'invoking' || status === 'streaming' || status === 'waiting'
   const mcpPresentation = getMcpToolGroupPresentation(toolResponse.tool, toolResponse.arguments)
   if (mcpPresentation && status === 'error') return t('message.tools.activity.extensionFailed')
@@ -338,20 +429,79 @@ function getToolTitle(
     : `${activity.label} ${activity.description}`
 }
 
+export function getToolFoldTitle(item: ToolRenderItem, t: ReturnType<typeof useTranslation>['t']) {
+  return getToolTitle(item.toolResponse, 'done', t, false)
+}
+
 function getSemanticToolTitle(
   candidate: Extract<ToolHeaderCandidate, { kind: 'tool' }>,
   t: ReturnType<typeof useTranslation>['t']
 ) {
-  return getToolGroupSemanticTitle(candidate.item.toolResponse, candidate.status, t)
+  const title = getToolGroupSemanticTitle(candidate.item.toolResponse, candidate.status, t)
+  if (candidate.status !== 'waiting') return title
+  const waitingPrefix =
+    (candidate.waitingCount ?? 1) > 1
+      ? t('message.tools.digest.waitingApprovalCount', { count: candidate.waitingCount })
+      : t('message.tools.digest.waitingApproval')
+  return `${waitingPrefix} · ${title}`
+}
+
+function renderToolGroupHeaderRow({
+  content,
+  icon,
+  errorLabel,
+  elapsedText
+}: {
+  content: React.ReactNode
+  icon?: React.ReactNode
+  errorLabel?: React.ReactNode
+  elapsedText?: React.ReactNode
+}) {
+  return (
+    <div className="flex max-w-full min-w-0 items-center gap-1.5 overflow-hidden text-[13px]">
+      {icon && (
+        <span
+          aria-hidden="true"
+          className="flex size-3.5 shrink-0 items-center justify-center text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground"
+          data-testid="tool-group-content-icon">
+          {icon}
+        </span>
+      )}
+      <div className="min-w-0 overflow-hidden">{content}</div>
+      {errorLabel && (
+        <>
+          <span aria-hidden="true" className="shrink-0 text-foreground-tertiary">
+            ·
+          </span>
+          <span data-testid="tool-group-error-badge" className="shrink-0 whitespace-nowrap text-destructive">
+            {errorLabel}
+          </span>
+        </>
+      )}
+      {elapsedText && (
+        <>
+          <span aria-hidden="true" className="shrink-0 text-foreground-tertiary">
+            ·
+          </span>
+          <span className="shrink-0 whitespace-nowrap text-muted-foreground transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
+            {elapsedText}
+          </span>
+        </>
+      )}
+    </div>
+  )
 }
 
 const DynamicToolBlockGroupHeaderContent = React.memo(
   ({
     items,
+    count = items.length,
+    digest: digestProp,
     activityLabel,
     activityIcon,
     elapsedText,
     summary,
+    suppressErrorBadge,
     isLiveProgress,
     preferSummary,
     semanticToolTitle,
@@ -361,38 +511,48 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
   }: ToolBlockGroupHeaderContentProps) => {
     const { t } = useTranslation()
     const partsMap = usePartsMap()
-    const allCompleted = items.every((item) => isToolGroupItemCompleted(item.toolResponse.status))
-    const fallbackLabel = summary ?? t('message.tools.groupHeader', { count: items.length })
+    const computedDigest = React.useMemo(
+      () => digestProp ?? digestToolItems(items, partsMap),
+      [digestProp, items, partsMap]
+    )
+    const digestSummary = React.useMemo(() => formatToolGroupDigest(computedDigest, t), [computedDigest, t])
+    const fallbackLabel = summary ?? t('message.tools.groupHeader', { count })
     const nextCandidate = React.useMemo<ToolHeaderCandidate>(() => {
       if (preferSummary) {
         return { key: `summary:${String(fallbackLabel)}`, kind: 'summary', label: fallbackLabel }
       }
 
-      if (activityLabel) {
-        return { key: getActivityCandidateKey(activityLabel), kind: 'activity', label: activityLabel }
-      }
-
-      if (allCompleted && !showLatestWhenComplete) {
-        return { key: `summary:${String(fallbackLabel)}`, kind: 'summary', label: fallbackLabel }
-      }
-
-      // Find items actually waiting for approval (using effective status)
+      // Live approval checks always inspect PartsContext so confirmation prompts appear immediately.
       const waitingItems = items.filter((item) => getItemEffectiveStatus(item, partsMap) === 'waiting')
-
-      // Prioritize showing waiting items that need approval
-      const lastWaitingItem = waitingItems[waitingItems.length - 1]
+      const lastWaitingItem =
+        waitingItems[waitingItems.length - 1] ??
+        (computedDigest.waitingItem && getItemEffectiveStatus(computedDigest.waitingItem, partsMap) === 'waiting'
+          ? computedDigest.waitingItem
+          : undefined)
       if (lastWaitingItem) {
-        return { key: `${lastWaitingItem.id}:waiting`, kind: 'tool', item: lastWaitingItem, status: 'waiting' }
+        const waitingCount = waitingItems.length > 0 ? waitingItems.length : Math.max(1, computedDigest.waitingCount)
+        return {
+          key: `${lastWaitingItem.id}:waiting:${waitingCount}`,
+          kind: 'tool',
+          item: lastWaitingItem,
+          status: 'waiting',
+          waitingCount
+        }
       }
 
-      // Find running items (invoking or streaming)
       const runningItems = items.filter((item) => {
         const status = getItemEffectiveStatus(item, partsMap)
         return status === 'invoking' || status === 'streaming'
       })
-
-      // Get the last running item (most recent) and render with animation
-      const lastRunningItem = runningItems[runningItems.length - 1]
+      const lastRunningItem =
+        runningItems[runningItems.length - 1] ??
+        (computedDigest.runningItem &&
+        (() => {
+          const status = getItemEffectiveStatus(computedDigest.runningItem, partsMap)
+          return status === 'invoking' || status === 'streaming'
+        })()
+          ? computedDigest.runningItem
+          : undefined)
       if (lastRunningItem) {
         const lastRunningStatus = getItemEffectiveStatus(lastRunningItem, partsMap)
         return {
@@ -403,85 +563,139 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
         }
       }
 
-      const latestItem = showLatestWhenComplete ? items.at(-1) : undefined
-      if (latestItem) {
+      if (activityLabel) {
+        return { key: getActivityCandidateKey(activityLabel), kind: 'activity', label: activityLabel }
+      }
+
+      const latestItem = items.at(-1)
+      if (isLiveProgress && showLatestWhenComplete && latestItem && isToolItemError(latestItem.toolResponse)) {
+        return { key: `${latestItem.id}:error`, kind: 'tool', item: latestItem, status: 'error' }
+      }
+
+      if (showLatestWhenComplete && latestItem && hasToolIntentFromDigest(latestItem)) {
+        const effectiveStatus = getItemEffectiveStatus(latestItem, partsMap)
+        const latestStatus = latestItem.toolResponse.response?.isError === true ? 'error' : effectiveStatus
+        return { key: `${latestItem.id}:${latestStatus}`, kind: 'tool', item: latestItem, status: latestStatus }
+      }
+
+      if (
+        (showLatestWhenComplete || !isLiveProgress) &&
+        ((computedDigest.visibleCount >= 2 && digestSummary.summary) ||
+          (computedDigest.visibleCount === 0 && computedDigest.planCount > 0 && digestSummary.summary))
+      ) {
+        const digestLabel = digestSummary.summary
+        if (digestLabel) {
+          return {
+            key: `digest:${digestLabel}:${digestSummary.errorLabel ?? ''}`,
+            kind: 'summary',
+            label: digestLabel
+          }
+        }
+      }
+
+      if (
+        computedDigest.visibleCount === 1 &&
+        computedDigest.firstVisibleItem &&
+        (showLatestWhenComplete || !isLiveProgress)
+      ) {
+        const onlyItem = computedDigest.firstVisibleItem
+        const effectiveStatus = getItemEffectiveStatus(onlyItem, partsMap)
+        const onlyStatus = onlyItem.toolResponse.response?.isError === true ? 'error' : effectiveStatus
+        return { key: `${onlyItem.id}:${onlyStatus}`, kind: 'tool', item: onlyItem, status: onlyStatus }
+      }
+
+      if (showLatestWhenComplete && latestItem) {
         const effectiveStatus = getItemEffectiveStatus(latestItem, partsMap)
         const latestStatus = latestItem.toolResponse.response?.isError === true ? 'error' : effectiveStatus
         return { key: `${latestItem.id}:${latestStatus}`, kind: 'tool', item: latestItem, status: latestStatus }
       }
 
       return { key: `summary:${String(fallbackLabel)}`, kind: 'summary', label: fallbackLabel }
-    }, [activityLabel, allCompleted, fallbackLabel, items, partsMap, preferSummary, showLatestWhenComplete])
+    }, [
+      activityLabel,
+      computedDigest,
+      digestSummary,
+      fallbackLabel,
+      isLiveProgress,
+      items,
+      partsMap,
+      preferSummary,
+      showLatestWhenComplete
+    ])
     const displayCandidate = useMinimumDisplayDuration(nextCandidate, {
       enabled: isLiveProgress,
       getKey: getToolHeaderCandidateKey,
       minimumDurationMs: LIVE_HEADER_MIN_DURATION_MS,
       shouldBypass: shouldBypassHeaderStabilization
     })
-    const renderWithElapsed = (content: React.ReactNode, icon?: React.ReactNode) => (
-      <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden text-[13px]">
-        {icon && (
-          <span
-            aria-hidden="true"
-            className="flex size-3.5 shrink-0 items-center justify-center text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground"
-            data-testid="tool-group-content-icon">
-            {icon}
-          </span>
-        )}
-        <div className="min-w-0 overflow-hidden">{content}</div>
-        {elapsedText && (
-          <>
-            <span aria-hidden="true" className="shrink-0 text-foreground-tertiary">
-              ·
-            </span>
-            <span className="shrink-0 whitespace-nowrap text-muted-foreground transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
-              {elapsedText}
-            </span>
-          </>
-        )}
-      </div>
-    )
-    const renderSemanticTitle = (title: React.ReactNode, icon?: React.ReactNode, key?: React.Key) =>
-      renderWithElapsed(
-        <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden text-[13px]" key={key}>
-          <span className="block truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
-            {title}
-          </span>
-          {isLiveProgress && (
-            <span aria-hidden="true" className="flex shrink-0 items-center">
-              <BeatLoader color={TOOL_GROUP_PROGRESS_COLOR} size={4} speedMultiplier={0.8} />
-            </span>
-          )}
-        </div>,
-        icon
-      )
+    const errorBadge = !suppressErrorBadge && !isLiveProgress ? digestSummary.errorLabel : undefined
+    const renderSemanticTitle = (
+      title: React.ReactNode,
+      icon?: React.ReactNode,
+      key?: React.Key,
+      shimmer = isLiveProgress
+    ) => {
+      const titleClassName =
+        'block truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground'
+      return renderToolGroupHeaderRow({
+        content: (
+          <div className="flex max-w-full min-w-0 items-center gap-1.5 overflow-hidden text-[13px]" key={key}>
+            {shimmer ? (
+              <PlaceholderShimmerText className={titleClassName}>{title}</PlaceholderShimmerText>
+            ) : (
+              <span className={titleClassName}>{title}</span>
+            )}
+          </div>
+        ),
+        icon,
+        errorLabel: errorBadge,
+        elapsedText
+      })
+    }
 
-    const latestTool = items.at(-1)?.toolResponse
+    const latestTool = (computedDigest.lastVisibleItem ?? items.at(-1))?.toolResponse
     const latestToolIcon = showContentIcon ? (
-      <ToolGroupContentIcon tool={latestTool?.tool} toolArguments={latestTool?.arguments} />
+      <DigestSummaryIcon
+        digest={computedDigest}
+        tool={latestTool?.tool}
+        toolArguments={latestTool?.arguments}
+        canonicalTool={latestTool?.canonicalTool}
+      />
     ) : undefined
 
     if (displayCandidate.kind === 'summary') {
-      return renderWithElapsed(
-        <div className="flex items-center text-[13px]">
-          <span className="whitespace-nowrap font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
-            {displayCandidate.label}
-          </span>
-        </div>,
-        summaryIcon ?? latestToolIcon
-      )
+      const summaryClassName =
+        'truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground'
+      return renderToolGroupHeaderRow({
+        content: (
+          <div className="flex min-w-0 items-center text-[13px]">
+            {isLiveProgress ? (
+              <PlaceholderShimmerText className={summaryClassName}>{displayCandidate.label}</PlaceholderShimmerText>
+            ) : (
+              <span className={summaryClassName}>{displayCandidate.label}</span>
+            )}
+          </div>
+        ),
+        icon: summaryIcon ?? latestToolIcon,
+        errorLabel: errorBadge,
+        elapsedText
+      })
     }
 
     if (displayCandidate.kind === 'activity') {
       if (semanticToolTitle) return renderSemanticTitle(displayCandidate.label, activityIcon ?? latestToolIcon)
 
-      return renderWithElapsed(
-        <div className="flex min-w-0 items-center text-[13px]">
-          <PlaceholderShimmerText className="truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
-            {displayCandidate.label}
-          </PlaceholderShimmerText>
-        </div>
-      )
+      return renderToolGroupHeaderRow({
+        content: (
+          <div className="flex min-w-0 items-center text-[13px]">
+            <PlaceholderShimmerText className="truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
+              {displayCandidate.label}
+            </PlaceholderShimmerText>
+          </div>
+        ),
+        errorLabel: errorBadge,
+        elapsedText
+      })
     }
 
     if (semanticToolTitle) {
@@ -490,21 +704,31 @@ const DynamicToolBlockGroupHeaderContent = React.memo(
         <ToolGroupContentIcon
           tool={displayCandidate.item.toolResponse.tool}
           toolArguments={displayCandidate.item.toolResponse.arguments}
+          canonicalTool={displayCandidate.item.toolResponse.canonicalTool}
         />
       ) : undefined
-      return renderSemanticTitle(title, icon, displayCandidate.item.id)
+      return renderSemanticTitle(
+        title,
+        icon,
+        displayCandidate.item.id,
+        isLiveProgress && displayCandidate.status !== 'waiting'
+      )
     }
 
-    return renderWithElapsed(
-      <div className="min-w-0 max-w-full overflow-hidden" key={displayCandidate.item.id}>
-        <ToolHeader
-          toolResponse={displayCandidate.item.toolResponse}
-          variant="collapse-label"
-          status={displayCandidate.status}
-          shimmer={isLiveProgress}
-        />
-      </div>
-    )
+    return renderToolGroupHeaderRow({
+      content: (
+        <div className="max-w-full min-w-0 overflow-hidden" key={displayCandidate.item.id}>
+          <ToolHeader
+            toolResponse={displayCandidate.item.toolResponse}
+            variant="collapse-label"
+            status={displayCandidate.status}
+            shimmer={isLiveProgress && displayCandidate.status !== 'waiting'}
+          />
+        </div>
+      ),
+      errorLabel: errorBadge,
+      elapsedText
+    })
   }
 )
 DynamicToolBlockGroupHeaderContent.displayName = 'DynamicToolBlockGroupHeaderContent'
@@ -513,52 +737,48 @@ export const ToolBlockGroupHeaderContent = React.memo((props: ToolBlockGroupHead
   const { t } = useTranslation()
   const {
     activityLabel,
+    digest,
     elapsedText,
     items,
+    count = digest?.total ?? items.length,
+    isLiveProgress,
     preferSummary,
     showContentIcon,
     showLatestWhenComplete,
     summary,
-    summaryIcon
+    summaryIcon,
+    suppressErrorBadge
   } = props
   const allCompleted = items.every((item) => isToolGroupItemCompleted(item.toolResponse.status))
-  const fallbackLabel = summary ?? t('message.tools.groupHeader', { count: items.length })
+  const fallbackLabel = summary ?? t('message.tools.groupHeader', { count })
 
-  if (preferSummary || (allCompleted && !showLatestWhenComplete && !activityLabel)) {
-    return (
-      <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden text-[13px]">
-        {(summaryIcon || showContentIcon) && (
-          <span
-            aria-hidden="true"
-            className="flex size-3.5 shrink-0 items-center justify-center text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground"
-            data-testid="tool-group-content-icon">
-            {summaryIcon ?? (
-              <ToolGroupContentIcon
-                tool={items.at(-1)?.toolResponse.tool}
-                toolArguments={items.at(-1)?.toolResponse.arguments}
-              />
-            )}
+  if (preferSummary || (allCompleted && !showLatestWhenComplete && !activityLabel && !digest && items.length === 0)) {
+    const errorCount = digest?.errorCount ?? 0
+    const errorLabel =
+      !suppressErrorBadge && !isLiveProgress && errorCount > 0
+        ? t('message.tools.digest.failedCount', { count: errorCount })
+        : undefined
+    const lastTool = items.at(-1)?.toolResponse
+    return renderToolGroupHeaderRow({
+      content: (
+        <div className="flex min-w-0 items-center text-[13px]">
+          <span className="truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
+            {fallbackLabel}
           </span>
-        )}
-        <div className="min-w-0 overflow-hidden">
-          <div className="flex items-center text-[13px]">
-            <span className="whitespace-nowrap font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
-              {fallbackLabel}
-            </span>
-          </div>
         </div>
-        {elapsedText && (
-          <>
-            <span aria-hidden="true" className="shrink-0 text-foreground-tertiary">
-              ·
-            </span>
-            <span className="shrink-0 whitespace-nowrap text-muted-foreground transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
-              {elapsedText}
-            </span>
-          </>
-        )}
-      </div>
-    )
+      ),
+      icon:
+        summaryIcon ??
+        (showContentIcon ? (
+          <ToolGroupContentIcon
+            tool={lastTool?.tool}
+            toolArguments={lastTool?.arguments}
+            canonicalTool={lastTool?.canonicalTool}
+          />
+        ) : undefined),
+      errorLabel,
+      elapsedText
+    })
   }
 
   return <DynamicToolBlockGroupHeaderContent {...props} />
@@ -569,9 +789,11 @@ ToolBlockGroupHeaderContent.displayName = 'ToolBlockGroupHeaderContent'
 interface ToolBlockGroupContentProps {
   items: ToolRenderItem[]
   scrollRef?: React.RefObject<HTMLDivElement | null>
+  /** Unwrap a lone top-level explore fold when an outer collapsible group already summarizes it. */
+  flattenSingleExploreFold?: boolean
 }
 
-const ToolBlockGroupRow = ({ item }: { item: ToolRenderItem }) => {
+export const ToolBlockGroupRow = ({ item }: { item: ToolRenderItem }) => {
   const intent = getToolIntent(item.toolResponse.arguments)
   return (
     <div data-block-id={item.id} className="w-full">
@@ -582,55 +804,135 @@ const ToolBlockGroupRow = ({ item }: { item: ToolRenderItem }) => {
         </p>
       )}
       <ErrorBoundary fallbackComponent={BlockErrorFallback}>
-        <MessageTools toolResponse={item.toolResponse} />
+        <ScopedToolItem item={item} />
       </ErrorBoundary>
     </div>
   )
 }
 
-/** Splits a run into folds: adjacent calls with intents that do the same kind of thing share one. */
-function foldSameKindCalls(items: ToolRenderItem[], kindOf: (item: ToolRenderItem) => string): ToolRenderItem[][] {
-  const folds: ToolRenderItem[][] = []
-  for (const item of items) {
-    const fold = folds.at(-1)
-    if (fold && hasToolIntent(fold[0]) && hasToolIntent(item) && kindOf(fold[0]) === kindOf(item)) fold.push(item)
-    else folds.push([item])
-  }
-  return folds
-}
-
-export const ToolBlockGroupContent = React.memo(({ items, scrollRef }: ToolBlockGroupContentProps) => {
+export const ExploreToolFold = React.memo(function ExploreToolFold({
+  digest,
+  firstItem,
+  children
+}: {
+  digest: ToolGroupDigest
+  firstItem: ToolRenderItem
+  children: React.ReactNode
+}) {
   const { t } = useTranslation()
-  const kindOf = (item: ToolRenderItem) => getToolTitle(item.toolResponse, 'done', t, false)
+  const title = formatExploreFoldTitle(digest, t)
+
   return (
-    <div ref={scrollRef} className="tool-block-group-content flex w-full flex-col gap-2">
-      {foldSameKindCalls(items, kindOf).map((fold) =>
-        fold.length === 1 ? (
-          <ToolBlockGroupRow key={fold[0].id} item={fold[0]} />
-        ) : (
-          <ToolBlockGroup key={fold[0].id} items={fold} title={kindOf(fold[0])}>
-            <div className="flex w-full flex-col gap-2">
-              {fold.map((item) => (
-                <ToolBlockGroupRow key={item.id} item={item} />
-              ))}
-            </div>
-          </ToolBlockGroup>
-        )
-      )}
-    </div>
+    <MessageDisclosure.Root
+      disclosureKey={`explore:${firstItem.toolResponse.toolCallId ?? firstItem.id}`}
+      defaultExpanded={false}
+      settleAfterMs={220}
+      className="group/explore-tool-fold"
+      data-testid="explore-tool-fold">
+      <MessageDisclosure.Header>
+        <MessageDisclosure.Trigger
+          chevron="hover"
+          data-testid="explore-tool-fold-trigger"
+          className="group/tool-group-trigger h-auto w-fit flex-none justify-start rounded bg-transparent px-0 font-normal shadow-none select-none">
+          <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[13px]">
+            <span
+              aria-hidden="true"
+              className="flex size-3.5 shrink-0 items-center justify-center text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
+              <FileSearch aria-hidden="true" className={TOOL_GROUP_ICON_CLASS_NAME} />
+            </span>
+            <span className="truncate font-normal text-foreground-tertiary transition-colors duration-150 group-hover/tool-group-trigger:text-foreground">
+              {title}
+            </span>
+          </div>
+        </MessageDisclosure.Trigger>
+      </MessageDisclosure.Header>
+      <MessageDisclosure.Content lazy data-testid="explore-tool-fold-content" className="pt-2">
+        <div className="flex w-full flex-col gap-2 border-l border-border/60 pl-3">{children}</div>
+      </MessageDisclosure.Content>
+    </MessageDisclosure.Root>
   )
 })
+ExploreToolFold.displayName = 'ExploreToolFold'
+
+export const ToolBlockGroupContent = React.memo(
+  ({ items, scrollRef, flattenSingleExploreFold = false }: ToolBlockGroupContentProps) => {
+    const { t } = useTranslation()
+    const folds = React.useMemo(
+      () =>
+        foldToolItems(items, {
+          getIntentTitle: (item) => (hasToolIntentFromDigest(item) ? getToolFoldTitle(item, t) : undefined)
+        }),
+      [items, t]
+    )
+    if (flattenSingleExploreFold && folds.length === 1 && folds[0].kind === 'explore') {
+      return (
+        <div ref={scrollRef} className="tool-block-group-content flex w-full flex-col gap-2">
+          {folds[0].items.map((item) => (
+            <ToolBlockGroupRow key={item.id} item={item} />
+          ))}
+        </div>
+      )
+    }
+    return (
+      <div ref={scrollRef} className="tool-block-group-content flex w-full flex-col gap-2">
+        {folds.map((fold) => {
+          if (fold.kind === 'single') {
+            return <ToolBlockGroupRow key={fold.key} item={fold.item} />
+          }
+          if (fold.kind === 'explore') {
+            return (
+              <ExploreToolFold key={fold.key} digest={fold.digest} firstItem={fold.items[0]}>
+                {fold.items.map((item) => (
+                  <ToolBlockGroupRow key={item.id} item={item} />
+                ))}
+              </ExploreToolFold>
+            )
+          }
+          return (
+            <ToolBlockGroup key={fold.key} items={fold.items} title={fold.title}>
+              <div className="flex w-full flex-col gap-2">
+                {fold.items.map((item) => (
+                  <ToolBlockGroupRow key={item.id} item={item} />
+                ))}
+              </div>
+            </ToolBlockGroup>
+          )
+        })}
+      </div>
+    )
+  }
+)
 ToolBlockGroupContent.displayName = 'ToolBlockGroupContent'
 
-interface ToolBlockGroupProps {
+const ScopedToolItem = React.memo(function ScopedToolItem({ item }: { item: ToolRenderItem }) {
+  const messageId = useMessagePartsScopeId()
+  const part = useProjectionPart(item.id, item.part)
+  const response = part && part !== item.part ? buildToolResponseFromPart(part, item.id) : item.toolResponse
+  return (
+    <ToolPartScopeProvider messageId={messageId} part={part}>
+      <MessageTools toolResponse={response ?? item.toolResponse} />
+    </ToolPartScopeProvider>
+  )
+})
+
+const isStreamingThought = (part: CherryMessagePart | undefined) =>
+  part?.type === 'reasoning' && part.state === 'streaming'
+
+export interface ToolGroupSummary {
+  candidates: ToolRenderItem[]
+  count: number
+  digest?: ToolGroupDigest
+}
+type ToolBlockGroupProps = {
   children?: React.ReactNode
   defaultExpanded?: boolean
   isLiveProgress?: boolean
-  isThinking?: boolean
-  items: ToolRenderItem[]
-  /** A fixed header for a fold of same-kind calls, in place of the latest call's title. */
+  thinkingPart?: { part: CherryMessagePart; partId?: string }
   title?: string
-}
+} & (
+  | { items: ToolRenderItem[]; header?: never }
+  | { header: ToolGroupSummary; items?: never; children: React.ReactNode }
+)
 
 const ToolGroupPartsBoundary = React.memo(
   ({ allItemsCompleted, children }: { allItemsCompleted: boolean; children: React.ReactNode }) => {
@@ -646,10 +948,13 @@ export const ToolBlockGroup = React.memo(
     children,
     defaultExpanded = false,
     isLiveProgress: isLiveProgressProp,
-    isThinking = false,
-    items,
+    thinkingPart,
+    items: allItems,
+    header,
     title
   }: ToolBlockGroupProps) => {
+    const items = header ? header.candidates : allItems
+    const isThinking = useProjectionPartValue(thinkingPart?.partId, thinkingPart?.part, isStreamingThought)
     const { t } = useTranslation()
     // A fold can start at its parent group's first call, so it keeps its own disclosure key.
     const [isExpanded, setIsExpanded] = useMessageDisclosureState(
@@ -675,10 +980,12 @@ export const ToolBlockGroup = React.memo(
             })
           }}>
           <AccordionItem value="tools" className="border-0 first:border-t-0">
-            <AccordionTrigger className="group/tool-group-trigger [&>svg]:-rotate-90 h-auto min-h-7 w-fit max-w-full flex-none select-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none hover:no-underline focus-visible:bg-accent/50 focus-visible:outline-none [&>svg]:size-3.5 [&>svg]:opacity-0 [&>svg]:transition-[transform,opacity] hover:[&>svg]:opacity-60 focus-visible:[&>svg]:opacity-60 [&[data-state=open]>svg]:rotate-0 [&[data-state=open]>svg]:opacity-60">
+            <AccordionTrigger className="group/tool-group-trigger h-auto min-h-7 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 focus-visible:outline-none [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-0 [&>svg]:transition-[transform,opacity] hover:[&>svg]:opacity-60 focus-visible:[&>svg]:opacity-60 [&[data-state=open]>svg]:rotate-0 [&[data-state=open]>svg]:opacity-60">
               <div className="min-w-0 overflow-hidden">
                 <ToolBlockGroupHeaderContent
                   items={items}
+                  count={header?.count}
+                  digest={header?.digest}
                   activityLabel={isThinking ? t('message.tools.thinkingHeader') : undefined}
                   activityIcon={
                     isThinking ? <Brain aria-hidden="true" className={TOOL_GROUP_ICON_CLASS_NAME} /> : undefined
@@ -696,7 +1003,7 @@ export const ToolBlockGroup = React.memo(
               data-testid="child-tool-group-content"
               className="px-0 pt-2 pb-0 text-inherit"
               contentClassName="text-inherit motion-safe:data-[state=open]:[animation-duration:200ms] motion-safe:data-[state=closed]:[animation-duration:160ms] motion-reduce:animate-none">
-              {children ?? <ToolBlockGroupContent items={items} />}
+              {children ?? (allItems && <ToolBlockGroupContent items={allItems} flattenSingleExploreFold />)}
             </AccordionContent>
           </AccordionItem>
         </Accordion>

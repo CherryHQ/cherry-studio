@@ -2,6 +2,7 @@
 description: Host/driver split for agent sessions — turn lifecycle, follow-up queue, resume tokens, and shared prompt materializer
 sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
+  - src/renderer/pages/agents/messages
   - src/main/ai/agentSession/sessionHistory.ts
   - src/main/ai/agentSession/import
   - src/main/ai/agentSession/relocateSystemWorkspaces.ts
@@ -14,17 +15,18 @@ sources:
   - src/shared/ai/agentHeartbeat.ts
   - src/main/ai/runtime/types.ts
   - src/main/ai/runtime/claudeCode
-  - src/main/ai/runtime/pi
   - src/main/ai/runtime/piDurable
   - src/main/ai/agentSession/durableNativeContext.ts
+  - src/shared/ai/agentSessionRuntimeControls.ts
+  - src/shared/ai/promptSuggestion.ts
   - src/shared/ai/piBuiltinTools.ts
   - packages/agent-behavior/src
-  - packages/agent-runtime-pi/src
   - packages/agent-runtime-pi-durable/src
   - src/main/ai/agents/prompt
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
   - src/main/ai/messages/readConversation.ts
   - src/main/ai/mcp/servers/cherryAutonomyTools.ts
+  - migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql
 ---
 
 # Agent Session Runtime
@@ -41,27 +43,46 @@ The boundary is:
 - `AgentSessionRuntimeService` owns Cherry's UI/session lifecycle.
 - `AgentSessionRuntimeDriver` owns the concrete agent-session runtime lifecycle.
 
-The built-in drivers are Claude Code, Pi and Pi Durable. Their
+The built-in drivers are Claude Code and Pi Durable. Their
 query/session transports, tool surfaces, approval gates, and resume formats are
 driver internals behind the same host contract.
 
+For the underlying Product Thread vs. Harness Thread ownership model, database schema,
+pure transition policy (`resolveExecutionTransition`), reference-history handoff, and
+post-cutover scoped autoGC, see [Agent Session Architecture](./agent-session-architecture.md).
+
 ## Next-prompt suggestions
 
-Main starts prediction at the end of an eligible successful interactive root turn.
-`ai.agent.session.predict_prompt` consumes that existing ephemeral result using the
-source reply and model IDs; opening a composer never starts another native prediction.
+Main starts prediction at the end of an eligible successful interactive root turn
+when the runtime's declared `promptSuggestion` capability is `sdk` or `acp` and the live
+connection exposes `predictPrompt`. Active sessions publish the effective declaration in
+`AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId)` so both Main and the composer gate
+predictions without guessing. `ai.agent.session.predict_prompt` consumes that existing
+ephemeral result using the source reply and model IDs; opening a composer never starts another
+native prediction.
 Main checks attached-window focus before starting prediction; losing focus while it
 is running does not invalidate the result. Main validates idle ownership, preference and Plan mode, and
 cancels on input, context invalidation, connection closure or preference changes.
 `ai.agent.session.abort_prediction` cancels the matching consumer request.
 Tab or the text-direction forward arrow accepts editable text without sending.
 
-Claude Code enables the SDK's `promptSuggestions` option for interactive cold and
-warm queries. Its native `prompt_suggestion` arrives after `result` through the existing
+Grok Build asks its bound ACP session for the next input with `x.ai/suggestPrompt`.
+The CLI chooses the configured `prompt_suggestion` model. The composer reads the
+result by reply ID and native model ID, so a local Agent can show a suggestion
+without a Cherry model record. An empty native result leaves the composer empty.
+
+Qwen Code pushes post-turn suggestions asynchronously over ACP extension notification
+`qwen/notify/session/prompt-suggestion` after `end_turn` completes (when follow-up
+suggestions are enabled in CLI settings and not in Plan mode). Its ACP harness buffers
+or awaits the notification per active session until `predictPrompt` resolves, the next
+prompt starts, or the session closes.
+
+Built-in and local Claude Code enable the SDK's `promptSuggestions` option for
+interactive cold and warm queries. Its native `prompt_suggestion` arrives after `result` through the existing
 reader. Native suppression yields no host fallback. A resident native snapshot can seed
 state until the next real user message; an observation gap clears it. This is not a
 promise to restore suggestions from archived transcripts. Disabling the preference
-updates the connection rebuild signature at the next safe idle boundary.
+updates the connection rebuild signature (and local Claude `reconcile`) at the next safe idle boundary.
 
 Pi and Pi Durable use patched native `createQueryFork` APIs on the compacted effective
 context. They append the Claude Code instruction from `src/main/ai/runtime/promptSuggestion.ts`
@@ -87,8 +108,8 @@ and history opening do not generate host predictions; a resident result can be r
 | `AgentChatContextProvider` | Validates the agent session, persists the user row (plus a pending assistant row on a fresh turn), and either starts a turn or enqueues a follow-up through the runtime. |
 | `AgentSessionDeliveryService` | Owns durable cross-Session delivery admission, FIFO scheduling, recovery, finalization, and delivery quiescing. |
 | `AgentLifecycleService` | Coordinates archive, restore, purge, workspace deletion, and Agent-side backup quiescing; see [Agent Lifecycle](./agent-lifecycle.md). |
-| `AgentSessionRuntimeService` | Owns one runtime entry per session: current UI turn, pending UI queue, original input contexts across connection replacement, runtime connection, latest resume token, terminal listeners, persistence, and idle timer. |
-| `AgentSessionRuntimeDriver` | Connects to one concrete agent implementation and exposes `send`, serialized `reconcile`, optional `redirect` (mid-turn steer), `close`, and an event stream. |
+| `AgentSessionRuntimeService` | Owns the selected runtime entry and any other Pi Durable roots recovering in the same session. Each entry owns its connection, event consumer, turns, input contexts, persistence and idle timeout. |
+| `AgentSessionRuntimeDriver` | Connects to one concrete agent implementation and exposes `send`, serialized `reconcile`, optional native input and slash-command operations, `close`, and an event stream. |
 | `AiStreamManager` | Keeps the normal topic stream contract: start a turn, attach a follow-up subscriber to a live turn, pause the current runtime turn, and start the next runtime turn. |
 | `AiService.streamText()` | Routes `request.runtime.kind === 'agent-session'` to `AgentSessionRuntimeService.openTurnStream()` and rejects agent-session topics that do not carry runtime metadata. |
 | Runtime packages | Interpret native input, task, completion, content and invocation evidence once, and publish captured typed batches. |
@@ -177,7 +198,7 @@ also require their own lifecycle and product decisions.
 
 ## System prompt ownership
 
-`src/main/ai/agents/prompt/buildAgentPrompt.ts` assembles the shared Agent prompt. Each runtime supplies the Agent, workspace, agent-data path, and references to tools the session can call, then maps `{ base, append }` into its SDK.
+`src/main/ai/agents/prompt/buildAgentPrompt.ts` assembles the shared Agent prompt. Each Cherry-managed prompt runtime supplies the Agent, workspace, agent-data path, and references to tools the session can call, then maps `{ base, append }` into its SDK.
 
 The common materializer owns Cherry policy content, semantic authority, and the ordering of blocks carried through its `append` result:
 
@@ -190,23 +211,28 @@ The common materializer owns Cherry policy content, semantic authority, and the 
 7. final-deliverable declaration through `mcp__cherry-tools__report_artifacts`;
 8. the effective agent reply language (global `agent.language` default + per-agent `configuration.language` override, when set — otherwise no language constraint; `getEffectiveAgentLanguage` with `AgentLanguageSchema` single-line validation).
 
-Built-in Agent resolution and provisioning are part of this common path: an empty DB instruction field resolves the current localized bundled definition, the Assistant has a minimal fail-safe role if that bundle is unavailable, and persona/memory files are initialized under the Agent data directory before `PromptBuilder` reads them. A non-empty DB instruction remains user-owned. Prompt variables such as `{{username}}` and `{{model_name}}` are resolved identically for every runtime.
+Built-in Agent resolution and provisioning are part of this common path: an empty DB instruction field resolves the current localized bundled definition, the Assistant has a minimal fail-safe role if that bundle is unavailable, and persona/memory files are initialized under the Agent data directory before `PromptBuilder` reads them. A non-empty DB instruction remains user-owned. Prompt variables such as `{{username}}` and `{{model_name}}` are resolved identically for every Cherry-managed prompt runtime.
 
 Runtime adapters own only native mechanics:
 
 | Runtime-neutral Cherry policy | Runtime-specific carrier |
 |---|---|
-| `system.md` selects native vs custom base; Cherry append survives either choice | Claude maps into its preset/custom prompt, Pi uses system/append overrides. |
+| Open Agents can select a custom base with `system.md`. Cherry append applies to either base. | Claude maps into its preset/custom prompt, Pi uses system/append overrides. |
 | Common append text and block order | Claude uses the preset's `append`; Pi uses `appendSystemPromptOverride`. |
-| Workspace instruction authority | Claude uses native `CLAUDE.md` / `AGENTS.md` loading with `claude-md-and-agents-md`; sealed sessions disable both through `settingSources: []`. Pi and Pi Durable load Pi's native context files. Semantic precedence stays common. |
-| Enabled managed skill content | Claude injects plugin/config representation; Pi uses `additionalSkillPaths`. |
+| Workspace instruction authority | Claude uses native `CLAUDE.md` / `AGENTS.md` loading with `claude-md-and-agents-md`. Pi and Pi Durable load Pi's native context files. Claude Code and Pi Durable skip native project instructions for sealed Agents. |
+| Enabled managed skill content | Claude injects plugins and settings. Pi uses `additionalSkillPaths`. Pi Durable combines bundled skills with managed and workspace skills for open Agents and uses only bundled skills for sealed Agents. |
 | Current workspace guarantee | Each driver supplies cwd/workspace context through its native base or the common custom-base compensation block. |
 | Coding/runtime handbook and native tool snippets | Owned by each runtime's native base, never copied into the common materializer. |
 | Per-call `intent` (why a tool is called, shown above the tool row) | For a DeepSeek model (`offersToolIntent`), Pi and Pi Durable apply `@cherrystudio/agent-behavior`'s `createToolIntent()` to every tool and carry `TOOL_INTENT_GUIDE` with it (Pi appends it to the system prompt; Durable renders a `tool_intent` section). Other models narrate between calls themselves and are not offered the argument; their calls still have a stray `intent` removed. The guide never enters the common materializer, because only runtimes that offer the argument may ask for it. |
+| Bash sandbox limits and the `dangerouslyDisableSandbox` escape | A sandboxed Claude Code session appends `SANDBOX_PROMPT_GUIDANCE` after the common append, because the CLI reports a blocked file access only as the command's error. Pi Durable states the same limits in its sandboxed tool description. Neither enters the common materializer, because only a sandboxed session may run with them. See [Tool Approval](./tool-approval.md). |
 
 Claude Code uses its bundled `agents-md@builtin` plugin to load workspace instructions. Nested `AGENTS.md` files follow the native text `Read` behavior; Cherry does not inject them before `Edit`, `Write`, or other tools. Sealed sessions retain `settingSources: []` and do not automatically load workspace instruction files.
 
-Do not add Cherry policy directly to one driver. Extend the common materializer, pass any runtime-derived capability fact into it, and add integration assertions for every registered runtime. This module is main-process orchestration, not a cross-process contract, so it does not belong in `@shared`.
+Do not add Cherry policy directly to one driver. Extend the common materializer, pass any runtime-derived capability fact into it, and add integration assertions for every Cherry-managed prompt runtime. This module is main-process orchestration, not a cross-process contract, so it does not belong in `@shared`.
+
+[Local CLI runtimes](./local-agent-runtime.md#ownership-and-routing) own their configuration and use a provider-free execution identity.
+
+Selecting a Cherry-managed model from the desktop conversation top bar updates the conversation override and the Agent default in one write transaction. The profile pane model selector updates the conversation override. Conversations that use the default and scheduled tasks pick up the new Agent default on their next turn.
 
 ## Fresh turn
 
@@ -216,9 +242,11 @@ Do not add Cherry policy directly to one driver. Extend the common materializer,
    - system workspaces are materialized under Cherry's managed root, while user
      workspace paths must already resolve to a directory;
    - the agent type must have a registered runtime driver;
-   - an effective model must be configured: interactive turns use `session.model ?? agent.model`,
-     while headless turns use the Agent default and ignore the session override. See
-     [Agent Prompt Layers](./agent-prompt-layers.md#update-and-variable-lifecycle).
+   - Cherry-managed model runtimes require an effective model. Interactive turns and
+     cross-session deliveries use `session.model ?? agent.model`. Other headless turns,
+     including scheduled runs, use the Agent default (see
+     [Agent Prompt Layers](./agent-prompt-layers.md#update-and-variable-lifecycle));
+     native CLI runtimes validate their own prerequisites and use a provider-free execution identity.
 3. The provider atomically saves:
    - a `user` message with the submitted parts;
    - a pending `assistant` message with the selected model id.
@@ -277,47 +305,83 @@ Stop is now the only abort source). `enqueueUserMessage()`:
 
 1. **Open normal user turn + a driver that can steer**, unless the input carries the follow-up
    intent described in case 2 — calls
-   `connection.redirect({ message, systemReminder: true })`. The driver
+   `connection.threadInput.steer.submit({ inputId, message, systemReminder: true })`. The driver
    submits the immutable input to the native queue. Claude Code uses SDK
    `priority: 'next'`: native admission either folds it into the running turn
-   or starts a later turn. The host does not resend an accepted input. Its
-   `steer-boundary` carries input IDs from evidenced native request/response
-   membership, even if the preceding product turn has already settled. Claude's
+   or starts a later turn. The host does not resend an accepted input. A
+   `steer-boundary` carries input IDs joining the active Run from evidenced native request/response
+   membership. When the preceding native execution has already settled, `run-started` starts a new Run instead. Claude's
    correlated `requesting` status establishes this boundary before streamed content;
    `started` alone is not placement evidence.
    Pi consumes its own queue: unplaced inputs remaining after stop/error
    receive native aborted evidence and are not automatically resent.
-2. **Other running native work, or a follow-up intent, + a driver with native admission** — calls
-   `connection.followUp(...)` for an interactive input on the current config. When the runtime
-   descriptor declares `nativeFollowUp`, the Work composer sends a busy-time Enter at once with
-   `followUp: true` instead of holding it in its follow-up dock; Main then skips `redirect` even
-   for an open turn. The steer shortcut still steers. Other runtimes keep busy-time Enter in the
-   dock until the turn ends. Pi Durable submits
-   it with its `follow-up` busy policy and persists it at once, so the queue survives a crash.
-   When Durable places the input, the driver emits `steer-boundary` after the preceding answer;
-   the host gives the input its own reply. The event's `followUp` flag marks such a placement: the
-   host holds it while a steer transition or reservation is pending, or while the current reply has
-   no open stream, so a later placement never joins an earlier reply. Steers still merge into one
-   continuation. The preceding reply settles as answered at the boundary; Durable reports its
-   input's outcome when the run ends, and the host then replaces a reply whose input did not
-   complete. An autonomous reply settles at that boundary, and a deferred user turn resumes
-   there. A refused submission, or one that throws before it reaches the runtime, falls back to the
-   host queue.
+2. **Follow-up intent with native admission** — calls `connection.threadInput.followUp.submit(...)`
+   for an interactive input on the current config. When the connected operation declares durable
+   persistence, the Composer sends Enter with `followUp: true` while busy. Other runtimes keep
+   the draft in the dock until idle. Pi Durable persists those submissions in its native queue.
+   The dock shows the native waiting order and supports reordering and withdrawing queued inputs.
+   Editing opens the Work composer after Durable marks the waiting entry. Earlier follow-ups can
+   run while that entry and later follow-ups wait. Saving updates the original entry and clears
+   the edit mark in one native commit. Main saves the complete product input before native submission and keeps it off the
+   conversation branch while it waits. Placement publishes the input and reserves its reply
+   in the same transaction. Admission records the original request ID for recovery in Durable.
+   Startup reconciles those IDs with their committed submissions. Opening the session also checks
+   inputs saved before admission. When Durable places the input, the driver emits `run-started` after the preceding
+   answer. Main gives it a distinct Run and holds the handoff until the source reply has an open
+   stream and any earlier handoff settles. Steers keep the existing Run and reply. The host uses
+   the input outcomes associated with its reply, including steers spanning native runs.
+   When a provider failure leaves follow-ups queued, the failed reply settles and the follow-ups
+   remain available in the dock.
+   An autonomous reply settles at that boundary, and a deferred user turn resumes there.
+   Only explicit refusal permits fallback to Main’s queue.
    An input queued before a restart has no entry-side context; the host reads its bound user
    message instead. If that input starts native work by itself, it also gets a new reply.
-3. **No redirect-eligible open normal turn, or a driver that cannot steer** —
+3. **No eligible native operation** —
    appends the message and its `steer` flag to the session entry's `runtimeState.queue`
    so the next turn can wrap it in a steer system-reminder
    and schedules it once runtime ownership returns to `idle`.
 
-Before dispatch, Main stores each pending steer's original message, snapshot and headless
-policy on the session entry. Drivers receive the native command and return input IDs. Pi and
-Durable placement callbacks reserve the reply synchronously before the next provider request.
-The later boundary transfers the complete input context once. Unknown admission survives
-disconnect on this entry; its successor looks up the recorded native context/binding without
-resending. Connection generations fence stale callbacks, not the lifetime of unresolved input.
-Unavailable native evidence keeps the context unresolved. This retention covers a living
-process; the persisted native binding alone cannot recreate snapshot/headless attributes.
+Before dispatch, Main writes the input's context binding and retains its message, snapshot and
+headless policy until ownership transfers. Pi and Durable placement callbacks reserve the reply
+before the next provider request. The later boundary transfers the captured attributes. An
+unknown receipt retains the binding without resending. A successor with native lookup checks the
+original context and input ID. Connection generations fence stale callbacks.
+
+Standalone compaction holds the connected thread idle for the duration of the native operation.
+Matching completion refreshes the context reading. No new chat input or reply is created.
+Agent compaction uses a `data-compaction-anchor` part. In-turn compaction owns a position in its reply;
+standalone compaction adds an independent marker after the history it folded. Both update the part
+under its original ID. A confirmed standalone fold saves the marker on the selected branch so it
+remains in the timeline after reopening the session.
+Pi Durable reports whether `/compact` wrote a summary through a notification in the composer.
+An empty session rejects `/compact`, keeps the draft, and shows a notice.
+
+The session command catalog supplies command-name completion in the Agent composer.
+Runtimes can declare `subcommands` for first-argument completion. Pi and Pi Durable
+publish their Goal actions from the same package as the parser, and Codex advertises its
+Goal controls and `/plan off` when the corresponding native command is available.
+Pi and Pi Durable also offer `/skill:<name>` for the managed and workspace Skills
+available to the session. Cherry uses the same eligibility rules as the runtime
+and rereads the descriptor for the candidate's name and description.
+Runtime packages declare offline and live catalog sources. Main supplies the workspace and
+eligible Skill sources, and publishes normalized snapshots. Passive readers use the snapshot.
+Explicit activation or refresh can connect a driver with a live catalog.
+The catalog's Skill marker selects a composer token with the native invocation as
+its prompt text. Skills enter the ordinary user-message and input recall path.
+A canonical command name takes precedence over an alias that shares its spelling.
+
+The Agent composer sends recognized slash commands through `ai.agent.session.run_slash_command`
+before ordinary conversation admission. The draft retains the command's identity when its
+catalog entry disappears. Main revalidates the current branch and catalog before accepting it.
+For slash-shaped text missing from the Composer cache, Main checks the current catalog.
+The Composer sends it as chat when Main reports that the invocation is unrecognized or
+that the active runtime's catalog marks the entry for ordinary message admission.
+A recognized `/plan` with free-form task text also enters ordinary message admission and keeps the original input.
+Bare `/plan` and declared control arguments such as Codex `/plan off` use command dispatch.
+Local results return as feedback. An accepted native submission can release the draft while
+the model continues to run. Native work with an assistant reply uses the receive-only
+runtime turn, while a confirmed context switch saves a boundary and its native binding together.
+Cherry skips the command text in conversation messages and composer input recall.
 
 Background notification generations whose native source calls belong to an unfinished reply resume
 that reply and keep its assistant message ID. Main records intermediate native success but holds
@@ -329,7 +393,7 @@ The model still chooses foreground/background through the native tool arguments.
 can retain the connection without holding a reply open. A notification without proven ownership
 cannot reopen a settled reply.
 
-An independent receive-only autonomous generation never accepts a redirect. Follow-ups
+An independent receive-only autonomous generation cannot be steered. Follow-ups
 remain in `runtimeState.queue` until terminal persistence releases runtime ownership,
 unless the driver admits them natively (case 2 above).
 The runtime's `autonomous-turn-state: started` event names why it opened the turn
@@ -343,22 +407,62 @@ the user turn is relaunched afterwards with its admission preserved (no re-send)
 Content the runtime produces for the deferred turn before its stream reopens is
 retained by that exact reply and delivered when its stream reopens.
 A normal turn whose stream is not yet open queues follow-ups for the same reason;
-steering is only valid after that turn's stream is `open`. Redirect also requires
+steering is only valid after that turn's stream is `open`. Steering also requires
 both the current turn and incoming input to be interactive. Delivery, channel,
 scheduled, and other headless-owned work cannot absorb or be absorbed by a steer;
 it must wait for its own turn so attribution and authorization remain attached to
 the work's provenance.
 
-When a steer **is** injected mid-turn, the driver emits a `steer-boundary` just
-before the model's post-steer assistant message. The host then **rolls** the
-assistant row: it finalises the pre-steer parts as one row (A1a), opens a fresh
-continuation row (A2), and replays the buffered post-steer chunks into A2 — so
-the steer user message sorts between the two assistant rows instead of dangling
-after the whole turn. `willContinueTopic()` keeps the topic stream alive across
-the roll (and across a mid-flight compaction) so the continuation carries the
-renderer listeners.
-The source row's terminal event is marked `row-roll`; lifecycle consumers must
-not treat it as completion of the work that continues in A2.
+When a steer **is** injected mid-run, its input joins the active `AgentSessionRun`: `runId` is the
+existing assistant row ID, and each admitted input's `replyId` points to it. Steer does not settle
+the Run, replace its frozen author/model/headless context, or open another stream. Existing parts
+retain their IDs, owner and timeline positions; late tool results update the same part. A native
+terminal settles this Run. A queued input starting a distinct execution gets another Run.
+
+The `run-handoff` state applies only to that next native execution. Its preceding reply's provisional
+terminal is still marked `row-roll`; delivery consumers wait for Durable's actual input outcomes.
+Run ownership does not create synthetic continuation assistant records. The durable input and part
+positions retain their order independently of the canonical assistant row.
+
+A `run-checkpoint` event identifies its owning Run through the stable input association and native
+context. Main retains evidence received before placement creates a reply, attaches it to an active
+Run, or updates only the private checkpoint of an already successful Run. A later foreground
+completion cannot replace that exact answer position. Pi Durable obtains these positions from
+committed submission answers, independently of foreground inactivity; cold pending-reply recovery
+commits the same evidence with its terminal body. Receiving a checkpoint does not terminate a Run.
+
+Renderer derives display segments from placed input positions and each part's immutable position.
+The first segment retains the Run's message ID; later keys combine the Run ID with the segment's
+first part ID. `sourceMessageId` retains the durable owner for approvals, usage and fork. Only the
+last segment exposes the completed Run's fork boundary and statistics. Existing open text and tools
+stay in their original segment; a steer never cuts a string or moves a tool into a new parent.
+A pending Run without parts shows its identity header after its latest placed input. Every visible
+content segment shows that header. Boundary compaction parts are separate marker rows with
+no assistant header, action footer or selection checkbox. In-loop compaction remains inside its process
+group. A paused Run projects one stable interrupted marker from its persisted terminal status,
+after both its last content and its latest placed input. Unplaced queue inputs and
+inputs owned by other Runs do not move that marker.
+
+Once a steer joins a Run, process groups in segments before that input use the completed
+disclosure when their parts settle. Unfinished thinking, tool calls, and approvals keep their
+group active. A focused tool stays mounted until focus leaves its group. Assistant prose remains
+inline before and after the steer, including when the Run ends as paused.
+
+The segment layout selects stable part IDs from the shared projection reader. Text and tool progress
+continue through keyed part subscriptions; only new membership or a baseline changes the list projection.
+Compaction start and completion update one DataUIPart ID at one position. An unchanged or cancelled
+compaction settles that part as skipped; the marker does not become an assistant reply.
+When an interrupted or failed Run is persisted, any remaining busy compaction marker
+also settles as skipped with its existing part ID and position, including during close.
+
+A message page whose input references an older Run expands through that Run and its intervening
+inputs. Its cursor follows the expanded boundary. The requested limit bounds the initial window;
+a Run crossing the seam can make the returned page larger. This preserves the same source order
+without a second dependency cache or losing later output owned by an older assistant record.
+
+Forking the completed Run copies its placed steer inputs, remaps their `replyId` to the copied Run,
+and preserves timeline positions with new part IDs. The fork marker belongs to the selected Run.
+An input accepted inside that Run cannot be edited against the Run's final native checkpoint.
 
 ## Cross-Session delivery
 
@@ -382,8 +486,9 @@ and exposes the session tools below:
   Missing and trashed Sessions are rejected. The saved name is marked manually
   edited so automatic naming cannot overwrite it; existing read-model notifications
   refresh the Session list and detail views;
-- `agent_list` — discover Agents independently of their Sessions, with public identity, runtime
-  availability, and whether a model is configured;
+- `agent_list` — discover Agents independently of their Sessions, excluding disabled local Agents.
+  Runtime availability means a driver is registered, not that CLI authentication or model access
+  has been verified. Local Agents report unchecked readiness instead of requiring a Cherry model;
 - `session_search` — rank visible Sessions with BM25 over the existing trigram message FTS plus
   Session metadata, returning evidence snippets rather than adding an embedding dependency. Agent
   filters are applied before either search limit. The final limit counts distinct Sessions, each
@@ -391,6 +496,8 @@ and exposes the session tools below:
   hits instead of overloading an empty message-match list;
 - `session_create` — atomically create a Session plus its first completion request, optionally
   choosing another Agent with `target_agent_id`;
+- `agent_delegate` — create a dedicated local Agent Session in the caller's project or an explicit
+  existing user `workspace_id`, with one durable completion request;
 - `session_send` — send one-way or request an asynchronous terminal completion;
 - `session_deliveries` — inspect incoming and outgoing request/result state.
 
@@ -413,12 +520,28 @@ durable request reaches `accepted`; it never waits for scheduling or target exec
 same-Agent Session; providing it creates a Session owned by the selected Agent. The sender remains
 the trusted calling Agent/Session. A same-Agent Session continues the sender's workspace; a
 cross-Agent Session continues the target Agent's most recent workspace, falling back to the
-sender's workspace when that Agent has no Session. The model is not a tool argument because
-Sessions use their owning Agent's model.
+sender's workspace when that Agent has no Session. The new Session starts with its owning
+Agent's default model. Deliveries to existing Sessions use the target's configured model
+with the Agent default as a fallback. Claude Code delivery connections retain the Agent's configured
+Plan and Small models when the captured primary still matches that effective target model.
+Headless execution continues to disable interactive prompt suggestions and approval responders.
+
+`agent_delegate` uses an enabled local target's Agent Services configuration. It
+uses the caller's user project or an explicitly selected existing user workspace.
+With neither, it creates a managed workspace. Invalid explicit workspaces fail
+before creation. The receipt includes the request, target session and workspace
+IDs. The delivery service persists the request with `delegation: true`.
+
+`AgentDelegationService` owns inspection, cancellation and the ten-minute deadline.
+Task-card approval actions use the target's original approval ID and are scoped to
+the request. Stopping the parent reply leaves delegated work running. Explicit
+cancellation, parent deletion and target disablement stop only the turn still owned
+by that request. A timeout returns failure with any partial output. Recovery
+settles interrupted work without replay.
 
 ### Deliberate security ceiling
 
-`session_send` and `session_create` follow the calling Session's permission mode: interactive calls
+`session_send`, `session_create` and `agent_delegate` follow the calling Session's permission mode: interactive calls
 are auto-approved in `auto` and `bypassPermissions`, including the first send; other modes require
 per-call approval. Existing Agents in either automatic mode adopt this behavior without migration.
 Claude SDK approval requests, including explicit `permissions.ask` rules, still require a user
@@ -429,7 +552,7 @@ results do not call a model tool and route only to the immutable sender Session 
 accepted request.
 
 This deliberately limits delegation to one hop from an interactive Session. A Session started
-by a delivery cannot initiate another `session_send` or `session_create`; it can only finish its own
+by a delivery cannot initiate another `session_send`, `session_create` or `agent_delegate`; it can only finish its own
 request and let the runtime return the result. The limit prevents unattended A -> B -> A loops and a
 prompt-injected Agent from using a more privileged Agent as a confused deputy without introducing a
 speculative ACL subsystem. Upgrade only when the product requires unattended multi-hop
@@ -490,8 +613,9 @@ failed     permanent routing/admission failure; no automatic retry
 
 SQLite `accepted` rows are the only delivery queue. `AgentSessionDeliveryService` owns scheduling,
 state transitions, finalization, recovery, and shutdown coordination; `AgentSessionMessageService`
-provides synchronous transaction primitives for the message table. Busy, write-quiesced, and
-shutting-down targets remain `accepted` until a known wake event. A temporarily inaccessible
+provides synchronous transaction primitives for the message table. The startup delivery sweep
+waits for native recovery to claim resumable work. Busy, write-quiesced, and shutting-down
+targets remain `accepted` until a known wake event. A temporarily inaccessible
 workspace also remains `accepted` instead of destroying durable intent; missing paths and permanent
 permission failures are routing errors. Workspace probes are time-bounded so an unreachable mount
 cannot hold backup quiescing indefinitely, and repeated checks share the same underlying non-abortable
@@ -510,7 +634,7 @@ request row: receiver Session, delivery_in_reply_to = NULL
 result row:  caller Session,   delivery_in_reply_to = request.id
 ```
 
-The result row stores a frozen projection of the terminal assistant output in its own `data.parts`
+The result row stores a frozen projection of the terminal assistant output in its own message parts
 and keeps `sourceMessageId` only as non-authoritative provenance, without a foreign key. Do not use
 a reference-only result: Agent Session messages are editable and deletable, Session deletion
 cascades their messages, and FTS/UI/export read row-local data. A source reference would therefore
@@ -598,9 +722,11 @@ indexed `delivery_turn_ref`:
   evidence of deletion, not proof that execution never started;
 - placeholder still `pending` — execution may already have produced external side effects;
   terminalize interrupted parts, discard the Session resume token, finalize `interrupted`, and do
-  not rerun the Agent. A `pi-durable` request whose input Durable admitted is the exception: Durable
-  owns its outcome, so the placeholder stays `pending` and the delivery owner opens that Session.
-  Durable resumes or settles the input, and the reply's terminal event finalizes the delivery;
+  not rerun the Agent. For a request bound to Pi Durable, Main reads the original native store.
+  A terminal receipt settles the reply, and unfinished native work resumes through its owning runtime.
+  If the original idle thread confirms that none of the reply's inputs were submitted, the delivery
+  is interrupted and the next request can proceed. An unreadable store or ambiguous legacy input
+  keeps the delivery pending;
 - placeholder terminal — run only the idempotent finalizer.
 
 The generic pending-assistant sweep excludes rows referenced by `delivery_turn_ref`; therefore its
@@ -625,7 +751,7 @@ boundary prevents model text that imitates an envelope from changing trusted rou
 ## Starting the next runtime turn
 
 `agentSessionRuntimeState` decides when a queued input or reserved reply can start.
-A queued successor waits for the current reply's terminal persistence. A steer successor
+A queued successor waits for the current reply's terminal persistence. A native Run successor
 waits for its source row to persist; a deferred user reply waits for both the autonomous
 reply's persistence and the native ownership release. Suspension must finish before a
 replacement stream opens. Async launch completion only releases its captured launch target;
@@ -633,7 +759,7 @@ it cannot choose another reply or settle a newer one.
 
 Before asynchronous preparation, each reply has a `turnId`, assistant message ID, input,
 frozen model/author/headless context, and its own delivery, admission, control buffer and
-native terminal facts. `prepareReply()` handles queued, steer, autonomous and resumed replies:
+native terminal facts. `prepareReply()` handles queued, autonomous and resumed replies; same-Run steers reuse the open stream:
 
 1. save a reserved assistant placeholder with its preallocated ID;
 2. refresh trace context, then recheck the captured reply and session;
@@ -676,37 +802,45 @@ Drivers may emit:
 ```
 
 The host treats the value as opaque. It stores it as
-`entry.lastResumeToken` and passes `runtimeResumeToken` to
-`AgentSessionMessageBackend`, so the final assistant row receives the
-latest resume token at terminal time.
+`entry.lastResumeToken` and passes `nativeThreadId` alongside `contextId` to
+`AgentSessionMessageBackend`, so settled messages record their active `context_id`
+provenance and runtime resume identity in `agent_session_context`.
 
 This also covers error turns: if a driver emitted a resume token and then
-failed, the assistant error row still records that token so the next
+failed, `agent_session_context.native_thread_id` still records that token so the next
 connection can recover from the newest driver-known state.
 
-User rows do not need a resume token. Resume lookup follows the captured branch,
-not the globally newest assistant row. An edited Pi input carries its intended
-native identity and resolves through its branch binding, without falling back to
-the shared prefix's original context. Confirmed native progress marks the
-binding as `bound`; the product message tree owns the published branch head.
+User rows do not need a resume token. Branch resolution walks `parentId` ancestors
+along `agent_session_message.context_id` (via `resolvePreTurnBranchHeadTx` and
+`resolveBranchContextTx`), rather than relying on the globally newest assistant row or
+duplicated message-level runtime tokens. An edited Pi input carries its intended
+native identity and resolves through its branch binding in `agent_session_context`,
+without falling back to the shared prefix's original context. Confirmed native progress
+activates the binding (`status = 'active'`,
+`handoffStatus = 'delivered'`) and retires incompatible prior root contexts in the Session to
+`reclaimable`; see [Agent Session Architecture](./agent-session-architecture.md).
 
 For Pi, root execution uses the common Runtime's `create/open/observe/input.submit` path.
-Main keeps three private identities on the user message: the captured `inputContextId`, the
-evidenced `nativeInputId` and `replyId`, the reply Main opened for it. Queued inputs are saved
-before their replies, so row ancestry cannot stand in for `replyId`. Connections consume native receipts and outcomes; response projection
-persists content and its source mapping. Explicit non-admission releases an unconfirmed binding,
-while an unknown result retains it without automatic resubmission. Observation snapshots establish the live
-projection baseline and never replace or replay the product archive. Lost observations fail closed.
+The user row ID identifies the input. Main records the dispatch target in `inputContextId` and
+the reply it opened in `replyId`. A steer can be saved before its reply. Native `placed` evidence
+assigns its timeline position once. Pi Durable accepts the product ID as its request key.
+For child commands, the original parent records which child submission key it selected.
+Stop and recovery query that submission on its original conversation. Older rows may supply
+a saved `nativeInputId` for lookup on the same conversation. Explicit non-admission releases
+the attempted target. Uncertain inputs retain their target. Native snapshots establish the content
+baseline. Only pending product replies need their native outcomes at attachment.
 A bound or previously submitted context requires exactly one existing native file with the expected
-ID. A missing or ambiguous file is an error, not permission to recreate from display history.
+ID. Missing or ambiguous history is reported to the driver before input dispatch. The driver can
+open a replacement context with the selected branch's reference history.
 Only a never-submitted intent can stay unflushed; local commands persist their native state before
 acknowledgement, even without a model prompt. Resume tokens are published after native persistence.
 On startup, the runtime owner terminalizes abandoned Pi product placeholders without clearing native
 identities or replaying their inputs. Rows owned by persisted delivery turns remain with delivery recovery.
 `pi-durable` placeholders stay `pending`: when the Session reopens, Durable continues a resumed input
 in the reply its `replyId` names, and an input that already has a Durable outcome rebuilds its reply from
-committed entries with that outcome. Delivery recovery ends a recovered delivery turn as an error
-when its Session cannot connect, because no runtime can then resume it.
+committed entries with that outcome. Delivery recovery retains the original target when reconnection
+fails and native admission is uncertain. A delivery whose unavailable context has been detached
+can reach an error outcome.
 
 For Claude Code, the resume token is the SDK `session_id`. The driver
 maps it to `options.resume`. This is separate from the SDK's file
@@ -732,13 +866,16 @@ workspace is a strict descendant of `userData` and the target stays inside that 
 workspace equal to or above `userData` creates no exception, and the Agent data directory is not an
 exception by itself. Structured read tools are unaffected.
 
-Shell inspection is deliberately best-effort. It recognizes literal quoted or unquoted tokens,
-control separators, paths relative to the initial cwd, absolute and literal home paths, SQLite
-`file:` URIs, sidecars, and option values after `=`. For direct Python, Node.js, and Bun commands,
-it also checks path literals embedded in inline code; ordinary interpreter use in the workspace
-remains available. It does not model `cd`, expand arbitrary variables or globs, inspect
-substitutions, evaluate constructed interpreter paths, or read script contents. A literal match is
-denied even when the command appears read-only.
+Shell inspection is deliberately best-effort. It reuses the command-policy parser
+(`resolveInvocationCommands`) with the tool's own dialect, so Bash and PowerShell quoting decode the
+way the shell executes them, and nested `bash -c` or `powershell -Command` code is inspected too. It
+checks command words, environment assignments, redirection targets, and heredoc bodies; paths
+relative to the initial cwd; absolute and literal home paths; SQLite `file:` URIs; sidecars; and
+option values after `=`. For direct Python, Node.js, and Bun commands, it also checks path literals
+embedded in inline code; ordinary interpreter use in the workspace remains available. Input the
+parser could not analyze still receives a literal scan. It does not model `cd`, expand variables
+other than a literal `$HOME`, expand globs, evaluate constructed interpreter paths, or read script
+contents. A literal match is denied even when the command appears read-only.
 
 This hook is a tool-call policy boundary, not a sandbox or an operating-system security boundary.
 It does not inspect third-party MCP argument schemas, constrain child processes, or promise safety
@@ -774,10 +911,9 @@ settings does not invalidate a warm Query's gateway identity. Explicit external
 CLI subscription login retains native authentication. See the gateway's
 [internal endpoint policy](../api-gateway/README.md#internal-listener-for-cherry-consumers).
 
-Root content passes through `ThreadMessageProjection` and `RootMessageProjection`.
-Observation values are frozen and shared, so a repeated snapshot reuses the previous view of every
-message whose source object is unchanged without decorating it again; an explicit refresh still
-re-decorates its messages.
+`RootMessageProjection` resolves sources to parts and applies live changes. Pi and Pi Durable
+root observers capture a single native source when reconciling structure. Their Main adapter
+keeps weak identities for repeated sources and decorates changed snapshots at the boundary.
 Native replacements retain product ownership across steer boundaries; explicit
 retractions persist with the context checkpoint. The runtime adapter preserves ordered
 AI SDK message parts, including tool output, reasoning signatures, files and citations.
@@ -786,27 +922,39 @@ tombstones in the same database transaction. Cached checkpoints cannot overwrite
 tombstones; live projections and reconnect recovery exclude deleted owners, including
 older dangling checkpoints, so replay cannot attach deleted content to a later reply.
 Main adds Cherry display metadata before publishing `CherryUIMessage`.
+`RootMessageProjection` also keeps a stable part ID beside each part: tool parts by `toolCallId`,
+data parts by their own ID, and other native parts by their position in the native source message.
+While the reply row is `pending`, each part that reaches its own completion (finished text or
+reasoning, a final tool result, a non-transient data part) is saved alone by part ID; streaming
+deltas write nothing. Terminal persistence reuses those IDs, so it adds the remaining parts and
+container status/statistics without rewriting parts already saved. A settled or deleted reply
+rejects late part saves.
 All Agent drivers use the `messages` source for the entire execution. `RootMessageProjection`
-owns host approval and data-part display; `pipeMessageStream` forwards its body with
-execution metadata and never accumulates a second text/tool body. Publishing, listeners and persistence receive the same
-`CherryUIMessage`. The package's `ClaudeControlState` owns native lifecycle interpretation;
+owns host approval and data-part display. The host opens the stream and produces
+approval, compaction and task display controls from runtime events. A runtime failure
+reaches the stream as a typed error. A statistics update can reach the stream before
+any body exists. Only a content-bearing control needs access to the root projection.
+The content callback publishes accepted body changes. Legacy listeners and terminal
+persistence can read a message view from the root owner. The package's
+`ClaudeControlState` owns native lifecycle interpretation;
 Main's `ClaudeRuntimeState` only maps typed facts to product events. `ClaudeMessageMetadata`
 decorates normalized SDK messages without retaining content or constructing an archive. No Claude chunk adapter remains.
-Child attachment reads the native archive once to recover its actual prompt, which the live SDK
-feed omits. Subsequent content follows the observer; there is no transcript polling loop.
+A foreground child publishes its opening user message on the live SDK stream. A background
+child publishes the original `task_started.prompt` as its first input, keyed by its thread ID.
+Both appear before the child answers. When native history is restored, its opening message UUID
+resolves to the same product row and parts. Attaching to a live child reads only its observed content.
 
 Each child uses its own `ChildThreadProjection`, context and archive, including
 nested children under their immediate parent. Parent completion and window detach
 do not stop child persistence. Its committed projection persists across archive reads, so a read
-redecorates only changed messages, and it writes the checkpoint, input bindings and response owners only
-when they change. It saves a message only when it differs from its stored row as that row reads back from
+redecorates only changed messages. It persists changes to the checkpoint and response owners. A live
+product input change records placement directly on that input’s captured context. It saves a message only when it differs from its stored row as that row reads back from
 JSON, where undefined fields are absent, so reopening a child rewrites nothing. Claude no longer writes child bodies into the
 parent's background-flow parts; saved historical flows remain readable.
-After a failed cold attachment, Claude retries the saved session-scoped native binding
-when it belongs to the current backend. The root's native creation lookup need not retain
-a nested or historical child's origin; retrying that existing access never resubmits its task.
+Claude execution restores a nested child through its saved native binding. The product
+archive stays readable if native attachment fails.
 Root and child views both use `ai.projection.*`, without a renderer runtime allowlist.
-The child view's `canSubmit` comes from native `ThreadHandle.input` availability.
+The archived child view derives `canSubmit` from the bound native identity and backend kind.
 Claude children remain observation-only; parent Agent/SendMessage tools own their continuation.
 Root projection also retains compact task lifecycle state on the spawning tool's
 message, so completion can update a settled parent without copying the child report.
@@ -892,9 +1040,8 @@ old policy.
 ## pi driver resource boundary
 
 pi runs in-process through the SDK, but Cherry still owns the runtime boundary.
-The driver must not import the user's standalone pi setup from `~/.pi/agent`
-(apart from the Windows `shellPath` field below), and must not silently trust
-executable or prompt resources from a workspace.
+The driver uses Cherry's own Pi home. Workspace discovery is limited to text
+context files.
 
 Allowed in v1:
 
@@ -941,13 +1088,8 @@ Allowed in v1:
   Context files are workspace **text**, a different trust class than executable
   extensions (which stay off). This is the only project-discovered resource pi
   loads; everything else below is still disabled.
-- On Windows, the top-level `shellPath` from the user's global pi
-  `settings.json` — read as a single field, validated to name an available
-  `bash.exe`, and passed to the in-memory settings manager and the managed Bash
-  tool. Without it pi resolves `bash` from PATH and silently lands in the WSL
-  shim. An invalid configured path fails startup rather than switching
-  execution environments behind the user's back; an absent one falls back to
-  Cherry's own Git Bash discovery.
+- On Windows, Cherry passes a Git Bash executable to Pi Durable's execution
+  environment when discovery finds one.
 
 On Windows, Pi and Pi Durable also expose the native `powershell` tool. Pi searches
 for `pwsh.exe` before Windows PowerShell; Durable tries `pwsh`, then `powershell`
@@ -961,9 +1103,8 @@ different shell.
 
 Disallowed in v1 unless Cherry adds an explicit trust/import flow:
 
-- User-global pi resources under the standalone pi home (`~/.pi/agent`) other
-  than the `shellPath` field above, or user skill folders such as
-  `~/.agents/skills`.
+- User-global pi resources under the standalone pi home (`~/.pi/agent`),
+  including `settings.json`, and user skill folders such as `~/.agents/skills`.
 - Disk prompts from any pi home, including Cherry-owned `SYSTEM.md` and
   `APPEND_SYSTEM.md`; Cherry's `PromptBuilder` is the only persona source.
 - Workspace project resources: `.pi/extensions`, `.pi/skills`, `.pi/prompts`,
@@ -1025,9 +1166,7 @@ current conversation history, including after reopening; it cannot select an
 arbitrary session file. Recall is allowed as a metadata tool, unless explicitly
 disabled. Disabling recall does not disable compaction.
 
-The previous pi-vcc dependency, patch, ESM bundle and configuration override are
-removed. There is no `/pi-vcc` command or separate compaction toggle. Tests in
-`PiRuntimeConnection.test.ts` cover instruction forwarding and product input
+Pi Durable's `PiDurableRuntimeConnection.native.test.ts` covers instruction forwarding and product input
 boundaries, while the package behavior tests cover summary failures and
 reopening native compaction history. Electron acceptance is checked separately.
 
@@ -1044,22 +1183,47 @@ to run, ask or block. No new approval table is required.
 Pi and Pi Durable child threads use the root's live permission mode, interaction
 state and tool restrictions. Delegation does not grant Full Access. A child call
 that needs approval waits for the root session's responder, or is blocked when
-nobody can respond. Command approvals refresh the effective tool input and policy evidence even when a native
+nobody can respond. Stream approvals include the tool input when the call has no
+part in the root reply, so its approval remains visible in the composer. Command
+approvals refresh the effective tool input and policy evidence even when a native
 part already exists in the root reply, so the composer shows the operation awaiting consent.
 
-Runtime content uses whole native SDK messages. Pi and Claude decode deltas once at
+Runtime baselines use whole native SDK messages. Pi and Claude decode deltas once at
 the adapter source; Durable materializes committed native view revisions directly.
 Tool results and preliminary progress update the originating tool part, while activity
 and input outcomes remain separate facts within the same captured delivery. Concrete observations
 include aliases and live/history provenance with their content. Delivery modes and Durable commit
 revisions stay internal; consumers receive the captured body, input outcomes and completion facts.
-Input facts retain native input bindings without duplicating product reply identity. Initial baselines do not replay
-completion or charges; overflow recovery retains unseen control facts after their matching body.
+
+Pi Durable publishes text and reasoning blocks as `message.text-open`, `message.text-append`, and `message.text-finish` when the native preview and committed block establish the change. Root and child owners resolve the native source to a stable part ID. The root saves a positioned block on completion. Attach and recovery baselines include the accumulated text and part IDs.
+
+Pi Durable publishes output-only previews and matching single-tool result receipts as `message.tool-output`. Root and child owners can forward the changed tool by `partId` using `part-put`. The child owner builds detail references and calculates result invalidation on the archive rows before grouping their parts into replies. The live owner serves the latest result until the archive accepts it.
+
+Adapters that receive cumulative native messages publish ordered `message.parts` edits for the affected source. Text and reasoning use `open`, `append` and `finish`. `put` carries a changed non-text part. Main preserves the accepted parts outside those positions. A source first appears through a baseline or `message.reconcile`, which also carries authoritative corrections, metadata changes and source aliases. Tool replacements pass through acceptance even when the stable tool-call identity is unchanged. The compact renderer publication and detail invalidation follow [Execution Overlay](./execution-overlay.md#publication).
+
+Pi and Pi Durable route text-only edit batches as ordered native part operations for roots and children. Opening a block carries its provider metadata. Their root facets capture runtime facts alongside the events selected by the feed. A generic batch containing a non-text replacement can reconcile the affected source. Before saving a continuation, the child owner drains the observations already published so the preceding answer keeps its place in the archive.
+
+Product input changes carry the submitted ID. Autonomous native work uses its native reference. The first baseline establishes the current view. Overflow recovery retains unseen control facts after their matching body.
 Main never fetches mutable alias state later or guesses whether a snapshot is live. Claude's
 package also owns permission denial, native archives and SDK invocation aggregation; its Main
 decorator retains only display metadata. Main still freezes pricing and owns usage attribution.
 Local `/goal` answers publish complete host message projections. They remain visible
 outside native model history, including when no model turn starts.
+
+A harness that marks its native `/goal` command with `goalStatus` and publishes goal snapshots
+gets a composer bar with the objective and phase for the selected native context. Pause,
+resume and clear run the native command and preserve the message draft when the harness
+advertises the subcommands and they apply to the goal. The harness reports whether the
+goal can resume, including when it has exhausted a round or budget limit. Use `/goal` to
+read native details or invoke other subcommands the harness advertises.
+
+Pi and Pi Durable read committed goal facts from native history and restore without
+activating continuation. Pi Durable can read older stores that lack usage documents.
+Codex discovers Goal support on the opened or resumed thread, then reads the goal and
+observes native goal updates and clears. The selected branch keeps its last goal snapshot
+and controls when the connection closes after idling. Codex pause, resume and clear use
+App Server goal requests during a turn. The original turn retains its native lifecycle
+and the harness owns whether more work follows.
 
 Child reply composition belongs to Main: only observed user-message placement starts
 a new reply boundary. Queued inputs do not split the current reply. Existing split
@@ -1074,38 +1238,43 @@ renderer. Parent parts retain task metadata and the navigation entry; they no lo
 carry child output. Foreground completion can continue the same child in the background.
 User stop still observes the shared ownership rules; closing a panel only detaches its subscriber.
 
-Child attachment waits for the shared root connection, then calls the concrete
-`openChild(toolCallId, signal?)`. The package owns pending creation and returns its stable creation
-origin, actual parent and access together. Main joins concurrent attachment through one child
-resource record. Failed creation or owner closure ends the wait; parent reply completion does not
-close independently running children. Failed attachment releases its lease and can retry, while
-failed final persistence retains the resource and its unflushed output. A finished child (idle
-with a run result and no input without an outcome) that no viewer subscribes to is flushed and
-released, keeping only its origin and context ID; opening its panel, messaging it or a native
-resume attaches it again. A detached or
-destroyed window cannot install a late subscription. Archive reconciliation preserves product IDs
+Opening a child panel reads a page of its product archive and subscribes to the active
+writer. A panel opened before creation receives a new baseline when the writer appears.
+A finished Durable child flushes and releases its native handle once its commands have
+drained, even with an open panel. Explicit input reopens its original context. Detached
+windows release their subscriptions. Archive reconciliation preserves product IDs
 and orders evidenced rows by committed native history followed by live content, correcting saved
 parent links when necessary; rows outside current native/live coverage remain retained in place.
 
-`PiRuntimeConnection` remains responsible for product branch bindings, input
-persistence, product message views and configuration reconciliation. It can retire after
-`AgentSessionRuntimeService` consumes the common Runtime directly; enabling
-shared behavior does not by itself replace those responsibilities. A reopened root
-restores identity-checked child files without starting execution. Saved output remains
+A reopened root restores durable child state without starting execution. Saved output remains
 readable when native access cannot be restored. A child's native initialization failure is isolated
 from the parent and healthy siblings and leaves completed task results unchanged. Successful root
 opening clears startup failure state while keeping diagnostics in the log. Child input goes through that owner;
 its archive cannot open as an independent writable root. Public projection code consumes
-`ThreadHandle`; Pi history reads and input dispatch stay in the Pi connection.
+`ThreadHandle`; durable history reads and input dispatch stay in the Pi Durable connection.
 
 ### Pi Durable behavior host
 
 `PiDurableRuntimeDriver` owns one native backend per store and connections borrow root accesses. `DurableBackend` installs the same `agent-behavior` rules and routes host ports by the native conversation ownership tree through `agent-runtime-pi-durable`. It reuses gateway model routing, approval facts,
 question cards and tool rendering. Native SQLite owns execution history and task state;
-the existing backend/context tables bind it to product sessions. Strict identity checks
-prevent a missing store from silently becoming a fresh conversation.
-Pi Durable renders the Pi SDK's global and workspace-ancestor context files before each
+the existing backend/context tables bind it to product sessions. Reopen validates the existing
+native identity. A new turn can start a fresh context when the bound history is missing.
+For open Agents, Pi Durable renders the Pi SDK's global and workspace-ancestor context files before each
 model request, so changes and removals replace the previously shown project instructions.
+
+`DurableBackend` installs two desktop prompt extensions per root namespace: `cherry.desktop` (full root
+sections: `agent_identity`, `project_context`, `skills`, `mcp_instructions`, and `cwd`) and
+`cherry.desktop-child` (workspace-scoped sections only: `project_context` for open Agents and `cwd`).
+When `configureChild` configures a non-forked (`fork: false`) subagent, it uses `childAgentConfig` by
+default — selecting `cherry.desktop-child`, clearing `instructions` (`null`), and keeping coding,
+`codemode`, `tool-search`, MCP, disabled-tool filters, and model-scoped `tool_intent` from
+`cherry.behavior`. It also removes `render_ui`, because the parent reads only the child's final text. This excludes parent Agent System Prompt instructions, persona/memory files
+(`SOUL.md`, `USER.md`, `FACT.md`), the parent skill catalog, and MCP server instructions from isolated
+subagents. A forked subagent (`fork: true`) or an Agent with explicit opt-in
+`configuration.subagent_context: 'inherit'` (default `'clean'`) retains the parent's `agentConfig` so
+forked children keep their parent's prompt prefix intact. During live root replacement, retired extension
+reclamation remaps each retired extension by its un-namespaced base name so isolated children stay on
+`cherry.desktop-child` and do not receive `cherry.desktop`.
 
 Children use the same independent projection/archive and `ai.projection.*` transport.
 Background occupancy retains the native owner. Attributed background-result facts keep the owning
@@ -1123,7 +1292,7 @@ from idle activity or an empty product-input map.
 Native submission and assistant metadata carry the consuming run's stable identity.
 Ordinary steer may start a later run after normal completion; it has no run-only constraint.
 Background continuation keeps the child identity. Independent continuation of a completed
-foreground child is rejected because native tool ownership is immutable. Successful committed boundaries support ownerless same-storage desktop forks; each root retains its own model options, approvals, extensions and environment. Before shared recovery resumes unfinished roots, their stored request selections and Main projection consumers are restored. Final release closes the backend once and drains observations before product writers stop. Edit and resend retains sibling-message branches, preparing an ownerless native fork at the predecessor or a fresh context for the first input. File rewind and `vcc_recall` remain unavailable. See the
+foreground child is rejected because native tool ownership is immutable. Successful committed boundaries support ownerless same-storage desktop forks; each root retains its own model options, approvals, extensions and environment. Before shared recovery resumes unfinished roots, their stored request selections and Main projection consumers are restored. Selecting a recovered root reuses its consumer. While that Run drains, its projection, stop and approval commands use the topic assigned at admission. A subsequent foreground Run enters through the session topic and reconciles the requested model and tools before sending. Final release closes the backend once and drains observations before product writers stop. Edit and resend retains sibling-message branches, preparing an ownerless native fork at the predecessor or a fresh context for the first input. File rewind and `vcc_recall` remain unavailable. See the
 [driver README](../../../../src/main/ai/runtime/piDurable/README.md) for storage and recovery boundaries.
 
 ### Pi code mode
@@ -1171,10 +1340,11 @@ Closing a connection emits `session_shutdown` before disposing the SDK session.
 
 ## Managed workspace relocation
 
-At startup, `AgentSessionRuntimeService` registers runtime drivers, repairs relocated
-system workspaces, then performs fork, crash-message, delivery, and native-session
-recovery. BeforeReady database initialization already precedes this WhenReady hook;
-relocation does not add a second lifecycle service or cross-phase dependencies.
+During initialization, `AgentSessionRuntimeService` registers the drivers, repairs relocated
+workspaces and fork operations, and settles interrupted Pi runs. The delivery service owns
+startup reconciliation of its queue. Once all services are ready, Main reads unresolved
+Durable replies from their original native stores and commits verified outcomes. Each
+marked backend with runnable work installs its writers before resuming its scheduler.
 
 `relocateSystemWorkspaces` owns the workspace repair and file publication journal.
 Each driver's `workspaceRelocation` capability owns its artifact allowlist, native
@@ -1195,10 +1365,13 @@ existing migration below.
 ## First submission without native history
 
 `AgentSessionRuntimeService` supplies a selected product-history prefix as model-only
-`AgentRuntimeCommand.context` when a branch has no previous native input. The generic
-`readSessionHistory` reader follows message parents, excludes the current input and
-unfinished deliveries, and retains role labels, reasoning, tool names, inputs, completion
-states and managed file parts. Short tool results are preserved unchanged up to 1,500
+`AgentRuntimeCommand.context` when a branch has a pending handoff or no previous native
+input (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
+`resolvePreTurnBranchHeadTx` and `resolveExecutionTransition`). The generic
+`readSessionHistory` reader walks `beforeMessageId`, clamps slices strictly to
+`Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the current
+input and unfinished deliveries, and retains role labels, reasoning, tool names,
+inputs, completion states and managed file parts. Short tool results are preserved unchanged up to 1,500
 characters (JSON length for structured values). Longer results use line-aligned head/tail
 excerpts with 500/1,000 character budgets and an explicit omission marker. Failed calls
 retain at most 256 characters of error text. Persisted results reuse stored excerpts and
@@ -1217,9 +1390,14 @@ prefixes. A Main-only `locallyHandled` acknowledgement retains native ownership 
 excluding the local input and reply from model history. The product prefix remains available
 for the next model submission after a local command or reopening. Once native model input
 has been submitted, subsequent inputs and reopening reuse the ordinary native conversation.
-Known native identities follow their existing recovery rules; a missing native store is
-never silently replaced with product history. This path creates no native-history files,
-rebuild state or historical checkpoints and does not inspect import provenance.
+A branch with a missing or unusable native context can use the same prefix. The
+driver detaches the failed binding and reserves a new native context at the branch
+anchor in one transaction. Pi Durable also allocates a new backend. The branch's
+replacement binding takes precedence over resume tokens stored on historical
+messages. An input submitted to the replacement may drop its previous native input
+identity once its original context is detached. Historical messages remain available
+for display. Reference history creates no historical checkpoints and does not depend
+on import provenance.
 
 ## DeepSeek Agent history import
 
@@ -1262,36 +1440,21 @@ pending tasks, approvals or historical native Fork/Edit checkpoints are imported
 
 ## Retired Agent runtime migration
 
-Existing DSH agents are converted to Pi by `RetiredAgentRuntimeSeeder`, including archived
-agents. IDs, models, workspaces, message content, and resource links are preserved. Plan
-permissions become `default`; equivalent disabled file/shell tools keep their restrictions.
-Legacy MCP restrictions are mapped against the actual tool catalog before Pi starts; an
-unresolved restriction blocks startup and asks the user to reconfigure tool access.
-CodeMate's separately installed DeepSeek Harness tool is unchanged.
+Existing `dsh` and legacy `pi` agents are normalized to `pi-durable` by `RetiredAgentRuntimeSeeder` (version `2`), including archived agents. IDs, models, workspaces, message content, and resource links are preserved. For `dsh` agents, `plan` permissions become `default`, equivalent disabled file/shell tools keep their restrictions, and legacy `mcp__*` exclusions are tagged with `legacy-dsh:` and enforced by `isPiToolDisabled` in `piMcpExtension.ts`. At setup and reconciliation, these markers must resolve uniquely against the connected MCP catalog; otherwise the session requires tool-access reconfiguration before it can run. CodeMate's separately installed DeepSeek Harness tool and external Pi ACP CLI (`CodeCli.PI`) are unchanged.
 
-The seeder records each affected session in `app_state` and leaves native tokens intact.
-Fork recovery retires already-published retired-runtime journals without deleting their files.
-After fork recovery and crash-message reconciliation, `retiredSessionHistory` imports the
-persisted Cherry transcript through Pi's `SessionManager`, validates the generated file,
-and transactionally replaces resume tokens, fork checkpoints, and edited native identities
-while binding the imported native context to the product root branch.
-Tools appear as historical text and are never executed during import. Attachments retain
-managed file paths. Native DSH goals and child-process state are not carried over.
+Migration [`0049_remove_legacy_pi_runtime_kind.sql`](../../../../migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql) detaches `agent_session_message.context_id` / `input_context_id` references from retired `pi` contexts, deletes those retired contexts and checkpoints, and narrows `agent_session_context.runtime_kind` to `('pi-durable', 'claude-code', 'local')`. Historical product messages and managed attachments remain intact and are handed off as reference history when a fresh `pi-durable` context starts on the next turn. Obsolete `agent-runtime-migration:*` keys in `app_state` are removed by the seeder.
 
-A failed import retains its progress marker and original message metadata. Startup continues
-for other sessions; validation, connection, editing, and forking retry the import before
-using that session. No failed conversion silently starts an empty context. The original DSH
-files remain untouched. Restoring an older backup repeats the same conversion.
-
-Pi and Pi Durable model calls exchange native protocol request/event objects with Cherry's gateway
+Pi Durable model calls exchange native protocol request/event objects with Cherry's gateway
 in process, without internal HTTP/JSON/SSE codecs or a listener dependency. The gateway resolves
 the configured provider/model and owns credentials, request options and billing through Cherry's
-provider execution path. Pi remains the sole tool executor and loop owner. Desktop Pi and Pi Durable
-disable native provider retries for roots and children. Internal object requests reuse `ai-retry`
-with three retries for retryable failures before the first content chunk; partial streams are not replayed.
-AI SDK built-in retries remain disabled.
-The final upstream error is preserved. Public HTTP gateway requests retain their no-retry policy.
-A later user input can start a new run after a failure.
+provider execution path. Each harness owns its tool execution and loop. Internal object requests use
+`ai-retry` with three retries for eligible failures before content. For desktop Pi Durable roots and
+children, the AI SDK integration classifies provider errors and plans retries. The AI stream manager
+reports idle timeouts. The harness persists the plan in its generation checkpoint and resumes when
+the delay expires. An explicitly offline or suspended network waits with persisted backoff. Resets and
+truncated streams use a finite budget. Both can issue a new model request within the original run,
+retaining committed tool results and excluding interrupted drafts from model context. The final error
+retains its upstream cause. AI SDK built-in retries and public HTTP gateway request retries remain disabled.
 
 ## Internal Agent continuation normalization
 
@@ -1306,15 +1469,24 @@ callers can intentionally use assistant prefill.
 
 ## Native resume failures
 
-Claude Code surfaces native resume failures, including missing conversations and
-duplicate tool-use IDs. The adapter does not discard the resume token and replay
-the pending input into a fresh conversation. Native history and its recovery
-semantics belong to the harness.
+Claude Code and Pi first try the selected branch's binding. If the binding is
+missing, a resume token persisted on the branch can reconnect an existing native
+transcript. The driver uses the [reference history](#first-submission-without-native-history)
+when no original transcript can be opened by a trusted identity. Pi also rebuilds
+when multiple files claim that identity and preserves those files. Claude Code
+distinguishes a missing transcript from a read failure. Backend or storage access
+failures propagate to the caller. These checks run before the new input is submitted.
 
-Forked sessions use the same persisted native resume-token path as other Agent
-sessions. Cherry does not rebuild their context from visible messages when native
-history is unavailable. See [Agent Session Fork](./agent-session-fork.md) for the
-separate publication and file-resource recovery path.
+For Pi Durable, a new turn rebuilds when the bound store or conversation is missing.
+An idle reopen of a missing bound context reports the failure and preserves uncertain native
+admission. Forked sessions use the same resume rules as other
+sessions of their runtime. See
+[Agent Session Fork](./agent-session-fork.md) for publication and file-resource recovery.
+
+Local Agents can continue with [reference history](#first-submission-without-native-history)
+when the adapter confirms that the native thread cannot be restored. The replacement
+thread becomes the branch's active context when the next input is admitted. See
+[Local Agent Runtime](./local-agent-runtime.md#ownership-and-routing).
 
 ## Idle and shutdown
 
@@ -1330,7 +1502,8 @@ entry and only swaps the current UI turn plus the UI pending queue.
 
 Pi and Pi Durable declare `retainWhileIdle`: their in-process owners remain available beyond the idle TTL.
 Explicit close, branch replacement, configuration rebuild, and service shutdown still retire it.
-For other connections, when the idle timer expires, the runtime closes the entry:
+Non-resumable ACP processes have their own [idle retention rules](./local-agent-runtime.md#failure-cancellation-and-usage).
+For connections subject to the idle timer, expiry closes the entry:
 
 - clears `runtimeState.queue`;
 - closes the runtime connection;
@@ -1339,11 +1512,14 @@ For other connections, when the idle timer expires, the runtime closes the entry
 Service stop and destroy close all runtime entries. User Stop (`stopSession()`) additionally
 invokes an optional connection `interrupt()` before closing, including when the visible stream has
 already finished but background work remains. A `retainOnStop` connection (Pi Durable) is
-interrupted but not closed: Stop withdraws queued follow-ups, and the host marks each withdrawn user
-message `paused`, which the transcript shows as not sent with Resend and Edit. The connection's `stopping`
+interrupted and remains open. Stop pauses waiting follow-ups in the native inbox. They keep their order
+and submission IDs across reopen and require an explicit resume to start draining again. A natural turn
+completion drains a running queue. The connection's `stopping`
 occupancy keeps the session busy and holds later input until the connection emits
-`stop-confirmed`. If the native input completed or failed before the stop landed, its outcome replaces the
-paused reply, unless a background run continued that reply after its input ended. `onTurnTerminal`
+`stop-confirmed`. After stop confirmation, Main checks every input admitted to the stopped Run. A completed original
+input cannot replace the paused status while a steered input was aborted or remains unresolved.
+Confirmed failures take precedence; success requires every admitted input to have completed. A
+background continuation does not inherit its finished triggering input's outcome. `onTurnTerminal`
 fires once for the stopped reply, after that decision. A failed or unconfirmed stop (20 s, including
 the native interrupt call) falls back to closing. Durable shutdown preserves ordinary
 unfinished root tasks; explicit interruption cancels them. Reopen applies shared behavior's
@@ -1355,7 +1531,9 @@ connection's fact consumer alive through native observation drain, waits for the
 stream persistence loops, then flushes each owned projection. Only after that flush does it
 clear the entry. No projection write may follow the final flush.
 
-Claude Stop requests native interruption before retiring the connection. If the interrupt
+User Stop keeps a Claude connection warm when the host has no active turn and `isIdleForStop()` confirms the connection is idle.
+The probe must fail closed when the connection cannot confirm idleness, including after process exit while stderr is still draining.
+Otherwise, Claude Stop requests native interruption before retiring the connection. If the interrupt
 receipt is missing after three seconds or reports failure, it falls back to closing the
 same owner. Shutdown allows ten seconds for the SDK's graceful-exit and kill escalation,
 but succeeds only after confirmed process exit and observation drainage. A successful
@@ -1367,7 +1545,7 @@ retries the remaining close work. Unknown-admission input contexts remain on the
 after a successful close, for lookup on reconnect. These are process-lifetime guarantees;
 unsaved product context is not reconstructed from the native binding after a process crash.
 
-`ClaudeCodeProcessManager` owns every CLI handle this app spawns. Every SDK `Options` object routes
+`ClaudeCodeProcessManager` owns CLI handles for the Cherry-managed Claude runtime. Each of its SDK `Options` objects routes
 through its host spawn wrapper, which fixes the stdio contract and records each `ChildProcess`,
 dropping it on `exit`. Both consuming services `@DependsOn` it, so it initialises first and therefore
 stops last — after their queries are closed — instead of relying on registry order.
@@ -1402,13 +1580,21 @@ through its stream-manager handoff. New-turn admission through `prepareDispatch`
 write and `startRuntimeTurn` handoff — plus runtime close barriers that may still flush external state
 after their entry is removed. Native projection refreshes replace saved bodies synchronously; root
 terminal writes belong to `AiStreamManager`'s drain. Child input is rejected while paused or shutting
-down and is registered before dispatch. The runtime drain waits for admitted child input, then asks
-the owning connection to settle native work, await queued observation delivery and in-flight callbacks,
-then read committed archives and perform the final flush, including work continuing after an
-input acknowledgement. No projection writer may run after that flush until resume. Closing
-also detaches observation and releases access last; `Observation.stop()` alone is not a drain. Timeouts and failed archive flushes report the root as a straggler;
-a later drain can retry. Retained root delivery failures and unsuccessful session closes also report
-the session as a straggler rather than a successful drain. This is distinct from the BaseService lifecycle pause and never touches service state.
+down. The runtime registers admitted child input and queue changes (Resume, Save, and cancel edit)
+before dispatch and waits for them before draining the owning connection. In write-quiesce mode,
+native queued follow-ups at a confirmed user-action boundary remain in the snapshot without counting
+as stragglers. Each submission ID must match a follow-up in its own conversation's inbox. That inbox
+must record either `followUpsPaused` or `followUpsDeferred` with an `editHold` on the first queued
+follow-up. Missing inboxes, mismatched IDs, and other modes still require settlement. The connection
+settles native work, awaits queued observation delivery and in-flight callbacks, then reads committed
+archives and performs the final flush. The barrier covers work continuing after an input
+acknowledgement and the final projection flush and native archive acknowledgement of child threads
+being released. No projection writer may run after that flush until resume. Closing also detaches
+observation and releases access last.
+`Observation.stop()` alone is insufficient for draining. Timeouts and failed archive flushes report
+the root as a straggler, and a later drain can retry. Retained root delivery failures and unsuccessful
+session closes also report the session as a straggler. The write-quiesce barrier operates independently
+of the BaseService lifecycle pause and leaves service state untouched.
 The repository's Claude Agent SDK 0.3.311 patch forwards the existing host-only native idle event
 after background work. The adapter needs that authoritative fact to release background occupancy;
 missing idle evidence remains a straggler instead of allowing backup. The patch changes only the
@@ -1438,7 +1624,7 @@ Focused tests:
 - `src/main/ai/runtime/claudeCode/__tests__/ClaudeRuntimeState.test.ts`
 - `src/main/ai/runtime/claudeCode/__tests__/transcriptReplay.test.ts`
 - `src/main/ai/runtime/claudeCode/__tests__/ClaudeCodeWarmQueryManager.test.ts`
-- `src/main/ai/runtime/pi/PiRuntimeConnection.test.ts`
+- `src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.native.test.ts`
 
 Cross-Session delivery acceptance tests additionally pin these crash and security boundaries:
 

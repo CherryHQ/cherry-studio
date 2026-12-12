@@ -5,6 +5,7 @@ import type { SerializedError } from '@shared/types/error'
 import type { Serializable } from '@shared/types/serializable'
 import { isErrorCategory } from '@shared/utils/errorCategory'
 import { hasReportingOwner } from '@shared/utils/errorReporting'
+import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 
 /** Lenient JSON serialization with circular-reference safety.
  *  Returns null for absent values so callers can preserve the `string | null`
@@ -28,6 +29,20 @@ function toSerializable(value: unknown): Serializable {
   }
 }
 
+function findSqliteError(error: unknown): { name: string; code: string; message: string } | undefined {
+  for (let cause = error, depth = 0; cause instanceof Error && depth < 5; cause = cause.cause, depth++) {
+    if (
+      cause.name === 'SqliteError' &&
+      'code' in cause &&
+      typeof cause.code === 'string' &&
+      /^SQLITE_[A-Z_]+$/.test(cause.code)
+    ) {
+      return { name: cause.name, code: cause.code, message: cause.message }
+    }
+  }
+  return undefined
+}
+
 /** Serialize any Error to a plain object safe for IPC / JSON.
  *  Detects AI SDK error types and extracts their specific fields
  *  (statusCode, responseBody, etc.) so Renderer can use type guards.
@@ -40,6 +55,16 @@ export function serializeError(error: unknown): SerializedError {
   if (APICallError.isInstance(error) || JSONParseError.isInstance(error) || TypeValidationError.isInstance(error)) {
     return { ...(serializeNestedProviderError(error) as SerializedError), ...ownership }
   }
+  const sqliteError = findSqliteError(error)
+  if (sqliteError) {
+    return {
+      name: sqliteError.name,
+      message: getSafeLocalErrorMessage(`[${sqliteError.code}] ${sqliteError.message}`),
+      stack: null,
+      errorSource: 'local',
+      ...ownership
+    }
+  }
   if (error instanceof Error) {
     const e = error as unknown as Record<string, unknown>
     const isRetryError = RetryError.isInstance(error)
@@ -51,6 +76,7 @@ export function serializeError(error: unknown): SerializedError {
       cause: e.cause != null ? String(e.cause) : null
     }
     if (e.reportingHandled === true) serialized.reportingHandled = true
+    if (e.errorSource === 'local') serialized.errorSource = 'local'
 
     if ('url' in e) serialized.url = String(e.url ?? '')
     if ('requestBodyValues' in e) serialized.requestBodyValues = toSerializable(e.requestBodyValues)
@@ -100,6 +126,15 @@ export function serializeError(error: unknown): SerializedError {
     }
     if ('diagnosticReference' in e && typeof e.diagnosticReference === 'string') {
       serialized.diagnosticReference = e.diagnosticReference
+    }
+    if (
+      error.name === 'ClaudeCodeProcessExitError' &&
+      typeof e.code === 'string' &&
+      // Keep in sync with the spawn-code filter in processExitDiagnostics.ts:
+      // UNKNOWN is Node's symbolic code for unmapped libuv errors (UV_UNKNOWN).
+      /^(?:E[A-Z0-9_]{1,63}|UNKNOWN)$/.test(e.code)
+    ) {
+      serialized.code = e.code
     }
     if ('processExitCode' in e && typeof e.processExitCode === 'number') serialized.processExitCode = e.processExitCode
     if ('processExitSignal' in e && typeof e.processExitSignal === 'string') {

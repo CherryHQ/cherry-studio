@@ -9,6 +9,18 @@
     ".": {
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.mts",
+      "default": "./dist/cli.mjs"
+    },
+    "./stdio": {
+      "types": "./dist/stdio.d.mts",
+      "default": "./dist/stdio.mjs"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.mts",
+      "default": "./dist/tools.mjs"
     }
   },
   "scripts": {
@@ -17,12 +29,13 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime/tsconfig.json"
   },
   "dependencies": {
-    "ai": "6.0.185"
+    "ai": "6.0.185",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "^24.10.4",
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.1"
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc",
+    "vitest": "^5.1.2"
   }
 }

@@ -23,12 +23,14 @@ import {
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { onTestFinished } from 'vitest'
 
-import type { ContractHarness, HarnessPorts, ScriptedReply } from '@cherrystudio/agent-behavior'
+import type { HarnessPorts } from '@cherrystudio/agent-behavior'
+import type { ContractHarness, ScriptedReply } from '@cherrystudio/agent-behavior/testing'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
 import { createPiDurableBehavior, type PiDurableBehavior, type PiDurableBehaviorOptions } from '../src/behavior/harness'
 import { conversationId, DurableFolds, pages, threadId } from '../src/behavior/history'
 import { meteredModels } from '../src/behavior/models'
+import { readDurableWork } from '../src/recovery'
 
 export async function openDurableHarness(
   install: (ports: HarnessPorts) => void,
@@ -114,8 +116,10 @@ export async function openDurableHarness(
       onError: (error) => errors.push(error)
     })
     registry.install(behavior.extension)
+    const storage = await openNodeSqliteStorage(path)
+    const work = await readDurableWork(storage)
     native = await Harness.open(
-      await openNodeSqliteStorage(path),
+      storage,
       {
         models: meteredModels(models, behavior),
         registry,
@@ -127,7 +131,7 @@ export async function openDurableHarness(
       },
       context
     )
-    await behavior.bind(native)
+    await behavior.bind(native, work)
   }
   await open()
   const harness: ContractHarness = {

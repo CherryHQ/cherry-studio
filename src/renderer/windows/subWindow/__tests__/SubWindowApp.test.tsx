@@ -5,14 +5,23 @@ import i18n from 'i18next'
 import type { PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useHostActions } from '@cherrystudio/plugin-sdk/ui'
+
 import SubWindowApp from '../SubWindowApp'
 
-const state = vi.hoisted(() => ({ themeThrows: false }))
+const state = vi.hoisted(() => ({ themeThrows: false, showPluginHookProbe: false }))
 const originalMatchMedia = window.matchMedia
+
+function PluginHookProbe() {
+  useHostActions()
+  return <div data-testid="subwindow-plugin-host-ok">ok</div>
+}
 
 // Cut the heavy shell import graph (SubWindowAppShell → TabRouter → routeTree.gen);
 // the window owns MCP interactions even when no tab content is rendered.
-vi.mock('../SubWindowAppShell', () => ({ SubWindowAppShell: () => null }))
+vi.mock('../SubWindowAppShell', () => ({
+  SubWindowAppShell: () => (state.showPluginHookProbe ? <PluginHookProbe /> : null)
+}))
 vi.mock('@renderer/hooks/useWindowRuntime', () => ({ useWindowRuntime: () => {} }))
 vi.mock('@renderer/components/layout/TabsProvider', () => ({
   TabsProvider: ({ children }: PropsWithChildren) => children
@@ -32,6 +41,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 describe('SubWindowApp', () => {
   beforeEach(() => {
     state.themeThrows = false
+    state.showPluginHookProbe = false
     window.matchMedia = vi.fn().mockReturnValue({
       matches: false,
       addEventListener: vi.fn(),
@@ -102,5 +112,15 @@ describe('SubWindowApp', () => {
       listeners.get('mcp.interaction.ended')?.forEach((handler) => handler({ requestId: 'form-2' }))
     })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('provides CherryPluginUiHostProvider so plugin UI hooks resolve in detached sub-windows', async () => {
+    state.showPluginHookProbe = true
+    const reqSpy = vi.spyOn(window.api.ipcApi, 'request').mockResolvedValue([])
+    render(<SubWindowApp />)
+    await waitFor(() => {
+      expect(reqSpy).toHaveBeenCalledWith('plugin.list', undefined)
+    })
+    expect(screen.getByTestId('subwindow-plugin-host-ok')).toHaveTextContent('ok')
   })
 })

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
+import { mcpPackageService } from '@main/ai/mcp/McpPackageService'
 import { readMcpResourcePreview } from '@main/ai/mcp/resourcePreview'
 import type { mcpRequestSchemas } from '@shared/ipc/schemas/mcp'
 import type { IpcHandlersFor } from '@shared/ipc/types'
@@ -14,6 +15,13 @@ import type { IpcHandlersFor } from '@shared/ipc/types'
  * tool.call_progress / server.log events are emitted by the services, not here.
  */
 export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
+  'mcp.app.open': async (input, { senderId }) => {
+    if (!senderId) throw new Error('MCP App requires a managed window')
+    return application.get('McpAppViewService').open(senderId, input)
+  },
+  'mcp.app.close': async ({ id }, { senderId }) => {
+    if (senderId) await application.get('McpAppViewService').close(senderId, id)
+  },
   'mcp.catalog.observe': async ({ serverId, requestId }, { senderId }) => {
     if (!senderId) throw new Error('MCP catalog observation requires a managed window')
     application.get('McpRuntimeService').observeDesktopCatalog(senderId, requestId, serverId)
@@ -102,8 +110,6 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
     if (senderId) application.get('McpRuntimeService').cancelDesktopRequest(senderId, requestId)
   },
   // Package upload.
-  'mcp.package.upload_dxt': async ({ buffer, fileName }) =>
-    application.get('McpPackageService').uploadDxt(buffer, fileName),
-  'mcp.package.upload_mcpb': async ({ buffer, fileName }) =>
-    application.get('McpPackageService').uploadMcpb(buffer, fileName)
+  'mcp.package.upload_dxt': async ({ buffer, fileName }) => mcpPackageService.uploadDxt(buffer, fileName),
+  'mcp.package.upload_mcpb': async ({ buffer, fileName }) => mcpPackageService.uploadMcpb(buffer, fileName)
 }

@@ -49,6 +49,7 @@ import {
   headersWithoutCredentials,
   routeToEndpoint
 } from '../utils/provider'
+import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
@@ -75,6 +76,8 @@ interface BuilderContext {
   baseConfig: BaseConfig
   resolvedBaseUrl: string
   apiKeyOverride?: string
+  utilityTask?: boolean
+  routeOnly?: boolean
   endpointType?: EndpointType
   endpoint?: string
   aiSdkProviderId: StringKeys<AppProviderSettingsMap>
@@ -86,6 +89,8 @@ type ApiKeyBuilderContext = BuilderContext & {
 
 interface ProviderToAiSdkConfigOptions {
   apiKeyOverride?: string
+  utilityTask?: boolean
+  routeOnly?: boolean
   resolvedEndpoint?: ResolvedEndpoint
 }
 
@@ -113,6 +118,14 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
   }
   if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
     return formatApiHost(baseURL, appendApiVersion, 'v1beta')
+  }
+
+  // Google serves OpenAI-compatible chat under a separate prefix from native Gemini.
+  if (
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    withoutTrailingSlash(baseURL.trim()) === 'https://generativelanguage.googleapis.com/v1beta'
+  ) {
+    return 'https://generativelanguage.googleapis.com/v1beta/openai'
   }
 
   // Provider-driven formatting (for providers without endpoint type info)
@@ -170,6 +183,7 @@ type ConfigBuilderEntry = {
 }
 
 function selectApiKey(ctx: BuilderContext): ApiKeyBuilderContext {
+  if (ctx.routeOnly) return { ...ctx, apiKeySelection: { attribution: 'unknown' } }
   const resolved = providerService.resolveApiKey(ctx.actualProvider.id, ctx.apiKeyOverride)
   return {
     ...ctx,
@@ -234,6 +248,8 @@ export async function resolveProviderAiSdkConfig(
     // for a key they never serve with.
     baseConfig: { baseURL, apiKey: '' },
     apiKeyOverride: options?.apiKeyOverride,
+    utilityTask: options?.utilityTask,
+    routeOnly: options?.routeOnly,
     endpointType,
     endpoint,
     aiSdkProviderId
@@ -378,7 +394,11 @@ export async function resolveProviderAiSdkConfig(
     // Native image transports take precedence over the selected text adapter.
     { match: (_, id) => id === 'open-responses', build: withSelectedApiKey(buildOpenResponsesConfig) },
     {
-      match: (p, id) => id === 'openai-compatible' && isGenerateImageModel(model) && matchesPreset(p, 'minimax'),
+      match: (p, id) =>
+        id === 'openai-compatible' &&
+        isGenerateImageModel(model) &&
+        matchesPreset(p, 'minimax') &&
+        !model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION),
       build: withSelectedApiKey((ctx) => ({
         providerId: 'minimax',
         endpoint: ctx.endpoint,
@@ -420,7 +440,10 @@ export async function resolveProviderAiSdkConfig(
   // (ProxyService → session.setProxy) applies to provider HTTP traffic. Builders
   // that install their own fetch wrapper (e.g. CherryAI request signing) compose
   // on top of customFetch; `??=` preserves them rather than clobbering them.
-  config.providerSettings.fetch ??= customFetch
+  // The outer wrap retries once without reasoning parameters when an
+  // OpenAI-compatible endpoint 400s on them (#24593); it is a pass-through for
+  // every other request and response.
+  config.providerSettings.fetch = withReasoningParamFallback(config.providerSettings.fetch ?? customFetch)
 
   return {
     config,
@@ -433,7 +456,7 @@ export async function resolveProviderAiSdkConfig(
 async function buildCopilotConfig(ctx: BuilderContext): Promise<ProviderConfig<'github-copilot-openai-compatible'>> {
   const storedHeaders = {} // TODO: read from PreferenceService if copilot headers are persisted
   const headers = mergeHeaders(COPILOT_DEFAULT_HEADERS, storedHeaders)
-  const { token } = await copilotService.getToken(null as any, headers)
+  const token = ctx.routeOnly ? '' : (await copilotService.getToken(headers)).token
 
   return {
     providerId: 'github-copilot-openai-compatible',
@@ -585,9 +608,11 @@ async function buildCherryAIConfig(ctx: BuilderContext): Promise<ProviderConfig<
       includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
       headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) },
       fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-        // The built-in free model is offered only to signed-in Cherry AI accounts.
-        const { phase } = await application.get('CherryCloudService').getStatus()
-        if (phase !== 'signed-in') throw new ModelUnavailableError(t('chat.cherryai.sign_in_required'))
+        // The built-in free model needs a Cherry AI sign-in for conversations; utility tasks run signed out.
+        if (!ctx.utilityTask) {
+          const { phase } = await application.get('CherryCloudService').getStatus()
+          if (phase !== 'signed-in') throw new ModelUnavailableError(t('chat.cherryai.sign_in_required'))
+        }
         const signature = generateSignature({
           method: 'POST',
           path: '/chat/completions',
@@ -863,8 +888,32 @@ function buildAzureConfig(
   }
 }
 
+function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body
+
+  const messages = body.messages.map((message: unknown) => {
+    if (
+      !message ||
+      typeof message !== 'object' ||
+      !('role' in message) ||
+      message.role !== 'assistant' ||
+      !('reasoning_content' in message)
+    ) {
+      return message
+    }
+    const stripped: Record<string, unknown> = { ...message }
+    delete stripped.reasoning_content
+    return stripped
+  })
+  return { ...body, messages }
+}
+
 function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'openai-compatible'> {
   const commonOptions = buildCommonOptions(ctx)
+  const isDirectGroqChat =
+    (ctx.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+      (ctx.endpointType === undefined && ctx.aiSdkProviderId === 'openai-compatible')) &&
+    URL.parse(ctx.baseConfig.baseURL)?.origin === 'https://api.groq.com'
 
   return {
     providerId: 'openai-compatible',
@@ -873,7 +922,8 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
       ...ctx.baseConfig,
       ...commonOptions,
       name: ctx.actualProvider.id,
-      includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions
+      includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
+      ...(isDirectGroqChat && { transformRequestBody: stripGroqReasoningHistory })
     }
   }
 }

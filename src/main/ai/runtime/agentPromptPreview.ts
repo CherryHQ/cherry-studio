@@ -22,9 +22,8 @@ import type {
 } from '@shared/ipc/schemas/agent'
 
 import { buildClaudeAgentPrompt } from './claudeCode'
-import { buildPiAgentPrompt } from './pi/piPrompt'
-import { loadPiSdk } from './pi/piSdk'
 import { buildDurablePrompt } from './piDurable/durablePrompt'
+import { loadPiSdk } from './piDurable/piSdk'
 
 /** A new Agent has no ID yet; its data directory is shown with this placeholder. */
 const NEW_AGENT_ID = '{agent-id}'
@@ -70,6 +69,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
   if (draft.agentId && !stored) throw new Error(`Agent not found: ${draft.agentId}`)
 
   const agent = {
+    name: stored?.name ?? '',
     type: stored?.type ?? draft.agentType ?? 'pi-durable',
     disabledTools: draft.disabledTools,
     knowledgeBaseIds: draft.knowledgeBaseIds,
@@ -91,6 +91,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     agent,
     agentDataPath,
     effectiveLanguage: getEffectiveAgentLanguage(agent),
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
     instructionsSlot: AGENT_INSTRUCTIONS_SLOT
   }
   if (agent.type === 'claude-code') {
@@ -108,10 +109,6 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     channelLinked: false,
     disabledTools: new Set(draft.disabledTools.map(normalizePiDisabledToolId)),
     knowledgeBaseScope: resolveKnowledgeBaseScope(draft.knowledgeBaseIds, undefined)
-  }
-  if (agent.type === 'pi') {
-    const { blocks } = await buildPiAgentPrompt({ ...piOptions, workspacePath: cwd })
-    return { blocks: [{ key: 'cwd', kind: 'live', text: cwd }, ...blocks], builtinInstructions }
   }
 
   const preferences = application.get('PreferenceService')

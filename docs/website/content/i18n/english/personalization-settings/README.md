@@ -41,7 +41,7 @@ Appearance settings gather all your preferences for **how the interface looks, h
 | **Steer shortcut** | The key for steering a reply while it is being generated (default `⌘Return`) |
 | **Spell check** | Shows a red wavy line under misspelled English words; turn it off if you mainly type Chinese to avoid false alarms |
 | **Show estimated token count** | Shows the estimated tokens your input will use in the input box (for reference only, not actual billing) |
-| **Markdown render input messages** | When off, the messages you send aren't rendered as Markdown; only model replies are |
+| **Markdown render input messages** | On for fresh profiles (existing profiles keep their saved value); when off, the messages you send aren't rendered as Markdown, only model replies are |
 | **Paste long text as file** | Long pasted text is turned into a file attachment (on by default) |
 | **Paste long text length** | How many characters count as "long text" (default 1500) |
 | **Confirm before deleting messages** | Asks for confirmation before a message is deleted, to prevent accidents |
@@ -54,7 +54,7 @@ Controls how AI replies appear in the chat area:
 | --- | --- |
 | **Wide layout** | Lets message content fill a wider area |
 | **Use serif font** | Switches body text to a serif font, which is more comfortable for long reads |
-| **Auto-collapse thinking content** | For reasoning models, collapses the thinking process automatically once it's done |
+| **Auto-collapse thinking content** | Keeps reasoning collapsed by default from the start and shows completed segments one at a time in the header. Click the header to expand the full reasoning |
 | **Show message outline** | Generates a clickable outline for longer replies |
 | **Message style** | Switch between **Bubble** and **Plain** styles |
 | **Multi-model answer style** | Layout when comparing multiple models, such as **Horizontal** |

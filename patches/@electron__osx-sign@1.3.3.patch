@@ -1,0 +1,24 @@
+diff --git a/dist/cjs/util.js b/dist/cjs/util.js
+--- a/dist/cjs/util.js
++++ b/dist/cjs/util.js
+@@ -153,7 +153,7 @@ async function walkAsync(dirPath) {
+         const children = await fs.readdir(dirPath);
+         return await Promise.all(children.map(async (child) => {
+             const filePath = path.resolve(dirPath, child);
+-            const stat = await fs.stat(filePath);
++            const stat = await fs.lstat(filePath);
+             if (stat.isFile()) {
+                 switch (path.extname(filePath)) {
+                     case '.cstemp': // Temporary file generated from past codesign
+diff --git a/dist/esm/util.js b/dist/esm/util.js
+--- a/dist/esm/util.js
++++ b/dist/esm/util.js
+@@ -117,7 +117,7 @@ export async function walkAsync(dirPath) {
+         const children = await fs.readdir(dirPath);
+         return await Promise.all(children.map(async (child) => {
+             const filePath = path.resolve(dirPath, child);
+-            const stat = await fs.stat(filePath);
++            const stat = await fs.lstat(filePath);
+             if (stat.isFile()) {
+                 switch (path.extname(filePath)) {
+                     case '.cstemp': // Temporary file generated from past codesign

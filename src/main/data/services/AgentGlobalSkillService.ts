@@ -94,15 +94,26 @@ export class AgentGlobalSkillService {
     if (!query.agentId) return skills
 
     const enabledMap = this.loadEnabledMap(query.agentId)
+    const isLocalAgent = agentService.getAgent(query.agentId)?.type === 'local'
     return skills.map((s) => ({
       ...s,
-      isEnabled: enabledMap.get(s.id) ?? s.source === 'builtin'
+      isEnabled: enabledMap.get(s.id) ?? (isLocalAgent || s.source === 'builtin')
     }))
   }
 
   /** Every row from `agent_global_skill`, ordered by createdAt. Used to seed new agents with builtins. */
   listAll(): InstalledSkill[] {
     const rows = this.db.select().from(agentGlobalSkillTable).orderBy(asc(agentGlobalSkillTable.createdAt)).all()
+    return rows.map((row) => this.rowToInstalledSkill(row))
+  }
+
+  listBySourcePluginId(sourcePluginId: string): InstalledSkill[] {
+    const rows = this.db
+      .select()
+      .from(agentGlobalSkillTable)
+      .where(eq(agentGlobalSkillTable.sourcePluginId, sourcePluginId))
+      .orderBy(asc(agentGlobalSkillTable.createdAt))
+      .all()
     return rows.map((row) => this.rowToInstalledSkill(row))
   }
 
@@ -333,6 +344,7 @@ export class AgentGlobalSkillService {
       folderName: row.folderName,
       source: row.source,
       sourceUrl: row.sourceUrl,
+      sourcePluginId: row.sourcePluginId,
       namespace: row.namespace,
       author: row.author,
       version: row.version,

@@ -65,6 +65,7 @@ import {
 import {
   AIHubMixModelsResponseSchema,
   AnthropicModelsResponseSchema,
+  CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
   LMStudioModelsResponseSchema,
@@ -349,18 +350,29 @@ const geminiFetcher: ModelFetcher = {
     // Pass the key via the `x-goog-api-key` header (same as `@ai-sdk/google`'s chat path)
     // instead of the `?key=` query param: on failure `APICallError.url` is logged, which
     // would persist the key into local logs users attach to bug reports.
-    const response = await getFromApi({
-      url: `${baseUrl}/v1beta/models`,
-      headers: mergeHeaders(
-        getProviderAppHeaders(provider),
-        { 'x-goog-api-key': apiKey },
-        provider.settings?.extraHeaders
-      ),
-      responseSchema: GeminiModelsResponseSchema,
-      abortSignal: signal
-    })
+    const url = new URL(`${baseUrl}/v1beta/models`)
+    const headers = mergeHeaders(
+      getProviderAppHeaders(provider),
+      { 'x-goog-api-key': apiKey },
+      provider.settings?.extraHeaders
+    )
+    const models: z.infer<typeof GeminiModelsResponseSchema>['models'] = []
+    const seenTokens = new Set<string>()
+    while (true) {
+      const page = await getFromApi({
+        url: url.toString(),
+        headers,
+        responseSchema: GeminiModelsResponseSchema,
+        abortSignal: signal
+      })
+      models.push(...page.models)
+      if (!page.nextPageToken) break
+      if (seenTokens.has(page.nextPageToken)) throw new Error('Gemini model list returned a repeated page token')
+      seenTokens.add(page.nextPageToken)
+      url.searchParams.set('pageToken', page.nextPageToken)
+    }
     return listing(
-      dedup(response.models, (m) => m.name).flatMap((m) => {
+      dedup(models, (m) => m.name).flatMap((m) => {
         const metadata = getGeminiModelMetadata(m)
         if (!metadata) return []
         const id = m.name.startsWith('models/') ? m.name.slice(7) : m.name
@@ -478,7 +490,7 @@ const copilotFetcher: ModelFetcher = {
     // getToken exchanges the stored GitHub OAuth token for a Copilot session token.
     // It must NOT carry the provider's `Authorization: Bearer <apiKey>` (added by
     // defaultHeaders) — GitHub's token endpoint rejects the conflicting header with 401.
-    const { token } = await copilotService.getToken(null as any, copilotHeaders)
+    const { token } = await copilotService.getToken(copilotHeaders)
     const response = await getFromApi({
       url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))}/models`,
       headers: mergeHeaders(copilotHeaders, { Authorization: `Bearer ${token}` }),
@@ -692,6 +704,14 @@ const tokenDanceFetcher: ModelFetcher = {
   }
 }
 
+// These Jev IDs use the Decisions API, not chat (#20806). Jev Router supports chat,
+// so exclude only known decision-only IDs rather than the entire Jev name family.
+const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
+
+function isSupportedOpenRouterChatModel(modelId: string): boolean {
+  return !EXCLUDED_OPENROUTER_DECISION_MODEL_IDS.has(modelId.toLowerCase())
+}
+
 const openRouterFetcher: ModelFetcher = {
   match: (p) => p.id === SystemProviderIds.openrouter,
   fetch: async (provider, signal, options) => {
@@ -752,7 +772,7 @@ const openRouterFetcher: ModelFetcher = {
       ...embedModelsResponse.data,
       ...imageModelsResponse.data,
       ...rerankModelsResponse.data
-    ]
+    ].filter((m) => isSupportedOpenRouterChatModel(m.id))
     return listing(
       dedup(all, (m) => m.id).map((m) => {
         const imageModel = imageModelsById.get(m.id)
@@ -1028,6 +1048,73 @@ function resolvePoeChatEndpointTypes(
   return preferred?.length ? [...new Set(preferred)] : declared
 }
 
+function resolveCommandCodeChatEndpointTypes(
+  supportedEndpoints: readonly string[] | undefined,
+  registryEndpointTypes?: readonly EndpointType[]
+): EndpointType[] | undefined {
+  if (!supportedEndpoints?.length) {
+    return registryEndpointTypes?.length ? [...registryEndpointTypes] : [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+  }
+
+  const routeToEndpointType = (route: string): EndpointType | undefined => {
+    // Live catalog advertises short routes (`/messages`, `/chat/completions`,
+    // `/responses`); accept the `/v1`-prefixed and bare forms too so a
+    // catalog or proxy variant cannot silently fall back to chat.
+    const normalized = route.trim().toLowerCase().replace(/\/+$/, '')
+    if (normalized === '/messages' || normalized === '/v1/messages' || normalized === 'messages') {
+      return ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    }
+    if (normalized === '/responses' || normalized === '/v1/responses' || normalized === 'responses') {
+      return ENDPOINT_TYPE.OPENAI_RESPONSES
+    }
+    if (
+      normalized === '/chat/completions' ||
+      normalized === '/v1/chat/completions' ||
+      normalized === 'chat/completions'
+    ) {
+      return ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    }
+    return undefined
+  }
+
+  // Preserve the catalog's advertised order (chat first for multi-endpoint
+  // models) so only Messages-only models move off the provider default.
+  const declared = dedup(
+    supportedEndpoints.map(routeToEndpointType).filter((endpoint): endpoint is EndpointType => Boolean(endpoint)),
+    (endpoint) => endpoint
+  )
+  if (!declared.length) return undefined
+
+  const preferred = registryEndpointTypes?.filter((endpoint) => declared.includes(endpoint))
+  return preferred?.length ? [...new Set(preferred)] : declared
+}
+
+const commandCodeFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
+  fetch: async (provider, signal) => {
+    const modelsUrl =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
+      `${formatApiHost(getBaseUrl(provider))}/models`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: CommandCodeModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(response.data, (m) => m.id).map((m) => {
+        const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
+        return toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          ...(m.context_length ? { contextWindow: m.context_length } : {}),
+          endpointTypes: resolveCommandCodeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
+        })
+      })
+    )
+  }
+}
+
 const poeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.poe),
   fetch: async (provider, signal) => {
@@ -1241,6 +1328,7 @@ const fetchers: ModelFetcher[] = [
   huggingFaceFetcher,
   openAIFetcher,
   poeFetcher,
+  commandCodeFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 

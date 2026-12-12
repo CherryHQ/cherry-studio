@@ -3,8 +3,7 @@ import { Worker } from 'node:worker_threads'
 
 import type { SessionMessage, SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'
 
-export type NativeArchiveEntry = Pick<SessionStoreEntry, 'type' | 'uuid'> &
-  Partial<
+export type NativeArchiveEntry = Pick<SessionStoreEntry, 'type' | 'uuid'> & { childOpening?: true } & Partial<
     Pick<
       SessionStoreEntry,
       'supersedes' | 'retracted_message_uuids' | 'isAbortedMidStream' | 'isApiErrorMessage' | 'parentAgentId'
@@ -15,6 +14,7 @@ export interface NativeArchive {
   messages: SessionMessage[]
   children: { agentId: string; messages: SessionMessage[] }[]
   entries: { subpath?: string; entries: NativeArchiveEntry[] }[]
+  compactionSummary?: string
 }
 
 export const ARCHIVE_CHUNK_BYTES = 16 * 1024 * 1024
@@ -24,12 +24,18 @@ type ArchiveFrame =
   | { kind: 'child'; agentId: string }
   | { kind: 'child-messages'; agentId: string; buffers: ArrayBuffer[] }
   | { kind: 'messages'; buffers: ArrayBuffer[] }
+  | { kind: 'compaction-summary'; summary?: string }
   | { kind: 'done' | 'missing' }
 
-export function readArchive(configDir: string, cwd: string, sessionId: string): Promise<NativeArchive | null> {
+export function readArchive(
+  configDir: string,
+  cwd: string,
+  sessionId: string,
+  compactionBoundaryId?: string
+): Promise<NativeArchive | null> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./archiveWorker.mjs', import.meta.url), {
-      workerData: { sessionId, cwd, chunkBytes: ARCHIVE_CHUNK_BYTES },
+      workerData: { sessionId, cwd, chunkBytes: ARCHIVE_CHUNK_BYTES, compactionBoundaryId },
       env: { ...process.env, CLAUDE_CONFIG_DIR: configDir }
     })
     const archive: NativeArchive = { messages: [], children: [], entries: [] }
@@ -41,6 +47,10 @@ export function readArchive(configDir: string, cwd: string, sessionId: string): 
     worker.on('message', (frame: ArchiveFrame) => {
       try {
         switch (frame.kind) {
+          case 'compaction-summary':
+            received = true
+            resolve({ ...archive, compactionSummary: frame.summary })
+            return
           case 'missing':
           case 'done':
             received = true

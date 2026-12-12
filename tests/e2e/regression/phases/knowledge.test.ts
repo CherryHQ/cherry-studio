@@ -24,13 +24,14 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import { expect, test } from '../fixture'
-import { customAssistantName, ensureCustomAssistant } from '../helpers/assistants'
+import { customAssistantName, ensureCustomAssistant, linkAssistantKnowledge } from '../helpers/assistants'
 import { submitChatMarker } from '../helpers/chat'
 import { EMBEDDING_PROVIDER, ensureEmbeddingProvider, ensureKnowledgeBase, knowledgeName } from '../helpers/knowledge'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
 import { knowledgeNotes } from '../scenarios/knowledgeNotes'
+import { knowledgeOfficeDocuments } from '../scenarios/knowledgeOfficeDocuments'
 import { knowledgeSourceConflicts } from '../scenarios/knowledgeSourceConflicts'
 import { knowledgeSourceOperations } from '../scenarios/knowledgeSourceOperations'
 import { renameMoveDeleteKnowledge } from '../scenarios/renameMoveDeleteKnowledge'
@@ -45,12 +46,23 @@ test(...caseDefinition('K-01'), async ({ app, mainWindow }) => {
     await ensureKnowledgeBase(app, page, providerId)
 
     await page.getByRole('button', { name: 'Recall Test', exact: true }).click()
-    await page.getByRole('textbox').last().fill('What is the regression knowledge answer?')
+    const query = 'What is the regression knowledge answer?'
+    const input = page.getByPlaceholder('Enter test query...')
+    await input.fill(query)
     await page
       .getByRole('button', { name: /Search|Test|Send/ })
       .last()
       .click()
     await expect(page.getByRole('dialog').last()).toContainText('CHERRY_KNOWLEDGE_58597', { timeout: 2 * 60_000 })
+
+    const closedInput = (await input.boundingBox())!
+    await input.fill('')
+    const historyItem = page.getByRole('button', { name: query, exact: true })
+    await expect(historyItem).toBeVisible()
+    expect(await input.boundingBox()).toEqual(closedInput)
+    expect((await historyItem.boundingBox())!.y).toBeGreaterThanOrEqual(closedInput.y + closedInput.height)
+    await historyItem.click()
+    await expect(input).toHaveValue(query)
   })
 
   await test.step('Restart and verify the knowledge base persists', async () => {
@@ -65,29 +77,14 @@ test(...caseDefinition('K-01'), async ({ app, mainWindow }) => {
   await test.step('Query the persisted knowledge base and verify the answer and citations', async () => {
     await ensureCustomAssistant(app, page)
     await page.getByRole('button', { name: `Edit Assistant: ${customAssistantName(app)}`, exact: true }).click()
-    await page.getByRole('tab', { name: 'Knowledge', exact: true }).click()
-    const assistantDialog = page.getByRole('dialog').last()
-    if (
-      !(await assistantDialog
-        .getByText(knowledgeName(app), { exact: true })
-        .isVisible()
-        .catch(() => false))
-    ) {
-      await page.getByRole('button', { name: 'Add knowledge base', exact: true }).click()
-      await page
-        .getByRole('option')
-        .filter({ has: page.getByText(knowledgeName(app), { exact: true }) })
-        .click()
-    }
-    await expect(assistantDialog.getByText(knowledgeName(app), { exact: true })).toBeVisible()
-    await assistantDialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await linkAssistantKnowledge(page, knowledgeName(app))
 
     const sendQuestion = async () => {
       const composer = page.locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
       await composer.fill('What is the regression knowledge answer? Include the exact marker and cite the source file.')
       await page.getByRole('button', { name: 'Input Quick Panel', exact: true }).click()
       const quickPanel = page.getByTestId('quick-panel')
-      await quickPanel.getByText('Knowledge Base', { exact: true }).click()
+      await quickPanel.getByText('Retrieve from Knowledge Base', { exact: true }).click()
       await quickPanel.getByText(knowledgeName(app), { exact: true }).click()
       await page.keyboard.press('Escape')
       await page.getByRole('button', { name: 'Send', exact: true }).click()
@@ -974,17 +971,14 @@ test(...caseDefinition('MP-66'), async ({ app, mainWindow }, testInfo) => {
     await assistantRow.hover()
     await assistantRow.getByRole('button', { name: 'New Chat', exact: true }).click()
     await page.getByRole('button', { name: `Edit Assistant: ${assistantName}`, exact: true }).click()
-    await page.getByRole('tab', { name: 'Knowledge', exact: true }).click()
-    await page.getByRole('button', { name: 'Add knowledge base', exact: true }).click()
-    await page.getByText(name, { exact: true }).click()
-    await page.getByRole('dialog').last().getByRole('button', { name: 'Close', exact: true }).click()
+    await linkAssistantKnowledge(page, name)
     await page
       .locator('[data-ui~="chat.composer"] [contenteditable="true"]')
       .first()
       .fill('文档中的公开测试标记是什么？请原样回答这个虚构标记，并引用来源文件。')
     await page.getByRole('button', { name: 'Input Quick Panel', exact: true }).click()
     const quickPanel = page.getByTestId('quick-panel')
-    await quickPanel.getByText('Knowledge Base', { exact: true }).click()
+    await quickPanel.getByText('Retrieve from Knowledge Base', { exact: true }).click()
     await quickPanel.getByText(name, { exact: true }).click()
     await page.keyboard.press('Escape')
     const messageId = await submitChatMarker(page, 'canary-seven', false)
@@ -1036,4 +1030,8 @@ test(...caseDefinition('MP-66'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-67'), async ({ app, mainWindow }, testInfo) => {
   await renameMoveDeleteKnowledge(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-176'), async ({ app, mainWindow }, testInfo) => {
+  await knowledgeOfficeDocuments(app, mainWindow, testInfo)
 })

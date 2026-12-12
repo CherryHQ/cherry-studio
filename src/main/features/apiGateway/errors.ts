@@ -4,10 +4,13 @@ import { APICallError } from 'ai'
 import { ElysiaCustomStatusResponse, type ErrorHandler, ValidationError } from 'elysia'
 
 import { loggerService } from '@logger'
+import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { isDev } from '@main/core/platform'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { getSafeProviderErrorMessage, PROXY_413_ERROR_MESSAGE } from '@shared/ai/providerError'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
+import { GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
+import { redactSecretTokens } from '@shared/utils/redaction'
 
 import type { OutputFormat } from './adapters'
 
@@ -18,6 +21,7 @@ type ProviderDetails = {
   body: Record<string, unknown>
   error: Record<string, unknown>
   headers: Record<string, string>
+  nonJsonProxy413?: boolean
 }
 type InternalError = SerializedError & { [providerDetails]: ProviderDetails }
 
@@ -25,15 +29,45 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 }
 
+function contentTypeOf(headers: Record<string, string> | undefined): string | undefined {
+  const header = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === 'content-type')
+  return header?.[1].split(';', 1)[0].trim().toLowerCase()
+}
+
+function isJsonContentType(mediaType: string): boolean {
+  return mediaType === 'application/json' || mediaType.endsWith('+json')
+}
+
+function isNonJsonProxy413Error(api: unknown): boolean {
+  if (!APICallError.isInstance(api) || api.statusCode !== 413 || api.data !== undefined) return false
+  const body = api.responseBody?.trim()
+  if (body) {
+    try {
+      JSON.parse(body)
+      return false
+    } catch {
+      return true
+    }
+  }
+  const mediaType = contentTypeOf(api.responseHeaders)
+  return !!mediaType && !isJsonContentType(mediaType)
+}
+
 /** Retain provider response details only for authenticated in-process runtime requests. */
 export function internalGatewayError(error: unknown, fallback: SerializedError): SerializedError {
+  error = getTerminalModelError(error)
   if (!(error instanceof Error) && !APICallError.isInstance(error)) return fallback
   const api = APICallError.isInstance(error) ? error : undefined
-  let body: Record<string, unknown> = {}
-  try {
-    body = record(JSON.parse(api?.responseBody ?? '')) ?? {}
-  } catch {
-    body = record(api?.data) ?? (api?.responseBody ? { message: api.responseBody } : {})
+  const nonJsonProxy413 = isNonJsonProxy413Error(api)
+  let body: Record<string, unknown>
+  if (nonJsonProxy413) {
+    body = { message: PROXY_413_ERROR_MESSAGE }
+  } else {
+    try {
+      body = record(JSON.parse(api?.responseBody ?? '')) ?? {}
+    } catch {
+      body = record(api?.data) ?? (api?.responseBody ? { message: api.responseBody } : {})
+    }
   }
   const cause = error.cause instanceof Error ? error.cause : undefined
   const causeCode = record(cause)?.code
@@ -51,8 +85,9 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   }
   return {
     ...fallback,
-    message: error.message,
-    [providerDetails]: { body, error: detail, headers }
+    ...(api?.statusCode !== undefined && { statusCode: api.statusCode }),
+    message: nonJsonProxy413 ? PROXY_413_ERROR_MESSAGE : error.message,
+    [providerDetails]: { body, error: detail, headers, ...(nonJsonProxy413 && { nonJsonProxy413 }) }
   }
 }
 
@@ -62,6 +97,7 @@ function detailsOf(error: unknown): ProviderDetails | undefined {
 
 /** Preserve the HTTP dialect's error semantics without encoding a response body. */
 export function objectGatewayError(error: unknown, fallback: SerializedError, format: OutputFormat): Error {
+  error = getTerminalModelError(error)
   if (UnsupportedFunctionalityError.isInstance(error)) return error
   const status = extractError(error).status
   const retained = { ...internalGatewayError(error, fallback), ...(status !== undefined && { statusCode: status }) }
@@ -161,6 +197,7 @@ function extractError(error: unknown): {
   name?: string
   code?: string
   category?: string
+  errorSource?: string
 } {
   if (error === null || typeof error !== 'object') return {}
   const e = error as {
@@ -170,6 +207,7 @@ function extractError(error: unknown): {
     statusCode?: unknown
     message?: unknown
     providerErrorCategory?: unknown
+    errorSource?: unknown
     error?: { type?: unknown; message?: unknown }
   }
   // Prefer `status` (HTTP libs / OpenAI APIError), then `statusCode` (AI-SDK APICallError / SerializedError).
@@ -181,7 +219,8 @@ function extractError(error: unknown): {
   const name = typeof e.name === 'string' ? e.name : undefined
   const code = typeof e.code === 'string' ? e.code : undefined
   const category = typeof e.providerErrorCategory === 'string' ? e.providerErrorCategory : undefined
-  return { status, message, type, name, code, category }
+  const errorSource = typeof e.errorSource === 'string' ? e.errorSource : undefined
+  return { status, message, type, name, code, category, errorSource }
 }
 
 /**
@@ -197,6 +236,12 @@ function safeMessage(status: number | undefined, message: string | undefined): s
   return isDev && message && message.length > 0 ? message : fallback
 }
 
+function publicContextOverflowMessage(message: string | undefined): string {
+  const detail =
+    getSafeProviderErrorMessage({ message: redactSecretTokens(message ?? '') }) || 'Context length exceeded'
+  return `context_length_exceeded: ${detail}`
+}
+
 function normalizeProviderError(error: unknown): {
   statusCode: number
   message: string
@@ -205,7 +250,7 @@ function normalizeProviderError(error: unknown): {
 } {
   const extracted = extractError(error)
   const details = detailsOf(error)
-  const { status, name, code, category } = extracted
+  const { status, name, code, category, errorSource } = extracted
   const message = typeof details?.error.message === 'string' ? details.error.message : extracted.message
   const type = typeof details?.error.type === 'string' ? details.error.type : extracted.type
   if (status !== undefined)
@@ -213,12 +258,12 @@ function normalizeProviderError(error: unknown): {
       statusCode: status >= 200 && status < 300 ? 502 : status,
       message:
         !details && status === 400 && category === 'context_length'
-          ? `context_length_exceeded: ${safeMessage(status, message)}`
+          ? publicContextOverflowMessage(message)
           : safeMessage(status, message),
       type,
       category
     }
-  if (name === 'AI_InvalidArgumentError') {
+  if (name === 'AI_InvalidArgumentError' || UnsupportedFunctionalityError.isInstance(error)) {
     return { statusCode: 400, message: getSafeProviderErrorMessage({ message }) || 'Invalid request parameters', type }
   }
   if (
@@ -231,6 +276,16 @@ function normalizeProviderError(error: unknown): {
   }
   if (name === 'AbortError' || name === 'ResponseAborted' || code === 'ABORT_ERR') {
     return { statusCode: 504, message: 'Upstream stream aborted', type }
+  }
+  if (errorSource !== 'local' && category === 'context_length') {
+    return {
+      statusCode: 400,
+      message: details
+        ? getSafeProviderErrorMessage({ message }) || 'Context length exceeded'
+        : publicContextOverflowMessage(message),
+      type,
+      category
+    }
   }
   return { statusCode: 500, message: details && message ? message : safeMessage(undefined, message), type }
 }
@@ -247,9 +302,10 @@ const anthropicTypeForStatus = (status: number): string => {
 
 // vLLM: https://github.com/vllm-project/vllm/blob/b5b9f7982cc82a2925e6f83cbe2e9b39aaf7fb47/vllm/renderers/params.py#L544-L548
 // llama.cpp: https://github.com/ggml-org/llama.cpp/blob/65758d01f5eee145e71e3e903d930574cb5d523e/tools/server/server-context.cpp#L4041-L4043
-const overflowLimit = /(?:maximum context length is|available context size \()\s*([\d,]+) tokens/i
+// CherryAI default model: "The input (N tokens) is longer than the model's context length (M tokens)".
+const overflowLimit = /(?:maximum context length is|available context size \(|context length \()\s*([\d,]+) tokens/i
 const overflowRequest =
-  /(?:resulted in|you requested|request has|contains(?: at least)?|request \()\s*([\d,]+) (?:input )?tokens/i
+  /(?:resulted in|you requested|request has|contains(?: at least)?|request \(|input \()\s*([\d,]+) (?:input )?tokens/i
 
 // Claude Code sizes an overflow (and its reactive compaction) only from Anthropic's `N tokens > M` wording.
 function anthropicOverflowMessage(message: string): string {
@@ -266,7 +322,10 @@ function anthropicOverflowMessage(message: string): string {
  * `SerializedError` plain objects `processMessage` now throws (which carry
  * `statusCode`, not `status`) instead of flattening every provider error to 500.
  */
-function transformAnthropicError(error: unknown): {
+function transformAnthropicError(
+  error: unknown,
+  options?: { adaptNonJsonProxy413?: boolean }
+): {
   statusCode: number
   errorResponse: { type: 'error'; error: { type: string; message: string; requestId?: string } }
 } {
@@ -284,6 +343,15 @@ function transformAnthropicError(error: unknown): {
     error !== null && typeof error === 'object' && typeof (error as { request_id?: unknown }).request_id === 'string'
       ? (error as { request_id: string }).request_id
       : undefined
+  if (options?.adaptNonJsonProxy413 === true && details?.nonJsonProxy413 === true && statusCode === 413) {
+    return {
+      statusCode: 400,
+      errorResponse: {
+        type: 'error',
+        error: { type: 'invalid_request_error', message: PROXY_413_ERROR_MESSAGE, ...(requestId && { requestId }) }
+      }
+    }
+  }
   return {
     statusCode,
     errorResponse: {
@@ -370,7 +438,7 @@ function transformGoogleError(error: unknown): {
  */
 export function buildStreamErrorFrame(outputFormat: OutputFormat, error: unknown): string {
   if (outputFormat === 'anthropic') {
-    const { errorResponse } = transformAnthropicError(error)
+    const { errorResponse } = transformAnthropicError(error, { adaptNonJsonProxy413: true })
     return `event: error\ndata: ${JSON.stringify(errorResponse)}\n\n`
   }
   if (outputFormat === 'gemini') {
@@ -412,7 +480,7 @@ export function anthropicErrorHandler({ code, error, status }: GatewayErrorConte
   }
 
   logger.error('API gateway request error', { code, error })
-  const { statusCode, errorResponse } = transformAnthropicError(error)
+  const { statusCode, errorResponse } = transformAnthropicError(error, { adaptNonJsonProxy413: true })
   return status(statusCode, errorResponse)
 }
 
@@ -554,6 +622,7 @@ function dialectForPath(request: Request): 'anthropic' | 'openai' | 'google' | '
     return 'rest'
   }
   if (pathname.startsWith('/v1/messages')) return 'anthropic'
+  if (pathname === `/v1${GROK_SESSION_SUMMARY_PATH}/chat/completions`) return 'openai'
   if (pathname.startsWith('/v1/chat') || pathname.startsWith('/v1/responses')) return 'openai'
   if (pathname.startsWith('/v1beta')) return 'google'
   if (MCP_PROXY_PATH.test(pathname)) return 'mcp'

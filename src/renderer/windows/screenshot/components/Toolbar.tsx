@@ -259,7 +259,7 @@ function SubmitResult({
         align="end"
         sideOffset={10}
         collisionPadding={16}
-        className="w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl p-0"
+        className="w-80 max-w-[calc(100vw-2rem)] overflow-hidden p-0"
         onPointerDown={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}>

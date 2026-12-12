@@ -1,9 +1,8 @@
-import { type KeyboardEvent, type ReactNode, useId } from 'react'
+import { type KeyboardEvent, type ReactNode } from 'react'
 
 import { cn } from '@renderer/utils/style'
 
-import { useScrollAnchor } from '../../blocks/useScrollAnchor'
-import { useMessageDisclosureState } from '../../hooks/useMessageDisclosureState'
+import { MessageDisclosure, useMessageDisclosure } from '../../blocks/MessageDisclosure'
 import { StreamingContext } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 
@@ -26,43 +25,26 @@ export function AgentToolDisclosureLabel({
   )
 }
 
-export function AgentToolDisclosure({
-  className,
-  defaultActiveKey = [],
-  isStreaming = false,
+function AgentToolDisclosureTrigger({
+  canExpand,
   item,
-  onOpenDetails,
-  stateId,
-  showInlineDetails = true
+  onOpenDetails
 }: {
-  className?: string
-  defaultActiveKey?: string[]
-  isStreaming?: boolean
+  canExpand: boolean
   item: ToolDisclosureItem
   onOpenDetails?: () => void
-  stateId?: string
-  showInlineDetails?: boolean
 }) {
-  const contentId = useId()
-  const itemKey = String(item.key)
-  const canExpand = showInlineDetails && item.children !== undefined && item.children !== null
+  const { isExpanded, toggle, contentId } = useMessageDisclosure()
   const isInteractive = canExpand || !!onOpenDetails
-  const [isExpanded, setIsExpanded] = useMessageDisclosureState(
-    stateId ? `agent-tool:${stateId}` : undefined,
-    defaultActiveKey.includes(itemKey)
-  )
-  const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
-  const toggleExpanded = () => {
-    if (!canExpand) return
-    withScrollAnchor(() => setIsExpanded((current) => !current), { enterReadingMode: !isExpanded })
-  }
+
   const openOrToggle = () => {
     if (onOpenDetails) {
       onOpenDetails()
       return
     }
-    toggleExpanded()
+    if (canExpand) toggle()
   }
+
   const handleHeaderKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!isInteractive) return
     if (event.key !== 'Enter' && event.key !== ' ') return
@@ -71,41 +53,71 @@ export function AgentToolDisclosure({
   }
 
   return (
+    <div
+      role={isInteractive ? 'button' : undefined}
+      tabIndex={isInteractive ? 0 : undefined}
+      aria-expanded={canExpand ? isExpanded : undefined}
+      aria-controls={canExpand ? contentId : undefined}
+      className={cn(
+        'flex min-w-0 w-fit items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm leading-4 font-semibold text-foreground outline-none hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50',
+        item.classNames?.header
+      )}
+      onClick={isInteractive ? openOrToggle : undefined}
+      onKeyDown={handleHeaderKeyDown}>
+      {item.label}
+    </div>
+  )
+}
+
+export function AgentToolDisclosure({
+  className,
+  defaultActiveKey = [],
+  isStreaming = false,
+  item,
+  onOpenDetails,
+  stateId,
+  showInlineDetails = true,
+  unmountOnClose = false
+}: {
+  className?: string
+  defaultActiveKey?: string[]
+  isStreaming?: boolean
+  item: ToolDisclosureItem
+  onOpenDetails?: () => void
+  stateId?: string
+  showInlineDetails?: boolean
+  unmountOnClose?: boolean
+}) {
+  const itemKey = String(item.key)
+  const canExpand = showInlineDetails && item.children !== undefined && item.children !== null
+
+  return (
     <StreamingContext value={isStreaming}>
-      <div
-        ref={anchorRef}
+      <MessageDisclosure.Root
+        disclosureKey={stateId ? `agent-tool:${stateId}` : undefined}
+        defaultExpanded={defaultActiveKey.includes(itemKey)}
         className={cn(
           'w-full overflow-hidden rounded-[7px] border border-border bg-background',
           className,
           item.classNames?.item,
           item.className
         )}>
-        <div
-          role={isInteractive ? 'button' : undefined}
-          tabIndex={isInteractive ? 0 : undefined}
-          aria-expanded={canExpand ? isExpanded : undefined}
-          aria-controls={canExpand ? contentId : undefined}
-          className={cn(
-            'flex w-fit items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm leading-4 font-semibold text-foreground outline-none hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50',
-            item.classNames?.header
-          )}
-          onClick={isInteractive ? openOrToggle : undefined}
-          onKeyDown={handleHeaderKeyDown}>
-          {item.label}
-        </div>
+        <MessageDisclosure.Header>
+          <AgentToolDisclosureTrigger canExpand={canExpand} item={item} onOpenDetails={onOpenDetails} />
+          {item.extra && <div className="shrink-0">{item.extra}</div>}
+        </MessageDisclosure.Header>
         {canExpand && (
-          <div
-            id={contentId}
+          <MessageDisclosure.Content
+            lazy={unmountOnClose}
             data-testid={`collapse-content-${item.key}`}
-            hidden={!isExpanded}
             className={cn(
               'mt-1.5 max-h-[min(32rem,60dvh)] overflow-auto rounded-xl bg-muted px-4 py-3 text-[13px] leading-5 text-muted-foreground',
               item.classNames?.body
             )}>
             {item.children}
-          </div>
+          </MessageDisclosure.Content>
         )}
-      </div>
+      </MessageDisclosure.Root>
     </StreamingContext>
   )
 }

@@ -184,6 +184,9 @@ registryOverride.imageGeneration  ??  presetModel.imageGeneration  ??  null   //
 
 3. **Label** — `KEY_LABELS` (same file) maps each `CanonicalParamKey` → i18n title/tooltip (exhaustive over the key set).
 
+A `size` enum that offers `auto` defaults to Auto in Paintings. Other fields
+use their registry defaults.
+
 Form edits write into **`painting.params`** — a flat canonical-keyed bag. Defaults
 are committed when the model is selected by `computeModelFieldReset`
 ([`.../utils/computeModelFieldReset.ts`](../../../../src/renderer/pages/paintings/utils/computeModelFieldReset.ts)).
@@ -290,7 +293,7 @@ cross-field contract at the renderer and main boundaries:
 1. **Registry → form.** The ByteDance creator declares generate/edit, at most ten
    reference images in either mode, `imageResolution` tiers `1K`/`1.5K`/`2K`
    (default `1K`), and `customSize` paired with `imageResolution`. Watermark
-   defaults to `true`, background to `auto`, and output format to `jpeg`
+   defaults to `false`, background to `auto`, and output format to `jpeg`
    (`jpeg`/`png`). The renderer's transparent-asset preset atomically sets and
    locks `background=transparent` plus `outputFormat=png`; other setting edits
    preserve both. Disabling it restores `auto`, keeps PNG and unlocks the
@@ -316,8 +319,8 @@ cross-field contract at the renderer and main boundaries:
    Main validates incoming size/background combinations, then sanitizes the
    bag, removing `numImages`, `sequentialImageGeneration`, `maxImages`,
    `webSearch`, `stream` and `tools`. Missing values become `1K` (unless explicit
-   dimensions are supplied), `jpeg`, `auto` and watermark `true`; watermark
-   `false` survives. Both SDK and job delivery consume this sanitized bag and
+   dimensions are supplied), `jpeg`, `auto` and watermark `false`. An explicit
+   watermark choice is preserved. Both SDK and job delivery consume this sanitized bag and
    default to one image. Main failures reuse `REMOTE_ERROR` with actionable
    messages. Neither the global `buildParamsSchema` nor the DMXAPI transport
    implements this model-specific gate.

@@ -28,7 +28,11 @@ it('imports a result URL, resolves its local path and materializes a real refere
   const imported = { ...entry, id: 'reference' }
   const createInternalEntry = vi.fn().mockResolvedValueOnce(entry).mockResolvedValueOnce(imported)
   const getPhysicalPath = vi.fn().mockResolvedValue('/cache/download.png')
-  Object.assign(window, { api: { ...window.api, file: { ...window.api.file, createInternalEntry, getPhysicalPath } } })
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => {
+    if (route === 'file.create_internal_entry') return { ok: true, data: await createInternalEntry(input) }
+    if (route === 'file.get_physical_path') return { ok: true, data: await getPhysicalPath(input) }
+    return undefined
+  })
   let materialize!: ReturnType<typeof usePaintingComposerInputFiles>['materializeInputs']
   function Harness() {
     const [files, setFiles] = useState<ComposerAttachment[]>([])
@@ -45,11 +49,22 @@ it('imports a result URL, resolves its local path and materializes a real refere
     return <PaintingImageAddButton />
   }
   render(<Harness />)
+  fireEvent.click(screen.getByRole('button', { name: 'Add image' }))
   fireEvent.click(screen.getByRole('button', { name: 'Add from URL' }))
-  fireEvent.change(screen.getByRole('textbox', { name: 'Add from URL' }), {
+  const urlInput = screen.getByRole('textbox', { name: 'Add from URL' })
+  const add = screen.getByRole('button', { name: 'Add' })
+  fireEvent.change(urlInput, { target: { value: 'https://' } })
+  fireEvent.click(add)
+  expect(screen.getByRole('alert')).toHaveTextContent('Invalid image URL')
+  expect(urlInput).toHaveAccessibleDescription('Invalid image URL')
+  expect(urlInput).toHaveFocus()
+  expect(createInternalEntry).not.toHaveBeenCalled()
+
+  fireEvent.change(urlInput, {
     target: { value: 'https://example.com/result.png' }
   })
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+  expect(screen.getByRole('alert')).toBeEmptyDOMElement()
+  fireEvent.click(add)
   await waitFor(() => expect(runtime.files).toHaveLength(1))
   expect(createInternalEntry).toHaveBeenNthCalledWith(1, {
     source: 'url',

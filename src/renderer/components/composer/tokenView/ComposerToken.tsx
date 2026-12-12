@@ -36,9 +36,10 @@ import {
 import { BracesVariableIcon } from '@renderer/components/icons/BracesVariableIcon'
 import Favicon from '@renderer/components/icons/FallbackFavicon'
 import { ipcApi } from '@renderer/ipc'
+import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { COMPOSER_FILE_KIND, type ComposerFileKind } from '@renderer/types/file'
-import { formatFileSize } from '@renderer/utils/file'
+import { formatFileSize, readTextFile } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { type AbsoluteFilePath, FILE_TYPE, type FileUrlString } from '@shared/types/file'
@@ -383,7 +384,7 @@ function readPastedTextPreview(path: string) {
   }
   if (cached) pastedTextPreviewCache.delete(path)
 
-  const request = window.api.fs.readText(path).catch((error) => {
+  const request = readTextFile(path, { detectEncoding: true }).catch((error) => {
     if (pastedTextPreviewCache.get(path)?.request === request) {
       pastedTextPreviewCache.delete(path)
     }
@@ -521,7 +522,9 @@ function FileTokenPreviewCard({
 
   if (previewUrl) {
     return (
-      <div className="flex max-h-48 max-w-60 overflow-hidden bg-muted text-left" data-file-token-image-preview="">
+      <div
+        className="flex max-h-48 max-w-60 overflow-hidden rounded-lg bg-muted text-left shadow-lg dark:shadow-2xl"
+        data-file-token-image-preview="">
         <img
           src={previewUrl}
           alt={label}
@@ -535,7 +538,7 @@ function FileTokenPreviewCard({
   if (hasFailedPreview) {
     return (
       <div
-        className="bg-muted px-5 py-4 text-center text-sm text-muted-foreground"
+        className="rounded-lg bg-muted px-5 py-4 text-center text-sm text-muted-foreground shadow-lg dark:shadow-2xl"
         data-file-token-image-preview-error="">
         {t('chat.input.image_preview_failed')}
       </div>
@@ -580,7 +583,7 @@ interface ComposerTokenHoverPopoverProps {
   trigger: ReactNode
   content: ReactNode | ((controls: { closePopover: () => void }) => ReactNode)
   ariaLabel: string
-  contentClassName?: string
+  surface?: 'default' | 'bare'
   onActivate?: () => void
 }
 
@@ -588,7 +591,7 @@ function ComposerTokenHoverPopover({
   trigger,
   content,
   ariaLabel,
-  contentClassName,
+  surface = 'default',
   onActivate
 }: ComposerTokenHoverPopoverProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
@@ -766,10 +769,15 @@ function ComposerTokenHoverPopover({
       <PopoverTrigger asChild>{tokenElement}</PopoverTrigger>
       <PopoverContent
         ref={contentRef}
+        surface={surface}
         side="top"
         align="start"
         sideOffset={8}
-        className={cn('w-fit max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl p-0 shadow-xl', contentClassName)}
+        className={
+          surface === 'bare'
+            ? 'w-fit max-w-[calc(100vw-24px)] overflow-visible'
+            : 'w-fit max-w-[calc(100vw-24px)] overflow-hidden p-0'
+        }
         onMouseEnter={openPointerPopover}
         onMouseLeave={scheduleClosePopover}
         onFocus={clearCloseTimer}
@@ -1005,7 +1013,7 @@ export function FileComposerToken(props: FileComposerTokenProps) {
     <ComposerTokenHoverPopover
       trigger={chipElement}
       ariaLabel={accessibleTitle}
-      contentClassName={presentation.previewUrl ? 'rounded-lg border-0 bg-transparent' : undefined}
+      surface={presentation.previewUrl ? 'bare' : 'default'}
       onActivate={
         readOnlyFilePreviewActivation ??
         (canOpenFilePreview ? openFilePreview : presentation.previewUrl ? openImagePreview : undefined)
@@ -1095,7 +1103,31 @@ export function ReferenceComposerToken(props: ComposerTokenProps) {
 
 export function QuoteComposerToken(props: ComposerTokenProps) {
   const quoteTooltipContent = getQuoteTooltipContent(props.token.description, props.token.promptText)
-  const tokenElement = renderActiveComposerTokenElement({ ...props, icon: tokenIconByKind.quote })
+  const { t } = useTranslation()
+  const sourceMessageId = props.token.sourceMessageId
+  const locateQuote = () => void EventEmitter.emit(EVENT_NAMES.LOCATE_QUOTED_MESSAGE, sourceMessageId)
+  const tokenElement = renderActiveComposerTokenElement({
+    ...props,
+    icon: tokenIconByKind.quote,
+    className: cn(sourceMessageId && 'cursor-pointer hover:underline focus-visible:underline', props.className),
+    interactionProps: sourceMessageId
+      ? {
+          role: 'link',
+          tabIndex: 0,
+          'aria-label': t('chat.input.locate_editing_message'),
+          onClick: (event) => {
+            stopTokenActionEvent(event)
+            locateQuote()
+          },
+          onKeyDown: (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            event.stopPropagation()
+            locateQuote()
+          }
+        }
+      : undefined
+  })
 
   if (!quoteTooltipContent) return tokenElement
 
@@ -1107,7 +1139,7 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
       delayDuration={300}
       showArrow={false}
       contentProps={{ className: QUOTE_TOOLTIP_CONTENT_CLASS_NAME }}
-      triggerProps={props.readOnly ? { tabIndex: 0, 'aria-label': props.token.label } : undefined}>
+      triggerProps={props.readOnly && !sourceMessageId ? { tabIndex: 0, 'aria-label': props.token.label } : undefined}>
       {tokenElement}
     </NormalTooltip>
   )

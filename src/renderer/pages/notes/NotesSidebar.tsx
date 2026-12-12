@@ -30,6 +30,7 @@ interface NotesSidebarProps {
   onUploadFiles: (files: File[]) => void
   onLocateNoteLine: (noteId: string, match: SearchMatch) => void
   notesTree: NotesTreeNode[]
+  searchTree: NotesTreeNode[] | null
   activeFilePath?: string
   sortType: NotesSortType
   selectedFolderId?: string | null
@@ -87,6 +88,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
   onUploadFiles,
   onLocateNoteLine,
   notesTree,
+  searchTree,
   activeFilePath,
   sortType,
   selectedFolderId
@@ -151,17 +153,15 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
     notesTreeRef.current = notesTree
   }, [notesTree])
 
+  const activeSearchTree = isShowSearch && hasSearchKeyword ? searchTree : null
   useEffect(() => {
-    if (!isShowSearch) {
+    if (!activeSearchTree) {
       reset()
       return
     }
-    if (hasSearchKeyword) {
-      search(notesTreeRef.current, trimmedSearchKeyword)
-    } else {
-      reset()
-    }
-  }, [isShowSearch, hasSearchKeyword, trimmedSearchKeyword, search, reset])
+    search(activeSearchTree, trimmedSearchKeyword)
+    return cancel
+  }, [activeSearchTree, trimmedSearchKeyword, search, reset, cancel])
 
   const handleCreateFolder = useCallback(() => {
     onCreateFolder(t('notes.untitled_folder'))
@@ -425,7 +425,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
             <span>
               {t('notes.search.found_results', {
                 count: searchStats.total,
-                nameCount: searchStats.fileNameMatches,
+                nameCount: searchStats.fileNameMatches + searchStats.bothMatches,
                 contentCount: searchStats.contentMatches + searchStats.bothMatches
               })}
             </span>
