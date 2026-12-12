@@ -3,8 +3,10 @@ import useSWR, { useSWRConfig } from 'swr'
 
 import { useDataChange, useInvalidateCache, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { classifyError } from '@renderer/utils/errorClassifier'
 import { searchSkills } from '@renderer/utils/skillSearch'
 import type {
   InstalledSkill,
@@ -415,7 +417,20 @@ export function useSkillInstall() {
         await refreshSkillsBestEffort(invalidate)
         return { skill }
       } catch (err) {
-        return { skill: null, error: skillErrorMessage(err) }
+        const message = skillErrorMessage(err)
+        const reason = /^fatal: unable to access '[^'\r\n]+': Failed to connect to [^\r\n]+?: (.+)$/m.exec(message)?.[1]
+        if (reason) {
+          // Map curl's refusal wording to the code understood by the shared error classifier.
+          const diagnostic = reason.replace(
+            /^(?:Connection refused|Couldn't connect to server|Could not connect to server)\b/i,
+            'ECONNREFUSED'
+          )
+          const { category } = classifyError({ name: 'Error', message: diagnostic, stack: null })
+          if (category === 'network') {
+            return { skill: null, error: `${message.trimEnd()}\n${i18n.t('error.diagnosis.network')}` }
+          }
+        }
+        return { skill: null, error: message }
       } finally {
         finishInstalling(installSource)
       }

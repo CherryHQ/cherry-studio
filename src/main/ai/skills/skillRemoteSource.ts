@@ -8,7 +8,7 @@ import { loggerService } from '@logger'
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
-import { CommandOutputLimitError, executeCommand } from '@main/utils/processRunner'
+import { CommandFailedError, CommandOutputLimitError, executeCommand } from '@main/utils/processRunner'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { BINARY_INSTALL_PREFERENCE_KEY } from '@shared/data/presets/binaryTools'
 import { ClawhubSkillDetailSchema } from '@shared/types/skill'
@@ -244,6 +244,7 @@ async function fetchFromSkillsSh(
   const [owner, repo, skillName] = parts
   const repoUrl = `https://github.com/${owner}/${repo}`
   const tempDir = await openTempDir()
+  await application.get('ProxyService').refreshProxy()
   const commit = await fetchGithubCommit(getGithubTransportUrl(repoUrl), 'HEAD', tempDir)
   // skills.sh names the skill, not its directory: check out only the descriptors to find it.
   const descriptorDir = path.join(tempDir, 'descriptors')
@@ -536,20 +537,38 @@ function assertGithubTargetTree(
  * routed through Cherry's proxy — which lives in the main process env, not in the captured login shell.
  */
 async function runGit(gitCommand: string, args: string[]): Promise<string> {
-  const env = await getShellEnv()
-  return executeCommand(gitCommand, args, {
-    capture: true,
-    maxOutputBytes: MAX_GIT_OUTPUT_BYTES,
-    timeout: GIT_COMMAND_TIMEOUT_MS,
-    env: {
-      ...env,
-      ...getProxyEnvironment(process.env),
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_LFS_SKIP_SMUDGE: '1',
-      GIT_ASKPASS: '',
-      GCM_INTERACTIVE: 'never'
+  const env: Record<string, string> = {
+    ...(await getShellEnv()),
+    ...getProxyEnvironment(process.env),
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_LFS_SKIP_SMUDGE: '1',
+    GIT_ASKPASS: '',
+    GCM_INTERACTIVE: 'never'
+  }
+  try {
+    return await executeCommand(gitCommand, args, {
+      capture: true,
+      maxOutputBytes: MAX_GIT_OUTPUT_BYTES,
+      timeout: GIT_COMMAND_TIMEOUT_MS,
+      env
+    })
+  } catch (error) {
+    if (error instanceof CommandFailedError && args[1] === 'fetch') {
+      const match =
+        /^fatal: unable to access '[^'\r\n]+': Failed to connect to (\S+?)(?: port \d+(?: via (\S+))?)?(?: after \d+ ms)?: /m.exec(
+          error.stderr
+        )
+      const failedHost = match?.[2] ?? match?.[1]
+      if (failedHost) {
+        const proxy = URL.parse(env.https_proxy || env.HTTPS_PROXY || env.all_proxy || env.ALL_PROXY || '')
+        // Git can bypass the environment proxy. Only fill in a port when stderr identifies the proxy.
+        if (proxy?.port && failedHost === proxy.hostname) {
+          error.message = `${error.message.trimEnd()} (${proxy.host})`
+        }
+      }
     }
-  })
+    throw error
+  }
 }
 
 async function resolveGitCommand(): Promise<string> {

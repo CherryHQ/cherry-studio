@@ -6,11 +6,13 @@ import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
 import { net } from 'electron'
 import JSZip from 'jszip'
+import { getSystemProxy } from 'os-proxy-config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -22,10 +24,11 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
 import { skillHandlers } from '@main/ipc/handlers/skill'
+import { ProxyService } from '@main/services/proxy/ProxyService'
 import type * as MarkdownParserModule from '@main/utils/markdownParser'
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata, PluginError } from '@main/utils/markdownParser'
 import type * as ProcessRunnerModule from '@main/utils/processRunner'
-import { CommandOutputLimitError } from '@main/utils/processRunner'
+import { CommandFailedError, CommandOutputLimitError } from '@main/utils/processRunner'
 import * as remoteFetch from '@main/utils/remoteFetch'
 import type * as ShellEnvModule from '@main/utils/shellEnv'
 import { SKILL_LIST_MEMBERSHIP_DIMENSIONS } from '@shared/data/api/schemas/skills'
@@ -35,6 +38,15 @@ import { BINARY_INSTALL_PREFERENCE_KEY } from '@shared/data/presets/binaryTools'
 const notifyDataApiDataChangeMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
+
+vi.mock('os-proxy-config', () => ({ getSystemProxy: vi.fn() }))
+vi.mock('@main/services/proxy/NodeProxyBackend', () => ({
+  NodeProxyBackend: class {
+    async configure(_url: unknown, _endpoint: unknown, _rules: unknown, applyEnvironment: () => void) {
+      applyEnvironment()
+    }
+  }
+}))
 
 vi.mock('@main/utils/markdownParser', async (importOriginal) => ({
   ...(await importOriginal<typeof MarkdownParserModule>()),
@@ -1283,6 +1295,9 @@ describe('SkillService', () => {
   })
 
   describe('install', () => {
+    beforeEach(() => MockApplicationUtils.setService('ProxyService', { refreshProxy: async () => {} }))
+    afterEach(() => MockApplicationUtils.resetServices())
+
     it('throws on unknown install source', async () => {
       const skillService = new SkillService()
       await expect(skillService.install({ installSource: 'unknown:foo/bar' })).rejects.toThrow(
@@ -1983,6 +1998,64 @@ describe('SkillService', () => {
       for (const [, , options] of executeCommandMock.mock.calls) {
         expect(options?.env).toMatchObject({ HTTPS_PROXY: 'http://127.0.0.1:7890' })
       }
+    })
+
+    it('uses the current system proxy for the skills.sh fetch and lazy checkouts before the next poll', async () => {
+      const previousProxy = 'http://127.0.0.1:10808'
+      const currentProxy = 'http://127.0.0.1:12210'
+      const { skillService, workDir } = await setupGithubInstall({})
+      await findDescriptorsIn(workDir, { 'skills/demo': 'demo' })
+      executeCommandMock.mockClear()
+
+      const originalEnv = process.env
+      process.env = { ...originalEnv }
+      const proxyService = new ProxyService()
+      vi.spyOn(
+        proxyService as unknown as { setSessionsProxy: () => Promise<void> },
+        'setSessionsProxy'
+      ).mockResolvedValue(undefined)
+      MockApplicationUtils.setService('ProxyService', proxyService)
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.proxy.mode', 'system')
+      vi.mocked(getSystemProxy).mockResolvedValue({ proxyUrl: previousProxy, noProxy: [] })
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+
+      try {
+        await proxyService._doInit()
+        await proxyService.getAppliedSnapshot()
+        expect(process.env).toMatchObject({ HTTPS_PROXY: previousProxy, https_proxy: previousProxy })
+        vi.mocked(getSystemProxy).mockResolvedValue({ proxyUrl: currentProxy, noProxy: [] })
+
+        await skillService.install({ installSource: 'skills.sh:owner/repo/demo' })
+
+        const calls = executeCommandMock.mock.calls
+        expect(calls.filter(([, args]) => args.includes('fetch'))).toHaveLength(1)
+        expect(calls.filter(([, args]) => args.includes('read-tree'))).toHaveLength(2)
+        for (const [, , options] of calls) {
+          expect(options?.env).toMatchObject({ HTTPS_PROXY: currentProxy, https_proxy: currentProxy })
+        }
+      } finally {
+        await proxyService._doDestroy()
+        vi.useRealTimers()
+        process.env = originalEnv
+      }
+    })
+
+    it.each([
+      ['Failed to connect to 127.0.0.1: Connection refused', ' (127.0.0.1:12210)'],
+      [
+        'Failed to connect to github.com port 443 via 127.0.0.1 after 1234 ms: Could not connect to server',
+        ' (127.0.0.1:12210)'
+      ],
+      ['Failed to connect to 127.0.0.1 port 443 via proxy after 1234 ms: Could not connect to server', '']
+    ])('only appends the configured proxy endpoint when Git identifies it (%s)', async (diagnostic, suffix) => {
+      const { skillService } = await setupGithubInstall({})
+      vi.stubEnv('https_proxy', 'http://test-user:test-password@127.0.0.1:12210')
+      const stderr = `fatal: unable to access 'https://github.com/owner/repo.git/': ${diagnostic}`
+      executeCommandMock.mockResolvedValueOnce('').mockRejectedValueOnce(new CommandFailedError(128, '', stderr))
+
+      await expect(skillService.install({ installSource: 'skills.sh:owner/repo/demo' })).rejects.toMatchObject({
+        message: `${stderr}${suffix}`
+      })
     })
 
     it('surfaces a failed fetch instead of spending another timeout on the same unreachable remote', async () => {
