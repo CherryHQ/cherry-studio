@@ -86,7 +86,7 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       } else if (msg.role === 'tool') {
         toolResultOutputs.set(
           ids.result(msg, msg.tool_call_id),
-          typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content)
+          typeof msg.content === 'string' ? msg.content : msg.content.map((part) => part.text).join('\n')
         )
       }
     }
