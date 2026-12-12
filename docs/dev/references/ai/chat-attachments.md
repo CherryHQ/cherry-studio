@@ -7,6 +7,8 @@ sources:
   - src/main/ai/messages/attachmentWorkerClient.ts
   - src/main/ai/messages/attachmentTextExtraction.ts
   - src/main/ai/messages/fileProcessor.ts
+  - src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts
+  - src/main/ai/runtime/aiSdk/params/features/openaiVideo.ts
   - src/main/ai/tools/adapters/aiSdk/builtin/ReadFileTool.ts
   - src/shared/utils/file/fileExtensions.ts
   - src/renderer/utils/file.ts
@@ -50,8 +52,13 @@ Decided per file part in `prepareChatMessages`
 - **Native** → the file part is left in place and materialized as a `data:` URL
   by `materializeNativeFilePart` (`src/main/ai/messages/fileProcessor.ts`), which
   also normalizes the `mediaType` to the on-disk MIME. The provider gets the real
-  file as a user-message part. (The function is named for the boundary: provider
-  File-API upload for large files would slot in behind the same signature.)
+  file as a user-message part. For GPT-6.3 Astra on the OpenAI Responses adapter,
+  audio is sent as native audio. Video is uploaded to the configured provider's
+  Files API and sent as a server video reference with the native `video_read` tool.
+  Uploads reuse the request credentials and transport, are deduplicated within
+  the request, and expire after 24 hours. Local attachments remain unchanged;
+  later turns upload from those attachments again. Upload errors or cancellation
+  stop generation. Subscription Codex routes retain text/image input only.
   Locally decoded PNG, JPEG, WebP, and GIF images with a short edge below the
   15 px attachment compatibility target are padded with opaque white before
   the request bytes leave the main process; stored FileEntry and persisted message

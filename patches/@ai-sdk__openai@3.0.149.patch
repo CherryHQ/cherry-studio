@@ -1,16 +1,15 @@
 diff --git a/dist/index.d.mts b/dist/index.d.mts
-index 67a5a4ba176a187f0bc6812208ffe05689b696a9..56631592e46357bbc5d9c72b1ef8e9fb560a85c8 100644
 --- a/dist/index.d.mts
 +++ b/dist/index.d.mts
-@@ -6,6 +6,7 @@ import { InferSchema, FetchFunction } from '@ai-sdk/provider-utils';
- type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
+@@ -7,6 +7,7 @@
+ type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6.2-astra' | 'gpt-6.2-sol' | 'gpt-6.3-astra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
  declare const openaiLanguageModelChatOptions: _ai_sdk_provider_utils.LazySchema<{
      logitBias?: Record<number, number> | undefined;
 +    includeUsage?: boolean | undefined;
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
-@@ -1292,6 +1293,7 @@ type ResponsesProviderMetadata = {
+@@ -1767,6 +1768,7 @@
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
      reasoningEncryptedContent?: string | null;
@@ -19,18 +18,17 @@ index 67a5a4ba176a187f0bc6812208ffe05689b696a9..56631592e46357bbc5d9c72b1ef8e9fb
  type OpenaiResponsesReasoningProviderMetadata = {
      openai: ResponsesReasoningProviderMetadata;
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 67a5a4ba176a187f0bc6812208ffe05689b696a9..56631592e46357bbc5d9c72b1ef8e9fb560a85c8 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -6,6 +6,7 @@ import { InferSchema, FetchFunction } from '@ai-sdk/provider-utils';
- type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
+@@ -7,6 +7,7 @@
+ type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6.2-astra' | 'gpt-6.2-sol' | 'gpt-6.3-astra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
  declare const openaiLanguageModelChatOptions: _ai_sdk_provider_utils.LazySchema<{
      logitBias?: Record<number, number> | undefined;
 +    includeUsage?: boolean | undefined;
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
-@@ -1292,6 +1293,7 @@ type ResponsesProviderMetadata = {
+@@ -1767,6 +1768,7 @@
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
      reasoningEncryptedContent?: string | null;
@@ -39,10 +37,9 @@ index 67a5a4ba176a187f0bc6812208ffe05689b696a9..56631592e46357bbc5d9c72b1ef8e9fb
  type OpenaiResponsesReasoningProviderMetadata = {
      openai: ResponsesReasoningProviderMetadata;
 diff --git a/dist/index.js b/dist/index.js
-index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec17220945 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -834,6 +834,7 @@ var openaiLanguageModelChatOptions = (0, import_provider_utils4.lazySchema)(
+@@ -868,6 +868,7 @@
         * the GPT tokenizer) to an associated bias value from -100 to 100.
         */
        logitBias: import_v43.z.record(import_v43.z.coerce.number(), import_v43.z.number()).optional(),
@@ -50,7 +47,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
        /**
         * Return the log probabilities of the tokens.
         *
-@@ -1125,7 +1126,7 @@ var OpenAIChatLanguageModel = class {
+@@ -1159,7 +1160,7 @@
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -59,7 +56,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
        if (openaiOptions.reasoningEffort !== "none" || !modelCapabilities.supportsNonReasoningParameters) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -1314,9 +1315,7 @@ var OpenAIChatLanguageModel = class {
+@@ -1361,9 +1362,7 @@
      const body = {
        ...args,
        stream: true,
@@ -70,7 +67,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
      };
      const url = this.config.url({
        path: "/chat/completions",
-@@ -2077,7 +2076,8 @@ var openaiImageResponseSchema = (0, import_provider_utils12.lazySchema)(
+@@ -2156,7 +2155,8 @@
        created: import_v48.z.number().nullish(),
        data: import_v48.z.array(
          import_v48.z.object({
@@ -80,7 +77,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
            revised_prompt: import_v48.z.string().nullish()
          })
        ),
-@@ -2315,7 +2315,11 @@ var OpenAIImageModel = class {
+@@ -2394,7 +2394,11 @@
          fetch: this.config.fetch
        });
        return {
@@ -93,7 +90,16 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2386,7 +2390,11 @@ var OpenAIImageModel = class {
+@@ -2421,7 +2425,7 @@
+                   (_f2 = response2.usage) == null ? void 0 : _f2.input_tokens_details,
+                   index,
+                   response2.data.length
+-                )
++                ).nullish().transform((v) => v ?? [])
+               };
+             })
+           }
+@@ -2465,7 +2469,11 @@
        fetch: this.config.fetch
      });
      return {
@@ -106,7 +112,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
        warnings,
        usage: response.usage != null ? {
          inputTokens: (_i = response.usage.input_tokens) != null ? _i : void 0,
-@@ -3786,6 +3794,9 @@ function isFileId(data, prefixes) {
+@@ -4278,6 +4286,9 @@
    if (!prefixes) return false;
    return prefixes.some((prefix) => data.startsWith(prefix));
  }
@@ -116,7 +122,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
  async function convertToOpenAIResponsesInput({
    prompt,
    toolNameMapping,
-@@ -3973,7 +3984,8 @@ async function convertToOpenAIResponsesInput({
+@@ -4621,7 +4632,8 @@
            switch (part.type) {
              case "text": {
                const providerOpts = (_a2 = part.providerOptions) == null ? void 0 : _a2[providerOptionsName];
@@ -126,7 +132,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                const phase = providerOpts == null ? void 0 : providerOpts.phase;
                if (hasConversation && id != null) {
                  break;
-@@ -3984,10 +3996,11 @@ async function convertToOpenAIResponsesInput({
+@@ -4632,10 +4644,11 @@
                  break;
                }
                input.push({
@@ -139,7 +145,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                  ...phase != null && { phase }
                });
                break;
-@@ -4227,21 +4240,33 @@ async function convertToOpenAIResponsesInput({
+@@ -4975,20 +4988,32 @@
                  providerOptions: part.providerOptions,
                  schema: openaiResponsesReasoningProviderOptionsSchema
                });
@@ -164,7 +170,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                        id: reasoningId,
                        summary: []
                      };
-                   }
++                  }
 +                } else if ((providerOptions2 == null ? void 0 : providerOptions2.rawReasoningContent) && part.text.length > 0) {
 +                  const item = reasoningMessage ?? { type: "reasoning", summary: [] };
 +                  (item.content ??= []).push({ type: "reasoning_text", text: part.text });
@@ -174,11 +180,10 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
 +                  if (reasoningMessage === void 0) {
 +                    reasoningMessages[reasoningKey] = item;
 +                    input.push(item);
-+                  }
+                   }
                  } else {
                    const summaryParts = [];
-                   if (part.text.length > 0) {
-@@ -4256,13 +4281,13 @@ async function convertToOpenAIResponsesInput({
+@@ -5004,13 +5029,13 @@
                      });
                    }
                    if (reasoningMessage === void 0) {
@@ -194,7 +199,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                    } else {
                      reasoningMessage.summary.push(...summaryParts);
                      if ((providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent) != null) {
-@@ -4272,7 +4297,14 @@ async function convertToOpenAIResponsesInput({
+@@ -5020,7 +5045,14 @@
                  }
                } else {
                  const encryptedContent = providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent;
@@ -210,7 +215,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                    const summaryParts = [];
                    if (part.text.length > 0) {
                      summaryParts.push({
-@@ -4569,14 +4601,14 @@ ${text}`,
+@@ -5371,14 +5403,14 @@
      }
    }
    if (!store && input.some(
@@ -226,114 +231,134 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
 +      (item) => !("type" in item) || item.type !== "reasoning" || item.encrypted_content != null || "content" in item && item.content != null
      );
    }
-   return { input, warnings };
-@@ -4585,7 +4617,8 @@ var openaiResponsesReasoningProviderOptionsSchema = (0, import_provider_utils28.
-   () => (0, import_provider_utils28.zodSchema)(
-     import_v422.z.object({
-       itemId: import_v422.z.string().nullish(),
--      reasoningEncryptedContent: import_v422.z.string().nullish()
-+      reasoningEncryptedContent: import_v422.z.string().nullish(),
-+      rawReasoningContent: import_v422.z.boolean().nullish()
+   if (droppedAdditionalToolNames.size > 0) {
+@@ -5394,7 +5426,8 @@
+   () => (0, import_provider_utils29.zodSchema)(
+     import_v424.z.object({
+       itemId: import_v424.z.string().nullish(),
+-      reasoningEncryptedContent: import_v424.z.string().nullish()
++      reasoningEncryptedContent: import_v424.z.string().nullish(),
++      rawReasoningContent: import_v424.z.boolean().nullish()
      })
    )
  );
-@@ -4774,10 +4807,10 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
+@@ -5847,11 +5880,11 @@
        }),
-       import_v423.z.object({
-         type: import_v423.z.literal("response.failed"),
--        sequence_number: import_v423.z.number(),
-+        sequence_number: import_v423.z.number().optional(),
-         response: import_v423.z.object({
-           error: import_v423.z.object({
--            code: import_v423.z.string().nullish(),
-+            code: import_v423.z.union([import_v423.z.string(), import_v423.z.number()]).nullish(),
-             message: import_v423.z.string()
+       import_v425.z.object({
+         type: import_v425.z.literal("response.failed"),
+-        sequence_number: import_v425.z.number(),
++        sequence_number: import_v425.z.number().optional(),
+         response: import_v425.z.object({
+           prompt_cache_diagnostics: openaiResponsesPromptCacheDiagnosticsSchema().nullish(),
+           error: import_v425.z.object({
+-            code: import_v425.z.string().nullish(),
++            code: import_v425.z.union([import_v425.z.string(), import_v425.z.number()]).nullish(),
+             message: import_v425.z.string()
            }).nullish(),
-           incomplete_details: import_v423.z.object({ reason: import_v423.z.string() }).nullish(),
-@@ -4791,9 +4824,9 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
-       import_v423.z.object({
-         type: import_v423.z.literal("response.created"),
-         response: import_v423.z.object({
--          id: import_v423.z.string(),
--          created_at: import_v423.z.number(),
--          model: import_v423.z.string(),
-+          id: import_v423.z.string().optional(),
-+          created_at: import_v423.z.number().optional(),
-+          model: import_v423.z.string().optional(),
-           service_tier: import_v423.z.string().nullish()
+           incomplete_details: import_v425.z.object({ reason: import_v425.z.string() }).nullish(),
+@@ -5865,9 +5898,9 @@
+       import_v425.z.object({
+         type: import_v425.z.literal("response.created"),
+         response: import_v425.z.object({
+-          id: import_v425.z.string(),
+-          created_at: import_v425.z.number(),
+-          model: import_v425.z.string(),
++          id: import_v425.z.string().optional(),
++          created_at: import_v425.z.number().optional(),
++          model: import_v425.z.string().optional(),
+           service_tier: import_v425.z.string().nullish()
          })
        }),
-@@ -4816,7 +4849,7 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
-             id: import_v423.z.string(),
-             call_id: import_v423.z.string(),
-             name: import_v423.z.string(),
--            arguments: import_v423.z.string(),
-+            arguments: import_v423.z.string().optional().transform((v) => v ?? ""),
-             async: import_v423.z.boolean().nullish(),
-             namespace: import_v423.z.string().nullish()
+@@ -5883,14 +5916,15 @@
+           import_v425.z.object({
+             type: import_v425.z.literal("reasoning"),
+             id: import_v425.z.string(),
+-            encrypted_content: import_v425.z.string().nullish()
++            encrypted_content: import_v425.z.string().nullish(),
++            content: import_v425.z.array(import_v425.z.object({ type: import_v425.z.literal("reasoning_text"), text: import_v425.z.string() })).nullish()
            }),
-@@ -4954,7 +4987,8 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
-           import_v423.z.object({
-             type: import_v423.z.literal("reasoning"),
-             id: import_v423.z.string(),
--            encrypted_content: import_v423.z.string().nullish()
-+            encrypted_content: import_v423.z.string().nullish(),
-+            content: import_v423.z.array(import_v423.z.object({ type: import_v423.z.literal("reasoning_text"), text: import_v423.z.string() })).nullish()
+           import_v425.z.object({
+             type: import_v425.z.literal("function_call"),
+             id: import_v425.z.string(),
+             call_id: import_v425.z.string(),
+             name: import_v425.z.string(),
+-            arguments: import_v425.z.string(),
++            arguments: import_v425.z.string().optional().transform((v) => v ?? ""),
+             async: import_v425.z.boolean().nullish(),
+             namespace: import_v425.z.string().nullish()
            }),
-           import_v423.z.object({
-             type: import_v423.z.literal("function_call"),
-@@ -5200,8 +5234,8 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
-         annotation: import_v423.z.discriminatedUnion("type", [
-           import_v423.z.object({
-             type: import_v423.z.literal("url_citation"),
--            start_index: import_v423.z.number(),
--            end_index: import_v423.z.number(),
-+            start_index: import_v423.z.number().optional(),
-+            end_index: import_v423.z.number().optional(),
-             url: import_v423.z.string(),
-             title: import_v423.z.string()
+@@ -5982,7 +6016,8 @@
+           import_v425.z.object({
+             type: import_v425.z.literal("compaction"),
+             id: import_v425.z.string(),
+-            encrypted_content: import_v425.z.string().nullish()
++            encrypted_content: import_v425.z.string().nullish(),
++            content: import_v425.z.array(import_v425.z.object({ type: import_v425.z.literal("reasoning_text"), text: import_v425.z.string() })).nullish()
            }),
-@@ -5237,6 +5271,11 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
-         summary_index: import_v423.z.number(),
-         delta: import_v423.z.string()
-       }),
-+      import_v423.z.object({
-+        type: import_v423.z.literal("response.reasoning_text.delta"),
-+        item_id: import_v423.z.string(),
-+        delta: import_v423.z.string()
+           import_v425.z.object({
+             type: import_v425.z.literal("shell_call_output"),
+@@ -6037,7 +6072,8 @@
+           import_v425.z.object({
+             type: import_v425.z.literal("reasoning"),
+             id: import_v425.z.string(),
+-            encrypted_content: import_v425.z.string().nullish()
++            encrypted_content: import_v425.z.string().nullish(),
++            content: import_v425.z.array(import_v425.z.object({ type: import_v425.z.literal("reasoning_text"), text: import_v425.z.string() })).nullish()
+           }),
+           import_v425.z.object({
+             type: import_v425.z.literal("function_call"),
+@@ -6292,8 +6328,8 @@
+         annotation: import_v425.z.discriminatedUnion("type", [
+           import_v425.z.object({
+             type: import_v425.z.literal("url_citation"),
+-            start_index: import_v425.z.number(),
+-            end_index: import_v425.z.number(),
++            start_index: import_v425.z.number().optional(),
++            end_index: import_v425.z.number().optional(),
+             url: import_v425.z.string(),
+             title: import_v425.z.string()
+           }),
+@@ -6327,6 +6363,11 @@
+         type: import_v425.z.literal("response.reasoning_summary_text.delta"),
+         item_id: import_v425.z.string(),
+         summary_index: import_v425.z.number(),
++        delta: import_v425.z.string()
 +      }),
-       import_v423.z.object({
-         type: import_v423.z.literal("response.reasoning_summary_part.done"),
-         item_id: import_v423.z.string(),
-@@ -5306,8 +5345,8 @@ var openaiResponsesResponseSchema = (0, import_provider_utils29.lazySchema)(
-                   import_v423.z.discriminatedUnion("type", [
-                     import_v423.z.object({
-                       type: import_v423.z.literal("url_citation"),
--                      start_index: import_v423.z.number(),
--                      end_index: import_v423.z.number(),
-+                      start_index: import_v423.z.number().optional(),
-+                      end_index: import_v423.z.number().optional(),
-                       url: import_v423.z.string(),
-                       title: import_v423.z.string()
-                     }),
-@@ -5331,7 +5370,7 @@ var openaiResponsesResponseSchema = (0, import_provider_utils29.lazySchema)(
-                       index: import_v423.z.number()
-                     })
-                   ])
--                )
-+                ).nullish().transform((v) => v ?? [])
-               })
-             )
-           }),
-@@ -5426,6 +5465,7 @@ var openaiResponsesResponseSchema = (0, import_provider_utils29.lazySchema)(
-             type: import_v423.z.literal("reasoning"),
-             id: import_v423.z.string(),
-             encrypted_content: import_v423.z.string().nullish(),
-+            content: import_v423.z.array(import_v423.z.object({ type: import_v423.z.literal("reasoning_text"), text: import_v423.z.string() })).nullish(),
-             summary: import_v423.z.array(
-               import_v423.z.object({
-                 type: import_v423.z.literal("summary_text"),
-@@ -6324,7 +6364,7 @@ var OpenAIResponsesLanguageModel = class {
++      import_v425.z.object({
++        type: import_v425.z.literal("response.reasoning_text.delta"),
++        item_id: import_v425.z.string(),
+         delta: import_v425.z.string()
+       }),
+       import_v425.z.object({
+@@ -6400,8 +6441,8 @@
+                     import_v425.z.discriminatedUnion("type", [
+                       import_v425.z.object({
+                         type: import_v425.z.literal("url_citation"),
+-                        start_index: import_v425.z.number(),
+-                        end_index: import_v425.z.number(),
++                        start_index: import_v425.z.number().optional(),
++                        end_index: import_v425.z.number().optional(),
+                         url: import_v425.z.string(),
+                         title: import_v425.z.string()
+                       }),
+@@ -6425,7 +6466,7 @@
+                         index: import_v425.z.number()
+                       })
+                     ])
+-                  )
++                  ).nullish().transform((v) => v ?? [])
+                 }),
+                 import_v425.z.object({
+                   type: import_v425.z.literal("refusal"),
+@@ -6525,6 +6566,7 @@
+             type: import_v425.z.literal("reasoning"),
+             id: import_v425.z.string(),
+             encrypted_content: import_v425.z.string().nullish(),
++            content: import_v425.z.array(import_v425.z.object({ type: import_v425.z.literal("reasoning_text"), text: import_v425.z.string() })).nullish(),
+             summary: import_v425.z.array(
+               import_v425.z.object({
+                 type: import_v425.z.literal("summary_text"),
+@@ -7761,7 +7803,7 @@
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -342,7 +367,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
        if (!((openaiOptions == null ? void 0 : openaiOptions.reasoningEffort) === "none" && modelCapabilities.supportsNonReasoningParameters)) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -6470,6 +6510,21 @@ var OpenAIResponsesLanguageModel = class {
+@@ -7908,6 +7950,21 @@
      for (const part of response.output) {
        switch (part.type) {
          case "reasoning": {
@@ -364,7 +389,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
            if (part.summary.length === 0) {
              part.summary.push({ type: "summary_text", text: "" });
            }
-@@ -6480,6 +6535,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -7918,6 +7975,7 @@
                providerMetadata: {
                  [providerOptionsName]: {
                    itemId: part.id,
@@ -372,9 +397,9 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                    reasoningEncryptedContent: (_c = part.encrypted_content) != null ? _c : null
                  }
                }
-@@ -6971,6 +7027,19 @@ var OpenAIResponsesLanguageModel = class {
-     let activeMessagePhase;
+@@ -8507,6 +8565,19 @@
      let hasFunctionCall = false;
+     let hasRefusal = false;
      const activeReasoning = {};
 +    const emitRawReasoning = (controller, itemId, delta) => {
 +      if (!delta) return;
@@ -391,8 +416,8 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
 +    };
      let serviceTier;
      let reasoningContext;
-     const hostedToolSearchCallIds = [];
-@@ -7197,6 +7266,7 @@ var OpenAIResponsesLanguageModel = class {
+     let promptCacheDiagnostics;
+@@ -8735,6 +8806,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item.id,
@@ -400,7 +425,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                        reasoningEncryptedContent: (_c = value.item.encrypted_content) != null ? _c : null
                      }
                    }
-@@ -7610,7 +7680,25 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9242,7 +9314,25 @@
                    }
                  });
                } else if (value.item.type === "reasoning") {
@@ -427,7 +452,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                  const summaryPartIndices = Object.entries(
                    activeReasoningPart.summaryParts
                  ).filter(
-@@ -7623,6 +7711,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9255,6 +9345,7 @@
                      providerMetadata: {
                        [providerOptionsName]: {
                          itemId: value.item.id,
@@ -435,7 +460,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                          reasoningEncryptedContent: (_r = value.item.encrypted_content) != null ? _r : null
                        }
                      }
-@@ -7727,11 +7816,11 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9377,11 +9468,11 @@
                  });
                }
              } else if (isResponseCreatedChunk(value)) {
@@ -449,7 +474,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                  modelId: value.response.model
                });
              } else if (isTextDeltaChunk(value)) {
-@@ -7756,7 +7845,8 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9415,7 +9506,8 @@
                        id: `${value.item_id}:${summaryIndex}`,
                        providerMetadata: {
                          [providerOptionsName]: {
@@ -459,7 +484,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                          }
                        }
                      });
-@@ -7769,6 +7859,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9428,6 +9520,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -467,7 +492,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                        reasoningEncryptedContent: (_w = (_v = activeReasoning[value.item_id]) == null ? void 0 : _v.encryptedContent) != null ? _w : null
                      }
                    }
-@@ -7781,10 +7872,13 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9440,10 +9533,13 @@
                  delta: value.delta,
                  providerMetadata: {
                    [providerOptionsName]: {
@@ -482,7 +507,7 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
              } else if (value.type === "response.reasoning_summary_part.done") {
                if (store) {
                  controller.enqueue({
-@@ -7792,7 +7886,8 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9451,7 +9547,8 @@
                    id: `${value.item_id}:${value.summary_index}`,
                    providerMetadata: {
                      [providerOptionsName]: {
@@ -493,10 +518,9 @@ index aaab081d14c0114ef3a52fd17bf9d05c2b09a449..4444241d301221727ddfe775c45065ec
                    }
                  });
 diff --git a/dist/index.mjs b/dist/index.mjs
-index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235fcf39e59 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -837,6 +837,7 @@ var openaiLanguageModelChatOptions = lazySchema3(
+@@ -871,6 +871,7 @@
         * the GPT tokenizer) to an associated bias value from -100 to 100.
         */
        logitBias: z3.record(z3.coerce.number(), z3.number()).optional(),
@@ -504,7 +528,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
        /**
         * Return the log probabilities of the tokens.
         *
-@@ -1130,7 +1131,7 @@ var OpenAIChatLanguageModel = class {
+@@ -1164,7 +1165,7 @@
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -513,7 +537,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
        if (openaiOptions.reasoningEffort !== "none" || !modelCapabilities.supportsNonReasoningParameters) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -1319,9 +1320,7 @@ var OpenAIChatLanguageModel = class {
+@@ -1366,9 +1367,7 @@
      const body = {
        ...args,
        stream: true,
@@ -524,7 +548,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
      };
      const url = this.config.url({
        path: "/chat/completions",
-@@ -2119,7 +2118,8 @@ var openaiImageResponseSchema = lazySchema8(
+@@ -2198,7 +2197,8 @@
        created: z8.number().nullish(),
        data: z8.array(
          z8.object({
@@ -534,7 +558,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
            revised_prompt: z8.string().nullish()
          })
        ),
-@@ -2360,7 +2360,11 @@ var OpenAIImageModel = class {
+@@ -2439,7 +2439,11 @@
          fetch: this.config.fetch
        });
        return {
@@ -547,7 +571,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2431,7 +2435,11 @@ var OpenAIImageModel = class {
+@@ -2510,7 +2514,11 @@
        fetch: this.config.fetch
      });
      return {
@@ -560,7 +584,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
        warnings,
        usage: response.usage != null ? {
          inputTokens: (_i = response.usage.input_tokens) != null ? _i : void 0,
-@@ -3904,6 +3912,9 @@ function isFileId(data, prefixes) {
+@@ -4402,6 +4410,9 @@
    if (!prefixes) return false;
    return prefixes.some((prefix) => data.startsWith(prefix));
  }
@@ -570,7 +594,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
  async function convertToOpenAIResponsesInput({
    prompt,
    toolNameMapping,
-@@ -4091,7 +4102,8 @@ async function convertToOpenAIResponsesInput({
+@@ -4745,7 +4756,8 @@
            switch (part.type) {
              case "text": {
                const providerOpts = (_a2 = part.providerOptions) == null ? void 0 : _a2[providerOptionsName];
@@ -580,7 +604,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                const phase = providerOpts == null ? void 0 : providerOpts.phase;
                if (hasConversation && id != null) {
                  break;
-@@ -4102,10 +4114,11 @@ async function convertToOpenAIResponsesInput({
+@@ -4756,10 +4768,11 @@
                  break;
                }
                input.push({
@@ -593,7 +617,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                  ...phase != null && { phase }
                });
                break;
-@@ -4345,21 +4358,33 @@ async function convertToOpenAIResponsesInput({
+@@ -5099,20 +5112,32 @@
                  providerOptions: part.providerOptions,
                  schema: openaiResponsesReasoningProviderOptionsSchema
                });
@@ -618,7 +642,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                        id: reasoningId,
                        summary: []
                      };
-                   }
++                  }
 +                } else if ((providerOptions2 == null ? void 0 : providerOptions2.rawReasoningContent) && part.text.length > 0) {
 +                  const item = reasoningMessage ?? { type: "reasoning", summary: [] };
 +                  (item.content ??= []).push({ type: "reasoning_text", text: part.text });
@@ -628,11 +652,10 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
 +                  if (reasoningMessage === void 0) {
 +                    reasoningMessages[reasoningKey] = item;
 +                    input.push(item);
-+                  }
+                   }
                  } else {
                    const summaryParts = [];
-                   if (part.text.length > 0) {
-@@ -4374,13 +4399,13 @@ async function convertToOpenAIResponsesInput({
+@@ -5128,13 +5153,13 @@
                      });
                    }
                    if (reasoningMessage === void 0) {
@@ -648,7 +671,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                    } else {
                      reasoningMessage.summary.push(...summaryParts);
                      if ((providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent) != null) {
-@@ -4390,7 +4415,14 @@ async function convertToOpenAIResponsesInput({
+@@ -5144,7 +5169,14 @@
                  }
                } else {
                  const encryptedContent = providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent;
@@ -664,7 +687,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                    const summaryParts = [];
                    if (part.text.length > 0) {
                      summaryParts.push({
-@@ -4687,14 +4719,14 @@ ${text}`,
+@@ -5495,14 +5527,14 @@
      }
    }
    if (!store && input.some(
@@ -680,114 +703,134 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
 +      (item) => !("type" in item) || item.type !== "reasoning" || item.encrypted_content != null || "content" in item && item.content != null
      );
    }
-   return { input, warnings };
-@@ -4703,7 +4735,8 @@ var openaiResponsesReasoningProviderOptionsSchema = lazySchema22(
-   () => zodSchema22(
-     z22.object({
-       itemId: z22.string().nullish(),
--      reasoningEncryptedContent: z22.string().nullish()
-+      reasoningEncryptedContent: z22.string().nullish(),
-+      rawReasoningContent: z22.boolean().nullish()
+   if (droppedAdditionalToolNames.size > 0) {
+@@ -5518,7 +5550,8 @@
+   () => zodSchema23(
+     z24.object({
+       itemId: z24.string().nullish(),
+-      reasoningEncryptedContent: z24.string().nullish()
++      reasoningEncryptedContent: z24.string().nullish(),
++      rawReasoningContent: z24.boolean().nullish()
      })
    )
  );
-@@ -4895,10 +4928,10 @@ var openaiResponsesChunkSchema = lazySchema23(
+@@ -5974,11 +6007,11 @@
        }),
-       z23.object({
-         type: z23.literal("response.failed"),
--        sequence_number: z23.number(),
-+        sequence_number: z23.number().optional(),
-         response: z23.object({
-           error: z23.object({
--            code: z23.string().nullish(),
-+            code: z23.union([z23.string(), z23.number()]).nullish(),
-             message: z23.string()
+       z25.object({
+         type: z25.literal("response.failed"),
+-        sequence_number: z25.number(),
++        sequence_number: z25.number().optional(),
+         response: z25.object({
+           prompt_cache_diagnostics: openaiResponsesPromptCacheDiagnosticsSchema().nullish(),
+           error: z25.object({
+-            code: z25.string().nullish(),
++            code: z25.union([z25.string(), z25.number()]).nullish(),
+             message: z25.string()
            }).nullish(),
-           incomplete_details: z23.object({ reason: z23.string() }).nullish(),
-@@ -4912,9 +4945,9 @@ var openaiResponsesChunkSchema = lazySchema23(
-       z23.object({
-         type: z23.literal("response.created"),
-         response: z23.object({
--          id: z23.string(),
--          created_at: z23.number(),
--          model: z23.string(),
-+          id: z23.string().optional(),
-+          created_at: z23.number().optional(),
-+          model: z23.string().optional(),
-           service_tier: z23.string().nullish()
+           incomplete_details: z25.object({ reason: z25.string() }).nullish(),
+@@ -5992,9 +6025,9 @@
+       z25.object({
+         type: z25.literal("response.created"),
+         response: z25.object({
+-          id: z25.string(),
+-          created_at: z25.number(),
+-          model: z25.string(),
++          id: z25.string().optional(),
++          created_at: z25.number().optional(),
++          model: z25.string().optional(),
+           service_tier: z25.string().nullish()
          })
        }),
-@@ -4937,7 +4970,7 @@ var openaiResponsesChunkSchema = lazySchema23(
-             id: z23.string(),
-             call_id: z23.string(),
-             name: z23.string(),
--            arguments: z23.string(),
-+            arguments: z23.string().optional().transform((v) => v ?? ""),
-             async: z23.boolean().nullish(),
-             namespace: z23.string().nullish()
+@@ -6010,14 +6043,15 @@
+           z25.object({
+             type: z25.literal("reasoning"),
+             id: z25.string(),
+-            encrypted_content: z25.string().nullish()
++            encrypted_content: z25.string().nullish(),
++            content: z25.array(z25.object({ type: z25.literal("reasoning_text"), text: z25.string() })).nullish()
            }),
-@@ -5075,7 +5108,8 @@ var openaiResponsesChunkSchema = lazySchema23(
-           z23.object({
-             type: z23.literal("reasoning"),
-             id: z23.string(),
--            encrypted_content: z23.string().nullish()
-+            encrypted_content: z23.string().nullish(),
-+            content: z23.array(z23.object({ type: z23.literal("reasoning_text"), text: z23.string() })).nullish()
+           z25.object({
+             type: z25.literal("function_call"),
+             id: z25.string(),
+             call_id: z25.string(),
+             name: z25.string(),
+-            arguments: z25.string(),
++            arguments: z25.string().optional().transform((v) => v ?? ""),
+             async: z25.boolean().nullish(),
+             namespace: z25.string().nullish()
            }),
-           z23.object({
-             type: z23.literal("function_call"),
-@@ -5321,8 +5355,8 @@ var openaiResponsesChunkSchema = lazySchema23(
-         annotation: z23.discriminatedUnion("type", [
-           z23.object({
-             type: z23.literal("url_citation"),
--            start_index: z23.number(),
--            end_index: z23.number(),
-+            start_index: z23.number().optional(),
-+            end_index: z23.number().optional(),
-             url: z23.string(),
-             title: z23.string()
+@@ -6109,7 +6143,8 @@
+           z25.object({
+             type: z25.literal("compaction"),
+             id: z25.string(),
+-            encrypted_content: z25.string().nullish()
++            encrypted_content: z25.string().nullish(),
++            content: z25.array(z25.object({ type: z25.literal("reasoning_text"), text: z25.string() })).nullish()
            }),
-@@ -5358,6 +5392,11 @@ var openaiResponsesChunkSchema = lazySchema23(
-         summary_index: z23.number(),
-         delta: z23.string()
-       }),
-+      z23.object({
-+        type: z23.literal("response.reasoning_text.delta"),
-+        item_id: z23.string(),
-+        delta: z23.string()
+           z25.object({
+             type: z25.literal("shell_call_output"),
+@@ -6164,7 +6199,8 @@
+           z25.object({
+             type: z25.literal("reasoning"),
+             id: z25.string(),
+-            encrypted_content: z25.string().nullish()
++            encrypted_content: z25.string().nullish(),
++            content: z25.array(z25.object({ type: z25.literal("reasoning_text"), text: z25.string() })).nullish()
+           }),
+           z25.object({
+             type: z25.literal("function_call"),
+@@ -6419,8 +6455,8 @@
+         annotation: z25.discriminatedUnion("type", [
+           z25.object({
+             type: z25.literal("url_citation"),
+-            start_index: z25.number(),
+-            end_index: z25.number(),
++            start_index: z25.number().optional(),
++            end_index: z25.number().optional(),
+             url: z25.string(),
+             title: z25.string()
+           }),
+@@ -6454,6 +6490,11 @@
+         type: z25.literal("response.reasoning_summary_text.delta"),
+         item_id: z25.string(),
+         summary_index: z25.number(),
++        delta: z25.string()
 +      }),
-       z23.object({
-         type: z23.literal("response.reasoning_summary_part.done"),
-         item_id: z23.string(),
-@@ -5427,8 +5466,8 @@ var openaiResponsesResponseSchema = lazySchema23(
-                   z23.discriminatedUnion("type", [
-                     z23.object({
-                       type: z23.literal("url_citation"),
--                      start_index: z23.number(),
--                      end_index: z23.number(),
-+                      start_index: z23.number().optional(),
-+                      end_index: z23.number().optional(),
-                       url: z23.string(),
-                       title: z23.string()
-                     }),
-@@ -5452,7 +5491,7 @@ var openaiResponsesResponseSchema = lazySchema23(
-                       index: z23.number()
-                     })
-                   ])
--                )
-+                ).nullish().transform((v) => v ?? [])
-               })
-             )
-           }),
-@@ -5547,6 +5586,7 @@ var openaiResponsesResponseSchema = lazySchema23(
-             type: z23.literal("reasoning"),
-             id: z23.string(),
-             encrypted_content: z23.string().nullish(),
-+            content: z23.array(z23.object({ type: z23.literal("reasoning_text"), text: z23.string() })).nullish(),
-             summary: z23.array(
-               z23.object({
-                 type: z23.literal("summary_text"),
-@@ -6447,7 +6487,7 @@ var OpenAIResponsesLanguageModel = class {
++      z25.object({
++        type: z25.literal("response.reasoning_text.delta"),
++        item_id: z25.string(),
+         delta: z25.string()
+       }),
+       z25.object({
+@@ -6527,8 +6568,8 @@
+                     z25.discriminatedUnion("type", [
+                       z25.object({
+                         type: z25.literal("url_citation"),
+-                        start_index: z25.number(),
+-                        end_index: z25.number(),
++                        start_index: z25.number().optional(),
++                        end_index: z25.number().optional(),
+                         url: z25.string(),
+                         title: z25.string()
+                       }),
+@@ -6552,7 +6593,7 @@
+                         index: z25.number()
+                       })
+                     ])
+-                  )
++                  ).nullish().transform((v) => v ?? [])
+                 }),
+                 z25.object({
+                   type: z25.literal("refusal"),
+@@ -6652,6 +6693,7 @@
+             type: z25.literal("reasoning"),
+             id: z25.string(),
+             encrypted_content: z25.string().nullish(),
++            content: z25.array(z25.object({ type: z25.literal("reasoning_text"), text: z25.string() })).nullish(),
+             summary: z25.array(
+               z25.object({
+                 type: z25.literal("summary_text"),
+@@ -7890,7 +7932,7 @@
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -796,7 +839,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
        if (!((openaiOptions == null ? void 0 : openaiOptions.reasoningEffort) === "none" && modelCapabilities.supportsNonReasoningParameters)) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -6593,6 +6633,21 @@ var OpenAIResponsesLanguageModel = class {
+@@ -8037,6 +8079,21 @@
      for (const part of response.output) {
        switch (part.type) {
          case "reasoning": {
@@ -818,7 +861,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
            if (part.summary.length === 0) {
              part.summary.push({ type: "summary_text", text: "" });
            }
-@@ -6603,6 +6658,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -8047,6 +8104,7 @@
                providerMetadata: {
                  [providerOptionsName]: {
                    itemId: part.id,
@@ -826,9 +869,9 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                    reasoningEncryptedContent: (_c = part.encrypted_content) != null ? _c : null
                  }
                }
-@@ -7094,6 +7150,19 @@ var OpenAIResponsesLanguageModel = class {
-     let activeMessagePhase;
+@@ -8636,6 +8694,19 @@
      let hasFunctionCall = false;
+     let hasRefusal = false;
      const activeReasoning = {};
 +    const emitRawReasoning = (controller, itemId, delta) => {
 +      if (!delta) return;
@@ -845,8 +888,8 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
 +    };
      let serviceTier;
      let reasoningContext;
-     const hostedToolSearchCallIds = [];
-@@ -7320,6 +7389,7 @@ var OpenAIResponsesLanguageModel = class {
+     let promptCacheDiagnostics;
+@@ -8864,6 +8935,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item.id,
@@ -854,7 +897,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                        reasoningEncryptedContent: (_c = value.item.encrypted_content) != null ? _c : null
                      }
                    }
-@@ -7733,7 +7803,25 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9371,7 +9443,25 @@
                    }
                  });
                } else if (value.item.type === "reasoning") {
@@ -881,7 +924,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                  const summaryPartIndices = Object.entries(
                    activeReasoningPart.summaryParts
                  ).filter(
-@@ -7746,6 +7834,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9384,6 +9474,7 @@
                      providerMetadata: {
                        [providerOptionsName]: {
                          itemId: value.item.id,
@@ -889,7 +932,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                          reasoningEncryptedContent: (_r = value.item.encrypted_content) != null ? _r : null
                        }
                      }
-@@ -7850,11 +7939,11 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9506,11 +9597,11 @@
                  });
                }
              } else if (isResponseCreatedChunk(value)) {
@@ -903,7 +946,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                  modelId: value.response.model
                });
              } else if (isTextDeltaChunk(value)) {
-@@ -7879,7 +7968,8 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9544,7 +9635,8 @@
                        id: `${value.item_id}:${summaryIndex}`,
                        providerMetadata: {
                          [providerOptionsName]: {
@@ -913,7 +956,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                          }
                        }
                      });
-@@ -7892,6 +7982,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9557,6 +9649,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -921,7 +964,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                        reasoningEncryptedContent: (_w = (_v = activeReasoning[value.item_id]) == null ? void 0 : _v.encryptedContent) != null ? _w : null
                      }
                    }
-@@ -7904,10 +7995,13 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9569,10 +9662,13 @@
                  delta: value.delta,
                  providerMetadata: {
                    [providerOptionsName]: {
@@ -936,7 +979,7 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
              } else if (value.type === "response.reasoning_summary_part.done") {
                if (store) {
                  controller.enqueue({
-@@ -7915,7 +8009,8 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9580,7 +9676,8 @@
                    id: `${value.item_id}:${value.summary_index}`,
                    providerMetadata: {
                      [providerOptionsName]: {
@@ -947,18 +990,17 @@ index c1336e45330d1f58d6ff57d20065b55850e24b67..8172112ba2d1ee517826cad065589235
                    }
                  });
 diff --git a/dist/internal/index.d.mts b/dist/internal/index.d.mts
-index 677146669a211e5f11eb3a133c0c11c3d3b1cd3a..22d2f373c23a2f9e75bbb707772037c83f923335 100644
 --- a/dist/internal/index.d.mts
 +++ b/dist/internal/index.d.mts
-@@ -5,6 +5,7 @@ import { InferSchema, FetchFunction, EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTE
- type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
+@@ -6,6 +6,7 @@
+ type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6.2-astra' | 'gpt-6.2-sol' | 'gpt-6.3-astra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
  declare const openaiLanguageModelChatOptions: _ai_sdk_provider_utils.LazySchema<{
      logitBias?: Record<number, number> | undefined;
 +    includeUsage?: boolean | undefined;
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
-@@ -1018,6 +1019,7 @@ type ResponsesProviderMetadata = {
+@@ -1179,6 +1180,7 @@
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
      reasoningEncryptedContent?: string | null;
@@ -967,18 +1009,17 @@ index 677146669a211e5f11eb3a133c0c11c3d3b1cd3a..22d2f373c23a2f9e75bbb707772037c8
  type OpenaiResponsesReasoningProviderMetadata = {
      openai: ResponsesReasoningProviderMetadata;
 diff --git a/dist/internal/index.d.ts b/dist/internal/index.d.ts
-index 677146669a211e5f11eb3a133c0c11c3d3b1cd3a..22d2f373c23a2f9e75bbb707772037c83f923335 100644
 --- a/dist/internal/index.d.ts
 +++ b/dist/internal/index.d.ts
-@@ -5,6 +5,7 @@ import { InferSchema, FetchFunction, EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTE
- type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
+@@ -6,6 +6,7 @@
+ type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6.2-astra' | 'gpt-6.2-sol' | 'gpt-6.3-astra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
  declare const openaiLanguageModelChatOptions: _ai_sdk_provider_utils.LazySchema<{
      logitBias?: Record<number, number> | undefined;
 +    includeUsage?: boolean | undefined;
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
-@@ -1018,6 +1019,7 @@ type ResponsesProviderMetadata = {
+@@ -1179,6 +1180,7 @@
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
      reasoningEncryptedContent?: string | null;
@@ -987,10 +1028,9 @@ index 677146669a211e5f11eb3a133c0c11c3d3b1cd3a..22d2f373c23a2f9e75bbb707772037c8
  type OpenaiResponsesReasoningProviderMetadata = {
      openai: ResponsesReasoningProviderMetadata;
 diff --git a/dist/internal/index.js b/dist/internal/index.js
-index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc200956817080 100644
 --- a/dist/internal/index.js
 +++ b/dist/internal/index.js
-@@ -874,6 +874,7 @@ var openaiLanguageModelChatOptions = (0, import_provider_utils4.lazySchema)(
+@@ -908,6 +908,7 @@
         * the GPT tokenizer) to an associated bias value from -100 to 100.
         */
        logitBias: import_v43.z.record(import_v43.z.coerce.number(), import_v43.z.number()).optional(),
@@ -998,7 +1038,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
        /**
         * Return the log probabilities of the tokens.
         *
-@@ -1165,7 +1166,7 @@ var OpenAIChatLanguageModel = class {
+@@ -1199,7 +1200,7 @@
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -1007,7 +1047,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
        if (openaiOptions.reasoningEffort !== "none" || !modelCapabilities.supportsNonReasoningParameters) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -1354,9 +1355,7 @@ var OpenAIChatLanguageModel = class {
+@@ -1401,9 +1402,7 @@
      const body = {
        ...args,
        stream: true,
@@ -1018,7 +1058,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
      };
      const url = this.config.url({
        path: "/chat/completions",
-@@ -2117,7 +2116,8 @@ var openaiImageResponseSchema = (0, import_provider_utils12.lazySchema)(
+@@ -2196,7 +2195,8 @@
        created: import_v48.z.number().nullish(),
        data: import_v48.z.array(
          import_v48.z.object({
@@ -1028,7 +1068,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
            revised_prompt: import_v48.z.string().nullish()
          })
        ),
-@@ -2355,7 +2355,11 @@ var OpenAIImageModel = class {
+@@ -2434,7 +2434,11 @@
          fetch: this.config.fetch
        });
        return {
@@ -1041,7 +1081,16 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2426,7 +2430,11 @@ var OpenAIImageModel = class {
+@@ -2461,7 +2465,7 @@
+                   (_f2 = response2.usage) == null ? void 0 : _f2.input_tokens_details,
+                   index,
+                   response2.data.length
+-                )
++                ).nullish().transform((v) => v ?? [])
+               };
+             })
+           }
+@@ -2505,7 +2509,11 @@
        fetch: this.config.fetch
      });
      return {
@@ -1054,7 +1103,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
        warnings,
        usage: response.usage != null ? {
          inputTokens: (_i = response.usage.input_tokens) != null ? _i : void 0,
-@@ -3808,6 +3816,9 @@ function isFileId(data, prefixes) {
+@@ -4291,6 +4299,9 @@
    if (!prefixes) return false;
    return prefixes.some((prefix) => data.startsWith(prefix));
  }
@@ -1064,7 +1113,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
  async function convertToOpenAIResponsesInput({
    prompt,
    toolNameMapping,
-@@ -3995,7 +4006,8 @@ async function convertToOpenAIResponsesInput({
+@@ -4634,7 +4645,8 @@
            switch (part.type) {
              case "text": {
                const providerOpts = (_a2 = part.providerOptions) == null ? void 0 : _a2[providerOptionsName];
@@ -1074,7 +1123,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                const phase = providerOpts == null ? void 0 : providerOpts.phase;
                if (hasConversation && id != null) {
                  break;
-@@ -4006,10 +4018,11 @@ async function convertToOpenAIResponsesInput({
+@@ -4645,10 +4657,11 @@
                  break;
                }
                input.push({
@@ -1087,7 +1136,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                  ...phase != null && { phase }
                });
                break;
-@@ -4249,21 +4262,33 @@ async function convertToOpenAIResponsesInput({
+@@ -4988,20 +5001,32 @@
                  providerOptions: part.providerOptions,
                  schema: openaiResponsesReasoningProviderOptionsSchema
                });
@@ -1112,7 +1161,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                        id: reasoningId,
                        summary: []
                      };
-                   }
++                  }
 +                } else if ((providerOptions2 == null ? void 0 : providerOptions2.rawReasoningContent) && part.text.length > 0) {
 +                  const item = reasoningMessage ?? { type: "reasoning", summary: [] };
 +                  (item.content ??= []).push({ type: "reasoning_text", text: part.text });
@@ -1122,11 +1171,10 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
 +                  if (reasoningMessage === void 0) {
 +                    reasoningMessages[reasoningKey] = item;
 +                    input.push(item);
-+                  }
+                   }
                  } else {
                    const summaryParts = [];
-                   if (part.text.length > 0) {
-@@ -4278,13 +4303,13 @@ async function convertToOpenAIResponsesInput({
+@@ -5017,13 +5042,13 @@
                      });
                    }
                    if (reasoningMessage === void 0) {
@@ -1142,7 +1190,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                    } else {
                      reasoningMessage.summary.push(...summaryParts);
                      if ((providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent) != null) {
-@@ -4294,7 +4319,14 @@ async function convertToOpenAIResponsesInput({
+@@ -5033,7 +5058,14 @@
                  }
                } else {
                  const encryptedContent = providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent;
@@ -1158,7 +1206,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                    const summaryParts = [];
                    if (part.text.length > 0) {
                      summaryParts.push({
-@@ -4591,14 +4623,14 @@ ${text}`,
+@@ -5384,14 +5416,14 @@
      }
    }
    if (!store && input.some(
@@ -1174,114 +1222,134 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
 +      (item) => !("type" in item) || item.type !== "reasoning" || item.encrypted_content != null || "content" in item && item.content != null
      );
    }
-   return { input, warnings };
-@@ -4607,7 +4639,8 @@ var openaiResponsesReasoningProviderOptionsSchema = (0, import_provider_utils27.
-   () => (0, import_provider_utils27.zodSchema)(
-     import_v419.z.object({
-       itemId: import_v419.z.string().nullish(),
--      reasoningEncryptedContent: import_v419.z.string().nullish()
-+      reasoningEncryptedContent: import_v419.z.string().nullish(),
-+      rawReasoningContent: import_v419.z.boolean().nullish()
+   if (droppedAdditionalToolNames.size > 0) {
+@@ -5407,7 +5439,8 @@
+   () => (0, import_provider_utils28.zodSchema)(
+     import_v421.z.object({
+       itemId: import_v421.z.string().nullish(),
+-      reasoningEncryptedContent: import_v421.z.string().nullish()
++      reasoningEncryptedContent: import_v421.z.string().nullish(),
++      rawReasoningContent: import_v421.z.boolean().nullish()
      })
    )
  );
-@@ -4796,10 +4829,10 @@ var openaiResponsesChunkSchema = (0, import_provider_utils28.lazySchema)(
+@@ -5860,11 +5893,11 @@
        }),
-       import_v420.z.object({
-         type: import_v420.z.literal("response.failed"),
--        sequence_number: import_v420.z.number(),
-+        sequence_number: import_v420.z.number().optional(),
-         response: import_v420.z.object({
-           error: import_v420.z.object({
--            code: import_v420.z.string().nullish(),
-+            code: import_v420.z.union([import_v420.z.string(), import_v420.z.number()]).nullish(),
-             message: import_v420.z.string()
+       import_v422.z.object({
+         type: import_v422.z.literal("response.failed"),
+-        sequence_number: import_v422.z.number(),
++        sequence_number: import_v422.z.number().optional(),
+         response: import_v422.z.object({
+           prompt_cache_diagnostics: openaiResponsesPromptCacheDiagnosticsSchema().nullish(),
+           error: import_v422.z.object({
+-            code: import_v422.z.string().nullish(),
++            code: import_v422.z.union([import_v422.z.string(), import_v422.z.number()]).nullish(),
+             message: import_v422.z.string()
            }).nullish(),
-           incomplete_details: import_v420.z.object({ reason: import_v420.z.string() }).nullish(),
-@@ -4813,9 +4846,9 @@ var openaiResponsesChunkSchema = (0, import_provider_utils28.lazySchema)(
-       import_v420.z.object({
-         type: import_v420.z.literal("response.created"),
-         response: import_v420.z.object({
--          id: import_v420.z.string(),
--          created_at: import_v420.z.number(),
--          model: import_v420.z.string(),
-+          id: import_v420.z.string().optional(),
-+          created_at: import_v420.z.number().optional(),
-+          model: import_v420.z.string().optional(),
-           service_tier: import_v420.z.string().nullish()
+           incomplete_details: import_v422.z.object({ reason: import_v422.z.string() }).nullish(),
+@@ -5878,9 +5911,9 @@
+       import_v422.z.object({
+         type: import_v422.z.literal("response.created"),
+         response: import_v422.z.object({
+-          id: import_v422.z.string(),
+-          created_at: import_v422.z.number(),
+-          model: import_v422.z.string(),
++          id: import_v422.z.string().optional(),
++          created_at: import_v422.z.number().optional(),
++          model: import_v422.z.string().optional(),
+           service_tier: import_v422.z.string().nullish()
          })
        }),
-@@ -4838,7 +4871,7 @@ var openaiResponsesChunkSchema = (0, import_provider_utils28.lazySchema)(
-             id: import_v420.z.string(),
-             call_id: import_v420.z.string(),
-             name: import_v420.z.string(),
--            arguments: import_v420.z.string(),
-+            arguments: import_v420.z.string().optional().transform((v) => v ?? ""),
-             async: import_v420.z.boolean().nullish(),
-             namespace: import_v420.z.string().nullish()
+@@ -5896,14 +5929,15 @@
+           import_v422.z.object({
+             type: import_v422.z.literal("reasoning"),
+             id: import_v422.z.string(),
+-            encrypted_content: import_v422.z.string().nullish()
++            encrypted_content: import_v422.z.string().nullish(),
++            content: import_v422.z.array(import_v422.z.object({ type: import_v422.z.literal("reasoning_text"), text: import_v422.z.string() })).nullish()
            }),
-@@ -4976,7 +5009,8 @@ var openaiResponsesChunkSchema = (0, import_provider_utils28.lazySchema)(
-           import_v420.z.object({
-             type: import_v420.z.literal("reasoning"),
-             id: import_v420.z.string(),
--            encrypted_content: import_v420.z.string().nullish()
-+            encrypted_content: import_v420.z.string().nullish(),
-+            content: import_v420.z.array(import_v420.z.object({ type: import_v420.z.literal("reasoning_text"), text: import_v420.z.string() })).nullish()
+           import_v422.z.object({
+             type: import_v422.z.literal("function_call"),
+             id: import_v422.z.string(),
+             call_id: import_v422.z.string(),
+             name: import_v422.z.string(),
+-            arguments: import_v422.z.string(),
++            arguments: import_v422.z.string().optional().transform((v) => v ?? ""),
+             async: import_v422.z.boolean().nullish(),
+             namespace: import_v422.z.string().nullish()
            }),
-           import_v420.z.object({
-             type: import_v420.z.literal("function_call"),
-@@ -5222,8 +5256,8 @@ var openaiResponsesChunkSchema = (0, import_provider_utils28.lazySchema)(
-         annotation: import_v420.z.discriminatedUnion("type", [
-           import_v420.z.object({
-             type: import_v420.z.literal("url_citation"),
--            start_index: import_v420.z.number(),
--            end_index: import_v420.z.number(),
-+            start_index: import_v420.z.number().optional(),
-+            end_index: import_v420.z.number().optional(),
-             url: import_v420.z.string(),
-             title: import_v420.z.string()
+@@ -5995,7 +6029,8 @@
+           import_v422.z.object({
+             type: import_v422.z.literal("compaction"),
+             id: import_v422.z.string(),
+-            encrypted_content: import_v422.z.string().nullish()
++            encrypted_content: import_v422.z.string().nullish(),
++            content: import_v422.z.array(import_v422.z.object({ type: import_v422.z.literal("reasoning_text"), text: import_v422.z.string() })).nullish()
            }),
-@@ -5259,6 +5293,11 @@ var openaiResponsesChunkSchema = (0, import_provider_utils28.lazySchema)(
-         summary_index: import_v420.z.number(),
-         delta: import_v420.z.string()
-       }),
-+      import_v420.z.object({
-+        type: import_v420.z.literal("response.reasoning_text.delta"),
-+        item_id: import_v420.z.string(),
-+        delta: import_v420.z.string()
+           import_v422.z.object({
+             type: import_v422.z.literal("shell_call_output"),
+@@ -6050,7 +6085,8 @@
+           import_v422.z.object({
+             type: import_v422.z.literal("reasoning"),
+             id: import_v422.z.string(),
+-            encrypted_content: import_v422.z.string().nullish()
++            encrypted_content: import_v422.z.string().nullish(),
++            content: import_v422.z.array(import_v422.z.object({ type: import_v422.z.literal("reasoning_text"), text: import_v422.z.string() })).nullish()
+           }),
+           import_v422.z.object({
+             type: import_v422.z.literal("function_call"),
+@@ -6305,8 +6341,8 @@
+         annotation: import_v422.z.discriminatedUnion("type", [
+           import_v422.z.object({
+             type: import_v422.z.literal("url_citation"),
+-            start_index: import_v422.z.number(),
+-            end_index: import_v422.z.number(),
++            start_index: import_v422.z.number().optional(),
++            end_index: import_v422.z.number().optional(),
+             url: import_v422.z.string(),
+             title: import_v422.z.string()
+           }),
+@@ -6340,6 +6376,11 @@
+         type: import_v422.z.literal("response.reasoning_summary_text.delta"),
+         item_id: import_v422.z.string(),
+         summary_index: import_v422.z.number(),
++        delta: import_v422.z.string()
 +      }),
-       import_v420.z.object({
-         type: import_v420.z.literal("response.reasoning_summary_part.done"),
-         item_id: import_v420.z.string(),
-@@ -5328,8 +5367,8 @@ var openaiResponsesResponseSchema = (0, import_provider_utils28.lazySchema)(
-                   import_v420.z.discriminatedUnion("type", [
-                     import_v420.z.object({
-                       type: import_v420.z.literal("url_citation"),
--                      start_index: import_v420.z.number(),
--                      end_index: import_v420.z.number(),
-+                      start_index: import_v420.z.number().optional(),
-+                      end_index: import_v420.z.number().optional(),
-                       url: import_v420.z.string(),
-                       title: import_v420.z.string()
-                     }),
-@@ -5353,7 +5392,7 @@ var openaiResponsesResponseSchema = (0, import_provider_utils28.lazySchema)(
-                       index: import_v420.z.number()
-                     })
-                   ])
--                )
-+                ).nullish().transform((v) => v ?? [])
-               })
-             )
-           }),
-@@ -5448,6 +5487,7 @@ var openaiResponsesResponseSchema = (0, import_provider_utils28.lazySchema)(
-             type: import_v420.z.literal("reasoning"),
-             id: import_v420.z.string(),
-             encrypted_content: import_v420.z.string().nullish(),
-+            content: import_v420.z.array(import_v420.z.object({ type: import_v420.z.literal("reasoning_text"), text: import_v420.z.string() })).nullish(),
-             summary: import_v420.z.array(
-               import_v420.z.object({
-                 type: import_v420.z.literal("summary_text"),
-@@ -6615,7 +6655,7 @@ var OpenAIResponsesLanguageModel = class {
++      import_v422.z.object({
++        type: import_v422.z.literal("response.reasoning_text.delta"),
++        item_id: import_v422.z.string(),
+         delta: import_v422.z.string()
+       }),
+       import_v422.z.object({
+@@ -6413,8 +6454,8 @@
+                     import_v422.z.discriminatedUnion("type", [
+                       import_v422.z.object({
+                         type: import_v422.z.literal("url_citation"),
+-                        start_index: import_v422.z.number(),
+-                        end_index: import_v422.z.number(),
++                        start_index: import_v422.z.number().optional(),
++                        end_index: import_v422.z.number().optional(),
+                         url: import_v422.z.string(),
+                         title: import_v422.z.string()
+                       }),
+@@ -6438,7 +6479,7 @@
+                         index: import_v422.z.number()
+                       })
+                     ])
+-                  )
++                  ).nullish().transform((v) => v ?? [])
+                 }),
+                 import_v422.z.object({
+                   type: import_v422.z.literal("refusal"),
+@@ -6538,6 +6579,7 @@
+             type: import_v422.z.literal("reasoning"),
+             id: import_v422.z.string(),
+             encrypted_content: import_v422.z.string().nullish(),
++            content: import_v422.z.array(import_v422.z.object({ type: import_v422.z.literal("reasoning_text"), text: import_v422.z.string() })).nullish(),
+             summary: import_v422.z.array(
+               import_v422.z.object({
+                 type: import_v422.z.literal("summary_text"),
+@@ -8043,7 +8085,7 @@
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -1290,7 +1358,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
        if (!((openaiOptions == null ? void 0 : openaiOptions.reasoningEffort) === "none" && modelCapabilities.supportsNonReasoningParameters)) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -6761,6 +6801,21 @@ var OpenAIResponsesLanguageModel = class {
+@@ -8190,6 +8232,21 @@
      for (const part of response.output) {
        switch (part.type) {
          case "reasoning": {
@@ -1312,7 +1380,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
            if (part.summary.length === 0) {
              part.summary.push({ type: "summary_text", text: "" });
            }
-@@ -6771,6 +6826,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -8200,6 +8257,7 @@
                providerMetadata: {
                  [providerOptionsName]: {
                    itemId: part.id,
@@ -1320,9 +1388,9 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                    reasoningEncryptedContent: (_c = part.encrypted_content) != null ? _c : null
                  }
                }
-@@ -7262,6 +7318,19 @@ var OpenAIResponsesLanguageModel = class {
-     let activeMessagePhase;
+@@ -8789,6 +8847,19 @@
      let hasFunctionCall = false;
+     let hasRefusal = false;
      const activeReasoning = {};
 +    const emitRawReasoning = (controller, itemId, delta) => {
 +      if (!delta) return;
@@ -1339,8 +1407,8 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
 +    };
      let serviceTier;
      let reasoningContext;
-     const hostedToolSearchCallIds = [];
-@@ -7488,6 +7557,7 @@ var OpenAIResponsesLanguageModel = class {
+     let promptCacheDiagnostics;
+@@ -9017,6 +9088,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item.id,
@@ -1348,7 +1416,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                        reasoningEncryptedContent: (_c = value.item.encrypted_content) != null ? _c : null
                      }
                    }
-@@ -7901,7 +7971,25 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9524,7 +9596,25 @@
                    }
                  });
                } else if (value.item.type === "reasoning") {
@@ -1375,7 +1443,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                  const summaryPartIndices = Object.entries(
                    activeReasoningPart.summaryParts
                  ).filter(
-@@ -7914,6 +8002,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9537,6 +9627,7 @@
                      providerMetadata: {
                        [providerOptionsName]: {
                          itemId: value.item.id,
@@ -1383,7 +1451,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                          reasoningEncryptedContent: (_r = value.item.encrypted_content) != null ? _r : null
                        }
                      }
-@@ -8018,11 +8107,11 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9659,11 +9750,11 @@
                  });
                }
              } else if (isResponseCreatedChunk(value)) {
@@ -1397,7 +1465,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                  modelId: value.response.model
                });
              } else if (isTextDeltaChunk(value)) {
-@@ -8047,7 +8136,8 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9697,7 +9788,8 @@
                        id: `${value.item_id}:${summaryIndex}`,
                        providerMetadata: {
                          [providerOptionsName]: {
@@ -1407,7 +1475,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                          }
                        }
                      });
-@@ -8060,6 +8150,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9710,6 +9802,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -1415,7 +1483,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                        reasoningEncryptedContent: (_w = (_v = activeReasoning[value.item_id]) == null ? void 0 : _v.encryptedContent) != null ? _w : null
                      }
                    }
-@@ -8072,10 +8163,13 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9722,10 +9815,13 @@
                  delta: value.delta,
                  providerMetadata: {
                    [providerOptionsName]: {
@@ -1430,7 +1498,7 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
              } else if (value.type === "response.reasoning_summary_part.done") {
                if (store) {
                  controller.enqueue({
-@@ -8083,7 +8177,8 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9733,7 +9829,8 @@
                    id: `${value.item_id}:${value.summary_index}`,
                    providerMetadata: {
                      [providerOptionsName]: {
@@ -1441,10 +1509,9 @@ index bd89ecfdef5254318a0b1d7b1df4f2c3ed97b1a5..99b7f7066bc839109f0f79c76cfc2009
                    }
                  });
 diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
-index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507475f8ef1 100644
 --- a/dist/internal/index.mjs
 +++ b/dist/internal/index.mjs
-@@ -829,6 +829,7 @@ var openaiLanguageModelChatOptions = lazySchema3(
+@@ -863,6 +863,7 @@
         * the GPT tokenizer) to an associated bias value from -100 to 100.
         */
        logitBias: z3.record(z3.coerce.number(), z3.number()).optional(),
@@ -1452,7 +1519,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
        /**
         * Return the log probabilities of the tokens.
         *
-@@ -1122,7 +1123,7 @@ var OpenAIChatLanguageModel = class {
+@@ -1156,7 +1157,7 @@
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -1461,7 +1528,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
        if (openaiOptions.reasoningEffort !== "none" || !modelCapabilities.supportsNonReasoningParameters) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -1311,9 +1312,7 @@ var OpenAIChatLanguageModel = class {
+@@ -1358,9 +1359,7 @@
      const body = {
        ...args,
        stream: true,
@@ -1472,7 +1539,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
      };
      const url = this.config.url({
        path: "/chat/completions",
-@@ -2111,7 +2110,8 @@ var openaiImageResponseSchema = lazySchema8(
+@@ -2190,7 +2189,8 @@
        created: z8.number().nullish(),
        data: z8.array(
          z8.object({
@@ -1482,7 +1549,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
            revised_prompt: z8.string().nullish()
          })
        ),
-@@ -2352,7 +2352,11 @@ var OpenAIImageModel = class {
+@@ -2431,7 +2431,11 @@
          fetch: this.config.fetch
        });
        return {
@@ -1495,7 +1562,16 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2423,7 +2427,11 @@ var OpenAIImageModel = class {
+@@ -2458,7 +2462,7 @@
+                   (_f2 = response2.usage) == null ? void 0 : _f2.input_tokens_details,
+                   index,
+                   response2.data.length
+-                )
++                ).nullish().transform((v) => v ?? [])
+               };
+             })
+           }
+@@ -2502,7 +2506,11 @@
        fetch: this.config.fetch
      });
      return {
@@ -1508,7 +1584,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
        warnings,
        usage: response.usage != null ? {
          inputTokens: (_i = response.usage.input_tokens) != null ? _i : void 0,
-@@ -3872,6 +3880,9 @@ function isFileId(data, prefixes) {
+@@ -4361,6 +4369,9 @@
    if (!prefixes) return false;
    return prefixes.some((prefix) => data.startsWith(prefix));
  }
@@ -1518,7 +1594,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
  async function convertToOpenAIResponsesInput({
    prompt,
    toolNameMapping,
-@@ -4059,7 +4070,8 @@ async function convertToOpenAIResponsesInput({
+@@ -4704,7 +4715,8 @@
            switch (part.type) {
              case "text": {
                const providerOpts = (_a2 = part.providerOptions) == null ? void 0 : _a2[providerOptionsName];
@@ -1528,7 +1604,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                const phase = providerOpts == null ? void 0 : providerOpts.phase;
                if (hasConversation && id != null) {
                  break;
-@@ -4070,10 +4082,11 @@ async function convertToOpenAIResponsesInput({
+@@ -4715,10 +4727,11 @@
                  break;
                }
                input.push({
@@ -1541,7 +1617,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                  ...phase != null && { phase }
                });
                break;
-@@ -4313,21 +4326,33 @@ async function convertToOpenAIResponsesInput({
+@@ -5058,20 +5071,32 @@
                  providerOptions: part.providerOptions,
                  schema: openaiResponsesReasoningProviderOptionsSchema
                });
@@ -1566,7 +1642,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                        id: reasoningId,
                        summary: []
                      };
-                   }
++                  }
 +                } else if ((providerOptions2 == null ? void 0 : providerOptions2.rawReasoningContent) && part.text.length > 0) {
 +                  const item = reasoningMessage ?? { type: "reasoning", summary: [] };
 +                  (item.content ??= []).push({ type: "reasoning_text", text: part.text });
@@ -1576,11 +1652,10 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
 +                  if (reasoningMessage === void 0) {
 +                    reasoningMessages[reasoningKey] = item;
 +                    input.push(item);
-+                  }
+                   }
                  } else {
                    const summaryParts = [];
-                   if (part.text.length > 0) {
-@@ -4342,13 +4367,13 @@ async function convertToOpenAIResponsesInput({
+@@ -5087,13 +5112,13 @@
                      });
                    }
                    if (reasoningMessage === void 0) {
@@ -1596,7 +1671,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                    } else {
                      reasoningMessage.summary.push(...summaryParts);
                      if ((providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent) != null) {
-@@ -4358,7 +4383,14 @@ async function convertToOpenAIResponsesInput({
+@@ -5103,7 +5128,14 @@
                  }
                } else {
                  const encryptedContent = providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent;
@@ -1612,7 +1687,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                    const summaryParts = [];
                    if (part.text.length > 0) {
                      summaryParts.push({
-@@ -4655,14 +4687,14 @@ ${text}`,
+@@ -5454,14 +5486,14 @@
      }
    }
    if (!store && input.some(
@@ -1628,114 +1703,134 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
 +      (item) => !("type" in item) || item.type !== "reasoning" || item.encrypted_content != null || "content" in item && item.content != null
      );
    }
-   return { input, warnings };
-@@ -4671,7 +4703,8 @@ var openaiResponsesReasoningProviderOptionsSchema = lazySchema19(
-   () => zodSchema19(
-     z19.object({
-       itemId: z19.string().nullish(),
--      reasoningEncryptedContent: z19.string().nullish()
-+      reasoningEncryptedContent: z19.string().nullish(),
-+      rawReasoningContent: z19.boolean().nullish()
+   if (droppedAdditionalToolNames.size > 0) {
+@@ -5477,7 +5509,8 @@
+   () => zodSchema20(
+     z21.object({
+       itemId: z21.string().nullish(),
+-      reasoningEncryptedContent: z21.string().nullish()
++      reasoningEncryptedContent: z21.string().nullish(),
++      rawReasoningContent: z21.boolean().nullish()
      })
    )
  );
-@@ -4863,10 +4896,10 @@ var openaiResponsesChunkSchema = lazySchema20(
+@@ -5933,11 +5966,11 @@
        }),
-       z20.object({
-         type: z20.literal("response.failed"),
--        sequence_number: z20.number(),
-+        sequence_number: z20.number().optional(),
-         response: z20.object({
-           error: z20.object({
--            code: z20.string().nullish(),
-+            code: z20.union([z20.string(), z20.number()]).nullish(),
-             message: z20.string()
+       z22.object({
+         type: z22.literal("response.failed"),
+-        sequence_number: z22.number(),
++        sequence_number: z22.number().optional(),
+         response: z22.object({
+           prompt_cache_diagnostics: openaiResponsesPromptCacheDiagnosticsSchema().nullish(),
+           error: z22.object({
+-            code: z22.string().nullish(),
++            code: z22.union([z22.string(), z22.number()]).nullish(),
+             message: z22.string()
            }).nullish(),
-           incomplete_details: z20.object({ reason: z20.string() }).nullish(),
-@@ -4880,9 +4913,9 @@ var openaiResponsesChunkSchema = lazySchema20(
-       z20.object({
-         type: z20.literal("response.created"),
-         response: z20.object({
--          id: z20.string(),
--          created_at: z20.number(),
--          model: z20.string(),
-+          id: z20.string().optional(),
-+          created_at: z20.number().optional(),
-+          model: z20.string().optional(),
-           service_tier: z20.string().nullish()
+           incomplete_details: z22.object({ reason: z22.string() }).nullish(),
+@@ -5951,9 +5984,9 @@
+       z22.object({
+         type: z22.literal("response.created"),
+         response: z22.object({
+-          id: z22.string(),
+-          created_at: z22.number(),
+-          model: z22.string(),
++          id: z22.string().optional(),
++          created_at: z22.number().optional(),
++          model: z22.string().optional(),
+           service_tier: z22.string().nullish()
          })
        }),
-@@ -4905,7 +4938,7 @@ var openaiResponsesChunkSchema = lazySchema20(
-             id: z20.string(),
-             call_id: z20.string(),
-             name: z20.string(),
--            arguments: z20.string(),
-+            arguments: z20.string().optional().transform((v) => v ?? ""),
-             async: z20.boolean().nullish(),
-             namespace: z20.string().nullish()
+@@ -5969,14 +6002,15 @@
+           z22.object({
+             type: z22.literal("reasoning"),
+             id: z22.string(),
+-            encrypted_content: z22.string().nullish()
++            encrypted_content: z22.string().nullish(),
++            content: z22.array(z22.object({ type: z22.literal("reasoning_text"), text: z22.string() })).nullish()
            }),
-@@ -5043,7 +5076,8 @@ var openaiResponsesChunkSchema = lazySchema20(
-           z20.object({
-             type: z20.literal("reasoning"),
-             id: z20.string(),
--            encrypted_content: z20.string().nullish()
-+            encrypted_content: z20.string().nullish(),
-+            content: z20.array(z20.object({ type: z20.literal("reasoning_text"), text: z20.string() })).nullish()
+           z22.object({
+             type: z22.literal("function_call"),
+             id: z22.string(),
+             call_id: z22.string(),
+             name: z22.string(),
+-            arguments: z22.string(),
++            arguments: z22.string().optional().transform((v) => v ?? ""),
+             async: z22.boolean().nullish(),
+             namespace: z22.string().nullish()
            }),
-           z20.object({
-             type: z20.literal("function_call"),
-@@ -5289,8 +5323,8 @@ var openaiResponsesChunkSchema = lazySchema20(
-         annotation: z20.discriminatedUnion("type", [
-           z20.object({
-             type: z20.literal("url_citation"),
--            start_index: z20.number(),
--            end_index: z20.number(),
-+            start_index: z20.number().optional(),
-+            end_index: z20.number().optional(),
-             url: z20.string(),
-             title: z20.string()
+@@ -6068,7 +6102,8 @@
+           z22.object({
+             type: z22.literal("compaction"),
+             id: z22.string(),
+-            encrypted_content: z22.string().nullish()
++            encrypted_content: z22.string().nullish(),
++            content: z22.array(z22.object({ type: z22.literal("reasoning_text"), text: z22.string() })).nullish()
            }),
-@@ -5326,6 +5360,11 @@ var openaiResponsesChunkSchema = lazySchema20(
-         summary_index: z20.number(),
-         delta: z20.string()
-       }),
-+      z20.object({
-+        type: z20.literal("response.reasoning_text.delta"),
-+        item_id: z20.string(),
-+        delta: z20.string()
+           z22.object({
+             type: z22.literal("shell_call_output"),
+@@ -6123,7 +6158,8 @@
+           z22.object({
+             type: z22.literal("reasoning"),
+             id: z22.string(),
+-            encrypted_content: z22.string().nullish()
++            encrypted_content: z22.string().nullish(),
++            content: z22.array(z22.object({ type: z22.literal("reasoning_text"), text: z22.string() })).nullish()
+           }),
+           z22.object({
+             type: z22.literal("function_call"),
+@@ -6378,8 +6414,8 @@
+         annotation: z22.discriminatedUnion("type", [
+           z22.object({
+             type: z22.literal("url_citation"),
+-            start_index: z22.number(),
+-            end_index: z22.number(),
++            start_index: z22.number().optional(),
++            end_index: z22.number().optional(),
+             url: z22.string(),
+             title: z22.string()
+           }),
+@@ -6413,6 +6449,11 @@
+         type: z22.literal("response.reasoning_summary_text.delta"),
+         item_id: z22.string(),
+         summary_index: z22.number(),
++        delta: z22.string()
 +      }),
-       z20.object({
-         type: z20.literal("response.reasoning_summary_part.done"),
-         item_id: z20.string(),
-@@ -5395,8 +5434,8 @@ var openaiResponsesResponseSchema = lazySchema20(
-                   z20.discriminatedUnion("type", [
-                     z20.object({
-                       type: z20.literal("url_citation"),
--                      start_index: z20.number(),
--                      end_index: z20.number(),
-+                      start_index: z20.number().optional(),
-+                      end_index: z20.number().optional(),
-                       url: z20.string(),
-                       title: z20.string()
-                     }),
-@@ -5420,7 +5459,7 @@ var openaiResponsesResponseSchema = lazySchema20(
-                       index: z20.number()
-                     })
-                   ])
--                )
-+                ).nullish().transform((v) => v ?? [])
-               })
-             )
-           }),
-@@ -5515,6 +5554,7 @@ var openaiResponsesResponseSchema = lazySchema20(
-             type: z20.literal("reasoning"),
-             id: z20.string(),
-             encrypted_content: z20.string().nullish(),
-+            content: z20.array(z20.object({ type: z20.literal("reasoning_text"), text: z20.string() })).nullish(),
-             summary: z20.array(
-               z20.object({
-                 type: z20.literal("summary_text"),
-@@ -6708,7 +6748,7 @@ var OpenAIResponsesLanguageModel = class {
++      z22.object({
++        type: z22.literal("response.reasoning_text.delta"),
++        item_id: z22.string(),
+         delta: z22.string()
+       }),
+       z22.object({
+@@ -6486,8 +6527,8 @@
+                     z22.discriminatedUnion("type", [
+                       z22.object({
+                         type: z22.literal("url_citation"),
+-                        start_index: z22.number(),
+-                        end_index: z22.number(),
++                        start_index: z22.number().optional(),
++                        end_index: z22.number().optional(),
+                         url: z22.string(),
+                         title: z22.string()
+                       }),
+@@ -6511,7 +6552,7 @@
+                         index: z22.number()
+                       })
+                     ])
+-                  )
++                  ).nullish().transform((v) => v ?? [])
+                 }),
+                 z22.object({
+                   type: z22.literal("refusal"),
+@@ -6611,6 +6652,7 @@
+             type: z22.literal("reasoning"),
+             id: z22.string(),
+             encrypted_content: z22.string().nullish(),
++            content: z22.array(z22.object({ type: z22.literal("reasoning_text"), text: z22.string() })).nullish(),
+             summary: z22.array(
+               z22.object({
+                 type: z22.literal("summary_text"),
+@@ -8142,7 +8184,7 @@
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -1744,7 +1839,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
        if (!((openaiOptions == null ? void 0 : openaiOptions.reasoningEffort) === "none" && modelCapabilities.supportsNonReasoningParameters)) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -6854,6 +6894,21 @@ var OpenAIResponsesLanguageModel = class {
+@@ -8289,6 +8331,21 @@
      for (const part of response.output) {
        switch (part.type) {
          case "reasoning": {
@@ -1766,7 +1861,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
            if (part.summary.length === 0) {
              part.summary.push({ type: "summary_text", text: "" });
            }
-@@ -6864,6 +6919,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -8299,6 +8356,7 @@
                providerMetadata: {
                  [providerOptionsName]: {
                    itemId: part.id,
@@ -1774,9 +1869,9 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                    reasoningEncryptedContent: (_c = part.encrypted_content) != null ? _c : null
                  }
                }
-@@ -7355,6 +7411,19 @@ var OpenAIResponsesLanguageModel = class {
-     let activeMessagePhase;
+@@ -8888,6 +8946,19 @@
      let hasFunctionCall = false;
+     let hasRefusal = false;
      const activeReasoning = {};
 +    const emitRawReasoning = (controller, itemId, delta) => {
 +      if (!delta) return;
@@ -1793,8 +1888,8 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
 +    };
      let serviceTier;
      let reasoningContext;
-     const hostedToolSearchCallIds = [];
-@@ -7581,6 +7650,7 @@ var OpenAIResponsesLanguageModel = class {
+     let promptCacheDiagnostics;
+@@ -9116,6 +9187,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item.id,
@@ -1802,7 +1897,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                        reasoningEncryptedContent: (_c = value.item.encrypted_content) != null ? _c : null
                      }
                    }
-@@ -7994,7 +8064,25 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9623,7 +9695,25 @@
                    }
                  });
                } else if (value.item.type === "reasoning") {
@@ -1829,7 +1924,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                  const summaryPartIndices = Object.entries(
                    activeReasoningPart.summaryParts
                  ).filter(
-@@ -8007,6 +8095,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9636,6 +9726,7 @@
                      providerMetadata: {
                        [providerOptionsName]: {
                          itemId: value.item.id,
@@ -1837,7 +1932,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                          reasoningEncryptedContent: (_r = value.item.encrypted_content) != null ? _r : null
                        }
                      }
-@@ -8111,11 +8200,11 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9758,11 +9849,11 @@
                  });
                }
              } else if (isResponseCreatedChunk(value)) {
@@ -1851,7 +1946,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                  modelId: value.response.model
                });
              } else if (isTextDeltaChunk(value)) {
-@@ -8140,7 +8229,8 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9796,7 +9887,8 @@
                        id: `${value.item_id}:${summaryIndex}`,
                        providerMetadata: {
                          [providerOptionsName]: {
@@ -1861,7 +1956,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                          }
                        }
                      });
-@@ -8153,6 +8243,7 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9809,6 +9901,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -1869,7 +1964,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                        reasoningEncryptedContent: (_w = (_v = activeReasoning[value.item_id]) == null ? void 0 : _v.encryptedContent) != null ? _w : null
                      }
                    }
-@@ -8165,10 +8256,13 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9821,10 +9914,13 @@
                  delta: value.delta,
                  providerMetadata: {
                    [providerOptionsName]: {
@@ -1884,7 +1979,7 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
              } else if (value.type === "response.reasoning_summary_part.done") {
                if (store) {
                  controller.enqueue({
-@@ -8176,7 +8270,8 @@ var OpenAIResponsesLanguageModel = class {
+@@ -9832,7 +9928,8 @@
                    id: `${value.item_id}:${value.summary_index}`,
                    providerMetadata: {
                      [providerOptionsName]: {
@@ -1895,10 +1990,9 @@ index 8ea4dce2b85d72047ba04024965eb5632652e57b..1cd7cbc25db348fe99a718a9c387f507
                    }
                  });
 diff --git a/src/chat/openai-chat-language-model.ts b/src/chat/openai-chat-language-model.ts
-index d1b7fb84d797391a84c1a264a808ce243c5ba3aa..689f1c95ebea545f91c4e7d9f514eaebf06cb5bd 100644
 --- a/src/chat/openai-chat-language-model.ts
 +++ b/src/chat/openai-chat-language-model.ts
-@@ -213,7 +213,7 @@ export class OpenAIChatLanguageModel implements LanguageModelV3 {
+@@ -222,7 +222,7 @@
  
      // remove unsupported settings for reasoning models
      // see https://platform.openai.com/docs/guides/reasoning#limitations
@@ -1907,7 +2001,7 @@ index d1b7fb84d797391a84c1a264a808ce243c5ba3aa..689f1c95ebea545f91c4e7d9f514eaeb
        // when reasoning effort is none, gpt-5.1 models allow temperature, topP, logprobs
        //  https://platform.openai.com/docs/guides/latest-model#gpt-5-1-parameter-compatibility
        if (
-@@ -453,9 +453,10 @@ export class OpenAIChatLanguageModel implements LanguageModelV3 {
+@@ -482,9 +482,10 @@
      const body = {
        ...args,
        stream: true,
@@ -1922,10 +2016,9 @@ index d1b7fb84d797391a84c1a264a808ce243c5ba3aa..689f1c95ebea545f91c4e7d9f514eaeb
  
      const url = this.config.url({
 diff --git a/src/chat/openai-chat-options.ts b/src/chat/openai-chat-options.ts
-index 105282626d046cf1bea22671905796b44687b7dc..edba2435f94b45de7933a1cfb2a3e022b6fc6f83 100644
 --- a/src/chat/openai-chat-options.ts
 +++ b/src/chat/openai-chat-options.ts
-@@ -88,6 +88,9 @@ export const openaiLanguageModelChatOptions = lazySchema(() =>
+@@ -91,6 +91,9 @@
         */
        logitBias: z.record(z.coerce.number<string>(), z.number()).optional(),
  
@@ -1936,10 +2029,9 @@ index 105282626d046cf1bea22671905796b44687b7dc..edba2435f94b45de7933a1cfb2a3e022
         * Return the log probabilities of the tokens.
         *
 diff --git a/src/image/openai-image-api.ts b/src/image/openai-image-api.ts
-index de779ca46aa2102cc5bef4a733ef6b6807260731..14b724785e15ab95f4cd2ff4d35d35c2ca7605c7 100644
 --- a/src/image/openai-image-api.ts
 +++ b/src/image/openai-image-api.ts
-@@ -9,7 +9,8 @@ export const openaiImageResponseSchema = lazySchema(() =>
+@@ -9,7 +9,8 @@
        created: z.number().nullish(),
        data: z.array(
          z.object({
@@ -1950,10 +2042,9 @@ index de779ca46aa2102cc5bef4a733ef6b6807260731..14b724785e15ab95f4cd2ff4d35d35c2
          }),
        ),
 diff --git a/src/image/openai-image-model.ts b/src/image/openai-image-model.ts
-index 21b9e150cc4f17ec1e57b4d90abcc3919c6fd8d0..53cc76f6a34b6a14af61cbc1a126a69474e5c3db 100644
 --- a/src/image/openai-image-model.ts
 +++ b/src/image/openai-image-model.ts
-@@ -146,7 +146,11 @@ export class OpenAIImageModel implements ImageModelV3 {
+@@ -146,7 +146,11 @@
        });
  
        return {
@@ -1966,7 +2057,7 @@ index 21b9e150cc4f17ec1e57b4d90abcc3919c6fd8d0..53cc76f6a34b6a14af61cbc1a126a694
          warnings,
          usage:
            response.usage != null
-@@ -225,7 +229,11 @@ export class OpenAIImageModel implements ImageModelV3 {
+@@ -225,7 +229,11 @@
      });
  
      return {
@@ -1980,13 +2071,13 @@ index 21b9e150cc4f17ec1e57b4d90abcc3919c6fd8d0..53cc76f6a34b6a14af61cbc1a126a694
        usage:
          response.usage != null
 diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/convert-to-openai-responses-input.ts
-index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17cecc1c989f 100644
 --- a/src/responses/convert-to-openai-responses-input.ts
 +++ b/src/responses/convert-to-openai-responses-input.ts
-@@ -394,6 +394,14 @@ function isFileId(data: string, prefixes?: readonly string[]): boolean {
-   return prefixes.some(prefix => data.startsWith(prefix));
- }
- 
+@@ -723,6 +723,14 @@
+     }
+   | undefined
+ >;
++
 +/** Responses item ids are prefix-tagged (`msg_…`, `rs_…`); UUIDs 400. */
 +function toResponsesItemId(
 +  id: unknown,
@@ -1994,11 +2085,10 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
 +): string | undefined {
 +  return typeof id === 'string' && id.startsWith(prefix) ? id : undefined;
 +}
-+
+ 
  export async function convertToOpenAIResponsesInput({
    prompt,
-   toolNameMapping,
-@@ -650,7 +658,11 @@ export async function convertToOpenAIResponsesInput({
+@@ -1210,7 +1218,11 @@
            switch (part.type) {
              case 'text': {
                const providerOpts = part.providerOptions?.[providerOptionsName];
@@ -2011,7 +2101,7 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
                const phase = providerOpts?.phase as
                  | 'commentary'
                  | 'final_answer'
-@@ -674,10 +686,11 @@ export async function convertToOpenAIResponsesInput({
+@@ -1234,10 +1246,11 @@
                }
  
                input.push({
@@ -2024,7 +2114,7 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
                  ...(phase != null && { phase }),
                });
  
-@@ -1072,7 +1085,11 @@ export async function convertToOpenAIResponsesInput({
+@@ -1768,7 +1781,11 @@
                  schema: openaiResponsesReasoningProviderOptionsSchema,
                });
  
@@ -2037,7 +2127,7 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
  
                if (
                  (hasConversation || hasPreviousResponseId) &&
-@@ -1081,22 +1098,35 @@ export async function convertToOpenAIResponsesInput({
+@@ -1777,21 +1794,34 @@
                  break;
                }
  
@@ -2060,7 +2150,7 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
                        id: reasoningId,
                        summary: [],
                      };
-                   }
++                  }
 +                } else if (
 +                  providerOptions?.rawReasoningContent &&
 +                  part.text.length > 0
@@ -2073,11 +2163,10 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
 +                  if (reasoningMessage === undefined) {
 +                    reasoningMessages[reasoningKey] = item;
 +                    input.push(item);
-+                  }
+                   }
                  } else {
                    const summaryParts: Array<{
-                     type: 'summary_text';
-@@ -1116,14 +1146,14 @@ export async function convertToOpenAIResponsesInput({
+@@ -1812,14 +1842,14 @@
                    }
  
                    if (reasoningMessage === undefined) {
@@ -2094,7 +2183,7 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
                    } else {
                      reasoningMessage.summary.push(...summaryParts);
  
-@@ -1143,7 +1173,17 @@ export async function convertToOpenAIResponsesInput({
+@@ -1839,7 +1869,17 @@
                  const encryptedContent =
                    providerOptions?.reasoningEncryptedContent;
  
@@ -2113,7 +2202,7 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
                    const summaryParts: Array<{
                      type: 'summary_text';
                      text: string;
-@@ -1521,7 +1561,8 @@ export async function convertToOpenAIResponsesInput({
+@@ -2284,7 +2324,8 @@
        item =>
          'type' in item &&
          item.type === 'reasoning' &&
@@ -2123,7 +2212,7 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
      )
    ) {
      warnings.push({
-@@ -1533,7 +1574,8 @@ export async function convertToOpenAIResponsesInput({
+@@ -2296,7 +2337,8 @@
        item =>
          !('type' in item) ||
          item.type !== 'reasoning' ||
@@ -2133,7 +2222,7 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
      );
    }
  
-@@ -1545,6 +1587,7 @@ const openaiResponsesReasoningProviderOptionsSchema = lazySchema(() =>
+@@ -2316,6 +2358,7 @@
      z.object({
        itemId: z.string().nullish(),
        reasoningEncryptedContent: z.string().nullish(),
@@ -2142,10 +2231,9 @@ index 560cefdb7ebff40f199a6c8bc6703b139f394f0c..517bb15e7a3969347991b313da1c17ce
    ),
  );
 diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-responses-api.ts
-index bbb75510ea18854a268dd3cda4c759a854455229..6ab379101b1ae0053f04f1b638c3a69b4d6942d9 100644
 --- a/src/responses/openai-responses-api.ts
 +++ b/src/responses/openai-responses-api.ts
-@@ -618,6 +618,7 @@ export type OpenAIResponsesReasoning = {
+@@ -855,6 +855,7 @@
    type: 'reasoning';
    id?: string;
    encrypted_content?: string | null;
@@ -2153,13 +2241,33 @@ index bbb75510ea18854a268dd3cda4c759a854455229..6ab379101b1ae0053f04f1b638c3a69b
    summary: Array<{
      type: 'summary_text';
      text: string;
-@@ -771,11 +772,11 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
+@@ -878,7 +879,7 @@
+     sequence_number: z.number(),
+     error: z.object({
+       type: z.string(),
+-      code: z.string().nullish(),
++      code: z.union([z.string(), z.number()]).nullish(),
+       message: z.string(),
+       param: z.string().nullish(),
+     }),
+@@ -891,7 +892,7 @@
+   z.object({
+     type: z.literal('error'),
+     sequence_number: z.number(),
+-    code: z.string().nullish(),
++    code: z.union([z.string(), z.number()]).nullish(),
+     message: z.string(),
+     param: z.string().nullish(),
+   });
+@@ -1032,13 +1033,13 @@
        }),
        z.object({
          type: z.literal('response.failed'),
 -        sequence_number: z.number(),
 +        sequence_number: z.number().optional(),
          response: z.object({
+           prompt_cache_diagnostics:
+             openaiResponsesPromptCacheDiagnosticsSchema().nullish(),
            error: z
              .object({
 -              code: z.string().nullish(),
@@ -2167,7 +2275,7 @@ index bbb75510ea18854a268dd3cda4c759a854455229..6ab379101b1ae0053f04f1b638c3a69b
                message: z.string(),
              })
              .nullish(),
-@@ -792,9 +793,9 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
+@@ -1055,9 +1056,9 @@
        z.object({
          type: z.literal('response.created'),
          response: z.object({
@@ -2180,7 +2288,7 @@ index bbb75510ea18854a268dd3cda4c759a854455229..6ab379101b1ae0053f04f1b638c3a69b
            service_tier: z.string().nullish(),
          }),
        }),
-@@ -817,7 +818,7 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
+@@ -1080,7 +1081,7 @@
              id: z.string(),
              call_id: z.string(),
              name: z.string(),
@@ -2189,7 +2297,7 @@ index bbb75510ea18854a268dd3cda4c759a854455229..6ab379101b1ae0053f04f1b638c3a69b
              async: z.boolean().nullish(),
              namespace: z.string().nullish(),
            }),
-@@ -958,6 +959,7 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
+@@ -1230,6 +1231,7 @@
              type: z.literal('reasoning'),
              id: z.string(),
              encrypted_content: z.string().nullish(),
@@ -2197,7 +2305,7 @@ index bbb75510ea18854a268dd3cda4c759a854455229..6ab379101b1ae0053f04f1b638c3a69b
            }),
            z.object({
              type: z.literal('function_call'),
-@@ -1219,8 +1221,8 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
+@@ -1500,8 +1502,8 @@
          annotation: z.discriminatedUnion('type', [
            z.object({
              type: z.literal('url_citation'),
@@ -2208,39 +2316,39 @@ index bbb75510ea18854a268dd3cda4c759a854455229..6ab379101b1ae0053f04f1b638c3a69b
              url: z.string(),
              title: z.string(),
            }),
-@@ -1256,6 +1258,11 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
+@@ -1535,6 +1537,11 @@
+         type: z.literal('response.reasoning_summary_text.delta'),
+         item_id: z.string(),
          summary_index: z.number(),
-         delta: z.string(),
-       }),
++        delta: z.string(),
++      }),
 +      z.object({
 +        type: z.literal('response.reasoning_text.delta'),
 +        item_id: z.string(),
-+        delta: z.string(),
-+      }),
+         delta: z.string(),
+       }),
        z.object({
-         type: z.literal('response.reasoning_summary_part.done'),
-         item_id: z.string(),
-@@ -1352,8 +1359,8 @@ export const openaiResponsesResponseSchema = lazySchema(() =>
-                     z.discriminatedUnion('type', [
-                       z.object({
-                         type: z.literal('url_citation'),
--                        start_index: z.number(),
--                        end_index: z.number(),
-+                        start_index: z.number().optional(),
-+                        end_index: z.number().optional(),
-                         url: z.string(),
-                         title: z.string(),
-                       }),
-@@ -1377,7 +1384,7 @@ export const openaiResponsesResponseSchema = lazySchema(() =>
-                         index: z.number(),
-                       }),
-                     ]),
--                  ),
-+                  ).nullish().transform((v) => v ?? []),
-                 }),
-               ),
-             }),
-@@ -1480,6 +1487,7 @@ export const openaiResponsesResponseSchema = lazySchema(() =>
+@@ -1635,8 +1642,8 @@
+                       z.discriminatedUnion('type', [
+                         z.object({
+                           type: z.literal('url_citation'),
+-                          start_index: z.number(),
+-                          end_index: z.number(),
++                          start_index: z.number().optional(),
++                          end_index: z.number().optional(),
+                           url: z.string(),
+                           title: z.string(),
+                         }),
+@@ -1660,7 +1667,7 @@
+                           index: z.number(),
+                         }),
+                       ]),
+-                    ),
++                    ).nullish().transform((v) => v ?? []),
+                   }),
+                   z.object({
+                     type: z.literal('refusal'),
+@@ -1768,6 +1775,7 @@
                type: z.literal('reasoning'),
                id: z.string(),
                encrypted_content: z.string().nullish(),
@@ -2249,10 +2357,9 @@ index bbb75510ea18854a268dd3cda4c759a854455229..6ab379101b1ae0053f04f1b638c3a69b
                  z.object({
                    type: z.literal('summary_text'),
 diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/openai-responses-language-model.ts
-index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acbfb09e541 100644
 --- a/src/responses/openai-responses-language-model.ts
 +++ b/src/responses/openai-responses-language-model.ts
-@@ -491,7 +491,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -750,7 +750,7 @@
  
      // remove unsupported settings for reasoning models
      // see https://platform.openai.com/docs/guides/reasoning#limitations
@@ -2261,7 +2368,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
        // when reasoning effort is none, gpt-5.1 models allow temperature, topP, logprobs
        //  https://platform.openai.com/docs/guides/latest-model#gpt-5-1-parameter-compatibility
        if (
-@@ -690,6 +690,22 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -952,6 +952,22 @@
      for (const part of response.output!) {
        switch (part.type) {
          case 'reasoning': {
@@ -2284,7 +2391,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
            // when there are no summary parts, we need to add an empty reasoning part:
            if (part.summary.length === 0) {
              part.summary.push({ type: 'summary_text', text: '' });
-@@ -702,6 +718,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -964,6 +980,7 @@
                providerMetadata: {
                  [providerOptionsName]: {
                    itemId: part.id,
@@ -2292,7 +2399,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
                    reasoningEncryptedContent: part.encrypted_content ?? null,
                  } satisfies ResponsesReasoningProviderMetadata,
                },
-@@ -1324,11 +1341,30 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -1702,10 +1719,29 @@
        string,
        {
          encryptedContent?: string | null;
@@ -2301,7 +2408,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
          summaryParts: Record<string, 'active' | 'can-conclude' | 'concluded'>;
        }
      > = {};
- 
++
 +    const emitRawReasoning = (
 +      controller: TransformStreamDefaultController<LanguageModelV3StreamPart>,
 +      itemId: string,
@@ -2319,11 +2426,10 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
 +      }
 +      controller.enqueue({ type: 'reasoning-delta', id, delta, providerMetadata });
 +    };
-+
+ 
      let serviceTier: string | undefined;
      let reasoningContext: ResponsesProviderMetadata['reasoningContext'];
-     const hostedToolSearchCallIds: string[] = [];
-@@ -1599,6 +1635,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -1985,6 +2021,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item.id,
@@ -2331,7 +2437,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
                        reasoningEncryptedContent:
                          value.item.encrypted_content ?? null,
                      } satisfies ResponsesReasoningProviderMetadata,
-@@ -2104,7 +2141,26 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -2586,7 +2623,26 @@
                    } satisfies InferSchema<typeof shellOutputSchema>,
                  });
                } else if (value.item.type === 'reasoning') {
@@ -2359,7 +2465,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
  
                  // get all active or can-conclude summary parts' ids
                  // to conclude ongoing reasoning parts:
-@@ -2124,6 +2180,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -2606,6 +2662,7 @@
                      providerMetadata: {
                        [providerOptionsName]: {
                          itemId: value.item.id,
@@ -2367,7 +2473,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
                          reasoningEncryptedContent:
                            value.item.encrypted_content ?? null,
                        } satisfies ResponsesReasoningProviderMetadata,
-@@ -2245,11 +2302,14 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -2745,11 +2802,14 @@
                  });
                }
              } else if (isResponseCreatedChunk(value)) {
@@ -2384,7 +2490,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
                  modelId: value.response.model,
                });
              } else if (isTextDeltaChunk(value)) {
-@@ -2287,6 +2347,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -2797,6 +2857,7 @@
                        providerMetadata: {
                          [providerOptionsName]: {
                            itemId: value.item_id,
@@ -2392,7 +2498,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
                          } satisfies ResponsesReasoningProviderMetadata,
                        },
                      });
-@@ -2301,6 +2362,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -2811,6 +2872,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -2400,7 +2506,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
                        reasoningEncryptedContent:
                          activeReasoning[value.item_id]?.encryptedContent ??
                          null,
-@@ -2316,9 +2378,12 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -2826,9 +2888,12 @@
                  providerMetadata: {
                    [providerOptionsName]: {
                      itemId: value.item_id,
@@ -2413,7 +2519,7 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
              } else if (value.type === 'response.reasoning_summary_part.done') {
                // when OpenAI stores the message data, we can immediately conclude the reasoning part
                // since we do not need to send the encrypted content.
-@@ -2329,6 +2394,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
+@@ -2839,6 +2904,7 @@
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -2422,10 +2528,9 @@ index f53b545753f47448c06b598017b405ec3f65f110..7b22c151a5b2d5d7314e81888d539acb
                    },
                  });
 diff --git a/src/responses/openai-responses-provider-metadata.ts b/src/responses/openai-responses-provider-metadata.ts
-index b4693147d3664908de20d796462110a3c9aadfc0..aef9fe144480e5f8adb0846667fcfde6dc646c36 100644
 --- a/src/responses/openai-responses-provider-metadata.ts
 +++ b/src/responses/openai-responses-provider-metadata.ts
-@@ -21,6 +21,7 @@ export type ResponsesProviderMetadata = {
+@@ -23,6 +23,7 @@
  export type ResponsesReasoningProviderMetadata = {
    itemId: string;
    reasoningEncryptedContent?: string | null;

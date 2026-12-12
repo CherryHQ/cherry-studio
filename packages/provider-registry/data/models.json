@@ -19138,12 +19138,20 @@
       }
     },
     {
-      "capabilities": ["reasoning", "function-call", "image-recognition", "structured-output", "file-search"],
+      "capabilities": [
+        "reasoning",
+        "function-call",
+        "image-recognition",
+        "audio-recognition",
+        "video-recognition",
+        "structured-output",
+        "file-search"
+      ],
       "contextWindow": 1050000,
       "endpointTypes": ["openai-responses"],
       "family": "gpt",
       "id": "gpt-6-3-astra",
-      "inputModalities": ["text", "image"],
+      "inputModalities": ["text", "image", "audio", "video"],
       "maxInputTokens": 922000,
       "maxOutputTokens": 128000,
       "metadata": {},
@@ -25470,5 +25478,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "e2731ed9043fae3d"
+  "version": "33b7ee454bd95f1f"
 }
