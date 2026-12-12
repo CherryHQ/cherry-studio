@@ -34,10 +34,8 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
     dialog()
       .getByRole('combobox')
       .filter({ hasText: /飞书（中国）|飞书（国际版）/ })
-  const typeMenu = (label: string) =>
-    content()
-      .locator('[data-slot="menu-item"]')
-      .filter({ has: page.getByText(label, { exact: true }) })
+  const addButton = () => content().getByRole('button', { name: '添加', exact: true })
+  const availablePlatforms = () => content().getByRole('region', { name: '可接入平台', exact: true })
   const screenshot = async (name: string) => {
     await mentionSwitch().scrollIntoViewIfNeeded()
     const path = testInfo.outputPath(`${name}.png`)
@@ -63,7 +61,7 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
     ).toBeVisible()
     await openSettingsSection(page, '频道')
     await expect(page.locator('[data-ui~="settings.navigation"]').getByText('效率', { exact: true })).toBeVisible()
-    await expect(content().getByRole('button', { name: '添加', exact: true })).toBeVisible()
+    await expect(addButton().or(availablePlatforms())).toBeVisible()
   }
   const closeDialog = async () => {
     await dialog().getByRole('button', { name: '关闭', exact: true }).click()
@@ -71,16 +69,20 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
   }
   const row = (name: string) =>
     content()
-      .locator('div')
+      .getByRole('listitem')
       .filter({ has: page.getByText(name, { exact: true }) })
-      .filter({
-        has: page.getByRole('button', { name: '编辑', exact: true })
-      })
-      .last()
+  const selectChannelAction = async (channel: AgentChannelEntity, action: string) => {
+    await row(channel.name)
+      .getByRole('button', { name: `更多 ${channel.name}`, exact: true })
+      .click()
+    await page.getByRole('menuitem', { name: action, exact: true }).click()
+  }
   const reopen = async (channel: AgentChannelEntity) => {
     await closeDialog()
-    await row(channel.name).getByRole('button', { name: '编辑', exact: true }).click()
-    await expect(dialog().getByRole('heading', { name: channel.name, exact: true })).toBeVisible()
+    await selectChannelAction(channel, '编辑')
+    // The dialog heading is the channel type ([飞书] / [QQ]); the channel name lives in its first
+    // text field, so assert that instead of a heading that never carries the name.
+    await expect(dialog().getByRole('textbox').first()).toHaveValue(channel.name)
   }
   const readConfig = async (channel: AgentChannelEntity) => {
     const saved = (await listChannels()).find(({ id }) => id === channel.id)
@@ -88,11 +90,13 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
     return saved!.config
   }
   const addChannel = async (type: 'feishu' | 'qq', label: string) => {
-    await typeMenu(label).click()
     const before = (await listChannels()).map(({ id }) => id)
-    const add = content().getByRole('button', { name: '添加', exact: true })
-    expect(await add.innerText()).toBe('添加')
-    await add.click()
+    if (await addButton().isVisible()) {
+      await addButton().click()
+      await page.getByRole('menuitem', { name: label, exact: true }).click()
+    } else {
+      await availablePlatforms().getByRole('button', { name: label, exact: true }).click()
+    }
     await expect(dialog()).toBeVisible()
     const channel = (await listChannels()).find(
       ({ id, type: actualType }) => !before.includes(id) && actualType === type
@@ -107,8 +111,7 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
     return channel!
   }
   const deleteChannel = async (channel: AgentChannelEntity) => {
-    await typeMenu(channel.type === 'feishu' ? '飞书' : 'QQ').click()
-    await row(channel.name).getByRole('button', { name: '删除', exact: true }).click()
+    await selectChannelAction(channel, '删除')
     await expect(dialog()).toContainText(`确定删除频道「${channel.name}」？`)
     await dialog().getByRole('button', { name: '确认', exact: true }).click()
     await expect.poll(async () => (await listChannels()).some(({ id }) => id === channel.id)).toBe(false)
@@ -121,16 +124,23 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
       'Real Feishu group-message reception requires real credentials; only local configuration and hint text are covered.'
   })
   await testInfo.attach('MP-151 coverage boundary', {
-    body: 'Real Electron UI and database; synthetic credentials only. Real Feishu group-message reception, permission enforcement and @everyone reply suppression are UNCOVERED. The permission and @everyone hint text is asserted. Actual Add button label: 添加.',
+    body: 'Real Electron UI and database; synthetic credentials only. Real Feishu group-message reception, permission enforcement and @everyone reply suppression are UNCOVERED. The permission and @everyone hint text is asserted.',
     contentType: 'text/plain'
   })
   try {
     await openSettingsSection(page, 'Channels')
     await page.evaluate(() => window.api.preference.set('app.language', 'zh-CN'))
     await openChannels()
+    const usesAddMenu = await addButton().isVisible()
+    if (usesAddMenu) await addButton().click()
     for (const label of ['飞书', 'Telegram', 'QQ', '微信', '企业微信', '钉钉', 'Discord', 'Slack']) {
-      await expect(typeMenu(label)).toBeVisible()
+      await expect(
+        usesAddMenu
+          ? page.getByRole('menuitem', { name: label, exact: true })
+          : availablePlatforms().getByRole('button', { name: label, exact: true })
+      ).toBeVisible()
     }
+    if (usesAddMenu) await page.keyboard.press('Escape')
 
     const feishu = await addChannel('feishu', '飞书')
     await expect(mentionSwitch()).toBeChecked()
@@ -152,7 +162,7 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
     expect(isAlive(previousPid), 'Previous Electron process must fully quit').toBe(false)
     expect(app.record.profile, 'Restart must preserve the isolated profile').toBe(previousProfile)
     await openChannels()
-    await row(feishu.name).getByRole('button', { name: '编辑', exact: true }).click()
+    await selectChannelAction(feishu, '编辑')
     await expect(mentionSwitch()).not.toBeChecked()
     await expect.poll(() => readConfig(feishu)).toMatchObject({ mention_only: false })
     await expect(chatIds()).toHaveValue('')
@@ -231,22 +241,21 @@ export async function feishuChannelSettings(app: RegressionApp, initialPage: Pag
     expect(await qqHint.innerText()).not.toBe(feishuHint)
     await expect(dialog()).not.toContainText('im:message.group_msg')
     await closeDialog()
+    await expect(row(feishu.name)).toBeVisible()
+    await expect(row(qq.name)).toBeVisible()
     for (const checked of [false, true]) {
-      await typeMenu('飞书').click()
-      await row(feishu.name).getByRole('button', { name: '编辑', exact: true }).click()
+      await selectChannelAction(feishu, '编辑')
       await mentionSwitch().setChecked(checked)
       await expect.poll(() => readConfig(feishu)).toMatchObject({ mention_only: checked })
       await closeDialog()
-      await typeMenu('QQ').click()
-      await row(qq.name).getByRole('button', { name: '编辑', exact: true }).click()
+      await selectChannelAction(qq, '编辑')
       await expect(dialog().getByText('仅 @ 消息', { exact: true })).toBeVisible()
       await expect(dialog().getByRole('switch')).toBeChecked()
       await expect(qqHint).toBeVisible()
       await expect.poll(() => readConfig(qq)).toMatchObject({ mention_only: true })
       await closeDialog()
     }
-    await typeMenu('飞书').click()
-    await row(feishu.name).getByRole('button', { name: '编辑', exact: true }).click()
+    await selectChannelAction(feishu, '编辑')
     await expect(mentionSwitch()).toBeChecked()
     await screenshot('MP-151 Feishu restored ON QQ unaffected')
     await closeDialog()

@@ -48,12 +48,11 @@ On the first test in a file the harness:
 1. Creates a unique temporary directory under `os.tmpdir()`.
 2. Opens a better-sqlite3 file-backed database at `<tmp>/test.db` and hands the
    raw connection out as `dbh.sqlite`.
-3. Runs the production migrations (`migrations/sqlite-drizzle/`) and the
+3. Sets `foreign_keys = ON` and `synchronous = NORMAL` on the connection.
+   With `wal: true`, it also enables WAL journal mode.
+4. Runs the production migrations (`migrations/sqlite-drizzle/`) and the
    project's `CUSTOM_SQL_STATEMENTS` (FTS5 virtual tables, triggers) through
    the same `applyMigrations()` function used by `DbService.onInit`.
-4. Sets durable PRAGMAs (`foreign_keys = ON`, `synchronous = NORMAL`) once on
-   the single persistent connection. better-sqlite3 keeps one connection open
-   for the database's lifetime, so PRAGMAs set here persist — no replay needed.
 5. Swaps the globally-mocked `DbService` to hand out the real database
    via `MockMainDbServiceUtils.setDb()`. Any production code that calls
    `application.get('DbService').getDb()` now transparently hits the test DB.
@@ -93,6 +92,7 @@ resets the mocks.
 export interface TestDatabaseOptions {
   seeders?: ISeeder[]
   beforeMigration?: string
+  wal?: boolean
 }
 ```
 
@@ -101,6 +101,8 @@ Migration tests can use `setupTestDatabase({ beforeMigration: '0027_knowledge_ba
 - `seeders`: run these after schema init. Useful for the small set of
   service tests that depend on seeded data (`ProviderRegistryService`,
   preset-aware flows).
+- `wal`: opt into the production journal mode for write-heavy fixtures.
+  The harness still uses SQLite's default journal mode when this option is omitted.
 
 ```typescript
 import { PresetProviderSeeder } from '@data/db/seeding/seeders/presetProviderSeeder'
@@ -231,6 +233,11 @@ up with empty `searchable_text` (the trigger wraps `group_concat` in
 `COALESCE(…, '')`). The FTS5 `AFTER DELETE` trigger then deletes using that
 value. This is safe — truncate passes — but your FTS assertions must account
 for the possibility.
+
+Agent-session messages store their body in `agent_session_message_part`, not
+in `data.parts`. Seed them with `insertAgentSessionMessages()` from
+`@test-helpers/db`, which writes the ordered part rows and `searchable_text`
+the way production does; a raw insert of `data.parts` is invisible to reads.
 
 ### Truncate vs drop
 

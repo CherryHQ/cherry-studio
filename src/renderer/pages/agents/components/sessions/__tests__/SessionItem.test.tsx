@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -25,14 +25,19 @@ vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', () =>
       label: string
       shortcut?: string
       availability: { enabled: boolean; visible: boolean }
+      children?: Array<{
+        id: string
+        label: string
+        shortcut?: string
+        availability: { enabled: boolean; visible: boolean }
+      }>
     }>
     onAction: (action: { id: string }) => void | Promise<void>
-  }) => (
-    <>
-      {children}
-      {getActions()
+  }) => {
+    const renderActions = (actions: ReturnType<typeof getActions>): ReactNode =>
+      actions
         .filter((action) => action.availability.visible)
-        .map((action) => (
+        .flatMap((action) => [
           <button
             key={action.id}
             type="button"
@@ -41,10 +46,17 @@ vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', () =>
             onClick={() => void onAction(action)}>
             {action.label}
             {action.shortcut ? <span>{action.shortcut}</span> : null}
-          </button>
-        ))}
-    </>
-  )
+          </button>,
+          ...(action.children ? [renderActions(action.children)] : [])
+        ])
+
+    return (
+      <>
+        {children}
+        {renderActions(getActions())}
+      </>
+    )
+  }
 }))
 
 vi.mock('@renderer/components/chat/panes/Shell', () => ({
@@ -99,9 +111,12 @@ const session: AgentSessionEntity = {
 const sessionMenuActions = Object.fromEntries(
   [
     'onAutoRename',
+    'onCopyId',
     'onCopyImage',
     'onCopyMarkdown',
     'onCopyPlainText',
+    'onCopyTitle',
+    'onCopyWorkspacePath',
     'onExportImage',
     'onExportJoplin',
     'onExportMarkdown',
@@ -274,5 +289,159 @@ describe('SessionItem', () => {
     await user.click(permanentDelete)
     expect(onDeletePermanently).not.toHaveBeenCalled()
     expect(onDelete).not.toHaveBeenCalled()
+  })
+
+  it('exposes metadata copy actions for user workspaces and hides workspace path for system workspaces', async () => {
+    const user = userEvent.setup()
+    const onCopyTitle = vi.fn()
+    const onCopyId = vi.fn()
+    const onCopyWorkspacePath = vi.fn()
+    const menuActions: SessionItemMenuActions = {
+      ...sessionMenuActions,
+      onCopyId,
+      onCopyTitle,
+      onCopyWorkspacePath
+    }
+    const systemSession: AgentSessionEntity = {
+      ...session,
+      id: 'session-system',
+      workspace: {
+        ...session.workspace,
+        type: 'system',
+        path: '/internal/system-workspace'
+      }
+    }
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+
+    const { rerender } = render(
+      <Provider items={[session]} selectedId={session.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={session}
+            sessionMenuActions={menuActions}
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    await user.click(screen.getByRole('menuitem', { name: 'agent.session.copy.title' }))
+    await user.click(screen.getByRole('menuitem', { name: 'agent.session.copy.id' }))
+    await user.click(screen.getByRole('menuitem', { name: 'agent.session.copy.workspace_path' }))
+
+    expect(onCopyTitle).toHaveBeenCalledWith(session)
+    expect(onCopyId).toHaveBeenCalledWith(session)
+    expect(onCopyWorkspacePath).toHaveBeenCalledWith(session)
+
+    rerender(
+      <Provider items={[systemSession]} selectedId={systemSession.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={systemSession}
+            sessionMenuActions={menuActions}
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    expect(screen.getByRole('menuitem', { name: 'agent.session.copy.title' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'agent.session.copy.id' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'agent.session.copy.workspace_path' })).not.toBeInTheDocument()
+  })
+
+  function renderSessionRow(active: boolean, { withOpenInNewTab = true } = {}) {
+    const onOpenInNewTab = vi.fn()
+    const onPress = vi.fn()
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+
+    render(
+      <Provider items={[session]} selectedId={active ? session.id : null}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            active={active}
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onOpenInNewTab={withOpenInNewTab ? onOpenInNewTab : undefined}
+            onPress={onPress}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    return { row: screen.getByRole('option'), onOpenInNewTab, onPress }
+  }
+
+  function dispatchMouseEvent(target: HTMLElement, type: 'mousedown' | 'mouseup' | 'auxclick', button: number) {
+    const event = new MouseEvent(type, { button, bubbles: true, cancelable: true })
+    fireEvent(target, event)
+    return event
+  }
+
+  it('cancels middle-button press and release on an inactive row and opens the session once on auxclick', () => {
+    const { row, onOpenInNewTab, onPress } = renderSessionRow(false)
+
+    expect(dispatchMouseEvent(row, 'mousedown', 1).defaultPrevented).toBe(true)
+    expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(onPress).not.toHaveBeenCalled()
+
+    expect(dispatchMouseEvent(row, 'mouseup', 1).defaultPrevented).toBe(true)
+    expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(onPress).not.toHaveBeenCalled()
+
+    expect(dispatchMouseEvent(row, 'auxclick', 1).defaultPrevented).toBe(true)
+    expect(onOpenInNewTab).toHaveBeenCalledExactlyOnceWith(session)
+    expect(onPress).not.toHaveBeenCalled()
+  })
+
+  it('leaves non-middle mouse events uncancelled without opening the session', () => {
+    const { row, onOpenInNewTab, onPress } = renderSessionRow(false)
+
+    for (const button of [0, 2]) {
+      expect(dispatchMouseEvent(row, 'mousedown', button).defaultPrevented).toBe(false)
+      expect(dispatchMouseEvent(row, 'mouseup', button).defaultPrevented).toBe(false)
+    }
+    expect(dispatchMouseEvent(row, 'auxclick', 2).defaultPrevented).toBe(false)
+    expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(onPress).not.toHaveBeenCalled()
+  })
+
+  it('cancels only middle-button release on the active row without opening another tab', () => {
+    const { row, onOpenInNewTab, onPress } = renderSessionRow(true)
+
+    expect(dispatchMouseEvent(row, 'mousedown', 1).defaultPrevented).toBe(false)
+    expect(dispatchMouseEvent(row, 'mouseup', 1).defaultPrevented).toBe(true)
+    expect(dispatchMouseEvent(row, 'auxclick', 1).defaultPrevented).toBe(false)
+    expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(onPress).not.toHaveBeenCalled()
+  })
+
+  it('cancels only middle-button release on an inactive row without a new-tab callback', () => {
+    const { row, onPress } = renderSessionRow(false, { withOpenInNewTab: false })
+
+    expect(dispatchMouseEvent(row, 'mousedown', 1).defaultPrevented).toBe(false)
+    expect(dispatchMouseEvent(row, 'mouseup', 1).defaultPrevented).toBe(true)
+    expect(dispatchMouseEvent(row, 'auxclick', 1).defaultPrevented).toBe(false)
+    expect(onPress).not.toHaveBeenCalled()
+  })
+
+  it('leaves middle-button events in the inline rename field uncancelled without opening a tab', async () => {
+    const user = userEvent.setup()
+    const { onOpenInNewTab } = renderSessionRow(false)
+
+    await user.dblClick(screen.getByText(session.name))
+    const textbox = screen.getByRole('textbox', { name: 'agent.session.edit.title' })
+
+    expect(dispatchMouseEvent(textbox, 'mousedown', 1).defaultPrevented).toBe(false)
+    expect(dispatchMouseEvent(textbox, 'mouseup', 1).defaultPrevented).toBe(false)
+    expect(dispatchMouseEvent(textbox, 'auxclick', 1).defaultPrevented).toBe(false)
+    expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(textbox).toBeInTheDocument()
   })
 })

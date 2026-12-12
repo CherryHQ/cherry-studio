@@ -6,6 +6,38 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.3.0
+
+### Minor Changes
+
+- [#26196](https://github.com/CherryHQ/cherry-studio/pull/26196) [`70201cf`](https://github.com/CherryHQ/cherry-studio/commit/70201cfe2febb611d3c5fa70017d10e2b24fb9c0) Thanks [@DeJeune](https://github.com/DeJeune)! - Expose the shared P2P DataChannel transport at `@cherrystudio/remote-transport/p2p`.
+
+### Patch Changes
+
+- Updated dependencies [[`70201cf`](https://github.com/CherryHQ/cherry-studio/commit/70201cfe2febb611d3c5fa70017d10e2b24fb9c0)]:
+  - @cherrystudio/remote-protocol@0.13.0
+
+## 0.2.9
+
+### Patch Changes
+
+- Updated dependencies [[`7fe4093`](https://github.com/CherryHQ/cherry-studio/commit/7fe40937fbf12a3412975e19f9c7d58540129f5e)]:
+  - @cherrystudio/remote-protocol@0.12.0
+
+## 0.2.8
+
+### Patch Changes
+
+- Updated dependencies [[`3cc092f`](https://github.com/CherryHQ/cherry-studio/commit/3cc092fea6b9e53a52823aee7af2e0b4a3a3b7d5)]:
+  - @cherrystudio/remote-protocol@0.10.0
+
+## 0.2.7
+
+### Patch Changes
+
+- Updated dependencies [[`aece413`](https://github.com/CherryHQ/cherry-studio/commit/aece413cdc83edabba7e9bbbf5c9e159970a3441)]:
+  - @cherrystudio/remote-protocol@0.9.0
+
 ## 0.2.6
 
 ### Patch Changes

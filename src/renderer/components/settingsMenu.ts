@@ -3,14 +3,17 @@ import {
   Archive,
   AudioLines,
   Bell,
+  Blocks,
+  Bot,
   Cloud,
   Command,
   Crop,
   FileBox,
-  FileCode,
+  FileText,
   Globe,
   HardDrive,
   Info,
+  LayoutDashboard,
   MonitorSmartphone,
   MousePointer2,
   Package,
@@ -50,6 +53,10 @@ export interface SettingsMenuEntry {
   /** i18n key of the menu title — always searchable as the section baseline */
   titleKey: string
   icon: ReactNode
+  /** Optional badge label i18n key rendered on the right of the menu item */
+  badgeKey?: string
+  /** Optional tooltip i18n key for the menu item's badge */
+  badgeTooltipKey?: string
   /** Group title key (`settings.menuGroups.*`); omitted for the ungrouped head section */
   groupKey?: string
 }
@@ -65,6 +72,13 @@ export const BUILTIN_TOOLS_GROUP_KEY = 'settings.menuGroups.builtinTools'
 export const settingsMenu: readonly SettingsMenuEntry[] = [
   { route: '/settings/profile', titleKey: 'settings.profile.title', icon: createElement(UserRound) },
   { route: '/settings/provider', titleKey: 'settings.provider.title', icon: createElement(Cloud) },
+  {
+    route: '/settings/local-agents',
+    titleKey: 'local_agents.title',
+    icon: createElement(Bot),
+    badgeKey: 'local_agents.beta_badge',
+    badgeTooltipKey: 'local_agents.beta_tooltip'
+  },
   { route: '/settings/model', titleKey: 'settings.model', icon: createElement(Package) },
   {
     route: '/settings/local-models',
@@ -82,6 +96,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/skills',
     titleKey: 'settings.skills.title',
     icon: createElement(ToolCase),
+    groupKey: 'settings.menuGroups.capabilities'
+  },
+  {
+    route: '/settings/plugins',
+    titleKey: 'settings.plugins.title',
+    icon: createElement(Blocks),
     groupKey: 'settings.menuGroups.capabilities'
   },
   {
@@ -103,6 +123,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {
+    route: '/settings/gen-ui',
+    titleKey: 'settings.genUi.title',
+    icon: createElement(LayoutDashboard),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
     route: '/settings/websearch',
     titleKey: 'settings.tool.websearch.title',
     icon: createElement(Search),
@@ -111,7 +137,7 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
   {
     route: '/settings/file-processing',
     titleKey: 'settings.tool.file_processing.features.document_to_markdown.title',
-    icon: createElement(FileCode),
+    icon: createElement(FileText),
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {

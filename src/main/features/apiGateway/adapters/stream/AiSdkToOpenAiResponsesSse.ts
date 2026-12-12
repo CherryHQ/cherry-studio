@@ -14,7 +14,7 @@
  *
  * Output items are indexed in emission order rather than at fixed positions: a `reasoning`
  * item has to precede the `message` it belongs to, so the message item's own index is only
- * allocated once its first text delta arrives (or at finalize, for a text-less turn).
+ * allocated when the corresponding text block begins.
  *
  * @see https://platform.openai.com/docs/api-reference/responses-streaming
  */
@@ -25,7 +25,7 @@ import type OpenAI from '@cherrystudio/openai'
 import { loggerService } from '@logger'
 
 import type { GatewayUsageMetadata, StreamAdapterOptions } from '../interfaces'
-import { BaseStreamAdapter } from './BaseStreamAdapter'
+import { BaseStreamAdapter, remainingToolArguments } from './BaseStreamAdapter'
 
 const logger = loggerService.withContext('AiSdkToOpenAiResponsesSse')
 
@@ -36,6 +36,7 @@ type Response = OpenAI.Responses.Response
 type ResponseStreamEvent = OpenAI.Responses.ResponseStreamEvent
 type ResponseUsage = OpenAI.Responses.ResponseUsage
 type ResponseStatus = OpenAI.Responses.ResponseStatus
+type ResponseOutputText = OpenAI.Responses.ResponseOutputText
 type ResponseOutputMessage = OpenAI.Responses.ResponseOutputMessage
 type ResponseFunctionToolCall = OpenAI.Responses.ResponseFunctionToolCall
 type ResponseOutputItem = OpenAI.Responses.ResponseOutputItem
@@ -84,13 +85,28 @@ interface ToolCallState {
   callId: string
   name: string
   arguments: string
+  namespace?: string
+  completed: boolean
 }
 
-/** An open `reasoning` output item, accumulating its summary text. */
+interface TextItem {
+  id: string
+  outputIndex: number
+  text: string
+  phase?: 'commentary' | 'final_answer'
+  ended?: { metadata?: ProviderMetadata }
+}
+
+function textMetadata(metadata?: ProviderMetadata) {
+  return metadata?.openai ?? metadata?.azure ?? metadata?.xai
+}
+
+/** An open `reasoning` output item. */
 interface ReasoningState {
   itemId: string
   outputIndex: number
   text: string
+  rawText: string
   native: boolean
   encryptedContent?: string
 }
@@ -103,17 +119,15 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   private sequenceNumber = 0
   private toolCalls: Map<string, ToolCallState> = new Map()
   private finishReason: ResponsesFinishReason = null
-  private textContent = ''
-  private outputItemId: string
-  private contentPartIndex = 0
+  private readonly textItems = new Map<string, TextItem>()
   /** Next free `output[]` position; items claim one as they start. */
   private nextOutputIndex = 0
   /** Completed output items keyed by their `output_index`. */
   private outputItems: Map<number, ResponseOutputItem> = new Map()
-  /** Allocated on the message item's first text delta, or at finalize. */
-  private messageOutputIndex: number | null = null
   private reasoning: ReasoningState | null = null
   private reasoningCount = 0
+  private readonly toClientToolName?: StreamAdapterOptions['toClientToolName']
+  private readonly resolveClientToolCall?: StreamAdapterOptions['resolveClientToolCall']
 
   override getMessageId(): string {
     return `resp_${this.state.messageId}`
@@ -122,7 +136,8 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   constructor(options: StreamAdapterOptions) {
     super(options)
     this.createdAt = Math.floor(Date.now() / 1000)
-    this.outputItemId = `msg_${this.state.messageId}`
+    this.toClientToolName = options.toClientToolName
+    this.resolveClientToolCall = options.resolveClientToolCall
   }
 
   /**
@@ -221,48 +236,43 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     this.emit(inProgressEvent)
   }
 
-  /**
-   * Open the assistant `message` output item, closing any reasoning that preceded it.
-   * Deferred until the first text delta so a `reasoning` item can take an earlier
-   * `output_index` — clients rebuild history from that order.
-   */
-  private ensureMessageItem(): void {
-    if (this.messageOutputIndex !== null) return
+  private ensureTextItem(id: string, metadata?: ProviderMetadata): TextItem {
+    const known = this.textItems.get(id)
+    if (known) return known
+    this.closeEndedTextItems()
     this.closeReasoningItem()
-    this.messageOutputIndex = this.nextOutputIndex++
-
+    const native = textMetadata(metadata)
+    const phase = native?.phase === 'commentary' || native?.phase === 'final_answer' ? native.phase : undefined
+    const outputIndex = this.nextOutputIndex++
+    const item: TextItem = {
+      id: typeof native?.itemId === 'string' ? native.itemId : `msg_${this.state.messageId}_${outputIndex}`,
+      outputIndex,
+      text: '',
+      phase
+    }
+    this.textItems.set(id, item)
     this.emit({
       type: 'response.output_item.added',
-      output_index: this.messageOutputIndex,
-      item: this.buildOutputMessage(),
-      sequence_number: this.nextSequence()
-    })
-
-    this.emit({
-      type: 'response.content_part.added',
-      item_id: this.outputItemId,
-      output_index: this.messageOutputIndex,
-      content_index: this.contentPartIndex,
-      part: {
-        type: 'output_text',
-        text: '',
-        annotations: []
+      output_index: outputIndex,
+      item: {
+        type: 'message',
+        id: item.id,
+        status: 'in_progress',
+        role: 'assistant',
+        content: [],
+        ...(phase && { phase })
       },
       sequence_number: this.nextSequence()
     })
-  }
-
-  /**
-   * Build output message object
-   */
-  private buildOutputMessage(): ResponseOutputMessage {
-    return {
-      type: 'message',
-      id: this.outputItemId,
-      status: 'in_progress',
-      role: 'assistant',
-      content: []
-    }
+    this.emit({
+      type: 'response.content_part.added',
+      item_id: item.id,
+      output_index: outputIndex,
+      content_index: 0,
+      part: { type: 'output_text', text: '', annotations: [] },
+      sequence_number: this.nextSequence()
+    })
+    return item
   }
 
   /**
@@ -273,9 +283,19 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     logger.silly('AiSdkToOpenAiResponsesSse - Processing chunk', { type: chunk.type })
 
     switch (chunk.type) {
-      case 'text-delta':
-        this.emitTextDelta(chunk.delta || '')
+      case 'text-start':
+        if (textMetadata(chunk.providerMetadata)?.itemId) this.ensureTextItem(chunk.id, chunk.providerMetadata)
         break
+
+      case 'text-delta':
+        this.emitTextDelta(chunk.id, chunk.delta, chunk.providerMetadata)
+        break
+
+      case 'text-end': {
+        const item = this.textItems.get(chunk.id)
+        if (item) item.ended = { metadata: chunk.providerMetadata }
+        break
+      }
 
       case 'reasoning-start':
         this.ensureReasoningItem(chunk.providerMetadata)
@@ -283,7 +303,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
 
       case 'reasoning-delta':
         this.ensureReasoningItem(chunk.providerMetadata)
-        this.emitReasoningDelta(chunk.delta || '')
+        this.emitReasoningDelta(chunk.delta || '', chunk.providerMetadata)
         break
 
       case 'reasoning-end':
@@ -292,12 +312,21 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
         if (!this.reasoning?.native) this.closeReasoningItem()
         break
 
+      case 'tool-input-start':
+        this.startToolCall(chunk.toolCallId, chunk.toolName)
+        break
+
+      case 'tool-input-delta':
+        this.appendToolArguments(chunk.toolCallId, chunk.inputTextDelta)
+        break
+
       case 'tool-input-error':
       case 'tool-input-available':
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
           toolName: chunk.toolName,
-          args: chunk.input
+          args: chunk.input,
+          allowRawString: chunk.type === 'tool-input-error'
         })
         break
 
@@ -313,8 +342,8 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
         throw new Error(chunk.errorText)
 
       default:
-        // start / start-step / finish-step / text-start|end /
-        // tool-input-start|delta / tool-output-available / source-url / file / abort —
+        // start / start-step / finish-step /
+        // tool-output-available / source-url / file / abort —
         // no Responses-API semantic event here.
         break
     }
@@ -339,35 +368,92 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   /**
    * Emit text delta event
    */
-  private emitTextDelta(delta: string): void {
+  private emitTextDelta(id: string, delta: string, metadata?: ProviderMetadata): void {
     if (!delta) return
-
-    this.ensureMessageItem()
-    this.textContent += delta
-
-    const event: ResponseStreamEvent = {
+    const item = this.ensureTextItem(id, metadata)
+    item.text += delta
+    this.emit({
       type: 'response.output_text.delta',
-      item_id: this.outputItemId,
-      output_index: this.messageOutputIndex ?? 0,
-      content_index: this.contentPartIndex,
+      item_id: item.id,
+      output_index: item.outputIndex,
+      content_index: 0,
       delta,
       logprobs: [],
       sequence_number: this.nextSequence()
-    }
-    this.emit(event)
+    })
   }
 
-  /**
-   * Append to the open `reasoning` item, opening one on the first delta.
-   *
-   * The chain rides in `summary` (what clients render and echo back) and is mirrored into
-   * `content` as `reasoning_text` — the model gives us raw reasoning, not a summary, but
-   * `summary` is the field every Responses client reads.
-   */
-  private emitReasoningDelta(delta: string): void {
+  private closeEndedTextItems(): void {
+    for (const [id, item] of this.textItems) {
+      if (item.ended) this.closeTextItem(id, item, 'completed')
+    }
+  }
+
+  private closeTextItem(id: string, item: TextItem, status: 'completed' | 'incomplete'): void {
+    this.textItems.delete(id)
+    const native = textMetadata(item.ended?.metadata)
+    const phase = native?.phase === 'commentary' || native?.phase === 'final_answer' ? native.phase : item.phase
+    const annotations = Array.isArray(native?.annotations)
+      ? (native.annotations as unknown as ResponseOutputText['annotations'])
+      : []
+    const part: ResponseOutputText = { type: 'output_text', text: item.text, annotations }
+    const position = { item_id: item.id, output_index: item.outputIndex, content_index: 0 }
+    annotations.forEach((annotation, annotation_index) =>
+      this.emit({
+        type: 'response.output_text.annotation.added',
+        ...position,
+        annotation,
+        annotation_index,
+        sequence_number: this.nextSequence()
+      })
+    )
+    this.emit({
+      type: 'response.output_text.done',
+      ...position,
+      text: item.text,
+      logprobs: [],
+      sequence_number: this.nextSequence()
+    })
+    this.emit({
+      type: 'response.content_part.done',
+      ...position,
+      part,
+      sequence_number: this.nextSequence()
+    })
+    const message: ResponseOutputMessage = {
+      type: 'message',
+      id: item.id,
+      role: 'assistant',
+      status,
+      content: [part],
+      ...(phase && { phase })
+    }
+    this.outputItems.set(item.outputIndex, message)
+    this.emit({
+      type: 'response.output_item.done',
+      output_index: item.outputIndex,
+      item: message,
+      sequence_number: this.nextSequence()
+    })
+  }
+
+  private emitReasoningDelta(delta: string, metadata?: ProviderMetadata): void {
     if (!delta) return
 
     this.ensureReasoningItem(undefined, true)
+    const native = metadata?.openai ?? metadata?.azure ?? metadata?.xai
+    if (native?.rawReasoningContent === true) {
+      this.reasoning!.rawText += delta
+      this.emit({
+        type: 'response.reasoning_text.delta',
+        item_id: this.reasoning!.itemId,
+        output_index: this.reasoning!.outputIndex,
+        content_index: 0,
+        delta,
+        sequence_number: this.nextSequence()
+      })
+      return
+    }
     this.reasoning!.text += delta
     this.emit({
       type: 'response.reasoning_summary_text.delta',
@@ -380,17 +466,19 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   }
 
   private ensureReasoningItem(metadata?: ProviderMetadata, hasText = false): void {
-    const native = metadata?.openai ?? metadata?.azure
+    const native = metadata?.openai ?? metadata?.azure ?? metadata?.xai
     const itemId = typeof native?.itemId === 'string' ? native.itemId : undefined
     const encryptedContent =
       typeof native?.reasoningEncryptedContent === 'string' ? native.reasoningEncryptedContent : undefined
     if (itemId && this.reasoning && this.reasoning.itemId !== itemId) this.closeReasoningItem()
     if (!this.reasoning && (hasText || itemId || encryptedContent)) {
+      this.closeEndedTextItems()
       const outputIndex = this.nextOutputIndex++
       this.reasoning = {
         itemId: itemId ?? `rs_${this.state.messageId}_${this.reasoningCount++}`,
         outputIndex,
         text: '',
+        rawText: '',
         native: !!itemId
       }
 
@@ -416,7 +504,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
   /** Close the open reasoning item, if any. Idempotent — several paths may reach it. */
   private closeReasoningItem(): void {
     if (!this.reasoning) return
-    const { itemId, outputIndex, text, encryptedContent } = this.reasoning
+    const { itemId, outputIndex, text, rawText, native, encryptedContent } = this.reasoning
     this.reasoning = null
 
     this.emit({
@@ -436,11 +524,24 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       sequence_number: this.nextSequence()
     })
 
+    if (rawText) {
+      this.emit({
+        type: 'response.reasoning_text.done',
+        item_id: itemId,
+        output_index: outputIndex,
+        content_index: 0,
+        text: rawText,
+        sequence_number: this.nextSequence()
+      })
+    }
+
+    // Preserve the legacy projection when adapting a protocol without Responses items.
+    const content = rawText || (!native ? text : '')
     const item: ResponseReasoningItem = {
       type: 'reasoning',
       id: itemId,
       summary: text ? [{ type: 'summary_text', text }] : [],
-      ...(text && { content: [{ type: 'reasoning_text' as const, text }] }),
+      ...(content && { content: [{ type: 'reasoning_text' as const, text: content }] }),
       ...(encryptedContent !== undefined && { encrypted_content: encryptedContent }),
       status: 'completed'
     }
@@ -453,79 +554,93 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     })
   }
 
-  /**
-   * Handle a tool call. Client tools resolve in a single `tool-input-available`
-   * chunk (full args, no incremental deltas), so the function_call output item's
-   * whole lifecycle is emitted at once: `output_item.added` →
-   * `function_call_arguments.delta` → `function_call_arguments.done` →
-   * `output_item.done`. The items are also surfaced in the terminal
-   * `response.completed` output[] and in the non-streaming response.
-   */
-  private handleToolCall(params: { toolCallId: string; toolName: string; args: unknown }): void {
-    const { toolCallId, toolName, args } = params
-
-    if (this.toolCalls.has(toolCallId)) {
-      return
+  private startToolCall(toolCallId: string, toolName: string): ToolCallState {
+    const known = this.toolCalls.get(toolCallId)
+    if (known) return known
+    const resolved = this.resolveClientToolCall?.(toolName) ?? {
+      name: this.toClientToolName?.(toolName) ?? toolName
     }
-
-    // The reasoning that led to this call belongs before it in `output[]`.
+    this.closeEndedTextItems()
     this.closeReasoningItem()
-    const outputIndex = this.nextOutputIndex++
-    const itemId = `fc_${toolCallId}`
-    // Default arg-less calls to `{}` — `JSON.stringify(undefined)` is `undefined`,
-    // which would emit an invalid (empty) arguments string.
-    const argsString = JSON.stringify(args ?? {})
-
-    this.toolCalls.set(toolCallId, {
-      outputIndex,
-      itemId,
+    const call = {
+      outputIndex: this.nextOutputIndex++,
+      itemId: `fc_${toolCallId}`,
       callId: toolCallId,
-      name: toolName,
-      arguments: argsString
-    })
-
-    const inProgressItem: ResponseFunctionToolCall = {
-      type: 'function_call',
-      id: itemId,
-      call_id: toolCallId,
-      name: toolName,
+      ...resolved,
       arguments: '',
-      status: 'in_progress'
+      completed: false
     }
-
+    this.toolCalls.set(toolCallId, call)
     this.emit({
       type: 'response.output_item.added',
-      output_index: outputIndex,
-      item: inProgressItem,
+      output_index: call.outputIndex,
+      item: this.toolItem(call, 'in_progress'),
       sequence_number: this.nextSequence()
     })
+    return call
+  }
 
+  private toolItem(call: ToolCallState, status: ResponseFunctionToolCall['status']): ResponseFunctionToolCall {
+    return {
+      type: 'function_call',
+      id: call.itemId,
+      call_id: call.callId,
+      name: call.name,
+      ...(call.namespace ? { namespace: call.namespace } : {}),
+      arguments: call.arguments,
+      status
+    }
+  }
+
+  private appendToolArguments(toolCallId: string, delta: string): void {
+    const call = this.toolCalls.get(toolCallId)
+    if (!call || call.completed || !delta) return
+    call.arguments += delta
     this.emit({
       type: 'response.function_call_arguments.delta',
-      item_id: itemId,
-      output_index: outputIndex,
-      delta: argsString,
+      item_id: call.itemId,
+      output_index: call.outputIndex,
+      delta,
       sequence_number: this.nextSequence()
     })
+  }
 
+  private closeToolCall(call: ToolCallState, status: 'completed' | 'incomplete'): void {
+    if (call.completed) return
+    call.completed = true
     this.emit({
       type: 'response.function_call_arguments.done',
-      item_id: itemId,
-      output_index: outputIndex,
-      name: toolName,
-      arguments: argsString,
+      item_id: call.itemId,
+      output_index: call.outputIndex,
+      name: call.name,
+      arguments: call.arguments,
       sequence_number: this.nextSequence()
     })
-
-    const completedItem: ResponseFunctionToolCall = { ...inProgressItem, arguments: argsString, status: 'completed' }
-    this.outputItems.set(outputIndex, completedItem)
+    const item = this.toolItem(call, status)
+    this.outputItems.set(call.outputIndex, item)
     this.emit({
       type: 'response.output_item.done',
-      output_index: outputIndex,
-      item: completedItem,
+      output_index: call.outputIndex,
+      item,
       sequence_number: this.nextSequence()
     })
+  }
 
+  private handleToolCall({
+    toolCallId,
+    toolName,
+    args,
+    allowRawString
+  }: {
+    toolCallId: string
+    toolName: string
+    args: unknown
+    allowRawString: boolean
+  }): void {
+    const call = this.startToolCall(toolCallId, toolName)
+    if (call.completed) return
+    this.appendToolArguments(toolCallId, remainingToolArguments(call.arguments, args, allowRawString))
+    this.closeToolCall(call, 'completed')
     this.finishReason = 'tool_calls'
   }
 
@@ -548,7 +663,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       case 'stop':
       case 'other':
       default:
-        this.finishReason = this.toolCalls.size > 0 ? 'tool_calls' : 'stop'
+        this.finishReason = this.finishReason === 'tool_calls' ? 'tool_calls' : 'stop'
     }
 
     this.state.stopReason = this.finishReason
@@ -562,62 +677,11 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     // (a later step, or a stream that ended before `reasoning-end`) would otherwise stay
     // open and never reach `output[]`.
     this.closeReasoningItem()
-    // A turn that never produced text still closes out a (empty) message item, so the
-    // response shape is unchanged for clients that expect one.
-    this.ensureMessageItem()
-    const outputIndex = this.messageOutputIndex ?? 0
-
-    // Emit output_text.done
-    const textDoneEvent: ResponseStreamEvent = {
-      type: 'response.output_text.done',
-      item_id: this.outputItemId,
-      output_index: outputIndex,
-      content_index: this.contentPartIndex,
-      text: this.textContent,
-      logprobs: [],
-      sequence_number: this.nextSequence()
-    }
-    this.emit(textDoneEvent)
-
-    // Emit content_part.done
-    const contentPartDoneEvent: ResponseStreamEvent = {
-      type: 'response.content_part.done',
-      item_id: this.outputItemId,
-      output_index: outputIndex,
-      content_index: this.contentPartIndex,
-      part: {
-        type: 'output_text',
-        text: this.textContent,
-        annotations: []
-      },
-      sequence_number: this.nextSequence()
-    }
-    this.emit(contentPartDoneEvent)
-
     const status = this.terminalStatus()
-    const finalMessage: ResponseOutputMessage = {
-      type: 'message',
-      id: this.outputItemId,
-      status,
-      role: 'assistant',
-      content: [
-        {
-          type: 'output_text',
-          text: this.textContent,
-          annotations: []
-        }
-      ]
+    for (const [id, item] of this.textItems) this.closeTextItem(id, item, status)
+    for (const call of this.toolCalls.values()) {
+      if (!call.completed) this.closeToolCall(call, 'incomplete')
     }
-    this.outputItems.set(outputIndex, finalMessage)
-
-    // Emit output_item.done
-    const outputItemDoneEvent: ResponseStreamEvent = {
-      type: 'response.output_item.done',
-      output_index: outputIndex,
-      item: finalMessage,
-      sequence_number: this.nextSequence()
-    }
-    this.emit(outputItemDoneEvent)
 
     const terminalEvent: ResponseStreamEvent = {
       type: status === 'incomplete' ? 'response.incomplete' : 'response.completed',
@@ -642,7 +706,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       status: this.terminalStatus(),
       model: this.state.model,
       // `finalizeEvents()` runs before this on the non-streaming path, so every item
-      // (reasoning, function calls, message) has already landed in `outputItems`.
+      // (reasoning, function calls, messages) has already landed in `outputItems`.
       output: this.buildOutputItems(),
       incomplete_details: this.buildIncompleteDetails(),
       usage: this.buildUsage()

@@ -41,7 +41,6 @@ async function configureQuickAssistant(
   if ((await defaultModel.getAttribute('aria-checked')) !== 'true') await defaultModel.click()
 
   await page.getByRole('button', { name: 'Keyboard Shortcuts', exact: true }).click()
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
   await page.getByPlaceholder('Search shortcuts').fill('Quick Assistant')
   const shortcut = page.getByRole('switch').first()
   if ((await shortcut.getAttribute('aria-checked')) !== 'true') await shortcut.click()

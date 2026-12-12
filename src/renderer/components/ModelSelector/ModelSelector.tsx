@@ -57,8 +57,8 @@ const MODEL_SELECTOR_LIST_VERTICAL_PADDING = 8
 const ROW_TAG_SIZE = 9
 const FILTER_TAG_SIZE = 10
 const FILTER_TAG_FADE_WIDTH_PX = 24
-const MODEL_SELECTOR_CONTENT_HEIGHT = 440
-const MODEL_SELECTOR_WIDTH = 400
+export const MODEL_SELECTOR_CONTENT_HEIGHT = 440
+export const MODEL_SELECTOR_WIDTH = 400
 const MODEL_SELECTOR_DIALOG_WIDTH = 560
 const MODEL_SELECTOR_DIALOG_HEIGHT = 560
 const DEFAULT_PRIORITIZED_PROVIDER_IDS: readonly string[] = []
@@ -195,6 +195,7 @@ function useTextOverflow<T extends HTMLElement>() {
 function ModelRow({
   item,
   disabled,
+  badge,
   description,
   tags,
   optionId,
@@ -210,6 +211,7 @@ function ModelRow({
 }: {
   item: ModelSelectorModelItem
   disabled: boolean
+  badge?: ReactNode
   description?: ReactNode
   tags: readonly ModelSelectorTag[]
   optionId: string
@@ -226,10 +228,11 @@ function ModelRow({
   const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
   const [nameRef, isNameOverflowing] = useTextOverflow<HTMLSpanElement>()
   const providerName = getProviderDisplayName(item.provider)
+  // Cross-provider duplicates can share both name and identifier (the same
+  // apiModelId served by two vendors), so the provider is always part of the
+  // disambiguation label once showIdentifier is set.
   const disambiguationLabel = item.showIdentifier
-    ? item.groupKind === 'pinned'
-      ? `${providerName} · ${item.modelIdentifier}`
-      : item.modelIdentifier
+    ? `${providerName} · ${item.modelIdentifier}`
     : item.groupKind === 'pinned'
       ? providerName
       : undefined
@@ -256,8 +259,9 @@ function ModelRow({
   ) : null
 
   const trailing =
-    tags.length > 0 ? (
+    badge || tags.length > 0 ? (
       <div className="ml-2 flex h-[18px] max-w-[65%] shrink-0 items-center justify-end gap-1 overflow-hidden">
+        {badge}
         {tags.map((tag) => (
           <ModelTag
             key={`${item.key}-${tag}`}
@@ -332,7 +336,7 @@ function ModelRow({
   )
 }
 
-function ModelSelectorFilterTags({
+export function ModelSelectorFilterTags({
   tags,
   tagSelection,
   onToggleTag
@@ -392,6 +396,7 @@ function ModelSelectorFilterTags({
           size={FILTER_TAG_SIZE}
           showLabel
           inactive={!tagSelection[tag]}
+          aria-pressed={Boolean(tagSelection[tag])}
           onClick={() => onToggleTag(tag)}
           className="h-5 shrink-0 items-center transition-colors"
         />
@@ -692,6 +697,12 @@ export function ModelSelector(props: ModelSelectorProps) {
         return
       }
       if (isSelectionDisabled(item.model, item.provider)) return
+      const { onAction } = getModelPresentation(item.model, item.provider)
+      if (onAction) {
+        setOpen(false)
+        onAction()
+        return
+      }
       skipNextFocusScroll.current = true
 
       if (multiple && multiSelectModeRef.current) {
@@ -710,7 +721,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       emitSelection([item.modelId])
       setOpen(false)
     },
-    [emitSelection, isSelectionDisabled, multiple, rawSelectedModelIds, setOpen]
+    [emitSelection, getModelPresentation, isSelectionDisabled, multiple, rawSelectedModelIds, setOpen]
   )
 
   const handleClose = useCallback(() => {
@@ -993,6 +1004,7 @@ export function ModelSelector(props: ModelSelectorProps) {
           <ModelRow
             item={item}
             disabled={isSelectionDisabled(item.model, item.provider)}
+            badge={presentation.badge}
             description={presentation.description}
             tags={presentation.tags}
             optionId={getModelSelectorOptionDomId(listboxId, item.key)}

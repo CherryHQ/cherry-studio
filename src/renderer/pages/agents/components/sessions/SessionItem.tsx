@@ -8,6 +8,7 @@ import { Kbd, Tooltip } from '@cherrystudio/ui'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
   SessionActionContext,
+  SessionCustomGroupTarget,
   SessionExportMenuOptions
 } from '@renderer/components/chat/actions/sessionItemActions'
 import { useSessionMenuActions } from '@renderer/components/chat/actions/useSessionMenuActions'
@@ -20,9 +21,11 @@ import {
   useResourceListRowState
 } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
+import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
+import { getPrimarySessionWorkdir } from '@renderer/utils/chat/sessionListHelpers'
 import { cn } from '@renderer/utils/style'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
@@ -33,6 +36,9 @@ interface SessionItemProps {
   shortcutHint?: string
   active?: boolean
   channelType?: string
+  customGroupTargets?: readonly SessionCustomGroupTarget[]
+  onCreateCustomGroup?: (session: AgentSessionEntity) => void
+  onMoveToCustomGroup?: (session: AgentSessionEntity, groupId: string | null) => void | Promise<void>
   onDelete: (id: string) => void | Promise<void>
   onDeletePermanently?: (id: string) => void | Promise<void>
   permanentDeleteShortcut?: string
@@ -55,9 +61,12 @@ interface SessionItemProps {
 export interface SessionItemMenuActions {
   exportMenuOptions: SessionExportMenuOptions
   onAutoRename: (session: AgentSessionEntity) => void | Promise<void>
+  onCopyId: (session: AgentSessionEntity) => void | Promise<void>
   onCopyImage: (session: AgentSessionEntity) => void | Promise<void>
   onCopyMarkdown: (session: AgentSessionEntity) => void | Promise<void>
   onCopyPlainText: (session: AgentSessionEntity) => void | Promise<void>
+  onCopyTitle: (session: AgentSessionEntity) => void | Promise<void>
+  onCopyWorkspacePath: (session: AgentSessionEntity) => void | Promise<void>
   onExportImage: (session: AgentSessionEntity) => void | Promise<void>
   onExportJoplin: (session: AgentSessionEntity) => void | Promise<void>
   onExportMarkdown: (session: AgentSessionEntity) => void | Promise<void>
@@ -74,8 +83,11 @@ export interface SessionItemMenuActions {
 const SessionItem = ({
   active = false,
   channelType,
+  customGroupTargets,
+  onCreateCustomGroup,
   onDelete,
   onDeletePermanently,
+  onMoveToCustomGroup,
   permanentDeleteShortcut,
   isDeleting = false,
   onOpenInNewTab,
@@ -106,14 +118,16 @@ const SessionItem = ({
     isFulfilled: isStreamFulfilled,
     isPending: isStreamPending,
     markSeen
-  } = useTopicStreamStatus(topicId)
+  } = useTopicStreamStatus(useAgentSessionStreamTopic(session.id))
   const channelIcon = getChannelTypeIcon(channelType)
   const isActive = rowState.selected
+  const canOpenInNewTab = Boolean(onOpenInNewTab && !active)
   const sessionName = !session.isNameManuallyEdited && !session.name.trim() ? t('agent.session.new') : session.name
   const nameAnimationClassName = isRenaming ? 'animation-shimmer' : isNewlyRenamed ? 'animation-reveal' : ''
   // The row truncates its title, so the hover card carries the full name, when the session
   // was last active, and the workspace it runs in (absent for system workspaces).
   const workspacePath = session.workspace?.path
+  const primaryWorkdir = getPrimarySessionWorkdir(session)
   const hoverCard = (
     <div className="flex max-w-72 flex-col gap-0.5 text-left">
       <span className="font-medium">{sessionName}</span>
@@ -175,16 +189,30 @@ const SessionItem = ({
   const handleOpenInNewWindow = useCallback(() => {
     onOpenInNewWindow?.(session)
   }, [onOpenInNewWindow, session])
+  const handleCreateCustomGroup = useCallback(() => {
+    onCreateCustomGroup?.(session)
+  }, [onCreateCustomGroup, session])
+  const handleMoveToCustomGroup = useCallback(
+    (groupId: string | null) => onMoveToCustomGroup?.(session, groupId),
+    [onMoveToCustomGroup, session]
+  )
 
   const actionContext = useMemo<SessionActionContext>(
     () => ({
+      currentGroupId: session.groupId ?? null,
+      customGroupTargets,
       exportMenuOptions: sessionMenuActions.exportMenuOptions,
       isActiveInCurrentTab: active,
       isRenaming,
       onAutoRename: () => sessionMenuActions.onAutoRename(session),
+      onCreateCustomGroup: onCreateCustomGroup ? handleCreateCustomGroup : undefined,
+      onMoveToCustomGroup: onMoveToCustomGroup ? handleMoveToCustomGroup : undefined,
+      onCopyId: () => sessionMenuActions.onCopyId(session),
       onCopyImage: () => sessionMenuActions.onCopyImage(session),
       onCopyMarkdown: () => sessionMenuActions.onCopyMarkdown(session),
       onCopyPlainText: () => sessionMenuActions.onCopyPlainText(session),
+      onCopyTitle: () => sessionMenuActions.onCopyTitle(session),
+      onCopyWorkspacePath: primaryWorkdir ? () => sessionMenuActions.onCopyWorkspacePath(session) : undefined,
       onDelete: handleDelete,
       onDeletePermanently: handleDeletePermanently,
       permanentDeleteShortcut,
@@ -220,12 +248,17 @@ const SessionItem = ({
       isDeleting,
       isStreamPending,
       showAwaitingApprovalBadge,
+      handleCreateCustomGroup,
+      handleMoveToCustomGroup,
       handleOpenInNewTab,
       handleOpenInNewWindow,
       handleTogglePin,
       handleToggleSidebar,
       active,
+      customGroupTargets,
       isRenaming,
+      onCreateCustomGroup,
+      onMoveToCustomGroup,
       onOpenInNewTab,
       onOpenInNewWindow,
       onSetPanePosition,
@@ -233,6 +266,7 @@ const SessionItem = ({
       onToggleSidebar,
       panePosition,
       pinned,
+      primaryWorkdir,
       sidebarPinned,
       session,
       sessionMenuActions,
@@ -243,10 +277,7 @@ const SessionItem = ({
   )
 
   const { getActions: getMenuActions, handleMenuAction } = useSessionMenuActions(actionContext)
-  const deleteAction = useMemo(
-    () => getMenuActions().find((action) => action.id === 'session.delete'),
-    [getMenuActions]
-  )
+  const isDeleteDisabled = isStreamPending || showAwaitingApprovalBadge
 
   const handlePress = useCallback(
     (event: MouseEvent) => {
@@ -261,14 +292,32 @@ const SessionItem = ({
     [active, handleOpenInNewTab, onOpenInNewTab, onPress, rightPanelActions, rightPanelState?.maximized, session.id]
   )
 
+  // Cancel the press only on rows that open a new tab so Windows middle-click autoscroll works elsewhere.
+  const handleMiddleMouseDown = useCallback(
+    (event: MouseEvent) => {
+      if (event.button !== 1 || !canOpenInNewTab || rowState.renaming) return
+      event.preventDefault()
+    },
+    [canOpenInNewTab, rowState.renaming]
+  )
+
+  // Cancel the release to stop Blink's Linux PRIMARY-selection paste.
+  const handleMiddleMouseUp = useCallback(
+    (event: MouseEvent) => {
+      if (event.button !== 1 || rowState.renaming) return
+      event.preventDefault()
+    },
+    [rowState.renaming]
+  )
+
   const handleAuxClick = useCallback(
     (event: MouseEvent) => {
       // Middle-click opens in a new tab.
-      if (event.button !== 1 || !onOpenInNewTab || active) return
+      if (event.button !== 1 || !canOpenInNewTab || rowState.renaming) return
       event.preventDefault()
       handleOpenInNewTab()
     },
-    [active, handleOpenInNewTab, onOpenInNewTab]
+    [canOpenInNewTab, handleOpenInNewTab, rowState.renaming]
   )
 
   const handleTogglePinClick = useCallback(
@@ -291,6 +340,8 @@ const SessionItem = ({
       className="relative"
       style={{ cursor: 'pointer' }}
       onClick={handlePress}
+      onMouseDown={handleMiddleMouseDown}
+      onMouseUp={handleMiddleMouseUp}
       onAuxClick={handleAuxClick}>
       {showLeadingSlot && (
         <ResourceList.ItemLeadingSlot className={cn('relative', !rowState.renaming && channelIcon && 'rounded-sm')}>
@@ -362,9 +413,10 @@ const SessionItem = ({
         <Tooltip title={t('common.archive')} delay={500}>
           <ResourceList.ItemAction
             aria-label={t('common.archive')}
-            disabled={!deleteAction?.availability.enabled}
+            disabled={isDeleteDisabled}
             onClick={(event) => {
               event.stopPropagation()
+              const deleteAction = getMenuActions().find((action) => action.id === 'session.delete')
               if (deleteAction) void handleMenuAction(deleteAction)
             }}>
             <Archive size={14} className="size-3.5!" />
