@@ -137,5 +137,11 @@ describe('formats', () => {
       const content = 'Text without SVG'
       expect(removeSvgEmptyLines(content)).toBe(content)
     })
+
+    it('should keep paragraph breaks after an inline-code <svg> mention', () => {
+      const content = 'Use the `<svg>` element.\n\nExample:\n\n```html\n<svg>\n\n<circle></circle>\n</svg>\n```'
+      const expected = 'Use the `<svg>` element.\n\nExample:\n\n```html\n<svg>\n<circle></circle>\n</svg>\n```'
+      expect(removeSvgEmptyLines(content)).toBe(expected)
+    })
   })
 })

@@ -66,9 +66,11 @@ export function getFileNameFromHtmlTitle(title: string): string {
 
 export function removeSvgEmptyLines(text: string): string {
   // 用正则表达式匹配 <svg> 标签内的内容
-  const svgPattern = /(<svg[\s\S]*?<\/svg>)/g
+  // Single-line code spans match first so a `<svg>` mention cannot pair with a later </svg>.
+  const svgPattern = /(`+)[^`\n]*?\1|<svg[\s\S]*?<\/svg>/g
 
-  return text.replace(svgPattern, (svgMatch) => {
+  return text.replace(svgPattern, (svgMatch, codeSpanFence?: string) => {
+    if (codeSpanFence) return svgMatch
     // 将 SVG 内容按行分割,过滤掉空行,然后重新组合
     return svgMatch
       .split('\n')
