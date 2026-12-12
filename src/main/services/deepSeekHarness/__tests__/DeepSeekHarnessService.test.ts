@@ -12,7 +12,6 @@ import { parse } from 'yaml'
 import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import type * as ProcessRunner from '@main/utils/processRunner'
-import { CommandFailedError } from '@main/utils/processRunner'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -1010,6 +1009,7 @@ describe('DeepSeekHarnessService', () => {
 
   describe('plugin sync', () => {
     let dshHome: string
+    const teams = '@nanmicoder/dsh-agent-teams'
 
     beforeEach(async () => {
       dshHome = await mkdtemp(path.join(tmpdir(), 'dsh-plugin-sync-'))
@@ -1022,8 +1022,8 @@ describe('DeepSeekHarnessService', () => {
       await writeFile(
         path.join(web, 'package.json'),
         JSON.stringify({
-          dependencies: { '@nanmicoder/dsh-agent-teams': '0.1.33', 'dsh-plugin-other': '2.0.0' },
-          dsh: { profile: { bundles: ['@nanmicoder/dsh-agent-teams', 'dsh-plugin-other'] } }
+          dependencies: { [teams]: '0.1.33', 'dsh-plugin-other': '2.0.0' },
+          dsh: { profile: { bundles: [teams, 'dsh-plugin-other'] } }
         })
       )
     })
@@ -1032,16 +1032,21 @@ describe('DeepSeekHarnessService', () => {
       await rm(dshHome, { recursive: true, force: true })
     })
 
-    it('installs an available plugin into the acp profile with the managed home and scrubbed credentials', async () => {
-      const results = await new DeepSeekHarnessService().syncPlugins(['@nanmicoder/dsh-agent-teams'])
+    function spawnedArgs(call: number) {
+      const [command, args, options] = mocks.spawn.mock.calls[call] as [string, string[], { env: NodeJS.ProcessEnv }]
+      return { command, args, env: options.env }
+    }
 
-      expect(results).toEqual([{ name: '@nanmicoder/dsh-agent-teams', success: true }])
-      expect(mocks.executeCommand).toHaveBeenCalledExactlyOnceWith(
-        '/usr/local/bin/dsh',
-        ['plugin', '--profile', 'acp', 'add', '--save-exact', '@nanmicoder/dsh-agent-teams@0.1.33'],
-        expect.objectContaining({ env: expect.objectContaining({ DSH_HOME: dshHome, PATH: '/system/bin' }) })
-      )
-      const { env } = mocks.executeCommand.mock.calls[0][2] as { env: NodeJS.ProcessEnv }
+    it('installs an available plugin into the acp profile with the managed home and scrubbed credentials', async () => {
+      spawnChild((child) => child.close(0, null))
+
+      const results = await new DeepSeekHarnessService().syncPlugins([teams])
+
+      expect(results).toEqual([{ name: teams, success: true }])
+      const { command, args, env } = spawnedArgs(0)
+      expect(command).toBe('/usr/local/bin/dsh')
+      expect(args).toEqual(['plugin', '--profile', 'acp', 'add', '--save-exact', `${teams}@0.1.33`])
+      expect(env).toMatchObject({ DSH_HOME: dshHome, PATH: '/system/bin' })
       expect(env).not.toHaveProperty('CHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY')
       expect(env).not.toHaveProperty('CHERRY_STUDIO_CODEMATE_481BD06FDD6C_API_KEY')
     })
@@ -1056,32 +1061,59 @@ describe('DeepSeekHarnessService', () => {
           message: t('deepseek_harness.plugin_not_available', { name: 'evil-package@latest' })
         }
       ])
-      expect(mocks.executeCommand).not.toHaveBeenCalled()
+      expect(mocks.spawn).not.toHaveBeenCalled()
     })
 
     it('reports a failed install with dsh output and still installs the remaining plugins', async () => {
-      mocks.executeCommand.mockRejectedValueOnce(
-        new CommandFailedError(1, '', 'dsh: pnpm was not found; install pnpm and make it available on PATH.\n')
-      )
+      spawnChild((child) => {
+        child.stderr.write('dsh: pnpm was not found; install pnpm and make it available on PATH.\n')
+        child.stderr.end()
+        child.close(1, null)
+      })
+      spawnChild((child) => child.close(0, null))
 
-      const results = await new DeepSeekHarnessService().syncPlugins([
-        '@nanmicoder/dsh-agent-teams',
-        'dsh-plugin-other'
-      ])
+      const results = await new DeepSeekHarnessService().syncPlugins([teams, 'dsh-plugin-other'])
 
       expect(results).toEqual([
         {
-          name: '@nanmicoder/dsh-agent-teams',
+          name: teams,
           success: false,
           message: 'dsh: pnpm was not found; install pnpm and make it available on PATH.'
         },
         { name: 'dsh-plugin-other', success: true }
       ])
-      expect(mocks.executeCommand).toHaveBeenLastCalledWith(
-        '/usr/local/bin/dsh',
-        ['plugin', '--profile', 'acp', 'add', '--save-exact', 'dsh-plugin-other@2.0.0'],
-        expect.anything()
+      expect(spawnedArgs(1).args).toEqual([
+        'plugin',
+        '--profile',
+        'acp',
+        'add',
+        '--save-exact',
+        'dsh-plugin-other@2.0.0'
+      ])
+    })
+
+    it('stops the whole install process group on timeout before a queued retry may start', async () => {
+      vi.useFakeTimers()
+      const hanging = spawnChild(() => undefined)
+      spawnChild((child) => child.close(0, null))
+      const service = new DeepSeekHarnessService()
+
+      const first = service.syncPlugins([teams])
+      const second = service.syncPlugins(['dsh-plugin-other'])
+      await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce())
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+
+      await expect(first).resolves.toEqual([
+        { name: teams, success: false, message: t('deepseek_harness.plugin_install_timeout', { minutes: 5 }) }
+      ])
+      expect(hanging.exitCode !== null || hanging.signalCode !== null).toBe(true)
+      expect(processKill).toHaveBeenCalledWith(-hanging.pid, 'SIGTERM')
+      expect(processKill).toHaveBeenCalledWith(-hanging.pid, 'SIGKILL')
+      await expect(second).resolves.toEqual([{ name: 'dsh-plugin-other', success: true }])
+      const groupKill = processKill.mock.calls.findIndex(
+        ([pid, signal]) => pid === -hanging.pid && signal === 'SIGKILL'
       )
+      expect(processKill.mock.invocationCallOrder[groupKill]).toBeLessThan(mocks.spawn.mock.invocationCallOrder[1])
     })
   })
 })

@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { readDeepSeekHarnessPluginInventory, toPluginInstallSpec } from '../plugins'
+import { type DeepSeekHarnessPluginSource, readDeepSeekHarnessPluginInventory, toPluginInstallSpec } from '../plugins'
 
 let home: string
 
@@ -44,6 +44,23 @@ describe('readDeepSeekHarnessPluginInventory', () => {
     })
   })
 
+  it('never offers a package that acp declares but has not activated', async () => {
+    await writeProfile('acp', { 'dsh-plugin-x': '1.0.0' }, [])
+    await writeProfile('web', { 'dsh-plugin-x': '2.0.0' })
+
+    await expect(readDeepSeekHarnessPluginInventory(home)).resolves.toEqual({ installed: [], available: [] })
+  })
+
+  it('shows specs without URL user information', async () => {
+    await writeProfile('web', { 'private-plugin': 'git+https://user:s3cret-token@git.example.com/team/plugin.git' })
+
+    const { available } = await readDeepSeekHarnessPluginInventory(home)
+
+    expect(available).toEqual([
+      { name: 'private-plugin', spec: 'git+https://git.example.com/team/plugin.git', profile: 'web' }
+    ])
+  })
+
   it('ignores plain dependencies that dsh did not activate as profile bundles', async () => {
     await writeProfile('web', { 'dsh-plugin-real': '1.0.0', 'left-pad': '1.3.0' }, ['dsh-plugin-real'])
 
@@ -75,26 +92,67 @@ describe('readDeepSeekHarnessPluginInventory', () => {
 })
 
 describe('toPluginInstallSpec', () => {
-  const dshHome = path.join(tmpdir(), 'dsh-home')
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(tmpdir(), 'dsh-plugin-spec-'))
+  })
 
-  it('pins registry versions to the package name', () => {
-    expect(toPluginInstallSpec({ name: '@scope/plugin', spec: '0.1.33', profile: 'web' }, dshHome)).toBe(
-      '@scope/plugin@0.1.33'
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true })
+  })
+
+  const source = (name: string, spec: string): DeepSeekHarnessPluginSource => ({
+    name,
+    spec,
+    profile: 'web',
+    dir: path.join(home, 'profiles', 'web')
+  })
+
+  async function installAs(key: string, packageName: string) {
+    const dir = path.join(home, 'profiles', 'web', 'node_modules', key)
+    await mkdir(dir, { recursive: true })
+    await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name: packageName }))
+  }
+
+  it('pins registry versions and npm aliases to the recorded key', async () => {
+    await expect(toPluginInstallSpec(source('@scope/plugin', '0.1.33'))).resolves.toBe('@scope/plugin@0.1.33')
+    await expect(toPluginInstallSpec(source('teams', 'npm:@nanmicoder/dsh-agent-teams@0.1.33'))).resolves.toBe(
+      'teams@npm:@nanmicoder/dsh-agent-teams@0.1.33'
     )
   })
 
-  it('passes git specs through unchanged', () => {
-    expect(
-      toPluginInstallSpec(
-        { name: 'dsh-agent-teams', spec: 'github:NanmiCoder/dsh-agent-teams', profile: 'web' },
-        dshHome
-      )
-    ).toBe('github:NanmiCoder/dsh-agent-teams')
+  it('passes a git spec through when the key is the package name', async () => {
+    await installAs('@nanmicoder/dsh-agent-teams', '@nanmicoder/dsh-agent-teams')
+
+    await expect(
+      toPluginInstallSpec(source('@nanmicoder/dsh-agent-teams', 'github:NanmiCoder/dsh-agent-teams'))
+    ).resolves.toBe('github:NanmiCoder/dsh-agent-teams')
   })
 
-  it('resolves a relative local spec against the profile that recorded it', () => {
-    expect(toPluginInstallSpec({ name: 'local', spec: 'file:../../plugins/local', profile: 'web' }, dshHome)).toBe(
-      `file:${path.join(dshHome, 'plugins', 'local')}`
+  it('keeps an aliased git or local dependency under its recorded key', async () => {
+    await installAs('teams-alias', '@nanmicoder/dsh-agent-teams')
+    await installAs('local-alias', 'dsh-local-plugin')
+
+    await expect(toPluginInstallSpec(source('teams-alias', 'github:NanmiCoder/dsh-agent-teams'))).resolves.toBe(
+      'teams-alias@github:NanmiCoder/dsh-agent-teams'
     )
+    await expect(toPluginInstallSpec(source('local-alias', 'file:../../plugins/local'))).resolves.toBe(
+      `local-alias@file:${path.join(home, 'plugins', 'local')}`
+    )
+  })
+
+  it('resolves a relative local spec against the profile that recorded it', async () => {
+    await installAs('local', 'local')
+
+    await expect(toPluginInstallSpec(source('local', 'file:../../plugins/local'))).resolves.toBe(
+      `file:${path.join(home, 'plugins', 'local')}`
+    )
+  })
+
+  it('drops URL user information so credentials never reach the dsh arguments', async () => {
+    await installAs('private-plugin', 'private-plugin')
+
+    await expect(
+      toPluginInstallSpec(source('private-plugin', 'git+https://user:s3cret-token@git.example.com/team/plugin.git'))
+    ).resolves.toBe('git+https://git.example.com/team/plugin.git')
   })
 })

@@ -211,6 +211,7 @@
   "common.wecom_unsupported_message": "Bu mesaj türü desteklenmiyor. Metin, sesli mesaj, resim, video veya dosya gönderin.",
   "deepseek_harness.gateway_requires_default_profile": "Ağ geçidi modelleri, DeepSeek Harness'in varsayılan ACP profilini gerektirir. Özel profil bağımsız değişkenlerini kaldırın veya doğrudan bir sağlayıcı modeli seçin.",
   "deepseek_harness.model_unavailable": "Seçilen model artık mevcut değil. Hizmeti başlatmadan önce başka bir model seçin.",
+  "deepseek_harness.plugin_install_timeout": "Eklenti kurulumu {{minutes}} dakikadan uzun sürdüğü için durduruldu.",
   "deepseek_harness.plugin_not_available": "{{name}} başka bir DeepSeek Harness profilinde yüklü değil veya Cherry Studio’da zaten var.",
   "dialog.all_files": "Tüm Dosyalar",
   "dialog.architecture_mismatch.detail": "Mac’iniz bir Apple çipi kullanıyor, ancak Cherry Studio’nun bu Intel sürümü Rosetta üzerinden çalışıyor. Bu durum yavaşlamaya neden olabilir. Lütfen resmi web sitemizden macOS Apple Silicon (ARM64) sürümünü indirip yükleyin.",

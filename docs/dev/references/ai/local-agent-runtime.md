@@ -337,9 +337,11 @@ the running service in a separate action. External services are open-only.
 - DeepSeek Harness plugins are installed per profile, so plugins added from DSH
   Web or Desktop do not load in the `acp` profile. The DeepSeek Harness page
   lists the plugin bundles of every managed-home profile. Its sync action runs
-  `dsh plugin --profile acp add --save-exact` only for packages main finds in
-  another profile. New sessions load synced plugins, and ACP exposes no plugin
-  slash commands.
+  `dsh plugin --profile acp add --save-exact` only for active bundles of another
+  profile whose name `acp` does not declare. Like DSH, it keeps aliases and drops
+  URL user information from the spec. A timed-out install stops the whole DSH
+  process group. New sessions on the default `acp` profile load synced plugins,
+  and ACP exposes no plugin slash commands.
 - A DeepSeek Harness gateway selection writes no route or credential to the
   DSH home. Each WebUI or ACP process gets a `--patch` overlay rendered from the
   user's current files and a credential scoped to that process, or to its
