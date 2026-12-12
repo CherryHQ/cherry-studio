@@ -76,6 +76,8 @@ vi.mock('@application', () => ({
         return { getConnectedServerCapabilities: () => undefined, getConnectedServerInstructions: getMcpInstructions }
       if (name === 'McpCatalogService') return { listTools: listMcpTools }
       if (name === 'OAuthRuntimeService') return { authenticatedFetch: oauthAuthenticatedFetchMock }
+      // A recent check keeps the Codex version lookup off the network.
+      if (name === 'CacheService') return { getPersist: () => ({ version: null, checkedAt: Date.now() }) }
       throw new Error(`unexpected service: ${name}`)
     }
   }
