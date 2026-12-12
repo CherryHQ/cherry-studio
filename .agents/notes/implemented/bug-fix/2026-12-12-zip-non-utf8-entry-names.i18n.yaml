@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-zip-non-utf8-entry-names.md
+2026-12-12-zip-non-utf8-entry-names.md: 99137e9886ddb1bb0d4890092cf41b9b27c15131
+2026-12-12-zip-non-utf8-entry-names.zh.md: aefbc23bbca69f4bedfa2dfe3b5849b61578b3bc

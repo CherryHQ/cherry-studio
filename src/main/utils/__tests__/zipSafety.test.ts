@@ -85,6 +85,34 @@ describe('extractSafeZip & assertDirectoryWithinLimits', () => {
     ).rejects.toThrow(/over the 1-entry limit/)
   })
 
+  it('rejects an archive whose file names are in a legacy code page instead of dropping entries', async () => {
+    const workDir = makeTemp('zip-safety-test-')
+    // Windows zip tools on zh-CN write GBK names (中文, 测试) without the UTF-8 flag or a Unicode
+    // path field; ASCII placeholders keep JSZip from adding either, and it writes a string as raw bytes.
+    const gbkNames: Record<string, number[]> = {
+      'references/a.md': [0xd6, 0xd0, 0xce, 0xc4],
+      'references/b.md': [0xb2, 0xe2, 0xca, 0xd4]
+    }
+    const zip = new JSZip()
+    zip.file('SKILL.md', '---\nname: demo\n---\n')
+    zip.file('references/a.md', 'A')
+    zip.file('references/b.md', 'B')
+    const zipPath = path.join(workDir, 'gbk.zip')
+    fs.writeFileSync(
+      zipPath,
+      await zip.generateAsync({
+        type: 'nodebuffer',
+        encodeFileName: (name) => (gbkNames[name] ? `references/${String.fromCharCode(...gbkNames[name])}.md` : name)
+      })
+    )
+
+    const extractDir = path.join(workDir, 'out')
+    await expect(
+      extractSafeZip(zipPath, extractDir, { maxArchiveBytes: 4096, maxEntries: 10, subject: 'Skill' })
+    ).rejects.toThrow(/not valid UTF-8/)
+    expect(fs.existsSync(extractDir)).toBe(false)
+  })
+
   it('enforces directory byte and file limits while respecting ignoreNames', async () => {
     const dir = makeTemp('dir-limits-test-')
     fs.mkdirSync(path.join(dir, '.git'), { recursive: true })

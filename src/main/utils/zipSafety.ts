@@ -89,6 +89,11 @@ export async function extractSafeZip(
   try {
     const entries = Object.values(await zip.entries())
     const entryNames = entries.map((entry) => entry.name)
+    // node-stream-zip decodes every name as UTF-8 and keys entries by name, so legacy code-page
+    // names arrive as U+FFFD and same-length ones silently collapse into one entry.
+    if (entryNames.some((name) => name.includes('\uFFFD'))) {
+      throw new Error(`${label} archive has file names that are not valid UTF-8; re-create it with UTF-8 file names`)
+    }
     assertZipEntriesWithin(entryNames, destDir)
     assertNoFoldedPathCollisions(entryNames, label)
 
