@@ -3,6 +3,7 @@ export function isContextOverflowMessage(message: string): boolean {
   return (
     /context[_ ]length[_ ]exceeded/.test(msg) ||
     msg.includes('model_context_window_exceeded') ||
+    msg.includes('exceed_context_size_error') ||
     msg.includes('too many tokens') ||
     (msg.includes('maximum context length') &&
       /exceed|too (?:long|large)|requested|maximum context length is [\d,]+ tokens/.test(msg)) ||
