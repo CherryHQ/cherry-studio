@@ -77,7 +77,9 @@ Decided per file part in `prepareChatMessages`
   file or failing the request.
 - Media analysis describes video frames with the selected Video Vision model,
   or with the chat model when none is selected and it is a selectable vision
-  model; `read_file` passes the same chat model.
+  model; `read_file` passes the same chat model. A saved Vision Model that was
+  deleted, whose provider is disabled, or that lost image input counts as none
+  selected, and the chat model needs an enabled provider too.
 - A failed probe degrades to the unreadable-file note. Failed non-native
   audio/video analysis on the latest user message stops before the provider
   request with a localized error that names the missing setting (a Vision Model
