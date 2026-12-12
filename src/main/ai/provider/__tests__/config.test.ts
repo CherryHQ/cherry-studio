@@ -9,6 +9,7 @@ import { type CherryInProviderSettings, createCherryIn } from '@cherrystudio/ai-
 import { readProviderRegistry, RegistryLoader } from '@cherrystudio/provider-registry/node'
 import { mergePresetModel } from '@data/services/ProviderRegistryService'
 import type * as CherryCloudProviderModule from '@main/ai/provider/cherryCloud'
+import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import {
   CHERRY_CLOUD_MODEL_GROUP,
   CHERRY_CLOUD_PROVIDER_ID,
@@ -23,7 +24,7 @@ import {
   LOCAL_EMBEDDING_PROVIDER_ID,
   LOCAL_EMBEDDING_UNIQUE_MODEL_ID
 } from '@shared/data/presets/localEmbedding'
-import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { AuthConfig } from '@shared/data/types/provider'
 
 import { makeModel } from '../../__tests__/fixtures/model'
@@ -950,6 +951,63 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
   })
 
   describe('CherryIn routing (default chat endpoint upgrades to cherryin-chat variant)', () => {
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const baseUrl = 'https://open.cherryin.net'
+    const rejectionBody = '{"error":{"code":"","message":"invalid token","type":"new_api_error"},"type":"error"}'
+
+    async function resolveCherryInSettings(id: string, label: string, endpointType: EndpointType = endpoint) {
+      resolveApiKeyMock.mockReturnValue({
+        value: 'selected-key',
+        apiKeySelection: { attribution: 'explicit', id: 'test-key', masked: 'sele****-key', label }
+      })
+      const provider = makeProvider({
+        id,
+        ...(id !== 'cherryin' && { presetProviderId: 'cherryin' }),
+        defaultChatEndpoint: endpointType,
+        endpointConfigs: { [endpointType]: { baseUrl, adapterFamily: 'cherryin' } }
+      })
+      const model = makeModel({
+        providerId: id,
+        apiModelId: 'agent/deepseek-v4-flash',
+        endpointTypes: [endpointType]
+      })
+      const config = await providerToAiSdkConfig(provider, model)
+      return config.providerSettings as CherryInProviderSettings
+    }
+
+    it.each([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES])(
+      'surfaces a managed CherryIN 401 as an OAuth error through the %s SDK endpoint',
+      async (endpointType) => {
+        vi.mocked(net.fetch).mockResolvedValueOnce(new Response(rejectionBody, { status: 401 }))
+        const settings = await resolveCherryInSettings('cherryin', 'OAuth', endpointType)
+        const request = createCherryIn(settings)
+          .languageModel('agent/deepseek-v4-flash')
+          .doStream({
+            prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }]
+          })
+        await expect(request).rejects.toBeInstanceOf(OAuthAuthenticationRequiredError)
+        await expect(request).rejects.toMatchObject({ statusCode: 401, providerId: 'cherryin' })
+        expect(net.fetch).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    it.each([
+      ['cherryin', 'OAuth', 200],
+      ['cherryin', 'OAuth', 400],
+      ['cherryin', 'OAuth', 402],
+      ['cherryin', 'OAuth', 403],
+      ['cherryin', 'OAuth', 429],
+      ['cherryin', 'OAuth', 500],
+      ['cherryin', 'Manual', 401],
+      ['custom-cherryin', 'OAuth', 401]
+    ])('preserves the HTTP response for %s with a %s key and status %s', async (id, label, status) => {
+      const response = new Response(rejectionBody, { status })
+      vi.mocked(net.fetch).mockResolvedValueOnce(response)
+      const settings = await resolveCherryInSettings(id, label)
+      await expect(settings.fetch?.(`${baseUrl}/v1/chat/completions`)).resolves.toBe(response)
+      expect(net.fetch).toHaveBeenCalledTimes(1)
+    })
+
     it('routes the default cherryin chat endpoint to buildCherryinConfig, not the generic builder (REGRESSION)', async () => {
       // The resolver upgrades the default OpenAI chat endpoint to the `cherryin-chat` variant,
       // so the old `id === 'cherryin'` dispatch row never matched and the request fell through

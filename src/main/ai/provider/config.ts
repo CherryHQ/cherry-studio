@@ -12,6 +12,7 @@ import type { CherryInProviderSettings } from '@cherrystudio/ai-sdk-provider'
 import { providerService, type ResolvedProviderApiKey } from '@main/data/services/ProviderService'
 import { t } from '@main/i18n'
 import { copilotService } from '@main/services/CopilotService'
+import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import { mergeHeaders } from '@main/utils/http'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -192,7 +193,9 @@ function selectApiKey(ctx: BuilderContext): ApiKeyBuilderContext {
   }
 }
 
-function withSelectedApiKey(build: ProviderConfigBuilder): ConfigBuilderEntry['build'] {
+function withSelectedApiKey(
+  build: (ctx: ApiKeyBuilderContext) => ProviderConfig | Promise<ProviderConfig>
+): ConfigBuilderEntry['build'] {
   return async (ctx) => {
     const selected = selectApiKey(ctx)
     return {
@@ -790,12 +793,17 @@ function mapCherryinEndpointType(epType: string | undefined): CherryInProviderSe
   }
 }
 
-function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
+function buildCherryinConfig(ctx: ApiKeyBuilderContext): ProviderConfig {
   const provider = ctx.actualProvider
   const anthropicBaseURL = formatApiHost(provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl)
   const geminiBaseURL = formatApiHost(getBaseUrl(provider, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT), true, 'v1beta')
 
   const cherryinEndpointType = mapCherryinEndpointType(ctx.endpointType)
+  const { apiKeySelection } = ctx
+  const usesManagedKey =
+    provider.id === SystemProviderIds.cherryin &&
+    apiKeySelection.attribution !== 'unknown' &&
+    apiKeySelection.label === 'OAuth'
 
   return {
     providerId: ctx.aiSdkProviderId,
@@ -805,6 +813,18 @@ function buildCherryinConfig(ctx: BuilderContext): ProviderConfig {
       endpointType: cherryinEndpointType,
       anthropicBaseURL,
       geminiBaseURL,
+      fetch: usesManagedKey
+        ? async (input: RequestInfo | URL, init?: RequestInit) => {
+            const response = await customFetch(input, init)
+            if (response.status === 401) {
+              throw new OAuthAuthenticationRequiredError(
+                SystemProviderIds.cherryin,
+                'CherryIN rejected the managed API key. Re-authorize CherryIN and try again.'
+              )
+            }
+            return response
+          }
+        : undefined,
       headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
     }
   }

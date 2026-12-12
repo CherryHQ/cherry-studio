@@ -1721,6 +1721,8 @@
   "error.boundary.details": "Λεπτομέρειες",
   "error.boundary.mcp.invalid": "Μη έγκυρος διακομιστής MCP",
   "error.cause": "Αιτία σφάλματος",
+  "error.chat.cherryin_auth_failed": "Ο έλεγχος ταυτότητας στο CherryIN απέτυχε. Εξουσιοδοτήστε ξανά το CherryIN και δοκιμάστε πάλι.",
+  "error.chat.cherryin_reauthorize": "Επανεξουσιοδότηση CherryIN",
   "error.chat.chunk.non_json": "Επέστρεψε μη έγκυρη μορφή δεδομένων",
   "error.chat.insufficient_balance": "Παρακαλώ μεταβείτε στο <provider>{{provider}}</provider> για επαναφόρτωση.",
   "error.chat.no_api_key": "Δεν έχετε ρυθμίσει το κλειδί API. Παρακαλώ μεταβείτε στο <provider>{{provider}}</provider> για να λάβετε ένα κλειδί API.",

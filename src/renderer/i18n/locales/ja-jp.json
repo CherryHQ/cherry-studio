@@ -1721,6 +1721,8 @@
   "error.boundary.details": "詳細情報",
   "error.boundary.mcp.invalid": "無効なMCPサーバー",
   "error.cause": "エラーの原因",
+  "error.chat.cherryin_auth_failed": "CherryIN の認証に失敗しました。CherryIN を再認証してから、もう一度お試しください。",
+  "error.chat.cherryin_reauthorize": "CherryIN を再認証",
   "error.chat.chunk.non_json": "無効なデータ形式が返されました",
   "error.chat.insufficient_balance": "<provider>{{provider}}</provider>でチャージしてください。",
   "error.chat.no_api_key": "APIキーが設定されていません。<provider>{{provider}}</provider>でAPIキーを取得してください。",

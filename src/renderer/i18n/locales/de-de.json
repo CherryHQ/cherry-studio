@@ -1721,6 +1721,8 @@
   "error.boundary.details": "Details",
   "error.boundary.mcp.invalid": "Ungültiger MCP-Server",
   "error.cause": "Fehlerursache",
+  "error.chat.cherryin_auth_failed": "Die Authentifizierung bei CherryIN ist fehlgeschlagen. Autorisiere CherryIN erneut und versuche es noch einmal.",
+  "error.chat.cherryin_reauthorize": "CherryIN erneut autorisieren",
   "error.chat.chunk.non_json": "Ungültiges Datenformat zurückgegeben",
   "error.chat.insufficient_balance": "Bitte gehen Sie zu <provider>{{provider}}</provider> zum Aufladen",
   "error.chat.no_api_key": "Sie haben keinen API-Schlüssel konfiguriert. Bitte gehen Sie zu <provider>{{provider}}</provider>, um einen API-Schlüssel zu erhalten",
