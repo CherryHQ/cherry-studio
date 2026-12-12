@@ -18,6 +18,7 @@ import {
   knowledgeItemUpdateIndexedRelativePathMock,
   knowledgeItemUpdateStatusMock,
   knowledgeLockManager,
+  loggerWarnMock,
   PROCESSED_RELATIVE_PATH
 } from './jobHandlerTestUtils'
 
@@ -112,6 +113,15 @@ describe('check-file-processing-result job handler', () => {
 
     expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith(FILE_ITEM_ID, 'failed', {
       error: `File processing task fp-task-1 failed: ${pageLimitError}`
+    })
+    expect(loggerWarnMock).toHaveBeenCalledWith('File processing task did not complete for knowledge item', {
+      baseId: 'kb-1',
+      itemId: FILE_ITEM_ID,
+      jobId: 'job-1',
+      fileProcessingTaskId: TASK_ID,
+      processorId: 'doc2x',
+      taskStatus: 'failed',
+      error: pageLimitError
     })
     expect(knowledgeItemUpdateIndexedRelativePathMock).not.toHaveBeenCalled()
     expect(ingestionService.scheduleIndexing).not.toHaveBeenCalled()
