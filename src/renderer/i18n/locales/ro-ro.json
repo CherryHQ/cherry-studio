@@ -372,6 +372,7 @@
   "agent.session.copy.title": "Copiază titlul sarcinii",
   "agent.session.copy.workspace_path": "Copiază calea directorului de lucru",
   "agent.session.create.error.failed": "Nu s-a putut adăuga o sesiune",
+  "agent.session.custom_groups.delete_confirm_description": "Sarcinile din „{{name}}” vor fi păstrate și vor reveni în grupul implicit.",
   "agent.session.delete.content": "Ești sigur că vrei să ștergi această sesiune?",
   "agent.session.delete.error.failed": "Nu s-a putut șterge sesiunea",
   "agent.session.delete.title": "Șterge sesiunea",

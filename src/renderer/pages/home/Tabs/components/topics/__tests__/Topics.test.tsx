@@ -395,7 +395,7 @@ vi.mock('react-i18next', () => ({
         if (key === 'chat.list.custom_groups.delete') return 'Delete Group'
         if (key === 'chat.list.custom_groups.delete_confirm_title') return 'Delete Group?'
         if (key === 'chat.list.custom_groups.delete_confirm_description')
-          return 'Conversations in this group will not be deleted.'
+          return `Conversations in "${options?.name ?? ''}" will be preserved and returned to their default group.`
         if (key === 'chat.list.custom_groups.error.assign_failed_after_create')
           return `Group "${options?.name ?? ''}" created, assign failed`
         if (key === 'common.group.name_max_length') return `Group name must be ${options?.max} characters or fewer`
@@ -4900,11 +4900,16 @@ describe('Topics', () => {
       // Delete custom group from header More menu
       await user.click(within(customGroupHeader).getByRole('button', { name: 'More' }))
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete Group' }))
-      await waitFor(() =>
+      await waitFor(() => {
+        expect(confirmActionShow).toHaveBeenCalledWith(
+          expect.objectContaining({
+            content: 'Conversations in "Focus Group" will be preserved and returned to their default group.'
+          })
+        )
         expect(groupReorderMocks.deleteGroup).toHaveBeenCalledWith({
           params: { id: TOPIC_GROUP_A.id }
         })
-      )
+      })
       await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('Deleted'))
 
       // Context menu Move to Group on regular topic + Remove from Group on grouped topic + New Group

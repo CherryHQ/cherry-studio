@@ -372,6 +372,7 @@
   "agent.session.copy.title": "คัดลอกชื่อภารกิจ",
   "agent.session.copy.workspace_path": "คัดลอกเส้นทางไดเรกทอรีทำงาน",
   "agent.session.create.error.failed": "ไม่สามารถเพิ่มเซสชันได้",
+  "agent.session.custom_groups.delete_confirm_description": "งานใน \"{{name}}\" จะยังคงอยู่และกลับไปยังกลุ่มเริ่มต้น",
   "agent.session.delete.content": "แน่ใจหรือไม่ว่าต้องการลบเซสชันนี้?",
   "agent.session.delete.error.failed": "ไม่สามารถลบเซสชันได้",
   "agent.session.delete.title": "ลบเซสชัน",

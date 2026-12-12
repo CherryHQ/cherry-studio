@@ -372,6 +372,7 @@
   "agent.session.copy.title": "Copiar título de la tarea",
   "agent.session.copy.workspace_path": "Copiar ruta del directorio de trabajo",
   "agent.session.create.error.failed": "Error al añadir una sesión",
+  "agent.session.custom_groups.delete_confirm_description": "Las tareas en \"{{name}}\" se conservarán y volverán a su grupo predeterminado.",
   "agent.session.delete.content": "¿Estás seguro de eliminar esta sesión?",
   "agent.session.delete.error.failed": "Error al eliminar la sesión",
   "agent.session.delete.title": "Eliminar sesión",
