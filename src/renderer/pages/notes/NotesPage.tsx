@@ -29,6 +29,7 @@ import {
   renameNode as renameEntry,
   resolveNotesPath,
   sortTree,
+  stripMarkdownExt,
   uploadNotes
 } from '@renderer/services/NotesService'
 import {
@@ -742,7 +743,8 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           failureReported = true
           return result
         }
-        if (node.name === newName) {
+        const title = node.type === 'file' ? stripMarkdownExt(newName) || newName : newName
+        if (node.name === title) {
           return { ok: true, name: node.name }
         }
 

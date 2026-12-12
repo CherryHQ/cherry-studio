@@ -36,6 +36,7 @@ describe('renameNode', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it.each([
+    ['file', 'Existing.md', 'Existing.md', 'Existing.md'],
     ['file', 'Existing.md', 'Existing.MD', 'Existing.md'],
     ['file', 'New.md', 'Renamed.md', 'Renamed.md'],
     ['folder', 'New', 'Folder.md', 'Folder.md']
@@ -43,7 +44,6 @@ describe('renameNode', () => {
     const { renameNode } = await import('../NotesService')
     const externalPath = `/notes/${sourceName}`
     const targetPath = `/notes/${targetName}`
-    const collides = externalPath === targetPath
     const files = new Map([[externalPath, 'Content']])
     const rename = async (source: string, name: string) => {
       const content = files.get(source)
@@ -66,7 +66,7 @@ describe('renameNode', () => {
         type,
         externalPath,
         id: externalPath,
-        name: sourceName,
+        name: type === 'file' ? sourceName.slice(0, -3) : sourceName,
         treePath: `/${sourceName}`,
         createdAt: '',
         updatedAt: ''
@@ -74,12 +74,36 @@ describe('renameNode', () => {
       title
     )
 
-    if (collides) {
-      await expect(result).rejects.toThrow('Target name already exists')
-    } else {
-      await expect(result).resolves.toEqual({ path: targetPath, name: type === 'file' ? 'Renamed' : targetName })
-    }
+    await expect(result).resolves.toEqual({
+      path: targetPath,
+      name: type === 'file' ? targetName.slice(0, -3) : targetName
+    })
     expect([...files]).toEqual([[targetPath, 'Content']])
+  })
+
+  it('rejects renaming a note to another note’s filename', async () => {
+    const { renameNode } = await import('../NotesService')
+    const externalPath = '/notes/Draft.md'
+    vi.stubGlobal('api', {
+      file: {
+        checkFileName: async () => ({ safeName: 'Existing1', exists: true })
+      }
+    })
+
+    await expect(
+      renameNode(
+        {
+          type: 'file',
+          externalPath,
+          id: externalPath,
+          name: 'Draft',
+          treePath: '/Draft',
+          createdAt: '',
+          updatedAt: ''
+        },
+        'Existing.md'
+      )
+    ).rejects.toThrow('Target name already exists')
   })
 
   it.each(['file', 'folder'] as const)(

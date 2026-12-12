@@ -77,7 +77,7 @@ function relativePath(absolute: string, rootPath: string): string {
   return absolute
 }
 
-function stripMarkdownExt(p: string): string {
+export function stripMarkdownExt(p: string): string {
   return p.toLowerCase().endsWith(MARKDOWN_EXT) ? p.slice(0, -MARKDOWN_EXT.length) : p
 }
 
@@ -231,6 +231,9 @@ export async function renameNode(node: NotesTreeNode, newName: string): Promise<
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
   const title = isFile ? stripMarkdownExt(newName) || newName : newName
+  if (isFile && title === node.name) {
+    return { path: node.externalPath, name: node.name }
+  }
   const { safeName, exists } = await window.api.file.checkFileName(parentDir, title, isFile)
 
   if (safeName.startsWith('.')) {
