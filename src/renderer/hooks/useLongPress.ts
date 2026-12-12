@@ -13,6 +13,7 @@ interface UseLongPressToContextMenuOptions {
   moveTolerancePx?: number
   /** When false, no timers are armed. Defaults to true. */
   enabled?: boolean
+  onLongPress?: (pointerDown: PointerEvent) => void
 }
 
 const DEFAULT_DELAY_MS = 500
@@ -41,6 +42,7 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
   const delay = options?.delay ?? DEFAULT_DELAY_MS
   const moveTolerancePx = options?.moveTolerancePx ?? DEFAULT_MOVE_TOLERANCE_PX
   const enabled = options?.enabled ?? true
+  const onLongPress = options?.onLongPress
 
   const timerRef = useRef<number | undefined>(undefined)
   const startRef = useRef<(LongPressPoint & { pointerId: number }) | null>(null)
@@ -83,6 +85,7 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
       if (event.pointerType !== 'touch') return
       if (event.isPrimary === false) return
 
+      const pointerDown = event.nativeEvent
       firedRef.current = false
       startRef.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId }
       // Dispatch on the deepest target so command-origin scope resolution sees
@@ -133,12 +136,13 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
         targetRef.current = null
         if (!target || !target.isConnected) return
         firedRef.current = true
+        onLongPress?.(pointerDown)
         target.dispatchEvent(
           new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: startX, clientY: startY })
         )
       }, delay)
     },
-    [cancel, clearTimer, delay, detachWindowListeners, enabled, moveTolerancePx]
+    [cancel, clearTimer, delay, detachWindowListeners, enabled, moveTolerancePx, onLongPress]
   )
 
   const onPointerMove = useCallback(

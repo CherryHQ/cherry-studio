@@ -1,3 +1,4 @@
+import { PointerSensor, useDragDropManager } from '@dnd-kit/react'
 import type { ReactNode } from 'react'
 import { useCallback, useMemo } from 'react'
 
@@ -35,6 +36,7 @@ export function ResourceListActionContextMenu<T extends ResourceListItemBase, TA
   children,
   onAction
 }: ResourceListActionContextMenuProps<T, TActionContext>) {
+  const manager = useDragDropManager()
   const listActions = useResourceListActions()
   const { getItemId } = useResourceListItemAccessors<T>()
   const onContextMenuOpenChange = useSessionHoverPreviewContextMenu(getItemId(item))
@@ -84,7 +86,15 @@ export function ResourceListActionContextMenu<T extends ResourceListItemBase, TA
   // through this same wrapper (row identity) into CommandContextMenu, which
   // keeps cherry/native handling identical to right-click — including the
   // topic pin (favorite) entry.
-  const longPress = useLongPressToContextMenu()
+  const longPress = useLongPressToContextMenu({
+    onLongPress(pointerDown) {
+      if (!manager) return
+      const { activatorEvent, status } = manager.dragOperation
+      if (activatorEvent === pointerDown && (status.initializing || status.dragging)) {
+        manager.registry.sensors.get(PointerSensor)?.destroy()
+      }
+    }
+  })
 
   return (
     <CommandContextMenu
