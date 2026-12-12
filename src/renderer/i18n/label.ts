@@ -42,6 +42,7 @@ const providerKeyMap = {
   gemini: 'provider.gemini',
   'gitee-ai': 'provider.gitee-ai',
   github: 'provider.github',
+  gmicloud: 'provider.gmicloud',
   gpustack: 'provider.gpustack',
   grok: 'provider.grok',
   'grok-cli': 'provider.grok-cli',

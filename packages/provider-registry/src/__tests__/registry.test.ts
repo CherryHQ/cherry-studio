@@ -49,6 +49,34 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships GMI Cloud as a keyed provider with chat, responses and Anthropic endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('gmicloud')
+
+    expect(provider).toMatchObject({
+      name: 'GMI Cloud',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.gmi-serving.com/v1',
+          modelsApiUrls: { default: 'https://api.gmi-serving.com/v1/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://api.gmi-serving.com/v1' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.gmi-serving.com/v1' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://console.gmicloud.ai',
+          docs: 'https://docs.gmicloud.ai',
+          models: 'https://docs.gmicloud.ai/model-quickstarts/model-library',
+          official: 'https://www.gmicloud.ai'
+        }
+      }
+    })
+    expect(provider?.authOptional).not.toBe(true)
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 

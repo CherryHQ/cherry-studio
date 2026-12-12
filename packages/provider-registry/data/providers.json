@@ -2999,7 +2999,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "GMI Cloud - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.gmi-serving.com/v1"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.gmi-serving.com/v1",
+          "modelsApiUrls": {
+            "default": "https://api.gmi-serving.com/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://api.gmi-serving.com/v1"
+        }
+      },
+      "id": "gmicloud",
+      "metadata": {
+        "website": {
+          "apiKey": "https://console.gmicloud.ai",
+          "docs": "https://docs.gmicloud.ai",
+          "models": "https://docs.gmicloud.ai/model-quickstarts/model-library",
+          "official": "https://www.gmicloud.ai"
+        }
+      },
+      "name": "GMI Cloud"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "461bad4b05554b39"
 }

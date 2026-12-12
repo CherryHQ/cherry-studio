@@ -4097,6 +4097,7 @@
   "provider.gemini": "Gemini",
   "provider.gitee-ai": "Gitee AI",
   "provider.github": "GitHub Models",
+  "provider.gmicloud": "GMI Cloud",
   "provider.gpustack": "GPUStack",
   "provider.grok": "Grok",
   "provider.grok-cli": "Grok CLI",
