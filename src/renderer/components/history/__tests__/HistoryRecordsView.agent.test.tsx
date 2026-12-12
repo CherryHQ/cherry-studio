@@ -812,6 +812,52 @@ describe('HistoryRecordsView agent mode', () => {
     expect(hookMocks.reload).toHaveBeenCalledOnce()
   })
 
+  it('keeps the active session pending until the bulk delete selects its neighbor', async () => {
+    const events: string[] = []
+    const { onActiveRecordChange } = setupAgentHistory({
+      activeRecordId: 'session-a',
+      sessions: [
+        createSession({ id: 'session-a', name: 'Session A', orderKey: 'a' }),
+        createSession({ id: 'session-b', name: 'Session B', orderKey: 'b' }),
+        createSession({ id: 'session-c', name: 'Session C', orderKey: 'c' })
+      ],
+      onLocalPermanentDeletePendingChange: (id) => events.push(id ? `pending:${id}` : 'clear')
+    })
+    onActiveRecordChange.mockImplementation((id) => events.push(`select:${id}`))
+    for (const name of ['Session A', 'Session B']) {
+      const row = screen.getByText(name).closest('[role="row"]') as HTMLElement
+      fireEvent.click(within(row).getByRole('checkbox'))
+    }
+
+    await clickBulkDelete()
+
+    expect(events).toEqual(['pending:session-a', 'select:session-c', 'clear'])
+  })
+
+  it('does not replace a surviving selection made while bulk deletion is pending', async () => {
+    const deletion = Promise.withResolvers<{ status: 'succeeded' }>()
+    hookMocks.deleteSessionWithOutcome.mockReturnValue(deletion.promise)
+    const { onActiveRecordChange, rerender } = setupAgentHistory({
+      activeRecordId: 'session-alpha',
+      sessions: [
+        createSession(),
+        createSession({ id: 'session-beta', name: 'Beta session', orderKey: 'b' }),
+        createSession({ id: 'session-gamma', name: 'Gamma session', orderKey: 'c' }),
+        createSession({ id: 'session-delta', name: 'Delta session', orderKey: 'd' })
+      ]
+    })
+    for (const name of ['Alpha session', 'Beta session']) {
+      const row = screen.getByText(name).closest('[role="row"]') as HTMLElement
+      fireEvent.click(within(row).getByRole('checkbox'))
+    }
+
+    await clickBulkDelete()
+    rerender('session-delta')
+    await act(async () => deletion.resolve({ status: 'succeeded' }))
+
+    expect(onActiveRecordChange).not.toHaveBeenCalled()
+  })
+
   it('keeps failed bulk sessions selected and excludes them from Undo', async () => {
     hookMocks.deleteSessionWithOutcome
       .mockResolvedValueOnce({ status: 'succeeded' })

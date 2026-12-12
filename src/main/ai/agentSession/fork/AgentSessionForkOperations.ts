@@ -33,7 +33,8 @@ import { workspaceHasReferences } from './workspaceCleanup'
 const logger = loggerService.withContext('AgentSessionForkOperations')
 
 function isMissing(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+  const code = (error as NodeJS.ErrnoException)?.code
+  return code === 'ENOENT' || code === 'ENOTDIR'
 }
 
 function assertArtifactSource(directory: string, source: string): void {
@@ -400,11 +401,19 @@ export class AgentSessionForkOperations {
 
   private async cleanup(resources: AgentSessionForkResources): Promise<void> {
     if (this.hasPublishedResources(resources)) return
-    await this.cleanupOwned(resources)
+    const { retainedArtifactDirectory } = await this.cleanupOwned(resources)
     if (resources.nativePreparations?.length) {
       resources.nativeDisposition = 'retained'
       await writeForkResources(resources)
-    } else await removeForkResources(resources.operationId)
+    } else {
+      await removeForkResources(resources.operationId)
+    }
+    if (retainedArtifactDirectory) {
+      logger.warn('Fork staging directory retained because ownership could not be proven', {
+        operationId: resources.operationId,
+        ...retainedArtifactDirectory
+      })
+    }
   }
 
   private async prepareResources(resources: AgentSessionForkResources): Promise<void> {
@@ -435,22 +444,85 @@ export class AgentSessionForkOperations {
     }
   }
 
-  private async cleanupOwned(resources: AgentSessionForkResources): Promise<void> {
+  private async cleanupOwned(resources: AgentSessionForkResources): Promise<{
+    retainedArtifactDirectory?: { path: string; reason: 'directory_symlink' | 'ownership_unproven' }
+  }> {
     const root = application.getPath('feature.agents.forks')
     if (path.resolve(resources.artifactDirectory) !== path.resolve(root, resources.operationId))
       throw new Error('Unowned fork directory')
     for (const artifact of resources.published) {
       const relativeSource = path.relative(resources.artifactDirectory, artifact.source)
       if (!relativeSource || isOutsidePath(relativeSource)) throw new Error('Unowned fork file')
+    }
+
+    const ownedToDelete: AgentSessionForkResources['published'] = []
+    const retainedPublished: Array<{
+      target: string
+      reason: 'ownership_changed' | 'target_symlink' | 'ownership_unproven'
+    }> = []
+    const isSymlinkError = (error: unknown) =>
+      error instanceof AgentSessionForkError && error.reason === 'workspace_unsupported_file'
+    let stagingDirectoryOwned: boolean | undefined
+    const isStagingDirectoryOwned = async (): Promise<boolean> => {
+      if (!resources.artifactIdentity) return false
+      if (stagingDirectoryOwned !== undefined) return stagingDirectoryOwned
       try {
-        const targetIdentity = await forkFileIdentity(artifact.target)
-        if (targetIdentity !== (artifact.identity ?? (await forkFileIdentity(artifact.source))))
-          throw new Error('Fork file ownership changed')
+        stagingDirectoryOwned = (await forkFileIdentity(resources.artifactDirectory)) === resources.artifactIdentity
+      } catch (error) {
+        if (!isMissing(error) && !isSymlinkError(error)) throw error
+        stagingDirectoryOwned = false
+      }
+      return stagingDirectoryOwned
+    }
+
+    for (const artifact of resources.published) {
+      let targetIdentity: string
+      try {
+        targetIdentity = await forkFileIdentity(artifact.target)
+      } catch (error) {
+        if (isMissing(error)) continue
+        if (!isSymlinkError(error)) throw error
+        retainedPublished.push({ target: artifact.target, reason: 'target_symlink' })
+        continue
+      }
+
+      let expectedIdentity = artifact.identity
+      if (expectedIdentity === undefined) {
+        if (!(await isStagingDirectoryOwned())) {
+          retainedPublished.push({ target: artifact.target, reason: 'ownership_unproven' })
+          continue
+        }
+        try {
+          expectedIdentity = await forkFileIdentity(artifact.source)
+        } catch (error) {
+          if (!isMissing(error) && !isSymlinkError(error)) throw error
+          retainedPublished.push({ target: artifact.target, reason: 'ownership_unproven' })
+          continue
+        }
+      }
+      if (targetIdentity !== expectedIdentity) {
+        retainedPublished.push({ target: artifact.target, reason: 'ownership_changed' })
+        continue
+      }
+      ownedToDelete.push(artifact)
+    }
+
+    if (retainedPublished.length > 0) {
+      resources.published = ownedToDelete
+      await writeForkResources(resources)
+      logger.warn('Fork published artifacts retained because ownership could not be proven', {
+        operationId: resources.operationId,
+        retained: retainedPublished
+      })
+    }
+    for (const artifact of ownedToDelete) {
+      try {
         await rm(artifact.target)
       } catch (error) {
         if (!isMissing(error)) throw error
       }
     }
+
     if (resources.workspace && resources.workspaceDisposition !== 'retained') {
       const expected = agentWorkspaceService.buildSystemWorkspacePath(
         application.getPath('feature.agents.system_workspaces'),
@@ -465,9 +537,13 @@ export class AgentSessionForkOperations {
           workspaceInfo.ino === 0n ||
           [workspaceInfo.dev, workspaceInfo.ino].join(':') !== resources.workspaceIdentity
         ) {
-          throw new Error('Fork workspace ownership is unproven; retained for recovery')
-        }
-        if (
+          resources.workspaceDisposition = 'retained'
+          await writeForkResources(resources)
+          logger.warn('Fork workspace retained because ownership could not be proven', {
+            operationId: resources.operationId,
+            workspace: expected
+          })
+        } else if (
           workspaceHasReferences(
             expected,
             agentWorkspaceService.list({ includeSystem: true }).map((row) => row.path)
@@ -477,31 +553,51 @@ export class AgentSessionForkOperations {
           resources.workspaceDisposition = 'retained'
           await writeForkResources(resources)
         } else {
-          const artifactInfo = lstatSync(resources.artifactDirectory, { bigint: true })
+          const artifactInfo = lstatSync(resources.artifactDirectory, { bigint: true, throwIfNoEntry: false })
           if (
+            !artifactInfo ||
             !artifactInfo.isDirectory() ||
             artifactInfo.ino === 0n ||
+            !resources.artifactIdentity ||
             [artifactInfo.dev, artifactInfo.ino].join(':') !== resources.artifactIdentity
-          )
-            throw new Error('Fork directory ownership is unproven; retained for recovery')
-          // No await between the reference check and detach; later cleanup never targets a recreated workspace.
-          const disposal = mkdtempSync(path.join(resources.artifactDirectory, 'workspace-disposal-'))
-          renameSync(expected, path.join(disposal, 'workspace'))
+          ) {
+            resources.workspaceDisposition = 'retained'
+            await writeForkResources(resources)
+            logger.warn('Fork workspace retained because staging directory ownership could not be proven', {
+              operationId: resources.operationId,
+              workspace: expected,
+              artifactDirectory: resources.artifactDirectory
+            })
+          } else {
+            // No await between the reference check and detach; later cleanup never targets a recreated workspace.
+            const disposal = mkdtempSync(path.join(resources.artifactDirectory, 'workspace-disposal-'))
+            renameSync(expected, path.join(disposal, 'workspace'))
+          }
         }
       }
     }
+
+    const artifactDirectory = resources.artifactDirectory
+    let stat
     try {
-      if ((await lstat(resources.artifactDirectory)).isSymbolicLink()) throw new Error('Fork directory is a link')
-      if (
-        !resources.artifactIdentity ||
-        (await forkFileIdentity(resources.artifactDirectory)) !== resources.artifactIdentity
-      ) {
-        throw new Error('Fork directory ownership is unproven; retained for recovery')
-      }
-      await rm(resources.artifactDirectory, { recursive: true, force: true })
+      stat = await lstat(artifactDirectory, { bigint: true })
     } catch (error) {
-      if (!isMissing(error)) throw error
+      if (isMissing(error)) return {}
+      throw error
     }
+    if (stat.isSymbolicLink()) {
+      return { retainedArtifactDirectory: { path: artifactDirectory, reason: 'directory_symlink' } }
+    }
+    if (
+      !stat.isDirectory() ||
+      stat.ino === 0n ||
+      !resources.artifactIdentity ||
+      [stat.dev, stat.ino].join(':') !== resources.artifactIdentity
+    ) {
+      return { retainedArtifactDirectory: { path: artifactDirectory, reason: 'ownership_unproven' } }
+    }
+    await rm(artifactDirectory, { recursive: true, force: true })
+    return {}
   }
 }
 
