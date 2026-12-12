@@ -1240,6 +1240,48 @@ describe('MessageService', () => {
   })
 
   describe('search', () => {
+    async function seedAssistantMessageWithComment(text: string) {
+      const topicId = 'topic-search-comment'
+      return messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'assistant',
+        data: partsText(text),
+        status: 'success'
+      })
+    }
+
+    it('excludes terms and closing delimiters inside topic message HTML comments', async () => {
+      await seedAssistantMessageWithComment(
+        '<!-- progress > 0 and score < 100 and hiddenTerm > 10 -->\n\nPublic status is ready.'
+      )
+
+      expect.soft(messageService.search({ q: 'hiddenTerm' }).items).toEqual([])
+      expect.soft(messageService.search({ q: '-->' }).items).toEqual([])
+    })
+
+    it('excludes short and Cyrillic comment terms and omits the comment from adjacent topic snippets', async () => {
+      const message = await seedAssistantMessageWithComment(
+        '<!-- progress > 0 and Москва > 10 -->\nPublic adjacent ready.'
+      )
+
+      expect.soft(messageService.search({ q: '10' }).items).toEqual([])
+      expect.soft(messageService.search({ q: 'Москва' }).items).toEqual([])
+      const { items } = messageService.search({ q: 'adjacent' })
+      expect(items.map((item) => item.messageId)).toEqual([message.id])
+      expect(items[0].snippet).toContain('Public adjacent ready.')
+      expect.soft(items[0].snippet).not.toContain('-->')
+      expect.soft(items[0].snippet).not.toContain('Москва')
+    })
+
+    it('finds visible topic prose after an inline code opener and excludes the later HTML comment', async () => {
+      const message = await seedAssistantMessageWithComment(
+        'Write `<!--` when x > 0. Public status is ready. <!-- progress > 0 and hiddenInlineTerm > 10 -->'
+      )
+
+      expect(messageService.search({ q: 'Public' }).items.map((item) => item.messageId)).toEqual([message.id])
+      expect(messageService.search({ q: 'hiddenInlineTerm' }).items).toEqual([])
+    })
+
     it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
       const topicId = 'topic-unicode'
       const text = 'Москва — столица России.'
