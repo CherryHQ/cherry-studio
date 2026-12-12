@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-09-packaged-instance-log-files.md
+2026-12-09-packaged-instance-log-files.md: ebf803a9171384f36a6dd207af29efb97128801a
+2026-12-09-packaged-instance-log-files.zh.md: 668e8ec8f5ddd82fb061507a31267e3a1658d751

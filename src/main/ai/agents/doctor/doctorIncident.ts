@@ -6,6 +6,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { app } from 'electron'
+
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
@@ -20,6 +22,7 @@ import { readConversation } from '@main/ai/messages/readConversation'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { defangSystemReminderTags, sanitizeUntrustedText } from '@main/ai/untrustedContent'
+import { logInstanceId, parseLogFileName } from '@main/core/logger/logFileName'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { Message } from '@shared/data/types/message'
@@ -225,9 +228,19 @@ export function incidentLogs(incident: DoctorAgentIncident, limit: number): unkn
   const files = fs.existsSync(logsDir)
     ? fs
         .readdirSync(logsDir)
-        .filter((name) => name.endsWith('.log'))
-        .map((name) => ({ name, mtime: fs.statSync(path.join(logsDir, name)).mtimeMs }))
-        .sort((a, b) => b.mtime - a.mtime)
+        .flatMap((name) => {
+          const log = app.isPackaged ? parseLogFileName(name) : undefined
+          if (app.isPackaged ? !log : !name.endsWith('.log')) return []
+
+          return [
+            {
+              name,
+              mtime: fs.statSync(path.join(logsDir, name)).mtimeMs,
+              current: log?.instanceId === logInstanceId
+            }
+          ]
+        })
+        .sort((a, b) => Number(b.current) - Number(a.current) || b.mtime - a.mtime)
         .slice(0, LOG_FILES_SCANNED)
     : []
   const matches: Record<string, unknown>[] = []

@@ -6,6 +6,7 @@ import { finished } from 'node:stream/promises'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { parseLogFileName } from '@main/core/logger/logFileName'
 import {
   createAtomicWriteStream,
   lstat,
@@ -28,7 +29,6 @@ import type {
 } from './types'
 
 const logger = loggerService.withContext('DiagnosticSourceCollector')
-export const LOG_NAME = /^app(?:-error)?\.(\d{4}-\d{2}-\d{2})\.log(?:\.\d+)?$/
 const MAX_JSON_LINE_BYTES = 16 * 1024 * 1024
 
 export interface RawLine {
@@ -168,11 +168,8 @@ function classifyLine(line: RawLine, kind: DiagnosticFileSourceKind, range: Diag
   return { data: line.data, timestamp }
 }
 
-export function logMayOverlapRange(fileName: string, range: DiagnosticTimeRange): boolean {
-  const match = LOG_NAME.exec(fileName)
-  if (!match) return false
-
-  const [year, month, day] = match[1].split('-').map(Number)
+export function logMayOverlapRange(date: string, range: DiagnosticTimeRange): boolean {
+  const [year, month, day] = date.split('-').map(Number)
   const dayStart = new Date(year, month - 1, day)
   if (dayStart.getFullYear() !== year || dayStart.getMonth() !== month - 1 || dayStart.getDate() !== day) {
     return false
@@ -253,7 +250,9 @@ async function discoverLogs(range: DiagnosticTimeRange, warnings: Set<Diagnostic
 
   const candidates: SourceCandidate[] = []
   for (const entry of entries) {
-    if (!entry.isFile() || !logMayOverlapRange(entry.name, range)) continue
+    if (!entry.isFile()) continue
+    const log = parseLogFileName(entry.name)
+    if (!log || !logMayOverlapRange(log.date, range)) continue
     const sourcePath = AbsoluteFilePathSchema.parse(application.getPath('app.logs', entry.name))
     const candidate = await scanCandidate(sourcePath, `logs/${entry.name}`, 'logs', range, warnings)
     if (candidate) candidates.push(candidate)
