@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -25,6 +25,7 @@ import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
+import { AgentLifecycleService } from '../AgentLifecycleService'
 import { WorkspaceEnvironmentErrorCode, WorkspaceEnvironmentService } from '../WorkspaceEnvironmentService'
 
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: vi.fn() }))
@@ -418,5 +419,61 @@ describe('WorkspaceEnvironmentService', () => {
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
     await service.release(envId, { keepFiles: true, force: false, options: {} })
     expect(agentWorkspaceService.findOrCreateByPath(envPath).path).toBe(envPath)
+  })
+
+  // Catches plugin Clear Data deleting directories retained via keepFiles under legacy feature.plugins.data roots.
+  it('protects keepFiles-released environment directories from plugin Clear Data', async () => {
+    const tempRoot = mkdtempSync(path.join(tmpdir(), 'cherry-env-clear-data-'))
+    const container = application.getContainer()
+    const getSpy = vi.spyOn(application, 'get').mockImplementation((name: string) => {
+      if (name === 'PluginRegistryService') return registry
+      if (name === 'IpcApiService') return { broadcast: vi.fn() } as any
+      if (name === 'CacheService') return { getPersist: () => undefined, setPersist: () => {} } as any
+      if (name === 'PreferenceService') return { get: () => undefined, set: async () => {} } as any
+      return container.get(name)
+    })
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base =
+        key === 'feature.plugins.cache'
+          ? path.join(tempRoot, 'cache')
+          : key === 'feature.plugins.data'
+            ? path.join(tempRoot, 'data')
+            : key === 'feature.plugins.user_assets'
+              ? path.join(tempRoot, 'user-assets')
+              : path.join(tempRoot, key)
+      return filename ? path.join(base, filename) : base
+    })
+    const lifecycle = new AgentLifecycleService()
+    try {
+      await lifecycle._doInit()
+      const pluginDataDir = application.getPath('feature.plugins.data', 'fixture.copy')
+      const keptDir = path.join(pluginDataDir, 'worktrees', 'kept-env')
+      const disposableFile = path.join(pluginDataDir, 'disposable.txt')
+      mkdirSync(keptDir, { recursive: true })
+      writeFileSync(path.join(keptDir, 'draft.txt'), 'keep me')
+      writeFileSync(disposableFile, 'purge me')
+
+      vi.mocked(provisioner.provision).mockResolvedValueOnce({
+        path: keptDir,
+        name: 'kept',
+        state: { source: '/tmp/env-parent' }
+      })
+      const session = await create({ operationId: 'op-keep-clear', options: { label: 'kept' } })
+      const envId = session.environmentId!
+
+      dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+      await service.release(envId, { keepFiles: true, force: false, options: {} })
+      expect(envRows().find((row) => row.id === envId)?.releasedAt).not.toBeNull()
+
+      await registry.clearPluginData('fixture.copy')
+
+      expect(existsSync(disposableFile)).toBe(false)
+      expect(readFileSync(path.join(keptDir, 'draft.txt'), 'utf-8')).toBe('keep me')
+    } finally {
+      await lifecycle._doStop()
+      getPathSpy.mockRestore()
+      getSpy.mockRestore()
+      rmSync(tempRoot, { recursive: true, force: true })
+    }
   })
 })

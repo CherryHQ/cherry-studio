@@ -180,6 +180,19 @@ export class AgentWorkspaceEnvironmentService {
       .map(rowToAgentWorkspaceEnvironment)
   }
 
+  /** All environments provisioned by `pluginId`, including `keepFiles`-released rows. */
+  listAllByPlugin(pluginId: string): AgentWorkspaceEnvironmentEntity[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select()
+      .from(agentWorkspaceEnvironmentTable)
+      .where(eq(agentWorkspaceEnvironmentTable.pluginId, pluginId))
+      .orderBy(asc(agentWorkspaceEnvironmentTable.createdAt), asc(agentWorkspaceEnvironmentTable.id))
+      .all()
+      .map(rowToAgentWorkspaceEnvironment)
+  }
+
   /** True when an existing `agent_workspace` row claims `targetPath` (exact or canonical symlink match). */
   isClaimedByWorkspace(targetPath: string): boolean {
     const db = application.get('DbService').getDb()
