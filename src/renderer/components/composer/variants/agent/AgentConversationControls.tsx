@@ -20,7 +20,9 @@ import type { LocalAgentSessionView } from '@shared/ai/localAgent'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
+import { SelectedModelsTrigger } from '../SelectedModelsTrigger'
 import {
   COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
   COMPOSER_ICON_ONLY_LABEL_CLASS,
@@ -64,6 +66,12 @@ export interface AgentConversationControlsProps {
   onModelSelect: (model: Model | undefined) => void
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   modelFilter?: ModelSelectorFilter
+  providers?: Provider[]
+  multiForkModels?: Model[]
+  multiForkSelectMode?: boolean
+  onMultiForkModelsChange?: (models: Model[]) => void
+  onMultiForkSelectModeChange?: (enabled: boolean) => void
+  onMultiForkRestore?: () => void
   onAgentDialogCloseAutoFocus?: () => void
   /** When given, the avatar becomes its own button (the profile pane toggle); the name keeps its action. */
   onAvatarClick?: () => void
@@ -209,11 +217,30 @@ function ModelControl({
   side,
   iconOnly = false,
   onModelSelect,
-  modelFilter
+  modelFilter,
+  providers,
+  multiForkModels,
+  multiForkSelectMode = false,
+  onMultiForkModelsChange,
+  onMultiForkSelectModeChange,
+  onMultiForkRestore
 }: Pick<
   AgentConversationControlsProps,
-  'model' | 'selectModelLabel' | 'canChangeModel' | 'side' | 'iconOnly' | 'onModelSelect' | 'modelFilter'
+  | 'model'
+  | 'selectModelLabel'
+  | 'canChangeModel'
+  | 'side'
+  | 'iconOnly'
+  | 'onModelSelect'
+  | 'modelFilter'
+  | 'providers'
+  | 'multiForkModels'
+  | 'multiForkSelectMode'
+  | 'onMultiForkModelsChange'
+  | 'onMultiForkSelectModeChange'
+  | 'onMultiForkRestore'
 >) {
+  const [selectorOpen, setSelectorOpen] = useState(false)
   const baseTriggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
   const triggerClassName = cn(
     baseTriggerClassName,
@@ -223,6 +250,88 @@ function ModelControl({
   const loadedProviderName = useProviderDisplayName(model?.providerId)
   const providerName = model ? loadedProviderName || getProviderDisplayNameById(model.providerId) : undefined
   const modelLabel = model ? `${model.name} | ${providerName}` : selectModelLabel
+
+  if (onMultiForkModelsChange) {
+    const selectedModels = multiForkModels && multiForkModels.length > 0 ? multiForkModels : model ? [model] : []
+    const multiTriggerClassName = cn(
+      baseTriggerClassName,
+      iconOnly && selectedModels.length > 0
+        ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS
+        : side === 'bottom' && COMPOSER_TOP_BAR_SHRINK_CLASS
+    )
+
+    const handleSelect = (nextModels: Model[]) => {
+      if (!multiForkSelectMode && nextModels.length <= 1) {
+        onMultiForkModelsChange([])
+        onModelSelect(nextModels[0])
+        return
+      }
+      onMultiForkModelsChange(nextModels)
+    }
+
+    const handleMultiSelectModeChange = (enabled: boolean) => {
+      if (enabled) {
+        if ((multiForkModels?.length ?? 0) === 0 && model) {
+          onMultiForkModelsChange([model])
+        }
+      } else if ((multiForkModels?.length ?? 0) <= 1) {
+        onMultiForkModelsChange([])
+      }
+      onMultiForkSelectModeChange?.(enabled)
+    }
+
+    const handleTriggerModelsChange = (nextModels: Model[]) => {
+      if (nextModels.length <= 1) {
+        onMultiForkSelectModeChange?.(false)
+        onMultiForkModelsChange([])
+        if (nextModels[0] && nextModels[0].id !== model?.id) {
+          onModelSelect(nextModels[0])
+        }
+        return
+      }
+      onMultiForkModelsChange(nextModels)
+    }
+
+    const handleTriggerRestore = () => {
+      onMultiForkSelectModeChange?.(false)
+      if (onMultiForkRestore) onMultiForkRestore()
+      else onMultiForkModelsChange([])
+    }
+
+    return (
+      <ModelSelector
+        allowPresentationSwitch
+        multiple
+        includeAgentOnlyModels
+        value={selectedModels}
+        onSelect={handleSelect}
+        open={selectorOpen}
+        onOpenChange={setSelectorOpen}
+        multiSelectMode={multiForkSelectMode}
+        onMultiSelectModeChange={handleMultiSelectModeChange}
+        filter={modelFilter}
+        shortcut={canChangeModel ? 'chat.model.select' : undefined}
+        side={side}
+        align="start"
+        mountStrategy="lazy-keep"
+        trigger={
+          <SelectedModelsTrigger
+            className={multiTriggerClassName}
+            disabled={!canChangeModel}
+            iconOnly={iconOnly}
+            models={selectedModels}
+            assistantModel={model}
+            providers={providers ?? []}
+            fallbackLabel={selectModelLabel}
+            suppressSelectionPopover={selectorOpen}
+            onModelsChange={handleTriggerModelsChange}
+            onRestore={handleTriggerRestore}
+          />
+        }
+      />
+    )
+  }
+
   const trigger = (
     <Button variant="ghost" size="sm" className={triggerClassName} disabled={!canChangeModel}>
       {model ? (
