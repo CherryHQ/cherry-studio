@@ -35,7 +35,8 @@ interface ElectronStubOptions {
 interface FsStubOptions {
   existsSyncImpl?: (p: string) => boolean
   accessSyncImpl?: (p: string, mode?: number) => void
-  statSyncImpl?: (p: string) => { isDirectory: () => boolean; isFile: () => boolean }
+  statSyncImpl?: (p: string) => { isDirectory: () => boolean; isFile: () => boolean; size?: number } | undefined
+  readFileSyncImpl?: (p: string) => string
   cpSyncImpl?: (src: string, dst: string, opts?: unknown) => void
 }
 
@@ -140,7 +141,7 @@ function stubFs(opts: FsStubOptions = {}) {
         writeFile: vi.fn(),
         mkdir: vi.fn()
       },
-      readFileSync: vi.fn(),
+      readFileSync: vi.fn(opts.readFileSyncImpl),
       writeFileSync: vi.fn(),
       mkdirSync
     }
@@ -315,13 +316,16 @@ describe('MSIX data directory identity', () => {
     }
   })
 
-  it('stops before setting a conflicting profile and recovers only after selecting an existing data directory', async () => {
+  it('rejects a zero-byte database and recovers a config-only v1 profile when old installs conflict', async () => {
     const executable =
       'C:\\Program Files\\WindowsApps\\com.kangfenmao.CherryStudio_2.2.8.0_x64__3r717x6e8sahj\\app\\Cherry Studio.exe'
     const locationKey = 'msix:com.kangfenmao.cherrystudio_3r717x6e8sahj'
     const firstProfile = resolvePath('/old/first-profile')
     const selectedProfile = resolvePath('/old/selected-profile')
-    const emptyFolder = resolvePath('/old/empty-folder')
+    const emptyFolder = resolvePath('/old/zero-byte-db')
+    const firstDatabase = join(firstProfile, 'Data', 'cherrystudio.sqlite')
+    const emptyDatabase = join(emptyFolder, 'Data', 'cherrystudio.sqlite')
+    const legacyConfig = join(selectedProfile, 'config.json')
     const previousPaths = {
       'D:\\First\\Cherry Studio.exe': firstProfile,
       'D:\\Second\\Cherry Studio.exe': selectedProfile
@@ -331,8 +335,13 @@ describe('MSIX data directory identity', () => {
     stubElectron({ exePath: executable })
     stubBootConfig({ 'app.user_data_path': previousPaths })
     stubFs({
-      statSyncImpl: (file) => ({ isDirectory: () => !file.endsWith('.exe'), isFile: () => file.endsWith('.exe') }),
-      existsSyncImpl: (file) => file === join(selectedProfile, 'Data', 'cherrystudio.sqlite')
+      statSyncImpl: (file) => ({
+        isDirectory: () => [firstProfile, selectedProfile, emptyFolder].includes(file),
+        isFile: () => file.endsWith('.exe') || file === firstDatabase || file === emptyDatabase,
+        size: file === firstDatabase ? 128 : 0
+      }),
+      existsSyncImpl: (file) => file === legacyConfig,
+      readFileSyncImpl: (file) => (file === legacyConfig ? '{"language":"en-US"}' : '')
     })
     showRecoveryMock.mockResolvedValue({ response: 0 })
     chooseFolderMock

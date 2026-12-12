@@ -13,7 +13,7 @@ const state = vi.hoisted(() => ({
 vi.mock('node:fs', () => ({
   default: {
     existsSync: (file: string) => state.files.has(file),
-    statSync: (file: string) => (state.files.has(file) ? { isFile: () => true } : undefined),
+    statSync: (file: string) => (state.files.has(file) ? { isFile: () => true, size: 128 } : undefined),
     lstatSync: (file: string) => ({ isFile: () => state.links.has(file) })
   }
 }))
@@ -36,7 +36,7 @@ const custom = 'D:\\Personal\\CherryData'
 const locations = { [legacy]: custom }
 
 vi.mock('electron', () => ({
-  app: { getName: () => 'Cherry Studio', getPath: (name: string) => (name === 'desktop' ? desktop : appData) },
+  app: { getPath: (name: string) => (name === 'desktop' ? desktop : appData) },
   shell: { readShortcutLink: (file: string) => state.links.get(file) }
 }))
 
@@ -59,6 +59,7 @@ beforeEach(() => {
   state.links.clear()
   state.files.add(legacy)
   state.files.add(path.join(path.dirname(legacy), 'Uninstall Cherry Studio.exe'))
+  state.files.add(join(custom, 'Data', 'cherrystudio.sqlite'))
   state.links.set(desktopShortcut, { target: legacy })
   state.links.set(startShortcut, { target: legacy })
 })
@@ -67,11 +68,29 @@ afterEach(() => vi.unstubAllEnvs())
 describe('Windows MSIX profile handoff', () => {
   it.each(['CherryStudio', 'Cherry Studio'])('finds an existing %s default NSIS data directory', (name) => {
     const profile = path.join(appData, name)
+    state.files.add(join(path.join(appData, 'CherryStudio'), 'logs', 'main.log'))
     state.files.add(join(profile, 'Data', 'cherrystudio.sqlite'))
     expect(findMsixHandoff(packageExe, family, locationKey, {})).toMatchObject({
       profile,
       legacyExecutable: legacy
     })
+  })
+
+  it('requires recovery when an old NSIS shortcut points to an installation with no profile data', () => {
+    state.files.add(join(path.join(appData, 'CherryStudio'), 'logs', 'main.log'))
+    expect(() => findMsixHandoff(packageExe, family, locationKey, {})).toThrow(
+      expect.objectContaining({
+        reason: 'unavailable',
+        profiles: [path.join(appData, 'CherryStudio'), path.join(appData, 'Cherry Studio')]
+      })
+    )
+    expect(state.persist).not.toHaveBeenCalled()
+    expect(state.updateShortcut).not.toHaveBeenCalled()
+  })
+
+  it('leaves a clean MSIX install without an old NSIS shortcut on the fresh startup path', () => {
+    state.links.clear()
+    expect(findMsixHandoff(packageExe, family, locationKey, {})).toBeUndefined()
   })
 
   it('requires profile selection when both default directory names contain data', () => {
@@ -111,11 +130,13 @@ describe('Windows MSIX profile handoff', () => {
 
   it('declines conflicting old profiles before returning a data directory', () => {
     const other = 'D:\\Other\\Cherry Studio.exe'
+    const otherProfile = 'D:\\Other\\Data'
     state.files.add(other)
     state.files.add(path.join(path.dirname(other), 'Uninstall Cherry Studio.exe'))
-    expect(() =>
-      findMsixHandoff(packageExe, family, locationKey, { ...locations, [other]: 'D:\\Other\\Data' })
-    ).toThrow(MsixProfileRecoveryRequired)
+    state.files.add(join(otherProfile, 'Data', 'cherrystudio.sqlite'))
+    expect(() => findMsixHandoff(packageExe, family, locationKey, { ...locations, [other]: otherProfile })).toThrow(
+      MsixProfileRecoveryRequired
+    )
     expect(state.set).not.toHaveBeenCalled()
     expect(state.updateShortcut).not.toHaveBeenCalled()
   })
