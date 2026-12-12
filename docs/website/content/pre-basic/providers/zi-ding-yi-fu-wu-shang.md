@@ -90,6 +90,18 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **模型管理：** 添加您在 vLLM 中加载的模型名称。 在上面运行 `python -m vllm.entrypoints.openai.api_server --model gpt2` 的例子中, 应该在此处填入 `gpt2`
 5. **开始对话：** 现在，您可以在 Cherry Studio 中选择 vLLM 服务商和 `gpt2` 模型，开始与 vLLM 驱动的 LLM 进行对话了！
 
+## 使用 Inference.net 作为自定义 AI 服务商
+
+[Inference.net](https://inference.net/) 提供兼容 OpenAI 与 Anthropic 的托管推理 API，支持自动提示缓存（缓存读取折扣因模型而异，详情见 [实时价格](https://inference.net/models/)），并在符合条件的模型上默认启用零数据保留（ZDR）。
+
+1. **获取 API 密钥：** 在 [Inference.net 控制台](https://inference.net/) 创建 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Inference.net`
+   * **API 密钥：** 填入您的 Inference.net API Key。
+   * **OpenAI 端点地址：** `https://api.inference.net/v1`
+   * **Anthropic 端点地址：** `https://api.inference.net/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“获取模型列表”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `moonshotai/kimi-k3.1-pro`、`kimi-k3.1-pro-cyber`、`deepseek-v4.1-flash`、`deepseek-v4.1-flash-1017-cyber`、`glm-5.3` 等模型 ID。完整实时模型列表与价格可查看 [https://inference.net/models.json](https://inference.net/models.json)。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
