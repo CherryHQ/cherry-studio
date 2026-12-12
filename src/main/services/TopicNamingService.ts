@@ -154,7 +154,10 @@ function canAutoRenameAgentSessionName(
 // v2 creates topics with name `''`; anything else is a real title.
 function canAutoRenameTopicName(name: string | null | undefined, userText?: string): boolean {
   if (normalizeConversationTitle(name) === '') return true
-  return userText !== undefined && matchesFirstUserMessageTitle(name, userText)
+  if (userText === undefined) return false
+  // Match the regular-chat writer so clearing messages cannot turn a real title into a temporary one.
+  const temporaryTitle = sanitizeConversationTitle(truncateFirstUserMessageTitleSource(userText))
+  return normalizeConversationTitle(name) === normalizeConversationTitle(temporaryTitle)
 }
 
 function buildStructuredConversation(messages: StructuredMessage[]): string {
