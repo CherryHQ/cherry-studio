@@ -113,8 +113,8 @@ describe('getKnowledgeItemFailureReason', () => {
     })
 
     expect(getKnowledgeItemFailureReason({ error }, t)).toBe('error.unknown')
-    expect(getKnowledgeItemFailureReason({ error }, i18n.getFixedT('en-US'))).toBe('Unknown error')
-    expect(getKnowledgeItemFailureReason({ error }, i18n.getFixedT('zh-CN'))).toBe('未知错误')
+    expect(getKnowledgeItemFailureReason({ error }, i18n.getFixedT('en-US'))).toBe(enUs['error.unknown'])
+    expect(getKnowledgeItemFailureReason({ error }, i18n.getFixedT('zh-CN'))).toBe(zhCn['error.unknown'])
   })
 
   it.each(['JobManager shutdown', '  JobManager shutdown \n'])('localizes shutdown cancellation %j', (detail) => {
