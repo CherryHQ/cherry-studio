@@ -493,11 +493,15 @@ test(...caseDefinition('MP-175'), async ({ app, mainWindow }, testInfo) => {
   }
 
   const closeActiveTab = async () => {
+    const closingGuest = await guest().elementHandle()
+    expect(closingGuest).not.toBeNull()
     const closeButton = page
       .locator('[data-tab-id][data-active="true"]')
       .getByRole('button', { name: 'Close Tab', exact: true })
     await expect(closeButton).toBeVisible()
     await closeButton.click()
+    // Pointer close removes the tab after its animation; settings can hide its tab button sooner.
+    await expect.poll(() => closingGuest!.evaluate((element) => element.isConnected)).toBe(false)
   }
 
   // The address bar mirrors the guest's real URL (`useWebviewNavigation` seeds it from the page URL and

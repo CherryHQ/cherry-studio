@@ -64,7 +64,8 @@ async function fetchAssistantGroups(page: Page): Promise<GroupRecord[]> {
     window.api.dataApi.request({
       id: `mp24-groups-${Date.now()}`,
       method: 'GET',
-      path: '/groups?entityType=assistant'
+      path: '/groups',
+      params: { entityType: 'assistant' }
     })
   )
   expect(response.status).toBe(200)
