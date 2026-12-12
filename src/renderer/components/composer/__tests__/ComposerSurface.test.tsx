@@ -564,9 +564,6 @@ describe('ComposerSurface', () => {
       configurable: true,
       value: {
         ...window.api,
-        fs: {
-          readText: mocks.fsReadText
-        },
         file: {
           getPathForFile: vi.fn().mockReturnValue('')
         }
@@ -574,10 +571,13 @@ describe('ComposerSurface', () => {
     })
     vi.mocked(window.api.ipcApi.request)
       .mockReset()
-      .mockResolvedValue({
+      .mockImplementation(async (route, input) => ({
         ok: true,
-        data: { kind: 'file', type: 'other', size: 4, createdAt: 0, modifiedAt: 0, mime: 'application/octet-stream' }
-      })
+        data:
+          route === 'file.read_text'
+            ? await mocks.fsReadText((input as { path: string }).path)
+            : { kind: 'file', type: 'other', size: 4, createdAt: 0, modifiedAt: 0, mime: 'application/octet-stream' }
+      }))
     Object.defineProperty(window, 'toast', {
       configurable: true,
       value: {
@@ -4682,7 +4682,6 @@ describe('ComposerSurface', () => {
         count: 1
       }
       vi.mocked(window.api.file.getPathForFile).mockReturnValue(file.path)
-      window.api.file.get = vi.fn().mockResolvedValue(file)
       if (selected) {
         mocks.selection = {
           empty: false,

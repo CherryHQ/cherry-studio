@@ -2,8 +2,7 @@ import { antigravityCli } from '@cherrystudio/agent-runtime-antigravity-acp/cli'
 import { claudeCli } from '@cherrystudio/agent-runtime-claude-code/cli'
 import { codexCli } from '@cherrystudio/agent-runtime-codex/cli'
 import { piCli } from '@cherrystudio/agent-runtime-pi-acp/cli'
-
-import { CodeCli } from '../../types/codeCli'
+import { CodeCli } from '@shared/types/codeCli'
 
 /** Canonical acquisition facts for a Code CLI tool. */
 export interface CodeCliToolPreset {
@@ -139,6 +138,13 @@ export const CODE_CLI_TOOL_PRESETS = Object.freeze([
     executable: piCli.executable,
     skillFolderName: 'code-mate-pi',
     packageName: piCli.npmPackage,
+    install: 'npm'
+  }),
+  defineCodeCliTool({
+    id: CodeCli.OMP,
+    executable: 'omp',
+    skillFolderName: 'code-mate-omp',
+    packageName: '@oh-my-pi/pi-coding-agent',
     install: 'npm'
   }),
   defineCodeCliTool({

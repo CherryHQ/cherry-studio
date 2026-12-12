@@ -92,7 +92,7 @@ describe('paintingMappers', () => {
       files: [{ ...file, name: 'file-1.png', origin_name: 'file-1.png', path: '/tmp/file-1.png' }],
       // `inputFiles` are raw v2 `FileEntry[]` — the painting form passes them
       // through to canonicalGenerate which pre-fetches bytes via
-      // `window.api.file.binaryImage`. No FileMetadata adaption.
+      // the `file.read` route. No FileMetadata adaption.
       inputFiles: [
         {
           id: 'input-file-1',

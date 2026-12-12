@@ -32,6 +32,16 @@ describe('structured shell syntax', () => {
   it('decodes quoted assignment values', async () => {
     const result = await parseCommand(`DB="/a b/x.db" KEY='v' RAW=$HOME/x git status`, 'bash')
     expect(result.commands[0].assignments?.map(({ value }) => value)).toEqual(['DB=/a b/x.db', 'KEY=v', undefined])
+    expect(result.assignments).toEqual([])
+  })
+
+  it('collects standalone Bash and PowerShell assignment values without duplicating command arguments', async () => {
+    const bashResult = await parseCommand(`DB="/a b/x.db"; export EX='y'; ARR=("/a b/z.db")`, 'bash')
+    expect(bashResult.assignments.map(({ value }) => value)).toEqual(['DB=/a b/x.db', 'EX=y', '/a b/z.db'])
+
+    const psResult = await parseCommand(`$db = "/a b/x.sq\`lite"; $nested = "$(sqlite3 '/a b/y.db')"`, 'powershell')
+    expect(psResult.hasPowerShellAssignment).toBe(true)
+    expect(psResult.assignments.map(({ value }) => value)).toEqual(['/a b/x.sqlite', undefined])
   })
 
   it('records heredoc data independently from its consumer', async () => {

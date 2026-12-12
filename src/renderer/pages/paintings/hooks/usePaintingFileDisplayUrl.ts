@@ -16,13 +16,12 @@ const logger = loggerService.withContext('paintings/usePaintingFileDisplayUrl')
 export function usePaintingFileDisplayUrl(file: FileMetadata | undefined): string | undefined {
   const svg = isSvgPaintingFile(file)
   const fileId = file?.id
-  const fileName = file?.name
   const [svgUrl, setSvgUrl] = useState<{ fileId: string; url: string } | null>(null)
 
   useEffect(() => {
-    if (!svg || !fileId || !fileName) return
+    if (!svg || !fileId) return
     let active = true
-    readPaintingSvgSource({ id: fileId, name: fileName })
+    readPaintingSvgSource({ id: fileId })
       .then((source) => {
         if (active) setSvgUrl({ fileId, url: svgSourceToDataUrl(source) })
       })
@@ -30,7 +29,7 @@ export function usePaintingFileDisplayUrl(file: FileMetadata | undefined): strin
     return () => {
       active = false
     }
-  }, [fileId, fileName, svg])
+  }, [fileId, svg])
 
   if (!file) return undefined
   if (!svg) return getPaintingFileUrl(file)

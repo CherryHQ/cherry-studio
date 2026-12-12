@@ -106,6 +106,7 @@ export const CLI_TOOLS = [
   cliTool(CodeCli.QODER_CLI, 'code.cli_tools.qoder_cli'),
   cliTool(CodeCli.GITHUB_COPILOT_CLI, 'code.cli_tools.github_copilot_cli'),
   cliTool(CodeCli.PI, 'code.cli_tools.pi'),
+  cliTool(CodeCli.OMP, 'code.cli_tools.omp'),
   cliTool(CodeCli.HERMES, 'code.cli_tools.hermes'),
   cliTool(CodeCli.OPENCLAW, 'code.cli_tools.openclaw'),
   cliTool(CodeCli.DEEPSEEK_HARNESS, 'code.cli_tools.deepseek_harness'),
