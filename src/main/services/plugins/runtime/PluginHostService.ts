@@ -2,7 +2,13 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 
 import { application } from '@application'
-import { assertValidPluginId, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import {
+  assertValidPluginId,
+  type Disposable,
+  PluginError,
+  PluginErrorCode,
+  toDisposable
+} from '@cherrystudio/plugin-sdk'
 import type {
   EffectivePolicy,
   HostRpcBinding,
@@ -14,6 +20,7 @@ import type {
   SandboxInstance,
   SandboxSpec
 } from '@cherrystudio/sandbox/types'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { ProxyService } from '@main/services/proxy/ProxyService'
@@ -25,7 +32,18 @@ import {
   type CapabilityPersistCacheAdapter,
   CapabilityRouter
 } from './CapabilityRouter'
-import { PluginNetworkBroker, type PluginNetworkBrokerOptions } from './PluginNetworkBroker'
+import {
+  collectHostInternalLoopbackPorts,
+  createPreferenceTlsPolicyProvider,
+  type CustomCaFileInspection,
+  inspectCustomCaFile as inspectCustomCaFileFromBoundary,
+  type TlsPolicyProvider
+} from './hostBoundaryResolvers'
+import {
+  type PluginConnectionResolution,
+  PluginNetworkBroker,
+  type PluginNetworkBrokerOptions
+} from './PluginNetworkBroker'
 import { PluginStorageStore } from './PluginStorageStore'
 import { DEFAULT_TLS_TRUST_POLICY, type TlsTrustPolicy } from './pure/certValidation'
 import { toSanitizedPluginError } from './pure/errorMapping'
@@ -46,6 +64,22 @@ const EMPTY_POLICY: PluginPolicySnapshot = {
 export interface PluginHostLifecycleBridge {
   isGenerationActive(pluginId: string, generation: number): boolean
   onPluginCrashed(pluginId: string, generation: number, error: string, exitCode?: number): void
+}
+
+export type PluginConnectionResolver = (
+  pluginId: string,
+  connectionId: string
+) => Promise<PluginConnectionResolution | null> | PluginConnectionResolution | null
+
+export interface PluginConnectionSecretHeaderSpec {
+  readonly secretKey: string
+  readonly prefix?: string
+}
+
+export interface PluginConnectionRegistrationSpec {
+  readonly baseUrl: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly secretHeaders?: Readonly<Record<string, PluginConnectionSecretHeaderSpec>>
 }
 
 export interface PluginHostServiceOptions {
@@ -144,11 +178,15 @@ export class PluginHostService extends BaseService {
   readonly capabilityRouter: CapabilityRouter
 
   private readonly pluginPolicies = new Map<string, PluginPolicySnapshot>()
+  private readonly pluginConnections = new Map<string, Map<string, PluginConnectionRegistrationSpec>>()
+  private readonly connectionResolvers = new Set<PluginConnectionResolver>()
+  private readonly internalLoopbackPortProviders = new Set<() => Iterable<number>>()
   private readonly activeWorkerKeys = new Set<string>()
   private readonly dedicatedLeases = new Map<string, DedicatedLease>()
   private readonly idleTimeoutMs: number
 
   private lifecycleBridge: PluginHostLifecycleBridge | null = null
+  private tlsPolicyProvider: TlsPolicyProvider | null = null
   private bucket1Lease: Bucket1Lease | null = null
   private bucket1LaunchPromise: Promise<Bucket1Lease> | null = null
   private stopping = false
@@ -171,8 +209,8 @@ export class PluginHostService extends BaseService {
       resolvePluginPolicy: (pluginId) => ({
         grants: this.getPluginPolicy(pluginId).networkGrants
       }),
-      resolveConnection: options.resolveConnection,
-      getInternalLoopbackPorts: options.getInternalLoopbackPorts,
+      resolveConnection: (pluginId, connectionId) => this.resolveConnection(pluginId, connectionId),
+      getInternalLoopbackPorts: () => this.getInternalLoopbackPorts(),
       dnsLookupFn: options.dnsLookupFn
     })
 
@@ -188,10 +226,17 @@ export class PluginHostService extends BaseService {
 
   protected async onInit(): Promise<void> {
     this.stopping = false
+    if (!this.options.getTlsPolicy && !this.tlsPolicyProvider) {
+      this.tlsPolicyProvider = createPreferenceTlsPolicyProvider({
+        bundleOutputPath: this.resolveCustomCaBundlePath()
+      })
+    }
   }
 
   protected async onStop(): Promise<void> {
     this.stopping = true
+    this.tlsPolicyProvider?.dispose()
+    this.tlsPolicyProvider = null
     this.capabilityRouter.abortAll()
 
     const stopTasks: Promise<unknown>[] = []
@@ -240,6 +285,45 @@ export class PluginHostService extends BaseService {
   purgePluginData(pluginId: string): void {
     this.capabilityRouter.purgePlugin(pluginId)
     this.pluginPolicies.delete(pluginId)
+    this.pluginConnections.delete(pluginId)
+  }
+
+  /** Inspects and validates a user-selected PEM/CRT custom CA file before persisting its path. */
+  inspectCustomCaFile(filePath: string): CustomCaFileInspection {
+    return inspectCustomCaFileFromBoundary(filePath)
+  }
+
+  /** Registers an IoC resolver for dynamic plugin `connectionId` credentials and `baseUrl`. */
+  registerConnectionResolver(resolver: PluginConnectionResolver): Disposable {
+    this.connectionResolvers.add(resolver)
+    return toDisposable(() => {
+      this.connectionResolvers.delete(resolver)
+    })
+  }
+
+  /** Registers a host-managed connection entry whose `secretHeaders` resolve from `pluginStorageService` at dispatch. */
+  registerPluginConnection(pluginId: string, connectionId: string, spec: PluginConnectionRegistrationSpec): Disposable {
+    assertValidPluginId(pluginId)
+    let bucket = this.pluginConnections.get(pluginId)
+    if (!bucket) {
+      bucket = new Map()
+      this.pluginConnections.set(pluginId, bucket)
+    }
+    bucket.set(connectionId, spec)
+    return toDisposable(() => {
+      const current = this.pluginConnections.get(pluginId)
+      if (current?.get(connectionId) === spec) {
+        current.delete(connectionId)
+      }
+    })
+  }
+
+  /** Registers a provider reporting live host loopback ports that sandboxed plugins must never reach. */
+  registerInternalLoopbackPortsProvider(provider: () => Iterable<number>): Disposable {
+    this.internalLoopbackPortProviders.add(provider)
+    return toDisposable(() => {
+      this.internalLoopbackPortProviders.delete(provider)
+    })
   }
 
   isGenerationActive(pluginId: string, generation: number): boolean {
@@ -984,7 +1068,53 @@ export class PluginHostService extends BaseService {
   }
 
   private getTlsPolicy(): TlsTrustPolicy {
-    return this.options.getTlsPolicy?.() ?? DEFAULT_TLS_TRUST_POLICY
+    return this.options.getTlsPolicy?.() ?? this.tlsPolicyProvider?.getPolicy() ?? DEFAULT_TLS_TRUST_POLICY
+  }
+
+  private async resolveConnection(pluginId: string, connectionId: string): Promise<PluginConnectionResolution | null> {
+    if (this.options.resolveConnection) {
+      const resolved = await this.options.resolveConnection(pluginId, connectionId)
+      if (resolved) return resolved
+    }
+
+    for (const resolver of this.connectionResolvers) {
+      const resolved = await resolver(pluginId, connectionId)
+      if (resolved) return resolved
+    }
+
+    const spec = this.pluginConnections.get(pluginId)?.get(connectionId)
+    if (!spec) return null
+
+    const headers: Record<string, string> = { ...spec.headers }
+    if (spec.secretHeaders) {
+      for (const [headerName, secretSpec] of Object.entries(spec.secretHeaders)) {
+        const secretValue = pluginStorageService.getSecret(pluginId, secretSpec.secretKey)
+        if (!secretValue) return null
+        headers[headerName] = secretSpec.prefix ? `${secretSpec.prefix}${secretValue}` : secretValue
+      }
+    }
+
+    return {
+      baseUrl: spec.baseUrl,
+      headers
+    }
+  }
+
+  private getInternalLoopbackPorts(): ReadonlySet<number> {
+    if (this.options.getInternalLoopbackPorts) {
+      const provided = this.options.getInternalLoopbackPorts()
+      return provided instanceof Set ? provided : new Set(provided)
+    }
+    return collectHostInternalLoopbackPorts(this.internalLoopbackPortProviders)
+  }
+
+  private resolveCustomCaBundlePath(): string | undefined {
+    try {
+      const storageRoot = this.options.storageDir ?? application.getPath('feature.plugins.storage')
+      return path.join(storageRoot, '_host', 'custom-ca-bundle.pem')
+    } catch {
+      return undefined
+    }
   }
 
   private resolvePluginsRoot(): string {
