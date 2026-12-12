@@ -5,6 +5,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import readline from 'node:readline'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
@@ -20,6 +21,7 @@ import { readConversation } from '@main/ai/messages/readConversation'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { defangSystemReminderTags, sanitizeUntrustedText } from '@main/ai/untrustedContent'
+import { logFileOverlaps, parseLogFileName } from '@main/core/logger/logFileName'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { Message } from '@shared/data/types/message'
@@ -32,7 +34,7 @@ const BODY_LIMIT = 4 * 1024
 const ATTEMPT_MESSAGE_LIMIT = 300
 const PART_TEXT_LIMIT = 500
 const LOG_LINE_LIMIT = 1000
-const LOG_FILES_SCANNED = 4
+const DAY_MS = 24 * 60 * 60 * 1000
 /** Upper bound on one tool result, so a long conversation cannot flood the doctor's context. */
 const OUTPUT_LIMIT = 16 * 1024
 /** Request-body keys that carry conversation content; only their counts and roles reach the model. */
@@ -215,24 +217,35 @@ function truncateStrings(value: unknown): unknown {
   return value
 }
 
+/** Every shard of the incident's day and the next one, or of the newest day once the message is gone. */
+function incidentLogFiles(incident: DoctorAgentIncident, logsDir: string): string[] {
+  const files = fs.readdirSync(logsDir).flatMap((name) => {
+    const logFile = parseLogFileName(name)
+    return logFile ? [{ name, logFile }] : []
+  })
+  const createdAt = Date.parse(readIncidentMessage(incident)?.createdAt ?? '')
+  if (Number.isNaN(createdAt)) {
+    const newestDay = files.reduce((day, { logFile }) => (logFile.date > day ? logFile.date : day), '')
+    return files.filter(({ logFile }) => logFile.date === newestDay).map(({ name }) => name)
+  }
+  return files.filter(({ logFile }) => logFileOverlaps(logFile, createdAt, createdAt + DAY_MS)).map(({ name }) => name)
+}
+
 /**
- * App log entries (oldest first) that name this conversation, from the most recent log files. Entries stay
+ * App log entries (oldest first) that name this conversation, from the log files of the incident's day. Entries stay
  * parsed: text redaction on a raw JSON line treats a leading `agentSessionId` key as a secret and eats the line.
  */
-export function incidentLogs(incident: DoctorAgentIncident, limit: number): unknown {
+export async function incidentLogs(incident: DoctorAgentIncident, limit: number): Promise<unknown> {
   const ids = new Set([incident.topicId, conversationIdOf(incident.topicId)])
   const logsDir = application.getPath('app.logs')
-  const files = fs.existsSync(logsDir)
-    ? fs
-        .readdirSync(logsDir)
-        .filter((name) => name.endsWith('.log'))
-        .map((name) => ({ name, mtime: fs.statSync(path.join(logsDir, name)).mtimeMs }))
-        .sort((a, b) => b.mtime - a.mtime)
-        .slice(0, LOG_FILES_SCANNED)
-    : []
+  const files = fs.existsSync(logsDir) ? incidentLogFiles(incident, logsDir) : []
   const matches: Record<string, unknown>[] = []
   for (const file of files) {
-    for (const line of fs.readFileSync(path.join(logsDir, file.name), 'utf-8').split('\n')) {
+    const lines = readline.createInterface({
+      input: fs.createReadStream(path.join(logsDir, file), 'utf-8'),
+      crlfDelay: Infinity
+    })
+    for await (const line of lines) {
       if (!line.startsWith('{')) continue
       let entry: Record<string, unknown>
       try {
@@ -242,7 +255,7 @@ export function incidentLogs(incident: DoctorAgentIncident, limit: number): unkn
       }
       if (![entry.topicId, entry.sessionId, entry.agentSessionId].some((id) => typeof id === 'string' && ids.has(id)))
         continue
-      matches.push({ file: file.name, ...(truncateStrings(entry) as Record<string, unknown>) })
+      matches.push({ file, ...(truncateStrings(entry) as Record<string, unknown>) })
     }
   }
   matches.sort((a, b) => String(a.timestamp ?? '').localeCompare(String(b.timestamp ?? '')))
