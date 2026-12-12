@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { parseLogFileName } from '@main/core/logger/logFileName'
 import { isSameOrInside } from '@main/utils/file'
 import type { CacheCleanupGroupResult, CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
 
@@ -38,8 +39,6 @@ function ageInDays(name: string): number | null {
 }
 
 function isRemovable(name: string, minAgeDays: number): boolean {
-  if (!LOG_FILE_PATTERN.test(name)) return false
-
   const age = ageInDays(name)
   // Undated leftovers have no age to weigh against a retention window, so only the
   // manual sweep takes them. Today's files stay open in the rotating transports:
@@ -71,6 +70,8 @@ async function collectLogTargets(minAgeDays: number): Promise<{
       .filter(
         (entry) =>
           entry.isFile() &&
+          (LOG_FILE_PATTERN.test(entry.name) ||
+            (entry.parentPath === logsDir && parseLogFileName(entry.name)?.instanceId !== undefined)) &&
           isRemovable(entry.name, minAgeDays) &&
           !(miniAppLogsDir && isSameOrInside(entry.parentPath, miniAppLogsDir))
       )

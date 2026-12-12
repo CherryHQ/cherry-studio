@@ -24,6 +24,7 @@ import {
   UpdateAgentToolInputSchema
 } from '@main/ai/agents/agentConfigToolSchemas'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
+import { logInstanceId, parseLogFileName } from '@main/core/logger/logFileName'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
@@ -444,6 +445,14 @@ async function diagnoseDoctor(tier: DoctorRunTier): Promise<CallToolResult> {
   return jsonResult(projectDoctorReport(outcome.report, 'upload'))
 }
 
+function recentLogFiles(logsDir: string) {
+  return fs
+    .readdirSync(logsDir)
+    .filter((name) => (app.isPackaged ? parseLogFileName(name)?.instanceId === logInstanceId : name.endsWith('.log')))
+    .map((name) => ({ name, mtime: fs.statSync(path.join(logsDir, name)).mtime.getTime() }))
+    .sort((a, b) => b.mtime - a.mtime)
+}
+
 function diagnoseLogs(requestedLines?: number): CallToolResult {
   const maxLines = 500
   const lines = Math.min(Math.max(requestedLines || 50, 1), maxLines)
@@ -452,15 +461,7 @@ function diagnoseLogs(requestedLines?: number): CallToolResult {
     const logsDir = application.getPath('app.logs')
     if (!fs.existsSync(logsDir)) return textResult(`Logs directory not found: ${logsDir}`, true)
 
-    // Find the most recent .log file
-    const logFiles = fs
-      .readdirSync(logsDir)
-      .filter((f) => f.endsWith('.log'))
-      .map((f) => ({
-        name: f,
-        mtime: fs.statSync(path.join(logsDir, f)).mtime.getTime()
-      }))
-      .sort((a, b) => b.mtime - a.mtime)
+    const logFiles = recentLogFiles(logsDir)
 
     if (logFiles.length === 0) return textResult('No log files found', true)
 
@@ -484,11 +485,7 @@ function diagnoseErrors(requestedLines?: number): CallToolResult {
     const logsDir = application.getPath('app.logs')
     if (!fs.existsSync(logsDir)) return textResult('Logs directory not found', true)
 
-    const logFiles = fs
-      .readdirSync(logsDir)
-      .filter((f) => f.endsWith('.log'))
-      .map((f) => ({ name: f, mtime: fs.statSync(path.join(logsDir, f)).mtime.getTime() }))
-      .sort((a, b) => b.mtime - a.mtime)
+    const logFiles = recentLogFiles(logsDir)
 
     if (logFiles.length === 0) return textResult('No log files found', true)
 

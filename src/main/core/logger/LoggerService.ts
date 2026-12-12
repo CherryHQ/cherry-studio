@@ -16,6 +16,8 @@ import type { LogContextData, LogLevel, LogSourceWithContext } from '@shared/typ
 import { LEVEL, LEVEL_MAP, MAX_LOG_RETENTION_DAYS } from '@shared/types/logger'
 import { redactSecretText } from '@shared/utils/redaction'
 
+import { logFileTemplate } from './logFileName'
+
 const ANSICOLORS = {
   RED: '\x1b[31m',
   GREEN: '\x1b[32m',
@@ -165,14 +167,18 @@ export class LoggerService {
 
     // Configure transports based on environment
     const transports: winston.transport[] = []
+    const rotation = {
+      datePattern: 'YYYY-MM-DD',
+      maxSize: '10m',
+      // The directory sweep covers all packaged startups with a single retention policy.
+      ...(app.isPackaged ? {} : { maxFiles: `${MAX_LOG_RETENTION_DAYS}d` })
+    }
 
     // Daily rotate file transport for general logs
     transports.push(
       new DailyRotateFile({
-        filename: path.join(this.logsDir, 'app.%DATE%.log'),
-        datePattern: 'YYYY-MM-DD',
-        maxSize: '10m',
-        maxFiles: `${MAX_LOG_RETENTION_DAYS}d`
+        filename: path.join(this.logsDir, logFileTemplate('app', app.isPackaged)),
+        ...rotation
       })
     )
 
@@ -180,10 +186,8 @@ export class LoggerService {
     transports.push(
       new DailyRotateFile({
         level: 'warn',
-        filename: path.join(this.logsDir, 'app-error.%DATE%.log'),
-        datePattern: 'YYYY-MM-DD',
-        maxSize: '10m',
-        maxFiles: `${MAX_LOG_RETENTION_DAYS}d`
+        filename: path.join(this.logsDir, logFileTemplate('app-error', app.isPackaged)),
+        ...rotation
       })
     )
 

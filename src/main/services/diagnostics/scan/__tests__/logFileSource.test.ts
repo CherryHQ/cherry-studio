@@ -261,6 +261,34 @@ describe('collectErrorLogRecords', () => {
     expect(scan.records.map((record) => record.message)).toEqual(['shard.0', 'shard.2', 'shard.10'])
   })
 
+  it('reads both generations of warning logs in the window and orders packaged shards numerically', async () => {
+    const prefix = 'app-error.2026-08-20'
+    const files = [
+      [`${prefix}.log.1`, 'legacy'],
+      [`${prefix}.p100-1000.jsonl`, 'previous startup'],
+      [`${prefix}.p200-2000.jsonl.10`, 'current shard 10'],
+      [`${prefix}.p200-2000.jsonl.2`, 'current shard 2'],
+      ['app.2026-08-20.p200-2000.jsonl', 'general log'],
+      ['app-error.2026-08-19.p100-1000.jsonl', 'outside file range'],
+      [`${prefix}.unrelated.jsonl`, 'unrelated']
+    ]
+    for (const [name, message] of files) {
+      await writeFile(
+        path.join(logsDir, name),
+        logLine({ timestamp: localTimestamp(now - 1_000), level: 'warn', message })
+      )
+    }
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    expect(scan.records.map((record) => record.message)).toEqual([
+      'legacy',
+      'previous startup',
+      'current shard 2',
+      'current shard 10'
+    ])
+  })
+
   it('keeps reading newer shards after an older one fills the cap', async () => {
     const inRange = now - 5 * 60 * 1_000
     let older = ''
@@ -279,5 +307,28 @@ describe('collectErrorLogRecords', () => {
     expect(scan.records).toHaveLength(MAX_SCAN_RECORDS)
     expect(scan.records.at(-1)?.message).toBe('newest')
     expect(scan.records[0].message).toBe('old 1')
+  })
+
+  it('keeps the newest record when an older instance fills the cap after it', async () => {
+    const newest = 'app-error.2026-08-20.p100-2000.jsonl'
+    const older = 'app-error.2026-08-20.p200-1000.jsonl'
+    await writeFile(
+      path.join(logsDir, newest),
+      logLine({ timestamp: localTimestamp(now), level: 'error', message: 'newest' })
+    )
+    await writeFile(
+      path.join(logsDir, older),
+      logLine({ timestamp: localTimestamp(now - 2_000), level: 'error', message: 'oldest' }) +
+        logLine({ timestamp: localTimestamp(now - 1_000), level: 'error', message: 'older' }).repeat(
+          MAX_SCAN_RECORDS - 1
+        )
+    )
+
+    const scan = await collectErrorLogRecords(logsDir, range)
+
+    expect(scan.truncated).toBe(true)
+    expect(scan.records).toHaveLength(MAX_SCAN_RECORDS)
+    expect(scan.records[0]).toMatchObject({ message: 'newest', source: { file: newest, line: 1 } })
+    expect(scan.records.some((record) => record.message === 'oldest')).toBe(false)
   })
 })

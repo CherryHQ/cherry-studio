@@ -2,7 +2,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { app } from 'electron'
+import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+
+import { logInstanceId } from '@main/core/logger/logFileName'
 
 const logsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-incident-logs-'))
 afterAll(() => fs.rmSync(logsDir, { recursive: true, force: true }))
@@ -193,10 +196,9 @@ describe('incidentLogs', () => {
       },
       { message: 'unrelated', sessionId: 'session-2', timestamp: '2026-10-09 00:00:04' }
     ]
-    fs.writeFileSync(
-      path.join(logsDir, 'app.2026-10-09.log'),
-      ['not json', ...lines.map((line) => JSON.stringify(line))].join('\n')
-    )
+    const file = path.join(logsDir, 'app.2026-10-09.log')
+    onTestFinished(() => fs.rmSync(file, { force: true }))
+    fs.writeFileSync(file, ['not json', ...lines.map((line) => JSON.stringify(line))].join('\n'))
     const result = incidentLogs(incident, 100) as { count: number; entries: Record<string, unknown>[] }
     expect(result.count).toBe(3)
     expect(result.entries.at(-1)).toMatchObject({
@@ -207,6 +209,35 @@ describe('incidentLogs', () => {
     const serialized = JSON.stringify(result)
     expect(serialized).not.toContain('unrelated')
     expect(serialized).not.toContain(KEY)
+  })
+
+  it('prioritizes current startup evidence and fills the remaining four-file budget by modification time', () => {
+    Object.assign(app, { isPackaged: true })
+    const files = [
+      [`app-error.2026-10-10.${logInstanceId}.jsonl.2`, 'current', 'session-1', 100],
+      ['app.2026-10-10.p1-1.jsonl', 'other-session', 'session-2', 500],
+      ['app.2026-10-10.p1-1.jsonl.2', 'history', 'session-1', 400],
+      ['app.2026-10-10.log.1', 'legacy', 'old-session', 300],
+      ['app.2026-10-08.log', 'outside-file-budget', 'session-1', 200]
+    ] as const
+    onTestFinished(() => {
+      Object.assign(app, { isPackaged: false })
+      for (const [name] of files) fs.rmSync(path.join(logsDir, name), { force: true })
+    })
+    for (const [name, message, sessionId, mtime] of files) {
+      const file = path.join(logsDir, name)
+      fs.writeFileSync(file, JSON.stringify({ message, sessionId, timestamp: new Date(mtime * 1_000).toISOString() }))
+      fs.utimesSync(file, mtime, mtime)
+    }
+
+    expect(incidentLogs(incident, 100)).toMatchObject({
+      count: 2,
+      entries: [{ message: 'current' }, { message: 'history' }]
+    })
+    expect(incidentLogs({ ...incident, topicId: 'agent-session:old-session' }, 100)).toMatchObject({
+      count: 1,
+      entries: [{ message: 'legacy' }]
+    })
   })
 })
 

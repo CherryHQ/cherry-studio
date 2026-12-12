@@ -1,8 +1,12 @@
+import { once } from 'node:events'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { Writable } from 'node:stream'
 
 import { APICallError, RetryError } from 'ai'
-import { ipcMain } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { app, ipcMain } from 'electron'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import winston from 'winston'
 
 import { IpcChannel } from '@shared/IpcChannel'
@@ -15,13 +19,17 @@ const tmpLogsDir = vi.hoisted(() => {
   return mkdtempSync(join(tmpdir(), 'logger-service-test-')) as string
 })
 
-const flags = vi.hoisted(() => ({ dev: false }))
+const flags = vi.hoisted(() => ({ dev: false, logsDir: '' }))
 
 // the global setup mocks '@logger' (this very file) and winston — undo both to test the real implementation
 vi.unmock('@logger')
 vi.unmock('winston')
 vi.unmock('winston-daily-rotate-file')
-vi.mock('@main/core/paths/constants', () => ({ LOGS_DIR: tmpLogsDir }))
+vi.mock('@main/core/paths/constants', () => ({
+  get LOGS_DIR() {
+    return flags.logsDir || tmpLogsDir
+  }
+}))
 vi.mock('@main/core/platform', () => ({
   get isDev() {
     return flags.dev
@@ -54,6 +62,102 @@ async function loadLogger() {
   }
   return { loggerService, lines, readLine }
 }
+
+describe('LoggerService rotating files', () => {
+  // file-stream-rotator decides whether an unnumbered first shard exists. When date and size
+  // rotation coincide, a new day can begin at .1. These startup cases stay within one day.
+  const date = '2026-08-20'
+  const firstStart = Date.parse(`${date}T12:00:00`)
+
+  async function writeStartup(startMs: number, marker: string) {
+    vi.resetModules()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(startMs)
+    try {
+      const { loggerService } = await import('../LoggerService')
+      const base = loggerService.getBaseLogger()
+      const finished = once(base, 'finish')
+      loggerService.info(`info-${marker}`)
+      loggerService.warn(`warn-${marker}`)
+      loggerService.finish()
+      await finished
+    } finally {
+      clock.mockRestore()
+    }
+  }
+
+  beforeEach(async () => {
+    flags.logsDir = await mkdtemp(path.join(tmpdir(), 'logger-rotating-test-'))
+    const logsDir = flags.logsDir
+    onTestFinished(async () => {
+      flags.logsDir = ''
+      Object.assign(app, { isPackaged: false })
+      await rm(logsDir, { recursive: true, force: true })
+    })
+  })
+
+  it('isolates packaged startups in the same root and shares the ID between transports without an audit', async () => {
+    Object.assign(app, { isPackaged: true })
+    await writeStartup(firstStart, 'first-start')
+    await writeStartup(firstStart + 1, 'second-start')
+
+    const startups = [
+      [firstStart, 'first-start', 'second-start'],
+      [firstStart + 1, 'second-start', 'first-start']
+    ] as const
+    const files = startups.flatMap(([start, marker, other]) =>
+      ['app', 'app-error'].map((kind) => ({
+        name: `${kind}.${date}.p${process.pid}-${start}.jsonl`,
+        kind,
+        marker,
+        other
+      }))
+    )
+    const expectedNames = files.map(({ name }) => name).sort()
+    await expect
+      .poll(async () => {
+        const names = await readdir(flags.logsDir)
+        for (const { name, marker, kind } of files) {
+          const content = names.includes(name) ? await readFile(path.join(flags.logsDir, name), 'utf8') : ''
+          if (!content.includes(`warn-${marker}`) || (kind === 'app' && !content.includes(`info-${marker}`))) {
+            return { expectedNames, actualNames: names, waitingFor: name }
+          }
+        }
+        return undefined
+      })
+      .toBeUndefined()
+
+    expect((await readdir(flags.logsDir)).sort()).toEqual(expectedNames)
+    for (const { name, kind, marker, other } of files) {
+      const content = await readFile(path.join(flags.logsDir, name), 'utf8')
+      expect(content).not.toContain(other)
+      if (kind === 'app-error') expect(content).not.toContain(`info-${marker}`)
+    }
+  })
+
+  it('keeps the development log filenames and audit files', async () => {
+    await writeStartup(firstStart, 'dev-start')
+
+    const expectedFiles = [`app-error.${date}.log`, `app.${date}.log`]
+    await expect
+      .poll(async () => {
+        const names = await readdir(flags.logsDir)
+        for (const name of expectedFiles) {
+          const content = names.includes(name) ? await readFile(path.join(flags.logsDir, name), 'utf8') : ''
+          if (!content.includes('warn-dev-start')) return { expectedFiles, actualNames: names, waitingFor: name }
+        }
+        return undefined
+      })
+      .toBeUndefined()
+    const names = await readdir(flags.logsDir)
+    expect(names.filter((name) => name.endsWith('.log')).sort(), `Directory: ${names.join(', ')}`).toEqual(
+      expectedFiles
+    )
+    expect(
+      names.filter((name) => name.endsWith('-audit.json')),
+      `Expected two -audit.json files in ${names.join(', ')}`
+    ).toHaveLength(2)
+  })
+})
 
 describe('LoggerService file output', () => {
   beforeEach(() => {

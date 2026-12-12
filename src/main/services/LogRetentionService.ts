@@ -10,9 +10,8 @@ const logger = loggerService.withContext('LogRetentionService')
 const SWEEP_INTERVAL_MS = 12 * 60 * 60 * 1000
 
 /**
- * Enforces the user's log retention window over the whole logs directory. The
- * rotating transports keep their own generous `maxFiles` cap purely as a backstop;
- * the retention the user sees is this sweep.
+ * Enforces the user's log retention window across the whole logs directory.
+ * Development transports also use a `maxFiles` backstop.
  */
 @Injectable('LogRetentionService')
 @ServicePhase(Phase.WhenReady)

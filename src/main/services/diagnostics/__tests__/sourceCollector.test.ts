@@ -89,6 +89,35 @@ describe('diagnostic source collection', () => {
     expect(await readFile(stagedPath, 'utf8')).toBe(recentLog)
   })
 
+  it('keeps each legacy and packaged log basename when collecting a time window', async () => {
+    const now = new Date(2026, 9, 9, 12).getTime()
+    const range = { fromMs: now - 60_000, toMs: now }
+    const included = [
+      'app.2026-10-09.log.2',
+      'app.2026-10-09.p100-1000.jsonl',
+      'app-error.2026-10-09.p200-2000.jsonl.10'
+    ]
+    const line = (timestamp: number, message: string) =>
+      `${JSON.stringify({ timestamp: new Date(timestamp).toISOString(), message })}\n`
+    const old = line(now - 120_000, 'outside record range')
+    const recent = (name: string) => line(now - 1_000, name)
+    for (const name of [...included, 'app.2026-10-08.p100-1000.jsonl.1', 'unrelated.jsonl']) {
+      await writeFile(path.join(logsDir, name), old + recent(name))
+    }
+
+    const collection = await collectDiagnosticSources(range, ALL_SOURCES)
+
+    expect(collection.logs.map((candidate) => candidate.archiveName).sort()).toEqual(
+      included.map((name) => `logs/${name}`).sort()
+    )
+    for (const candidate of collection.logs) {
+      const name = path.basename(candidate.archiveName)
+      const stagedPath = path.join(tempDir, name) as AbsoluteFilePath
+      await stageSourceCandidate(candidate, range, stagedPath)
+      expect(await readFile(stagedPath, 'utf8')).toBe(recent(name))
+    }
+  })
+
   it('ignores trace files that are still being written', async () => {
     const now = Date.now()
     const topicDir = path.join(tracesDir, 'topic')
