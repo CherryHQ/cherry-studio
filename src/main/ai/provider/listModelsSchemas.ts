@@ -36,6 +36,45 @@ export const OpenAIModelsResponseSchema = z
     }
   })
 
+// === IteraCompute (OpenAI-compatible with model_disclosure.request_contract.gateway_endpoints) ===
+
+const IteraComputeModelSchema = OpenAIModelSchema.extend({
+  model_disclosure: z
+    .looseObject({
+      request_contract: z
+        .looseObject({
+          gateway_endpoints: z
+            .array(z.string())
+            .nullable()
+            .optional()
+            .transform((v) => v ?? undefined)
+        })
+        .nullable()
+        .optional()
+    })
+    .nullable()
+    .optional()
+})
+
+export const IteraComputeModelsResponseSchema = z
+  .object({
+    data: z.array(
+      z.unknown().transform((model) => {
+        const parsed = IteraComputeModelSchema.safeParse(model)
+        return parsed.success ? parsed.data : undefined
+      })
+    ),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter((model): model is z.output<typeof IteraComputeModelSchema> => model !== undefined)
+    return {
+      ...response,
+      data,
+      skippedModelCount: response.data.length - data.length
+    }
+  })
+
 // === Poe (OpenAI-compatible with declared endpoint paths) ===
 
 const PoeModelSchema = OpenAIModelSchema.extend({

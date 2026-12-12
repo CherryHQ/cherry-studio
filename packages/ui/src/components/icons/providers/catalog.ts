@@ -5,9 +5,10 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Total icons: 177
  */
 import { type CompoundIcon } from '../types'
+import { IteracomputeIcon } from './iteracompute/iteracompute'
 import { MinTop3Icon } from './3min-top'
 import { Ai302Icon } from './302ai'
 import { AbacusIcon } from './abacus'
@@ -265,6 +266,7 @@ export const PROVIDER_ICON_CATALOG = {
   inflection: InflectionIcon,
   intel: IntelIcon,
   internlm: InternlmIcon,
+  iteracompute: IteracomputeIcon,
   jimeng: JimengIcon,
   jina: JinaIcon,
   kling: KlingIcon,

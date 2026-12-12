@@ -2999,7 +2999,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "IteraCompute - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.iteracompute.com/v1"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.iteracompute.com/v1",
+          "modelsApiUrls": {
+            "default": "https://api.iteracompute.com/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://api.iteracompute.com/v1"
+        }
+      },
+      "id": "iteracompute",
+      "metadata": {
+        "website": {
+          "apiKey": "https://iteracompute.com/",
+          "docs": "https://iteracompute.com/models/",
+          "models": "https://iteracompute.com/models/",
+          "official": "https://iteracompute.com"
+        }
+      },
+      "name": "IteraCompute"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "af2a1e1bbde55b1b"
 }
