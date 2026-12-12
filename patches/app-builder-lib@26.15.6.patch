@@ -204,3 +204,17 @@ index 6244b8c..34e1b8c 100644
          const cscInfo = await this.cscInfo.value;
          if (cscInfo) {
              let logInfo = {
+diff --git a/templates/nsis/assistedInstaller.nsh b/templates/nsis/assistedInstaller.nsh
+--- a/templates/nsis/assistedInstaller.nsh
++++ b/templates/nsis/assistedInstaller.nsh
+@@ -32,6 +32,10 @@
+     # sanitize the MUI_PAGE_DIRECTORY result to make sure it has a application name sub-folder
+     Function instFilesPre
++      # Updates already carry the selected installation path.
++      ${If} ${isUpdated}
++        Return
++      ${EndIf}
+       ${StrContains} $0 "${APP_FILENAME}" $INSTDIR
+       ${If} $0 == ""
+         StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
+       ${endIf}
