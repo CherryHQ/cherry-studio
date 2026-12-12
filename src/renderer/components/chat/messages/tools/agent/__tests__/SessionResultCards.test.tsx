@@ -20,6 +20,9 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
       ({
+        'agent.session_delivery.status.failed': 'Failed',
+        'common.retry': 'Retry',
+        'message.tools.error': 'Error',
         'message.tools.sessionCreate.created': 'Session created',
         'message.tools.sessionCreate.open': 'Open session',
         'message.tools.sessionCreate.untitled': 'Untitled session',
@@ -183,5 +186,55 @@ describe('SessionResultCards', () => {
       result.resolve({ status: 'unavailable' })
     })
     expect(screen.queryByRole('button', { name: /Open session/ })).not.toBeInTheDocument()
+  })
+
+  it('shows a live failure and retries a failed send delivery', async () => {
+    const user = userEvent.setup()
+    const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (route, input) => {
+      if (route === 'ai.agent.session.delivery.read') {
+        expect(input).toEqual({ senderSessionId: 'session-a', requestId: 'request-1' })
+        return {
+          requestId: 'request-1',
+          senderSessionId: 'session-a',
+          targetSessionId: 'session-build',
+          terminal: true,
+          delivery: {
+            version: 1,
+            sender: { agentId: 'agent-a', sessionId: 'session-a' },
+            receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+            replyPolicy: 'none',
+            sourceMessageId: null,
+            outcome: 'failed',
+            error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no model configured' },
+            statusAt: new Date().toISOString(),
+            status: 'failed',
+            inReplyTo: null,
+            turnRef: null
+          }
+        } as never
+      }
+      if (route === 'ai.tool.get_result') return { status: 'unavailable' } as never
+      return undefined as never
+    })
+    renderCards([
+      toolResponse('session_send', {
+        ok: true,
+        requestId: 'request-1',
+        status: 'accepted',
+        delivery: {
+          sender: { agentId: 'agent-a', sessionId: 'session-a' },
+          receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+          receiverSnapshot: { agentName: 'Builder', sessionName: 'Build session' }
+        }
+      })
+    ])
+
+    expect(await screen.findByText('Target agent has no model configured')).toBeInTheDocument()
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(request).toHaveBeenCalledWith('ai.agent.session.delivery.retry', {
+      sessionId: 'session-build',
+      requestId: 'request-1'
+    })
   })
 })

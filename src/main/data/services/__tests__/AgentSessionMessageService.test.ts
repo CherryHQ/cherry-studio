@@ -2324,6 +2324,66 @@ describe('AgentSessionMessageService', () => {
         error: { code: 'TARGET_AGENT_DELETED' }
       })
     })
+
+    it('reads a sender delivery snapshot by sender session and request', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+
+      const snapshot = agentSessionMessageService.readSessionDelivery('sender', request.id)
+      expect(snapshot).toMatchObject({
+        requestId: request.id,
+        senderSessionId: 'sender',
+        targetSessionId: 'target',
+        terminal: false,
+        delivery: { status: 'accepted' }
+      })
+
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      const failed = agentSessionMessageService.readSessionDelivery('sender', request.id)
+      expect(failed).toMatchObject({
+        terminal: true,
+        delivery: { status: 'failed', outcome: 'failed', error: { code: 'TARGET_UNAVAILABLE' } }
+      })
+    })
+
+    it('retries a failed delivery back to accepted without duplicating history', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      expect(agentSessionMessageService.listRecoverableSessionDeliveries('target')).toEqual([])
+
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+      expect(retried.delivery).toMatchObject({ status: 'accepted', outcome: null, error: null })
+      expect(agentSessionMessageService.listRecoverableSessionDeliveries('target').map((m) => m.id)).toEqual([
+        request.id
+      ])
+      const snapshot = agentSessionMessageService.readSessionDelivery('sender', request.id)
+      expect(snapshot.terminal).toBe(false)
+    })
   })
 
   describe('findCrashOrphanedAssistantMessages + resolveCrashOrphanedMessages (boot reconcile)', () => {

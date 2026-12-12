@@ -112,6 +112,17 @@ export class AgentSessionDeliveryService extends BaseService {
     return created
   }
 
+  readDelivery(senderSessionId: string, requestId: string) {
+    return agentSessionMessageService.readSessionDelivery(senderSessionId, requestId)
+  }
+
+  retryDelivery(sessionId: string, requestId: string): AgentSessionMessageEntity {
+    this.assertWritesAvailable()
+    const retried = agentSessionMessageService.retrySessionDelivery(sessionId, requestId)
+    this.kick(retried.sessionId)
+    return retried
+  }
+
   kick(sessionId?: string): void {
     if (this.isShuttingDown) return
     if (this.isWriteQuiesced) {

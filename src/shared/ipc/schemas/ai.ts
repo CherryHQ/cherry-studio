@@ -6,7 +6,7 @@ import { imageParamsSchema } from '@cherrystudio/provider-registry'
 import type { AgentAttachmentSelection } from '@cherrystudio/remote-protocol/agent'
 import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput'
 import { agentImportSnapshotSchema, type AgentImportSnapshot } from '@shared/ai/agentImport'
-import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
+import type { AgentDelegationSnapshot, AgentSessionSendDeliverySnapshot } from '@shared/ai/agentSessionDelivery'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
 import type { ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import {
@@ -337,6 +337,14 @@ export const aiRequestSchemas = {
       updatedInput: z.record(z.string(), z.unknown()).optional()
     }),
     output: z.boolean()
+  }),
+  'ai.agent.session.delivery.read': defineRoute({
+    input: z.strictObject({ senderSessionId: z.string().min(1), requestId: z.string().min(1) }),
+    output: z.custom<AgentSessionSendDeliverySnapshot>()
+  }),
+  'ai.agent.session.delivery.retry': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), requestId: z.string().min(1) }),
+    output: z.void()
   }),
   'ai.agent.session.predict_prompt': defineRoute({
     input: z.union([

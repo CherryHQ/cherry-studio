@@ -1,7 +1,10 @@
 import { Send } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
-import { Badge } from '@cherrystudio/ui'
+import { Badge, Button } from '@cherrystudio/ui'
+import { ipcApi } from '@renderer/ipc'
 import { SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 
 import type { ToolInput, ToolOutput } from '../shared/agentToolTypes'
@@ -43,6 +46,21 @@ export function SessionSendTool({
   const { t } = useTranslation()
   const sessionInput = getInput(input)
   const result = parseSessionSendResult(output)
+  const [retrying, setRetrying] = useState(false)
+  const [retryError, setRetryError] = useState<string>()
+  const senderSessionId = result?.delivery?.sender?.sessionId
+  const requestId = result?.requestId
+  const targetSessionId = result?.delivery?.receiver?.sessionId
+  const { data: liveDelivery, mutate: mutateDelivery } = useSWR(
+    senderSessionId && requestId ? ['agent-session-delivery', senderSessionId, requestId] : null,
+    () =>
+      ipcApi.request('ai.agent.session.delivery.read', { senderSessionId: senderSessionId!, requestId: requestId! }),
+    { refreshInterval: (snapshot) => (snapshot?.terminal ? 0 : 1000) }
+  )
+  const liveStatus = liveDelivery?.delivery.status ?? result?.status
+  const liveFailed = liveStatus === 'failed' || liveDelivery?.delivery.outcome === 'failed'
+  const liveErrorMessage = liveFailed ? liveDelivery?.delivery.error?.message : undefined
+  const retryTargetSessionId = liveDelivery?.targetSessionId ?? targetSessionId
   const targetSessionName = result
     ? result.delivery?.receiverSnapshot?.sessionName?.trim() || t('message.tools.sessionCreate.untitled')
     : undefined
@@ -50,14 +68,31 @@ export function SessionSendTool({
   const targetLabel = [targetAgentName, targetSessionName].filter(Boolean).join(' / ')
   const message = sessionInput.message?.trim()
   const errorText = hasError ? extractToolErrorText(output) : undefined
-  const deliveryStatus = result?.status ? getSessionDeliveryStatus(result.status, t) : undefined
+  const deliveryStatus = liveStatus ? getSessionDeliveryStatus(liveStatus, t) : undefined
   const actionLabel = isStreaming
     ? t('message.tools.sessionSend.sending')
     : status === 'cancelled'
       ? t('message.tools.cancelled')
-      : hasError || status === 'error'
+      : hasError || status === 'error' || liveFailed
         ? t('message.tools.error')
         : t('message.tools.sessionSend.sent')
+
+  const retry = async () => {
+    if (!retryTargetSessionId || !requestId || retrying) return
+    setRetrying(true)
+    setRetryError(undefined)
+    try {
+      await ipcApi.request('ai.agent.session.delivery.retry', {
+        sessionId: retryTargetSessionId,
+        requestId
+      })
+      await mutateDelivery()
+    } catch (cause) {
+      setRetryError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   return {
     key: SESSION_SEND_TOOL_NAME,
@@ -96,14 +131,36 @@ export function SessionSendTool({
             ) : null}
           </div>
           {deliveryStatus ? (
-            <Badge
-              variant="outline"
-              className={`h-5 shrink-0 px-2 py-0 font-medium text-[11px] ${deliveryStatus.className}`}>
-              {deliveryStatus.label}
-            </Badge>
+            <div className="flex shrink-0 flex-col items-end gap-2">
+              <Badge
+                variant="outline"
+                className={`h-5 shrink-0 px-2 py-0 font-medium text-[11px] ${deliveryStatus.className}`}>
+                {deliveryStatus.label}
+              </Badge>
+              {liveFailed && retryTargetSessionId ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-2 text-xs"
+                  disabled={retrying}
+                  onClick={() => void retry()}>
+                  {t('common.retry')}
+                </Button>
+              ) : null}
+            </div>
           ) : null}
         </div>
 
+        {liveErrorMessage ? (
+          <div className="mt-3 rounded-md border border-error-border bg-error-subtle px-2.5 py-2 text-error-subtle-foreground text-xs">
+            {liveErrorMessage}
+          </div>
+        ) : null}
+        {retryError && !liveErrorMessage ? (
+          <div role="alert" className="mt-3 text-error text-xs">
+            {retryError}
+          </div>
+        ) : null}
         {errorText ? (
           <div className="mt-3 rounded-md border border-error-border bg-error-subtle px-2.5 py-2 text-error-subtle-foreground text-xs">
             {errorText}

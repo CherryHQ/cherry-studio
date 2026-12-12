@@ -7,9 +7,11 @@ import { useTranslation } from 'react-i18next'
 import { Badge, Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import HorizontalScrollContainer from '@renderer/components/HorizontalScrollContainer'
 import { useTimer } from '@renderer/hooks/useTimer'
+import { ipcApi } from '@renderer/ipc'
 import { scrollIntoView } from '@renderer/utils/dom'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
 import { classNames, cn } from '@renderer/utils/style'
+import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
 
@@ -379,6 +381,18 @@ export default memo(MessageItem)
 const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
   const { t } = useTranslation()
   const { resendUnsentMessage, editUnsentMessage } = useMessageListActions()
+  const [retrying, setRetrying] = useState(false)
+  const [retryError, setRetryError] = useState<string>()
+  const delivery = message.delivery
+  const deliveryFailed = Boolean(
+    delivery && (delivery.status === 'failed' || delivery.outcome === 'failed') && message.role === 'user'
+  )
+  useEffect(() => {
+    if (!deliveryFailed) {
+      setRetryError(undefined)
+    }
+  }, [deliveryFailed, message.id])
+
   if (message.role === 'user' && message.status !== 'paused' && message.waitingForModel)
     return (
       <div role="status" className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -386,6 +400,52 @@ const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
         {t('agent.session_delivery.waiting_for_model')}
       </div>
     )
+  if (deliveryFailed && delivery) {
+    const canRetry = delivery.status === 'failed'
+    const retryTarget = delivery.inReplyTo
+      ? { sessionId: delivery.sender.sessionId, requestId: delivery.inReplyTo }
+      : (() => {
+          try {
+            return { sessionId: extractAgentSessionId(message.topicId), requestId: message.id }
+          } catch {
+            return { sessionId: message.topicId, requestId: message.id }
+          }
+        })()
+    const retry = async () => {
+      if (!canRetry || retrying) return
+      setRetrying(true)
+      setRetryError(undefined)
+      try {
+        await ipcApi.request('ai.agent.session.delivery.retry', retryTarget)
+      } catch (cause) {
+        setRetryError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setRetrying(false)
+      }
+    }
+    return (
+      <div className="mt-1 flex w-full max-w-full flex-col gap-1.5">
+        <div
+          role="alert"
+          className="rounded-md border border-error-border bg-error-subtle px-2.5 py-2 text-error-subtle-foreground text-xs">
+          {delivery.error?.message ?? t('agent.session_delivery.status.failed')}
+        </div>
+        <div className="flex max-w-full flex-wrap items-center gap-1 text-foreground-tertiary text-xs">
+          <span>{t('agent.session_delivery.status.failed')}</span>
+          {canRetry ? (
+            <Button variant="ghost" size="sm" disabled={retrying} onClick={() => void retry()}>
+              {t('common.retry')}
+            </Button>
+          ) : null}
+        </div>
+        {retryError ? (
+          <div role="alert" className="text-error text-xs">
+            {retryError}
+          </div>
+        ) : null}
+      </div>
+    )
+  }
   if (message.role !== 'user' || message.status !== 'paused' || !resendUnsentMessage || !editUnsentMessage) return null
   return (
     <div className="mt-1 flex max-w-full flex-wrap items-center gap-1 text-foreground-tertiary text-xs">
@@ -568,6 +628,8 @@ const UserBubbleMessage = ({
   const { openFile, previewFile, previewInputFile } = useMessageListActions()
   const hoistNonImageFiles = !!(previewInputFile || previewFile || openFile)
   const attachments = getHoistedAttachments(messageParts, message.id, hoistNonImageFiles)
+  const deliveryFailed =
+    Boolean(message.delivery) && (message.delivery?.status === 'failed' || message.delivery?.outcome === 'failed')
 
   return (
     <div className="flex w-full flex-col items-end">
@@ -591,7 +653,9 @@ const UserBubbleMessage = ({
         )}
         <div
           data-ui="part:message-content"
-          className="message-content-container mt-0 max-w-full self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!"
+          className={`message-content-container mt-0 max-w-full self-end rounded-[10px] px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0! ${
+            deliveryFailed ? 'border border-error-border bg-error-subtle' : 'bg-[var(--chat-user)]'
+          }`}
           style={{
             fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',
             fontSize,
