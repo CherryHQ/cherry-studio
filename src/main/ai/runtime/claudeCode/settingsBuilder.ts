@@ -500,9 +500,10 @@ export async function buildClaudeSkillScope(
     return valid
   })
   const allowedNames = new Set(skills)
-  // Keep built-ins discoverable without granting write access to their shared mirrors.
+  // Keep built-ins and plugin-managed skills discoverable without granting write access to their immutable roots.
   const writableSkills = managedSkills.filter(
-    ({ folderName, source }) => source !== 'builtin' && allowedNames.has(folderName)
+    ({ folderName, source, sourcePluginId }) =>
+      source !== 'builtin' && source !== 'plugin' && !sourcePluginId && allowedNames.has(folderName)
   )
   const skillRoots = await resolveWritableSkillRoots(writableSkills)
   return { skills, skillRoots }

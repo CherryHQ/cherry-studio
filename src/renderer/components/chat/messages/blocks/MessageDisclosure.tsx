@@ -122,7 +122,7 @@ function Trigger({ className, 'data-testid': testId, chevron = 'always', expanda
       data-testid={testId}
       onClick={expandable ? toggle : undefined}
       className={cn(
-        'group/disclosure-trigger flex min-h-7 min-w-0 max-w-full flex-initial items-center gap-1.5 rounded-md py-0.5 text-left text-[13px] text-foreground-tertiary transition-colors focus-visible:bg-accent/50 focus-visible:outline-none',
+        'group/disclosure-trigger flex min-h-7 min-w-0 max-w-full flex-initial items-center gap-1.5 rounded-md py-0.5 text-left text-[13px] text-foreground-tertiary transition-colors focus-visible:bg-accent/50',
         expandable && 'cursor-pointer hover:text-foreground',
         className
       )}>
@@ -171,7 +171,7 @@ function Action({
       data-testid={testId}
       onClick={onClick}
       className={cn(
-        'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60 focus-visible:outline-none',
+        'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60',
         className
       )}>
       {children}

@@ -10,6 +10,7 @@ import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import { CommandOutputLimitError, executeCommand } from '@main/utils/processRunner'
 import { getShellEnv } from '@main/utils/shellEnv'
+import { sanitizeFolderName } from '@main/utils/skillNaming'
 import { BINARY_INSTALL_PREFERENCE_KEY } from '@shared/data/presets/binaryTools'
 import { ClawhubSkillDetailSchema } from '@shared/types/skill'
 import { encodeGithubPath, parseGithubSkillUrl } from '@shared/utils/skillMarketplace'
@@ -17,13 +18,14 @@ import { encodeGithubPath, parseGithubSkillUrl } from '@shared/utils/skillMarket
 import {
   assertNoFoldedPathCollisions,
   assertSkillDirectoryWithinLimits,
+  createTempDir,
   extractZip,
   MAX_SKILL_FILES,
   MAX_SKILL_SIZE,
   resolveSkillDirectory,
+  safeRemoveDirectory,
   validateRepositorySkillDirectory
-} from './skillArchive'
-import { createTempDir, safeRemoveDirectory, sanitizeFolderName } from './skillPaths'
+} from './skillInstallArchive'
 
 /**
  * Acquisition of a marketplace skill into a caller-owned temp directory. Nothing here touches the

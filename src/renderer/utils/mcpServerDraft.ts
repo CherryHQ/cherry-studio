@@ -11,6 +11,7 @@ const stripReadonlyMcpServerFields = (server: McpServerDraft): UpdateMcpServerDt
   delete dto.createdAt
   delete dto.updatedAt
   delete dto.url
+  delete dto.sourcePluginId
   return dto
 }
 

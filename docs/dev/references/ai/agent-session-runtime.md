@@ -1098,7 +1098,7 @@ The edit dialog shows its enable/disable control only on Windows. Both shell too
 share Cherry's binary execution environment, approval gate, global-install approval
 policy, direct-mise mutation block, and user-data SQLite guard. Detected global installs
 require approval outside Full Access and cannot run without a responder outside that
-mode. Only Bash commands use RTK rewriting. A failed command is not retried under a
+mode. A failed command is not retried under a
 different shell.
 
 Disallowed in v1 unless Cherry adds an explicit trust/import flow:

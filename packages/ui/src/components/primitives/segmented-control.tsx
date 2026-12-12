@@ -95,8 +95,10 @@ function SegmentedControl<TValue extends string = string>({
           value={option.value}
           disabled={disabled || option.disabled}
           className={cn(
-            'relative z-10 inline-flex shrink-0 cursor-pointer items-center justify-center rounded-[6px] font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none',
-            'hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 disabled:pointer-events-none disabled:opacity-50',
+            'relative z-10 inline-flex shrink-0 cursor-pointer items-center justify-center rounded-[6px] font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow]',
+            'hover:text-foreground disabled:pointer-events-none disabled:opacity-50',
+            // Segments paint in DOM order, so lift the focused one above the indicator and adjacent segments.
+            'focus-visible:z-20',
             size === 'sm' ? 'h-7 gap-1.5 px-2.5 text-xs' : 'h-8 gap-1.5 px-3 text-[13px]',
             'data-[state=checked]:text-foreground',
             !indicator &&
