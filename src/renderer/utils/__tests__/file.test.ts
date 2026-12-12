@@ -6,6 +6,7 @@ import {
   formatFileSize,
   getFileDirectory,
   getFileExtension,
+  getFileMetadataByPath,
   isSupportedExtension,
   isSupportedFile,
   removeFileExtension,
@@ -74,6 +75,13 @@ describe('file', () => {
       expect(result).toBe('.')
     })
 
+    it.each(['/work/v2.1/README', 'C:\\work\\v2.1\\README'])(
+      'treats %s as extensionless even when its parent directory contains a dot',
+      (filePath) => {
+        expect(getFileExtension(filePath)).toBe('.')
+      }
+    )
+
     it('should handle hidden files with extension', () => {
       // 验证带有扩展名的隐藏文件
       const filePath = '.config.json'
@@ -134,6 +142,12 @@ describe('file', () => {
       expect(formatFileSize(2.5 * 1024 ** 3)).toBe('2.5 GB')
     })
 
+    it('carries a rounded size into the next unit', () => {
+      expect(formatFileSize(1024 ** 2 - 513)).toBe('1023 KB')
+      expect(formatFileSize(1024 ** 2 - 512)).toBe('1.0 MB')
+      expect(formatFileSize(1024 ** 3 - 1)).toBe('1.0 GB')
+    })
+
     it('caps the unit at TB', () => {
       expect(formatFileSize(2048 * 1024 ** 4)).toBe('2048 TB')
     })
@@ -183,6 +197,62 @@ describe('file', () => {
       expect(await isSupportedFile('/tmp/photo.PNG', supportExts)).toBe(false)
       expect(await isSupportedFile('/tmp/clip.mp3', supportExts)).toBe(false)
       expect(await isSupportedFile('/tmp/data.sqlite', supportExts)).toBe(true)
+    })
+  })
+
+  describe('getFileMetadataByPath', () => {
+    const onDisk = {
+      kind: 'file',
+      type: 'image',
+      size: 2048,
+      createdAt: 1_780_000_000_000,
+      modifiedAt: 0,
+      mime: 'image/png'
+    }
+
+    it('describes a file in the legacy shape under a fresh id', async () => {
+      mocks.request.mockResolvedValue(onDisk)
+      const path = '/tmp/shots/Photo.final.PNG'
+
+      const first = await getFileMetadataByPath(path)
+      const second = await getFileMetadataByPath(path)
+
+      expect(mocks.request).toHaveBeenCalledWith('file.get_metadata', { kind: 'path', path })
+      expect(first).toEqual({
+        id: expect.any(String),
+        name: 'Photo.final.PNG',
+        origin_name: 'Photo.final.PNG',
+        path,
+        created_at: new Date(1_780_000_000_000).toISOString(),
+        size: 2048,
+        ext: '.PNG',
+        type: 'image',
+        count: 1
+      })
+      expect(second?.id).not.toBe(first?.id)
+    })
+
+    it.each(['/tmp/LICENSE', '/tmp/.env', '/srv/app.d/run'])('reports no extension for %s', async (path) => {
+      mocks.request.mockResolvedValue(onDisk)
+      expect((await getFileMetadataByPath(path))?.ext).toBe('')
+    })
+
+    it('describes a directory without a file type', async () => {
+      mocks.request.mockResolvedValue({ kind: 'directory', size: 96, createdAt: 0, modifiedAt: 0 })
+      expect(await getFileMetadataByPath('/tmp/Project Notes')).toMatchObject({
+        name: 'Project Notes',
+        type: 'other',
+        size: 96
+      })
+    })
+
+    it('resolves null when nothing is there, and never asks about a relative path', async () => {
+      mocks.request.mockResolvedValue(null)
+      expect(await getFileMetadataByPath('/tmp/gone.txt')).toBeNull()
+
+      mocks.request.mockClear()
+      expect(await getFileMetadataByPath('notes/draft.md')).toBeNull()
+      expect(mocks.request).not.toHaveBeenCalled()
     })
   })
 

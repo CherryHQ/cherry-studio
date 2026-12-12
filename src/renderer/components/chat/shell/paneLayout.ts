@@ -1,3 +1,5 @@
+import type { RightPanePublicWidthPreset } from '@cherrystudio/protocol/ui/right-panel'
+
 export const CHAT_SHELL_PANE_WIDTH = 'var(--assistants-width)'
 export const CHAT_CENTER_MIN_USABLE_WIDTH = 360
 /** Hard floor for the center column once the right pane has yielded down to its minimum. */
@@ -58,7 +60,7 @@ export function getRightPaneWindowCacheKey(cacheKey: RightPaneResizeCacheKey) {
  *   and keeps a separate persisted width; dragging one never resizes the other.
  * - `profile` — the Assistant / Agent profile: a bounded card column with its own persisted width.
  */
-export type RightPaneWidthPreset = 'inspector' | 'navigation-list' | 'profile'
+export type RightPaneWidthPreset = RightPanePublicWidthPreset | 'navigation-list'
 
 export type RightPaneWidthPolicy = {
   cacheKey: RightPaneResizeCacheKey
@@ -93,3 +95,11 @@ export const DEFAULT_RIGHT_PANE_WIDTH_PRESET: RightPaneWidthPreset = 'inspector'
 export function getRightPaneWidthPolicy(preset: RightPaneWidthPreset = DEFAULT_RIGHT_PANE_WIDTH_PRESET) {
   return RIGHT_PANE_WIDTH_PRESETS[preset]
 }
+
+export const CHAT_NARROW_DEFAULT_WIDTH = 800
+export const CHAT_NARROW_MIN_WIDTH = 600
+export const CHAT_NARROW_MAX_WIDTH = 2000
+export const CHAT_NARROW_SIDE_PADDING_TOTAL = 48
+export const CHAT_NARROW_WIDTH_CACHE_KEY = 'ui.chat.narrow_width'
+export const CHAT_NARROW_WIDTH_WINDOW_CACHE_KEY = 'ui.window.chat.narrow_width'
+export const CHAT_NARROW_WIDTH_CSS_VAR = '--chat-narrow-width'

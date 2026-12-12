@@ -11,7 +11,18 @@ type Glossary = { doNotTranslate: string[] }
 const ROOT = path.resolve(__dirname, '..')
 const BASE_LOCALE = process.env.TRANSLATION_BASE_LOCALE ?? 'en-us'
 const CATALOG_DIRECTORIES = ['src/renderer/i18n/locales', 'src/main/i18n/locales', 'packages/file-preview/src/locales']
-const ALLOWED_EMPTY_SOURCE_KEYS = new Set(['src/renderer/i18n/locales:settings.provider.oauth.provided_by_suffix'])
+
+/** Auto-discover `plugins/<name>/src/locales` directories so built-in plugins join i18n sync and validation. */
+export function discoverPluginLocaleDirectories(rootDir: string = ROOT): string[] {
+  const pluginsDir = path.join(rootDir, 'plugins')
+  if (!fs.existsSync(pluginsDir)) return []
+  return fs
+    .readdirSync(pluginsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join('plugins', entry.name, 'src', 'locales'))
+    .filter((rel) => fs.existsSync(path.join(rootDir, rel)))
+    .sort()
+}
 
 const interpolations = (text: string) => (text.match(/{{[^}]*}}/g) ?? []).sort()
 // The name stays [\w-]+ so numeric Trans tags like <0> are still compared; [^>]* keeps
@@ -73,15 +84,14 @@ export const checkTranslationValues = (): { checked: number; failures: string[] 
   const failures: string[] = []
   let checked = 0
 
-  for (const catalogDirectory of CATALOG_DIRECTORIES) {
+  for (const catalogDirectory of [...CATALOG_DIRECTORIES, ...discoverPluginLocaleDirectories(ROOT)]) {
     const catalogPath = path.join(ROOT, catalogDirectory)
     const basePath = path.join(catalogPath, `${BASE_LOCALE}.json`)
     const base = readJson(basePath)
 
     for (const [key, source] of Object.entries(base)) {
       checked++
-      const allowedEmpty = !source.trim() && ALLOWED_EMPTY_SOURCE_KEYS.has(`${catalogDirectory}:${key}`)
-      const reason = allowedEmpty ? null : validateSource(source)
+      const reason = validateSource(source)
       if (reason) failures.push(`${catalogDirectory}/${BASE_LOCALE}.json ${key}: ${reason}`)
     }
 

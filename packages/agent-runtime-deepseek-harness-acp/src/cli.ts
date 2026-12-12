@@ -32,6 +32,11 @@ export function dshModelAddress(nativeModel: string, route: string): string | un
 
 export const dshCli = {
   id: 'deepseek-harness',
+  legacyCliId: 'deepseek-harness',
+  modelSupport: {
+    endpoints: ['anthropic-messages', 'openai-chat-completions', 'openai-responses'],
+    providerPolicy: 'deepseek-direct'
+  },
   credentialScope: 'provider',
   defaultMode: DSH_PERMISSION_MODES,
   modeForLaunch: (env: Readonly<Record<string, string>>) => dshMode(env.DSH_PERMISSION_MODE),

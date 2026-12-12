@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, readUIMessageStream, type UIMessageChunk } from 'ai'
+import Database from 'better-sqlite3'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AiService } from '@main/ai/AiService'
@@ -56,6 +57,7 @@ class FakeListener implements StreamListener {
   onDoneImpl?: (result: StreamDoneResult) => void | Promise<void>
   onPausedImpl?: (result: StreamPausedResult) => void | Promise<void>
   onErrorImpl?: (result: StreamErrorResult) => void | Promise<void>
+  onApprovalResolved?: (approvalId: string, toolCallId: string, approved: boolean) => void
 
   constructor(id: string, terminalPhase?: 'persistence' | 'cleanup') {
     this.id = id
@@ -3251,6 +3253,33 @@ describe('AiStreamManager', () => {
       expect(resumed?.awaitingApprovalAnchors).toHaveLength(0)
     })
 
+    it('notifies alive listeners via onApprovalResolved and isolates listener exceptions', () => {
+      const broken = new FakeListener('remote:broken')
+      broken.onApprovalResolved = () => {
+        throw new Error('listener boom')
+      }
+      const healthy = new FakeListener('remote:healthy')
+      const resolved = vi.fn()
+      healthy.onApprovalResolved = resolved
+
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [broken, healthy]
+      })
+      mgr.onChunk('a', 'provider-a::model-a', {
+        type: 'tool-approval-request',
+        toolCallId: 'tc-1',
+        approvalId: 'approval-1'
+      } as unknown as UIMessageChunk)
+
+      expect(mgr.resolveToolApproval('a', 'tc-1', 'approval-1', true)).toBe(true)
+      expect(resolved).toHaveBeenCalledExactlyOnceWith('approval-1', 'tc-1', true)
+      const status = sharedCacheStore.get('topic.stream.statuses.a') as any
+      expect(status?.awaitingApprovalAnchors).toHaveLength(0)
+    })
+
     it('retires only the owning approval without a decision or input replay', async () => {
       const listener = new FakeListener('retirement')
       startSingle(mgr, {
@@ -4344,6 +4373,74 @@ describe('AiStreamManager', () => {
       }
     )
 
+    it('recovers the provider HTTP status from chunk text so a 400 is not relabeled as a stream error', async () => {
+      vi.useRealTimers()
+      const errorText = '400: At most 3 image(s) may be provided in one prompt. (parameter=image)'
+      const controlled = controlledStream()
+      mockStreamText.mockResolvedValueOnce(controlled.stream)
+      const listener = new FakeListener('l:a')
+      const sender = Object.assign(new EventEmitter(), {
+        isDestroyed: () => false
+      }) as unknown as Electron.WebContents
+      const view = await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [listener]
+      })
+      controlled.enqueue({ type: 'start', messageId: 'reply' })
+      controlled.enqueue({ type: 'error', errorText })
+      controlled.close()
+
+      await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+      expect(listener.errorResults[0].error).toEqual({
+        name: 'StreamError',
+        message: errorText,
+        stack: null,
+        streamStage: 'response-stream',
+        statusCode: 400
+      })
+      mgr.detachProjection(sender, 'subscription')
+      sender.emit('destroyed')
+      void view
+    })
+
+    it.each([400, 404, 429, 500])(
+      'does not promote nested image-resource HTTP %s into provider status',
+      async (status) => {
+        vi.useRealTimers()
+        const errorText = `invalid_request_error: The supplied image URL returned HTTP ${status}`
+        const controlled = controlledStream()
+        mockStreamText.mockResolvedValueOnce(controlled.stream)
+        const listener = new FakeListener('l:a')
+        const sender = Object.assign(new EventEmitter(), {
+          isDestroyed: () => false
+        }) as unknown as Electron.WebContents
+        const view = await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
+        startSingle(mgr, {
+          topicId: 'a',
+          modelId: 'provider-a::model-a',
+          request: req('a'),
+          listeners: [listener]
+        })
+        controlled.enqueue({ type: 'start', messageId: 'reply' })
+        controlled.enqueue({ type: 'error', errorText })
+        controlled.close()
+
+        await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+        expect(listener.errorResults[0].error).toEqual({
+          name: 'StreamError',
+          message: errorText,
+          stack: null,
+          streamStage: 'response-stream'
+        })
+        mgr.detachProjection(sender, 'subscription')
+        sender.emit('destroyed')
+        void view
+      }
+    )
+
     it('keeps app-owned guidance when lossy chunk text precedes a typed rejection', async () => {
       vi.useRealTimers()
       const typedError = Object.assign(new Error('Missing finish reason'), {
@@ -4377,6 +4474,37 @@ describe('AiStreamManager', () => {
         i18nKey: 'missing_finish_reason',
         providerId: 'provider-a',
         modelId: 'model-a',
+        streamStage: 'response-stream'
+      })
+    })
+
+    it('keeps a local SQLite cause when the stream also reports a generic error chunk', async () => {
+      vi.useRealTimers()
+      const cause = new Database.SqliteError('no such column: "created_at"', 'SQLITE_ERROR')
+      let sentError = false
+      mockStreamText.mockResolvedValueOnce(
+        new ReadableStream({
+          pull(controller) {
+            if (sentError) controller.error(new Error('Failed query: private SQL and values', { cause }))
+            else {
+              sentError = true
+              controller.enqueue({ type: 'error', errorText: 'Response interrupted' })
+            }
+          }
+        })
+      )
+      const listener = new FakeListener('l:a')
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [listener]
+      })
+
+      await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+      expect(listener.errorResults[0].error).toMatchObject({
+        message: '[SQLITE_ERROR] no such column: "created_at"',
+        errorSource: 'local',
         streamStage: 'response-stream'
       })
     })

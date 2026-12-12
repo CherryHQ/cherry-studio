@@ -35,6 +35,7 @@ export interface DoctorDialogParams {
   readonly initialDescription?: string
   readonly incident?: DoctorAgentIncident
   readonly initialRunTier?: DoctorRunTier
+  readonly settingsLayout?: boolean
 }
 
 type DoctorDialogProps = DoctorDialogParams & PopupInjectedProps<Record<string, never>>
@@ -44,6 +45,7 @@ export function DoctorDialog({
   initialDescription,
   initialPanel,
   initialRunTier,
+  settingsLayout,
   open,
   resolve
 }: DoctorDialogProps) {
@@ -183,6 +185,7 @@ export function DoctorDialog({
           <DiagnosticUploadPanel
             ref={reportPanelRef}
             incident={incident}
+            settingsLayout={settingsLayout}
             description={controller.session.descriptionDraft}
             onBusyChange={setReportBusy}
             onDescriptionChange={controller.setDescription}
