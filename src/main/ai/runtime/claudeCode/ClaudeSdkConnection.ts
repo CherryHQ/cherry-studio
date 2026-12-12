@@ -223,7 +223,16 @@ export abstract class ClaudeSdkConnection<
         exited: consumedWarmQuery.processDiagnostics.exited!
       }
     )
-    if (started.status !== 'confirmed') throw new Error(started.error.message)
+    if (started.status !== 'confirmed') {
+      // A synchronous cold-spawn throw (e.g. macOS fork fallback also failing) is
+      // recorded on the process diagnostics while the SDK owner only returns
+      // `native-start-failed`. Rebuild the structured exit error so the caller keeps
+      // the recovery copy and diagnostic reference instead of a generic message.
+      if (this.processDiagnostics?.spawnFailed === true) {
+        throw createClaudeCodeProcessExitError(new Error(started.error.message), this.processDiagnostics)
+      }
+      throw new Error(started.error.message)
+    }
     this.parkedQuery = undefined
     return this
   }

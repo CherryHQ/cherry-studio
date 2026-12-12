@@ -184,6 +184,10 @@ describe('ErrorBlock', () => {
   })
 
   it.each([false, true])('gates model requests on privacy and a user click (data collection: %s)', async (enabled) => {
+    // Warm the registry: diagnoseMessageError dynamically imports errorDiagnosis on click, and a
+    // click-time first load never settles under userEvent in this suite (same latent break class
+    // as the CitationTooltip locale assertions repaired in #27075).
+    await import('@renderer/utils/errorDiagnosis')
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', enabled)
     MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', defaultModelId)
@@ -226,6 +230,9 @@ describe('ErrorBlock', () => {
   })
 
   it('shows default-model recovery guidance after clicking AI diagnosis without a default model', async () => {
+    // Warm the registry: diagnoseMessageError dynamically imports errorDiagnosis on click, and a
+    // click-time first load never settles under userEvent in this suite (see the test above).
+    await import('@renderer/utils/errorDiagnosis')
     MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', null)
     const { result } = renderHook(() => useMessageErrorActions({ getDoctorSubject: () => undefined }))
     mocks.actions = { diagnoseMessageError: result.current.diagnoseMessageError }
@@ -554,6 +561,60 @@ required service tier.`
 
     expect(container).toHaveTextContent(enUS['error.claude_code_session_bus_missing'])
     expect(container).toHaveTextContent(enUS['error.claude_code_session_bus_missing_detail'])
+    expect(diagnoseMessageError).not.toHaveBeenCalled()
+  })
+
+  it('renders actionable Claude Code runtime-missing guidance without AI diagnosis', () => {
+    const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
+    mocks.actions = { diagnoseMessageError }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys.add('error.claude_code_runtime_missing')
+    mocks.i18nKeys.add('error.claude_code_runtime_missing_detail')
+
+    const { container } = render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'ClaudeCodeRuntimeUnavailableError',
+          message: 'Claude Agent is not ready.',
+          stack: null,
+          i18nKey: 'claude_code_runtime_missing',
+          detailI18nKey: 'claude_code_runtime_missing_detail'
+        }}
+        message={message}
+      />
+    )
+
+    expect(container).toHaveTextContent(enUS['error.claude_code_runtime_missing'])
+    expect(container).toHaveTextContent(enUS['error.claude_code_runtime_missing_detail'])
+    expect(diagnoseMessageError).not.toHaveBeenCalled()
+  })
+
+  it('prefers the spawn-failed headline while keeping the diagnostic reference', () => {
+    const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
+    mocks.actions = { diagnoseMessageError }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys.add('error.claude_code_spawn_failed')
+    mocks.i18nKeys.add('error.claude_code_spawn_failed_detail')
+
+    const { container } = render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'ClaudeCodeProcessExitError',
+          message: 'Claude Code process failed to start',
+          stack: null,
+          claudeCodeExitCategory: 'unknown',
+          diagnosticReference: 'spawn-ref',
+          i18nKey: 'claude_code_spawn_failed',
+          detailI18nKey: 'claude_code_spawn_failed_detail'
+        }}
+        message={message}
+      />
+    )
+
+    expect(container).toHaveTextContent(enUS['error.claude_code_spawn_failed'])
+    expect(container).toHaveTextContent('spawn-ref')
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
 

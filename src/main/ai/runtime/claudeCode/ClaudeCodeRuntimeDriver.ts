@@ -27,6 +27,8 @@ import {
   deriveConnectionConfig,
   toolPolicyFactsEqual
 } from './agentSessionWarmup'
+import type { ClaudeCodeBinaryService } from './ClaudeCodeBinaryService'
+import { ClaudeCodeRuntimeUnavailableError } from './ClaudeCodeBinaryService'
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
 import { claudeBranchQueryIdentity } from './claudeContext'
 import { forkClaudeSession } from './claudeFork'
@@ -246,8 +248,39 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   }
   readonly type = 'claude-code'
 
-  async validateSession(session: AgentSessionEntity): Promise<void> {
-    await application.get('ClaudeCodeBinaryService').ensureExecutable()
+  async validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
+    const binary = application.get('ClaudeCodeBinaryService') as Pick<
+      ClaudeCodeBinaryService,
+      'requireExecutable' | 'ensureExecutable' | 'refreshStatus'
+    >
+    if (opts?.useAgentDefaultModel === true) {
+      // Background agent-default turns (scheduled runs and queued channel
+      // delivery without an explicit message) have no composer to gate
+      // acquisition: join the in-flight startup download instead of permanently
+      // failing the accepted delivery. Interactive Send keeps the fail-fast path
+      // below so it never starts or awaits a replacement download.
+      await binary.ensureExecutable()
+    } else {
+      // Fail fast: Send-time admission must not start or await a replacement download
+      // when the ready runtime disappears — acquisition belongs to the composer-gated
+      // `ensure` flow. `requireExecutable` throws the typed missing-runtime error
+      // synchronously instead of waiting for `pending`.
+      try {
+        binary.requireExecutable()
+      } catch (error) {
+        if (error instanceof ClaudeCodeRuntimeUnavailableError) {
+          // The mounted composer may still cache `ready` after the executable
+          // disappears. Re-broadcast the on-disk status so it can show the download
+          // panel; Send still settles immediately without starting acquisition.
+          try {
+            binary.refreshStatus()
+          } catch {
+            // Status refresh is best-effort — the typed rejection carries recovery.
+          }
+        }
+        throw error
+      }
+    }
     const cwd = session.workspace?.path
     if (!cwd) {
       logger.warn('Agent session has no workspace configured', { sessionId: session.id })
