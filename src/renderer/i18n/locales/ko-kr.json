@@ -6917,6 +6917,7 @@
   "settings.usage.explore.metric": "지표",
   "settings.usage.explore.noBreakdown": "세부 데이터 없음",
   "settings.usage.explore.noBreakdownDescription": "기간을 넓히거나 다른 제공자를 선택해 보세요.",
+  "settings.usage.explore.noCategoriesSelected": "선택된 카테고리가 없습니다",
   "settings.usage.explore.noEntries": "항목 없음",
   "settings.usage.explore.noEntriesDescription": "기간을 넓히거나 다른 제공자를 선택해 보세요.",
   "settings.usage.explore.top": "상위",

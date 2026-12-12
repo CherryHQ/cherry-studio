@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { AiUsageRecordTimelineBucket } from '@shared/data/api/schemas/aiUsageRecords'
 
 import { EMPTY_STATS_METRICS } from '../usageAnalytics'
@@ -14,7 +15,7 @@ const chartSpy = vi.hoisted(() => vi.fn())
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string) => (key === 'settings.usage.explore.noCategoriesSelected' ? zhCN[key] : key),
     i18n: { resolvedLanguage: 'en-US' }
   })
 }))
@@ -105,6 +106,32 @@ const dateFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'n
 const monthFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' })
 
 describe('UsageDistributionChart', () => {
+  it.each(['total', 'daily'] as const)('passes the translated empty label to the %s pie chart', async (rollup) => {
+    const rows = [timelineRow('2026-03-01', 'provider-a', 10)]
+    render(
+      <UsageDistributionChart
+        range={range}
+        timelineBuckets={rows}
+        exploreTimelineRows={rows}
+        exploreBuckets={[]}
+        exploreOther={{ ...EMPTY_STATS_METRICS, totalTokens: 10 }}
+        exploreTotals={EMPTY_STATS_METRICS}
+        exploreStatsLoading={false}
+        exploreTimelineLoading={false}
+        rollup={rollup}
+        chartMetric="tokens"
+        chartType="pie"
+        topCount={10}
+        dateFormatter={dateFormatter}
+        monthFormatter={monthFormatter}
+        getBucketLabel={(bucket) => bucket.providerId ?? 'unknown'}
+      />
+    )
+
+    await screen.findByTestId('timeline-index')
+    expect(chartSpy.mock.lastCall?.[0].emptyLabel).toBe('未选择任何类别')
+  })
+
   it('keeps legend names distinct when a suffixed name already exists', async () => {
     const rows = [
       timelineRow('2026-03-01', 'provider-a', 300),

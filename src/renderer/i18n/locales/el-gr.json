@@ -6917,6 +6917,7 @@
   "settings.usage.explore.metric": "Μετρικός",
   "settings.usage.explore.noBreakdown": "Δεν υπάρχουν δεδομένα ανάλυσης",
   "settings.usage.explore.noBreakdownDescription": "Δοκιμάστε ένα ευρύτερο παράθυρο ή έναν διαφορετικό πάροχο.",
+  "settings.usage.explore.noCategoriesSelected": "Δεν έχουν επιλεγεί κατηγορίες",
   "settings.usage.explore.noEntries": "Δεν υπάρχουν εγγραφές",
   "settings.usage.explore.noEntriesDescription": "Δοκιμάστε ένα ευρύτερο παράθυρο ή έναν διαφορετικό πάροχο.",
   "settings.usage.explore.top": "Κορυφή",

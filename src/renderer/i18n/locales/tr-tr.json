@@ -6917,6 +6917,7 @@
   "settings.usage.explore.metric": "Metrik",
   "settings.usage.explore.noBreakdown": "Dağılım verisi yok",
   "settings.usage.explore.noBreakdownDescription": "Daha geniş bir zaman aralığı veya farklı bir sağlayıcı deneyin.",
+  "settings.usage.explore.noCategoriesSelected": "Hiçbir kategori seçilmedi",
   "settings.usage.explore.noEntries": "Kayıt yok",
   "settings.usage.explore.noEntriesDescription": "Daha geniş bir zaman aralığı veya farklı bir sağlayıcı deneyin.",
   "settings.usage.explore.top": "En yüksek",

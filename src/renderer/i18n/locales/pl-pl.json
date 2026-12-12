@@ -7015,6 +7015,7 @@
   "settings.usage.explore.metric": "Wskaźnik",
   "settings.usage.explore.noBreakdown": "Brak danych podziału",
   "settings.usage.explore.noBreakdownDescription": "Spróbuj wybrać szerszy zakres czasu lub innego dostawcę.",
+  "settings.usage.explore.noCategoriesSelected": "Nie wybrano żadnych kategorii",
   "settings.usage.explore.noEntries": "Brak wpisów",
   "settings.usage.explore.noEntriesDescription": "Spróbuj wybrać szerszy zakres czasu lub innego dostawcę.",
   "settings.usage.explore.top": "Czołowe",

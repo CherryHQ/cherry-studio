@@ -6917,6 +6917,7 @@
   "settings.usage.explore.metric": "Métrica",
   "settings.usage.explore.noBreakdown": "Dados não detalhados",
   "settings.usage.explore.noBreakdownDescription": "Experimente uma janela mais ampla ou um fornecedor diferente.",
+  "settings.usage.explore.noCategoriesSelected": "Nenhuma categoria selecionada",
   "settings.usage.explore.noEntries": "Sem entradas",
   "settings.usage.explore.noEntriesDescription": "Experimente uma janela mais ampla ou um fornecedor diferente.",
   "settings.usage.explore.top": "Topo",

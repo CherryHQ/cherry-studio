@@ -6917,6 +6917,7 @@
   "settings.usage.explore.metric": "เมตริก",
   "settings.usage.explore.noBreakdown": "ไม่มีข้อมูลแยกย่อย",
   "settings.usage.explore.noBreakdownDescription": "ลองกรอบเวลากว้างขึ้นหรือผู้ให้บริการอื่น",
+  "settings.usage.explore.noCategoriesSelected": "ไม่ได้เลือกหมวดหมู่ใด",
   "settings.usage.explore.noEntries": "ไม่มีรายการ",
   "settings.usage.explore.noEntriesDescription": "ลองกรอบเวลากว้างขึ้นหรือผู้ให้บริการอื่น",
   "settings.usage.explore.top": "สูงสุด",
