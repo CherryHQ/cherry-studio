@@ -35,7 +35,6 @@ export function supportsCloudTranscription(model: Model, vendorId: VoiceVendorId
 export function supportsCloudRealtime(model: Model, vendorId: VoiceVendorId): boolean {
   return isRealtimeModel(model) && (vendorId === 'openai' || vendorId === 'gemini' || vendorId === 'volcengine')
 }
-
 export const SpeechInputKind = { Text: 'text', TextStream: 'text-stream' } as const
 export type SpeechInputKind = (typeof SpeechInputKind)[keyof typeof SpeechInputKind]
 

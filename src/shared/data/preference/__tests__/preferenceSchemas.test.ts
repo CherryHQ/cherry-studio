@@ -46,6 +46,14 @@ describe('DefaultPreferences', () => {
     expect(recognitionModelId).toBe('')
   })
 
+  it('leaves realtime model, voice and output device unset by default', () => {
+    expect(DefaultPreferences.default).toMatchObject({
+      'feature.voice.realtime.model_id': '',
+      'feature.voice.realtime.voice_id': '',
+      'feature.voice.realtime.output_device_id': null
+    })
+  })
+
   it('preserves the legacy favorites shape independently of resource shortcut defaults', () => {
     const legacyFavorites: PreferenceSchemas['default']['ui.sidebar.favorites'] = [
       { type: 'app', id: 'agents' },
