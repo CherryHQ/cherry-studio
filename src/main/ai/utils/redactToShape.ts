@@ -1,4 +1,4 @@
-import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
+import { isSensitiveKey, REDACTED, redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
 
 const MAX_DEPTH = 5
 const MAX_ARRAY_ITEMS = 8
@@ -83,7 +83,12 @@ function keepScalar(value: unknown, path: string, kind: PayloadKind): boolean {
       return ['text', 'image', 'image_url', 'tool_use', 'tool_result', 'function'].includes(value)
   }
   if (kind === 'response' && RESPONSE_CODE_PATH.test(path)) {
-    return typeof value === 'number' || (typeof value === 'string' && /^[\w.-]{1,80}$/.test(value))
+    return (
+      typeof value === 'number' ||
+      (typeof value === 'string' &&
+        /^[\w.-]{1,80}$/.test(value) &&
+        redactSecretTokens(redactSecretText(value)) === value)
+    )
   }
   if (kind === 'headers' && typeof value === 'string') {
     if (path === 'content-type')

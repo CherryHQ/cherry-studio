@@ -14,7 +14,12 @@ import type {
   SerializedAiSdkNoSuchToolError,
   SerializedError
 } from '@renderer/types/error'
-import { isSerializedAiSdkApiCallError, isSerializedAiSdkRetryError } from '@renderer/types/error'
+import {
+  isSerializedAiSdkApiCallError,
+  isSerializedAiSdkDownloadError,
+  isSerializedAiSdkRetryError,
+  isSerializedError
+} from '@renderer/types/error'
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
 import { CliConfigError } from '@shared/cliConfig'
 import { aiErrorDetail, aiStreamAdmissionReason, isAgentSessionArchiveBusyError } from '@shared/ipc/errors/ai'
@@ -302,6 +307,25 @@ export function formatError(error: SerializedError): string {
   return `${t('error.name')}: ${error.name}\n${t('error.message')}: ${error.message}\n${t('error.stack')}: ${error.stack}`
 }
 
+function savedProviderErrorCode(error: SerializedError, depth = 0): string | undefined {
+  if (depth > 5) return undefined
+  if (isSerializedAiSdkRetryError(error)) {
+    const { lastError } = error
+    if (lastError && typeof lastError === 'object' && !Array.isArray(lastError) && isSerializedError(lastError)) {
+      return savedProviderErrorCode(lastError, depth + 1)
+    }
+    return undefined
+  }
+  if (
+    (isSerializedAiSdkApiCallError(error) || isSerializedAiSdkDownloadError(error)) &&
+    typeof error.code === 'string' &&
+    error.code
+  ) {
+    return error.code
+  }
+  return undefined
+}
+
 export function formatAiSdkError(error: SerializedAiSdkError): string {
   let text = formatError(error) + '\n'
   if (error.cause) {
@@ -328,6 +352,11 @@ export function formatAiSdkError(error: SerializedAiSdkError): string {
       const data = safeToString(error.data)
       text += `${t('error.data')}: ${data}\n`
     }
+  }
+
+  const code = savedProviderErrorCode(error)
+  if (code) {
+    text += `${t('error.code')}: ${code}\n`
   }
 
   return text.trim()

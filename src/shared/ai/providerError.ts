@@ -3,7 +3,7 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
 import { classifyErrorCategory } from '../utils/errorCategory'
-import { redactSecretText } from '../utils/redaction'
+import { redactSecretText, redactSecretTokens } from '../utils/redaction'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
 const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
@@ -52,7 +52,7 @@ const SAFE_AI_SDK_STRING_FIELDS = [
 function actionableText(value: unknown): string {
   if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
   const text = value.trim()
-  return text && !NON_ACTIONABLE_PROVIDER_TEXT.has(text.toLowerCase()) ? redactSecretText(text) : ''
+  return text && !NON_ACTIONABLE_PROVIDER_TEXT.has(text.toLowerCase()) ? redactSecretTokens(redactSecretText(text)) : ''
 }
 
 function containsEncodedContainer(text: string): boolean {
@@ -157,6 +157,30 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
     .join('\n')
 }
 
+function extractSafeProviderErrorCode(value: unknown, decodeDepth = 0): string {
+  if (typeof value === 'string') {
+    if (value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH || decodeDepth >= MAX_PROVIDER_ERROR_DECODE_DEPTH) return ''
+    try {
+      return extractSafeProviderErrorCode(JSON.parse(value), decodeDepth + 1)
+    } catch {
+      return ''
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
+  const payload = value as Record<string, unknown>
+  const detail =
+    payload.detail && typeof payload.detail === 'object' ? (payload.detail as Record<string, unknown>) : null
+
+  for (const entry of [payload.error, payload, detail, detail?.error]) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const { code } = entry as Record<string, unknown>
+    if (typeof code !== 'number' && typeof code !== 'string') continue
+    const text = String(code)
+    if (/^[\w.:-]{1,80}$/.test(text) && redactSecretTokens(redactSecretText(text)) === text) return text
+  }
+  return ''
+}
+
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /
 const HTTP_STATUS_JSON_PREFIX =
   /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
@@ -185,7 +209,9 @@ export function getSafeProviderErrorMessage(source: ProviderErrorSource): string
     payloadText(source.data) ||
     prefixedPayloadText(source.message) ||
     providerPayloadText(source.message)
-  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
+  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
+    ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH - 1)}…`
+    : text
 }
 
 export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>): Record<string, Serializable> {
@@ -298,6 +324,10 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
     const safeMessage = getSafeProviderErrorMessage(value)
     const diagnostic = apiResponseDiagnostic(value, depth)
     const message = diagnostic ?? safeMessage
+    const code =
+      diagnostic === undefined && value.statusCode !== undefined && (value.statusCode < 200 || value.statusCode >= 300)
+        ? extractSafeProviderErrorCode(value.responseBody) || extractSafeProviderErrorCode(value.data)
+        : ''
     const category =
       value instanceof ProviderContextOverflowError
         ? value.providerErrorCategory
@@ -328,7 +358,8 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
       responseHeaders: null,
       responseBody: null,
       isRetryable: value.isRetryable,
-      data: null
+      data: null,
+      ...(code ? { code } : {})
     }
   }
   if (AISDKError.isInstance(value)) return serializeNestedAiSdkError(value, depth)
