@@ -32,9 +32,10 @@ export class GhosttyRuntime {
   private readonly exports: WebAssembly.Exports
   private memoryView: DataView
   private memoryU8: Uint8Array
-  private readonly ptyWriters = new Map<number, (data: string) => void>()
+  private readonly ptyWriters = new Map<number, { write: (data: string) => void; size: (pointer: number) => boolean }>()
   private nextPtyWriterId = 1
   private writePtyFunctionIndex = 0
+  private sizeFunctionIndex = 0
 
   private constructor(instance: WebAssembly.Instance) {
     this.exports = instance.exports
@@ -131,18 +132,20 @@ export class GhosttyRuntime {
     return this.memoryDataView().getUint32(slot, true)
   }
 
-  attachPtyWriter(terminal: number, writer: (data: string) => void): number {
+  attachPtyWriter(terminal: number, writer: (data: string) => void, size: (pointer: number) => boolean): number {
     if (this.writePtyFunctionIndex === 0) {
       throw new Error('libghostty-vt PTY callback trampoline is unavailable')
     }
     const id = this.nextPtyWriterId++
-    this.ptyWriters.set(id, writer)
+    this.ptyWriters.set(id, { write: writer, size })
     this.call('ghostty_terminal_set', terminal, 0, id)
     this.call('ghostty_terminal_set', terminal, 1, this.writePtyFunctionIndex)
+    this.call('ghostty_terminal_set', terminal, 6, this.sizeFunctionIndex)
     return id
   }
 
   detachPtyWriter(terminal: number, id: number): void {
+    this.call('ghostty_terminal_set', terminal, 6, 0)
     this.call('ghostty_terminal_set', terminal, 1, 0)
     this.call('ghostty_terminal_set', terminal, 0, 0)
     this.ptyWriters.delete(id)
@@ -228,10 +231,12 @@ export class GhosttyRuntime {
   private async installWritePtyTrampoline(wasm: Uint8Array<ArrayBuffer>): Promise<void> {
     const result = await WebAssembly.instantiate(wasm, {
       env: {
+        terminal_size: (userdata: number, pointer: number) =>
+          Number(this.ptyWriters.get(userdata)?.size(pointer) ?? false),
         t3_write_pty: (_terminal: number, userdata: number, pointer: number, length: number) => {
           const writer = this.ptyWriters.get(userdata)
           if (!writer || length === 0) return
-          writer(textDecoder.decode(new Uint8Array(this.memory.buffer, pointer, length)))
+          writer.write(textDecoder.decode(new Uint8Array(this.memory.buffer, pointer, length)))
         }
       }
     })
@@ -242,8 +247,12 @@ export class GhosttyRuntime {
     }
     const index = table.length
     // WebKit grow(1, fn) stores broken type info and traps on call_indirect; table.set canonicalizes it.
-    table.grow(1)
+    const size = result.instance.exports.ghostty_size
+    if (typeof size !== 'function') throw new Error('libghostty-vt size callback is unavailable')
+    table.grow(2)
     table.set(index, trampoline)
+    table.set(index + 1, size)
+    this.sizeFunctionIndex = index + 1
     this.writePtyFunctionIndex = index
   }
 }

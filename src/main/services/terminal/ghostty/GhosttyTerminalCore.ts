@@ -222,9 +222,11 @@ export class GhosttyTerminalCore {
   private keyEvent = 0
   private mouseEncoderSlot = 0
   private mouseEncoder = 0
+  private mouseConfig?: number[]
   private mouseEventSlot = 0
   private mouseEvent = 0
   private ptyWriterId = 0
+  private geometry?: { cols: number; rows: number; cellWidth: number; cellHeight: number }
   private scratch = 0
   private graphemes = 0
   private graphemeCapacity = 0
@@ -269,7 +271,16 @@ export class GhosttyTerminalCore {
     this.assertSuccess('ghostty_terminal_new', terminalResult)
     this.terminal = this.runtime.readPointer(this.terminalSlot)
     this.applyDefaultCursorBlink()
-    this.ptyWriterId = this.runtime.attachPtyWriter(this.terminal, onPtyData)
+    this.ptyWriterId = this.runtime.attachPtyWriter(this.terminal, onPtyData, (pointer) => {
+      if (!this.geometry) return false
+      // GhosttySizeReportSize is a frozen wasm32 ABI shared by both revisions.
+      const view = this.runtime.view(pointer, 12)
+      view.setUint16(0, this.geometry.rows, true)
+      view.setUint16(2, this.geometry.cols, true)
+      view.setUint32(4, this.geometry.cellWidth, true)
+      view.setUint32(8, this.geometry.cellHeight, true)
+      return true
+    })
 
     this.renderStateSlot = this.runtime.allocOpaque()
     this.assertSuccess(
@@ -355,17 +366,24 @@ export class GhosttyTerminalCore {
 
   resize(cols: number, rows: number, cellWidth: number, cellHeight: number): void {
     this.ensureActive()
+    const geometry = {
+      cols: Math.max(1, Math.min(65_535, cols)),
+      rows: Math.max(1, Math.min(65_535, rows)),
+      cellWidth: Math.max(1, Math.round(cellWidth)),
+      cellHeight: Math.max(1, Math.round(cellHeight))
+    }
     this.assertSuccess(
       'ghostty_terminal_resize',
       this.runtime.call(
         'ghostty_terminal_resize',
         this.terminal,
-        Math.max(1, Math.min(65_535, cols)),
-        Math.max(1, Math.min(65_535, rows)),
-        Math.max(1, Math.round(cellWidth)),
-        Math.max(1, Math.round(cellHeight))
+        geometry.cols,
+        geometry.rows,
+        geometry.cellWidth,
+        geometry.cellHeight
       )
     )
+    this.geometry = geometry
   }
 
   // Option 23 sets blink on startup and DECSCUSR reset; explicit DECSCUSR or DEC mode 12 still wins.
@@ -566,28 +584,48 @@ export class GhosttyTerminalCore {
     return encoded
   }
 
-  encodeMouse(input: GhosttyMouseInput): string {
+  encodeMouse(input: GhosttyMouseInput): Buffer {
     this.ensureActive()
-    this.runtime.call('ghostty_mouse_encoder_setopt_from_terminal', this.mouseEncoder, this.terminal)
+    // This revision clears last_cell whenever mode or geometry is reapplied.
+    const modes = [9, 1000, 1002, 1003, 1005, 1006, 1015, 1016].map((mode) =>
+      this.runtime.call('ghostty_terminal_mode_get', this.terminal, mode, this.scratch) === GHOSTTY_SUCCESS
+        ? this.runtime.bytes(this.scratch, 1)[0]
+        : 0
+    )
+    const config = [
+      ...modes,
+      input.screenWidth,
+      input.screenHeight,
+      input.cellWidth,
+      input.cellHeight,
+      input.paddingTop,
+      input.paddingBottom,
+      input.paddingRight,
+      input.paddingLeft
+    ]
+    if (!this.mouseConfig || config.some((value, index) => this.mouseConfig?.[index] !== value)) {
+      this.runtime.call('ghostty_mouse_encoder_setopt_from_terminal', this.mouseEncoder, this.terminal)
 
-    const sizeLayout = this.runtime.layout('GhosttyMouseEncoderSize')
-    const size = this.runtime.alloc(sizeLayout.size)
-    for (const [field, value] of [
-      ['size', sizeLayout.size],
-      ['screen_width', input.screenWidth],
-      ['screen_height', input.screenHeight],
-      ['cell_width', input.cellWidth],
-      ['cell_height', input.cellHeight],
-      ['padding_top', input.paddingTop],
-      ['padding_bottom', input.paddingBottom],
-      ['padding_right', input.paddingRight],
-      ['padding_left', input.paddingLeft]
-    ] as const) {
-      this.runtime.setField(size, 'GhosttyMouseEncoderSize', field, Math.max(0, Math.round(value)))
+      const sizeLayout = this.runtime.layout('GhosttyMouseEncoderSize')
+      const size = this.runtime.alloc(sizeLayout.size)
+      for (const [field, value] of [
+        ['size', sizeLayout.size],
+        ['screen_width', input.screenWidth],
+        ['screen_height', input.screenHeight],
+        ['cell_width', input.cellWidth],
+        ['cell_height', input.cellHeight],
+        ['padding_top', input.paddingTop],
+        ['padding_bottom', input.paddingBottom],
+        ['padding_right', input.paddingRight],
+        ['padding_left', input.paddingLeft]
+      ] as const) {
+        this.runtime.setField(size, 'GhosttyMouseEncoderSize', field, Math.max(0, Math.round(value)))
+      }
+      this.runtime.call('ghostty_mouse_encoder_setopt', this.mouseEncoder, 2, size)
+      this.runtime.free(size, sizeLayout.size)
+
+      this.mouseConfig = config
     }
-    this.runtime.call('ghostty_mouse_encoder_setopt', this.mouseEncoder, 2, size)
-    this.runtime.free(size, sizeLayout.size)
-
     this.runtime.bytes(this.scratch, 1)[0] = input.anyButtonPressed ? 1 : 0
     this.runtime.call('ghostty_mouse_encoder_setopt', this.mouseEncoder, 3, this.scratch)
     this.runtime.bytes(this.scratch, 1)[0] = 1
@@ -613,7 +651,7 @@ export class GhosttyTerminalCore {
     this.runtime.free(position, positionLayout.size)
 
     const written = this.runtime.call('ghostty_wasm_alloc_usize')
-    const encoded = this.encodeOutput(written, (output, outputSize) =>
+    const encoded = this.encodeBytes(written, (output, outputSize) =>
       this.runtime.call('ghostty_mouse_encoder_encode', this.mouseEncoder, this.mouseEvent, output, outputSize, written)
     )
     this.runtime.call('ghostty_wasm_free_usize', written)
@@ -870,15 +908,19 @@ export class GhosttyTerminalCore {
   }
 
   private encodeOutput(written: number, encode: (output: number, outputSize: number) => number): string {
+    return this.encodeBytes(written, encode).toString()
+  }
+
+  private encodeBytes(written: number, encode: (output: number, outputSize: number) => number): Buffer {
     const sizeResult = encode(0, 0)
     const outputSize = this.runtime.view(written, 4).getUint32(0, true)
-    if (sizeResult === GHOSTTY_SUCCESS && outputSize === 0) return ''
-    if (sizeResult !== GHOSTTY_OUT_OF_SPACE || outputSize === 0) return ''
+    if (sizeResult === GHOSTTY_SUCCESS && outputSize === 0) return Buffer.alloc(0)
+    if (sizeResult !== GHOSTTY_OUT_OF_SPACE || outputSize === 0) return Buffer.alloc(0)
 
     const output = this.runtime.alloc(outputSize)
     const result = encode(output, outputSize)
     const outputLength = this.runtime.view(written, 4).getUint32(0, true)
-    const encoded = result === GHOSTTY_SUCCESS ? decoder.decode(this.runtime.bytes(output, outputLength)) : ''
+    const encoded = result === GHOSTTY_SUCCESS ? Buffer.from(this.runtime.bytes(output, outputLength)) : Buffer.alloc(0)
     this.runtime.free(output, outputSize)
     return encoded
   }

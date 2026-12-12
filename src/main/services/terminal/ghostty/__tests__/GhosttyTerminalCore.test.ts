@@ -135,7 +135,23 @@ describe('headless Ghostty engine', () => {
     expect(core.selectionText()).toBe('')
   })
 
-  it('encodes SGR mouse coordinates only when the program enables tracking', () => {
+  it('reports the applied geometry independently for sibling terminals', () => {
+    const first: string[] = []
+    const second: string[] = []
+    const core = terminal((data) => first.push(data))
+    const sibling = terminal((data) => second.push(data))
+    const query = '\x1b[14t\x1b[16t\x1b[18t'
+    core.write(query)
+    core.resize(128, 24, 9, 18)
+    core.write(query)
+    core.dispose()
+    sibling.write(query)
+    const initial = '\x1b[4;64;160t\x1b[6;16;8t\x1b[8;4;20t'
+    expect(first.join('')).toBe(initial + '\x1b[4;432;1152t\x1b[6;18;9t\x1b[8;24;128t')
+    expect(second.join('')).toBe(initial)
+  })
+
+  it('preserves legacy mouse bytes and suppresses redundant cell motion only outside pixel mode', () => {
     const core = terminal()
     const input = {
       action: 'press' as const,
@@ -153,9 +169,22 @@ describe('headless Ghostty engine', () => {
       paddingBottom: 0,
       anyButtonPressed: false
     }
-    expect(core.encodeMouse(input)).toBe('')
+    core.resize(128, 24, 8, 16)
+    core.write('\x1b[?1000h')
+    const reports = [95, 96, 97].map((column) =>
+      core.encodeMouse({ ...input, screenWidth: 1024, x: (column - 1) * 8 + 1 })
+    )
+    expect(reports.map((report) => report.toString('hex'))).toEqual(['1b5b4d207f22', '1b5b4d208022', '1b5b4d208122'])
+    core.write('\x1b[?1000l')
+    expect(core.encodeMouse(input).toString()).toBe('')
     core.write('\x1b[?1000h\x1b[?1006h')
-    expect(core.encodeMouse(input)).toBe('\x1b[<0;2;2M')
+    expect(core.encodeMouse(input).toString()).toBe('\x1b[<0;2;2M')
+    core.write('\x1b[?1016l\x1b[?1003h\x1b[?1006h')
+    const move = (x: number) => core.encodeMouse({ ...input, action: 'motion', x, anyButtonPressed: true }).toString()
+    expect([move(24), move(25), move(32)]).toEqual(['\x1b[<32;4;2M', '', '\x1b[<32;5;2M'])
+    core.write('\x1b[?1016h')
+    expect(move(33)).not.toBe('')
+    expect(move(34)).not.toBe('')
   })
 
   it('refreshes WASM views after memory growth', () => {
