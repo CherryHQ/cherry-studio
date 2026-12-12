@@ -1,4 +1,4 @@
-import { win32 as path } from 'node:path'
+import { join, win32 as path } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('node:fs', () => ({
   default: {
+    existsSync: (file: string) => state.files.has(file),
     statSync: (file: string) => (state.files.has(file) ? { isFile: () => true } : undefined),
     lstatSync: (file: string) => ({ isFile: () => state.links.has(file) })
   }
@@ -35,7 +36,7 @@ const custom = 'D:\\Personal\\CherryData'
 const locations = { [legacy]: custom }
 
 vi.mock('electron', () => ({
-  app: { getPath: (name: string) => (name === 'desktop' ? desktop : appData) },
+  app: { getName: () => 'Cherry Studio', getPath: (name: string) => (name === 'desktop' ? desktop : appData) },
   shell: { readShortcutLink: (file: string) => state.links.get(file) }
 }))
 
@@ -45,7 +46,12 @@ vi.mock('@main/data/bootConfig', () => ({
 
 vi.mock('@main/services/externalApp', () => ({ updatePackageShortcut: state.updateShortcut }))
 
-import { completeMsixHandoff, findMsixHandoff, getMsixPackageFamily } from '../windowsMsixHandoff'
+import {
+  completeMsixHandoff,
+  findMsixHandoff,
+  getMsixPackageFamily,
+  MsixProfileRecoveryRequired
+} from '../windowsMsixHandoff'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -59,6 +65,22 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs())
 
 describe('Windows MSIX profile handoff', () => {
+  it.each(['CherryStudio', 'Cherry Studio'])('finds an existing %s default NSIS data directory', (name) => {
+    const profile = path.join(appData, name)
+    state.files.add(join(profile, 'Data', 'cherrystudio.sqlite'))
+    expect(findMsixHandoff(packageExe, family, locationKey, {})).toMatchObject({
+      profile,
+      legacyExecutable: legacy
+    })
+  })
+
+  it('requires profile selection when both default directory names contain data', () => {
+    for (const name of ['CherryStudio', 'Cherry Studio']) {
+      state.files.add(join(path.join(appData, name), 'Data', 'cherrystudio.sqlite'))
+    }
+    expect(() => findMsixHandoff(packageExe, family, locationKey, {})).toThrow(MsixProfileRecoveryRequired)
+  })
+
   it('reuses the old NSIS profile and binds both verified shortcuts to the packaged application', async () => {
     expect(getMsixPackageFamily(packageExe)).toBe(family)
     const handoff = findMsixHandoff(packageExe, family, locationKey, locations)
@@ -93,7 +115,7 @@ describe('Windows MSIX profile handoff', () => {
     state.files.add(path.join(path.dirname(other), 'Uninstall Cherry Studio.exe'))
     expect(() =>
       findMsixHandoff(packageExe, family, locationKey, { ...locations, [other]: 'D:\\Other\\Data' })
-    ).toThrow('More than one Cherry Studio NSIS data directory')
+    ).toThrow(MsixProfileRecoveryRequired)
     expect(state.set).not.toHaveBeenCalled()
     expect(state.updateShortcut).not.toHaveBeenCalled()
   })

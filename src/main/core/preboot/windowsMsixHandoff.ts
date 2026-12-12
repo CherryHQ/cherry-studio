@@ -4,6 +4,7 @@ import { win32 as path } from 'node:path'
 import { app, shell } from 'electron'
 
 import { loggerService } from '@logger'
+import { getLegacyProfilePaths } from '@main/core/paths/legacyProfilePaths'
 import { bootConfigService } from '@main/data/bootConfig'
 import { updatePackageShortcut } from '@main/services/externalApp'
 
@@ -15,6 +16,15 @@ export interface MsixHandoff {
   legacyExecutable?: string
   family: string
   locationKey: string
+}
+
+export class MsixProfileRecoveryRequired extends Error {
+  constructor(
+    readonly locationKey: string,
+    readonly profiles: string[]
+  ) {
+    super('Cannot resolve an existing Cherry Studio data directory for MSIX')
+  }
 }
 
 export function getMsixPackageFamily(executable: string): string | undefined {
@@ -68,6 +78,23 @@ function getDefaultShortcutPaths(executableName: string, appData: string | undef
   return paths
 }
 
+export function hasMsixProfileData(profile: string): boolean {
+  const { database, version, indexedDb, localStorage } = getLegacyProfilePaths(profile)
+  return fs.existsSync(database) || fs.existsSync(version) || (fs.existsSync(indexedDb) && fs.existsSync(localStorage))
+}
+
+function getDefaultNsisProfiles(appData: string | undefined): string[] {
+  if (!appData) return [app.getPath('userData')]
+
+  const historical = path.join(appData, 'CherryStudio')
+  const current = path.join(appData, app.getName())
+  if (comparable(current) === comparable(historical)) return [historical]
+
+  // Electron can derive the folder name from productName in the packaged app.
+  const existingProfiles = [historical, current].filter(hasMsixProfileData)
+  return existingProfiles.length > 0 ? existingProfiles : [historical]
+}
+
 /** Resolve the profile before Electron opens Chromium state or SQLite. */
 export function findMsixHandoff(
   executable: string,
@@ -78,27 +105,27 @@ export function findMsixHandoff(
   const executableName = path.basename(executable)
   const appData = readShellFolder('appData')
   const shortcutPaths = getDefaultShortcutPaths(executableName, appData)
-  const candidates = new Map<string, { executable: string; profile: string }>()
+  const candidates = new Map<string, { executable: string; profiles: string[] }>()
   for (const [legacyExecutable, profile] of Object.entries(locations)) {
     if (isNsisExecutable(legacyExecutable, executableName)) {
-      candidates.set(comparable(legacyExecutable), { executable: legacyExecutable, profile })
+      candidates.set(comparable(legacyExecutable), { executable: legacyExecutable, profiles: [profile] })
     }
   }
 
-  const defaultProfile = appData ? path.join(appData, path.basename(executableName, '.exe')) : app.getPath('userData')
   for (const shortcut of shortcutPaths) {
     const link = readShortcut(shortcut)
     if (!link?.target || !isNsisExecutable(link.target, executableName)) continue
     const key = comparable(link.target)
-    if (!candidates.has(key)) candidates.set(key, { executable: link.target, profile: defaultProfile })
+    if (!candidates.has(key))
+      candidates.set(key, { executable: link.target, profiles: getDefaultNsisProfiles(appData) })
   }
 
   const configured = locations[locationKey]
-  const matching = [...candidates.values()].filter(
-    ({ profile }) => !configured || comparable(configured) === comparable(profile)
-  )
-  const profiles = new Set(matching.map(({ profile }) => comparable(profile)))
-  if (!configured && profiles.size > 1) throw new Error('More than one Cherry Studio NSIS data directory was found')
+  const matching = [...candidates.values()]
+    .flatMap(({ executable, profiles }) => profiles.map((profile) => ({ executable, profile })))
+    .filter(({ profile }) => !configured || comparable(configured) === comparable(profile))
+  const profiles = new Map(matching.map(({ profile }) => [comparable(profile), profile]))
+  if (!configured && profiles.size > 1) throw new MsixProfileRecoveryRequired(locationKey, [...profiles.values()])
 
   const profile = configured ?? matching[0]?.profile
   if (!profile) return undefined
@@ -107,19 +134,27 @@ export function findMsixHandoff(
   return { profile, legacyExecutable, shortcutPaths, family, locationKey }
 }
 
+export function saveMsixProfile(locationKey: string, profile: string): void {
+  const locations = bootConfigService.get('app.user_data_path') ?? {}
+  if (locations[locationKey] === profile) return
+
+  bootConfigService.set('app.user_data_path', { ...locations, [locationKey]: profile })
+  try {
+    bootConfigService.persist()
+  } catch (error) {
+    bootConfigService.set('app.user_data_path', locations)
+    throw error
+  }
+}
+
 /** Persist the confirmed profile, then move matching links to the Windows package app ID. */
 export async function completeMsixHandoff(handoff: MsixHandoff): Promise<void> {
   const { profile, legacyExecutable, shortcutPaths, family, locationKey } = handoff
-  const locations = bootConfigService.get('app.user_data_path') ?? {}
-  if (locations[locationKey] !== profile) {
-    bootConfigService.set('app.user_data_path', { ...locations, [locationKey]: profile })
-    try {
-      bootConfigService.persist()
-    } catch (error) {
-      bootConfigService.set('app.user_data_path', locations)
-      logger.error('Could not save MSIX profile selection', { error })
-      return
-    }
+  try {
+    saveMsixProfile(locationKey, profile)
+  } catch (error) {
+    logger.error('Could not save MSIX profile selection', { error })
+    return
   }
 
   if (!legacyExecutable) return
