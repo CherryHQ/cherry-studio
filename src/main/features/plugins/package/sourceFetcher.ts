@@ -23,7 +23,12 @@ import {
   unwrapSingleTopLevelDir,
   validateArchiveUploadPayload
 } from './archive'
-import { resolveContainedLexicalPath, resolveContainedPath, sanitizeStagedPackageTree } from './containment'
+import {
+  deriveDeterministicPluginId,
+  resolveContainedLexicalPath,
+  resolveContainedPath,
+  sanitizeStagedPackageTree
+} from './containment'
 
 const logger = loggerService.withContext('PluginSourceFetcher')
 
@@ -516,12 +521,26 @@ async function fetchRemoteUrl(
     const packageRoot = await unwrapSingleTopLevelDir(unpackDir)
     await sanitizeStagedPackageTree(packageRoot)
     await assertPluginDirectoryWithinLimits(packageRoot, limits)
+    let fallbackName = path.basename(parsed.pathname).replace(/\.zip$/i, '')
+    if (parsed.hostname === 'github.com') {
+      const segments = parsed.pathname.split('/').filter(Boolean)
+      if (segments.length >= 4 && segments[2] === 'archive' && /\.zip$/i.test(parsed.pathname)) {
+        const owner = segments[0]
+        const repo = segments[1].replace(/\.git$/i, '')
+        fallbackName = deriveDeterministicPluginId('github', `${owner}/${repo}`.toLowerCase(), `${owner}-${repo}`)
+      } else {
+        fallbackName = fallbackName.replace(/%([\da-f]{2})/gi, (escape, hex: string) => {
+          const character = String.fromCharCode(Number.parseInt(hex, 16))
+          return /^[A-Za-z0-9._~-]$/.test(character) ? character : escape
+        })
+      }
+    }
     return {
       sourceKind: 'remote',
       sourceUrl: trimmed,
       commitSha: null,
       packageRoot,
-      fallbackName: path.basename(parsed.pathname).replace(/\.zip$/i, '') || undefined
+      fallbackName: fallbackName || undefined
     }
   }
 

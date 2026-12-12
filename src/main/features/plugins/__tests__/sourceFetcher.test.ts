@@ -16,6 +16,10 @@ import { parsePluginPackage } from '../package/parser'
 import { fetchPluginSource, fetchViaGitClone } from '../package/sourceFetcher'
 
 const execFileAsync = promisify(execFile)
+const skillCollection = {
+  'skills/alpha/SKILL.md': '---\nname: alpha\ndescription: First skill\n---\n# Alpha\n',
+  'skills/beta/SKILL.md': '---\nname: beta\ndescription: Second skill\n---\n# Beta\n'
+}
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync(
@@ -315,12 +319,46 @@ describe('sourceFetcher hardening', () => {
     expect(archiveFetched.sourceKind).toBe('remote')
     expect(archiveFetched.sourceUrl).toBe(archiveZipUrl)
     expect(archiveFetched.commitSha).toBeNull()
-    expect(archiveFetched.fallbackName).toBe('v1.2.3')
     const archiveParsed = await parsePluginPackage(archiveFetched.packageRoot, {
       fallbackName: archiveFetched.fallbackName
     })
     expect(archiveParsed.id).toBe('acme-tag')
     expect(archiveParsed.version).toBe('1.2.3')
+  })
+
+  it('uses the GitHub archive repository as the fallback identity across refs', async () => {
+    const urls = [
+      'https://github.com/acme/skills/archive/refs/heads/master.zip',
+      'https://github.com/other/skills/archive/refs/heads/master.zip',
+      'https://github.com/ACME/Skills.git/archive/refs/tags/v1.2.3.ZIP?download=1#skills'
+    ]
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      await writeZipArchive(destination, { ...skillCollection, 'README.md': `Skills from ${url}` })
+    })
+
+    const ids: string[] = []
+    for (const [index, url] of urls.entries()) {
+      const fetched = await fetchPluginSource({ kind: 'url', target: url }, path.join(tempRoot, `archive-${index}`))
+      expect(fetched.sourceUrl).toBe(url)
+      const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
+      ids.push(parsed.id)
+    }
+
+    expect(ids[0]).not.toBe(ids[1])
+    expect(ids[2]).toBe(ids[0])
+    expect(downloadSpy.mock.calls.map(([url]) => url)).toEqual(urls)
+  })
+
+  it.each([
+    ['https://example.com/tools.zip', 'tools'],
+    ['https://github.com/acme/toolkit/releases/download/v1.2.3/acme-toolkit.zip', 'acme-toolkit']
+  ])('keeps the filename as the fallback identity for %s', async (url, expectedId) => {
+    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+      await writeZipArchive(destination, skillCollection)
+    })
+
+    const fetched = await fetchPluginSource({ kind: 'url', target: url }, path.join(tempRoot, 'staging'))
+    expect((await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })).id).toBe(expectedId)
   })
 
   it('preserves GitHub repository root, tree, and blob URL resolution', async () => {
