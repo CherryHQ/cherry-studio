@@ -200,12 +200,12 @@ export async function paintingGenerationParams(page: Page, testInfo: TestInfo): 
       await selectVisibleModel(page, model, providerId)
     }
     // Returns the body of the one request this send produced; a stray request fails the count.
-    const send = async (): Promise<ImageRequestBody> => {
-      const before = imageRequests().length
+    const send = async (before = imageRequests().length): Promise<ImageRequestBody> => {
       await view.getByRole('button', { name: 'Send', exact: true }).click()
       await expect.poll(() => imageRequests().length, { timeout: 30_000 }).toBe(before + 1)
       const result = view.getByTestId('artboard-image-transform').last()
       await expect(result).toBeVisible({ timeout: 60_000 })
+      expect(imageRequests()).toHaveLength(before + 1)
       return imageRequests()[before]
     }
     const expectDisplayedSize = async (width: number, height: number): Promise<void> => {
@@ -285,7 +285,7 @@ export async function paintingGenerationParams(page: Page, testInfo: TestInfo): 
     await expectDisplayedSize(1344, 768)
     await screenshot('MP-88 size preset rendered at the requested ratio')
 
-    // 4. Custom size: an out-of-range side never leaves the form; a legal one is sent verbatim.
+    // 4. Custom size: the request uses the clamped width and preserves an in-range size verbatim.
     await expandComposer()
     await openSettings()
     await panel.getByRole('button', { name: 'Custom Size', exact: true }).click()
@@ -293,12 +293,21 @@ export async function paintingGenerationParams(page: Page, testInfo: TestInfo): 
     const height = panel.getByRole('spinbutton', { name: 'Height', exact: true })
     await expect(width).toHaveAttribute('aria-valuemin', '512')
     await expect(width).toHaveAttribute('aria-valuemax', '2048')
-    const beforeInvalid = imageRequests().length
+    await height.fill('1024')
+    await height.press('Tab')
+    await expect(height).toHaveValue('1024')
+    const beforeClamp = imageRequests().length
     await width.fill('99999')
     await width.press('Tab')
     await expect(width, 'An out-of-range side is clamped to the published maximum').toHaveValue('2048')
-    expect(imageRequests(), 'Committing an out-of-range side sends nothing').toHaveLength(beforeInvalid)
-    await screenshot('MP-88 out-of-range custom size rejected by the field')
+    expect(imageRequests(), 'Committing an out-of-range side sends nothing').toHaveLength(beforeClamp)
+    await screenshot('MP-88 out-of-range custom width clamped in the field')
+    await closeSettings()
+    expect(await send(beforeClamp)).toMatchObject({ model: COGVIEW, prompt: PROMPT, image_size: '2048x1024' })
+    await expectDisplayedSize(2048, 1024)
+
+    await expandComposer()
+    await openSettings()
     await width.fill('1280')
     await width.press('Tab')
     await height.fill('720')

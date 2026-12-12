@@ -2,6 +2,9 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
+import type { DeleteTopicsResult } from '@shared/data/api/schemas/topics'
+import type { IpcResult } from '@shared/ipc/errors/IpcError'
+
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
@@ -29,9 +32,23 @@ export async function messageAnchorKeyboard(app: RegressionApp, page: Page, test
   try {
     await page.evaluate(() => window.api.preference.set('chat.message.navigation_mode', 'anchor'))
 
-    const seeded = await page.evaluate(
-      async ({ name, turnCount }) => {
-        const create = async (path: string, body: Record<string, unknown>) => {
+    const created = await page.evaluate(
+      (name) =>
+        window.api.dataApi.request({
+          id: crypto.randomUUID(),
+          method: 'POST',
+          path: '/topics',
+          body: { name }
+        }),
+      topicName
+    )
+    expect(created.status).toBe(201)
+    topicId = (created.data as { id: string }).id
+
+    const firstUserMessageId = await page.evaluate(
+      async ({ id, turnCount }) => {
+        const path = `/topics/${id}/messages`
+        const create = async (body: Record<string, unknown>) => {
           const response = await window.api.dataApi.request({
             id: crypto.randomUUID(),
             method: 'POST',
@@ -42,17 +59,16 @@ export async function messageAnchorKeyboard(app: RegressionApp, page: Page, test
           return (response.data as { id: string }).id
         }
 
-        const createdTopicId = await create('/topics', { name })
         let firstUserMessageId = ''
         for (let turn = 1; turn <= turnCount; turn += 1) {
-          const userId = await create(`/topics/${createdTopicId}/messages`, {
+          const userId = await create({
             role: 'user',
             status: 'success',
             data: { parts: [{ type: 'text', text: `Anchor prompt ${turn}` }] }
           })
           if (turn === 1) firstUserMessageId = userId
 
-          await create(`/topics/${createdTopicId}/messages`, {
+          await create({
             role: 'assistant',
             status: 'success',
             data: {
@@ -65,11 +81,10 @@ export async function messageAnchorKeyboard(app: RegressionApp, page: Page, test
             }
           })
         }
-        return { topicId: createdTopicId, firstUserMessageId }
+        return firstUserMessageId
       },
-      { name: topicName, turnCount: TURN_COUNT }
+      { id: topicId, turnCount: TURN_COUNT }
     )
-    topicId = seeded.topicId
 
     await page.evaluate(
       (id) => window.api.ipcApi.request('navigation.open_route_in_main', { path: `/app/chat?topicId=${id}` }),
@@ -153,7 +168,7 @@ export async function messageAnchorKeyboard(app: RegressionApp, page: Page, test
           const box = message.getBoundingClientRect()
           const viewport = node.getBoundingClientRect()
           return box.height > 0 && box.top >= viewport.top - 1 && box.bottom <= viewport.bottom + 1
-        }, seeded.firstUserMessageId)
+        }, firstUserMessageId)
       )
       .toBe(true)
     await expect(ticks.first()).toHaveAttribute('data-active', 'true')
@@ -172,18 +187,25 @@ export async function messageAnchorKeyboard(app: RegressionApp, page: Page, test
     await expect(messageList.locator('[data-message-anchor-tick]')).toHaveCount(0)
     await attachScreenshot('mp174-anchor-disabled')
   } finally {
-    await page.evaluate(
-      async ({ mode, id }) => {
-        await window.api.preference.set('chat.message.navigation_mode', mode)
-        if (id) {
-          await window.api.dataApi.request({
-            id: crypto.randomUUID(),
-            method: 'DELETE',
-            path: `/topics/${id}`
-          })
-        }
-      },
-      { mode: previousNavigationMode, id: topicId }
-    )
+    try {
+      if (topicId) {
+        const deleted = (await page.evaluate(
+          (id) => window.api.ipcApi.request('trash.topic.delete_permanently', { topicIds: [id] }),
+          topicId
+        )) as IpcResult<DeleteTopicsResult>
+        expect(deleted).toEqual({ ok: true, data: { deletedIds: [topicId], deletedCount: 1 } })
+
+        const readBack = await page.evaluate(
+          (id) => window.api.dataApi.request({ id: crypto.randomUUID(), method: 'GET', path: `/topics/${id}` }),
+          topicId
+        )
+        expect(readBack.status).toBe(404)
+      }
+    } finally {
+      await page.evaluate(
+        (mode) => window.api.preference.set('chat.message.navigation_mode', mode),
+        previousNavigationMode
+      )
+    }
   }
 }

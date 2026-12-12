@@ -338,6 +338,8 @@ test(...caseDefinition('MP-138'), async ({ app, mainWindow: page }, testInfo) =>
   await skillChatTrigger(app, page, testInfo)
 })
 
-test(...caseDefinition('MP-180'), async ({ app, mainWindow: page }, testInfo) => {
+const mcpSettingsTest = test.extend({ profile: 'mcp-settings' })
+
+mcpSettingsTest(...caseDefinition('MP-180'), async ({ app, mainWindow: page }, testInfo) => {
   await mcpSettingsPage(app, page, testInfo)
 })

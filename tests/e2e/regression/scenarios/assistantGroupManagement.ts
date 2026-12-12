@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import type { Page, TestInfo } from '@playwright/test'
 import { expect } from '@playwright/test'
 
@@ -70,7 +72,8 @@ async function fetchAssistantGroups(page: Page): Promise<GroupRecord[]> {
     })
   )
   expect(response.status).toBe(200)
-  return (Array.isArray(response.data) ? response.data : []) as GroupRecord[]
+  expect(Array.isArray(response.data)).toBe(true)
+  return response.data as GroupRecord[]
 }
 
 async function fetchAssistants(page: Page): Promise<AssistantRecord[]> {
@@ -89,12 +92,13 @@ async function fetchAssistants(page: Page): Promise<AssistantRecord[]> {
 
 export async function assistantGroupManagement(app: RegressionApp, initialPage: Page, testInfo: TestInfo) {
   let page = initialPage
-  const groupName = 'QA group'
+  const groupName = app.resourceName(`QA group ${randomUUID()}`)
   const alphaName = app.resourceName('QA Assistant Alpha')
   const betaName = app.resourceName('QA Assistant Beta')
   const gammaName = app.resourceName('QA Assistant Gamma')
   const seededAssistantIds: string[] = []
   let createdGroupId: string | null = null
+  let groupCleanupNeeded = false
 
   const previousPrefs = await page.evaluate(async () => ({
     displayMode: await window.api.preference.get('topic.tab.display_mode'),
@@ -132,7 +136,14 @@ export async function assistantGroupManagement(app: RegressionApp, initialPage: 
     const createDialog = page.getByRole('dialog').last()
     await expect(createDialog).toBeVisible({ timeout: 15_000 })
     await createDialog.getByRole('textbox', { name: 'Name', exact: true }).fill(groupName)
+    groupCleanupNeeded = true
     await createDialog.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect
+      .poll(async () => {
+        createdGroupId = (await fetchAssistantGroups(page)).find(({ name }) => name === groupName)?.id ?? null
+        return createdGroupId
+      })
+      .toBeTruthy()
     await expect(createDialog).toBeHidden({ timeout: 15_000 })
 
     // Unused groups are collapsed behind the "All groups" toggle until populated.
@@ -159,10 +170,6 @@ export async function assistantGroupManagement(app: RegressionApp, initialPage: 
     // Clear the group filter so all 3 assistants are visible again.
     await groupPill.click()
     await expect(page.locator('h4').filter({ hasText: gammaName })).toBeVisible({ timeout: 15_000 })
-
-    const groupsAfterCreate = await fetchAssistantGroups(page)
-    createdGroupId = groupsAfterCreate.find((g) => g.name === groupName)?.id ?? null
-    expect(createdGroupId).toBeTruthy()
 
     // 3) Return to the grouped Chat sidebar rail: collapse and expand "QA group".
     await closeAssistantLibrary(page)
@@ -204,8 +211,7 @@ export async function assistantGroupManagement(app: RegressionApp, initialPage: 
 
     const persistedGroups = await fetchAssistantGroups(page)
     const persistedGroup = persistedGroups.find((g) => g.name === groupName)
-    expect(persistedGroup).toBeTruthy()
-    createdGroupId = persistedGroup!.id
+    expect(persistedGroup?.id).toBe(createdGroupId)
 
     const persistedAssistants = await fetchAssistants(page)
     expect(persistedAssistants.find((a) => a.name === alphaName)?.groupId).toBe(createdGroupId)
@@ -229,7 +235,9 @@ export async function assistantGroupManagement(app: RegressionApp, initialPage: 
     await confirmDialog.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(confirmDialog).toBeHidden({ timeout: 15_000 })
     await expect(page.getByRole('button', { name: new RegExp(`^${groupName}\\s*\\d+$`) })).toHaveCount(0)
+    expect((await fetchAssistantGroups(page)).map(({ id }) => id)).not.toContain(createdGroupId)
     createdGroupId = null
+    groupCleanupNeeded = false
 
     // All 3 seeded assistants remain intact (card count unchanged) and are now ungrouped.
     await expect(page.locator('h4').filter({ hasText: alphaName })).toBeVisible({ timeout: 15_000 })
@@ -241,19 +249,6 @@ export async function assistantGroupManagement(app: RegressionApp, initialPage: 
     expect(assistantsAfterDelete.find((a) => a.name === betaName)?.groupId).toBeNull()
     expect(assistantsAfterDelete.find((a) => a.name === gammaName)?.groupId).toBeNull()
   } finally {
-    if (createdGroupId) {
-      await page
-        .evaluate(
-          (groupId) =>
-            window.api.dataApi.request({
-              id: `mp24-cleanup-group-${Date.now()}`,
-              method: 'DELETE',
-              path: `/groups/${groupId}`
-            }),
-          createdGroupId
-        )
-        .catch(() => {})
-    }
     for (const assistantId of seededAssistantIds) {
       await page
         .evaluate(
@@ -277,5 +272,24 @@ export async function assistantGroupManagement(app: RegressionApp, initialPage: 
         }
       }, previousPrefs)
       .catch(() => {})
+    if (groupCleanupNeeded) {
+      if (page.isClosed()) page = await app.mainWindow()
+      const group = (await fetchAssistantGroups(page)).find(({ id, name }) =>
+        createdGroupId ? id === createdGroupId : name === groupName
+      )
+      if (group) {
+        const deleted = await page.evaluate(
+          (groupId) =>
+            window.api.dataApi.request({
+              id: `mp24-cleanup-group-${Date.now()}`,
+              method: 'DELETE',
+              path: `/groups/${groupId}`
+            }),
+          group.id
+        )
+        expect(deleted.status).toBe(204)
+        expect((await fetchAssistantGroups(page)).map(({ id }) => id)).not.toContain(group.id)
+      }
+    }
   }
 }

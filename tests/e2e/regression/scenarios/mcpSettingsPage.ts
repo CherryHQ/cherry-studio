@@ -4,18 +4,15 @@ import { expect, type Locator, type Page, type TestInfo } from '@playwright/test
 
 import type { McpServerSchemas } from '@shared/data/api/schemas/mcpServers'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
-import { isBuiltinMcpServerName } from '@shared/utils/mcp'
+import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { openSettingsSection } from '../helpers/settings'
+import { selectSidebarApp } from '../helpers/navigation'
+import { closeOpenSettingsDrawer } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
 type ListedMcpServer = McpServerSchemas['/mcp-servers']['GET']['response']['items'][number]
-
-function isCustomMcpServer(server: ListedMcpServer): boolean {
-  return server.type !== 'inMemory' && server.installSource !== 'builtin' && !isBuiltinMcpServerName(server.name)
-}
 
 async function listMcpServers(page: Page): Promise<ListedMcpServer[]> {
   const response = await page.evaluate(() =>
@@ -53,7 +50,6 @@ export async function mcpSettingsPage(app: RegressionApp, page: Page, testInfo: 
   const serverName = app.resourceName(`MP180 Local MCP ${Date.now()}`)
   const originalTheme = await page.evaluate(() => window.api.preference.get('ui.theme_mode'))
   const originalViewport = page.viewportSize()
-  const removedPreexisting: ListedMcpServer[] = []
 
   const screenshot = async (name: string) => {
     const path = testInfo.outputPath(`${name}.png`)
@@ -62,23 +58,15 @@ export async function mcpSettingsPage(app: RegressionApp, page: Page, testInfo: 
   }
 
   try {
-    // Ensure a clean custom-server list so empty state and disabled Export as JSON are deterministic.
-    const preexisting = (await listMcpServers(page)).filter(isCustomMcpServer)
-    for (const server of preexisting) {
-      const deleted = await page.evaluate(
-        (id) =>
-          window.api.dataApi.request({
-            id: `mp180-clear-${id}`,
-            method: 'DELETE',
-            path: `/mcp-servers/${id}`
-          }),
-        server.id
-      )
-      expect(deleted.status).toBe(204)
-      removedPreexisting.push(server)
-    }
-
-    await openSettingsSection(page, 'MCP')
+    // The dedicated profile keeps these empty-state checks independent of MCP-01's saved server.
+    expect(await listMcpServers(page)).toEqual([])
+    await closeOpenSettingsDrawer(page)
+    await selectSidebarApp(page, 'Settings')
+    const mcpEntry = page
+      .locator('[data-ui~="settings.navigation"]:visible')
+      .getByRole('button', { name: 'MCP', exact: true })
+    await expect(mcpEntry).toBeVisible()
+    await mcpEntry.click()
     const content = page.locator('[data-ui~="settings.content"]:visible')
     const title = content.getByText('MCP', { exact: true }).first()
     const filterButton = content.getByRole('button', { name: 'Filter', exact: true })
@@ -206,55 +194,19 @@ export async function mcpSettingsPage(app: RegressionApp, page: Page, testInfo: 
     await expect(exportJsonItem).toHaveAttribute('aria-disabled', 'true')
     await page.keyboard.press('Escape')
   } finally {
-    if (originalViewport) {
-      await page.setViewportSize(originalViewport).catch(() => undefined)
-    }
-    await page
-      .evaluate((theme) => window.api.preference.set('ui.theme_mode', theme), originalTheme)
-      .catch(() => undefined)
-
-    // Remove the test server if it was left behind on failure.
-    const remaining = await listMcpServers(page).catch(() => [] as ListedMcpServer[])
-    for (const server of remaining) {
-      if (server.name === serverName) {
-        await page
-          .evaluate(
-            (id) =>
-              window.api.dataApi.request({
-                id: `mp180-cleanup-${id}`,
-                method: 'DELETE',
-                path: `/mcp-servers/${id}`
-              }),
-            server.id
-          )
-          .catch(() => undefined)
+    try {
+      const server = (await listMcpServers(page)).find(({ name }) => name === serverName)
+      if (server) {
+        const removed = (await page.evaluate(
+          (serverId) => window.api.ipcApi.request('mcp.server.remove', { serverId }),
+          server.id
+        )) as IpcResult<void>
+        expect(removed).toMatchObject({ ok: true })
+        await expect.poll(async () => (await listMcpServers(page)).some(({ id }) => id === server.id)).toBe(false)
       }
-    }
-
-    // Restore any pre-existing custom servers we temporarily cleared.
-    for (const server of removedPreexisting) {
-      await page
-        .evaluate(
-          (body) =>
-            window.api.dataApi.request({
-              id: `mp180-restore-${Date.now()}`,
-              method: 'POST',
-              path: '/mcp-servers',
-              body
-            }),
-          {
-            name: server.name,
-            type: server.type,
-            description: server.description,
-            baseUrl: server.baseUrl,
-            command: server.command,
-            args: server.args,
-            env: server.env,
-            headers: server.headers,
-            isActive: server.isActive
-          }
-        )
-        .catch(() => undefined)
+    } finally {
+      if (originalViewport) await page.setViewportSize(originalViewport)
+      await page.evaluate((theme) => window.api.preference.set('ui.theme_mode', theme), originalTheme)
     }
   }
 }

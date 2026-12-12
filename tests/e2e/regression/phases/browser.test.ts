@@ -455,6 +455,7 @@ test(...caseDefinition('MP-175'), async ({ app, mainWindow }, testInfo) => {
   const content = () => page.locator('[data-ui~="app.content"]')
   const guest = () => content().getByTestId('webview-browser-guest').filter({ visible: true })
   const address = () => content().getByRole('combobox', { name: 'Web address', exact: true }).filter({ visible: true })
+  const activeTab = () => page.locator('[data-tab-id][data-active="true"]')
   const readGuest = () =>
     guest().evaluate(async (element) => {
       const webview = element as WebviewTag
@@ -500,9 +501,7 @@ test(...caseDefinition('MP-175'), async ({ app, mainWindow }, testInfo) => {
   const closeActiveTab = async () => {
     const closingGuest = await guest().elementHandle()
     expect(closingGuest).not.toBeNull()
-    const closeButton = page
-      .locator('[data-tab-id][data-active="true"]')
-      .getByRole('button', { name: 'Close Tab', exact: true })
+    const closeButton = activeTab().getByRole('button', { name: 'Close Tab', exact: true })
     await expect(closeButton).toBeVisible()
     await closeButton.click()
     // Pointer close removes the tab after its animation; settings can hide its tab button sooner.
@@ -584,14 +583,25 @@ test(...caseDefinition('MP-175'), async ({ app, mainWindow }, testInfo) => {
       await closeActiveTab()
     })
 
-    await test.step('Invalid custom URL inputs fall back to a blank page without crashing', async () => {
+    await test.step('Invalid custom URLs open a blank tab that can still navigate', async () => {
       for (const invalidUrl of ['', 'example.org', 'ftp://127.0.0.1/']) {
         await saveCustomStartUrl(invalidUrl)
         await openBrowserTab()
         await expectBlankBrowserTab()
+        if (invalidUrl === '') await attachScreenshot('MP-175 invalid custom URLs fallback to blank')
+
+        const fallbackTabId = await activeTab().getAttribute('data-tab-id')
+        expect(fallbackTabId).toBeTruthy()
+        await address().fill(explicitTargetUrl)
+        await address().press('Enter')
+        await expect.poll(readGuest).toMatchObject({
+          url: explicitTargetUrl,
+          title: 'MP-175 Explicit Target',
+          text: expect.stringContaining('MP-175 explicit target content')
+        })
+        expect(await activeTab().getAttribute('data-tab-id')).toBe(fallbackTabId)
         await closeActiveTab()
       }
-      await attachScreenshot('MP-175 invalid custom URLs fallback to blank')
     })
 
     await test.step('Explicit target URL takes precedence over the configured Custom URL start page', async () => {
