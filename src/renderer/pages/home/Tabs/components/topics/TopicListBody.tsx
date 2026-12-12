@@ -1,7 +1,7 @@
 import dayjs from 'dayjs'
 import { FilePenLine, PinIcon } from 'lucide-react'
 import type { RefObject } from 'react'
-import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useId, useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Kbd, Tooltip } from '@cherrystudio/ui'
@@ -307,6 +307,8 @@ const TopicRow = memo(function TopicRow({
           : null
   const hasTopicStreamIndicator = conversationRowStatus !== null && conversationRowStatus !== 'approval'
   const showPinAction = !rowState.renaming
+  const topicTitleId = useId()
+  const pinButtonId = useId()
   const showLeadingSlot = displayMode !== 'time' && (topic.pinned === true || !topic.groupId)
   const isArchiveBlocked = isTopicStreamPending || isTopicAwaitingApproval
   const [renameDialogOpen, setRenameDialogOpen] = useState(false)
@@ -364,6 +366,7 @@ const TopicRow = memo(function TopicRow({
       {!rowState.renaming && (
         <SessionHoverPreview id={topic.id} content={hoverCard}>
           <ResourceList.ItemTitle
+            id={topicTitleId}
             fade
             className={cn(
               nameAnimationClassName,
@@ -396,7 +399,9 @@ const TopicRow = memo(function TopicRow({
         {showPinAction && (
           <Tooltip title={topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')} delay={500}>
             <ResourceList.ItemAction
+              id={pinButtonId}
               aria-label={topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')}
+              aria-labelledby={`${pinButtonId} ${topicTitleId}`}
               aria-pressed={topic.pinned}
               className={cn(topic.pinned && 'text-foreground')}
               onClick={(event) => {
