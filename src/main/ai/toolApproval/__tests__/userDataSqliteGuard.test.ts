@@ -287,6 +287,42 @@ describe('evaluateUserDataSqliteGuard', () => {
       }
     })
 
+    it('checks standalone, declared, and array shell assignments in Bash and PowerShell', async () => {
+      const homeRelative = path.relative(homePath, databaseFile)
+      const stem = databaseFile.slice(0, -'lite'.length)
+      const localDatabase = path.join(workspacePath, 'artifacts.sqlite')
+
+      for (const command of [
+        `DB="${databaseFile}"; sqlite3 "$DB"`,
+        `export DB="${databaseFile}"; sqlite3 "$DB"`,
+        `declare -r DB="${databaseFile}"; sqlite3 "$DB"`,
+        `DB+="${databaseFile}"; sqlite3 "$DB"`,
+        `DBS=("${databaseFile}"); sqlite3 "${'${DBS[0]}'}"`,
+        `DB=$'${stem.replaceAll('\\', '\\\\')}\\x6cite'; sqlite3 "$DB"`,
+        `DB="$HOME/${homeRelative}"; sqlite3 "$DB"`,
+        `bash -c 'DB="${databaseFile}"; sqlite3 "$DB"'`
+      ]) {
+        await expect(evaluate({ toolName: 'Bash', args: { command } })).resolves.toEqual(DENIAL)
+      }
+
+      for (const command of [
+        `$db = "${databaseFile}"; sqlite3 $db`,
+        `$env:DB = '${databaseFile}'; sqlite3 $env:DB`,
+        `$db = "${stem}\`lite"; sqlite3 $db`,
+        `$dbs = @("${databaseFile}"); sqlite3 $dbs[0]`,
+        `$db = "$HOME/${homeRelative}"; sqlite3 $db`
+      ]) {
+        await expect(evaluate({ toolName: 'PowerShell', args: { command } })).resolves.toEqual(DENIAL)
+      }
+
+      await expect(
+        evaluate({ toolName: 'Bash', args: { command: `DB="${localDatabase}"; sqlite3 "$DB"` } })
+      ).resolves.toBeUndefined()
+      await expect(
+        evaluate({ toolName: 'PowerShell', args: { command: `$db = "${localDatabase}"; sqlite3 $db` } })
+      ).resolves.toBeUndefined()
+    })
+
     it('decodes shell quoting and nested shells the way the shell executes them', async () => {
       const stem = databaseFile.slice(0, -'lite'.length)
       const cases = [
