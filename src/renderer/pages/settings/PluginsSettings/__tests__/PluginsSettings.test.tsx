@@ -1,9 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
+import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { ipcApi } from '@renderer/ipc'
@@ -12,6 +14,7 @@ import {
   clearPluginUiPersistCache,
   uiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { toast } from '@renderer/services/toast'
 
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
 import { PluginsSettings } from '../PluginsSettings'
@@ -597,6 +600,55 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         value: 0
       })
     })
+  })
+
+  it('restores the numeric default after Clear Data', async () => {
+    const { ConfirmDialog } = await import('@cherrystudio/ui/components/composites/confirm-dialog')
+    const dialog = vi.spyOn(ui, 'ConfirmDialog').mockImplementation(ConfirmDialog)
+    onTestFinished(() => dialog.mockRestore())
+    const user = userEvent.setup()
+    const pluginId = 'fixture.number.clear-data'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Numeric Default',
+          schema: [{ key: 'maxRetries', type: 'number', labelKey: 'Max Retries', defaultValue: 10 }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.catalog') return []
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+
+    const input = await screen.findByRole<HTMLInputElement>('spinbutton')
+    expect(input.value).toBe('10')
+    await user.clear(input)
+    await user.tab()
+    expect(input.value).toBe('')
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+
+    await user.click(screen.getByRole('button', { name: 'Clear Data' }))
+    const confirmDialog = await screen.findByRole('dialog', { name: `Clear data for ${pluginId}?` })
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Clear Data' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith({ title: `Cleared data for ${pluginId}` }))
+
+    const clearedInput = screen.getByRole<HTMLInputElement>('spinbutton')
+    expect(clearedInput.value).toBe('10')
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+
+    await user.clear(clearedInput)
+    await user.type(clearedInput, '17')
+    await user.tab()
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', { pluginId, key: 'maxRetries', value: 17 })
   })
 
   it('installs an external plugin via preview + confirm and renders Skills, MCP servers, Information, and Uninstall on detail page', async () => {
