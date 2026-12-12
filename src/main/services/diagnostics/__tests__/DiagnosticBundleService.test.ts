@@ -747,8 +747,11 @@ describe('DiagnosticBundleService', () => {
     { optIn: true, sameTopic: true, agent: true },
     { optIn: false, sameTopic: true, agent: false },
     { optIn: true, sameTopic: false, agent: false },
-    { optIn: true, sameTopic: true, agent: false, staleAttempt: true }
-  ])('packages only the opted-in error context (%o)', async ({ optIn, sameTopic, agent, staleAttempt }) => {
+    { optIn: true, sameTopic: true, agent: false, staleAttempt: true },
+    { optIn: true, sameTopic: true, agent: false, oversizedExchangeBytes: 50 * 1024 * 1024 },
+    { optIn: true, sameTopic: true, agent: false, oversizedExchangeBytes: 50 * 1024 * 1024 - 1024 }
+  ])('packages only the opted-in error context (%o)', async (scenario) => {
+    const { optIn, sameTopic, agent, staleAttempt, oversizedExchangeBytes } = scenario
     const now = Date.now()
     const topicId = agent ? 'agent-session:session-1' : 'topic-1'
     const contextId = agent ? 'session-1' : topicId
@@ -766,7 +769,7 @@ describe('DiagnosticBundleService', () => {
             type: 'data-error',
             data: {
               message: '400: {"error":{"message":"fixture"},"access_token":"persisted-fixture-secret"}',
-              stack: 'Error: Bearer persisted-fixture-secret',
+              stack: 'Error: Bearer persisted-fixture-secret' + (oversizedExchangeBytes ? '\n' + 'x'.repeat(2048) : ''),
               responseBody: 'persisted-fixture-secret'
             }
           }
@@ -816,6 +819,11 @@ describe('DiagnosticBundleService', () => {
     await (
       await settings.fetch('http://localhost', { method: 'POST', body: '{"model":"test","apiKey":"credential"}' })
     ).text()
+    if (oversizedExchangeBytes) {
+      await (
+        await settings.fetch('http://localhost', { method: 'POST', body: 'x'.repeat(oversizedExchangeBytes) })
+      ).text()
+    }
     finishProviderExchangeAttempt(attempt, true)
 
     if (staleAttempt) {
@@ -831,10 +839,19 @@ describe('DiagnosticBundleService', () => {
     uploadMocks.upload.mockImplementationOnce(async ({ filePath }) => {
       const zip = await readZip(filePath)
       expect(zip.entries.some((name) => name.startsWith('traces/'))).toBe(false)
+      const manifest = JSON.parse(zip.contents['diagnostics.json'].toString())
+      if (oversizedExchangeBytes) {
+        const sourceBytes = Object.entries(zip.contents)
+          .filter(([name]) => /^(chats|incident|logs)\//.test(name))
+          .reduce((bytes, [, entry]) => bytes + entry.byteLength, 0)
+        expect(sourceBytes).toBeLessThanOrEqual(50 * 1024 * 1024)
+        expect(manifest.incidentContext.providerExchanges).toMatchObject({ status: 'included', omittedExchanges: 1 })
+        expect(manifest.warnings).toContain('size_limit_reached')
+        expect(JSON.parse(zip.contents['incident/trace.json'].toString()).spans).toHaveLength(1)
+      }
       const log = zip.contents[`logs/${logFile}`].toString()
       expect(log).toContain('model request ended')
       expect(log).not.toContain('unrelated chat history')
-      const manifest = JSON.parse(zip.contents['diagnostics.json'].toString())
       if (attach) {
         const messagesFile = agent ? 'chats/agent-session-messages.jsonl' : 'chats/messages.jsonl'
         expect(zip.contents[messagesFile].toString()).not.toContain('persisted-fixture-secret')
