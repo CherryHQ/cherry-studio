@@ -121,3 +121,25 @@ it('does not overwrite a completed download with a stale ensure response', async
   await act(async () => resolve({ ok: true, data: state('downloading') }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
 })
+
+it('re-acquires in the same mounted composer when the runtime disappears after ready', async () => {
+  vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: state('ready') })
+  render(<AgentComposerSlot {...props} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+  expect(vi.mocked(window.api.ipcApi.request)).toHaveBeenCalledTimes(1)
+
+  // The executable disappears after the mounted composer reported `ready` (deleted
+  // file, antivirus quarantine). Fail-fast Send re-broadcasts the on-disk status.
+  vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: state('downloading') })
+  act(() => publish(state('missing')))
+  // The same composer re-acquires without a remount: the follow-up ensure restarts acquisition.
+  await waitFor(() => expect(vi.mocked(window.api.ipcApi.request)).toHaveBeenCalledTimes(2))
+  expect(vi.mocked(window.api.ipcApi.request)).toHaveBeenLastCalledWith(
+    'ai.claude_code.binary.ensure',
+    undefined
+  )
+  await screen.findByRole('progressbar')
+  act(() => publish(state('ready')))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+})

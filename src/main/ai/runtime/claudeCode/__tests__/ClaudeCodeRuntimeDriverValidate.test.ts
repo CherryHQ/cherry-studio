@@ -53,7 +53,7 @@ describe('ClaudeCodeRuntimeDriver.validateSession fail-fast (#21898)', () => {
     expect(workspace).not.toHaveBeenCalled()
   })
 
-  it('headless admission joins the in-flight download instead of failing the accepted delivery', async () => {
+  it('agent-default admission joins the in-flight download instead of failing the accepted delivery', async () => {
     const requireExecutable = vi.fn(() => '/runtime/claude')
     const ensureExecutable = vi.fn(async () => '/runtime/claude')
     const refreshStatus = vi.fn()
@@ -64,7 +64,9 @@ describe('ClaudeCodeRuntimeDriver.validateSession fail-fast (#21898)', () => {
 
     const driver = new ClaudeCodeRuntimeDriver()
     await expect(
-      driver.validateSession({ id: 'session-1', workspace: { path: '/work' } } as never, { headless: true })
+      driver.validateSession({ id: 'session-1', workspace: { path: '/work' } } as never, {
+        useAgentDefaultModel: true
+      })
     ).resolves.toBeUndefined()
 
     expect(ensureExecutable).toHaveBeenCalledTimes(1)
