@@ -8,6 +8,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { recoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { StreamListener } from '@main/ai/streamManager'
+import type { InProcessUsageContext } from '@main/ai/types'
 import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { RetryPartDataSchema } from '@shared/data/types/uiParts'
@@ -198,9 +199,16 @@ async function openObjectMessage<T>(
     throw objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
   })
   config.signal?.throwIfAborted()
-  const adapter = createAdapter(request.adapterOptions)
-  const usageContext = config.agentContext?.resolveUsage(adapter.getMessageId())
   const manager = application.get('AiStreamManager')
+
+  // The startup retry replays the request on a fresh adapter per attempt: a
+  // first attempt that already consumed its lazy opening state (e.g. Anthropic
+  // `message_start` after a `start` chunk) must not suppress the opening
+  // frames of the retry. All attempts share one message identity so the usage
+  // context and the dialect opening frames agree on the response ID.
+  const adapterOptions: StreamAdapterOptions = { ...request.adapterOptions }
+  let usageContext: InProcessUsageContext | undefined
+  let usageResolved = false
 
   // Upstream HTTP/2 transport failures abort the turn with no response.
   // Retry once before the first semantic output so the retry cannot
@@ -208,6 +216,12 @@ async function openObjectMessage<T>(
   // the projection and the session remains usable for the next turn.
   let lastStartupError: unknown
   for (let attempt = 0; attempt < 2; attempt++) {
+    const adapter = createAdapter(adapterOptions)
+    adapterOptions.messageId = adapter.getMessageId()
+    if (!usageResolved) {
+      usageResolved = true
+      usageContext = config.agentContext?.resolveUsage(adapter.getMessageId())
+    }
     const streamId = `gateway-object-${randomUUID()}`
     let controller!: ReadableStreamDefaultController<ObjectItem<T>>
     let closed = false
@@ -332,8 +346,10 @@ async function openObjectMessage<T>(
         rawStartupError = error
         const wrapped = objectGatewayError(error, result.error, request.outputFormat)
         // Preserve the original transport error for `isUpstreamHttp2StreamFailure`
-        // (which walks `cause`): the dialect wrapper carries no `cause`.
-        if (error instanceof Error && (wrapped as { cause?: unknown }).cause === undefined) {
+        // (which walks `cause`): the dialect wrapper carries no `cause`. A
+        // cause-less capability error passes through unchanged, so only attach
+        // the original when shaping produced a distinct wrapper.
+        if (error instanceof Error && wrapped !== error && (wrapped as { cause?: unknown }).cause === undefined) {
           ;(wrapped as { cause?: unknown }).cause = error
         }
         fail(wrapped)
