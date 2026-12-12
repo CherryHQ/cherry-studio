@@ -1,5 +1,5 @@
 import { Slot } from '@radix-ui/react-slot'
-import { ArrowLeft, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
+import { ArrowLeft, Plus, X } from 'lucide-react'
 import { isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -31,7 +31,6 @@ type AppShellTabBarProps = {
   activeTabId: string
   isFullscreen?: boolean
   isFocusedTab?: boolean
-  workspaceNavigation?: { back?: () => void; forward?: () => void }
   setActiveTab: (id: string) => void
   closeTab: (id: string) => void
   closeTabs: (ids: readonly string[], activateId?: string) => void
@@ -615,7 +614,6 @@ export const AppShellTabBar = ({
   activeTabId,
   isFullscreen = false,
   isFocusedTab = false,
-  workspaceNavigation,
   setActiveTab,
   closeTab,
   closeTabs,
@@ -628,7 +626,6 @@ export const AppShellTabBar = ({
   const { t } = useTranslation()
   const [sidebarWidth] = usePersistCache('ui.sidebar.width')
   const isSidebarHidden = getSidebarLayout(sidebarWidth) === 'hidden'
-  const showWorkspaceTitleBar = isMac && !isFullscreen && !isFocusedTab && !isSidebarHidden
   const isMacTransparentWindow = useMacTransparentWindow()
   const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
   const [macWindowControls, setMacWindowControls] = useState<{
@@ -665,7 +662,6 @@ export const AppShellTabBar = ({
   }, [])
   const leadingWindowControlsWidth =
     isMac && macWindowControls ? `${macWindowControls.width}px` : 'env(titlebar-area-x, 0px)'
-  const leadingWindowControlsInset = `calc(${leadingWindowControlsWidth} + 2px)`
   // Chrome-style close-in-place: a pointer-initiated close freezes every normal
   // tab at the closed tab's width, so the next tab's X lands under the cursor for
   // repeated closing. Tabs re-flex once the mouse leaves the strip.
@@ -720,9 +716,6 @@ export const AppShellTabBar = ({
     if (isFocusedTab) {
       return { pinnedTabs: [], normalTabs: tabs }
     }
-    if (!isSidebarHidden) {
-      return { pinnedTabs: [], normalTabs: [] }
-    }
 
     const pinned: Tab[] = []
     const normal: Tab[] = []
@@ -734,7 +727,7 @@ export const AppShellTabBar = ({
       }
     }
     return { pinnedTabs: pinned, normalTabs: normal }
-  }, [isFocusedTab, isSidebarHidden, tabs])
+  }, [isFocusedTab, tabs])
   const visualTabsRef = useRef<Tab[]>([])
   visualTabsRef.current = [...pinnedTabs, ...normalTabs]
   const activeTabIdRef = useRef(activeTabId)
@@ -946,9 +939,6 @@ export const AppShellTabBar = ({
 
   return (
     <>
-      {showWorkspaceTitleBar && (
-        <div aria-hidden="true" className="shell-navigation h-(--shell-tab-bar-height) shrink-0" />
-      )}
       <header
         ref={tabBarRef}
         data-ui="app.tab-bar"
@@ -956,49 +946,16 @@ export const AppShellTabBar = ({
           minHeight: isWin ? 'env(titlebar-area-height, 0px)' : undefined,
           paddingLeft:
             (isMac || hasLeadingWindowControls) && !isFullscreen
-              ? isFocusedTab || showWorkspaceTitleBar
-                ? leadingWindowControlsInset
-                : `max(0px, calc(${leadingWindowControlsInset} - max(0.375rem, var(--sidebar-width, 0px))))`
+              ? isFocusedTab
+                ? `calc(${leadingWindowControlsWidth} + 2px)`
+                : `max(0px, calc(${leadingWindowControlsWidth} - max(0.375rem, var(--sidebar-width, 0px)) + 2px))`
               : undefined
         }}
         className={cn(
-          'shell-navigation flex h-(--shell-tab-bar-height) w-full shrink-0 items-center gap-2 select-none [-webkit-app-region:drag]',
-          showWorkspaceTitleBar ? 'fixed inset-x-0 top-0 z-10' : 'relative',
+          'shell-navigation relative flex h-(--shell-tab-bar-height) w-full shrink-0 items-center gap-2 select-none [-webkit-app-region:drag]',
           isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar',
           'pl-0'
         )}>
-        {!isFocusedTab && !isSidebarHidden && workspaceNavigation && (
-          <div
-            className={cn(
-              'flex shrink-0 items-center gap-1.25 [--app-nav-foreground:var(--foreground-tertiary)] [-webkit-app-region:no-drag]',
-              showWorkspaceTitleBar ? 'pr-1' : 'ml-0.5 px-1'
-            )}>
-            <Tooltip content={t('webview.navigation.back')} placement="bottom">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t('webview.navigation.back')}
-                disabled={!workspaceNavigation.back}
-                onClick={workspaceNavigation.back}
-                className="shell-navigation-item rounded-full">
-                <ChevronLeft className="size-4" strokeWidth={1.75} />
-              </Button>
-            </Tooltip>
-            <Tooltip content={t('webview.navigation.forward')} placement="bottom">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t('webview.navigation.forward')}
-                disabled={!workspaceNavigation.forward}
-                onClick={workspaceNavigation.forward}
-                className="shell-navigation-item rounded-full">
-                <ChevronRight className="size-4" strokeWidth={1.75} />
-              </Button>
-            </Tooltip>
-          </div>
-        )}
         {/* Tab buttons are no-drag; empty tabbar space remains available for moving the window. */}
         <div
           ref={stripRef}

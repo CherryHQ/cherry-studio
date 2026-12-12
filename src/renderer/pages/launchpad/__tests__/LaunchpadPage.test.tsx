@@ -1,12 +1,12 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 import {
   createSidebarShortcutId,
@@ -193,7 +193,6 @@ const createMiniApp = (appId: string, overrides: Partial<SiteMiniApp> = {}): Sit
 
 afterEach(() => {
   cleanup()
-  MockUseCacheUtils.resetMocks()
   vi.clearAllMocks()
   mocks.sortableCalls.length = 0
 })
@@ -216,13 +215,23 @@ describe('LaunchpadPage', () => {
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
   })
 
-  it.each([170, 50, 0])('shows the tab and window menu actions appropriate to sidebar width %s', (width) => {
-    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', width)
+  it('opens a Launchpad app in a new tab without navigating away from Launchpad', async () => {
+    const user = userEvent.setup()
     render(<LaunchpadPage />)
 
-    const newTab = screen.queryByTestId('menu-launchpad.open-in-new-tab.api_gateway')
-    if (width === 0) expect(newTab).toBeEnabled()
-    else expect(newTab).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('menu-launchpad.open-in-new-tab.api_gateway'))
+    expect(mocks.openWorkspace).toHaveBeenCalledWith({ url: '/app/api-gateway', title: 'Unified Gateway' }, 'new-tab')
+    expect(mocks.navigate).not.toHaveBeenCalled()
+  })
+
+  it('disables new tabs but still allows new windows in a detached Launchpad', () => {
+    render(
+      <WindowFrameContext value={{ mode: 'window' }}>
+        <LaunchpadPage />
+      </WindowFrameContext>
+    )
+
+    expect(screen.getByTestId('menu-launchpad.open-in-new-tab.api_gateway')).toBeDisabled()
     expect(screen.getByTestId('menu-launchpad.open-in-new-window.api_gateway')).toBeEnabled()
   })
 

@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUI from '@cherrystudio/ui'
 import type * as CommandHooks from '@renderer/hooks/command'
-import type { Tab } from '@renderer/hooks/tab'
 import { useDrag } from '@renderer/hooks/useDrag'
 import { MIN_WINDOW_HEIGHT, SECOND_MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
@@ -29,14 +28,12 @@ const mocks = vi.hoisted(() => ({
   tabs: [
     {
       id: 'home',
-      isPinned: false,
       isDormant: false,
       title: 'Chat',
       type: 'route' as const,
       url: '/app/chat'
     }
-  ] as Tab[],
-  onTabUrlChange: undefined as ((url: string, options?: { replace: true }) => void) | undefined,
+  ],
   tabBarProps: undefined as Record<string, unknown> | undefined,
   showSearchPopup: vi.fn(),
   hideSearchPopup: vi.fn()
@@ -136,10 +133,7 @@ vi.mock('../AppShellTabBar', () => ({
 }))
 
 vi.mock('../TabRouter', () => ({
-  TabRouter: ({ tab, onUrlChange }: { tab: { id: string }; onUrlChange: typeof mocks.onTabUrlChange }) => {
-    mocks.onTabUrlChange = onUrlChange
-    return <section data-testid="tab-router" data-tab-id={tab.id} />
-  }
+  TabRouter: ({ tab }: { tab: { id: string } }) => <section data-testid="tab-router" data-tab-id={tab.id} />
 }))
 
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
@@ -176,7 +170,6 @@ afterEach(() => {
   mocks.tabs = [
     {
       id: 'home',
-      isPinned: false,
       isDormant: false,
       title: 'Chat',
       type: 'route',
@@ -184,89 +177,9 @@ afterEach(() => {
     }
   ]
   mocks.tabBarProps = undefined
-  mocks.onTabUrlChange = undefined
 })
 
 describe('AppShell', () => {
-  it('revisits workspace pages without adding history while going backwards or forwards', () => {
-    const original = mocks.tabs[0]
-    const changePage = (url: string, title: string) => {
-      mocks.tabs = [{ ...original, url, title }]
-      view.rerender(<AppShell />)
-    }
-    const navigation = () =>
-      mocks.tabBarProps?.workspaceNavigation as { back?: () => void; forward?: () => void } | undefined
-    const view = render(<AppShell />)
-
-    expect(navigation()).toEqual({ back: undefined, forward: undefined })
-    changePage('/app/launchpad', 'Launchpad')
-    changePage('/app/scheduled-tasks', 'Scheduled Tasks')
-    act(() => navigation()?.back?.())
-    expect(mocks.updateTab).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ url: '/app/launchpad' }))
-
-    changePage('/app/launchpad', 'Launchpad')
-    act(() => navigation()?.forward?.())
-    expect(mocks.updateTab).toHaveBeenLastCalledWith(
-      original.id,
-      expect.objectContaining({ url: '/app/scheduled-tasks' })
-    )
-    changePage('/app/scheduled-tasks', 'Scheduled Tasks')
-    act(() => navigation()?.back?.())
-    changePage('/app/launchpad', 'Launchpad')
-    changePage('/app/files', 'Files')
-    expect(navigation()?.back).toBeTypeOf('function')
-    expect(navigation()?.forward).toBeUndefined()
-  })
-
-  it('skips a historical destination that would overwrite a pinned tab', () => {
-    const original = mocks.tabs[0]
-    const { rerender } = render(<AppShell />)
-    mocks.tabs = [{ ...original, url: '/app/launchpad', title: 'Launchpad' }]
-    rerender(<AppShell />)
-    mocks.tabs = [{ ...original, url: '/app/usage', title: 'Usage' }]
-    rerender(<AppShell />)
-    mocks.tabs = [{ ...mocks.tabs[0], isPinned: true }]
-    rerender(<AppShell />)
-
-    expect(mocks.tabBarProps?.workspaceNavigation).toEqual({ back: undefined, forward: undefined })
-    expect(mocks.updateTab).not.toHaveBeenCalled()
-  })
-
-  it('skips the current page when the intervening tab was closed', () => {
-    const original = mocks.tabs[0]
-    const { rerender } = render(<AppShell />)
-    mocks.tabs = [original, { ...original, id: 'other', url: '/app/usage' }]
-    mocks.activeTabId = 'other'
-    rerender(<AppShell />)
-    mocks.tabs = [original]
-    mocks.activeTabId = original.id
-    rerender(<AppShell />)
-
-    expect(mocks.tabBarProps?.workspaceNavigation).toEqual({ back: undefined, forward: undefined })
-  })
-
-  it('goes back past a consumed Notes link and forward to the resolved page', () => {
-    const original = mocks.tabs[0]
-    const changePage = (url: string) => {
-      mocks.tabs = [{ ...original, url }]
-      view.rerender(<AppShell />)
-    }
-    const navigation = () =>
-      mocks.tabBarProps?.workspaceNavigation as { back?: () => void; forward?: () => void } | undefined
-    const view = render(<AppShell />)
-
-    changePage('/app/notes?notePath=%2Fnote.md')
-    act(() => mocks.onTabUrlChange?.('/app/notes', { replace: true }))
-    changePage('/app/notes')
-
-    act(() => navigation()?.back?.())
-    expect(mocks.updateTab).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ url: original.url }))
-
-    changePage(original.url)
-    act(() => navigation()?.forward?.())
-    expect(mocks.updateTab).toHaveBeenLastCalledWith(original.id, expect.objectContaining({ url: '/app/notes' }))
-  })
-
   it('applies the compact minimum window size for the active chat tab and resets it on leaving', async () => {
     mocks.tabs = [
       ...mocks.tabs,

@@ -5,8 +5,10 @@ icon: grid
 
 The Launchpad brings together Cherry Studio's core features. You can select a mode under **Navigation** in the account menu.
 
-* **Sidebar mode**: Click the four-square icon after the last shortcut. Launchpad opens in the current tab, or in a new tab if the current tab is pinned.
+* **Sidebar mode**: Click the four-square icon in the sidebar. Launchpad opens in the current tab, or in a new tab if the current tab is pinned.
 * **Tabs mode**: Click `+` in the top tab bar to open Launchpad in a new tab.
+
+To keep your current page open, right-click the four-square icon or an app shortcut in the sidebar, or an app in Launchpad, and select **Open in new tab**.
 
 Closing the last tab returns you to Launchpad.
 

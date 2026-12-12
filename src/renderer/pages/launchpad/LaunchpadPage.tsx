@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { Sortable } from '@cherrystudio/ui'
-import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import agentsIcon from '@renderer/assets/images/apps/launchpad-agents.svg'
 import apiGatewayIcon from '@renderer/assets/images/apps/launchpad-api-gateway.svg'
@@ -24,7 +23,6 @@ import { type SidebarActivationGateway, useSidebarActivationGateway } from '@ren
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import App from '@renderer/components/MiniApp/MiniApp'
-import { getSidebarLayout } from '@renderer/components/Sidebar'
 import { useLaunchpadAppOrder } from '@renderer/hooks/useLaunchpadAppOrder'
 import { useMiniApps } from '@renderer/hooks/useMiniApps'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
@@ -66,8 +64,6 @@ export default function LaunchpadPage() {
   const navigate = useNavigate()
   const { openWorkspace } = useSidebarActivationGateway()
   const canOpenTabs = useWindowFrame().mode === 'embedded'
-  const [sidebarWidth] = usePersistCache('ui.sidebar.width')
-  const showNewTabAction = !canOpenTabs || getSidebarLayout(sidebarWidth) === 'hidden'
   const [defaultPaintingProvider] = usePreference('feature.paintings.default_provider')
   const {
     pinned,
@@ -184,17 +180,13 @@ export default function LaunchpadPage() {
       destination: Parameters<SidebarActivationGateway['openWorkspace']>[0],
       id: string
     ): CommandContextMenuExtraItem[] => [
-      ...(showNewTabAction
-        ? [
-            {
-              type: 'item' as const,
-              id: `launchpad.open-in-new-tab.${id}`,
-              label: t('common.open_in_new_tab'),
-              enabled: canOpenTabs,
-              onSelect: () => openWorkspace(destination, 'new-tab')
-            }
-          ]
-        : []),
+      {
+        type: 'item',
+        id: `launchpad.open-in-new-tab.${id}`,
+        label: t('common.open_in_new_tab'),
+        enabled: canOpenTabs,
+        onSelect: () => openWorkspace(destination, 'new-tab')
+      },
       {
         type: 'item',
         id: `launchpad.open-in-new-window.${id}`,
@@ -202,7 +194,7 @@ export default function LaunchpadPage() {
         onSelect: () => openWorkspace(destination, 'new-window')
       }
     ],
-    [canOpenTabs, openWorkspace, showNewTabAction, t]
+    [canOpenTabs, openWorkspace, t]
   )
 
   const getAppContextMenuItems = useCallback(

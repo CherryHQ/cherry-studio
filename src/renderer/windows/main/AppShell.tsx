@@ -27,8 +27,6 @@ import { isSettingsPath } from '@shared/data/types/settingsPath'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MIN_WINDOW_HEIGHT, SECOND_MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
-import { useWorkspaceNavigationHistory } from './useWorkspaceNavigationHistory'
-
 // Routes whose pages stay usable below the global minimum window width.
 const isCompactMinWidthRoute = (url?: string): boolean =>
   !!url && (url.startsWith('/app/chat') || url.startsWith('/app/agents') || url.startsWith('/app/scheduled-tasks'))
@@ -84,12 +82,6 @@ const AppShellContent = () => {
   const canCycleTabs = tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
-  const { navigation: workspaceNavigation, replaceEntry } = useWorkspaceNavigationHistory({
-    activeTab: isSettingsTabActive ? undefined : activeTab,
-    tabs,
-    setActiveTab,
-    updateTab
-  })
   const previousWorkspaceTabIdRef = useRef<string | undefined>(undefined)
   if (activeTab && !isSettingsTabActive) {
     previousWorkspaceTabIdRef.current = activeTab.id
@@ -225,7 +217,7 @@ const AppShellContent = () => {
   }, [activeTab, recordRouteVisit])
 
   // Chat / agent tabs are page-titled (topic / session name + emoji), so navigation keeps them.
-  const handleUrlChange = (tabId: string, url: string, replace?: true) => {
+  const handleUrlChange = (tabId: string, url: string) => {
     const isPageTitled = isPageTitledRoute(url)
     const tab = tabs.find((candidate) => candidate.id === tabId)
     const patch = isPageTitled
@@ -237,7 +229,6 @@ const AppShellContent = () => {
           lastAccessTime: Date.now(),
           metadata: undefined
         }
-    if (replace && tab?.id === activeTabId) replaceEntry(tab, { ...tab, ...patch })
     updateTab(tabId, patch)
 
     if (tab) {
@@ -252,7 +243,6 @@ const AppShellContent = () => {
       activeTabId={activeTabId}
       isFullscreen={isFullscreen}
       isFocusedTab={isSettingsTabActive}
-      workspaceNavigation={workspaceNavigation}
       setActiveTab={setActiveTab}
       closeTab={handleCloseTab}
       closeTabs={closeTabs}
@@ -279,7 +269,7 @@ const AppShellContent = () => {
                   key={tab.id}
                   tab={tab}
                   isActive={tab.id === activeTabId}
-                  onUrlChange={(url, options) => handleUrlChange(tab.id, url, options?.replace)}
+                  onUrlChange={(url) => handleUrlChange(tab.id, url)}
                 />
               ))}
           </ResourceViewSourceProvider>

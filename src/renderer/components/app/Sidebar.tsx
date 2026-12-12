@@ -193,18 +193,14 @@ export default function Sidebar({
           onOpen: () => activate(),
           onOpenNewTab: activateInNewTab,
           contextMenuItems: [
-            ...(layout === 'hidden' && activateInNewTab
+            ...(activateInNewTab
               ? [
                   {
                     type: 'item' as const,
                     id: `sidebar.open-in-new-tab.${shortcut.id}`,
                     label: t('common.open_in_new_tab'),
                     onSelect: activateInNewTab
-                  }
-                ]
-              : []),
-            ...(activateInNewTab
-              ? [
+                  },
                   {
                     type: 'item' as const,
                     id: `sidebar.open-in-new-window.${shortcut.id}`,
@@ -226,7 +222,7 @@ export default function Sidebar({
           ]
         }
       }),
-    [activateShortcut, layout, navigation, registry, remove, resolutions, t]
+    [activateShortcut, navigation, registry, remove, resolutions, t]
   )
   const [entries, setOptimisticEntryOrder] = useOptimistic(resolvedEntries, applyEntryOrder)
 

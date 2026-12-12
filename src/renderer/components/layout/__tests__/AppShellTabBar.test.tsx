@@ -298,27 +298,9 @@ describe('AppShellTabBar', () => {
     expect(within(screen.getByRole('button', { name: 'A' })).getByText('⌃2')).toBeVisible()
   })
 
-  it.each([0, 50, 170])('shows workspace history controls only with the sidebar visible at width %s', (width) => {
-    MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', width)
-    const back = vi.fn()
-    renderTabBar({ workspaceNavigation: { back } })
-
-    const backButton = screen.queryByRole('button', { name: 'webview.navigation.back' })
-    const forwardButton = screen.queryByRole('button', { name: 'webview.navigation.forward' })
-    if (width === 0) {
-      expect(backButton).not.toBeInTheDocument()
-      expect(forwardButton).not.toBeInTheDocument()
-    } else {
-      expect(backButton).toBeEnabled()
-      expect(forwardButton).toBeDisabled()
-      fireEvent.click(backButton!)
-      expect(back).toHaveBeenCalledOnce()
-    }
-  })
-
-  it('appends a new Launchpad tab on each click when the sidebar is hidden', async () => {
-    const tabs = [createTab('home'), createTab('files')]
-    MockUseCacheUtils.setPersistCacheValue('ui.tab.normal_tabs', tabs)
+  it('keeps tabs accessible across layouts and shows the Launchpad button only when the sidebar is hidden', async () => {
+    MockUseCacheUtils.setPersistCacheValue('ui.tab.pinned_tabs', [createTab('home', { isPinned: true })])
+    MockUseCacheUtils.setPersistCacheValue('ui.tab.normal_tabs', [createTab('files')])
     MockUseCacheUtils.setPersistCacheValue('ui.tab.active_tab_id', 'home')
     MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 50)
     function TabBar() {
@@ -334,7 +316,7 @@ describe('AppShellTabBar', () => {
     })
     const strip = within(screen.getByTestId('app-shell-tab-strip'))
     expect(strip.queryByRole('button', { name: 'Launchpad' })).not.toBeInTheDocument()
-    expect(strip.queryByRole('button', { name: 'Files' })).not.toBeInTheDocument()
+    expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
 
     MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
     rerender()
@@ -358,14 +340,17 @@ describe('AppShellTabBar', () => {
     rerender()
 
     expect(launchpad).not.toBeInTheDocument()
-    expect(strip.queryByRole('button', { name: 'Files' })).not.toBeInTheDocument()
+    expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
     expect(result.current.activeTabId).toBe(secondLaunchpadId)
+    strip.getByRole('button', { name: 'Chat' }).focus()
+    await user.keyboard('{Enter}')
+    expect(result.current.activeTabId).toBe('home')
 
     MockUseCacheUtils.setPersistCacheValue('ui.sidebar.width', 0)
     rerender()
 
     expect(strip.getByRole('button', { name: 'Files' })).toBeVisible()
-    expect(result.current.activeTabId).toBe(secondLaunchpadId)
+    expect(result.current.activeTabId).toBe('home')
   })
 
   it('names an icon-only pinned tab after its title, not its emoji', () => {

@@ -180,6 +180,7 @@ vi.mock('../../Sidebar', async () => {
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 import Sidebar from '../Sidebar'
+import { CORE_SIDEBAR_SHORTCUT_PROVIDERS } from '../sidebarShortcuts/providers'
 
 function shortcut(providerId: string, resourceId: string, fallbackLabel?: string): SidebarShortcutItem {
   const target = createSidebarShortcutTarget(providerId, resourceId)
@@ -537,25 +538,26 @@ describe('app Sidebar', () => {
     expect(floating).not.toBeInTheDocument()
   })
 
-  it.each([170, 50, 0])('shows the tab and window menu actions appropriate to sidebar width %s', (width) => {
-    const target = shortcut('core.app', 'scheduled_tasks')
+  it.each([
+    [170, 'core.app', 'scheduled_tasks'],
+    [50, 'core.launchpad', 'launchpad'],
+    [0, 'core.app', 'scheduled_tasks']
+  ] as const)('opens a shortcut in a new tab from the menu at sidebar width %s', async (width, providerId, id) => {
+    const user = userEvent.setup()
+    const item = shortcut(providerId, id)
+    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === providerId)!
+    const resource = (await provider.resolveMany([item.target])).get(item.id)
     mocks.sidebarWidth = width
-    mocks.shortcuts = [target]
-    mocks.resolutions = [
-      {
-        status: 'resolved',
-        shortcut: target,
-        resource: { label: 'Scheduled Tasks', renderIcon: () => null, supportsNewTab: true }
-      }
-    ]
+    mocks.registryResolve.mockReturnValue(provider)
+    mocks.shortcuts = [item]
+    mocks.resolutions = [{ status: 'resolved', shortcut: item, resource }]
     render(<Sidebar />)
     if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
 
     const sidebar = within(screen.getByTestId(width === 0 ? 'floating-sidebar' : 'docked-sidebar'))
-    const newTab = sidebar.queryByRole('button', { name: 'common.open_in_new_tab' })
-    if (width === 0) expect(newTab).toBeVisible()
-    else expect(newTab).not.toBeInTheDocument()
     expect(sidebar.getByRole('button', { name: 'tab.open_in_new_window' })).toBeVisible()
+    await user.click(sidebar.getByRole('button', { name: 'common.open_in_new_tab' }))
+    expect(mocks.activate).toHaveBeenCalledWith(provider, item.target, resource, 'new-tab')
   })
 
   it('keeps a missing resource in place, disables activation, and allows removal', () => {
