@@ -1766,6 +1766,7 @@
   "error.diagnosis.parse": "AI đã trả về phản hồi không hợp lệ, vui lòng thử lại hoặc chuyển sang mô hình khác",
   "error.diagnosis.payload": "Nội dung yêu cầu quá lớn, vui lòng giảm kích thước tệp hoặc văn bản",
   "error.diagnosis.permission": "Nhà cung cấp đã từ chối yêu cầu này. Hãy kiểm tra chi tiết lỗi, gói tài khoản, quyền của khóa API hoặc quyền truy cập vào tài nguyên này",
+  "error.diagnosis.pi_durable_subagent_model": "Một mô hình của tác nhân phụ không khả dụng trong phiên này. Hãy kiểm tra trong phần cài đặt nhà cung cấp mô hình.",
   "error.diagnosis.prefill_memory": "Không đủ bộ nhớ để xử lý yêu cầu này. Hãy rút ngắn cuộc trò chuyện hoặc dùng mô hình nhỏ hơn.",
   "error.diagnosis.provider_unavailable": "Nhà cung cấp {{provider}} không còn trong ứng dụng này. Hãy chọn mô hình của nhà cung cấp khác cho cuộc trò chuyện này.",
   "error.diagnosis.proxy": "Lỗi proxy hoặc chứng chỉ SSL, hãy kiểm tra cài đặt proxy và mạng",
