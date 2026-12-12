@@ -2999,7 +2999,37 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Phase Router - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://router.phase.xyz/v1"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://router.phase.xyz/v1",
+          "modelsApiUrls": {
+            "default": "https://router.phase.xyz/v1/models"
+          }
+        }
+      },
+      "id": "phase-router",
+      "metadata": {
+        "website": {
+          "apiKey": "https://router.phase.xyz/dashboard",
+          "docs": "https://router.phase.xyz/docs?utm_source=cherry-studio&utm_medium=catalog&utm_campaign=distribution",
+          "models": "https://router.phase.xyz/models",
+          "official": "https://router.phase.xyz/?utm_source=cherry-studio&utm_medium=catalog&utm_campaign=distribution"
+        }
+      },
+      "name": "Phase Router",
+      "reportedCostCurrency": "USD",
+      "reportsActualCost": true
     }
   ],
-  "version": "30518558c1636167"
+  "version": "8bfe3a407c3607a1"
 }
