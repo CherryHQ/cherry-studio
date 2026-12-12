@@ -73,12 +73,19 @@ export const localDocumentToMarkdownHandler: FileProcessingCapabilityHandler<'do
           try {
             anydocMarkdown = await convertWithAnydoc(pdfBytes)
           } catch (error) {
-            if (isMalformedPdfError(error)) {
-              const reason = error instanceof Error ? error.message : String(error)
-              logger.warn(`anydoc rejected PDF as malformed (${reason}); falling back to pdfjs text layer`, {
+            if (
+              isMalformedPdfError(error) ||
+              (error instanceof Error &&
+                'code' in error &&
+                (error.code === 'encrypted' ||
+                  (error.code === 'unsupported' &&
+                    error.message.startsWith('unsupported input: PDF has no extractable text'))))
+            ) {
+              logger.warn('PDF conversion disagreed with the text-layer inspection; using extracted text', {
                 pageCount
               })
               const markdownContent = await extractPdfTextLayerMarkdown(pdfBytes)
+              executionContext.signal.throwIfAborted()
               executionContext.reportProgress(100)
               return { kind: 'markdown', markdownContent }
             }
@@ -113,8 +120,6 @@ async function convertWithAnydoc(pdfBytes: Uint8Array): Promise<string | null> {
     if (isScannedPdfError(error)) {
       return null
     }
-    // Non-OCR errors (encrypted, io, etc.) cannot be rescued by OCR; malformed
-    // is also rethrown here so execute() can fall back to the verified text layer.
     throw error
   }
 }
