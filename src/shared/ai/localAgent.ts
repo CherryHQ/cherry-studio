@@ -145,7 +145,8 @@ export function resolveLocalAgentBrowserControl(
 export const LocalAgentLaunchSettingsSchema = LocalAgentConfigurationSchema.pick({
   executableOverride: true,
   args: true,
-  env: true
+  env: true,
+  browserControl: true
 })
 export type LocalAgentLaunchSettings = z.infer<typeof LocalAgentLaunchSettingsSchema>
 
@@ -349,6 +350,7 @@ export const LocalAgentInstallResultSchema = z.discriminatedUnion('ok', [
       'unsupported',
       'missing_runtime',
       'managed_runtime',
+      'managed_executable',
       'failed',
       'not_detected',
       'stopping'

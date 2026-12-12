@@ -1105,11 +1105,88 @@ describe('local agent settings navigation', () => {
     render(<LocalAgentDirectory />)
     const toggle = await screen.findByRole('switch', { name: '启用此智能体' })
     expect(toggle).not.toBeChecked()
-    expect(screen.getByRole('button', { name: '高级设置' })).toBeDisabled()
+    // A disabled preset agent stays configurable so it can be restored or uninstalled.
+    expect(screen.getByRole('button', { name: '高级设置' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: '高级设置' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await userEvent.click(toggle)
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled())
     expect(screen.getByRole('switch', { name: '启用此智能体' })).toHaveAttribute('aria-checked', String(!fails))
     expect(screen.getByRole('button', { name: '对话' })).toHaveProperty('disabled', fails)
+  })
+
+  it('keeps uninstall reachable for a disabled preset agent', async () => {
+    publishAgent({
+      ...localAgent('Claude Code', { presetId: 'claude' }),
+      deletedAt: new Date().toISOString()
+    })
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/test/cli' }] as never
+      return { models: [] } as never
+    })
+    const user = userEvent.setup()
+    render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '高级设置' }))
+    expect(await screen.findByRole('button', { name: '卸载' })).toBeEnabled()
+  })
+
+  it('restores an archived preset agent with edited launch settings via Enable', async () => {
+    let agent: AgentEntity = {
+      ...localAgent('Claude Code', {
+        presetId: 'claude',
+        nativeModel: 'saved-model',
+        executableOverride: '/test/saved-cli',
+        args: ['saved-arg'],
+        env: { SAVED: 'yes' },
+        browserControl: 'readonly'
+      }),
+      deletedAt: new Date().toISOString()
+    }
+    publishAgent(agent)
+    const restores: unknown[] = []
+    vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/test/cli' }] as never
+      if (route === 'ai.local_agents.check') return { ok: true, status: 'ready' } as never
+      if (route === 'ai.agent.restore') {
+        restores.push(input)
+        agent = {
+          ...agent,
+          deletedAt: undefined,
+          localRuntime: {
+            ...agent.localRuntime!,
+            enabled: true,
+            executableOverride: '/test/edited-cli',
+            args: ['edited-arg'],
+            env: { EDITED: '1' },
+            browserControl: 'readonly'
+          }
+        }
+        publishAgent(agent)
+        return agent
+      }
+      return { models: [] } as never
+    })
+    const user = userEvent.setup()
+    render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '高级设置' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByRole('textbox', { name: /可执行程序/ }), { target: { value: '/test/edited-cli' } })
+    fireEvent.change(dialog.getByLabelText('启动参数（JSON 数组）'), { target: { value: '["edited-arg"]' } })
+    fireEvent.change(dialog.getByLabelText('环境变量（JSON 对象）'), { target: { value: '{"EDITED":"1"}' } })
+    await user.click(dialog.getByRole('button', { name: '启用此智能体' }))
+    await waitFor(() => expect(restores).toHaveLength(1))
+    expect(restores[0]).toEqual({
+      agentId: 'test-local',
+      launchSettings: {
+        executableOverride: '/test/edited-cli',
+        args: ['edited-arg'],
+        env: { EDITED: '1' },
+        browserControl: 'readonly'
+      }
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it.each([

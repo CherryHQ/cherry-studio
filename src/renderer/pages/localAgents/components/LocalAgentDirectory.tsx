@@ -89,6 +89,7 @@ const installErrorKeys = {
   unsupported: 'local_agents.install_error.unsupported',
   missing_runtime: 'local_agents.install_error.missing_runtime',
   managed_runtime: 'local_agents.install_error.managed_runtime',
+  managed_executable: 'local_agents.install_error.managed_executable',
   failed: 'local_agents.install_error.failed',
   not_detected: 'local_agents.install_error.not_detected',
   stopping: 'local_agents.install_error.stopping'
@@ -776,7 +777,6 @@ export function LocalAgentDetails({
     </Tooltip>
   )
   const openEditor = () => {
-    if (archived && preset) return
     setConnection(undefined)
     clearResult()
     setEditing(true)
@@ -1044,7 +1044,8 @@ export function LocalAgentDetails({
                     launchSettings: LocalAgentLaunchSettingsSchema.parse({
                       executableOverride: configuration.executableOverride,
                       args: configuration.args,
-                      env: configuration.env
+                      env: configuration.env,
+                      browserControl: configuration.browserControl
                     })
                   }
                 : {})
@@ -1172,7 +1173,7 @@ export function LocalAgentDetails({
                     size="icon"
                     className="size-7 shrink-0 rounded-lg text-foreground-tertiary hover:text-foreground"
                     aria-label={t('common.advanced_settings')}
-                    disabled={busy || (archived && !!preset)}
+                    disabled={busy}
                     onClick={openEditor}>
                     <Settings2 className="lucide-custom size-3.5 text-muted-foreground" />
                   </Button>
