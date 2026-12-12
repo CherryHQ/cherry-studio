@@ -90,9 +90,13 @@ export function createFunAsrTranscriptionModel(options: TranscriptionOptions): T
       const isWebm = ['audio/webm', 'audio/webm;codecs=opus'].includes(input.mediaType)
       const wavMetadata = input.mediaType === 'audio/wav' ? inspectCanonicalWav(audio) : undefined
       if (!isWebm && !wavMetadata) throw new VoiceRuntimeError('invalid_audio')
+      let fmtChunk: Uint8Array | undefined
+      let fmtBeforeData = false
+      let hasOddNonAudioBeforeData = false
       if (wavMetadata) {
         // FunASR accepts a narrower PCM fmt contract than the shared RIFF validator.
         const view = new DataView(audio.buffer, audio.byteOffset, audio.byteLength)
+        const dataChunkOffset = wavMetadata.dataOffset - 8
         for (let offset = 12; offset < audio.byteLength;) {
           const chunkSize = view.getUint32(offset + 4, true)
           const payloadOffset = offset + 8
@@ -102,27 +106,46 @@ export function createFunAsrTranscriptionModel(options: TranscriptionOptions): T
               (chunkSize === 18 && view.getUint16(payloadOffset + 16, true) !== 0)
             )
               throw new VoiceRuntimeError('invalid_audio')
-            break
+            fmtChunk = audio.subarray(offset, payloadOffset + chunkSize)
+            fmtBeforeData = offset < dataChunkOffset
+          } else if (offset < dataChunkOffset && chunkSize % 2 !== 0) {
+            hasOddNonAudioBeforeData = true
           }
+          if (fmtChunk && offset >= dataChunkOffset) break
           offset = payloadOffset + chunkSize + (chunkSize % 2)
         }
       }
       await requireReady(input.abortSignal)
       return withScratch(
         async (directory) => {
-          let wavBytes: Uint8Array
+          let wavPayload: Uint8Array | readonly Uint8Array[]
           let durationSeconds: number
           if (wavMetadata) {
-            wavBytes = audio
+            if (fmtChunk && fmtBeforeData && hasOddNonAudioBeforeData) {
+              // sherpa.readWave misaligns on odd-length non-audio chunks before data; keep fmt and data verbatim.
+              const dataChunk = audio.subarray(
+                wavMetadata.dataOffset - 8,
+                wavMetadata.dataOffset + wavMetadata.dataBytes
+              )
+              const riffHeader = new Uint8Array(audio.subarray(0, 12))
+              new DataView(riffHeader.buffer, riffHeader.byteOffset, riffHeader.byteLength).setUint32(
+                4,
+                4 + fmtChunk.byteLength + dataChunk.byteLength,
+                true
+              )
+              wavPayload = [riffHeader, fmtChunk, dataChunk]
+            } else {
+              wavPayload = audio
+            }
             durationSeconds = wavMetadata.durationSeconds
           } else {
             const decoded = await decodeVoiceRecording(audio, input.abortSignal)
-            wavBytes = decoded.wav
+            wavPayload = decoded.wav
             durationSeconds = decoded.durationSeconds
           }
           checkAbort(input.abortSignal)
           const inputPath = join(directory, 'input.wav')
-          await writeFile(inputPath, wavBytes, { mode: 0o600 })
+          await writeFile(inputPath, wavPayload, { mode: 0o600 })
           // Inference is chunked CPU work whose cost scales with the recording;
           // the fixed floor only covers short clips, so longer recordings get
           // realtime-factor headroom instead of a deadline they cannot meet.
