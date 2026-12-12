@@ -9,7 +9,7 @@ export const MODEL_SELECTOR_ROW_CLASS =
 export const MODEL_SELECTOR_ROW_ACTION_BUTTON_CLASS =
   'flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 shadow-none transition hover:bg-accent hover:text-accent-foreground hover:opacity-100! group-hover:opacity-60 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent'
 
-export const MODEL_SELECTOR_ROW_PINNED_ACTION_BUTTON_CLASS = '-rotate-45 opacity-100'
+export const MODEL_SELECTOR_ROW_PINNED_ACTION_BUTTON_CLASS = 'opacity-100'
 export const MODEL_SELECTOR_ROW_ACTIVE_ACTION_COLOR_CLASS = 'text-foreground!'
 export const MODEL_SELECTOR_ROW_CHECKBOX_CLASS =
   'border-muted-foreground/40 hover:bg-muted/70 data-[state=checked]:border-muted-foreground data-[state=checked]:bg-muted-foreground data-[state=checked]:text-background focus-visible:border-ring'

@@ -549,6 +549,11 @@ vi.mock('@renderer/components/ModelSpeedControl', async (importOriginal) => {
       mocks.speedControlProps = props
       if (mocks.useRealSpeedControl) return <actual.ModelSpeedControl {...props} />
       return <div data-testid="agent-speed-control" />
+    },
+    ModelSpeedControlPanel: (props: SpeedControlProps) => {
+      mocks.speedControlProps = props
+      if (mocks.useRealSpeedControl) return <actual.ModelSpeedControlPanel {...props} />
+      return <div data-testid="agent-speed-control" />
     }
   }
 })
@@ -631,7 +636,7 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () =>
 })
 
 vi.mock('@renderer/components/ModelSelector', () => ({
-  ModelSelector: ({ onSelect, trigger, open, onOpenChange, shortcut }: any) => (
+  ModelSelector: ({ onSelect, trigger, open, onOpenChange, shortcut, reasoning }: any) => (
     <div data-testid="agent-model-selector" data-open={String(Boolean(open))} data-shortcut={shortcut ?? ''}>
       {trigger}
       {onOpenChange ? (
@@ -680,6 +685,31 @@ vi.mock('@renderer/components/ModelSelector', () => ({
         }>
         select reasoning model
       </button>
+      {reasoning ? (
+        <button
+          type="button"
+          onClick={() =>
+            reasoning.onSelect(
+              {
+                id: 'anthropic::claude-reasoning',
+                providerId: 'anthropic',
+                apiModelId: 'claude-reasoning',
+                name: 'Claude Reasoning',
+                capabilities: ['reasoning'],
+                supportsStreaming: true,
+                isEnabled: true,
+                isHidden: false,
+                reasoning: {
+                  controls: [{ kind: 'effort', values: ['low', 'high'] }],
+                  selectableEfforts: ['low', 'high']
+                }
+              },
+              'high'
+            )
+          }>
+          select reasoning model with high effort
+        </button>
+      ) : null}
     </div>
   )
 }))
@@ -1366,9 +1396,9 @@ describe('AgentComposer', () => {
     const view = render(<AgentComposer {...props} />)
 
     try {
+      expect(screen.getByRole('button', { name: /Claude Sonnet 4\.5/ })).toBeDisabled()
       await user.click(screen.getByRole('button', { name: 'agent.speed.title' }))
-      screen.getByRole('slider', { name: 'agent.speed.effort' }).focus()
-      await user.keyboard('{End}')
+      await user.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' }))
       await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
       // Publish the saved Agent configuration as the owning page would.
       view.rerender(<AgentComposer {...props} />)
@@ -1850,8 +1880,9 @@ describe('AgentComposer', () => {
     const getControls = () => within(screen.getByTestId('composer-send-accessory'))
     expect(getControls().queryByRole('button', { name: 'code.adv.permission_mode' })).not.toBeInTheDocument()
     expect(getControls().queryByRole('button', { name: 'local_agents.configuration' })).not.toBeInTheDocument()
-    const thoughtBtn = await getControls().findByRole('button', { name: 'agent.speed.title' })
-    expect(thoughtBtn).toHaveTextContent('assistants.settings.reasoning_effort.medium')
+    expect(getControls().getByRole('button', { name: 'button.select_model' })).toBeInTheDocument()
+    const effortBtn = await getControls().findByRole('button', { name: 'agent.speed.title' })
+    expect(effortBtn).toHaveTextContent('assistants.settings.reasoning_effort.medium')
   })
 
   it('keeps native execution options available without adding an input control', async () => {
@@ -1986,8 +2017,11 @@ describe('AgentComposer', () => {
     )
 
     const accessory = within(screen.getByTestId('composer-send-accessory'))
-    expect(await accessory.findByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
-      'assistants.settings.reasoning_effort.high'
+    expect(accessory.getByRole('button', { name: 'button.select_model' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(accessory.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
+        'assistants.settings.reasoning_effort.high'
+      )
     )
     expect(accessory.queryByRole('menuitemradio', { name: 'High' })).not.toBeInTheDocument()
     expect(accessory.queryByRole('button', { name: 'local_agents.configuration' })).not.toBeInTheDocument()
@@ -2631,8 +2665,9 @@ describe('AgentComposer', () => {
       />
     )
 
-    const modelLabel = screen.getByText('Claude Sonnet 4.5 | Anthropic')
+    const modelLabel = screen.getByTitle('Claude Sonnet 4.5 | Anthropic')
 
+    expect(modelLabel).toHaveTextContent('Claude Sonnet 4.5')
     expect(modelLabel.closest('button')).toBeDisabled()
 
     fireEvent.click(screen.getByText('select model 2'))
@@ -2662,8 +2697,8 @@ describe('AgentComposer', () => {
       />
     )
 
-    const modelLabel = await screen.findByText('Custom Model | My Custom Provider')
-    expect(modelLabel).toHaveAttribute('title', 'Custom Model | My Custom Provider')
+    const modelLabel = await screen.findByTitle('Custom Model | My Custom Provider')
+    expect(modelLabel).toHaveTextContent('Custom Model')
   })
 
   it('routes the new session shortcut and slash action through the empty session handler', () => {
@@ -3554,7 +3589,8 @@ describe('AgentComposer', () => {
     expect(indicator).toBeInTheDocument()
 
     await waitFor(() => expect(screen.getByText('55K / 1M (5%)')).toBeInTheDocument())
-    expect(within(sendAccessory).getByText('MiniMax M3')).toBeInTheDocument()
+    expect(within(sendAccessory).getByTitle(/^MiniMax M3 \|/)).toBeInTheDocument()
+    expect(within(sendAccessory).getAllByText('MiniMax M3').length).toBeGreaterThanOrEqual(2)
     expect(within(sendAccessory).queryByText('minimax:MiniMax-M3')).not.toBeInTheDocument()
 
     mocks.contextUsageFormat = 'exact'
@@ -7316,5 +7352,84 @@ describe('AgentComposer', () => {
         mocks.promptSuggestionsEnabled = false
       }
     })
+  })
+
+  it('keeps the model selector in sendAccessory with externalContextControls and forwards model + reasoning effort', async () => {
+    const user = userEvent.setup()
+    const onModelSelect = vi.fn()
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sessionOverride={{
+          workspaceId: 'workspace-1',
+          workspace: { id: 'workspace-1', type: 'user', name: 'Workspace 1', path: '/workspace' }
+        }}
+        resolvedAgent={createControlledAgent()}
+        resolvedModel={model}
+        resolvedWorkspaceWarning={null}
+        externalContextControls
+        onModelSelect={onModelSelect}
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    const sendAccessory = screen.getByTestId('composer-send-accessory')
+    expect(within(sendAccessory).getByTestId('agent-model-selector')).toBeInTheDocument()
+    expect(within(sendAccessory).getByTitle(/^Claude Sonnet 4.5 \|/)).toBeInTheDocument()
+
+    await user.click(within(sendAccessory).getByText('select reasoning model with high effort'))
+    expect(onModelSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'anthropic::claude-reasoning' }), 'high')
+  })
+
+  it('skips delayed agent reasoning update from a superseded model switch once a newer effort edit occurs', async () => {
+    let resolveSession!: (value: { id: string }) => void
+    mocks.updateSession.mockImplementationOnce(
+      () =>
+        new Promise<{ id: string }>((resolve) => {
+          resolveSession = resolve
+        })
+    )
+
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        canChangeModel
+        isStreaming={false}
+      />
+    )
+
+    const sendAccessory = screen.getByTestId('composer-send-accessory')
+    fireEvent.click(within(sendAccessory).getByText('select reasoning model with high effort'))
+
+    await waitFor(() =>
+      expect(mocks.updateSession).toHaveBeenCalledWith(
+        { id: 'session-1', model: 'anthropic::claude-reasoning' },
+        { showSuccessToast: false }
+      )
+    )
+
+    // While updateSession is still in flight, apply a newer explicit reasoning effort change.
+    act(() => mocks.speedControlProps?.onReasoningEffortChange('low'))
+    expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
+    expect(mocks.updateAgent).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: 'agent-1',
+        configuration: { reasoning_effort: 'low' }
+      }),
+      { showSuccessToast: false }
+    )
+
+    await act(async () => {
+      resolveSession({ id: 'session-1' })
+    })
+
+    // The superseded model switch's delayed updateAgent({ reasoning_effort: 'high' }) must not run.
+    expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
   })
 })

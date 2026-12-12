@@ -2820,27 +2820,26 @@ export default function ComposerSurfaceRuntime({
           )}
           <ComposerFocusShortcut focus={focusEditor} editable={editable} />
         </div>
-        {isCompact ? (
-          <div data-ui="part:composer-actions" className="flex shrink-0 flex-row items-center gap-1">
-            {compactControls}
-            {sendAccessoryElement}
-            {sendAction}
-          </div>
-        ) : null}
-      </div>
-
-      {!isCompact ? (
+        {/* Keep the trailing actions container mounted at one child index across compact transitions so
+            stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
         <div
           data-ui="part:composer-actions"
-          data-composer-toolbar=""
-          className="relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25">
-          <div className="flex min-w-0 flex-1 items-center overflow-hidden">{leftControls}</div>
-          <div className="flex flex-row items-center gap-1">
-            {sendAccessoryElement}
-            {sendAction}
+          data-composer-toolbar={isCompact ? undefined : ''}
+          className={
+            isCompact
+              ? 'flex shrink-0 flex-row items-center gap-1'
+              : 'relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25'
+          }>
+          {isCompact ? null : <div className="flex min-w-0 flex-1 items-center overflow-hidden">{leftControls}</div>}
+          <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
+            {isCompact ? compactControls : null}
+            <div className={cn('flex items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink overflow-hidden')}>
+              {sendAccessoryElement}
+            </div>
+            <div className="flex shrink-0 items-center">{sendAction}</div>
           </div>
         </div>
-      ) : null}
+      </div>
     </div>
   )
   const inputbarStack = (

@@ -6250,4 +6250,51 @@ describe('ComposerSurface', () => {
       editor.destroy()
     }
   })
+
+  it('keeps sendAccessory mounted across compact transitions and keeps sendAction shrink-0 beside a shrinkable accessory wrapper', () => {
+    const events: string[] = []
+    function StatefulAccessory() {
+      const [open, setOpen] = useState(false)
+      useState(() => {
+        events.push('mount')
+        return true
+      })
+      return (
+        <button
+          type="button"
+          data-testid="stateful-accessory"
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}>
+          {open ? 'open' : 'closed'}
+        </button>
+      )
+    }
+
+    const { rerender } = render(
+      <ComposerSurface {...baseProps} compactWhenSingleLine sendAccessory={() => <StatefulAccessory />} />
+    )
+
+    const accessoryButton = screen.getByTestId('stateful-accessory')
+    fireEvent.click(accessoryButton)
+    expect(accessoryButton).toHaveAttribute('aria-expanded', 'true')
+    expect(events).toEqual(['mount'])
+
+    rerender(
+      <ComposerSurface {...baseProps} compactWhenSingleLine={false} sendAccessory={() => <StatefulAccessory />} />
+    )
+
+    const sameButton = screen.getByTestId('stateful-accessory')
+    expect(sameButton).toBe(accessoryButton)
+    expect(sameButton).toHaveAttribute('aria-expanded', 'true')
+    expect(events).toEqual(['mount'])
+
+    const accessoryWrapper = sameButton.parentElement!
+    expect(accessoryWrapper).toHaveClass('min-w-0', 'shrink', 'overflow-hidden')
+    const sendWrapper = accessoryWrapper.nextElementSibling!
+    expect(sendWrapper).toHaveClass('shrink-0')
+
+    rerender(<ComposerSurface {...baseProps} compactWhenSingleLine sendAccessory={() => <StatefulAccessory />} />)
+    expect(screen.getByTestId('stateful-accessory')).toHaveAttribute('aria-expanded', 'true')
+    expect(events).toEqual(['mount'])
+  })
 })
