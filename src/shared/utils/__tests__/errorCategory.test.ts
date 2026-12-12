@@ -739,7 +739,15 @@ describe('malformed tool argument JSON (#25401)', () => {
 
   it.each([
     ['write', '{"path":"draft.md","content":"unfinished markdown'],
-    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset'],
+    [
+      'edit',
+      '{"edits": [{"newText": "        nums.append(ORDER.index(k)+1)\\n    return \\"[\\" + \\",\\".join(str(n) for n in sorted(nums)) + \\"]\\"", "oldText": "        nums.append(ORDER.ind'
+    ],
+    [
+      'edit',
+      '{"path":"src/app.gd","edits": [{"newText": "\\t\\tvar result = compute(\\"value\\")\\n\\t\\treturn result", "oldText": "\\t\\tvar result = comp'
+    ]
   ])('identifies truncated %s arguments as parse, not transport', (toolName, input) => {
     const text = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
     expect(classifyErrorCategory({ text })).toBe('parse')
@@ -749,13 +757,33 @@ describe('malformed tool argument JSON (#25401)', () => {
     expect(classifyErrorCategory({ text: truncatedAskUserQuestion })).toBe('parse')
   })
 
+  it('identifies the truncated edit payload from #26543 as parse', () => {
+    const truncatedEdit =
+      'Invalid input for tool edit: JSON parsing failed: Text: {"edits": [{"newText": "        nums.append(ORDER.index(k)+1)\\n    return \\"[\\" + \\",\\".join(str(n) for n in sorted(nums)) + \\"]\\"", "oldText": "        nums.append(ORDER.ind'
+    expect(classifyErrorCategory({ text: truncatedEdit })).toBe('parse')
+  })
+
   it('identifies a stream-banner-wrapped diagnostic as parse, not stream/network', () => {
     const text = `响应传输中断，请检查网络稳定性或重试 (${truncatedAskUserQuestion})`
     expect(classifyErrorCategory({ text })).toBe('parse')
   })
 
+  it('identifies a stream-banner-wrapped truncated edit diagnostic as parse, not stream/network (#26543)', () => {
+    const truncatedEdit =
+      'Invalid input for tool edit: JSON parsing failed: Text: {"edits": [{"newText": "        nums.append(ORDER.index(k)+1)\\n    return \\"[\\"", "oldText": "        nums.append(ORDER.ind'
+    const text = `响应传输中断，请检查网络稳定性或重试 (${truncatedEdit})`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
   it('identifies a retry-wrapped diagnostic as parse', () => {
     const text = `Failed after 2 attempts. Last error: ${truncatedAskUserQuestion}`
+    expect(classifyErrorCategory({ text })).toBe('parse')
+  })
+
+  it('identifies a retry-wrapped truncated edit diagnostic as parse (#26543)', () => {
+    const truncatedEdit =
+      'Invalid input for tool edit: JSON parsing failed: Text: {"edits": [{"newText": "x", "oldText": "y'
+    const text = `Failed after 2 attempts. Last error: ${truncatedEdit}`
     expect(classifyErrorCategory({ text })).toBe('parse')
   })
 

@@ -1,5 +1,5 @@
 import { defineTool } from '@earendil-works/pi-durable'
-import { obj, opt, str } from '@earendil-works/pi-schema'
+import { arr, obj, opt, str } from '@earendil-works/pi-schema'
 import { createTestSession, finish, gatewayModel, scriptedModel, textParts } from '@test-helpers/piGateway'
 import { describe, expect, it } from 'vitest'
 
@@ -156,6 +156,74 @@ describe('client tool validation through the gateway', () => {
               value: expect.stringMatching(
                 /Invalid arguments for tool "read"[\s\S]*Expected ',' or '}' after property value in JSON at position 69[\s\S]*"intent": "确认辅助功能列表中 Cherry Studio 的开关状态"/
               )
+            })
+          })
+        ])
+      })
+    )
+    expect(result?.outcome).toBe('completed')
+    expect(archived.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
+      { type: 'text', text: 'recovered' }
+    ])
+  })
+
+  it('recovers when streamed edit arguments truncate inside oldText (#26543)', async () => {
+    const executed: unknown[] = []
+    const tool = defineTool({
+      name: 'edit',
+      description: 'Edit a file',
+      parameters: obj({ path: str(), edits: arr(obj({ oldText: str(), newText: str() })) }),
+      async execute(args) {
+        executed.push(args)
+        return { output: [{ type: 'text', text: 'edited' }] }
+      }
+    })
+    const truncatedArgs =
+      '{"path": "src/app.py", "edits": [{"newText": "        nums.append(ORDER.index(k)+1)\\n    return \\"[\\"", "oldText": "        nums.append(ORDER.ind'
+    const { model } = scriptedModel([
+      [
+        { type: 'tool-input-start', id: 'call_bad_edit', toolName: 'edit' },
+        { type: 'tool-input-delta', id: 'call_bad_edit', delta: '{"path": "src/app.py", "edits": [' },
+        {
+          type: 'tool-input-delta',
+          id: 'call_bad_edit',
+          delta:
+            '{"newText": "        nums.append(ORDER.index(k)+1)\\n    return \\"[\\"", "oldText": "        nums.append(ORDER.ind'
+        },
+        { type: 'tool-input-end', id: 'call_bad_edit' },
+        { type: 'tool-call', toolCallId: 'call_bad_edit', toolName: 'edit', input: truncatedArgs },
+        finish('tool-calls')
+      ],
+      [
+        {
+          type: 'tool-call',
+          toolCallId: 'call_fixed_edit',
+          toolName: 'edit',
+          input: '{"path":"src/app.py","edits":[{"oldText":"old","newText":"new"}]}'
+        },
+        finish('tool-calls')
+      ],
+      [...textParts('answer', 'recovered'), finish('stop')]
+    ])
+    const { upstream, requests } = gatewayModel(model)
+    const { archive, prompt } = await createTestSession({ port: upstream, tools: [tool] })
+
+    const result = await prompt('Apply the edit')
+    const archived = await archive()
+
+    expect(executed).toEqual([{ path: 'src/app.py', edits: [{ oldText: 'old', newText: 'new' }] }])
+    expect(requests).toHaveLength(3)
+    expect(archived.messages.flatMap((message) => message.parts)).toContainEqual(
+      expect.objectContaining({ type: 'dynamic-tool', toolCallId: 'call_bad_edit', state: 'output-error' })
+    )
+    expect(requests[1].messages).toContainEqual(
+      expect.objectContaining({
+        role: 'tool',
+        content: expect.arrayContaining([
+          expect.objectContaining({
+            toolCallId: 'call_bad_edit',
+            output: expect.objectContaining({
+              value: expect.stringMatching(/Invalid arguments for tool "edit"[\s\S]*oldText/)
             })
           })
         ])
