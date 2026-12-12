@@ -598,4 +598,35 @@ describe('remote interaction projection', () => {
       vi.mocked(previewAgentConfigChange).mockReset()
     }
   })
+
+  it.each(['PowerShell', 'powershell'])('includes destructive risk notices for raw %s tool approvals', (toolName) => {
+    const { form } = describeInteraction(identity, toolName, {
+      command: 'Remove-Item -Recurse -Force ./dist'
+    })
+    expect(form?.notices).toEqual(expect.arrayContaining([{ tone: 'danger', text: expect.any(String) }]))
+
+    const aliasAction = describeInteraction(identity, toolName, {
+      command: 'rm ./scratch.txt'
+    })
+    expect(aliasAction.form?.notices).toHaveLength(2)
+    expect(aliasAction.form?.notices).toEqual([
+      { tone: 'danger', text: expect.any(String) },
+      { tone: 'danger', text: expect.any(String) }
+    ])
+
+    const commentedWhatIf = describeInteraction(identity, toolName, {
+      command: 'rm ./scratch.txt # -WhatIf'
+    })
+    expect(commentedWhatIf.form?.notices).toEqual(aliasAction.form?.notices)
+
+    const blockCommentedWhatIf = describeInteraction(identity, toolName, {
+      command: 'rm ./scratch.txt <# -WhatIf #>'
+    })
+    expect(blockCommentedWhatIf.form?.notices).toEqual(aliasAction.form?.notices)
+
+    const aliasDryRun = describeInteraction(identity, toolName, {
+      command: 'rm ./scratch.txt -WhatIf'
+    })
+    expect(aliasDryRun.form?.notices).toBeUndefined()
+  })
 })

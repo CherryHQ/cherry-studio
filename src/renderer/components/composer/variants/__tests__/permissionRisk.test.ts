@@ -296,4 +296,47 @@ describe('getPermissionRiskEffects', () => {
       expect.arrayContaining(['destructive', 'irreversible'])
     )
   })
+
+  it('evaluates raw PowerShell and lowercase shell tool names', () => {
+    for (const toolName of ['PowerShell', 'powershell', 'pwsh']) {
+      expect(getPermissionRiskEffects(toolName, { command: 'Remove-Item -Recurse -Force ./dist' })).toEqual(
+        expect.arrayContaining(['destructive', 'irreversible'])
+      )
+      expect(getPermissionRiskEffects(toolName, { command: 'Remove-Item -Recurse ./dist -WhatIf' })).toEqual([])
+      expect(getPermissionRiskEffects(toolName, { command: 'rm ./scratch.txt -WhatIf' })).toEqual([])
+      expect(getPermissionRiskEffects(toolName, { command: 'rm ./scratch.txt -WhatIf:$true' })).toEqual([])
+      expect(getPermissionRiskEffects(toolName, { command: 'mv a.txt b.txt -WhatIf' })).toEqual([])
+      expect(getPermissionRiskEffects(toolName, { command: 'cp a.txt b.txt -WhatIf' })).toEqual([])
+      expect(getPermissionRiskEffects(toolName, { command: 'rm ./scratch.txt -WhatIf:$false' })).toEqual(
+        expect.arrayContaining(['destructive', 'irreversible'])
+      )
+      expect(getPermissionRiskEffects(toolName, { command: 'rm ./scratch.txt' })).toEqual(
+        expect.arrayContaining(['destructive', 'irreversible'])
+      )
+      for (const command of [
+        'rm ./scratch.txt # -WhatIf',
+        'rm ./scratch.txt <# -WhatIf #>',
+        "rm ./scratch.txt '-WhatIf'",
+        'rm ./scratch.txt "-WhatIf"',
+        'rm ./scratch.txt -- -WhatIf',
+        'Remove-Item ./dist # -WhatIf',
+        'Remove-Item ./dist <# -WhatIf #>'
+      ]) {
+        expect(getPermissionRiskEffects(toolName, { command })).toEqual(
+          expect.arrayContaining(['destructive', 'irreversible'])
+        )
+      }
+      expect(getPermissionRiskEffects(toolName, { command: 'rm ./scratch.txt <# note #> -WhatIf' })).toEqual([])
+      expect(getPermissionRiskEffects(toolName, { command: 'rm "a # b" -WhatIf' })).toEqual([])
+      expect(getPermissionRiskEffects(toolName, { command: 'rm ./scratch.txt -WhatIf # dry run' })).toEqual([])
+      expect(getPermissionRiskEffects(toolName, { command: 'mv a.txt b.txt # -WhatIf' })).toEqual(['destructive'])
+    }
+    expect(getPermissionRiskEffects('pwsh', { command: 'Invoke-WebRequest https://example.com' })).toContain('network')
+    expect(getPermissionRiskEffects('bash', { command: 'rm -rf ./dist' })).toEqual(
+      expect.arrayContaining(['destructive', 'irreversible'])
+    )
+    expect(getPermissionRiskEffects('Bash', { command: 'rm ./scratch.txt -WhatIf' })).toEqual(
+      expect.arrayContaining(['destructive', 'irreversible'])
+    )
+  })
 })

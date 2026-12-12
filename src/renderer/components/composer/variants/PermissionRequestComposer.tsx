@@ -357,7 +357,7 @@ function getShellPreview(
   canonicalTool?: CanonicalToolCall,
   commandPolicy?: CommandApprovalDetails
 ): { command: string; cwd?: string } | undefined {
-  const isShellName = ['Bash', 'bash', 'pwsh', 'powershell'].includes(toolResponse.tool.name)
+  const isShellName = ['Bash', 'bash', 'pwsh', 'powershell', 'PowerShell'].includes(toolResponse.tool.name)
   if (isMcpToolResponse(toolResponse) || (!isShellName && canonicalTool?.kind !== 'shell')) {
     return undefined
   }
@@ -762,7 +762,7 @@ export default function PermissionRequestComposer({
             </>
           ) : null}
         </div>
-        {request.commandPolicy ? null : (
+        {request.commandPolicy || isMcpToolResponse(request.toolResponse) ? null : (
           <PermissionRiskSummary
             toolName={request.toolResponse.tool.name}
             args={

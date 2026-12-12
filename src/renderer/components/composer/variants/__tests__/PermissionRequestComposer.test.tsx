@@ -339,6 +339,76 @@ describe('PermissionRequestComposer', () => {
     expect(within(summary).getByText('git reset --hard')).toBeVisible()
   })
 
+  it('renders PowerShell approvals with ShellCommandPreview and risk summary', () => {
+    const command = 'Remove-Item -Recurse -Force ./dist'
+    const withPolicy = makeRequest({
+      title: 'PowerShell',
+      commandPolicy: {
+        cwd: 'C:\\workspace\\project',
+        revision: '1',
+        reason: 'Delete files',
+        rules: [
+          {
+            ruleId: 'powershell-remove',
+            reasonCode: 'command-policy',
+            evidence: command,
+            label: 'Delete files'
+          }
+        ]
+      },
+      toolResponse: {
+        id: 'ps-call-1',
+        toolCallId: 'ps-call-1',
+        status: 'pending',
+        arguments: { command },
+        tool: { id: 'PowerShell', name: 'PowerShell', type: 'provider' }
+      }
+    })
+
+    const { rerender } = render(<PermissionRequestComposer request={withPolicy} onRespond={vi.fn()} />)
+    const preview = screen.getByTestId('permission-preview')
+    expect(within(preview).getByTitle('C:\\workspace\\project')).toBeVisible()
+    const summary = screen.getByTestId('command-policy-summary')
+    expect(within(summary).getAllByText('Delete files')).toHaveLength(1)
+    expect(summary).not.toHaveTextContent(command)
+
+    const withoutPolicy = makeRequest({
+      title: 'PowerShell',
+      toolResponse: {
+        id: 'ps-call-2',
+        toolCallId: 'ps-call-2',
+        status: 'pending',
+        arguments: { command },
+        tool: { id: 'PowerShell', name: 'PowerShell', type: 'provider' }
+      }
+    })
+    rerender(<PermissionRequestComposer request={withoutPolicy} onRespond={vi.fn()} />)
+    expect(within(screen.getByTestId('permission-risk-summary')).getByText('Deletes or overwrites data.')).toBeVisible()
+  })
+
+  it('does not classify MCP tools named PowerShell as shell commands', () => {
+    const mcpPowerShell = makeRequest({
+      title: 'PowerShell',
+      toolResponse: {
+        id: 'mcp-ps-1',
+        toolCallId: 'mcp-ps-1',
+        status: 'pending',
+        arguments: { command: 'Remove-Item ./scratch.txt' },
+        tool: {
+          id: 'validator__PowerShell',
+          name: 'PowerShell',
+          type: 'mcp',
+          serverId: 'validator',
+          serverName: 'validator',
+          inputSchema: { type: 'object', properties: {}, required: [] }
+        }
+      }
+    })
+
+    render(<PermissionRequestComposer request={mcpPowerShell} onRespond={vi.fn()} />)
+    expect(screen.queryByTestId('permission-risk-summary')).toBeNull()
+  })
+
   it('opens the requesting subagent without deciding its approval', async () => {
     const user = userEvent.setup()
     const onRespond = vi.fn()
