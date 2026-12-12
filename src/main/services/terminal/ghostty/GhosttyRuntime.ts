@@ -362,6 +362,7 @@ export class GhosttyRuntime {
         view.setInt32(offset, value, true)
         return
       case 'u32':
+      case 'pointer':
       case 'enum':
         view.setUint32(offset, value, true)
         return

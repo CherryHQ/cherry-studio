@@ -464,15 +464,26 @@ export class GhosttyTerminalCore {
     const textBytes = encoder.encode(text)
     const textPointer = textBytes.length === 0 ? 0 : this.runtime.alloc(textBytes.length)
     if (textPointer !== 0) this.runtime.bytes(textPointer, textBytes.length).set(textBytes)
-    this.runtime.call('ghostty_key_event_set_utf8', this.keyEvent, textPointer, textBytes.length)
-
-    const written = this.runtime.call('ghostty_wasm_alloc', 4)
-    const encoded = this.encodeOutput(written, (output, outputSize) =>
-      this.runtime.call('ghostty_key_encoder_encode', this.keyEncoder, this.keyEvent, output, outputSize, written)
-    )
-    this.runtime.call('ghostty_wasm_free', written, 4)
-    if (textPointer !== 0) this.runtime.free(textPointer, textBytes.length)
-    return encoded
+    const stringSize = this.runtime.layout('GhosttyString').size
+    const string = this.runtime.alloc(stringSize)
+    const written = this.runtime.alloc(4)
+    try {
+      this.runtime.setField(string, 'GhosttyString', 'ptr', textPointer)
+      this.runtime.setField(string, 'GhosttyString', 'len', textBytes.length)
+      this.assertSuccess(
+        'ghostty_key_event_set_utf8',
+        this.runtime.call('ghostty_key_event_set_utf8', this.keyEvent, string)
+      )
+      return this.encodeOutput(written, (output, outputSize) =>
+        this.runtime.call('ghostty_key_encoder_encode', this.keyEncoder, this.keyEvent, output, outputSize, written)
+      )
+    } finally {
+      this.runtime.free(written, 4)
+      this.runtime.bytes(string, stringSize).fill(0)
+      this.runtime.call('ghostty_key_event_set_utf8', this.keyEvent, string)
+      this.runtime.free(string, stringSize)
+      if (textPointer !== 0) this.runtime.free(textPointer, textBytes.length)
+    }
   }
 
   encodePaste(data: string): string {

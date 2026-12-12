@@ -61,6 +61,24 @@ function rowText(screen: GhosttySnapshot, row: number) {
 }
 
 describe('headless Ghostty engine', () => {
+  it('encodes printable UTF-8 keys and an IME commit using the current string ABI', () => {
+    const core = terminal()
+    const event = {
+      key: 20,
+      mods: 0,
+      consumedMods: 0,
+      composing: false,
+      unshiftedCodepoint: 97,
+      text: 'a',
+      repeat: false
+    }
+    expect(core.encodeKey(event)).toBe('a')
+    expect(core.encodeKey({ ...event, key: 0, text: '中文🙂', unshiftedCodepoint: 0 })).toBe('中文🙂')
+    expect(core.encodeKey({ ...event, key: 0, text: 'echo hello', unshiftedCodepoint: 0 })).toBe('echo hello')
+    expect(core.encodeKey(arrowUp)).toBe('\x1b[A')
+    expect(core.encodePaste('中文🙂')).toBe('中文🙂')
+  })
+
   it('rejects an engine missing a required search entry before creating a terminal', async () => {
     const wasm = Buffer.from(assets.wasm)
     const symbol = Buffer.from('ghostty_search_tick')
