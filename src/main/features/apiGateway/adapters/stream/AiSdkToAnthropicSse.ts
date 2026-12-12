@@ -191,7 +191,8 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
           toolName: chunk.toolName,
-          args: chunk.input
+          args: chunk.input,
+          allowRawString: chunk.type === 'tool-input-error'
         })
         this.captureReplayMetadata(this.state.toolBlocks.get(chunk.toolCallId), chunk.providerMetadata)
         break
@@ -483,16 +484,18 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
   private handleToolCall({
     toolCallId,
     toolName,
-    args
+    args,
+    allowRawString
   }: {
     toolCallId: string
     toolName: string
     args: unknown
+    allowRawString: boolean
   }): void {
     const index = this.startToolCall(toolCallId, toolName)
     const block = this.state.blocks.get(index)!
     if (block.toolInput !== undefined) return
-    this.appendToolArguments(toolCallId, remainingToolArguments(block.content, args))
+    this.appendToolArguments(toolCallId, remainingToolArguments(block.content, args, allowRawString))
     block.toolInput = block.content
     this.emit({ type: 'content_block_stop', index })
     this.state.stopReason = 'tool_use'

@@ -27,19 +27,18 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-vi.mock('react-spinners', () => ({
-  BeatLoader: () => <span data-testid="beat-loader" />
-}))
-
 describe('PlaceholderBlock', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('shows the requested generation stage', () => {
+  it('shows the requested generation stage with shimmer text', () => {
     render(<PlaceholderBlock isProcessing createdAt={new Date().toISOString()} status="thinking" />)
 
-    expect(screen.getByTestId('message-status-text')).toHaveTextContent('Thinking')
+    const statusText = screen.getByTestId('message-status-text')
+    expect(statusText).toHaveTextContent('Thinking')
+    expect(statusText.className).toContain('animation-shimmer')
+    expect(screen.queryByTestId('beat-loader')).toBeNull()
   })
 
   it('formats elapsed time across seconds, minutes, hours, and days', () => {

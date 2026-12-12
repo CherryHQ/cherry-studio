@@ -578,6 +578,8 @@ export type RendererPersistCacheSchema = {
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
   'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
+  // Disposable plugin UI persist cache partitioned by pluginId -> key.
+  'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
 
 export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
@@ -642,7 +644,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.screenshot.annotation_stroke_width': 4,
   'ui.screenshot.annotation_font_size': 20,
   'ui.cherry_cloud.subscribe_prompt_seen': false,
-  'ui.cherry_cloud.plan_models': []
+  'ui.cherry_cloud.plan_models': [],
+  'plugin.ui_persist_cache': {}
 }
 
 /**
@@ -663,6 +666,8 @@ export type MainPersistCacheSchema = {
   // Last processed Cherry Cloud notification position per account id; losing one only rebuilds that baseline.
   'cherry_cloud.notification_cursors': Record<string, string>
   'cherryin.models.last_attempt_at': number | null
+  // Latest Codex CLI release on npm; losing it falls back to the built-in version until the next lookup.
+  'codex.client_version': { version: string | null; checkedAt: number | null }
   // Persist-layer self-test key: exercises the typed persist API and round-trip
   // tests for the generic mechanism, independent of any real consumer.
   'internal.persist_probe': number
@@ -674,6 +679,8 @@ export type MainPersistCacheSchema = {
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
   // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
+  // Disposable main-process plugin persist cache partitioned by pluginId.
+  'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
@@ -683,10 +690,12 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'backup.auto_sync.last_attempt_times': { webdav: null, s3: null, local: null, nutstore: null },
   'cherry_cloud.notification_cursors': {},
   'cherryin.models.last_attempt_at': null,
+  'codex.client_version': { version: null, checkedAt: null },
   'internal.persist_probe': 0,
   'window.bounds': {},
   'local_agent.session_overrides': {},
-  'local_agent.subscription_usage.prewarm_agents': {}
+  'local_agent.subscription_usage.prewarm_agents': {},
+  'plugin.persist_cache': {}
 }
 
 // ============================================================================

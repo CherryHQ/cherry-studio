@@ -39,6 +39,7 @@ import { createNameComparator } from '@shared/utils/nameOrdering'
 import { getDataService, registerDataService } from './dataServiceRegistry'
 import { groupService } from './GroupService'
 import { pinService } from './PinService'
+import { pluginStorageService } from './PluginStorageService'
 import { tagService } from './TagService'
 import { decodeListCursor, keysetOrdering } from './utils/keysetCursor'
 import { applyMoves, insertWithOrderKey } from './utils/orderKey'
@@ -658,6 +659,7 @@ export class TopicService {
       messageService.purgeByTopicIdsTx(tx, chunk)
       tagService.purgeForEntitiesTx(tx, 'topic', chunk)
       pinService.purgeForEntitiesTx(tx, 'topic', chunk)
+      pluginStorageService.purgeForEntitiesTx(tx, 'topic', chunk)
       tx.delete(topicTable).where(inArray(topicTable.id, chunk)).run()
     }
 

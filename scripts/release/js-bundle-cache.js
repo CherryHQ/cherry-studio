@@ -87,6 +87,8 @@ const BUNDLE_UNITS = [
       'packages/ai-sdk-provider',
       'packages/provider-registry',
       'packages/web-search',
+      'packages/ui/icons/general',
+      'packages/ui/icons/providers',
       'packages/ui/src/styles',
       'packages/ui/scripts/build-theme-css.ts',
       'packages/agent-behavior',

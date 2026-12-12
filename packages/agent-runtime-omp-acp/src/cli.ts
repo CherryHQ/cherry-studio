@@ -6,6 +6,10 @@ export const ompCli = {
     target: 'omp-settings',
     overrides: ['OMP_PROFILE', 'PI_PROFILE', 'PI_CONFIG_DIR', 'PI_CODING_AGENT_DIR']
   },
+  modelSupport: {
+    endpoints: ['anthropic-messages', 'google-generate-content', 'openai-chat-completions', 'openai-responses']
+  },
+  launchBinding: { kind: 'overlay-home', variable: 'PI_CODING_AGENT_DIR' },
   id: 'omp',
   permissionMode: {
     bypassArgs: ['acp', '--yolo'],

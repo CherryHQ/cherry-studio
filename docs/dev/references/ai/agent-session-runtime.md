@@ -242,9 +242,9 @@ Selecting a Cherry-managed model from the desktop conversation top bar updates t
    - system workspaces are materialized under Cherry's managed root, while user
      workspace paths must already resolve to a directory;
    - the agent type must have a registered runtime driver;
-   - Cherry-managed model runtimes require an effective model: interactive turns use
-     `session.model ?? agent.model`, while headless turns use the Agent default and ignore
-     the session override (see
+   - Cherry-managed model runtimes require an effective model. Interactive turns and
+     cross-session deliveries use `session.model ?? agent.model`. Other headless turns,
+     including scheduled runs, use the Agent default (see
      [Agent Prompt Layers](./agent-prompt-layers.md#update-and-variable-lifecycle));
      native CLI runtimes validate their own prerequisites and use a provider-free execution identity.
 3. The provider atomically saves:
@@ -520,8 +520,11 @@ durable request reaches `accepted`; it never waits for scheduling or target exec
 same-Agent Session; providing it creates a Session owned by the selected Agent. The sender remains
 the trusted calling Agent/Session. A same-Agent Session continues the sender's workspace; a
 cross-Agent Session continues the target Agent's most recent workspace, falling back to the
-sender's workspace when that Agent has no Session. The model is not a tool argument because
-Sessions use their owning Agent's model.
+sender's workspace when that Agent has no Session. The new Session starts with its owning
+Agent's default model. Deliveries to existing Sessions use the target's configured model
+with the Agent default as a fallback. Claude Code delivery connections retain the Agent's configured
+Plan and Small models when the captured primary still matches that effective target model.
+Headless execution continues to disable interactive prompt suggestions and approval responders.
 
 `agent_delegate` uses an enabled local target's Agent Services configuration. It
 uses the caller's user project or an explicitly selected existing user workspace.
@@ -1528,7 +1531,9 @@ connection's fact consumer alive through native observation drain, waits for the
 stream persistence loops, then flushes each owned projection. Only after that flush does it
 clear the entry. No projection write may follow the final flush.
 
-Claude Stop requests native interruption before retiring the connection. If the interrupt
+User Stop keeps a Claude connection warm when the host has no active turn and `isIdleForStop()` confirms the connection is idle.
+The probe must fail closed when the connection cannot confirm idleness, including after process exit while stderr is still draining.
+Otherwise, Claude Stop requests native interruption before retiring the connection. If the interrupt
 receipt is missing after three seconds or reports failure, it falls back to closing the
 same owner. Shutdown allows ten seconds for the SDK's graceful-exit and kill escalation,
 but succeeds only after confirmed process exit and observation drainage. A successful
