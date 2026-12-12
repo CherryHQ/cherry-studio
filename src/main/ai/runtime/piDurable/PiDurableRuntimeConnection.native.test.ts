@@ -1208,6 +1208,96 @@ describe('desktop Pi Durable connection', () => {
     expect(text(reopened.events)).toContain('surviving fork answer')
   })
 
+  it('forks a reply while its background child runs without inheriting or reaching that child', async () => {
+    sharedHosts()
+    const sourceId = input.sessionId
+    const childGate = gate()
+    let root = ''
+    let childSession = ''
+    let childId = ''
+    const childCalls: string[] = []
+    const forkResults: string[] = []
+    script = respondingModel((call) => {
+      root ||= call.sessionId!
+      const last = JSON.stringify(call.messages.at(-1))
+      if (call.sessionId === root) {
+        if (last.includes('delegate'))
+          return assistantReply(
+            [toolCallPart('spawn', 'subagent', { description: 'scan', prompt: 'task', background: true })],
+            'toolUse'
+          )
+        return assistantReply(last.includes('Background subagent update') ? 'parent summary' : 'Parent waiting')
+      }
+      const all = JSON.stringify(call.messages)
+      if (call.sessionId === childSession || (!childSession && all.includes('You are a subagent'))) {
+        childSession = call.sessionId!
+        childCalls.push(all)
+        return childGate.wait(assistantReply('child result'))
+      }
+      // The fork's model targets the source child by the id its inherited spawn result shows.
+      if (last.includes('reach-source-child'))
+        return assistantReply([toolCallPart('stop', 'stop_subagent', { id: childId })], 'toolUse')
+      forkResults.push(last)
+      if (last.includes('"toolCallId":"stop"'))
+        return assistantReply(
+          [toolCallPart('message', 'message_subagent', { id: childId, message: 'from the fork' })],
+          'toolUse'
+        )
+      return assistantReply('fork done')
+    })
+    try {
+      const parent = await connect()
+      const sourceBatches: DurableObservation[] = []
+      await parent.handle.durable.observe((batch) => {
+        sourceBatches.push(batch)
+      })
+      const sourceResults = () => sourceBatches.at(-1)?.backgroundResults
+      await parent.connection.send({ message: message('delegate') })
+      await childGate.reached
+      const answer = await savedAnswer(parent)
+      const relation = sourceBatches
+        .map((batch) => batch.events)
+        .flat()
+        .flatMap((event) =>
+          event.type === 'snapshot' ? (event.subagents ?? []) : event.type === 'subagent.upsert' ? [event.subagent] : []
+        )
+        .find((child) => child.child)
+      if (!relation?.child) throw new Error('Missing child')
+      childId = relation.child.id
+
+      const forkId = await new AgentSessionForkOperations().fork(sourceId, answer.id)
+      input = { ...input, sessionId: forkId }
+      const fork = await connect()
+      const forkBatches: DurableObservation[] = []
+      await fork.handle.durable.observe((batch) => {
+        forkBatches.push(batch)
+      })
+      await expect
+        .poll(() => forkBatches.at(-1)?.backgroundResults)
+        .toEqual({
+          status: 'confirmed',
+          value: { active: false, pending: [], notification: [] }
+        })
+      await fork.connection.send({ message: message('reach-source-child') })
+      await done(fork.events, CHILD_WAIT.timeout)
+      expect(text(fork.events)).toContain('fork done')
+      expect(forkResults).toHaveLength(2)
+      for (const result of forkResults) expect(result).toContain(`No subagent with id ${childId} in this conversation.`)
+      expect(fork.events.filter((event) => event.type === 'background-work-state' && event.active)).toEqual([])
+      expect(sourceResults()).toMatchObject({ status: 'confirmed', value: { active: true, pending: ['spawn'] } })
+
+      childGate.open()
+      await expect
+        .poll(sourceResults, CHILD_WAIT)
+        .toMatchObject({ status: 'confirmed', value: { active: false, pending: [] } })
+      expect(text(parent.events)).toContain('parent summary')
+      expect(childCalls.some((call) => call.includes('from the fork'))).toBe(false)
+      expect(forkBatches.at(-1)?.backgroundResults).toMatchObject({ value: { active: false, pending: [] } })
+    } finally {
+      childGate.open()
+    }
+  })
+
   it('routes concurrent roots to their own workspace, approval channel and model registration', async () => {
     sharedHosts()
     const sourceId = input.sessionId
