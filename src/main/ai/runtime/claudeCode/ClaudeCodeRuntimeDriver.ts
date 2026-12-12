@@ -248,10 +248,7 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   }
   readonly type = 'claude-code'
 
-  async validateSession(
-    session: AgentSessionEntity,
-    opts?: { useAgentDefaultModel?: boolean }
-  ): Promise<void> {
+  async validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
     const binary = application.get('ClaudeCodeBinaryService') as Pick<
       ClaudeCodeBinaryService,
       'requireExecutable' | 'ensureExecutable' | 'refreshStatus'

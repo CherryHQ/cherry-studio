@@ -134,10 +134,7 @@ it('re-acquires in the same mounted composer when the runtime disappears after r
   act(() => publish(state('missing')))
   // The same composer re-acquires without a remount: the follow-up ensure restarts acquisition.
   await waitFor(() => expect(vi.mocked(window.api.ipcApi.request)).toHaveBeenCalledTimes(2))
-  expect(vi.mocked(window.api.ipcApi.request)).toHaveBeenLastCalledWith(
-    'ai.claude_code.binary.ensure',
-    undefined
-  )
+  expect(vi.mocked(window.api.ipcApi.request)).toHaveBeenLastCalledWith('ai.claude_code.binary.ensure', undefined)
   await screen.findByRole('progressbar')
   act(() => publish(state('ready')))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
