@@ -1529,6 +1529,7 @@
   "common.go_to_settings": "Πηγαίνετε στις ρυθμίσεις",
   "common.group.create": "Νέα Ομάδα",
   "common.group.create_failed": "Αποτυχία δημιουργίας ομάδας",
+  "common.group.name_max_length": "Το όνομα της ομάδας δεν μπορεί να υπερβαίνει τους {{max}} χαρακτήρες",
   "common.group.name_placeholder": "Εισαγάγετε το όνομα της ομάδας...",
   "common.group.name_required": "Απαιτείται όνομα ομάδας",
   "common.help": "Βοήθεια",

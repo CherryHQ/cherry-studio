@@ -1529,6 +1529,7 @@
   "common.go_to_settings": "Đi tới cài đặt",
   "common.group.create": "Nhóm mới",
   "common.group.create_failed": "Không thể tạo nhóm",
+  "common.group.name_max_length": "Tên nhóm không được dài quá {{max}} ký tự",
   "common.group.name_placeholder": "Nhập tên nhóm...",
   "common.group.name_required": "Tên nhóm là bắt buộc",
   "common.help": "Giúp đỡ",

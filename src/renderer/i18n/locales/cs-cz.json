@@ -1531,6 +1531,7 @@
   "common.go_to_settings": "Přejít do nastavení",
   "common.group.create": "Nová skupina",
   "common.group.create_failed": "Vytvoření skupiny se nezdařilo",
+  "common.group.name_max_length": "Název skupiny může mít nejvýše {{max}} znaků",
   "common.group.name_placeholder": "Zadejte název skupiny...",
   "common.group.name_required": "Název skupiny je povinný",
   "common.help": "Nápověda",

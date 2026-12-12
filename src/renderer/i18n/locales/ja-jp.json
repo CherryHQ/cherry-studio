@@ -1529,6 +1529,7 @@
   "common.go_to_settings": "設定に移動",
   "common.group.create": "新規グループ",
   "common.group.create_failed": "グループの作成に失敗しました",
+  "common.group.name_max_length": "グループ名は {{max}} 文字以内にしてください",
   "common.group.name_placeholder": "グループ名を入力...",
   "common.group.name_required": "グループ名は必須です",
   "common.help": "ヘルプ",
