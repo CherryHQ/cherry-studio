@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-codex-provider-version-header.md
-2026-12-05-codex-provider-version-header.md: 3cfbeb93d6726eb57506f6660c867d5064141e24
-2026-12-05-codex-provider-version-header.zh.md: abe4a97cb80a266d528b3d642a6e5ef75395956a
+2026-12-05-codex-provider-version-header.md: 3286e1d7fdae8fba712285642966991271f5f2fc
+2026-12-05-codex-provider-version-header.zh.md: 6d1545108f699d5667a255fd14d29040d5c5fe06
