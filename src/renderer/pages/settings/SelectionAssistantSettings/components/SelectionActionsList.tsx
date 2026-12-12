@@ -1,6 +1,6 @@
 import type { FC } from 'react'
 
-import { ReorderableList } from '@cherrystudio/ui'
+import { ReorderableList, Separator } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import SelectionToolbarView from '@renderer/components/selection/SelectionToolbarView'
 import { SettingDivider, SettingGroup } from '@renderer/components/SettingsPrimitives'
@@ -94,6 +94,7 @@ const SelectionActionsList: FC<SelectionActionsListProps> = ({ actionItems, setA
           </div>
         )}
         <ReorderableList
+          className={'[&>[data-index]:focus-visible]:inset-ring-2 [&>[data-index]:focus-visible]:inset-ring-ring'}
           items={actionRows}
           getId={getActionRowId}
           onReorder={handleReorderRows}
@@ -102,6 +103,7 @@ const SelectionActionsList: FC<SelectionActionsListProps> = ({ actionItems, setA
           }
           gap={0}
           itemStyle={{ cursor: 'default' }}
+          renderSeparator={(row) => (row === ACTIONS_DIVIDER ? null : <Separator className="bg-border/70" />)}
           renderItem={(row) =>
             row === ACTIONS_DIVIDER ? (
               <ActionsListDivider enabledCount={enabledItems.length} maxEnabled={MAX_ENABLED_ITEMS} />

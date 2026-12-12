@@ -58,6 +58,8 @@ interface SortableProps<T> {
   onDragCancel?: () => void
   /** Function to render individual item, receives item data and drag state */
   renderItem: RenderItemType<T>
+  /** Render a separator after an item when another rendered item follows. */
+  renderSeparator?: (item: T) => React.ReactNode
   /** Layout type - 'list' for vertical/horizontal list, 'grid' for grid layout */
   layout?: 'list' | 'grid'
   /** Whether sorting is horizontal */
@@ -107,6 +109,7 @@ function Sortable<T>({
   onDragEnd: customOnDragEnd,
   onDragCancel: customOnDragCancel,
   renderItem,
+  renderSeparator,
   layout = 'list',
   horizontal = false,
   useDragOverlay = true,
@@ -232,20 +235,22 @@ function Sortable<T>({
         {orderedItems.map((item, index) => {
           const id = getId(item)
           return (
-            <SortableItem
-              key={id}
-              id={id}
-              index={index}
-              item={item}
-              renderItem={renderItem}
-              disabled={disabled}
-              dragDisabled={isItemDragDisabled?.(item)}
-              useDragOverlay={useDragOverlay}
-              showGhost={showGhost}
-              itemStyle={itemStyle}
-              collisionDetector={collisionDetection === 'closest-center' ? closestCenter : undefined}
-              dragHandle={dragHandle}
-            />
+            <React.Fragment key={id}>
+              <SortableItem
+                id={id}
+                index={index}
+                item={item}
+                renderItem={renderItem}
+                disabled={disabled}
+                dragDisabled={isItemDragDisabled?.(item)}
+                useDragOverlay={useDragOverlay}
+                showGhost={showGhost}
+                itemStyle={itemStyle}
+                collisionDetector={collisionDetection === 'closest-center' ? closestCenter : undefined}
+                dragHandle={dragHandle}
+              />
+              {index < orderedItems.length - 1 && renderSeparator?.(item)}
+            </React.Fragment>
           )
         })}
       </div>
