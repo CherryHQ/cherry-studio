@@ -4080,6 +4080,7 @@
   "provider.aionly": "AiOnly",
   "provider.alayanew": "Alaya NeW",
   "provider.anthropic": "Anthropic",
+  "provider.architect-inference": "Architect Inference",
   "provider.aws-bedrock": "AWS Bedrock",
   "provider.azure-openai": "Azure OpenAI",
   "provider.baichuan": "Baichuan",

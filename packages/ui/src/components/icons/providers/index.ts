@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Generated at: 2026-12-11T17:08:27.930Z
+ * Total icons: 177
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -20,6 +20,7 @@ export { AntAfuIcon as AntAfu } from './ant-afu/ant-afu'
 export { AnthropicIcon as Anthropic } from './anthropic'
 export { ApplicationIcon as Application } from './application'
 export { ArceeAiIcon as ArceeAi } from './arcee-ai'
+export { ArchitectInferenceIcon as ArchitectInference } from './architect-inference/architect-inference'
 export { AwsBedrockIcon as AwsBedrock } from './aws-bedrock'
 export { AzureaiIcon as Azureai } from './azureai'
 export { BaaiIcon as Baai } from './baai'
