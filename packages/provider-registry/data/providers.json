@@ -1077,7 +1077,6 @@
           "official": "https://openai.com/codex"
         }
       },
-      "modelListSource": "registry",
       "name": "OpenAI Codex"
     },
     {
@@ -3001,5 +3000,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "62fc3b9b203e6d18"
 }
