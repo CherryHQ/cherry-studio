@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-对同一模型实行保留上一个有效值。`AgentSessionRuntimeService` 和 `ChildThreadProjection` 中的 `persistContextUsage` 不再用同一会话和模型的非确认结果覆盖已缓存的确认读数。不存在确认读数时仍会保存非确认结果，显式 `invalidateContextUsage` 或 `stop()` 删除仍会清空缓存。`AgentComposerContextUsage` 在已显示确认百分比时跳过按需刷新，与现有 `AgentDetailsContent` 的保护逻辑一致。
+对同一模型实行保留上一个有效值。`AgentSessionRuntimeService` 和 `ChildThreadProjection` 中的 `persistContextUsage` 不再用同一会话和模型的非确认结果覆盖已缓存的确认读数。不存在确认读数时仍会保存非确认结果，显式 `invalidateContextUsage` 或 `stop()` 删除仍会清空缓存。显式原生失效仍会清空缓存：ACP 模型切换、Claude Code 的 `model-changed` / `compacted` / `reset`，以及 Pi Durable 的 `committed`（改变已测量历史的原生提交，包括自动压缩）。被取代的 Pi Durable 被动读取返回 `context-changed` 并保留上一个确认读数。`AgentComposerContextUsage` 在已显示确认百分比时跳过按需刷新，与现有 `AgentDetailsContent` 的保护逻辑一致。
 
 ## 考虑过的替代方案
 

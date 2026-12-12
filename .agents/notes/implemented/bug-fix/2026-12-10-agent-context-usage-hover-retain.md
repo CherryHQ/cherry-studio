@@ -10,7 +10,7 @@ In an Agent conversation, hovering the composer context-usage ring while a turn 
 
 ## Decision
 
-Keep-last-valid for the same model. `persistContextUsage` in `AgentSessionRuntimeService` and `ChildThreadProjection` no longer overwrite a cached confirmed reading with a non-confirmed result for the same session and model. A non-confirmed result is still stored when no confirmed reading exists, and explicit `invalidateContextUsage` or `stop()` deletion still clears the value. `AgentComposerContextUsage` skips the on-demand refresh while a confirmed percentage is already visible, matching the existing `AgentDetailsContent` guard.
+Keep-last-valid for the same model. `persistContextUsage` in `AgentSessionRuntimeService` and `ChildThreadProjection` no longer overwrite a cached confirmed reading with a non-confirmed result for the same session and model. A non-confirmed result is still stored when no confirmed reading exists, and explicit `invalidateContextUsage` or `stop()` deletion still clears the value. Explicit native invalidations still clear the cache: ACP model switches, Claude Code `model-changed` / `compacted` / `reset`, and Pi Durable `committed` (a native commit, including automatic compaction, changing the measured history). Superseded Pi Durable passive reads return `context-changed` and retain the last confirmed reading. `AgentComposerContextUsage` skips the on-demand refresh while a confirmed percentage is already visible, matching the existing `AgentDetailsContent` guard.
 
 ## Alternatives considered
 

@@ -6404,6 +6404,66 @@ describe('AgentSessionRuntimeService', () => {
     })
   })
 
+  it('clears a confirmed reading on a Pi Durable commit invalidation event (#26743)', () => {
+    // A native commit (including automatic compaction) changes the measured history, so Pi Durable
+    // publishes `unknown/committed` before remeasurement. That commit invalidation must clear the
+    // previous confirmed reading instead of being retained as a transient hover race.
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    const entry = getEntry(service)
+    entry.contextUsageModel = baseTurnInput.modelId
+    mocks.cacheGetShared.mockImplementation((key: string) =>
+      key === 'agent.session.context_usage.session-1'
+        ? { modelId: baseTurnInput.modelId, sessionId: 'session-1', result: contextReading(42) }
+        : undefined
+    )
+    const invalidation = {
+      status: 'unknown',
+      error: {
+        operation: 'contextUsage',
+        code: 'committed',
+        message: 'Pi Durable contextUsage: committed'
+      }
+    }
+
+    ;(service as any).handleRuntimeEvent(entry, { type: 'context-usage', result: invalidation })
+
+    expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.context_usage.session-1', {
+      modelId: baseTurnInput.modelId,
+      sessionId: 'session-1',
+      result: invalidation
+    })
+  })
+
+  it('retains a confirmed reading on a superseded Pi Durable passive read (#26743)', async () => {
+    // A passive Pi Durable read that a commit supersedes returns `unknown/context-changed` without
+    // publishing. Both the poll result and a forwarded event for the same code must preserve a
+    // newer confirmed reading; only the distinct `committed` commit invalidation clears it.
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    const entry = getEntry(service)
+    entry.contextUsageModel = baseTurnInput.modelId
+    mocks.cacheGetShared.mockImplementation((key: string) =>
+      key === 'agent.session.context_usage.session-1'
+        ? { modelId: baseTurnInput.modelId, sessionId: 'session-1', result: contextReading(42) }
+        : undefined
+    )
+    const superseded = {
+      status: 'unknown',
+      error: {
+        operation: 'contextUsage',
+        code: 'context-changed',
+        message: 'Pi Durable contextUsage: context-changed'
+      }
+    }
+    entry.connection = { getContextUsage: vi.fn().mockResolvedValue(superseded) } as any
+
+    ;(service as any).refreshContextUsage(entry)
+    ;(service as any).handleRuntimeEvent(entry, { type: 'context-usage', result: superseded })
+    await vi.waitFor(() => expect(entry.contextUsageRefresh).toBeUndefined())
+    expect(mocks.cacheSetShared).not.toHaveBeenCalled()
+  })
+
   it('clears session-scoped shared cache entries when closing a session', async () => {
     const service = new AgentSessionRuntimeService()
     service.beginTurn(baseTurnInput)
