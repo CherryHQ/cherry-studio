@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-08-composer-compaction-draft-handoff.md
+2026-12-08-composer-compaction-draft-handoff.md: 7c26133a0678afbf17e78482ce07ae6b3065a061
+2026-12-08-composer-compaction-draft-handoff.zh.md: 35724a15f8f1d2ecfffc07077209ae96a0763b2e
