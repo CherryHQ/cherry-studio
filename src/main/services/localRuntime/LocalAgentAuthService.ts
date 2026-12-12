@@ -564,42 +564,34 @@ export class LocalAgentAuthService extends BaseService {
 
     const read = async (): Promise<SubscriptionUsageResult> => {
       let result: SubscriptionUsageResult
-      let accountMismatch = false
+      let accountVerification: 'ok' | 'mismatch' | 'inconclusive' = 'ok'
       try {
         const account = await resolveLocalRuntimeAccount(runtime)
         if (!account.readSubscriptionUsage) {
           result = { status: 'unsupported' }
         } else {
           const expectedAccount = config.account?.accountId
-          const verifyAccount = async (): Promise<'match' | 'mismatch' | 'deadline'> => {
+          const verifyAccount = async (): Promise<'match' | 'mismatch' | 'inconclusive' | 'deadline'> => {
             if (!expectedAccount) return 'match'
             if (!account.readAccount) return 'mismatch'
             const currentAccount = await account.readAccount(signal)
             if (accountId(currentAccount) === expectedAccount) return 'match'
-            if (
-              deadline.signal.aborted &&
-              !cancellation.aborted &&
-              (!currentAccount || currentAccount.status === 'unknown')
-            ) {
-              return 'deadline'
+            if (!currentAccount || currentAccount.status === 'unknown') {
+              return deadline.signal.aborted && !cancellation.aborted ? 'deadline' : 'inconclusive'
             }
             return 'mismatch'
           }
           const preCheck = await verifyAccount()
-          if (preCheck === 'mismatch') {
-            accountMismatch = true
-            result = { status: 'unavailable' }
-          } else if (preCheck === 'deadline') {
-            result = { status: 'unavailable' }
-          } else {
+          if (preCheck === 'match') {
             result = await account.readSubscriptionUsage(signal)
             const postCheck = await verifyAccount()
-            if (postCheck === 'mismatch') {
-              accountMismatch = true
-              result = { status: 'unavailable' }
-            } else if (postCheck === 'deadline') {
+            if (postCheck !== 'match') {
+              if (postCheck === 'mismatch' || postCheck === 'inconclusive') accountVerification = postCheck
               result = { status: 'unavailable' }
             }
+          } else {
+            if (preCheck === 'mismatch' || preCheck === 'inconclusive') accountVerification = preCheck
+            result = { status: 'unavailable' }
           }
         }
       } catch {
@@ -622,8 +614,11 @@ export class LocalAgentAuthService extends BaseService {
       ) {
         return { status: 'unavailable' }
       }
-      if (accountMismatch) {
+      if (accountVerification === 'mismatch') {
         this.usageCache.delete(key)
+        return { status: 'unavailable' }
+      }
+      if (accountVerification === 'inconclusive') {
         return { status: 'unavailable' }
       }
       return cacheOutcome(result)
