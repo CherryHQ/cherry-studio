@@ -682,6 +682,43 @@ describe('provider billing through AiService and the real SDK', () => {
     expect(dbh.db.select().from(aiUsageRecordTable).get()?.cost).toBeCloseTo(0.000351, 12)
   })
 
+  it('applies a scheduled multiplier to the published CherryIN cache-duration rates', async () => {
+    const apiModelId = 'moonshotai/kimi-k3.1-pro'
+    const uniqueModelId = addCherryInModel(apiModelId, 'kimi-k3-1-pro', ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    providerService.update('cherryin', {
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      providerSettings: {
+        billing: {
+          defaultMultiplier: 3,
+          scheduleEnabled: true,
+          timeZone: '+08:00',
+          periods: [{ id: 'morning', name: 'Morning', start: '09:00', end: '12:00', mode: 'multiplier', multiplier: 2 }]
+        }
+      }
+    })
+    vi.setSystemTime(new Date('2026-12-12T10:00:00+08:00'))
+    transport.mockResolvedValueOnce(
+      anthropicCompletion(
+        apiModelId,
+        {
+          input_tokens: 500,
+          output_tokens: 1000,
+          cache_read_input_tokens: 500,
+          cache_creation_input_tokens: 1000,
+          cache_creation: { ephemeral_5m_input_tokens: 600, ephemeral_1h_input_tokens: 400 }
+        },
+        'generate'
+      )
+    )
+    const service = new (AiService as unknown as new () => AiService)()
+    expect((await service.generateText({ ...request, uniqueModelId })).text).toBe('ok')
+    expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+      cacheWriteTokens: 1000,
+      cost: expect.closeTo(0.0278, 12),
+      costBreakdown: { cacheWrite: expect.closeTo(0.0056, 12) }
+    })
+  })
+
   it('includes Gemini tool prompt tokens in the recorded CherryIN cost', async () => {
     const uniqueModelId = addCherryInModel('google/gemini-2.5-flash', 'gemini-2-5-flash')
     transport.mockResolvedValueOnce(
@@ -761,48 +798,75 @@ describe('provider billing through AiService and the real SDK', () => {
     }
   )
 
-  it('prices image token output on the desktop Gemini image route', async () => {
-    const uniqueModelId = addCherryInModel('google/gemini-2.5-flash-image', 'gemini-2-5-flash-image')
-    const file = { id: 'generated-image', origin: 'internal', ext: 'png', name: 'img', size: 3, createdAt: 0 }
-    MockApplicationUtils.setService('FileManager', { createInternalEntry: vi.fn().mockResolvedValue(file) })
-    transport.mockResolvedValueOnce(
-      Response.json({
-        candidates: [
-          {
-            content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: 'aW1hZ2U=' } }] },
-            finishReason: 'STOP'
+  it.each([
+    ['google/gemini-2.5-flash-image', 'gemini-2-5-flash-image', 1, 0.0387024],
+    ['google/gemini-2.5-flash-image', 'gemini-2-5-flash-image', 2, 0.0774048],
+    ['google/gemini-nano-banana-3', 'gemini-nano-banana-3', 1, 0.038712]
+  ] as const)(
+    'prices image token output on %s (%s) with a %s multiplier',
+    async (apiModelId, presetId, multiplier, cost) => {
+      const uniqueModelId = addCherryInModel(apiModelId, presetId)
+      if (multiplier !== 1) {
+        providerService.update('cherryin', {
+          providerSettings: {
+            billing: { defaultMultiplier: multiplier, scheduleEnabled: false, timeZone: '+08:00', periods: [] }
           }
-        ],
-        usageMetadata: {
-          promptTokenCount: 8,
-          candidatesTokenCount: 1290,
-          totalTokenCount: 1298,
-          candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 1290 }]
-        }
-      })
-    )
+        })
+      }
+      const file = { id: 'generated-image', origin: 'internal', ext: 'png', name: 'img', size: 3, createdAt: 0 }
+      MockApplicationUtils.setService('FileManager', { createInternalEntry: vi.fn().mockResolvedValue(file) })
+      transport.mockResolvedValueOnce(
+        Response.json({
+          candidates: [
+            {
+              content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: 'aW1hZ2U=' } }] },
+              finishReason: 'STOP'
+            }
+          ],
+          usageMetadata: {
+            promptTokenCount: 8,
+            candidatesTokenCount: 1290,
+            totalTokenCount: 1298,
+            candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 1290 }]
+          }
+        })
+      )
 
-    const service = new (AiService as unknown as new () => AiService)()
-    const result = await service.generateImage({ ...request, uniqueModelId, paramValues: {}, cleanupPolicy: 'manual' })
-    expect(result.files).toEqual([file])
-    expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
-      modality: 'image',
-      imageCount: 1,
-      inputTokens: 8,
-      outputTokens: 1290,
-      cost: expect.closeTo(0.0387024, 12),
-      costBreakdown: { image: expect.closeTo(0.0387, 12) }
-    })
-  })
+      const service = new (AiService as unknown as new () => AiService)()
+      const result = await service.generateImage({
+        ...request,
+        uniqueModelId,
+        paramValues: {},
+        cleanupPolicy: 'manual'
+      })
+      expect(result.files).toEqual([file])
+      expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+        modality: 'image',
+        imageCount: 1,
+        inputTokens: 8,
+        outputTokens: 1290,
+        cost: expect.closeTo(cost, 12),
+        costBreakdown: { image: expect.closeTo(0.0387 * multiplier, 12) }
+      })
+    }
+  )
 
   it.each([
-    [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, 'openai/gpt-image-2', 'gpt-image-2', 0, 0, 0.0019],
-    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', 100, 120, 0.001705],
-    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', null, 0, null]
+    [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, 'openai/gpt-image-2', 'gpt-image-2', 0, 0, 0.0019, 1],
+    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', 100, 120, 0.001705, 1],
+    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', 100, 120, 0.00341, 2],
+    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', null, 0, null, 1]
   ] as const)(
     'records CherryIN image token settlement through %s',
-    async (endpoint, apiId, presetId, images, cached, cost) => {
+    async (endpoint, apiId, presetId, images, cached, cost, multiplier) => {
       const uniqueModelId = addCherryInModel(apiId, presetId, endpoint)
+      if (multiplier !== 1) {
+        providerService.update('cherryin', {
+          providerSettings: {
+            billing: { defaultMultiplier: multiplier, scheduleEnabled: false, timeZone: '+08:00', periods: [] }
+          }
+        })
+      }
       const file = { id: 'generated-image', origin: 'internal', ext: 'png', name: 'img', size: 3, createdAt: 0 }
       MockApplicationUtils.setService('FileManager', { createInternalEntry: vi.fn().mockResolvedValue(file) })
       transport.mockResolvedValueOnce(
@@ -839,7 +903,7 @@ describe('provider billing through AiService and the real SDK', () => {
         outputTokens: 30,
         cacheReadTokens: cached,
         cost: cost === null ? null : expect.closeTo(cost, 12),
-        costBreakdown: cost === null ? null : { image: expect.closeTo(0.0009, 12) }
+        costBreakdown: cost === null ? null : { image: expect.closeTo(0.0009 * multiplier, 12) }
       })
     }
   )

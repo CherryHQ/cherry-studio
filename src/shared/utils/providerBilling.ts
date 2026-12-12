@@ -23,7 +23,8 @@ export function resolveProviderBilling(
   pricing: RuntimeModelPricing | null | undefined,
   billing: ProviderBilling | undefined,
   modelId: string,
-  startedAt: Date | null
+  startedAt: Date | null,
+  defaultBilling?: ProviderBilling
 ): { pricing: RuntimeModelPricing | null; billing?: BillingResolution } {
   // oxlint-disable-next-line no-restricted-globals -- Resolve nested pricing tiers once per estimate/request without exposing configured prices.
   if (!billing) return { pricing: pricing ? structuredClone(pricing) : null }
@@ -94,7 +95,11 @@ export function resolveProviderBilling(
       }
     }
   }
-  const basePricing = billing.source === 'cherryin' ? (getCherryInPublishedPricing(modelId) ?? pricing) : pricing
+  if (defaultBilling?.source === 'cherryin') {
+    resolution.source = defaultBilling.source
+    resolution.ruleVersion = getRuleVersion(defaultBilling, modelId)
+  }
+  const basePricing = resolution.source === 'cherryin' ? (getCherryInPublishedPricing(modelId) ?? pricing) : pricing
   if (!basePricing) return { pricing: null, billing: resolution }
   // oxlint-disable-next-line no-restricted-globals -- Apply billing multipliers to private nested pricing tiers once per estimate/request.
   const effective = structuredClone(basePricing)

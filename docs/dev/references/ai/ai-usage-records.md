@@ -190,8 +190,9 @@ the multiplier at invocation completion. When the response accounts for all cach
 writes by duration, the estimate prices one-hour Messages writes at 1.6 times the
 short-duration rate and 12-hour Chat Completions writes at twice that rate. The
 usage record retains the original token counts. Missing or inconsistent duration
-counts leave the cost unset. Saved provider billing and model price overrides take
-precedence over the defaults. [CherryIN pricing](https://open.cherryin.ai/api/pricing) · [New API billing rules](https://docs.newapi.pro/zh/docs/guide/feature-guide/admin/billing-expression)
+counts leave the cost unset. Saved provider multipliers replace the default schedule
+and scale the published rates, including duration-specific cache writes and modality
+rates. Explicit price overrides supply their own rates. [CherryIN pricing](https://open.cherryin.ai/api/pricing) · [New API billing rules](https://docs.newapi.pro/zh/docs/guide/feature-guide/admin/billing-expression)
 
 The same resolver applies the published duration-specific rates for Claude Haiku
 5.5, Kimi K3.1 Pro, and Kimi K3.1 Pro Highspeed. The Haiku rate changes above
@@ -199,7 +200,7 @@ The same resolver applies the published duration-specific rates for Claude Haiku
 same rates throughout the day. Their flat catalog prices stay unset so clients
 without duration-aware estimates do not show a single cache-write price.
 
-For eight CherryIN Gemini routes, the desktop uses the published audio-input or
+For nine CherryIN Gemini routes, including Nano Banana 3, the desktop uses the published audio-input or
 image-output rates when the response supplies the applicable token split. A
 generation response that omits the split leaves its cost unset. Raw usage details
 are used for the estimate and are discarded after recording. [CherryIN pricing](https://open.cherryin.ai/api/pricing)

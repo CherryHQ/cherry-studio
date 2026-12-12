@@ -71,7 +71,7 @@ function readGeminiModalityUsage(raw: unknown, rates: NonNullable<ReturnType<typ
   }
 }
 
-export function computeCherryInGeminiModalityCost(modelId: string, raw: unknown) {
+export function computeCherryInGeminiModalityCost(modelId: string, raw: unknown, multiplier: number) {
   const rates = getCherryInGeminiModalityRates(modelId)
   if (!rates) return undefined
   const usage = readGeminiModalityUsage(raw, rates)
@@ -82,11 +82,12 @@ export function computeCherryInGeminiModalityCost(modelId: string, raw: unknown)
   const textOutput = usage.output - usage.images
   if (usage.cacheRead > usage.input || usage.audio > usage.input || textOutput < 0) return undefined
 
-  const input = (textInput * rates.input + usage.audio * (rates.audioInput ?? 0)) / 1_000_000
+  const factor = multiplier / 1_000_000
+  const input = (textInput * rates.input + usage.audio * (rates.audioInput ?? 0)) * factor
   const outputRate = usage.images === 0 ? (rates.outputWithoutImage ?? rates.output) : rates.output
-  const output = (textOutput * outputRate) / 1_000_000
-  const cacheRead = (cached * (rates.cacheRead ?? 0)) / 1_000_000
-  const image = (usage.images * (rates.imageOutput ?? 0)) / 1_000_000
+  const output = textOutput * outputRate * factor
+  const cacheRead = cached * (rates.cacheRead ?? 0) * factor
+  const image = usage.images * (rates.imageOutput ?? 0) * factor
   return { amount: input + output + cacheRead + image, breakdown: { input, output, cacheRead, image } }
 }
 
@@ -110,7 +111,7 @@ export function readOpenAIImageTokenUsage(raw: unknown) {
   return { input, output, total, images, cached }
 }
 
-export function computeCherryInOpenAIImageCost(raw: unknown, hasInputImages: boolean) {
+export function computeCherryInOpenAIImageCost(raw: unknown, hasInputImages: boolean, multiplier: number) {
   const usage = readOpenAIImageTokenUsage(raw)
   if (!usage || (hasInputImages && usage.images === undefined)) return undefined
   const images = usage.images ?? 0
@@ -118,7 +119,8 @@ export function computeCherryInOpenAIImageCost(raw: unknown, hasInputImages: boo
   // The public expression applies cached tokens to text input first.
   const text = usage.input - images
   const cachedImage = Math.max(0, usage.cached - text)
-  const input = Math.max(0, text * 5 + images * 8 - usage.cached * 3.75 - cachedImage * 2.25) / 1_000_000
-  const image = (usage.output * 30) / 1_000_000
+  const factor = multiplier / 1_000_000
+  const input = Math.max(0, text * 5 + images * 8 - usage.cached * 3.75 - cachedImage * 2.25) * factor
+  const image = usage.output * 30 * factor
   return { amount: input + image, breakdown: { input, image } }
 }

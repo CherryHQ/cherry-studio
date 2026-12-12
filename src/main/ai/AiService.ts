@@ -79,7 +79,6 @@ import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
 import {
   CHERRYIN_GEMINI_MODALITY_VERSION,
   CHERRYIN_OPENAI_IMAGE_VERSION,
-  getCherryInPublishedPricing,
   getDefaultProviderBilling
 } from '@shared/utils/providerBillingDefaults'
 
@@ -254,12 +253,12 @@ function createCaptureContext(input: {
         model,
         resolveEffectiveEndpoint(input.provider, input.model).baseUrl
       )
-      const publishedPricing = defaultBilling?.source === 'cherryin' ? getCherryInPublishedPricing(modelId) : undefined
       pricingSnapshot = createAiUsageCaptureContext({
         providerId: provider.id,
         modelId,
-        pricing: publishedPricing ?? model.pricing,
+        pricing: model.pricing,
         billing: provider.settings.billing ?? defaultBilling,
+        defaultBilling,
         isFreeQuota: resolveUsageFreeQuota({
           providerId: provider.id,
           modelId,
@@ -289,8 +288,8 @@ function imageUsageToRecord(
   context: AiUsageCaptureContext,
   hasInputImages: boolean
 ): Pick<RecordAiInvocationInput, 'usage' | 'localEstimate'> {
-  const ruleVersion = context.pricingSnapshot?.billing?.ruleVersion
-  if (ruleVersion === CHERRYIN_GEMINI_MODALITY_VERSION) {
+  const billing = context.pricingSnapshot?.billing
+  if (billing?.ruleVersion === CHERRYIN_GEMINI_MODALITY_VERSION) {
     const metadata: unknown = event.providerMetadata?.google
     const usage = isPlainObject(metadata) ? readNativeGeminiTokenUsage(metadata.usageMetadata) : undefined
     if (usage) {
@@ -303,10 +302,10 @@ function imageUsageToRecord(
           cacheReadTokens: usage.cached,
           noCacheTokens: usage.input - usage.cached
         },
-        localEstimate: computeCherryInGeminiModalityCost(context.modelId, usage.raw) ?? null
+        localEstimate: computeCherryInGeminiModalityCost(context.modelId, usage.raw, billing.multiplier ?? 1) ?? null
       }
     }
-  } else if (ruleVersion === CHERRYIN_OPENAI_IMAGE_VERSION) {
+  } else if (billing?.ruleVersion === CHERRYIN_OPENAI_IMAGE_VERSION) {
     const metadata: unknown = event.providerMetadata?.openaiCompatible
     const raw = isPlainObject(metadata) ? metadata.usage : undefined
     const usage = readOpenAIImageTokenUsage(raw)
@@ -319,7 +318,7 @@ function imageUsageToRecord(
           cacheReadTokens: usage.cached,
           noCacheTokens: usage.input - usage.cached
         },
-        localEstimate: computeCherryInOpenAIImageCost(raw, hasInputImages) ?? null
+        localEstimate: computeCherryInOpenAIImageCost(raw, hasInputImages, billing.multiplier ?? 1) ?? null
       }
     }
   }

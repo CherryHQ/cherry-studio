@@ -108,12 +108,13 @@ function recordLanguageInvocation(
 ): void {
   const providerCost = extractProviderCostWithCurrency(usage.raw, context.reportedCostCurrency)
   const recordedUsage = usageToRecord(usage)
-  const modalityPricing = context.pricingSnapshot?.billing?.ruleVersion === CHERRYIN_GEMINI_MODALITY_VERSION
+  const billing = context.pricingSnapshot?.billing
+  const modalityPricing = billing?.ruleVersion === CHERRYIN_GEMINI_MODALITY_VERSION
   const localEstimate =
     modalityPricing && !recordedUsage.cacheWriteTokens
-      ? computeCherryInGeminiModalityCost(context.modelId, usage.raw)
+      ? computeCherryInGeminiModalityCost(context.modelId, usage.raw, billing.multiplier ?? 1)
       : undefined
-  if (context.pricingSnapshot?.billing?.source === 'cherryin' && recordedUsage.cacheWriteTokens) {
+  if (billing?.source === 'cherryin' && recordedUsage.cacheWriteTokens) {
     const billableTokens = cherryInBillableCacheWriteTokens(usage.raw, recordedUsage.cacheWriteTokens, context.modelId)
     if (billableTokens !== undefined) recordedUsage.cacheWriteBillableTokens = billableTokens
   }

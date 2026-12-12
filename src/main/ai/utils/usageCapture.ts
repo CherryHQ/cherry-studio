@@ -31,6 +31,7 @@ export interface CreateAiUsageCaptureContextInput {
   messageRef?: MessageRef | null
   capturedAt?: string
   billing?: ProviderBilling
+  defaultBilling?: ProviderBilling
   billingModelId?: string
   invocationStartedAt?: Date | null
 }
@@ -110,7 +111,8 @@ export function createAiUsageCaptureContext(input: CreateAiUsageCaptureContextIn
     input.pricing,
     input.billing,
     input.billingModelId ?? input.modelId,
-    startedAt === undefined ? new Date(input.capturedAt ?? Date.now()) : startedAt
+    startedAt === undefined ? new Date(input.capturedAt ?? Date.now()) : startedAt,
+    input.defaultBilling
   )
   const pricing = buildPricingSnapshot(resolved.pricing, input.capturedAt)
   if (pricing && resolved.billing) pricing.billing = resolved.billing

@@ -48,7 +48,8 @@ const cherryInGeminiRates = new Map<string, GeminiModalityRates>([
   ['google/gemini-3.1-flash-image-preview', { input: 0.5, output: 3, imageOutput: 60, outputWithoutImage: 60 }],
   ['google/gemini-3.1-flash-lite', { input: 0.25, output: 1.5, cacheRead: 0.025, audioInput: 0.5 }],
   ['google/gemini-3.1-flash-lite-image', { input: 0.25, output: 1.5, cacheRead: 0.025, imageOutput: 30 }],
-  ['google/gemini-nano-banana-2.1', { input: 1.5, output: 7.5, cacheRead: 0.15, imageOutput: 30 }]
+  ['google/gemini-nano-banana-2.1', { input: 1.5, output: 7.5, cacheRead: 0.15, imageOutput: 30 }],
+  ['google/gemini-nano-banana-3', { input: 1.5, output: 7.5, cacheRead: 0.15, imageOutput: 30 }]
 ])
 
 export function getCherryInGeminiModalityRates(modelId: string): GeminiModalityRates | undefined {
