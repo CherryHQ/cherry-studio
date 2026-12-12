@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import * as z from 'zod'
 
-import CodeCliPage from '@renderer/pages/code/CodeCliPage'
+import LocalAgentsPage from '@renderer/pages/localAgents/LocalAgentsPage'
 import { CodeCli } from '@shared/types/codeCli'
 
 export const Route = createFileRoute('/app/local-agents')({
@@ -11,5 +11,5 @@ export const Route = createFileRoute('/app/local-agents')({
 })
 
 function AgentServicesPage() {
-  return <CodeCliPage routePath="/app/local-agents" />
+  return <LocalAgentsPage routePath="/app/local-agents" />
 }

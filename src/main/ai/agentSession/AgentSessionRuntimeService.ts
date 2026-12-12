@@ -89,8 +89,8 @@ import {
   getLocalAgentPreset,
   getLocalAgentProtocol,
   getLocalPermissionChoice,
-  getLocalRuntimeCapabilities,
   getLocalSessionPermission,
+  isAcpLocalAgentProtocol,
   localAgentModelConfig,
   supportsPresetSubscriptionUsage,
   type LocalAgentRuntime,
@@ -345,8 +345,8 @@ type AgentSessionConnectionTarget = AgentSessionRuntimeConnectionTarget & {
   reasoningEffort: ReasoningEffortOption
   serviceTier: ServiceTierSelection
   fastMode: boolean
-  /** The target turn's dispatch mode: headless turns resolve against the agent default. */
   headless?: boolean
+  useAgentDefaultModel?: boolean
   permissionModeOverride?: AgentPermissionMode
 }
 
@@ -1498,12 +1498,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.isShuttingDown || this.isWriteQuiesced) return
     const session = agentSessionService.getConversationById(sessionId, { excludeTaskSessions: true })
     const config = this.localConfigForSession(sessionId, session.agentId)
-    if (
-      !session.workspace?.path ||
-      !config?.enabled ||
-      !getLocalRuntimeCapabilities(config.presetId).requiresActiveSessionLease
-    )
-      return
+    if (!session.workspace?.path || !config?.enabled || !isAcpLocalAgentProtocol(config.presetId)) return
 
     if (this.interactiveLocalSessions.get(windowId) !== sessionId) {
       this.releaseLocalSessionInterest(windowId)
@@ -1793,11 +1788,11 @@ export class AgentSessionRuntimeService extends BaseService {
 
     const turn = this.currentTurn(entry)
     // Refresh before steering so a changed session model queues a new turn.
-    // Headless inputs continue to use the Agent default.
+    // Scheduled headless inputs continue to use the Agent default.
     const latestEffectiveModel =
       this.getAgentExecutionId(
         agentService.getAgent(entry.agentId),
-        headless ? null : this.readSessionModelOverride(sessionId)
+        headless && !message.delivery ? null : this.readSessionModelOverride(sessionId)
       ) ?? entry.modelId
     if (latestEffectiveModel !== entry.modelId) entry.modelId = latestEffectiveModel
     // A changed model/reasoning/service-tier/Fast/knowledge scope must queue as the next turn.
@@ -2702,6 +2697,7 @@ export class AgentSessionRuntimeService extends BaseService {
           knowledgeBaseIds: turn.knowledgeBaseIds,
           fastMode: turn.fastMode,
           headless: turn.headless === true,
+          useAgentDefaultModel: turn.headless === true && !turn.userMessage.delivery,
           ...(turn.permissionModeOverride ? { permissionModeOverride: turn.permissionModeOverride } : {}),
           trustedNotifyChannels: turn.trustedNotifyChannels
         }
@@ -2729,6 +2725,7 @@ export class AgentSessionRuntimeService extends BaseService {
       current.serviceTier === target.serviceTier &&
       current.fastMode === target.fastMode &&
       (current.headless === true) === (target.headless === true) &&
+      (current.useAgentDefaultModel === true) === (target.useAgentDefaultModel === true) &&
       current.permissionModeOverride === target.permissionModeOverride &&
       knowledgeScopeEquals(
         resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, current.knowledgeBaseIds),
@@ -2907,6 +2904,7 @@ export class AgentSessionRuntimeService extends BaseService {
       knowledgeBaseIds: target.knowledgeBaseIds,
       fastMode: target.fastMode,
       headless: target.headless,
+      useAgentDefaultModel: target.useAgentDefaultModel,
       ...(target.localPermissionMode ? { localPermissionMode: target.localPermissionMode } : {}),
       ...(target.permissionModeOverride ? { permissionModeOverride: target.permissionModeOverride } : {}),
       resumeToken: entry.lastResumeToken,
@@ -4146,9 +4144,11 @@ export class AgentSessionRuntimeService extends BaseService {
   private persistContextUsage(entry: AgentSessionRuntimeEntry, result: AgentSessionContextUsage['result']): void {
     if (!this.isCurrentEntry(entry)) return
     if (entry.contextUsageModel !== entry.modelId) return
-    application
-      .get('CacheService')
-      .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), { modelId: entry.modelId, result })
+    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), {
+      modelId: entry.modelId,
+      sessionId: entry.sessionId,
+      result
+    })
   }
 
   /**
@@ -4351,6 +4351,8 @@ export class AgentSessionRuntimeService extends BaseService {
       if (
         turn &&
         (request.providerMetadata?.cherry?.commandPolicy !== undefined ||
+          request.providerMetadata?.cherry?.approval !== undefined ||
+          request.providerMetadata?.cherry?.canonicalTool !== undefined ||
           (!hasBufferedInput &&
             !turn.activeToolIds.has(request.toolCallId) &&
             !turn.projection?.toolCallMessageId(request.toolCallId)))
@@ -4868,7 +4870,8 @@ export class AgentSessionRuntimeService extends BaseService {
     if (entry.agentType === 'pi-durable')
       agentSessionMessageService.publishStagedFollowup(entry.sessionId, pending.message.id)
     const liveAgent = agentService.getAgent(entry.agentId)
-    const sessionOverride = pending.headless ? null : this.readSessionModelOverride(entry.sessionId)
+    const sessionOverride =
+      pending.headless && !pending.message.delivery ? null : this.readSessionModelOverride(entry.sessionId)
     const effectiveModel = this.getAgentExecutionId(liveAgent, sessionOverride)
     if (effectiveModel && effectiveModel !== entry.modelId) {
       entry.modelId = effectiveModel

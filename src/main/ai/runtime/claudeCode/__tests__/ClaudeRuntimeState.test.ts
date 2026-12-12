@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ClaudeControl } from '@cherrystudio/agent-runtime-claude-code'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { PROXY_413_ERROR_MESSAGE } from '@shared/ai/providerError'
 
 import { ClaudeCodeResultError, toAgentRuntimeEvent } from '../ClaudeRuntimeState'
 
@@ -17,6 +18,40 @@ describe('Claude product control mapping', () => {
       statusCode
     })
     expect(serializeError(error)).toMatchObject({ statusCode, message: 'failed' })
+  })
+
+  it.each([
+    [`API Error: 400 ${PROXY_413_ERROR_MESSAGE}`, [`400 ${PROXY_413_ERROR_MESSAGE}`], PROXY_413_ERROR_MESSAGE],
+    ['Request failed', ['Request failed', `400 ${PROXY_413_ERROR_MESSAGE}`], 'Request failed']
+  ] as const)('clears the synthetic proxy status for %s', (message, errors, expectedMessage) => {
+    const error = new ClaudeCodeResultError({
+      message,
+      errors,
+      subtype: 'success',
+      terminalReason: 'api_error',
+      statusCode: 400
+    })
+    expect(error.message).toBe(expectedMessage)
+    expect(error.errors).toEqual([...errors.slice(0, -1), PROXY_413_ERROR_MESSAGE])
+    expect(error.statusCode).toBeUndefined()
+    expect(serializeError(error).statusCode).toBeNull()
+  })
+
+  it.each([
+    [400, 'API Error: 400 Bad request'],
+    [400, `API Error: 400 ${PROXY_413_ERROR_MESSAGE} extra`],
+    [400, 'API Error: Request rejected (400) · Bad request'],
+    [413, 'API Error: 413 {"type":"error","error":{"type":"request_too_large","message":"Provider limit"}}']
+  ] as const)('preserves HTTP %i and the native text for %s', (statusCode, message) => {
+    const error = new ClaudeCodeResultError({
+      message,
+      errors: [message],
+      subtype: 'success',
+      terminalReason: 'api_error',
+      statusCode
+    })
+    expect(error).toMatchObject({ statusCode, message, errors: [message] })
+    expect(serializeError(error).statusCode).toBe(statusCode)
   })
 
   it('includes all input buckets and the native reasoning estimate in display statistics', () => {

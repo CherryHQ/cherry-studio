@@ -15,7 +15,7 @@ import { AgentExecutionTimeline, agentInlineResultPresentationRegistry, isValidA
 import { AskUserQuestionOptimisticInputProvider } from '../agent/AskUserQuestionOptimisticContext'
 import MessageTool from '../MessageTool'
 import MessageTools from '../MessageTools'
-import { buildToolResponseFromPart, PI_AGENT_TRANSPORT } from '../toolResponse'
+import { buildToolResponseFromPart } from '../toolResponse'
 
 vi.mock('@renderer/services/AssistantService', () => ({
   getDefaultAssistant: vi.fn(() => ({
@@ -191,6 +191,23 @@ describe('AgentExecutionTimeline', () => {
     'library.type.assistant': 'Assistant',
     'settings.tool.file_processing.features.document_to_markdown.title': 'Doc Parsing',
     'message.tools.subagent.requestedModel': 'Requested model: {{model}}',
+    'message.tools.subagentControl.message': 'Message subagent',
+    'message.tools.subagentControl.wait': 'Wait for subagent',
+    'message.tools.subagentControl.resume': 'Resume subagent',
+    'message.tools.subagentControl.interrupt': 'Interrupt subagent',
+    'message.tools.subagentControl.stop': 'Stop subagent',
+    'message.tools.subagentControl.list': 'List subagents',
+    'message.tools.subagentControl.openSubagent': 'Open subagent',
+    'message.tools.subagentControl.targetCount_one': '{{count}} subagent',
+    'message.tools.subagentControl.targetCount_other': '{{count}} subagents',
+    'message.tools.workflow.orchestrating': 'Orchestrating workflow',
+    'message.tools.workflow.run_id': 'Run ID',
+    'message.tools.workflow.script': 'Workflow script',
+    'message.tools.workflow.script_path': 'Script path',
+    'message.tools.workflow.started': 'Started workflow',
+    'message.tools.workflow.summary': 'Summary',
+    'message.tools.workflow.workflow': 'workflow',
+    'message.tools.labels.workflow': 'Workflow',
     'message.tools.status.done': 'Done',
     'message.tools.units.item_one': '{{count}} item',
     'message.tools.units.item_other': '{{count}} items',
@@ -429,7 +446,17 @@ describe('AgentExecutionTimeline', () => {
         state: 'output-available',
         input: { path: 'src/externalApp.cpp' },
         output: { content: [{ type: 'text', text: 'int result = 42;' }], isError: false },
-        callProviderMetadata: { cherry: { transport: PI_AGENT_TRANSPORT } }
+        callProviderMetadata: {
+          cherry: {
+            transport: 'pi-agent',
+            canonicalTool: {
+              kind: 'read',
+              rawName: 'read',
+              filePath: 'src/externalApp.cpp',
+              output: { content: [{ type: 'text', text: 'int result = 42;' }], isError: false }
+            }
+          }
+        }
       })!
 
       render(<MessageTools toolResponse={toolResponse} />)
@@ -1372,6 +1399,331 @@ describe('AgentExecutionTimeline', () => {
       // Command should be visible in the dedicated renderer (ANSI colorizer splits tokens across spans)
       const container = screen.getByTestId('collapse-content-Bash')
       expect(container.textContent).toContain('npm install')
+    })
+  })
+
+  describe('Canonical ACP subagent flow button', () => {
+    it('renders clickable canonical subagent flow button with canonical title and model even when wire toolName is Tool', async () => {
+      const openAgentToolFlow = vi.fn()
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow })
+      const toolResponse = createToolResponse({
+        tool: { id: 'kimi-sub-1', name: 'Tool', description: '', type: 'provider' },
+        status: 'done',
+        arguments: { prompt: 'Raw prompt line' },
+        canonicalTool: {
+          kind: 'subagent',
+          rawName: 'Agent',
+          title: 'Inspect module A',
+          description: 'Inspect module A',
+          prompt: 'Raw prompt line',
+          model: 'kimi-code/k3',
+          sessionId: 'kimi-session:agent-0'
+        }
+      })
+
+      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+
+      const button = screen.getByRole('button', { name: /Inspect module A/i })
+      expect(button).toBeInTheDocument()
+      expect(button).toHaveTextContent('kimi-code/k3')
+      await userEvent.setup().click(button)
+      expect(openAgentToolFlow).toHaveBeenCalledWith({
+        toolCallId: 'call-123',
+        toolName: 'Tool',
+        title: 'Inspect module A'
+      })
+    })
+
+    it('renders muted shimmer text while subagent is working and stays clickable, static muted when cancelled', async () => {
+      const openAgentToolFlow = vi.fn()
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow })
+      const baseCanonical = {
+        kind: 'subagent' as const,
+        rawName: 'Agent',
+        title: 'Inspect module B',
+        description: 'Inspect module B',
+        prompt: 'Inspect module B'
+      }
+
+      const { rerender } = render(
+        <AgentExecutionTimeline
+          toolResponse={createToolResponse({
+            tool: { id: 'sub-run', name: 'Agent', description: '', type: 'provider' },
+            status: 'invoking',
+            canonicalTool: baseCanonical
+          })}
+        />
+      )
+
+      const workingBtn = screen.getByRole('button', { name: /Inspect module B/i })
+      expect(workingBtn).not.toBeDisabled()
+      const shimmerSpan = within(workingBtn).getByText('Inspect module B')
+      expect(shimmerSpan.className).toContain('animation-shimmer')
+      expect(shimmerSpan.className).toContain('text-muted-foreground')
+      await userEvent.setup().click(workingBtn)
+      expect(openAgentToolFlow).toHaveBeenCalledTimes(1)
+
+      rerender(
+        <AgentExecutionTimeline
+          toolResponse={createToolResponse({
+            tool: { id: 'sub-run', name: 'Agent', description: '', type: 'provider' },
+            status: 'cancelled',
+            canonicalTool: baseCanonical
+          })}
+        />
+      )
+      const stoppedBtn = screen.getByRole('button', { name: /Inspect module B/i })
+      const stoppedSpan = within(stoppedBtn).getByText('Inspect module B')
+      expect(stoppedSpan.className).not.toContain('animation-shimmer')
+      expect(stoppedBtn.className).toContain('text-muted-foreground')
+
+      rerender(
+        <AgentExecutionTimeline
+          toolResponse={createToolResponse({
+            tool: { id: 'sub-run', name: 'Agent', description: '', type: 'provider' },
+            status: 'done',
+            canonicalTool: baseCanonical
+          })}
+        />
+      )
+      const doneBtn = screen.getByRole('button', { name: /Inspect module B/i })
+      const doneSpan = within(doneBtn).getByText('Inspect module B')
+      expect(doneSpan.className).not.toContain('animation-shimmer')
+      expect(doneBtn.className).not.toContain('text-muted-foreground')
+    })
+  })
+
+  describe('SubagentControlTool, Workflow custom dispatch, and GenericTool', () => {
+    it('renders live subagent_control wait as muted shimmer single-line without disclosure box', () => {
+      const waitLiveResponse = createToolResponse({
+        tool: { id: 'wait', name: 'wait', description: '', type: 'provider' },
+        status: 'invoking',
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'wait',
+          action: 'wait',
+          targetIds: ['child-1']
+        }
+      })
+
+      render(<AgentExecutionTimeline toolResponse={waitLiveResponse} />)
+      const waitLabel = screen.getByText('Wait for subagent')
+      expect(waitLabel.className).toContain('animation-shimmer')
+      expect(waitLabel.className).toContain('text-muted-foreground')
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    })
+    it('renders subagent_control message card with inline jump button and no ack boilerplate', async () => {
+      const openAgentToolFlow = vi.fn()
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow })
+      const user = userEvent.setup()
+      const toolResponse = createToolResponse({
+        tool: { id: 'SendMessage', name: 'SendMessage', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'SendMessage',
+          action: 'message',
+          targetIds: ['worker-1'],
+          targetLabel: 'worker-1',
+          model: 'claude-sonnet-4-6',
+          message: 'Please double-check edge cases',
+          output: { delivered: true }
+        }
+      })
+
+      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+
+      const jumpBtn = screen.getByRole('button', { name: 'Open subagent' })
+      await user.click(jumpBtn)
+      expect(openAgentToolFlow).toHaveBeenCalledWith({
+        toolCallId: 'call-123',
+        toolName: 'SendMessage',
+        title: 'worker-1'
+      })
+
+      const headerBtn = screen.getByRole('button', { name: /Message subagent/i })
+      expect(headerBtn).toHaveTextContent('worker-1')
+      expect(headerBtn).toHaveTextContent('claude-sonnet-4-6')
+      await user.click(headerBtn)
+
+      const content = screen.getByTestId('collapse-content-subagent_control:message')
+      expect(content).toHaveTextContent('Please double-check edge cases')
+      expect(content).not.toHaveTextContent('delivered')
+      expect(screen.queryByText('Message')).not.toBeInTheDocument()
+    })
+
+    it('renders subagent_control wait flat status list and keeps successful stop single-line while expanding errors', async () => {
+      const user = userEvent.setup()
+      const waitResponse = createToolResponse({
+        tool: { id: 'wait', name: 'wait', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'wait',
+          action: 'wait',
+          targetIds: ['child-1', 'child-2'],
+          output: {
+            'child-1': { status: 'completed', message: 'All tests passed' },
+            'child-2': { status: 'failed', message: 'Timed out' }
+          }
+        }
+      })
+
+      const { unmount } = render(<AgentExecutionTimeline toolResponse={waitResponse} />)
+      const headerBtn = screen.getByRole('button', { name: /Wait for subagent/i })
+      expect(headerBtn).toHaveTextContent('2 subagents')
+      await user.click(headerBtn)
+
+      const content = screen.getByTestId('collapse-content-subagent_control:wait')
+      expect(content).not.toHaveTextContent('Subagent status')
+      expect(content).toHaveTextContent('child-1')
+      expect(content).toHaveTextContent('completed')
+      expect(content).toHaveTextContent('All tests passed')
+      expect(content).toHaveTextContent('child-2')
+      expect(content).toHaveTextContent('failed')
+      expect(content).toHaveTextContent('Timed out')
+      unmount()
+
+      const stopResponse = createToolResponse({
+        tool: { id: 'stop_subagent', name: 'stop_subagent', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'stop_subagent',
+          action: 'stop',
+          targetIds: ['child-1'],
+          output: 'Stopped cleanly'
+        }
+      })
+      const { unmount: unmountStop } = render(<AgentExecutionTimeline toolResponse={stopResponse} />)
+      expect(screen.getByText('Stop subagent')).toBeInTheDocument()
+      expect(screen.getByText('child-1')).toBeInTheDocument()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('collapse-content-subagent_control:stop')).not.toBeInTheDocument()
+      expect(screen.queryByText('Stopped cleanly')).not.toBeInTheDocument()
+      unmountStop()
+
+      const failedStopResponse = createToolResponse({
+        tool: { id: 'stop_subagent', name: 'stop_subagent', description: '', type: 'provider' },
+        status: 'error',
+        response: { isError: true, content: [{ type: 'text', text: 'Failed to stop child-1' }] },
+        canonicalTool: {
+          kind: 'subagent_control',
+          rawName: 'stop_subagent',
+          action: 'stop',
+          targetIds: ['child-1'],
+          status: 'failed'
+        }
+      })
+      render(<AgentExecutionTimeline toolResponse={failedStopResponse} />)
+      await user.click(screen.getByRole('button', { name: /Stop subagent/i }))
+      expect(screen.getByTestId('collapse-content-subagent_control:stop')).toHaveTextContent('Failed to stop child-1')
+    })
+
+    it('renders claude:workflow through WorkflowTool', async () => {
+      const user = userEvent.setup()
+      const toolResponse = createToolResponse({
+        tool: { id: 'Workflow', name: 'Workflow', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'custom',
+          customType: 'claude:workflow',
+          payload: { name: 'audit-deps', script: 'console.log("ok")' },
+          output: { workflowName: 'audit-deps', summary: 'Checked 12 packages' },
+          fallback: {
+            kind: 'generic',
+            name: 'Workflow',
+            title: 'audit-deps',
+            category: 'subagent'
+          }
+        }
+      })
+
+      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      const btn = screen.getByRole('button', { name: /Workflow|Started workflow/i })
+      await user.click(btn)
+      const content = screen.getByTestId('collapse-content-Workflow')
+      expect(content).toHaveTextContent('Checked 12 packages')
+    })
+
+    it('upgrades GenericTool with humanized header, preview, clean output, subagent_link alongside output, and empty guard', async () => {
+      const user = userEvent.setup()
+      const plainOutputTool = createToolResponse({
+        tool: { id: 'list_dir', name: 'list_dir', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'generic',
+          name: 'list_dir',
+          title: 'list_dir',
+          category: 'search',
+          locations: [{ path: '/repo/src/components' }],
+          args: { DirectoryPath: '/repo/src/components', emptyStr: '' },
+          blocks: [{ type: 'subagent_link', sessionId: 'child-1', title: 'Inspect child' }],
+          output: { content: [{ type: 'text', text: 'Button.tsx\nCard.tsx' }] }
+        }
+      })
+
+      const { unmount } = render(<AgentExecutionTimeline toolResponse={plainOutputTool} />)
+      const header = screen.getByRole('button', { name: /List dir/i })
+      expect(header).toHaveTextContent('List dir')
+      expect(header).toHaveTextContent('components')
+      await user.click(header)
+
+      const content = screen.getByTestId('collapse-content-generic:list_dir')
+      expect(content).toHaveTextContent('Button.tsx')
+      expect(content).toHaveTextContent('Card.tsx')
+      expect(content).toHaveTextContent('DirectoryPath')
+      expect(content).not.toHaveTextContent('emptyStr')
+      expect(content).not.toHaveTextContent('"output"')
+      unmount()
+
+      const singleLineStatusTool = createToolResponse({
+        tool: { id: 'update_focus', name: 'update_focus', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'generic',
+          name: 'update_focus',
+          title: 'update_focus',
+          category: 'plan',
+          args: { focus: 'Auditing adapters' },
+          output: { ok: true }
+        }
+      })
+      const { unmount: unmountStatus } = render(<AgentExecutionTimeline toolResponse={singleLineStatusTool} />)
+      expect(screen.getByText('Update focus')).toBeInTheDocument()
+      expect(screen.getByText('Auditing adapters')).toBeInTheDocument()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      unmountStatus()
+
+      const jsonOutputTool = createToolResponse({
+        tool: { id: 'update_focus', name: 'update_focus', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'generic',
+          name: 'update_focus',
+          title: 'update_focus',
+          category: 'plan',
+          output: { nested: { step: 2, ok: true } }
+        }
+      })
+      const { unmount: unmountJson } = render(<AgentExecutionTimeline toolResponse={jsonOutputTool} />)
+      await user.click(screen.getByRole('button', { name: /Update focus/i }))
+      expect(screen.getByTestId('collapse-content-generic:update_focus')).toHaveTextContent('"step": 2')
+      unmountJson()
+
+      const emptyTool = createToolResponse({
+        tool: { id: 'noop', name: 'noop_tool', description: '', type: 'provider' },
+        status: 'done',
+        canonicalTool: {
+          kind: 'generic',
+          name: 'noop_tool',
+          title: 'noop_tool',
+          category: 'other'
+        }
+      })
+      render(<AgentExecutionTimeline toolResponse={emptyTool} />)
+      expect(screen.getByText('Noop tool')).toBeInTheDocument()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
     })
   })
 })
