@@ -113,7 +113,7 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
         viewId: firstView,
         operationId: crypto.randomUUID(),
         controlRevision: take.resource.controlRevision,
-        action: { kind: 'paste', geometryEpoch: 0, data: 'printf CONTROLLED' }
+        action: { kind: 'paste', geometryEpoch: 0, data: 'printf "CONTROL%s" LED' }
       },
       owner
     )
@@ -138,7 +138,7 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
       },
       owner
     )
-    await vi.waitFor(() => expect(service.readText(ref).output).toContain('\r\nCONTROLLED'))
+    await vi.waitFor(() => expect(service.readText(ref).output).toContain('CONTROLLED'))
     expect(service.readText(ref).output).not.toContain('WRONG-VIEW-BYTES')
     await terminalHandlers['terminal.detach']({ viewId: firstView }, owner)
     await terminalHandlers['terminal.detach']({ viewId: secondView }, second)
