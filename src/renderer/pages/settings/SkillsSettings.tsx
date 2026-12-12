@@ -44,8 +44,9 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { cn } from '@renderer/utils/style'
+import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
-type SkillScopeTab = 'all' | 'system' | 'builtin'
+type SkillScopeTab = 'all' | 'marketplace' | 'system' | 'builtin'
 
 export function SkillsSettings() {
   const { t } = useTranslation()
@@ -85,12 +86,25 @@ export function SkillsSettings() {
   const scope = search.scope ?? 'all'
   const setScope = (next: string) =>
     void navigate({ to: '/app/marketplace/skills', search: { scope: next as SkillScopeTab } })
+  const truePluginIds = extensionsCtx?.truePluginIds
   const filterResource = useCallback(
-    (resource: ResourceItem) =>
-      resource.type === 'skill' &&
-      (!enabledOnly || resource.raw.isGlobalEnabled) &&
-      (scope === 'all' || resource.raw.scope === scope),
-    [enabledOnly, scope]
+    (resource: ResourceItem) => {
+      if (resource.type !== 'skill') return false
+      if (enabledOnly && !resource.raw.isGlobalEnabled) return false
+      if (scope === 'all') return true
+      const effectiveSource = resolveEffectiveSkillSource(resource.raw)
+      const isPluginManaged = isPluginManagedSkill(resource.raw, truePluginIds)
+      if (scope === 'marketplace') return !isPluginManaged && effectiveSource === 'marketplace'
+      if (scope === 'system') {
+        return (
+          !isPluginManaged &&
+          (resource.raw.scope === 'system' || effectiveSource === 'system') &&
+          effectiveSource !== 'marketplace'
+        )
+      }
+      return resource.raw.scope === 'builtin' || effectiveSource === 'builtin'
+    },
+    [enabledOnly, scope, truePluginIds]
   )
   const enabledOnlyLabel = t('settings.skills.enabledOnly')
 
@@ -201,9 +215,19 @@ export function SkillsSettings() {
             toolbarFooter={
               <TabsList className="shrink-0" aria-label={t('settings.skills.title')}>
                 <TabsTrigger value="all">{t('common.all')}</TabsTrigger>
+                <TabsTrigger value="marketplace">{t('settings.skills.tabs.marketplace')}</TabsTrigger>
                 <TabsTrigger value="system">{t('settings.skills.tabs.system')}</TabsTrigger>
                 <TabsTrigger value="builtin">{t('settings.skills.tabs.builtin')}</TabsTrigger>
               </TabsList>
+            }
+            splitSecondarySection={
+              scope === 'all'
+                ? {
+                    title: t('extensions.from_plugins_section'),
+                    predicate: (resource) =>
+                      resource.type === 'skill' && isPluginManagedSkill(resource.raw, truePluginIds)
+                  }
+                : undefined
             }
             className="min-h-0 flex-1"
             onOpenSkill={(skill) =>

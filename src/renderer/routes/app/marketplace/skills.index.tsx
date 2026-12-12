@@ -4,7 +4,7 @@ import * as z from 'zod'
 import { SkillsSettings } from '@renderer/pages/settings/SkillsSettings'
 
 const skillsIndexSearchSchema = z.object({
-  scope: z.enum(['all', 'system', 'builtin']).optional()
+  scope: z.enum(['all', 'marketplace', 'system', 'builtin']).optional()
 })
 
 export const Route = createFileRoute('/app/marketplace/skills/')({

@@ -572,6 +572,34 @@ describe('ResourceGrid empty state copy', () => {
     expect(screen.getByText('library.empty_state.no_match_title')).toBeInTheDocument()
     expect(screen.getByText('library.empty_state.no_match_description')).toBeInTheDocument()
   })
+
+  it('partitions secondary plugin skills under the splitSecondarySection heading in settings layout', () => {
+    const primary = {
+      ...(createSkillResource() as Extract<ResourceItem, { type: 'skill' }>),
+      id: 'direct-skill',
+      name: 'Direct Skill'
+    }
+    const baseBundled = createSkillResource() as Extract<ResourceItem, { type: 'skill' }>
+    const bundled = {
+      ...baseBundled,
+      id: 'bundled-skill',
+      name: 'Bundled Skill',
+      raw: { ...baseBundled.raw, source: 'plugin' as const, sourcePluginId: 'acme-tools' }
+    }
+
+    renderResourceGrid({
+      activeResourceType: 'skill',
+      variant: 'settings',
+      resources: [primary, bundled],
+      splitSecondarySection: {
+        title: 'From Plugins',
+        predicate: (r) => r.type === 'skill' && r.raw.sourcePluginId === 'acme-tools'
+      }
+    })
+
+    expect(screen.getByText('From Plugins')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Bundled Skill' })).toBeInTheDocument()
+  })
 })
 
 describe('ResourceGrid assistant add actions', () => {
@@ -1091,6 +1119,32 @@ describe('ResourceCardMenu group binding', () => {
     expect(screen.queryByRole('menuitem', { name: /library.action.uninstall/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ }))
     await waitFor(() => expect(onManagePlugin).toHaveBeenCalledWith('acme-tools'))
+  })
+
+  it('keeps uninstall available for standalone marketplace wrapper skills', async () => {
+    const user = userEvent.setup()
+    const wrapperSkill = createSkillResource()
+    wrapperSkill.raw = {
+      ...wrapperSkill.raw,
+      source: 'plugin',
+      sourcePluginId: 'cherryin-writer-1a2b3c4d'
+    }
+
+    render(
+      <ResourceCardMenu
+        resource={wrapperSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={vi.fn()}
+        allGroups={[]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /settings.skills.manageInPlugins/ })).not.toBeInTheDocument()
   })
 
   it('offers archive without permanent deletion for assistant resources', async () => {

@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowLeft, ChevronRight, ExternalLink, Trash2 } from 'lucide-react'
+import { ArrowLeft, ChevronRight, ExternalLink, MoreHorizontal, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -15,6 +15,11 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   EmptyState,
   Input,
   Select,
@@ -198,6 +203,7 @@ export function PluginSettingsDetail({
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
   const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
   const [showAllSkills, setShowAllSkills] = useState(false)
+  const [subtitleExpanded, setSubtitleExpanded] = useState(false)
   const [settingsValues, setSettingsValues] = useState<Record<string, unknown>>({})
 
   const entry = registry.getSettingsPage(pluginId)
@@ -249,6 +255,7 @@ export function PluginSettingsDetail({
     setCatalogItem(null)
     setSettingsValues({})
     setShowAllSkills(false)
+    setSubtitleExpanded(false)
     void ipcApi
       .request('plugin.settings.get', { pluginId })
       .then((loaded) => {
@@ -410,7 +417,7 @@ export function PluginSettingsDetail({
     if (display.category) {
       infoRows.push({ label: t('settings.plugins.infoCategory'), value: display.category })
     }
-    if (catalogItem.version) {
+    if (catalogItem.version && catalogItem.version !== '0.0.0') {
       infoRows.push({ label: t('settings.plugins.infoVersion'), value: catalogItem.version })
     }
     if (display.license) {
@@ -451,7 +458,7 @@ export function PluginSettingsDetail({
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <h1 className="truncate text-[22px] leading-7 font-semibold tracking-tight text-foreground">{title}</h1>
-                {catalogItem?.version && (
+                {catalogItem?.version && catalogItem.version !== '0.0.0' && (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{catalogItem.version}</span>
                 )}
                 {catalogItem?.builtin && (
@@ -468,7 +475,23 @@ export function PluginSettingsDetail({
                   </span>
                 )}
               </div>
-              {subtitleText && <p className="mt-1 text-[13px] leading-5 text-muted-foreground">{subtitleText}</p>}
+              {subtitleText && (
+                <div className="mt-1">
+                  <p className={cn('text-[13px] leading-5 text-muted-foreground', !subtitleExpanded && 'line-clamp-3')}>
+                    {subtitleText}
+                  </p>
+                  {(subtitleText.length > 140 || subtitleText.includes('\n')) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="mt-0.5 h-6 px-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"
+                      onClick={() => setSubtitleExpanded((prev) => !prev)}>
+                      {subtitleExpanded ? t('common.collapse') : t('common.expand')}
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -482,33 +505,37 @@ export function PluginSettingsDetail({
                 onCheckedChange={(checked) => void handleToggleEnabled(checked)}
               />
             )}
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8"
-              disabled={isBusy || !hasContent}
-              onClick={() => void handleClearCache()}>
-              {t('settings.plugins.clearCache')}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8"
-              disabled={isBusy || !hasContent}
-              onClick={() => setConfirmClearDataOpen(true)}>
-              {t('settings.plugins.clearData')}
-            </Button>
-            {isExternalPackage && (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={isBusy}
-                className="h-8 text-destructive hover:bg-error-subtle hover:text-destructive"
-                onClick={() => setConfirmUninstallOpen(true)}>
-                <Trash2 className="lucide-custom size-3.5" />
-                <span>{t('settings.plugins.uninstall')}</span>
-              </Button>
-            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                  aria-label={t('common.more')}>
+                  <MoreHorizontal className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem disabled={isBusy || !hasContent} onSelect={() => void handleClearCache()}>
+                  {t('settings.plugins.clearCache')}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={isBusy || !hasContent} onSelect={() => setConfirmClearDataOpen(true)}>
+                  {t('settings.plugins.clearData')}
+                </DropdownMenuItem>
+                {isExternalPackage && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      disabled={isBusy}
+                      className="text-destructive focus:text-destructive"
+                      onSelect={() => setConfirmUninstallOpen(true)}>
+                      <Trash2 className="lucide-custom size-3.5" />
+                      <span>{t('settings.plugins.uninstall')}</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
 
@@ -646,7 +673,7 @@ export function PluginSettingsDetail({
                       <Badge
                         variant="secondary"
                         className={cn(
-                          'shrink-0 px-1.5 py-px text-[11px] font-normal',
+                          'shrink-0 px-1.5 py-px text-xs font-normal',
                           getTransportBadgeClass(server.type)
                         )}>
                         {getTransportLabel(server.type)}

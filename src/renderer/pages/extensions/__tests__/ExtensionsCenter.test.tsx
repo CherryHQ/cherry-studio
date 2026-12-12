@@ -11,46 +11,8 @@ import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   pathname: '/app/marketplace/plugins',
-  pluginsCatalog: [
-    {
-      id: 'plug-1',
-      version: '1.0.0',
-      builtin: false,
-      installState: 'installed-enabled',
-      runtimeState: 'active',
-      generation: 1,
-      source: 'local',
-      installedAt: 200,
-      display: { displayName: 'Recent Plugin', shortDescription: 'desc' },
-      skills: [],
-      mcpServers: [],
-      diagnostics: []
-    },
-    {
-      id: 'builtin-plug',
-      version: '1.0.0',
-      builtin: true,
-      installState: 'installed-enabled',
-      runtimeState: 'active',
-      generation: 1,
-      source: 'builtin',
-      installedAt: 500,
-      display: { displayName: 'Builtin Plugin', shortDescription: 'builtin' },
-      skills: [],
-      mcpServers: [],
-      diagnostics: []
-    }
-  ],
-  skills: [
-    { id: 'skill-1', name: 'Recent Skill', source: 'local', createdAt: '2026-01-02T00:00:00Z' },
-    {
-      id: 'skill-creator',
-      name: 'skill-creator',
-      folderName: 'skill-creator',
-      source: 'builtin',
-      createdAt: '2026-01-01T00:00:00Z'
-    }
-  ],
+  pluginsCatalog: [] as Array<Record<string, unknown>>,
+  skills: [] as Array<Record<string, unknown>>,
   mcpServers: [] as Array<Record<string, unknown>>,
   ipcRequest: vi.fn(),
   addMcpServer: vi.fn(),
@@ -169,6 +131,46 @@ beforeEach(async () => {
   MockUsePreferenceUtils.setPreferenceValue('agent.skills.external_export.enabled', false)
   MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [])
   mocks.pathname = '/app/marketplace/plugins'
+  mocks.pluginsCatalog = [
+    {
+      id: 'plug-1',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'local',
+      installedAt: 200,
+      display: { displayName: 'Recent Plugin', shortDescription: 'desc' },
+      skills: [],
+      mcpServers: [],
+      diagnostics: []
+    },
+    {
+      id: 'builtin-plug',
+      version: '1.0.0',
+      builtin: true,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'builtin',
+      installedAt: 500,
+      display: { displayName: 'Builtin Plugin', shortDescription: 'builtin' },
+      skills: [],
+      mcpServers: [],
+      diagnostics: []
+    }
+  ]
+  mocks.skills = [
+    { id: 'skill-1', name: 'Recent Skill', source: 'local', createdAt: '2026-01-02T00:00:00Z' },
+    {
+      id: 'skill-creator',
+      name: 'skill-creator',
+      folderName: 'skill-creator',
+      source: 'builtin',
+      createdAt: '2026-01-01T00:00:00Z'
+    }
+  ]
   mocks.ipcRequest.mockImplementation(async (route: string) => {
     if (route === 'plugin.catalog') return mocks.pluginsCatalog
     if (route === 'binary.get_tool_snapshots') {
@@ -243,6 +245,43 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
       to: '/app/marketplace/skills/$skillId',
       params: { skillId: 'skill-1' }
     })
+  })
+
+  it('excludes standalone single-skill wrapper plugins from the Plugins count and classifies them as skills in Recent Installs', async () => {
+    mocks.pluginsCatalog = [
+      ...mocks.pluginsCatalog,
+      {
+        id: 'cherryin-writer-1a2b3c4d',
+        version: '0.0.0',
+        builtin: false,
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        generation: 1,
+        source: 'remote',
+        manifestSource: 'SKILL.md',
+        installedAt: 900,
+        display: { displayName: 'Wrapped Writer' },
+        skills: [{ id: 'wrapped-skill', name: 'Wrapped Writer', relativeDir: '.' }],
+        mcpServers: [],
+        diagnostics: []
+      }
+    ]
+    mocks.skills = [
+      ...mocks.skills,
+      {
+        id: 'wrapped-skill',
+        name: 'Wrapped Writer',
+        source: 'plugin',
+        sourcePluginId: 'cherryin-writer-1a2b3c4d',
+        createdAt: '2026-01-03T00:00:00Z'
+      }
+    ]
+
+    render(<ExtensionsLayout />)
+    const nav = screen.getByRole('complementary')
+    expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: /^Skills\s+3$/ })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: 'Wrapped Writer' })).toBeInTheDocument()
   })
 
   it('exposes runtime dependencies, ~/.agents/skills toggle, and custom MCP JSON export in the gear popover', async () => {

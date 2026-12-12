@@ -198,7 +198,7 @@ const SkillDeleteDialog: FC<{
   open: boolean
   onClose: () => void
 }> = ({ resource, open, onClose }) => {
-  const { uninstallSkill } = useSkillMutationsById(resource.id)
+  const { uninstallSkill } = useSkillMutationsById(resource.id, resource.raw.sourcePluginId)
   return <DeleteDialogContent resource={resource} open={open} onClose={onClose} onDelete={uninstallSkill} />
 }
 

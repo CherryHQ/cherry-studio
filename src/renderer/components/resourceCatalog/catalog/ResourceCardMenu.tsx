@@ -5,11 +5,13 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { useAssistantMutationsById } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { Group } from '@shared/data/types/group'
+import { isPluginManagedSkill } from '@shared/utils/pluginClassification'
 
 const logger = loggerService.withContext('ResourceCardMenu')
 
@@ -38,6 +40,7 @@ function useResourceCardMenuItems({
   allGroups
 }: Omit<ResourceCardMenuProps, 'triggerClassName'>): readonly CommandContextMenuExtraItem[] {
   const { t } = useTranslation()
+  const extensionsCtx = useOptionalExtensionsContext()
   const resourceGroupId = resource.type === 'assistant' ? (resource.groupId ?? null) : null
   const [localGroupId, setLocalGroupId] = useState<string | null>(() =>
     resource.type === 'assistant' ? (resource.groupId ?? null) : null
@@ -157,8 +160,7 @@ function useResourceCardMenuItems({
     }
 
     const isOwner = resource.type === 'assistant' || resource.type === 'agent'
-    const isPluginSkill =
-      resource.type === 'skill' && (Boolean(resource.raw.sourcePluginId) || resource.raw.source === 'plugin')
+    const isPluginSkill = resource.type === 'skill' && isPluginManagedSkill(resource.raw, extensionsCtx?.truePluginIds)
     const protectedAgent =
       resource.type === 'agent' && isProtectedBuiltinAgentRole(resource.raw.configuration?.builtin_role)
     if (isOwner)
@@ -203,6 +205,7 @@ function useResourceCardMenuItems({
     canAssignGroup,
     canDuplicate,
     canExport,
+    extensionsCtx?.truePluginIds,
     hasActionsBeforeDelete,
     localGroupId,
     onClose,

@@ -2,7 +2,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import * as z from 'zod'
 
 const skillDetailsSearchSchema = z.object({
-  scope: z.enum(['all', 'system', 'builtin']).optional()
+  scope: z.enum(['all', 'marketplace', 'system', 'builtin']).optional()
 })
 
 export const Route = createFileRoute('/settings/skills/$skillId')({

@@ -12,6 +12,7 @@ import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { isPluginManagedSkill, isTruePlugin } from '@shared/utils/pluginClassification'
 
 import { AddCustomMcpDialog, type CustomMcpDialogTab } from './AddCustomMcpDialog'
 import { AddSubscriptionDialog } from './AddSubscriptionDialog'
@@ -38,6 +39,7 @@ export interface RecentExtensionItem {
 
 export interface ExtensionsContextValue {
   pluginsCatalog: readonly PluginCatalogItem[]
+  truePluginIds: ReadonlySet<string>
   refreshPluginsCatalog: () => Promise<void>
   counts: {
     plugins: number
@@ -108,20 +110,22 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   })
 
   const nonBrowserMcpServers = useMemo(() => mcpServers.filter((server) => !isBrowserMcpServer(server)), [mcpServers])
+  const truePlugins = useMemo(() => pluginsCatalog.filter(isTruePlugin), [pluginsCatalog])
+  const truePluginIds = useMemo(() => new Set(truePlugins.map((plugin) => plugin.id)), [truePlugins])
 
   const counts = useMemo(
     () => ({
-      plugins: pluginsCatalog.length,
+      plugins: truePlugins.length,
       skills: skills.length,
       mcp: nonBrowserMcpServers.length
     }),
-    [pluginsCatalog.length, skills.length, nonBrowserMcpServers.length]
+    [truePlugins.length, skills.length, nonBrowserMcpServers.length]
   )
 
   const recentInstalls = useMemo<RecentExtensionItem[]>(() => {
     const items: RecentExtensionItem[] = []
 
-    for (const plugin of pluginsCatalog) {
+    for (const plugin of truePlugins) {
       if (plugin.builtin) continue
       const timestamp = plugin.installedAt ?? plugin.updatedAt ?? 0
       if (timestamp <= 0) continue
@@ -135,7 +139,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     }
 
     for (const skill of skills) {
-      if (skill.source === 'builtin' || skill.sourcePluginId) continue
+      if (skill.source === 'builtin' || isPluginManagedSkill(skill, truePluginIds)) continue
       const timestamp = Date.parse(skill.createdAt) || 0
       if (timestamp <= 0) continue
       items.push({
@@ -161,7 +165,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     }
 
     return items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5)
-  }, [nonBrowserMcpServers, pluginsCatalog, skills])
+  }, [nonBrowserMcpServers, skills, truePluginIds, truePlugins])
 
   const openInstallPackage = useCallback((opts: ExtensionsInstallPackageOptions = {}) => {
     setInstallDialogOpts(opts)
@@ -208,6 +212,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const value = useMemo<ExtensionsContextValue>(
     () => ({
       pluginsCatalog,
+      truePluginIds,
       refreshPluginsCatalog,
       counts,
       recentInstalls,
@@ -220,6 +225,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     }),
     [
       pluginsCatalog,
+      truePluginIds,
       refreshPluginsCatalog,
       counts,
       recentInstalls,

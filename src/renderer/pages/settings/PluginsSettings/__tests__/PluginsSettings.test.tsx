@@ -327,16 +327,16 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
 
     try {
+      const user = userEvent.setup()
       const { unmount } = render(<PluginSettingsDetail pluginId="fixture.meta" registry={registry} />)
 
       expect(await screen.findByText('Clear cache only plugin')).toBeInTheDocument()
       expect(screen.queryByText('Plugin not found.')).not.toBeInTheDocument()
 
-      const clearButton = screen.getByRole('button', { name: /Clear Cache/i })
-      expect(clearButton).not.toBeDisabled()
-      await act(async () => {
-        fireEvent.click(clearButton)
-      })
+      await user.click(screen.getByRole('button', { name: /(more|更多)/i }))
+      const clearItem = screen.getByRole('menuitem', { name: /Clear Cache/i })
+      expect(clearItem).not.toHaveAttribute('aria-disabled', 'true')
+      await user.click(clearItem)
 
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.clear_cache', { pluginId: 'fixture.meta' })
       expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
@@ -347,7 +347,8 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
       render(<PluginSettingsDetail pluginId="fixture.missing" registry={registry} />)
       expect(await screen.findByText('Plugin not found.')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: /Clear Cache/i })).toBeDisabled()
+      await user.click(screen.getByRole('button', { name: /(more|更多)/i }))
+      expect(screen.getByRole('menuitem', { name: /Clear Cache/i })).toHaveAttribute('aria-disabled', 'true')
     } finally {
       bridge.dispose()
     }
@@ -398,16 +399,17 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       'fixture.other': { filter: 'closed' }
     })
 
+    const user = userEvent.setup()
     render(<PluginSettingsDetail pluginId="fixture.detail" registry={registry} />)
 
     const input = await screen.findByDisplayValue('/old/path')
     expect(input).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i }))
+    await user.click(screen.getByRole('button', { name: /(more|更多)/i }))
+    await user.click(screen.getByRole('menuitem', { name: /(clear data|清除数据)/i }))
     expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.clear_data', expect.anything())
 
-    const confirmButtons = screen.getAllByRole('button', { name: /(clear data|清除数据)/i })
-    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+    fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i }))
 
     await waitFor(() => {
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.clear_data', { pluginId: 'fixture.detail' })
@@ -468,13 +470,14 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       'fixture.other': { filter: 'closed' }
     })
 
+    const user = userEvent.setup()
     render(<PluginSettingsDetail pluginId="fixture.partial" registry={registry} />)
 
     expect(await screen.findByDisplayValue('/stale/path')).toBeInTheDocument()
 
+    await user.click(screen.getByRole('button', { name: /(more|更多)/i }))
+    await user.click(screen.getByRole('menuitem', { name: /(clear data|清除数据)/i }))
     fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i }))
-    const confirmButtons = screen.getAllByRole('button', { name: /(clear data|清除数据)/i })
-    fireEvent.click(confirmButtons[confirmButtons.length - 1])
 
     await waitFor(() => {
       expect(screen.getByRole('textbox')).toHaveValue('')
@@ -697,6 +700,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       return undefined
     }) as typeof ipcApi.request)
 
+    const user = userEvent.setup()
     render(<PluginSettingsDetail pluginId="cloudflare" registry={registry} />)
 
     expect(await screen.findByText('Developer Tools')).toBeInTheDocument()
@@ -707,9 +711,9 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(screen.getByText('wrangler')).toBeInTheDocument()
     expect(screen.getByText('https://docs.mcp.cloudflare.com/mcp')).toBeInTheDocument()
 
+    await user.click(screen.getByRole('button', { name: /(more|更多)/i }))
+    await user.click(screen.getByRole('menuitem', { name: /(uninstall|卸载)/i }))
     fireEvent.click(screen.getByRole('button', { name: /(uninstall|卸载)/i }))
-    const confirmButtons = screen.getAllByRole('button', { name: /(uninstall|卸载)/i })
-    fireEvent.click(confirmButtons[confirmButtons.length - 1])
 
     await waitFor(() => {
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare' })
@@ -832,7 +836,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
   })
 
-  it('filters catalog entries by Plugins, Skills, and MCP component tabs cleanly', async () => {
+  it('filters out standalone single-skill wrappers, hides synthetic v0.0.0, and supports search without component tabs', async () => {
     const registry = new UiPluginRegistry()
     const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
@@ -866,8 +870,8 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
             diagnostics: []
           },
           {
-            id: 'solo-skill',
-            version: '0.1.0',
+            id: 'cherryin-solo-1a2b3c4d',
+            version: '0.0.0',
             builtin: false,
             installState: 'installed-enabled' as const,
             runtimeState: 'active' as const,
@@ -914,39 +918,61 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
     render(<PluginsSettings registry={registry} />)
 
-    await screen.findByRole('button', { name: 'Standalone Skill' })
-    expect(screen.getByRole('button', { name: 'Builtin Plugin' })).toBeInTheDocument()
+    await screen.findByRole('button', { name: 'Builtin Plugin' })
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Standalone Skill' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Full Bundle' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Skill Pack' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'DXT Server' })).toBeInTheDocument()
+    expect(screen.queryByText('v0.0.0')).not.toBeInTheDocument()
+    expect(screen.getByText('v1.2.0')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('tab', { name: /plugins|插件/i }))
-    expect(screen.getByRole('button', { name: 'Builtin Plugin' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Full Bundle' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Standalone Skill' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Skill Pack' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('tab', { name: /skills|技能/i }))
-    expect(screen.getByRole('button', { name: 'Builtin Plugin' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Full Bundle' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Standalone Skill' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Skill Pack' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('tab', { name: /^mcp$/i }))
-    expect(screen.getByRole('button', { name: 'Full Bundle' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'DXT Server' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Builtin Plugin' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Standalone Skill' })).not.toBeInTheDocument()
-
-    // Combine MCP tab with search yielding empty filtered state
-    fireEvent.click(screen.getByRole('button', { name: /(search|搜索)/i }))
+    // Search yielding empty filtered state
+    await user.click(screen.getByRole('button', { name: /(search|搜索)/i }))
     const searchInput = await screen.findByRole('searchbox')
     fireEvent.change(searchInput, { target: { value: 'nonexistent-keyword' } })
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()
       expect(screen.getByText(/no results|没有结果|未找到/i)).toBeInTheDocument()
     })
+  })
+
+  it('clamps long plugin descriptions with Expand/Collapse and hides synthetic v0.0.0 in detail header', async () => {
+    const registry = new UiPluginRegistry()
+    const user = userEvent.setup()
+    const longDescription = 'Long plugin description '.repeat(12).trim()
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') {
+        return [
+          {
+            id: 'long-desc-plugin',
+            version: '0.0.0',
+            builtin: false,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'active' as const,
+            generation: 1,
+            source: 'remote' as const,
+            manifestSource: 'skills-collection',
+            display: { displayName: 'Long Desc Plugin', shortDescription: longDescription },
+            skills: [],
+            mcpServers: [],
+            diagnostics: []
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') return {}
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId="long-desc-plugin" registry={registry} />)
+
+    const descParagraph = await screen.findByText(longDescription)
+    expect(descParagraph).toHaveClass('line-clamp-3')
+    expect(screen.queryByText('v0.0.0')).not.toBeInTheDocument()
+
+    const expandButton = screen.getByRole('button', { name: /(expand|展开)/i })
+    await user.click(expandButton)
+    expect(descParagraph).not.toHaveClass('line-clamp-3')
+    expect(screen.getByRole('button', { name: /(collapse|收起)/i })).toBeInTheDocument()
   })
 })

@@ -33,6 +33,10 @@ export type ResourceCatalogViewProps = {
   addActions?: ReactNode
   toolbarFooter?: ReactNode
   filterResource?: (resource: ResourceItem) => boolean
+  splitSecondarySection?: {
+    title: string
+    predicate: (resource: ResourceItem) => boolean
+  }
   onManagePlugin?: (pluginId?: string) => void
 }
 
@@ -51,6 +55,7 @@ export function ResourceCatalogView({
   addActions,
   toolbarFooter,
   filterResource,
+  splitSecondarySection,
   onManagePlugin
 }: ResourceCatalogViewProps) {
   const { t } = useTranslation()
@@ -119,6 +124,7 @@ export function ResourceCatalogView({
             headerActions={headerActions}
             addActions={addActions}
             toolbarFooter={toolbarFooter}
+            splitSecondarySection={splitSecondarySection}
             onOpenSystemSkills={resourceType === 'skill' ? gridProps.onOpenSystemSkills : undefined}
             onManagePlugin={onManagePlugin}
             toolbarLeading={toolbarLeading}

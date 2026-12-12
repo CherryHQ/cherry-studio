@@ -22,6 +22,7 @@ import {
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { SkillSourceBadge } from '@renderer/components/resourceCatalog/catalog'
 import { SettingDescription, SettingsContentBody } from '@renderer/components/SettingsPrimitives'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
@@ -32,6 +33,7 @@ import { toast } from '@renderer/services/toast'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { SkillRemoteUpdateCheck } from '@shared/types/skill'
+import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
 import { SkillFileBrowser, type SkillFileBrowserHandles } from './SkillFileBrowser'
 
@@ -41,10 +43,14 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const launchSkill = useSkillLauncher()
+  const extensionsCtx = useOptionalExtensionsContext()
   // Received from the list route; handed back on return so the list restores the active tab.
-  const { scope }: { scope?: 'all' | 'system' | 'builtin' } = useSearch({ strict: false })
+  const { scope }: { scope?: 'all' | 'marketplace' | 'system' | 'builtin' } = useSearch({ strict: false })
   const { data: skill, isLoading, error, refetch } = useQuery('/skills/:skillId', { params: { skillId } })
-  const { updateGlobalEnabled, setMirrorEnabled, uninstallSkill, isUpdating } = useSkillMutationsById(skillId)
+  const { updateGlobalEnabled, setMirrorEnabled, uninstallSkill, isUpdating } = useSkillMutationsById(
+    skillId,
+    skill?.sourcePluginId
+  )
   const [appExternalExportEnabled] = usePreference('agent.skills.external_export.enabled')
   const mirrorToggleId = useId()
   const globalToggleId = useId()
@@ -60,7 +66,8 @@ export function SkillDetails({ skillId }: { skillId: string }) {
 
   useDataChange('/skills/:skillId', () => void refetch())
 
-  const isPluginManaged = Boolean(skill?.sourcePluginId) || skill?.source === 'plugin'
+  const isPluginManaged = Boolean(skill && isPluginManagedSkill(skill, extensionsCtx?.truePluginIds))
+  const effectiveSkillSource = skill ? resolveEffectiveSkillSource(skill) : undefined
 
   const goBack = () => void navigate({ to: '/app/marketplace/skills', search: { scope } })
 
@@ -211,8 +218,10 @@ export function SkillDetails({ skillId }: { skillId: string }) {
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h1 className="truncate font-semibold text-foreground text-lg">{skill.name}</h1>
-            {skill.version ? <span className="text-foreground-tertiary text-xs">{skill.version}</span> : null}
-            <SkillSourceBadge source={skill.source} sourceUrl={skill.sourceUrl} />
+            {skill.version && skill.version !== '0.0.0' ? (
+              <span className="text-foreground-tertiary text-xs">{skill.version}</span>
+            ) : null}
+            <SkillSourceBadge source={effectiveSkillSource ?? skill.source} sourceUrl={skill.sourceUrl} />
             {folder.data?.access === 'read_only' ? (
               <Badge variant="secondary" className="border-0 bg-secondary text-muted-foreground">
                 {t('settings.skills.readOnly')}

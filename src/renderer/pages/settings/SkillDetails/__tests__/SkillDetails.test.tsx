@@ -391,4 +391,33 @@ describe('SkillDetails', () => {
       params: { pluginId: 'acme-tools' }
     })
   })
+
+  it('hides synthetic 0.0.0 version and treats standalone marketplace wrapper skills as uninstallable Marketplace skills', async () => {
+    const user = userEvent.setup()
+    mocks.query = {
+      data: createSkill({
+        version: '0.0.0',
+        source: 'plugin',
+        sourcePluginId: 'cherryin-writer-1a2b3c4d',
+        sourceUrl: 'https://skills.sh/owner/repo/writer'
+      }),
+      error: undefined,
+      isLoading: false
+    }
+    mocks.folder = {
+      data: { rootPath: '/managed/skills/wrapper', access: 'read_only', readOnlyReason: 'plugin' },
+      error: undefined,
+      isLoading: false
+    }
+
+    render(<SkillDetails skillId="skill-1" />)
+    expect(screen.queryByText('0.0.0')).not.toBeInTheDocument()
+    expect(screen.getByTestId('source-badge')).toHaveTextContent('marketplace')
+
+    await user.click(screen.getByRole('button', { name: 'common.more' }))
+    expect(screen.queryByRole('menuitem', { name: 'settings.skills.manageInPlugins' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'library.action.uninstall' }))
+    await user.click(screen.getByRole('button', { name: 'library.action.uninstall' }))
+    await waitFor(() => expect(mocks.uninstallSkill).toHaveBeenCalledOnce())
+  })
 })

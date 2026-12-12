@@ -127,13 +127,18 @@ describe('SkillsSettings', () => {
     const view = render(<SkillsSettings />)
     expect(screen.getAllByRole('listitem')).toHaveLength(5)
 
+    await user.click(screen.getByRole('tab', { name: '市场' }))
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/skills', search: { scope: 'marketplace' } })
+    view.rerender(<SkillsSettings />)
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Online import'])
+    expect(screen.getByRole('tab', { name: '市场' })).toHaveAttribute('aria-selected', 'true')
+
     await user.click(screen.getByRole('tab', { name: '系统' }))
     expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/skills', search: { scope: 'system' } })
     view.rerender(<SkillsSettings />)
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'System import',
-      'Local system import',
-      'Online import'
+      'Local system import'
     ])
     expect(screen.getByRole('tab', { name: '系统' })).toHaveAttribute('aria-selected', 'true')
     await user.click(screen.getByRole('tab', { name: '内置' }))
@@ -143,6 +148,22 @@ describe('SkillsSettings', () => {
     await user.click(screen.getByRole('tab', { name: '全部' }))
     view.rerender(<SkillsSettings />)
     expect(screen.getAllByRole('listitem')).toHaveLength(5)
+    const allViewProps = resourceCatalogViewMock.mock.calls.at(-1)?.[0] as ResourceCatalogViewProps
+    expect(allViewProps.splitSecondarySection?.title).toBe('来自插件')
+    expect(
+      allViewProps.splitSecondarySection?.predicate({
+        id: 'p1',
+        type: 'skill',
+        raw: { id: 'p1', source: 'plugin', sourcePluginId: 'acme-tools' }
+      } as ResourceItem)
+    ).toBe(true)
+    expect(
+      allViewProps.splitSecondarySection?.predicate({
+        id: 'w1',
+        type: 'skill',
+        raw: { id: 'w1', source: 'plugin', sourcePluginId: 'cherryin-writer-1a2b3c4d' }
+      } as ResourceItem)
+    ).toBe(false)
   })
 
   it('restores the selected scope from the route search and carries it into the detail route', () => {
@@ -152,8 +173,7 @@ describe('SkillsSettings', () => {
     expect(screen.getByRole('tab', { name: '系统' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'System import',
-      'Local system import',
-      'Online import'
+      'Local system import'
     ])
 
     const props = resourceCatalogViewMock.mock.calls.at(-1)?.[0] as ResourceCatalogViewProps

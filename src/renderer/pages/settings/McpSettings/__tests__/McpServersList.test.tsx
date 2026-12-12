@@ -317,4 +317,20 @@ describe('MCP JSON export', () => {
     await act(async () => resolve(null))
     expect(screen.getByRole('menuitem', { name: 'Export as JSON' })).not.toHaveAttribute('aria-disabled', 'true')
   })
+
+  it('renders plugin-managed MCP servers under a dedicated From Plugins section', async () => {
+    mocks.servers = [
+      { id: 'user-mcp', name: 'My MCP', type: 'stdio', command: 'npx', isActive: true },
+      {
+        id: 'plugin-mcp',
+        name: 'Bundled MCP',
+        type: 'stdio',
+        command: 'npx',
+        isActive: true,
+        sourcePluginId: 'acme-tools'
+      }
+    ]
+    render(<McpServersList />)
+    expect(await screen.findByText('extensions.from_plugins_section')).toBeInTheDocument()
+  })
 })

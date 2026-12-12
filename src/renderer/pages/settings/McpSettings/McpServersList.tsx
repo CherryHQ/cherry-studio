@@ -30,7 +30,8 @@ import {
   SettingDivider,
   SettingGroup,
   SettingsContentBody,
-  SettingsPageHeader
+  SettingsPageHeader,
+  SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
@@ -164,9 +165,19 @@ const McpServersList: FC = () => {
     })
   }, [deferredSearchText, filter, mcpServers])
 
+  const { primaryServers, pluginServers } = useMemo(() => {
+    const primary: McpServer[] = []
+    const plugins: McpServer[] = []
+    for (const server of filteredMcpServers) {
+      if (server.sourcePluginId) plugins.push(server)
+      else primary.push(server)
+    }
+    return { primaryServers: primary, pluginServers: plugins }
+  }, [filteredMcpServers])
+
   const { onSortEnd } = useDndReorder({
     originalList: mcpServers,
-    filteredList: filteredMcpServers,
+    filteredList: primaryServers,
     onUpdate: reorderMcpServers,
     itemKey: 'id'
   })
@@ -356,36 +367,57 @@ const McpServersList: FC = () => {
         viewportProps={{ ref: scrollRef }}
         className="-mt-[3px] min-h-0 flex-1"
         contentProps={{ className: 'pt-[3px]' }}>
-        <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
-          {filteredMcpServers.length > 0 ? (
-            <Sortable
-              items={filteredMcpServers}
-              itemKey="id"
-              onSortEnd={onSortEnd}
-              layout="list"
-              horizontal={false}
-              listStyle={{ gap: 0 }}
-              // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
-              itemStyle={{ transition: 'none', borderRadius: 'var(--radius-md)' }}
-              gap={0}
-              restrictions={{ scrollableAncestor: true }}
-              useDragOverlay
-              showGhost
-              renderItem={(server) => (
-                <McpServerCard
-                  server={server}
-                  onEdit={() => navigate({ to: '/app/marketplace/mcp/$serverId', params: { serverId: server.id } })}
-                />
-              )}
-            />
-          ) : (
+        {filteredMcpServers.length === 0 ? (
+          <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
             <EmptyState
               compact
               description={mcpServers.length === 0 ? t('settings.mcp.noServers') : t('common.no_results')}
               className="py-12"
             />
-          )}
-        </SettingGroup>
+          </SettingGroup>
+        ) : (
+          <>
+            {primaryServers.length > 0 && (
+              <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+                <Sortable
+                  items={primaryServers}
+                  itemKey="id"
+                  onSortEnd={onSortEnd}
+                  layout="list"
+                  horizontal={false}
+                  listStyle={{ gap: 0 }}
+                  // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
+                  itemStyle={{ transition: 'none', borderRadius: 'var(--radius-md)' }}
+                  gap={0}
+                  restrictions={{ scrollableAncestor: true }}
+                  useDragOverlay
+                  showGhost
+                  renderItem={(server) => (
+                    <McpServerCard
+                      server={server}
+                      onEdit={() => navigate({ to: '/app/marketplace/mcp/$serverId', params: { serverId: server.id } })}
+                    />
+                  )}
+                />
+              </SettingGroup>
+            )}
+            {pluginServers.length > 0 && (
+              <SettingGroup
+                variant="plain"
+                className={cn(settingsFlatGroupClassName, primaryServers.length > 0 ? 'mt-6' : 'mt-0')}>
+                <SettingTitle>{t('extensions.from_plugins_section')}</SettingTitle>
+                <SettingDivider className={settingsFlatDividerClassName} />
+                {pluginServers.map((server) => (
+                  <McpServerCard
+                    key={server.id}
+                    server={server}
+                    onEdit={() => navigate({ to: '/app/marketplace/mcp/$serverId', params: { serverId: server.id } })}
+                  />
+                ))}
+              </SettingGroup>
+            )}
+          </>
+        )}
       </ScrollArea>
 
       {!extensionsCtx && (
