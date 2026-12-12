@@ -8,7 +8,7 @@ Status: proposed
 
 智能体 shell 执行需要用户可以打开和观察的终端界面，并允许显式接管交互式 PTY。共享 UI 和进程基础设施必须保留新命令进程与跨调用保留状态的 shell 之间的区别。只有输出转发无法确立进程所有权；把所有原生 shell 工具替换成持久 shell，会悄悄改变其工作目录、环境和完成契约。
 
-当前桌面适配器在 [PiRuntimeConnection.ts](../../../../src/main/ai/runtime/pi/PiRuntimeConnection.ts) 和 [durableDesktop.ts](../../../../src/main/ai/runtime/piDurable/durableDesktop.ts) 中安装 SDK shell 工具。本地基线 `e282668a2b035656a219e6640611af3601e56195` 将两套 SDK 都固定为 `1.5.2`。Pi 提供可替换的 `BashOperations` 和 `PowerShellOperations`；Pi Durable 向工具提供 `ExecutionEnv`。后者的内置 PowerShell 工具把可执行文件及参数数组传给 `env.exec()`，会启动另一个 PowerShell 进程，而不是选择一个持久 PowerShell 会话。
+最初的桌面适配器在 `PiRuntimeConnection.ts`（现已移除）和 [durableDesktop.ts](../../../../src/main/ai/runtime/piDurable/durableDesktop.ts) 中安装 SDK shell 工具。本地基线 `e282668a2b035656a219e6640611af3601e56195` 将两套 SDK 都固定为 `1.5.2`。Pi 提供可替换的 `BashOperations` 和 `PowerShellOperations`；Pi Durable 向工具提供 `ExecutionEnv`。后者的内置 PowerShell 工具把可执行文件及参数数组传给 `env.exec()`，会启动另一个 PowerShell 进程，而不是选择一个持久 PowerShell 会话。
 
 这是新的终端能力。[运行时所有权 Spec](../simplification/2026-11-05-agent-runtime-boundary-ownership.md) 继续负责原生执行、回复完成和后台智能体行为。本提案不替换这些契约，也不替换现有启动外部终端的 CodeCli 功能。
 
