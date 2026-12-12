@@ -60,6 +60,8 @@ const cpSyncMock = vi.fn()
 const bootConfigGetMock = vi.fn()
 const bootConfigSetMock = vi.fn()
 const bootConfigPersistMock = vi.fn()
+const chooseFolderMock = vi.fn()
+const showRecoveryMock = vi.fn()
 const TASK_ID = '11111111-1111-4111-8111-111111111111'
 
 function stubElectron(opts: ElectronStubOptions = {}) {
@@ -74,11 +76,15 @@ function stubElectron(opts: ElectronStubOptions = {}) {
     app: {
       isPackaged,
       getPath,
+      getName: () => 'CherryStudio',
+      getLocale: () => 'en-US',
+      whenReady: async () => {},
       setPath: setPathMock,
       // Consumed by core/paths/constants.ts (now in this module's import
       // graph via resolveDevUserDataSuffix) when isPackaged is false.
       setAppLogsPath: vi.fn()
-    }
+    },
+    dialog: { showMessageBox: showRecoveryMock, showOpenDialog: chooseFolderMock }
   }))
 }
 
@@ -303,6 +309,68 @@ describe('MSIX data directory identity', () => {
       const { resolveUserDataLocation } = await loadModule()
       resolveUserDataLocation()
       expect(setPathMock).toHaveBeenCalledWith('userData', dataPath)
+    } finally {
+      if (previous) Object.defineProperty(process, 'windowsStore', previous)
+      else Reflect.deleteProperty(process, 'windowsStore')
+    }
+  })
+
+  it('stops before setting a conflicting profile and recovers only after selecting an existing data directory', async () => {
+    const executable =
+      'C:\\Program Files\\WindowsApps\\com.kangfenmao.CherryStudio_2.2.8.0_x64__3r717x6e8sahj\\app\\Cherry Studio.exe'
+    const locationKey = 'msix:com.kangfenmao.cherrystudio_3r717x6e8sahj'
+    const firstProfile = resolvePath('/old/first-profile')
+    const selectedProfile = resolvePath('/old/selected-profile')
+    const emptyFolder = resolvePath('/old/empty-folder')
+    const previousPaths = {
+      'D:\\First\\Cherry Studio.exe': firstProfile,
+      'D:\\Second\\Cherry Studio.exe': selectedProfile
+    }
+
+    stubConstants({ isLinux: false, isWin: true, isPortable: false })
+    stubElectron({ exePath: executable })
+    stubBootConfig({ 'app.user_data_path': previousPaths })
+    stubFs({
+      statSyncImpl: (file) => ({ isDirectory: () => !file.endsWith('.exe'), isFile: () => file.endsWith('.exe') }),
+      existsSyncImpl: (file) => file === join(selectedProfile, 'Data', 'cherrystudio.sqlite')
+    })
+    showRecoveryMock.mockResolvedValue({ response: 0 })
+    chooseFolderMock
+      .mockResolvedValueOnce({ canceled: false, filePaths: [emptyFolder] })
+      .mockResolvedValueOnce({ canceled: false, filePaths: [selectedProfile] })
+
+    const previous = Object.getOwnPropertyDescriptor(process, 'windowsStore')
+    Object.defineProperty(process, 'windowsStore', { value: true, configurable: true })
+    try {
+      const { resolveUserDataLocation, recoverMsixProfile } = await loadModule()
+      const { MsixProfileRecoveryRequired } = await import('../windowsMsixHandoff')
+      let issue: unknown
+      try {
+        resolveUserDataLocation()
+      } catch (error) {
+        issue = error
+      }
+      expect(issue).toBeInstanceOf(MsixProfileRecoveryRequired)
+      if (!(issue instanceof MsixProfileRecoveryRequired)) throw issue
+      expect(setPathMock).not.toHaveBeenCalled()
+      expect(bootConfigPersistMock).not.toHaveBeenCalled()
+
+      await expect(recoverMsixProfile(issue)).resolves.toBe('relaunch')
+      expect(showRecoveryMock).toHaveBeenCalledTimes(2)
+      expect(showRecoveryMock).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ detail: firstProfile + '\n' + selectedProfile })
+      )
+      expect(showRecoveryMock).toHaveBeenNthCalledWith(2, expect.objectContaining({ detail: emptyFolder }))
+      expect(bootConfigPersistMock).toHaveBeenCalledOnce()
+      expect(bootConfigSetMock).toHaveBeenCalledExactlyOnceWith('app.user_data_path', {
+        ...previousPaths,
+        [locationKey]: selectedProfile
+      })
+      expect(setPathMock).not.toHaveBeenCalled()
+
+      resolveUserDataLocation()
+      expect(setPathMock).toHaveBeenCalledExactlyOnceWith('userData', selectedProfile)
     } finally {
       if (previous) Object.defineProperty(process, 'windowsStore', previous)
       else Reflect.deleteProperty(process, 'windowsStore')
