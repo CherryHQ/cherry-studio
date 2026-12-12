@@ -1,4 +1,3 @@
-import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { AgentControlChunk } from '@main/ai/runtime/types'
 import type { SerializedError } from '@shared/types/error'
 
@@ -15,14 +14,6 @@ export type AgentSessionRuntimeLaunchTarget<TTurn> = { kind: 'queued-turn' } | {
 export type AgentSessionRuntimeLaunchState<TTurn> =
   | { kind: 'idle' }
   | { kind: 'scheduled' | 'running' | 'suppressed'; target: AgentSessionRuntimeLaunchTarget<TTurn> }
-
-export interface AgentSessionRuntimeConnectionTarget {
-  modelId: string
-  reasoningEffort: string
-  serviceTier: string
-  knowledgeBaseIds: readonly string[]
-  trustedNotifyChannels?: readonly NotifyChannel[]
-}
 
 /**
  * Runtime-initiated work occupying the connection, reported by driver edges. Structurally scoped to
@@ -48,8 +39,6 @@ export type AgentSessionRuntimeConnectionState =
       kind: 'connected'
       connection: AgentRuntimeConnection
       occupancy: AgentSessionRuntimeConnectionOccupancy
-      /** A spawn-frozen config mismatch waiting for background occupancy to drain before rebuilding. */
-      pendingRebuild?: AgentSessionRuntimeConnectionTarget
     }
 
 export type AgentSessionReplyDelivery =
@@ -125,11 +114,6 @@ export type AgentSessionRuntimeStateEvent<TTurn, TPendingTurn> =
     }
   | { type: 'connection-started'; attemptId: string }
   | { type: 'connection-connected'; attemptId: string; connection: AgentRuntimeConnection }
-  | {
-      type: 'connection-rebuild-deferred'
-      connection: AgentRuntimeConnection
-      target: AgentSessionRuntimeConnectionTarget
-    }
   | { type: 'connection-disconnected'; connection?: AgentRuntimeConnection }
   | { type: 'reset' }
 
@@ -139,7 +123,6 @@ export type AgentSessionRuntimeStateEffect<TTurn> =
   | { type: 'deliver-buffer'; turn: TTurn; chunks: AgentControlChunk[] }
   | { type: 'settle-turn'; turn: TTurn; outcome: AgentSessionTerminalOutcome }
   | { type: 'report-delivery-failure'; turn: TTurn; error: SerializedError }
-  | { type: 'release-background-waiter'; connection?: AgentRuntimeConnection }
   | { type: 'compaction-interrupted' }
   | { type: 'log-invalid-transition'; event: string; state: string }
 
@@ -178,10 +161,7 @@ function connectionTeardownEffects<TTurn, TPendingTurn>(
   state: AgentSessionRuntimeState<TTurn, TPendingTurn>
 ): AgentSessionRuntimeStateEffect<TTurn>[] {
   if (state.connection.kind !== 'connected') return []
-  return [
-    { type: 'release-background-waiter', connection: state.connection.connection },
-    ...(state.connection.occupancy.compaction ? [{ type: 'compaction-interrupted' } as const] : [])
-  ]
+  return state.connection.occupancy.compaction ? [{ type: 'compaction-interrupted' }] : []
 }
 
 export function getAgentSessionRuntimeReply<TTurn, TPendingTurn>(
@@ -567,15 +547,7 @@ function reduce<TTurn extends AgentSessionRuntimeTurn, TPendingTurn>(
       if (!connection.occupancy.background) return { state, effects: [] }
       const occupancy = { ...connection.occupancy }
       delete occupancy.background
-      // Draining background work also releases any rebuild it was blocking.
-      const released: AgentSessionRuntimeState<TTurn, TPendingTurn> = {
-        ...state,
-        connection: { kind: 'connected', connection: connection.connection, occupancy }
-      }
-      return {
-        state: released,
-        effects: [{ type: 'release-background-waiter', connection: connection.connection }]
-      }
+      return { state: { ...state, connection: { ...connection, occupancy } }, effects: [] }
     }
     case 'connection-started':
       if (state.connection.kind !== 'disconnected') return invalid(state, event)
@@ -589,21 +561,6 @@ function reduce<TTurn extends AgentSessionRuntimeTurn, TPendingTurn>(
       }
       return {
         state: { ...state, connection: { kind: 'connected', connection: event.connection, occupancy: {} } },
-        effects: []
-      }
-    case 'connection-rebuild-deferred':
-      if (
-        state.connection.kind !== 'connected' ||
-        state.connection.connection !== event.connection ||
-        !state.connection.occupancy.background
-      ) {
-        return invalid(state, event)
-      }
-      return {
-        state: {
-          ...state,
-          connection: { ...state.connection, pendingRebuild: event.target }
-        },
         effects: []
       }
     case 'connection-disconnected': {

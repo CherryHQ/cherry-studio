@@ -166,7 +166,6 @@ import {
 } from '../toolApproval/ToolApprovalRegistry'
 import type { ApprovalRequestedEvent, InProcessUsageContext } from '../types'
 import {
-  type AgentSessionRuntimeConnectionTarget,
   type AgentSessionRuntimeLaunchTarget,
   type AgentSessionRuntimeState,
   type AgentSessionRuntimeStateEffect,
@@ -350,12 +349,14 @@ type QueuedAgentSessionInput = {
   messageSnapshot?: MessageSnapshot
 }
 
-type AgentSessionConnectionTarget = AgentSessionRuntimeConnectionTarget & {
+type AgentSessionConnectionTarget = {
   localWorkingDirectory?: string
   localPermissionMode?: AgentPermissionMode
   modelId: ExecutionId
   reasoningEffort: ReasoningEffortOption
   serviceTier: ServiceTierSelection
+  knowledgeBaseIds: readonly string[]
+  trustedNotifyChannels?: readonly NotifyChannel[]
   fastMode: boolean
   headless?: boolean
   useAgentDefaultModel?: boolean
@@ -595,11 +596,6 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly connectionAttempts = new Map<
     AgentSessionRuntimeEntry,
     { id: string; promise: Promise<boolean>; interrupt?: boolean }
-  >()
-  /** Promise resources for a rebuild-blocked connection; the state only owns the blocked phase. */
-  private readonly backgroundWorkWaiters = new Map<
-    AgentSessionRuntimeEntry,
-    { connection: AgentRuntimeConnection; promise: Promise<void>; resolve: () => void }
   >()
   /** Shutdown wins over pause-release compensation (same posture as JobManager). */
   private isShuttingDown = false
@@ -1047,9 +1043,6 @@ export class AgentSessionRuntimeService extends BaseService {
         }
         break
       }
-      case 'release-background-waiter':
-        this.releaseBackgroundWorkWaiter(entry, effect.connection)
-        break
       case 'compaction-interrupted': {
         const cache = application.get('CacheService')
         const key = AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId)
@@ -2844,24 +2837,15 @@ export class AgentSessionRuntimeService extends BaseService {
           case 'patched':
             if (!this.connectionTargetEquals(entry, target)) continue
             return true
-          case 'rebuild': {
-            // Background work may keep the old connection alive, but it cannot make a spawn-frozen
-            // mismatch safe. Hold this fresh turn until the driver releases that work, then loop,
-            // close A, connect B, and only then admit the user input.
+          case 'rebuild':
+            // A rebuild would end the background work, so the turn runs on this connection's earlier
+            // settings; the first fresh turn after the work ends rebuilds.
             if (hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)) {
-              logger.info('Deferring connection rebuild until background work releases', {
-                sessionId: entry.sessionId
-              })
-              await this.waitForBackgroundWorkRelease(entry, connection, target)
-              if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) continue
-              logger.info('Background work released; retrying connection rebuild', {
-                sessionId: entry.sessionId
-              })
-              continue
+              logger.info('Running the turn on the connection background work holds', { sessionId: entry.sessionId })
+              return true
             }
             this.closeConnectionAsync(entry)
             continue
-          }
           case 'failed':
             // 'failed' pre-turn is recoverable: the suspect connection is torn down (fail closed)
             // and the loop reconnects from the latest config.
@@ -3570,11 +3554,9 @@ export class AgentSessionRuntimeService extends BaseService {
             ? agentSessionMessageService.getSessionMessage(entry.sessionId, continuedRowId)
             : undefined
         const modelId = saved?.modelId ? UniqueModelIdSchema.parse(saved.modelId) : (source?.modelId ?? entry.modelId)
-        // A fresh row records the model that writes it, the waking connection's own: a rebuild
-        // deferred behind background work leaves the session's selection ahead of that connection.
+        // A fresh row records the model that writes it, the waking connection's own: background work
+        // keeps that connection past a rebuild-requiring change of the session's selection.
         const connectionModelId = entry.contextUsageModel ?? entry.modelId
-        const connectionProviderModelId =
-          connectionModelId === entry.modelId ? undefined : getProviderModelId(connectionModelId)
         const turn = createSessionRun({
           ...this.connectionTarget(entry),
           modelId: continuedRowId ? modelId : connectionModelId,
@@ -3585,15 +3567,9 @@ export class AgentSessionRuntimeService extends BaseService {
           parentId: this.liveBranchHead(entry),
           messageSnapshot: continuedRowId
             ? (saved?.messageSnapshot ?? source?.messageSnapshot ?? entry.messageSnapshot)
-            : connectionProviderModelId
-              ? reconcileSnapshotModel(
-                  entry.messageSnapshot,
-                  connectionModelId,
-                  modelService
-                    .getNamesByUniqueIdsTx(application.get('DbService').getDb(), [connectionProviderModelId])
-                    .get(connectionProviderModelId)
-                )
-              : entry.messageSnapshot,
+            : connectionModelId === entry.modelId
+              ? entry.messageSnapshot
+              : snapshotForModel(entry.messageSnapshot, connectionModelId),
           headless,
           origin: event.origin,
           ...(continuedRowId ? { runId: continuedRowId, continuesRow: true } : {})
@@ -4329,37 +4305,6 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
-  private waitForBackgroundWorkRelease(
-    entry: AgentSessionRuntimeEntry,
-    connection: AgentRuntimeConnection,
-    target: AgentSessionConnectionTarget
-  ): Promise<void> {
-    if (
-      !this.isCurrentEntry(entry) ||
-      this.currentConnection(entry) !== connection ||
-      !hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
-    ) {
-      return Promise.resolve()
-    }
-    const existing = this.backgroundWorkWaiters.get(entry)
-    if (existing?.connection === connection) return existing.promise
-
-    let resolve!: () => void
-    const promise = new Promise<void>((done) => {
-      resolve = done
-    })
-    this.backgroundWorkWaiters.set(entry, { connection, promise, resolve })
-    this.applyRuntimeStateEvent(entry, { type: 'connection-rebuild-deferred', connection, target })
-    return promise
-  }
-
-  private releaseBackgroundWorkWaiter(entry: AgentSessionRuntimeEntry, connection?: AgentRuntimeConnection): void {
-    const waiter = this.backgroundWorkWaiters.get(entry)
-    if (!waiter || (connection && waiter.connection !== connection)) return
-    this.backgroundWorkWaiters.delete(entry)
-    waiter.resolve()
-  }
-
   private handleAutonomousGenerationFinished(
     entry: AgentSessionRuntimeEntry,
     connection = this.currentConnection(entry)
@@ -4989,17 +4934,18 @@ export class AgentSessionRuntimeService extends BaseService {
             .getNamesByUniqueIdsTx(application.get('DbService').getDb(), [sessionOverride])
             .get(sessionOverride) ?? parseUniqueModelId(sessionOverride).modelId)
         : liveAgent?.modelName
+    const heldModelId = this.heldModel(entry)
+    const snapshot = pending.messageSnapshot ?? entry.messageSnapshot
     const turn = createSessionRun({
       taskIds: [pending.message.id],
       userMessage: pending.message,
       parentId: pending.message.id,
       systemReminder: pending.steer === true,
-      modelId: entry.modelId,
-      messageSnapshot: reconcileSnapshotModel(
-        pending.messageSnapshot ?? entry.messageSnapshot,
-        entry.modelId,
-        effectiveModelName
-      ),
+      modelId: heldModelId ?? entry.modelId,
+      messageSnapshot:
+        heldModelId && heldModelId !== entry.modelId
+          ? snapshotForModel(snapshot, heldModelId)
+          : reconcileSnapshotModel(snapshot, entry.modelId, effectiveModelName),
       reasoningEffort: pending.reasoningEffort,
       serviceTier: pending.serviceTier,
       knowledgeBaseIds: pending.knowledgeBaseIds,
@@ -5121,6 +5067,20 @@ export class AgentSessionRuntimeService extends BaseService {
       rootSpan?.end()
       this.applyRuntimeStateEvent(entry, { type: 'reply-delivery-failed', turn, error: serializeError(error) })
     }
+  }
+
+  /**
+   * The model a new turn runs while background work holds the session's connection past a
+   * rebuild-requiring change, so its reply records that model; undefined when the turn may rebuild.
+   */
+  heldConnectionModel(sessionId: string): ExecutionId | undefined {
+    const entry = this.entries.get(sessionId)
+    return entry && this.heldModel(entry)
+  }
+
+  private heldModel(entry: AgentSessionRuntimeEntry): ExecutionId | undefined {
+    if (!this.currentConnection(entry) || !hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)) return undefined
+    return entry.contextUsageModel
   }
 
   getMcpInteractionHost(sessionId: string): { windowId: string; topicId: string; model: string } | undefined {
@@ -5772,6 +5732,14 @@ function reconcileSnapshotModel(
     return snapshot
   const { providerId, modelId: rawModelId } = parseUniqueModelId(providerModelId)
   return { ...snapshot, model: { id: rawModelId, name: modelName ?? rawModelId, provider: providerId } }
+}
+
+function snapshotForModel(snapshot: MessageSnapshot | undefined, modelId: ExecutionId): MessageSnapshot | undefined {
+  const providerModelId = getProviderModelId(modelId)
+  const name =
+    providerModelId &&
+    modelService.getNamesByUniqueIdsTx(application.get('DbService').getDb(), [providerModelId]).get(providerModelId)
+  return reconcileSnapshotModel(snapshot, modelId, name)
 }
 
 function sourceSnapshotFromMessageSnapshot(snapshot: MessageSnapshot | undefined): SourceSnapshot | null {

@@ -159,8 +159,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     const useAgentDefaultModel = isHeadless && !deliveryMessage
+    // Background work can keep the connection past a model change; the reply records the model that runs.
     const candidate =
-      agent.type === 'local' ? null : useAgentDefaultModel ? agent.model : (session.model ?? agent.model)
+      agent.type === 'local'
+        ? null
+        : (application.get('AgentSessionRuntimeService').heldConnectionModel(sessionId) ??
+          (useAgentDefaultModel ? agent.model : (session.model ?? agent.model)))
     let providerUniqueModelId: UniqueModelId | null = null
     if (candidate) {
       try {

@@ -1268,6 +1268,91 @@ it('keeps a background subagent running when Stop ends a later Main turn and its
   expect(replyTexts(test.sessionId, wake)).toEqual(['Review received'])
 }, 30000)
 
+it('runs a turn on the process a background subagent holds after a rebuild-requiring change, then rebuilds', async () => {
+  const test = await desktop()
+  const { agentId, modelId, service } = setupBackgroundReply(test)
+  const wakes = openWakeRows(service, test.sessionId)
+  const turn = (text: string) => {
+    const user = test.input(text).message
+    const reply = messages.saveMessage({
+      sessionId: test.sessionId,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const handle = service.beginTurn({
+      sessionId: test.sessionId,
+      topicId: `agent-session:${test.sessionId}`,
+      agentId,
+      agentType: 'claude-code',
+      modelId,
+      assistantMessageId: reply.id,
+      userMessage: user
+    })
+    const source = service.openTurnStream({
+      sessionId: test.sessionId,
+      turnId: handle.turnId,
+      signal: handle.abortController.signal
+    })
+    if (source.kind !== 'messages') throw new Error('Expected message stream')
+    const reading = pipeMessageStream(
+      source,
+      handle.abortController.signal,
+      { id: reply.id, role: 'assistant' },
+      () => {},
+      () => {},
+      () => {}
+    ).then(async (result) => {
+      for (const listener of handle.listeners)
+        await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+      return result
+    })
+    return { reply, reading }
+  }
+
+  const first = turn('Run a background review')
+  const root = await test.request()
+  root.reply.block(spawnChild('toolu_background', true))
+  root.reply.finish('tool_use')
+  const launched = [await test.request(), await test.request()]
+  const parent = launched.find((value) => JSON.stringify(value.body.messages).includes('tool_result'))!
+  const background = launched.find((value) => value !== parent)!
+  parent.reply.block({ type: 'text', text: 'Review started' })
+  parent.reply.finish()
+  await first.reading
+  expect(ports.spawn).toHaveBeenCalledOnce()
+
+  // A setting such as the workspace changed: this process no longer matches the session's configuration.
+  const connection = service['currentConnection'](service['entries'].get(test.sessionId)!)!
+  vi.mocked(connection.reconcile).mockResolvedValue('rebuild')
+  const second = turn('Answer while the review runs')
+  const answer = await test.request()
+  expect(JSON.stringify(answer.body.messages)).toContain('Answer while the review runs')
+  answer.reply.block({ type: 'text', text: 'Answered on the running process' })
+  answer.reply.finish()
+  await second.reading
+  expect(replyTexts(test.sessionId, second.reply.id)).toEqual(['Answered on the running process'])
+  expect(ports.spawn).toHaveBeenCalledOnce()
+  expect(test.children.every((child) => child.exitCode === null && child.signalCode === null)).toBe(true)
+
+  background.reply.block({ type: 'text', text: 'Background finding' })
+  background.reply.finish()
+  const notification = await test.request()
+  expect(JSON.stringify(notification.body.messages)).toContain('Background finding')
+  notification.reply.block({ type: 'text', text: 'Review received' })
+  notification.reply.finish()
+  await expect.poll(() => wakes.length, { timeout: 15000 }).toBe(1)
+  expect(replyTexts(test.sessionId, await wakes[0])).toEqual(['Review received'])
+
+  // The work has ended, so the next message rebuilds on a new process.
+  await expect.poll(() => service.heldConnectionModel(test.sessionId)).toBeUndefined()
+  const third = turn('Continue with the new settings')
+  const rebuilt = await test.request()
+  expect(JSON.stringify(rebuilt.body.messages)).toContain('Continue with the new settings')
+  rebuilt.reply.block({ type: 'text', text: 'Rebuilt' })
+  rebuilt.reply.finish()
+  await third.reading
+  expect(ports.spawn).toHaveBeenCalledTimes(2)
+}, 30000)
+
 it('shows a steer the model never read as not sent after Stop', async () => {
   const test = await desktop()
   const { agentId, modelId, service, unexpected } = setupBackgroundReply(test)

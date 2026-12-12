@@ -11,6 +11,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
@@ -18,6 +19,7 @@ import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
+import { agentChatContextProvider } from '@main/ai/streamManager/context/AgentChatContextProvider'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -631,16 +633,7 @@ it('settles an interactive launching reply and opens one bottom row per backgrou
   expect(f.service.isSessionBusy('root')).toBe(false)
 })
 
-it('records the waking connection model on a background result row while a model switch waits for its rebuild', async () => {
-  const f = await fixture()
-  const finish = f.openB()
-  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
-  await f.project('launch', 'Delegated review', ['spawn-a'])
-  await f.emit({ type: 'background-work-state', active: true })
-  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: ['spawn-a'] } })
-  await f.emit({ type: 'turn-complete' })
-  await finish()
-
+function addOtherModel() {
   dbh.db
     .insert(userModelTable)
     .values({
@@ -653,39 +646,21 @@ it('records the waking connection model on a background result row while a model
       orderKey: 'a1'
     })
     .run()
-  dbh.db.update(agentSessionTable).set({ model: 'test::other' }).where(eq(agentSessionTable.id, 'root')).run()
-  const switched: MessageSnapshot = { ...snapshot, model: { id: 'other', name: 'Other', provider: 'test' } }
-  const followup = messages.saveMessage({
-    sessionId: 'root',
-    parentId: f.replyB.id,
-    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Follow-up' }] } }
-  })
-  const followupReply = messages.saveMessage({
-    sessionId: 'root',
-    parentId: followup.id,
-    message: { role: 'assistant', status: 'pending', data: { parts: [] }, messageSnapshot: switched }
-  })
-  const handle = f.service.beginTurn({
-    sessionId: 'root',
-    topicId: 'agent-session:root',
-    agentId: 'agent',
-    agentType: 'pi-durable',
-    modelId: 'test::other',
-    assistantMessageId: followupReply.id,
-    traceId: 'b'.repeat(32),
-    userMessage: followup,
-    messageSnapshot: switched
-  })
-  void f.open({
-    request: {
-      conversation: { id: 'root', topicId: 'agent-session:root' },
-      trigger: 'submit-message',
-      messageId: followupReply.id,
-      runtime: { kind: 'agent-session', sessionId: 'root', turnId: handle.turnId }
-    },
-    abortController: handle.abortController,
-    listeners: handle.listeners
-  })
+}
+
+it('records the waking connection model on a background result row while a model change waits for its rebuild', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a'])
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'background-results', result: { status: 'confirmed', value: ['spawn-a'] } })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  addOtherModel()
+  dbh.db.update(agentTable).set({ model: 'test::other' }).where(eq(agentTable.id, 'agent')).run()
+  await f.service['handleAgentUpdated']('agent', { model: 'test::other' }, agentService.getAgent('agent')!)
 
   await f.emit({
     type: 'autonomous-turn-state',
@@ -693,7 +668,6 @@ it('records the waking connection model on a background result row while a model
     origin: { kind: 'background-work' },
     sourceToolCallIds: ['spawn-a']
   })
-  f.suspended.resolve()
   await vi.waitFor(() => expect(f.starts).toHaveLength(1))
   const finishWake = f.open(f.starts[0])
   await f.project('summary', 'Reviewer finished')
@@ -701,12 +675,79 @@ it('records the waking connection model on a background result row while a model
   await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
   await finishWake()
 
-  // The follow-up still waits: the connection that wrote the result runs the launch model.
-  expect(f.sent).toEqual([f.user.id])
   const wake = messages.getSessionMessage('root', f.starts[0].request.messageId!)
   expect(texts(wake.id)).toEqual(['Reviewer finished'])
   expect(wake.modelId).toBe('test::model')
   expect(wake.messageSnapshot).toEqual(snapshot)
+})
+
+it('starts a message sent after a model switch at once on the connection background work holds and records its model', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a'])
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  addOtherModel()
+  dbh.db.update(agentSessionTable).set({ model: 'test::other' }).where(eq(agentSessionTable.id, 'root')).run()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', f.service)
+  const subscriber = {
+    id: 'test:subscriber',
+    onChunk: () => {},
+    onDone: () => {},
+    onPaused: () => {},
+    onError: () => {},
+    isAlive: () => true
+  }
+  const prepared = await agentChatContextProvider.prepareAgentSessionDispatch(
+    subscriber,
+    {
+      topicId: 'agent-session:root',
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'Follow-up' }]
+    },
+    {}
+  )
+  const [followup] = prepared.models
+  const replyId = followup.request.messageId!
+  expect(messages.getSessionMessage('root', replyId)).toMatchObject({
+    modelId: 'test::model',
+    messageSnapshot: { model: snapshot.model }
+  })
+
+  const finishFollowup = f.open({
+    request: followup.request,
+    abortController: followup.abortController,
+    listeners: prepared.listeners
+  })
+  // The rebuild would end the background work, so the held connection takes the message at once.
+  await vi.waitFor(() => expect(f.sent).toHaveLength(2))
+  // A message queued behind it runs on the same held connection.
+  await agentChatContextProvider.prepareAgentSessionDispatch(
+    subscriber,
+    {
+      topicId: 'agent-session:root',
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'Queued' }],
+      followUp: true
+    },
+    {}
+  )
+  await f.project('followup', 'Answered on the launch model')
+  await f.emit({ type: 'turn-complete' })
+  await finishFollowup()
+
+  const reply = messages.getSessionMessage('root', replyId)
+  expect(texts(reply.id)).toEqual(['Answered on the launch model'])
+  expect(reply).toMatchObject({ status: 'success', modelId: 'test::model', messageSnapshot: { model: snapshot.model } })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  expect(messages.getSessionMessage('root', f.starts[0].request.messageId!)).toMatchObject({
+    modelId: 'test::model',
+    messageSnapshot: { model: snapshot.model }
+  })
+  expect(f.failures).toEqual([])
 })
 
 it('keeps a background task running after its launching row is deleted and opens its result at the bottom', async () => {
