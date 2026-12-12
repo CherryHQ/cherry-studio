@@ -1018,8 +1018,12 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
+  const models = dedup(response.data, (m) => m.id)
+  const chatModels = matchesPreset(provider, SystemProviderIds.openrouter)
+    ? models.filter((m) => isSupportedOpenRouterChatModel(m.id))
+    : models
   return listing(
-    dedup(response.data, (m) => m.id).map((m) =>
+    chatModels.map((m) =>
       toModel(m.id, provider, {
         name: m.name || m.id,
         ownedBy: m.owned_by
