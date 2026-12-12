@@ -1,5 +1,5 @@
 import { arrayMove } from '@dnd-kit/helpers'
-import { CircleOff, LoaderCircle, WifiOff } from 'lucide-react'
+import { CircleOff, ExternalLink, LoaderCircle, WifiOff } from 'lucide-react'
 import type { ReactElement, Ref } from 'react'
 import {
   startTransition,
@@ -16,6 +16,8 @@ import { useTranslation } from 'react-i18next'
 import { DropdownMenuTrigger } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
+import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
+import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
@@ -199,12 +201,14 @@ export default function Sidebar({
                     type: 'item' as const,
                     id: `sidebar.open-in-new-tab.${shortcut.id}`,
                     label: t('common.open_in_new_tab'),
+                    icon: <ExternalLink size={14} />,
                     onSelect: activateInNewTab
                   },
                   {
                     type: 'item' as const,
                     id: `sidebar.open-in-new-window.${shortcut.id}`,
                     label: t('tab.open_in_new_window'),
+                    icon: <OpenInNewWindowIcon size={14} />,
                     onSelect: () => activate('new-window')
                   }
                 ]
@@ -216,6 +220,7 @@ export default function Sidebar({
                     type: 'item' as const,
                     id: `sidebar.remove.${shortcut.id}`,
                     label: t('launchpad.unpin_from_sidebar'),
+                    icon: <SidebarShortcutIcon size={14} pinned />,
                     onSelect: () => remove(shortcut.target)
                   }
                 ])

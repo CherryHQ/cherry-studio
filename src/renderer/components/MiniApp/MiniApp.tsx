@@ -1,3 +1,4 @@
+import { Download, EyeOff, Grid2X2Plus, Grid2X2X, Info, LoaderCircle, Pencil, ShieldCheck, Trash2 } from 'lucide-react'
 import type { FC, KeyboardEvent } from 'react'
 import { memo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,6 +9,7 @@ import { loggerService } from '@logger'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import MiniAppIcon from '@renderer/components/icons/MiniAppIcon'
 import { getMiniAppsLogoRef } from '@renderer/components/icons/miniAppsLogo'
+import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import MarqueeText from '@renderer/components/MarqueeText'
 import { PendingPermissionsDialog } from '@renderer/components/MiniApp/PendingPermissionsDialog'
 import { UpdateReviewDialog } from '@renderer/components/MiniApp/UpdateReviewDialog'
@@ -195,16 +197,29 @@ const MiniApp: FC<Props> = ({
 
   const contextMenuItems: CommandContextMenuExtraItem[] = [
     ...(extraMenuItems ?? []),
-    { type: 'item', id: 'mini-app.toggle-pin', label: togglePinLabel, onSelect: handleTogglePin },
+    {
+      type: 'item',
+      id: 'mini-app.toggle-pin',
+      label: togglePinLabel,
+      icon: isPinned ? <Grid2X2X size={14} /> : <Grid2X2Plus size={14} />,
+      onSelect: handleTogglePin
+    },
     {
       type: 'item',
       id: 'mini-app.toggle-sidebar-favorite',
       label: t(isSidebarFavorite ? 'miniApp.remove_from_sidebar' : 'miniApp.add_to_sidebar'),
+      icon: <SidebarShortcutIcon size={14} pinned={isSidebarFavorite} />,
       onSelect: handleToggleSidebarFavorite
     },
     ...(!isPinned
       ? ([
-          { type: 'item', id: 'mini-app.hide', label: t('miniApp.sidebar.hide.title'), onSelect: handleHide }
+          {
+            type: 'item',
+            id: 'mini-app.hide',
+            label: t('miniApp.sidebar.hide.title'),
+            icon: <EyeOff size={14} />,
+            onSelect: handleHide
+          }
         ] satisfies CommandContextMenuExtraItem[])
       : []),
     ...(updating
@@ -213,6 +228,7 @@ const MiniApp: FC<Props> = ({
             type: 'item',
             id: 'mini-app.updating',
             label: t('miniApp.menu.updating'),
+            icon: <LoaderCircle size={14} className="motion-safe:animate-spin" />,
             enabled: false,
             onSelect: () => undefined
           }
@@ -223,6 +239,7 @@ const MiniApp: FC<Props> = ({
               type: 'item',
               id: 'mini-app.update',
               label: t('miniApp.menu.update', { version: attention.updateVersion }),
+              icon: <Download size={14} />,
               // A fresh check, never the dot's token: the dot may be hours old and its token expired.
               onSelect: () => void update.check()
             }
@@ -234,13 +251,20 @@ const MiniApp: FC<Props> = ({
             type: 'item',
             id: 'mini-app.grant-pending',
             label: t('miniApp.menu.grant_pending'),
+            icon: <ShieldCheck size={14} />,
             onSelect: () => setPendingOpen(true)
           }
         ] satisfies CommandContextMenuExtraItem[])
       : []),
     ...(app.kind === 'app'
       ? ([
-          { type: 'item', id: 'mini-app.detail', label: t('miniApp.detail.open'), onSelect: () => setDetailOpen(true) }
+          {
+            type: 'item',
+            id: 'mini-app.detail',
+            label: t('miniApp.detail.open'),
+            icon: <Info size={14} />,
+            onSelect: () => setDetailOpen(true)
+          }
         ] satisfies CommandContextMenuExtraItem[])
       : []),
     // Installed apps also have a null `presetMiniAppId`, but the service refuses to edit
@@ -253,6 +277,7 @@ const MiniApp: FC<Props> = ({
                   type: 'item',
                   id: 'mini-app.edit-custom',
                   label: t('common.edit'),
+                  icon: <Pencil size={14} />,
                   onSelect: () => onEditCustom(app.appId)
                 }
               ] satisfies CommandContextMenuExtraItem[])
@@ -261,6 +286,7 @@ const MiniApp: FC<Props> = ({
             type: 'item',
             id: 'mini-app.remove-custom',
             label: t('common.delete'),
+            icon: <Trash2 size={14} />,
             destructive: true,
             onSelect: () => setRemoveConfirmOpen(true)
           }

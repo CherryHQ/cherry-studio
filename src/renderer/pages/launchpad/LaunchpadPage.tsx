@@ -1,5 +1,6 @@
 import { arrayMove } from '@dnd-kit/helpers'
 import { useNavigate } from '@tanstack/react-router'
+import { ExternalLink } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -22,6 +23,7 @@ import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
 import { type SidebarActivationGateway, useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
+import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import App from '@renderer/components/MiniApp/MiniApp'
 import { useLaunchpadAppOrder } from '@renderer/hooks/useLaunchpadAppOrder'
 import { useMiniApps } from '@renderer/hooks/useMiniApps'
@@ -184,6 +186,7 @@ export default function LaunchpadPage() {
         type: 'item',
         id: `launchpad.open-in-new-tab.${id}`,
         label: t('common.open_in_new_tab'),
+        icon: <ExternalLink size={14} />,
         enabled: canOpenTabs,
         onSelect: () => openWorkspace(destination, 'new-tab')
       },
@@ -191,6 +194,7 @@ export default function LaunchpadPage() {
         type: 'item',
         id: `launchpad.open-in-new-window.${id}`,
         label: t('tab.open_in_new_window'),
+        icon: <OpenInNewWindowIcon size={14} />,
         onSelect: () => openWorkspace(destination, 'new-window')
       }
     ],

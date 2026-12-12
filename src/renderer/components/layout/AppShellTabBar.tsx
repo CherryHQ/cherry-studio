@@ -1,5 +1,5 @@
 import { Slot } from '@radix-ui/react-slot'
-import { ArrowLeft, Plus, X } from 'lucide-react'
+import { ArrowLeft, ArrowLeftToLine, CopyX, PanelRightClose, Pin, PinOff, Plus, X } from 'lucide-react'
 import { isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -533,6 +533,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.move-to-first',
           label: t('tab.move_to_first'),
+          icon: <ArrowLeftToLine size={14} />,
           onSelect: onMoveToFirst
         }
       },
@@ -542,6 +543,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.pin',
           label: isPinned ? t('tab.unpin') : t('tab.pin'),
+          icon: isPinned ? <PinOff size={14} /> : <Pin size={14} />,
           onSelect: onTogglePin
         }
       },
@@ -551,6 +553,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.open-in-new-window',
           label: t('tab.open_in_new_window'),
+          icon: <OpenInNewWindowIcon size={14} />,
           onSelect: onDetach
         }
       },
@@ -564,6 +567,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.close',
           label: t('tab.close'),
+          icon: <X size={14} />,
           onSelect: onClose
         }
       },
@@ -573,6 +577,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.close-others',
           label: t('tab.close_others'),
+          icon: <CopyX size={14} />,
           onSelect: onCloseOthers
         }
       },
@@ -582,6 +587,7 @@ const TabRightClickMenu = ({
           type: 'item',
           id: 'tab.close-to-right',
           label: t('tab.close_to_right'),
+          icon: <PanelRightClose size={14} />,
           onSelect: onCloseToRight
         }
       }
