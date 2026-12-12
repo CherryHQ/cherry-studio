@@ -6,11 +6,13 @@ import { setImmediate } from 'node:timers/promises'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { AbsoluteFilePath } from '@shared/types/file'
 import type { TreeMutationEvent } from '@shared/utils/file'
 
+import type { ObservationEvent } from '../../observation/WatchScope'
 import * as watcherModule from '../../watcher'
 import type { WatcherEvent } from '../../watcher'
-import type { DirectoryTreeBuilder } from '../builder'
+import { createDirectoryTree as createBuilder, type DirectoryTreeBuilder } from '../builder'
 import { tryTestRipgrepPath } from './ripgrepTestUtils'
 import { createObservedDirectoryTree as createDirectoryTree } from './treeTestUtils'
 
@@ -25,14 +27,14 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof fsModule>()
   return {
     ...fs,
-    stat: async (...args: Parameters<typeof fs.stat>) => {
+    stat: vi.fn(async (...args: Parameters<typeof fs.stat>) => {
       const result = await fs.stat(...args)
       if (String(args[0]).replace(/\\/g, '/') === delayedStat.path && !delayedStat.entered) {
         delayedStat.entered = true
         await delayedStat.gate
       }
       return result
-    }
+    })
   }
 })
 
@@ -41,6 +43,126 @@ vi.mock('@main/utils/binaryResolver', async () => {
   return { getBinaryPath: async (name?: string) => (name === 'rg' ? (tryPath() ?? '/nonexistent/rg') : (name ?? '')) }
 })
 vi.mock('@main/utils/binaryEnv', () => ({ getBinaryExecutionEnv: () => ({}) }))
+
+describe.skipIf(tryTestRipgrepPath() === null)('directory tree discovery from change events', () => {
+  let root: string
+  let builder: DirectoryTreeBuilder | undefined
+  let observe: (event: ObservationEvent) => void
+  let events: TreeMutationEvent[]
+
+  beforeEach(async () => {
+    root = (await mkdtemp(path.join(tmpdir(), 'cherry-tree-change-'))).replace(/\\/g, '/')
+    events = []
+    delayedStat.path = ''
+    delayedStat.entered = false
+    delayedStat.gate = new Promise<void>((resolve) => {
+      delayedStat.release = resolve
+    })
+  })
+
+  afterEach(async () => {
+    delayedStat.release()
+    await builder?.disposeAsync()
+    builder = undefined
+    await rm(root, { recursive: true, force: true })
+  })
+
+  async function start(withStats: boolean) {
+    builder = await createBuilder(
+      root,
+      { extensions: ['.md'], respectGitignore: false, withStats },
+      {
+        acquire: (_key, _path, _options, listener) => {
+          observe = listener
+          return { ready: Promise.resolve(), revision: 0, coverage: 'live', dispose() {}, async disposeAsync() {} }
+        }
+      }
+    )
+    builder.onMutation((event) => events.push(event))
+    return builder
+  }
+
+  async function deliver(kind: 'addDir' | 'change' | 'unlinkDir', target: string) {
+    const results = vi.mocked(stat).mock.results
+    const start = results.length
+    observe({ kind, path: target as AbsoluteFilePath })
+    await Promise.allSettled(results.slice(start).map((result) => result.value))
+    await setImmediate()
+  }
+
+  it.each([true, false])('indexes a rebuilt note reported as change (withStats=%s)', async (withStats) => {
+    const original = `${root}/A`
+    const renamed = `${root}/B`
+    const note = `${original}/note.md`
+    await mkdir(original)
+    await writeFile(note, 'old')
+    const tree = await start(withStats)
+
+    await rename(original, renamed)
+    expect(tree.rename(original, renamed)).toBe(true)
+    await mkdir(original)
+    await writeFile(note, 'new')
+
+    await deliver('addDir', original)
+    await deliver('change', note)
+    await deliver('change', note)
+
+    expect(tree.getNode(original)?.isTreeDir()).toBe(true)
+    const rebuilt = tree.getNode(note)
+    expect(rebuilt?.isTreeFile()).toBe(true)
+    const added = events.filter((event) => event.type === 'added' && event.path === note)
+    expect(added).toMatchObject([{ type: 'added', kind: 'file', parentPath: original }])
+    const oldNote = tree.getNode(`${renamed}/note.md`)
+    expect(oldNote?.isTreeFile()).toBe(true)
+    expect(await readFile(`${renamed}/note.md`, 'utf8')).toBe('old')
+    expect(await readFile(note, 'utf8')).toBe('new')
+    if (withStats) {
+      const { mtimeMs } = await stat(note)
+      expect(rebuilt?.stats?.mtime).toBe(mtimeMs)
+      expect(added[0]).toMatchObject({ stats: { mtime: mtimeMs } })
+    } else {
+      expect(rebuilt?.stats).toBeUndefined()
+      expect(added[0]).toMatchObject({ stats: undefined })
+    }
+  })
+
+  it('does not recreate a deleted parent while discovery from change is pending', async () => {
+    const tree = await start(true)
+    const parent = `${root}/folder`
+    const note = `${parent}/note.md`
+    await mkdir(parent)
+    await writeFile(note, 'note')
+    delayedStat.path = note
+    const change = deliver('change', note)
+    await vi.waitFor(() => expect(delayedStat.entered).toBe(true))
+
+    await rm(parent, { recursive: true })
+    await deliver('unlinkDir', parent)
+    delayedStat.release()
+    await change
+
+    expect(tree.getNode(note)).toBeNull()
+    expect(tree.getNode(parent)).toBeNull()
+    expect(tree.snapshot().children).toEqual({})
+    expect(events).toEqual([])
+  })
+
+  it('ignores change events for a filtered file, missing path, or directory', async () => {
+    const tree = await start(true)
+    const filtered = `${root}/filtered.txt`
+    const absent = `${root}/absent.md`
+    const directory = `${root}/folder.md`
+    await writeFile(filtered, 'filtered')
+    await mkdir(directory)
+
+    await deliver('change', filtered)
+    await deliver('change', absent)
+    await deliver('change', directory)
+
+    expect(tree.snapshot().children).toEqual({})
+    expect(events).toEqual([])
+  })
+})
 
 describe.skipIf(tryTestRipgrepPath() === null)('directory tree pending watcher stats', () => {
   let root: string
