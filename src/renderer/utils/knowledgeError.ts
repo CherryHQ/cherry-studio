@@ -13,6 +13,7 @@ type KnowledgeErrorTranslator = (
     | 'knowledge.error.missing_embedding_model'
     | 'knowledge.error.missing_vector_store'
     | 'knowledge.error.directory_not_migrated'
+    | 'knowledge.error.directory_rebuild_blocked'
     | 'knowledge.error.empty_indexable_text'
     | 'knowledge.error.indexing_interrupted'
 ) => string
@@ -53,6 +54,8 @@ const translateKnowledgeItemErrorCode = (code: KnowledgeItemErrorCode, t: Knowle
   switch (code) {
     case 'directory_not_migrated':
       return t('knowledge.error.directory_not_migrated')
+    case 'directory_rebuild_blocked':
+      return t('knowledge.error.directory_rebuild_blocked')
     case 'empty_indexable_text':
       return t('knowledge.error.empty_indexable_text')
     case 'indexing_interrupted':

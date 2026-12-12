@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import path, { basename, resolve as resolvePath } from 'node:path'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as LifecycleModule from '@main/core/lifecycle'
@@ -1863,6 +1864,95 @@ describe('KnowledgeService', () => {
       { baseId: 'kb-1', rootItemIds: ['note-2'] }
     ])
     expect(new Set(reindexJobs.map((call) => call[2].idempotencyKey)).size).toBe(2)
+  })
+
+  it.each([
+    [
+      'en-US',
+      'note',
+      'This folder was not rebuilt because it contains independently added documents. Its existing documents were kept.'
+    ],
+    ['zh-CN', 'hidden file', '此文件夹包含独立添加的文档，因此未重新索引。已有文档均已保留。']
+  ] as const)('rejects a folder with a %s locale and independently added %s', async (locale, kind, message) => {
+    const root = createDirectoryItem('dir-1', null, 'completed')
+    const child =
+      kind === 'note'
+        ? createNoteItem('note-1', 'kb-1', root.id, 'completed')
+        : { ...createFileItem('file-1', 'kb-1', '/dir-1/.independent.md', 'completed'), groupId: root.id }
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options) =>
+      options?.includeRoots ? [root, child] : [child]
+    )
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', locale)
+    try {
+      await expect(new KnowledgeService().reindexItems('kb-1', [root.id])).rejects.toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR,
+        message,
+        details: { fieldErrors: { item: [message] } }
+      })
+    } finally {
+      MockMainPreferenceServiceUtils.resetMocks()
+    }
+
+    expect(knowledgeItemUpdateStatusMock.mock.calls).toEqual([
+      [root.id, 'failed', { error: 'directory_rebuild_blocked' }]
+    ])
+    expect(knowledgeItemSetSubtreeStatusMock).not.toHaveBeenCalled()
+    expect(enqueueMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a safe sibling untouched and enqueues neither root when one folder is blocked', async () => {
+    const root = createDirectoryItem('dir-1', null, 'completed')
+    const note = createNoteItem('child', 'kb-1', root.id, 'completed')
+    const sibling = createNoteItem('sibling', 'kb-1', null, 'completed')
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options) =>
+      options?.includeRoots ? [root, note, sibling] : [note]
+    )
+
+    await expect(new KnowledgeService().reindexItems('kb-1', [sibling.id, root.id])).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_ERROR
+    })
+    expect(knowledgeItemUpdateStatusMock.mock.calls).toEqual([
+      [root.id, 'failed', { error: 'directory_rebuild_blocked' }]
+    ])
+    expect(knowledgeItemSetSubtreeStatusMock).not.toHaveBeenCalled()
+    expect(enqueueMock).not.toHaveBeenCalled()
+  })
+
+  it('admits each safe folder against its own descendants and enqueues one job per root', async () => {
+    const roots = ['dir-1', 'dir-2'].map((id) => createDirectoryItem(id, null, 'completed'))
+    const children = roots.map(({ id }) => ({
+      ...createFileItem(`${id}-file`, 'kb-1', `/${id}/readme.md`, 'completed'),
+      groupId: id
+    }))
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, rootIds: string[], options) => [
+      ...(options?.includeRoots ? roots.filter(({ id }) => rootIds.includes(id)) : []),
+      ...children.filter(({ groupId }) => rootIds.includes(groupId))
+    ])
+
+    await new KnowledgeService().reindexItems(
+      'kb-1',
+      roots.map(({ id }) => id)
+    )
+
+    expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalled()
+    expect(enqueueMock.mock.calls.map(([type, payload]) => [type, payload])).toEqual([
+      ['knowledge.reindex-subtree', { baseId: 'kb-1', rootItemIds: ['dir-1'] }],
+      ['knowledge.reindex-subtree', { baseId: 'kb-1', rootItemIds: ['dir-2'] }]
+    ])
+  })
+
+  it('propagates a failed protection subtree read without changing status or enqueuing a job', async () => {
+    const root = createDirectoryItem('dir-1', null, 'completed')
+    const readError = new Error('database read failed')
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options) => {
+      if (options?.includeRoots) return [root]
+      throw readError
+    })
+
+    await expect(new KnowledgeService().reindexItems('kb-1', [root.id])).rejects.toBe(readError)
+    expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalled()
+    expect(knowledgeItemSetSubtreeStatusMock).not.toHaveBeenCalled()
+    expect(enqueueMock).not.toHaveBeenCalled()
   })
 
   it('rejects reindex when any selected subtree item is not completed or failed', async () => {

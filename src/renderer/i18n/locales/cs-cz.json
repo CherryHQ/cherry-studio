@@ -2245,6 +2245,7 @@
   "knowledge.empty_action": "Vytvořit znalostní bázi",
   "knowledge.empty_description": "Budujte své znalosti spolu s AI",
   "knowledge.error.directory_not_migrated": "Migrace obsahu složky se nezdařila. Smažte ji a nahrajte znovu.",
+  "knowledge.error.directory_rebuild_blocked": "Tato složka nebyla znovu indexována, protože obsahuje samostatně přidané dokumenty. Stávající dokumenty byly zachovány.",
   "knowledge.error.empty_indexable_text": "Nebyl extrahován žádný text k indexování. Zkontrolujte zdroj, nastavení OCR nebo zpracování dokumentů a poté znovu indexujte.",
   "knowledge.error.failed_base_unknown": "Tato znalostní báze selhala při migraci. Znovu ji vytvořte a vyberte nový model pro embeddingy.",
   "knowledge.error.failed_to_create": "Znalostní bázi se nepodařilo vytvořit",

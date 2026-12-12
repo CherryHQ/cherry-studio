@@ -2268,6 +2268,7 @@
   "knowledge.empty_action": "Utwórz bazę wiedzy",
   "knowledge.empty_description": "Rozwijaj swoją wiedzę dzięki AI",
   "knowledge.error.directory_not_migrated": "Migracja folderu nie powiodła się. Usuń go i prześlij ponownie.",
+  "knowledge.error.directory_rebuild_blocked": "Nie zindeksowano ponownie tego folderu, ponieważ zawiera dokumenty dodane osobno. Istniejące dokumenty zostały zachowane.",
   "knowledge.error.empty_indexable_text": "Nie wyodrębniono tekstu do zaindeksowania. Sprawdź źródło, OCR lub ustawienia przetwarzania dokumentów, a następnie zaindeksuj ponownie.",
   "knowledge.error.failed_base_unknown": "Wystąpił błąd tej bazy wiedzy podczas migracji. Odbuduj ją i wybierz nowy model embeddingów.",
   "knowledge.error.failed_to_create": "Nie udało się utworzyć bazy wiedzy",

@@ -276,7 +276,7 @@ export const useDeleteKnowledgeItem = (baseId: string) => {
   }
 }
 
-export const useReindexKnowledgeItem = (baseId: string) => {
+export const useReindexKnowledgeItem = (baseId: string, refreshVisibleItems?: () => Promise<unknown>) => {
   const [error, setError] = useState<Error | undefined>()
   const [isReindexing, setIsReindexing] = useState(false)
   const invalidateCache = useInvalidateCache()
@@ -316,6 +316,21 @@ export const useReindexKnowledgeItem = (baseId: string) => {
           }
         )
 
+        if (refreshVisibleItems) {
+          try {
+            await refreshVisibleItems()
+          } catch (refreshError) {
+            reindexLogger.error(
+              'Failed to refresh visible knowledge items after reindex',
+              normalizeKnowledgeError(refreshError),
+              {
+                baseId,
+                itemIds
+              }
+            )
+          }
+        }
+
         setIsReindexing(false)
       }
 
@@ -323,7 +338,7 @@ export const useReindexKnowledgeItem = (baseId: string) => {
         throw reindexError
       }
     },
-    [baseId, invalidateCache]
+    [baseId, invalidateCache, refreshVisibleItems]
   )
 
   const reindexItem = useCallback((item: KnowledgeItem): Promise<void> => reindexItems([item.id]), [reindexItems])

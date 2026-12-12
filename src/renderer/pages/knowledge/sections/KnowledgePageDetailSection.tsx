@@ -85,10 +85,11 @@ const KnowledgePageDetailSection = () => {
     isLoading: isItemsLoading,
     hasMore: hasMoreItems,
     isLoadingMore: isLoadingMoreItems,
-    loadMore: loadMoreItems
+    loadMore: loadMoreItems,
+    refresh: refreshItems
   } = useKnowledgeItems(selectedBaseId, currentDirectory?.id ?? null, itemSort)
   const { deleteItem, deleteItems } = useDeleteKnowledgeItem(selectedBaseId)
-  const { reindexItem, reindexItems } = useReindexKnowledgeItem(selectedBaseId)
+  const { reindexItem, reindexItems } = useReindexKnowledgeItem(selectedBaseId, refreshItems)
 
   if (!selectedBase) {
     return null

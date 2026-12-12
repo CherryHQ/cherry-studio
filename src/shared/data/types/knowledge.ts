@@ -132,6 +132,7 @@ export const KNOWLEDGE_BASE_ERROR_MISSING_VECTOR_STORE: KnowledgeBaseErrorCode =
  * Item-level error codes stored on `knowledge_item.error`:
  * - `directory_not_migrated`: a v1-indexed `directory` whose container-level vectors could not
  *   be re-attributed to per-file children (unreadable legacy sources, or no migratable vectors).
+ * - `directory_rebuild_blocked`: a directory was kept intact because it contains independently added documents.
  * - `empty_indexable_text`: no indexable text was extracted, producing zero chunks.
  * - `indexing_interrupted`: an indexing job was abandoned by an app quit / restart, so the item
  *   was parked at `failed` instead of silently resumed (see KnowledgeIngestionService.recoverInterruptedItems).
@@ -141,12 +142,14 @@ export const KNOWLEDGE_BASE_ERROR_MISSING_VECTOR_STORE: KnowledgeBaseErrorCode =
  */
 export const KNOWLEDGE_ITEM_ERROR_CODES = [
   'directory_not_migrated',
+  'directory_rebuild_blocked',
   'empty_indexable_text',
   'indexing_interrupted'
 ] as const
 export const KnowledgeItemErrorCodeSchema = z.enum(KNOWLEDGE_ITEM_ERROR_CODES)
 export type KnowledgeItemErrorCode = z.infer<typeof KnowledgeItemErrorCodeSchema>
 export const KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED: KnowledgeItemErrorCode = 'directory_not_migrated'
+export const KNOWLEDGE_ITEM_ERROR_DIRECTORY_REBUILD_BLOCKED: KnowledgeItemErrorCode = 'directory_rebuild_blocked'
 export const KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT: KnowledgeItemErrorCode = 'empty_indexable_text'
 export const KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED: KnowledgeItemErrorCode = 'indexing_interrupted'
 

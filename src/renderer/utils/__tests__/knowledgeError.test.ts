@@ -32,6 +32,28 @@ describe('getKnowledgeItemFailureReason', () => {
     )
   })
 
+  it('maps and localizes a protected directory rebuild refusal', async () => {
+    const item = { error: 'directory_rebuild_blocked' }
+    expect(getKnowledgeItemFailureReason(item, t)).toBe('knowledge.error.directory_rebuild_blocked')
+
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'en-US',
+      fallbackLng: false,
+      keySeparator: false,
+      resources: {
+        'en-US': { translation: enUs },
+        'zh-CN': { translation: zhCn }
+      }
+    })
+    expect(getKnowledgeItemFailureReason(item, i18n.getFixedT('en-US'))).toBe(
+      'This folder was not rebuilt because it contains independently added documents. Its existing documents were kept.'
+    )
+    expect(getKnowledgeItemFailureReason(item, i18n.getFixedT('zh-CN'))).toBe(
+      '此文件夹包含独立添加的文档，因此未重新索引。已有文档均已保留。'
+    )
+  })
+
   it('passes a free-form item error message through unchanged', () => {
     expect(getKnowledgeItemFailureReason({ error: 'boom: something broke' }, t)).toBe('boom: something broke')
     const diagnostic =

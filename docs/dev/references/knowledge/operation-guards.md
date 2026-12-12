@@ -189,7 +189,7 @@ The recovery path for failed delete cleanup is to keep `deleting`, then let JobM
 
 ## `reindexItems`
 
-`reindexItems` operates on existing item ids but does not change item state in the caller-facing entrypoint.
+`reindexItems` operates on existing item ids. Under the base mutation lock, it checks each selected directory root for rebuild safety after validating terminal statuses and before enqueueing jobs.
 
 ```text
 reindexItems(baseId, itemIds)
@@ -202,6 +202,10 @@ reindexItems(baseId, itemIds)
   -> reject unless every selected root source is available
   -> under the base mutation lock:
        reject unless every selected root subtree is completed or failed
+       check each selected directory root for rebuild safety
+       if any directory root is blocked:
+         mark only the blocked directory roots failed with directory_rebuild_blocked
+         reject the whole request with the localized reason via the existing validation error
        enqueue knowledge.reindex-subtree
          idempotency key = knowledge:${baseId}:${sorted root ids}:reindex
 ```
@@ -221,7 +225,7 @@ The simpler rule is:
 
 ### Why Reindex Does Not Pre-Mark Items Active
 
-The reindex entrypoint only accepts the durable jobs, one per selected root. It does not set roots to `preparing` or `processing` before enqueueing.
+The reindex entrypoint enqueues one durable job per selected root only after all roots pass admission. If a directory is blocked, no root from the request is enqueued. The entrypoint does not set roots to `preparing` or `processing`.
 
 The reindex job owns the destructive and stateful work:
 
@@ -249,6 +253,8 @@ One job per root matters because delete and `replace` cancel every job whose roo
 This prevents a later reindex request from cancelling delete cleanup or turning a deleting row back into `preparing` / `processing`.
 
 These `deleting` checks are intentional, even though the entrypoint already rejects deleting subtrees. They cover the window between enqueue and job execution while preserving the rule that delete is always available.
+
+If the directory rebuild guard rejects a root in either locked phase, `reindex-subtree` marks only that directory root `failed` with `directory_rebuild_blocked` and preserves its completed child documents.
 
 ### Why Reindex Keeps Schedule-Failure Compensation
 

@@ -4,6 +4,7 @@ import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
 import type { FileProcessingTaskId } from '@main/features/fileProcessing'
+import { t } from '@main/i18n'
 import { getFileExt } from '@main/utils/legacyFile'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ACTIVE_JOB_STATUSES } from '@shared/data/api/schemas/jobs'
@@ -12,6 +13,7 @@ import { FileProcessorIdSchema } from '@shared/data/presets/fileProcessing'
 import {
   type CreateKnowledgeItemDto,
   DEFAULT_KNOWLEDGE_ADD_CONFLICT_STRATEGY,
+  KNOWLEDGE_ITEM_ERROR_DIRECTORY_REBUILD_BLOCKED,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
   type KnowledgeAddConflictStrategy,
   type KnowledgeAddItemInput,
@@ -39,6 +41,7 @@ import {
 import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
+import { assertDirectoryRebuildSafe } from '../tasks/utils/directoryRebuildSafety'
 import {
   type KnowledgeBaseId,
   knowledgeCopySourcesIdempotencyKey,
@@ -284,7 +287,27 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     // Re-check statuses under the base lock: a backfill may have activated these items during the
     // source check, and it looks for this reindex's jobs under the same lock.
     await this.knowledgeLockManager.runExclusive(baseId, () => {
-      this.assertSubtreesSettled(knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true }))
+      const subtreeItems = knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true })
+      this.assertSubtreesSettled(subtreeItems)
+
+      const directoryRoots = subtreeItems.filter((item) => item.type === 'directory' && rootItemIds.includes(item.id))
+      const blockedRootIds: string[] = []
+      for (const root of directoryRoots) {
+        const descendants = knowledgeItemService.getSubtreeItems(baseId, [root.id])
+        try {
+          assertDirectoryRebuildSafe(root, descendants)
+        } catch {
+          blockedRootIds.push(root.id)
+        }
+      }
+      if (blockedRootIds.length > 0) {
+        for (const rootId of blockedRootIds) {
+          knowledgeItemService.updateStatus(rootId, 'failed', { error: KNOWLEDGE_ITEM_ERROR_DIRECTORY_REBUILD_BLOCKED })
+        }
+        const message = t('knowledge.error.directory_rebuild_blocked')
+        throw DataApiErrorFactory.validation({ item: [message] }, message)
+      }
+
       // One job per root: a delete or replace cancels every job touching its subtree, so roots
       // sharing a job would all be interrupted with it.
       for (const rootItemId of toKnowledgeItemIds(rootItemIds)) {

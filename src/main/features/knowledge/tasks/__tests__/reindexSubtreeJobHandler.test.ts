@@ -2,7 +2,7 @@ import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { describe, expect, it } from 'vitest'
 
 import type { FileProcessingTaskId } from '@main/features/fileProcessing'
-import { KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED } from '@shared/data/types/knowledge'
+import { KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED, type KnowledgeItemOf } from '@shared/data/types/knowledge'
 import { KeyedMutex } from '@shared/utils/async'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
 
@@ -64,7 +64,10 @@ describe('reindex-subtree job handler', () => {
       expect(deleteMaterialsMock).not.toHaveBeenCalled()
       expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
       expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
-      expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalled()
+      expect(knowledgeItemUpdateStatusMock.mock.calls).toEqual([
+        ['dir-1', 'failed', { error: 'directory_rebuild_blocked' }]
+      ])
+      expect(knowledgeItemSetSubtreeStatusMock).not.toHaveBeenCalled()
       expect(note.type === 'note' ? note.data.content : note.data.source).toBe(
         kind === 'note'
           ? 'hello independent-note'
@@ -75,28 +78,64 @@ describe('reindex-subtree job handler', () => {
     }
   )
 
-  it('rechecks a note added between activation and the reset lock', async () => {
-    const root = createDirectoryItem('dir-1')
-    const note = createNoteItem('late-note', 'dir-1')
+  it('preserves completed children through failed settlement when a note lands between the two locks', async () => {
+    let root: KnowledgeItemOf<'directory'> = createDirectoryItem('dir-1', 'completed')
+    const note = createNoteItem('late-note', 'dir-1', 'completed')
     let activated = false
-    knowledgeItemUpdateStatusMock.mockImplementation(() => {
-      activated = true
+    knowledgeItemUpdateStatusMock.mockImplementation((_id, status, options) => {
+      activated ||= status === 'preparing'
+      root = status === 'failed' ? { ...root, status, error: options.error } : { ...root, status, error: null }
       return root
     })
-    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) =>
-      options.includeRoots ? [root] : activated ? [note] : []
-    )
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) => [
+      ...(options.includeRoots ? [root] : []),
+      ...(activated ? [note] : [])
+    ])
     const handler = createReindexSubtreeJobHandler(
       knowledgeLockManager as never,
       ingestionService,
       new FileProcessingWaitManager()
     )
-    await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }))).rejects.toThrow(
-      'independently added documents'
-    )
+    const input = { baseId: 'kb-1', rootItemIds: ['dir-1'] }
+    await expect(handler.execute(createCtx(input))).rejects.toThrow('independently added documents')
+
+    await handler.onSettled?.({
+      jobId: 'job-1',
+      type: 'knowledge.reindex-subtree',
+      scheduleId: null,
+      parentId: null,
+      status: 'failed',
+      input,
+      error: { code: 'FAILED', message: 'independently added documents', retryable: true },
+      attempt: 3,
+      metadata: {}
+    })
+
+    expect(knowledgeItemSetSubtreeStatusMock).not.toHaveBeenCalled()
+    expect(knowledgeItemUpdateStatusMock.mock.calls).toEqual([
+      ['dir-1', 'preparing'],
+      ['dir-1', 'failed', { error: 'directory_rebuild_blocked' }]
+    ])
     expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
     expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+  })
+
+  it('propagates a protection subtree read error without marking the folder blocked', async () => {
+    const root = createDirectoryItem('dir-1', 'completed')
+    const readError = new Error('database read failed')
+    knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) => {
+      if (options.includeRoots) return [root]
+      throw readError
+    })
+    const handler = createReindexSubtreeJobHandler(
+      knowledgeLockManager as never,
+      ingestionService,
+      new FileProcessingWaitManager()
+    )
+
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }))).rejects.toBe(readError)
+    expect(knowledgeItemUpdateStatusMock).not.toHaveBeenCalled()
   })
 
   it('clears old artifacts, resets selected roots, and schedules selected roots', async () => {

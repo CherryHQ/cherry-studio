@@ -273,6 +273,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU nedokončil zpracování dokumentu (stav: {{status}}). Zkontrolujte server a zkuste to znovu.",
   "file_processing.errors.open_mineru_unreachable": "Nelze se připojit k Open MinerU. Ověřte, že server běží a adresa je správná.",
   "file_processing.errors.pdf_page_limit_exceeded": "Tento PDF překračuje limit {{maxPages}} stran aktuální služby pro zpracování dokumentů. PDF ručně rozdělte a přidejte jej znovu.",
+  "knowledge.error.directory_rebuild_blocked": "Tato složka nebyla znovu indexována, protože obsahuje samostatně přidané dokumenty. Stávající dokumenty byly zachovány.",
   "knowledge.source.invalid_url": "Zadejte platnou URL začínající na http:// nebo https://.",
   "local_agent.configuration_required": "Nakonfigurujte model a klíč API v terminálu agenta a zkuste to znovu.",
   "local_agent.host_required": "{{agent}} vyžaduje instalaci {{host}} a jeho dostupnost v PATH.",

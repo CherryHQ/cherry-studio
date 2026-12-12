@@ -6,6 +6,7 @@ import { loggerService } from '@logger'
 import type { JobContext, JobHandler, JobSettledEvent } from '@main/core/job/types'
 import { ACTIVE_JOB_STATUSES, type JobSnapshot } from '@shared/data/api/schemas/jobs'
 import {
+  KNOWLEDGE_ITEM_ERROR_DIRECTORY_REBUILD_BLOCKED,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
   type KnowledgeItem,
   type KnowledgeItemStatus
@@ -31,6 +32,19 @@ import { resolveLiveKnowledgeRoots } from './utils/liveItem'
 
 const logger = loggerService.withContext('Knowledge:ReindexSubtreeJobHandler')
 const REINDEX_RECOVERY_ACTIVE_STATUSES = new Set<KnowledgeItemStatus>(['preparing', 'processing'])
+
+function assertDirectoriesRebuildSafe(baseId: string, roots: KnowledgeItem[]): void {
+  for (const root of roots) {
+    const descendants = knowledgeItemService.getSubtreeItems(baseId, [root.id])
+    try {
+      assertDirectoryRebuildSafe(root, descendants)
+    } catch (safetyError) {
+      // Settlement must leave the directory's completed descendants available.
+      knowledgeItemService.updateStatus(root.id, 'failed', { error: KNOWLEDGE_ITEM_ERROR_DIRECTORY_REBUILD_BLOCKED })
+      throw safetyError
+    }
+  }
+}
 
 export function createReindexSubtreeJobHandler(
   knowledgeLockManager: KeyedMutex,
@@ -108,9 +122,7 @@ export function createReindexSubtreeJobHandler(
           return { roots: [], skippedDeleting: false, skippedMissingSource: missingSourceRootIds.length }
         }
 
-        for (const root of rebuildableRoots) {
-          assertDirectoryRebuildSafe(root, knowledgeItemService.getSubtreeItems(baseId, [root.id]))
-        }
+        assertDirectoriesRebuildSafe(baseId, rebuildableRoots)
 
         // Activate every root before anything destructive runs. `completed` is the one status no
         // recovery path revisits — not `onSettled`, not the boot sweep — so a root left there while
@@ -157,9 +169,7 @@ export function createReindexSubtreeJobHandler(
         }
 
         // Recheck under the reset lock: an add may have landed after activation.
-        for (const root of rebuildableRoots) {
-          assertDirectoryRebuildSafe(root, knowledgeItemService.getSubtreeItems(baseId, [root.id]))
-        }
+        assertDirectoriesRebuildSafe(baseId, rebuildableRoots)
 
         const rebuildableRootIds = rebuildableRoots.map((item) => item.id)
         const leafItemIds = knowledgeItemService
