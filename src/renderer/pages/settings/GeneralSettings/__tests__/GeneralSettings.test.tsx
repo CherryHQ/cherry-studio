@@ -854,15 +854,16 @@ describe('GeneralSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.proxy.test.action' }))
     await waitFor(() => expect(screen.getByText('settings.proxy.test.success')).toBeInTheDocument())
 
-    if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false
-    if (!HTMLElement.prototype.releasePointerCapture) HTMLElement.prototype.releasePointerCapture = () => {}
-    if (!HTMLElement.prototype.setPointerCapture) HTMLElement.prototype.setPointerCapture = () => {}
-    if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => {}
+    const user = userEvent.setup()
+    const modePicker = screen.getByRole('combobox', { name: 'settings.proxy.mode.title' })
+    modePicker.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('listbox')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('option', { name: 'settings.proxy.mode.custom' })).toHaveFocus())
+    await user.keyboard('{ArrowDown}{Enter}')
 
-    const proxyModeTrigger = screen.getByRole('combobox', { name: 'settings.proxy.mode.title' })
-    fireEvent.pointerDown(proxyModeTrigger)
-    fireEvent.click(proxyModeTrigger)
-    fireEvent.click(await screen.findByRole('option', { name: 'settings.proxy.mode.none' }))
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.proxy.mode')).toBe('none')
+    expect(modePicker).toHaveFocus()
     expect(screen.queryByText('settings.proxy.test.success')).not.toBeInTheDocument()
   })
 })
