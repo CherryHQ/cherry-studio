@@ -218,6 +218,58 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(created.length).toBe(2)
   })
 
+  it('cancels a turn reservation before the first Host acknowledges readiness', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'pending',
+      contextId: 'runtime',
+      bindingId: 'connection'
+    })
+    const gate = Promise.withResolvers<void>()
+    starting = gate.promise
+    const request = { lease, replayKey: 'one', turnId: 'turn', launch: launch('printf MUST_NOT_START') }
+    const execution = service.start(request)
+    await service.stopTurn(lease, 'turn')
+    gate.resolve()
+    expect(await execution).toMatchObject({ kind: 'rejected' })
+    expect(await service.start(request)).toEqual(await execution)
+    expect(service.list(lease.conversationId)).toEqual([])
+  })
+
+  it('rechecks exit after a timed out stop and shares one replacement', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'late', contextId: 'runtime', bindingId: 'connection' })
+    const gate = Promise.withResolvers<void>()
+    stopping = gate.promise
+    await service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('exit 0') })
+    await expect.poll(() => stopRequests).toBe(1)
+    gate.reject(new Error('stop timed out'))
+    await new Promise((resolve) => setImmediate(resolve))
+    stopping = undefined
+    const receipts = await Promise.all(
+      ['two', 'three'].map((replayKey) =>
+        service.start({ lease, replayKey, turnId: 'next', launch: launch('sleep 5') })
+      )
+    )
+    expect(receipts.map((r) => r.kind)).toEqual(['resource', 'resource'])
+    expect(created).toHaveLength(2)
+  })
+
+  it('returns a known refusal at Host capacity and replays it', async () => {
+    for (let i = 0; i < 9; i++) {
+      const lease = await service.attachRuntime({
+        conversationId: 'capacity-' + i,
+        contextId: 'runtime',
+        bindingId: 'connection'
+      })
+      const request = { lease, replayKey: 'one', turnId: 'turn', launch: launch('sleep 30') }
+      const receipt = await service.start(request)
+      if (i < 8) expect(receipt.kind).toBe('resource')
+      else {
+        expect(receipt).toEqual({ kind: 'rejected', reason: 'capacity_exceeded' })
+        expect(await service.start(request)).toEqual(receipt)
+      }
+    }
+  })
+
   it('seals startup admission before waiting for the Host handshake', async () => {
     const lease = await service.attachRuntime({
       conversationId: 'conversation',

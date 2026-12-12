@@ -222,6 +222,19 @@ describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { 
         .poll(() => Buffer.from(item.host.read(item.host.init.host, id, 0, 1024).data).toString())
         .toContain('USER_ALIVE')
       expect(item.states.get(id)?.control).toEqual({ kind: 'user' })
+      const replacement = { ...context, bindingId: 'replacement', revision: 2 }
+      await item.run({ kind: 'bind', context: replacement })
+      await item.run({
+        kind: 'control',
+        id,
+        actor: { kind: 'user' },
+        controlRevision: 1,
+        target: { kind: 'agent', context: replacement }
+      })
+      await item.run({ kind: 'release-context', context: replacement, nextRevision: 3 })
+      await expect
+        .poll(() => item.states.get(id))
+        .toMatchObject({ control: { kind: 'unassigned' }, controlRevision: 3 })
     } finally {
       await item.dispose()
     }

@@ -348,3 +348,23 @@ index 6f050ff1d97b8d3477be7ee95d2af516bd9517b7..be199beda67ed9638f1cb529d2ca9514
  
      /**
       * Kills the pty.
+diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
+--- a/lib/windowsPtyAgent.js
++++ b/lib/windowsPtyAgent.js
+@@ -84,4 +84,6 @@
+             readable: false,
+             writable: true
+         });
+         this._inSocket.setEncoding('utf8');
++        // writeAsync rejects the write. Node also emits the same error on the socket.
++        this._inSocket.on('error', () => {});
+diff --git a/src/windowsPtyAgent.ts b/src/windowsPtyAgent.ts
+--- a/src/windowsPtyAgent.ts
++++ b/src/windowsPtyAgent.ts
+@@ -113,4 +113,6 @@
+       readable: false,
+       writable: true
+     });
+     this._inSocket.setEncoding('utf8');
++    // writeAsync rejects the write. Node also emits the same error on the socket.
++    this._inSocket.on('error', () => {});

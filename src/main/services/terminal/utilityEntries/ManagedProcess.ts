@@ -31,6 +31,8 @@ export class ManagedProcess {
   private pty?: IPty
   private stopRequested = false
   private forceRequested = false
+  private helperExited = false
+  private drainTimer?: NodeJS.Timeout
   private empty = false
   private finished = false
   private launched = false
@@ -90,7 +92,7 @@ export class ManagedProcess {
           this.fail(error)
           if (!this.launched) this.finish('confirmed')
         })
-        child.once('close', () => this.finish(this.empty ? 'confirmed' : 'unconfirmed'))
+        child.once('close', () => this.helperExit())
       } else {
         this.launched = true
         this.pty = spawnPty(helperFile, args, {
@@ -104,18 +106,31 @@ export class ManagedProcess {
         })
         this.launched = true
         this.pty.onData((data) => this.options.onOutput(Buffer.from(data, 'utf8'), 'terminal'))
-        this.pty.onExit(() => this.finish(this.empty ? 'confirmed' : 'unconfirmed'))
+        this.pty.onExit(() => this.helperExit())
       }
       await this.started.promise
       if (launch.kind === 'pipe') this.pipe?.stdin.end(launch.stdin)
     } catch (cause) {
       const error = cause instanceof Error ? cause : new Error(String(cause))
+      // node-pty throws this exact native error before any child exists.
+      if (!this.pty && !this.pipe && error.message === 'forkpty(3) failed.') this.launched = false
       this.fail(error)
       if (!this.launched && !this.pipe) this.finish('confirmed')
       throw error
     } finally {
       clearTimeout(timer)
     }
+  }
+
+  private helperExit(): void {
+    this.helperExited = true
+    if (this.finished || this.empty || this.socket?.closed) {
+      this.finish(this.empty ? 'confirmed' : 'unconfirmed')
+      return
+    }
+    // Process exit and control frames travel on independent transports.
+    this.drainTimer = setTimeout(() => this.finish('unconfirmed'), 5000)
+    this.drainTimer.unref()
   }
 
   private connect(socket: Socket): void {
@@ -126,6 +141,7 @@ export class ManagedProcess {
     })
     socket.on('close', () => {
       this.connections.delete(socket)
+      if (socket === this.socket && this.helperExited) this.finish(this.empty ? 'confirmed' : 'unconfirmed')
       if (socket === this.socket && !this.empty && !this.finished)
         this.fail(new Error('Terminal scope control disconnected'))
     })
@@ -169,6 +185,7 @@ export class ManagedProcess {
             case 'empty':
               if (!this.rootExited) throw new Error('Terminal scope reported empty before root exit')
               this.empty = true
+              if (this.helperExited) this.finish('confirmed')
               break
             case 'error':
               this.fail(new Error(`Terminal scope backend failed (${frame.value})`))
@@ -193,6 +210,7 @@ export class ManagedProcess {
   private finish(cleanup: TerminalCleanup): void {
     if (this.finished) return
     this.finished = true
+    clearTimeout(this.drainTimer)
     this.started.reject(new Error('Terminal scope exited before startup acknowledgement'))
     if (this.server.listening) this.server.close()
     for (const socket of this.connections) socket.destroy()
