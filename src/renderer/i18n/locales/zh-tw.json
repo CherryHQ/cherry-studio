@@ -2512,7 +2512,7 @@
   "library.config.basic.top_p": "Top-P",
   "library.config.dialogs.create.agent_title": "新增智能體",
   "library.config.dialogs.create.assistant_title": "新助理",
-  "library.config.dialogs.create.auto.agent_name_placeholder": "給 Agent 取個名字",
+  "library.config.dialogs.create.auto.agent_name_placeholder": "給智能體取個名字",
   "library.config.dialogs.create.auto.agent_purpose_placeholder": "想讓它幫你做什麼？例如：審查我的程式碼變更，指出風險並給出修改建議",
   "library.config.dialogs.create.auto.assistant_name_placeholder": "給助手取個名字",
   "library.config.dialogs.create.auto.assistant_purpose_placeholder": "想讓它幫你做什麼？例如：把會議記錄整理成結論和待辦事項",
