@@ -119,6 +119,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [maxInputTokens, setMaxInputTokens] = useState<number | null>(null)
   const [maxOutputTokens, setMaxOutputTokens] = useState<number | null>(null)
   const [pricing, setPricing] = useState<Model['pricing']>()
+  const [failedPricing, setFailedPricing] = useState<Model['pricing']>()
   const [initializedModel, setInitializedModel] = useState<Model | null>(null)
   const autoSavePendingItemsRef = useRef(new Map<string, AutoSaveQueueItem>())
   const autoSaveRunningRef = useRef(false)
@@ -286,6 +287,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
         try {
           await handleUpdateModel(item)
         } catch {
+          if (item.patch.pricing) setFailedPricing(item.patch.pricing)
           toast.error(t('common.error'))
         }
       }
@@ -595,6 +597,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 <ModelPricingFields
                   key={`${providerId}:${model.id}`}
                   pricing={pricing}
+                  retrySave={!!pricing && pricing === failedPricing}
                   onCommit={handlePricingCommit}
                 />
               </div>
