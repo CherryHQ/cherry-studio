@@ -372,6 +372,7 @@
   "agent.session.copy.title": "Copier le titre de la tâche",
   "agent.session.copy.workspace_path": "Copier le chemin du répertoire de travail",
   "agent.session.create.error.failed": "Échec de l'ajout d'une session",
+  "agent.session.custom_groups.delete_confirm_description": "Les tâches du groupe « {{name}} » seront conservées et replacées dans leur groupe par défaut.",
   "agent.session.delete.content": "Êtes-vous sûr de vouloir supprimer cette session ?",
   "agent.session.delete.error.failed": "Échec de la suppression de la session",
   "agent.session.delete.title": "Supprimer la session",

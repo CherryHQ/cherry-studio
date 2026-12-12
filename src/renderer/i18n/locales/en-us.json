@@ -372,6 +372,7 @@
   "agent.session.copy.title": "Copy task title",
   "agent.session.copy.workspace_path": "Copy work directory path",
   "agent.session.create.error.failed": "Failed to add a session",
+  "agent.session.custom_groups.delete_confirm_description": "Tasks in \"{{name}}\" will be preserved and returned to their default group.",
   "agent.session.delete.content": "Are you sure to delete this session?",
   "agent.session.delete.error.failed": "Failed to delete the session",
   "agent.session.delete.title": "Delete session",

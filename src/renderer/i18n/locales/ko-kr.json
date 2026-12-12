@@ -372,6 +372,7 @@
   "agent.session.copy.title": "작업 제목 복사",
   "agent.session.copy.workspace_path": "작업 디렉터리 경로 복사",
   "agent.session.create.error.failed": "세션을 추가하지 못했습니다",
+  "agent.session.custom_groups.delete_confirm_description": "\"{{name}}\"의 작업은 유지되며 기본 그룹으로 돌아갑니다.",
   "agent.session.delete.content": "이 세션을 삭제하시겠습니까?",
   "agent.session.delete.error.failed": "세션을 삭제하지 못했습니다",
   "agent.session.delete.title": "세션 삭제",

@@ -378,6 +378,7 @@
   "agent.session.copy.title": "Kopiuj tytuł zadania",
   "agent.session.copy.workspace_path": "Kopiuj ścieżkę katalogu roboczego",
   "agent.session.create.error.failed": "Nie udało się dodać sesji",
+  "agent.session.custom_groups.delete_confirm_description": "Zadania w grupie „{{name}}” zostaną zachowane i wrócą do grupy domyślnej.",
   "agent.session.delete.content": "Czy na pewno chcesz usunąć tę sesję?",
   "agent.session.delete.error.failed": "Nie udało się usunąć sesji",
   "agent.session.delete.title": "Usuń sesję",

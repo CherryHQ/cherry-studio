@@ -372,6 +372,7 @@
   "agent.session.copy.title": "Kopírovat název úlohy",
   "agent.session.copy.workspace_path": "Kopírovat cestu k pracovnímu adresáři",
   "agent.session.create.error.failed": "Nepodařilo se přidat relaci",
+  "agent.session.custom_groups.delete_confirm_description": "Úlohy ve skupině „{{name}}“ zůstanou zachovány a vrátí se do výchozí skupiny.",
   "agent.session.delete.content": "Opravdu chcete smazat tuto relaci?",
   "agent.session.delete.error.failed": "Nepodařilo se smazat relaci",
   "agent.session.delete.title": "Smazat relaci",

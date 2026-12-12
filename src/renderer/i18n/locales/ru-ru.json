@@ -378,6 +378,7 @@
   "agent.session.copy.title": "Копировать название задачи",
   "agent.session.copy.workspace_path": "Копировать путь к рабочему каталогу",
   "agent.session.create.error.failed": "Не удалось добавить сеанс",
+  "agent.session.custom_groups.delete_confirm_description": "Задачи в группе «{{name}}» сохранятся и вернутся в группу по умолчанию.",
   "agent.session.delete.content": "Вы уверены, что хотите удалить этот сеанс?",
   "agent.session.delete.error.failed": "Не удалось удалить сеанс",
   "agent.session.delete.title": "Удалить сеанс",
