@@ -9,6 +9,7 @@ import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
+import * as processRunner from '@main/utils/processRunner'
 import * as remoteFetch from '@main/utils/remoteFetch'
 
 import { computeDirectoryDigest } from '../package/containment'
@@ -45,6 +46,12 @@ async function writeZipArchive(destPath: string, files: Record<string, string>):
   }
   await fs.promises.mkdir(path.dirname(destPath), { recursive: true })
   await fs.promises.writeFile(destPath, await zip.generateAsync({ type: 'nodebuffer' }))
+}
+
+function spyOnGitSpawn() {
+  return vi.spyOn(processRunner, 'crossPlatformSpawn').mockImplementation(() => {
+    throw new Error('Git spawn sentinel')
+  })
 }
 
 describe('sourceFetcher hardening', () => {
@@ -266,6 +273,7 @@ describe('sourceFetcher hardening', () => {
   })
 
   it('downloads GitHub release and archive zip URLs directly instead of the repo default branch zipball', async () => {
+    const gitSpawn = spyOnGitSpawn()
     const releaseUrl = 'https://github.com/acme/toolkit/releases/download/v1.2.3/acme-toolkit.zip'
     const archiveZipUrl = 'https://github.com/acme/toolkit/archive/refs/tags/v1.2.3.ZIP?download=1'
     const repoZipballUrl = 'https://api.github.com/repos/acme/toolkit/zipball'
@@ -321,50 +329,96 @@ describe('sourceFetcher hardening', () => {
     })
     expect(archiveParsed.id).toBe('acme-tag')
     expect(archiveParsed.version).toBe('1.2.3')
+    expect(gitSpawn).not.toHaveBeenCalled()
   })
 
-  it('preserves GitHub repository root, tree, and blob URL resolution', async () => {
-    const repoZipballUrl = 'https://api.github.com/repos/acme/toolkit/zipball'
-    const tagZipUrl = 'https://codeload.github.com/acme/toolkit/zip/v1.0.0'
+  const githubArchive = 'https://github.com/anthropics/skills/archive/refs/heads/'
+  const directFixture = JSON.stringify({ name: 'archive-plugin', version: '1.0.0' })
 
-    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
-      if (url === repoZipballUrl) {
-        await writeZipArchive(destination, {
-          'acme-toolkit-1234567/plugin.json': JSON.stringify({ name: 'repo-root', version: '1.0.0' })
-        })
-        return
+  it.each(['main%2Ezip', 'main.zip/', 'main%2ez%69p/?x=1#frag', 'main.zip?x=1', 'main.zip#frag'])(
+    'downloads GitHub archive spelling %s directly with the canonical fallback name',
+    async (filename) => {
+      const gitSpawn = spyOnGitSpawn()
+      const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+        await writeZipArchive(destination, { 'skills-main/plugin.json': directFixture })
+      })
+
+      const fetchArchive = async (url: string, stage: string) => {
+        downloadSpy.mockClear()
+        const fetched = await fetchPluginSource({ kind: 'url', target: `  ${url}  ` }, path.join(tempRoot, stage))
+        expect(downloadSpy).toHaveBeenCalledExactlyOnceWith(url, expect.any(String), expect.any(Object))
+        expect(fetched.sourceUrl).toBe(url)
+        expect(fs.readFileSync(path.join(fetched.packageRoot, 'plugin.json'), 'utf8')).toBe(directFixture)
+        expect(gitSpawn).not.toHaveBeenCalled()
+        return fetched
       }
-      if (url === tagZipUrl) {
-        await writeZipArchive(destination, {
-          'acme-toolkit-v1.0.0/plugins/demo/plugin.json': JSON.stringify({ name: 'demo-sub', version: '1.0.0' })
-        })
-        return
-      }
-      throw new Error(`Unexpected fetchRemoteFile URL: ${url}`)
+
+      const canonical = await fetchArchive(githubArchive + 'main.zip', 'canonical')
+      const variant = await fetchArchive(githubArchive + filename, 'variant')
+      expect(variant.fallbackName).toBe(canonical.fallbackName)
+    }
+  )
+
+  it('downloads a non-GitHub ZIP with a query directly', async () => {
+    const gitSpawn = spyOnGitSpawn()
+    const url = 'https://example.com/downloads/toolkit.zip?x=1'
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+      await writeZipArchive(destination, { 'plugin.json': directFixture })
     })
 
-    const rootFetched = await fetchPluginSource(
-      { kind: 'url', target: 'https://github.com/acme/toolkit' },
-      path.join(tempRoot, 'staging-root')
-    )
-    expect(downloadSpy).toHaveBeenCalledWith(repoZipballUrl, expect.any(String), expect.any(Object))
-    expect(rootFetched.commitSha).toBe('1234567')
-    expect(rootFetched.fallbackName).toBe('toolkit')
-    expect((await parsePluginPackage(rootFetched.packageRoot)).id).toBe('repo-root')
+    const fetched = await fetchPluginSource({ kind: 'url', target: `  ${url}  ` }, tempRoot)
+    expect(downloadSpy).toHaveBeenCalledExactlyOnceWith(url, expect.any(String), expect.any(Object))
+    expect(fetched.sourceUrl).toBe(url)
+    expect(fetched.fallbackName).toBe('toolkit')
+    expect(fs.readFileSync(path.join(fetched.packageRoot, 'plugin.json'), 'utf8')).toBe(directFixture)
+    expect(gitSpawn).not.toHaveBeenCalled()
+  })
 
-    const treeFetched = await fetchPluginSource(
-      { kind: 'url', target: 'https://github.com/acme/toolkit/tree/v1.0.0/plugins/demo' },
-      path.join(tempRoot, 'staging-tree')
-    )
-    expect(downloadSpy).toHaveBeenCalledWith(tagZipUrl, expect.any(String), expect.any(Object))
-    expect(treeFetched.fallbackName).toBe('demo')
-    expect((await parsePluginPackage(treeFetched.packageRoot)).id).toBe('demo-sub')
+  it.each([
+    githubArchive + 'main.zip/child',
+    githubArchive + 'main.zip.bak',
+    githubArchive + 'main%252Ezip',
+    githubArchive + 'main.z%zz',
+    'https://github.com/x/y/download?file=main.zip',
+    'https://example.com/downloads/toolkit.zip/'
+  ])('uses Git without downloading a ZIP for %s', async (url) => {
+    const gitSpawn = spyOnGitSpawn()
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+      await writeZipArchive(destination, { 'plugin.json': directFixture })
+    })
 
-    const blobFetched = await fetchPluginSource(
-      { kind: 'url', target: 'https://github.com/acme/toolkit/blob/v1.0.0/plugins/demo/plugin.json' },
-      path.join(tempRoot, 'staging-blob')
-    )
-    expect(blobFetched.fallbackName).toBe('demo')
-    expect((await parsePluginPackage(blobFetched.packageRoot)).id).toBe('demo-sub')
+    await expect.soft(fetchPluginSource({ kind: 'url', target: url }, tempRoot)).rejects.toThrow('Git spawn sentinel')
+    expect.soft(downloadSpy).not.toHaveBeenCalled()
+    expect(gitSpawn).toHaveBeenCalledOnce()
+  })
+
+  const toolkitRepo = 'https://github.com/acme/toolkit'
+  const repoZipballUrl = 'https://api.github.com/repos/acme/toolkit/zipball'
+  const tagZipUrl = 'https://codeload.github.com/acme/toolkit/zip/v1.0.0'
+
+  it.each([
+    [toolkitRepo, repoZipballUrl, 'toolkit', 'repo-root', '1234567'],
+    [toolkitRepo + '/tree/v1.0.0', tagZipUrl, 'toolkit', 'repo-root', null],
+    [toolkitRepo + '/tree/v1.0.0/plugins/demo', tagZipUrl, 'demo', 'demo-sub', null],
+    [toolkitRepo + '/blob/v1.0.0/plugins/demo/plugin.json', tagZipUrl, 'demo', 'demo-sub', null],
+    [toolkitRepo + '/blob/v1.0.0/plugins/demo/asset.zip', tagZipUrl, 'demo', 'demo-sub', null],
+    ['acme/toolkit', repoZipballUrl, 'toolkit', 'repo-root', '1234567'],
+    ['acme/toolkit/plugins/demo', repoZipballUrl, 'demo', 'demo-sub', '1234567']
+  ])('resolves %s through its GitHub repository archive', async (target, archiveUrl, fallbackName, id, commitSha) => {
+    const gitSpawn = spyOnGitSpawn()
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      const root = url === repoZipballUrl ? 'acme-toolkit-1234567' : 'acme-toolkit-v1.0.0'
+      await writeZipArchive(destination, {
+        [root + '/plugin.json']: JSON.stringify({ name: 'repo-root', version: '1.0.0' }),
+        [root + '/plugins/demo/plugin.json']: JSON.stringify({ name: 'demo-sub', version: '1.0.0' })
+      })
+    })
+
+    const fetched = await fetchPluginSource({ kind: 'url', target }, tempRoot)
+    expect(downloadSpy).toHaveBeenCalledExactlyOnceWith(archiveUrl, expect.any(String), expect.any(Object))
+    expect(fetched.commitSha).toBe(commitSha)
+    expect(fetched.fallbackName).toBe(fallbackName)
+    expect((await parsePluginPackage(fetched.packageRoot)).id).toBe(id)
+    expect(gitSpawn).not.toHaveBeenCalled()
   })
 })

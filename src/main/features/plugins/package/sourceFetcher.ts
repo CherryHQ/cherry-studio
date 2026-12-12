@@ -483,6 +483,18 @@ export async function fetchViaGitClone(
   }
 }
 
+function githubZipStem(pathname: string): string | null {
+  const filename = path.posix.basename(pathname)
+  const parts = /^(.*)(?:\.|%2e)(.*)$/i.exec(filename)
+  if (!parts) return null
+
+  try {
+    return decodeURIComponent(parts[2]).toLowerCase() === 'zip' ? parts[1] : null
+  } catch {
+    return null
+  }
+}
+
 async function fetchRemoteUrl(
   rawTarget: string,
   stagingDir: string,
@@ -497,12 +509,16 @@ async function fetchRemoteUrl(
   const { maxBytes } = resolveLimits(limits)
   const downloadLimit = Math.min(MAX_DOWNLOAD_BYTES, maxBytes)
   const github = parseGitHubUrl(trimmed)
+  const parsed = github ? null : URL.parse(trimmed)
+  const isGitHubHttpUrl =
+    parsed?.hostname === 'github.com' && (parsed.protocol === 'https:' || parsed.protocol === 'http:')
+  const zipStem = isGitHubHttpUrl ? githubZipStem(parsed.pathname) : null
 
   // Direct remote .zip download
-  if (!github && /\.zip(?:[?#].*)?$/i.test(trimmed)) {
-    const parsed = new URL(trimmed)
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new Error(`Unsupported archive URL protocol: ${parsed.protocol}`)
+  if (!github && (isGitHubHttpUrl ? zipStem !== null : /\.zip(?:[?#].*)?$/i.test(trimmed))) {
+    const archiveUrl = parsed ?? new URL(trimmed)
+    if (archiveUrl.protocol !== 'https:' && archiveUrl.protocol !== 'http:') {
+      throw new Error(`Unsupported archive URL protocol: ${archiveUrl.protocol}`)
     }
     const zipPath = path.join(stagingDir, 'download.zip')
     const unpackDir = path.join(stagingDir, 'unpacked')
@@ -521,7 +537,7 @@ async function fetchRemoteUrl(
       sourceUrl: trimmed,
       commitSha: null,
       packageRoot,
-      fallbackName: path.basename(parsed.pathname).replace(/\.zip$/i, '') || undefined
+      fallbackName: (zipStem ?? path.basename(archiveUrl.pathname).replace(/\.zip$/i, '')) || undefined
     }
   }
 
