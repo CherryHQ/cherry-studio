@@ -26,7 +26,7 @@ import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pinService } from '@data/services/PinService'
-import { ErrorCode } from '@shared/data/api/errors'
+import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { CodeCli } from '@shared/types/codeCli'
@@ -2308,6 +2308,41 @@ describe('AgentSessionService', () => {
         order: { position: 'first' }
       })
       expect(cleared.groupId).toBeNull()
+    })
+
+    it('rolls back a group move when the boundary order key is invalid', async () => {
+      await dbh.db
+        .insert(groupTable)
+        .values({ id: SESSION_GROUP_A, entityType: 'session', name: 'Session Group A', orderKey: 'a0' })
+
+      const workspace = await createWorkspace('group-move-invalid-order')
+      const sessionA = await createSession('Session A', workspace.id)
+      const sessionB = await createSession('Session B', workspace.id)
+      agentSessionService.update(sessionB.id, { groupId: SESSION_GROUP_A })
+      dbh.sqlite.prepare("UPDATE agent_session SET order_key = 'zz' WHERE id = ?").run(sessionB.id)
+      notifyDataApiDataChangeMock.mockClear()
+
+      const error = captureError(() =>
+        agentSessionService.move(sessionA.id, { groupId: SESSION_GROUP_A, order: { position: 'last' } })
+      )
+      expect(error).toBeInstanceOf(DataApiError)
+      expect(error).toMatchObject({
+        code: ErrorCode.DATA_INCONSISTENT,
+        status: 409,
+        isRetryable: false,
+        message: expect.stringMatching(/invalid order key: zz/i)
+      })
+      expect(agentSessionService.getById(sessionA.id)).toMatchObject({ groupId: null, orderKey: sessionA.orderKey })
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+
+      expect(
+        captureError(() =>
+          agentSessionService.move(sessionA.id, { groupId: SESSION_GROUP_A, order: { before: 'missing-session-id' } })
+        )
+      ).toMatchObject({ code: ErrorCode.NOT_FOUND })
+
+      agentSessionService.update(sessionA.id, { groupId: SESSION_GROUP_A })
+      expect(agentSessionService.getById(sessionA.id).groupId).toBe(SESSION_GROUP_A)
     })
   })
 })
