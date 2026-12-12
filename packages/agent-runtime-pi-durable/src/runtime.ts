@@ -465,9 +465,13 @@ export async function createPiDurableRuntime(
         const entry = live.get(id)
         if (entry) {
           entry.contextEpoch++
+          // A native commit (including automatic compaction) changed the measured history, so the
+          // previous confirmed reading is no longer valid. This uses a distinct `committed` reason
+          // so Main cache writers clear it; a superseded passive read keeps `context-changed` and
+          // must preserve a newer confirmed reading (#26743).
           entry.projection.feed.publish({
             type: 'context.changed',
-            result: { status: 'unknown', error: error('contextUsage', 'context-changed') }
+            result: { status: 'unknown', error: error('contextUsage', 'committed') }
           })
           refreshContext(entry)
         }
@@ -996,6 +1000,9 @@ export async function createPiDurableRuntime(
         try {
           const epoch = entry.contextEpoch
           const result = await track(readContextUsage(entry.conversation))
+          // A commit landed mid-read, so this measurement is stale. It keeps `context-changed`
+          // (not `committed`) and is never published, so Main cache writers preserve a newer
+          // confirmed reading instead of treating it as an invalidation (#26743).
           if (epoch !== entry.contextEpoch)
             return { status: 'unknown', error: error('contextUsage', 'context-changed') }
           if (unavailable()) return rejected('contextUsage', 'released')

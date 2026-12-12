@@ -7,10 +7,12 @@ import {
   isLivePartInput,
   partEdits,
   type LivePartInput,
+  type OperationResult,
   type RuntimeMessage,
   type Observation,
   type ObservationPayload,
   type Thread,
+  type ThreadContextUsage,
   type ThreadHandle
 } from '@cherrystudio/agent-runtime'
 import type { AgentSessionContextRow, AgentSessionProjectionState } from '@data/db/schemas/agentSessionContext'
@@ -39,6 +41,7 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { childTimelines } from './childTimelines'
+import { isExplicitContextUsageInvalidation } from './contextUsageInvalidation'
 import { markLocalInput } from './nativeSubmission'
 import { ThreadMessageProjection, type MessageDecorator } from './ThreadMessageProjection'
 
@@ -138,6 +141,23 @@ export class ChildThreadProjection {
     return this.attaching
   }
 
+  private persistContextUsage(result: OperationResult<ThreadContextUsage>): void {
+    // Keep-last-valid for hover/refresh races (#26743): a transient unknown must not clobber
+    // a confirmed reading, but explicit invalidations (model change, compaction including Pi
+    // Durable commit, reset) clear it. After stop() the cache is deleted, so a first unknown
+    // is stored.
+    if (result.status !== 'confirmed' && !isExplicitContextUsageInvalidation(result)) {
+      const cached = application
+        .get('CacheService')
+        .getShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId))
+      if (cached?.result?.status === 'confirmed') return
+    }
+    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
+      sessionId: this.context.sessionId,
+      result
+    })
+  }
+
   private async attachSource(): Promise<void> {
     if (this.stopped) throw new Error('Child projection is closed')
     if (this.source) return this.flush()
@@ -158,18 +178,12 @@ export class ChildThreadProjection {
       }
       if (event.type === 'context.changed') {
         this.contextVersion++
-        application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
-          sessionId: this.context.sessionId,
-          result: event.result
-        })
+        this.persistContextUsage(event.result)
         return
       }
       if (event.type === 'snapshot' && event.contextUsage) {
         this.contextVersion++
-        application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
-          sessionId: this.context.sessionId,
-          result: event.contextUsage
-        })
+        this.persistContextUsage(event.contextUsage)
       }
       if (event.type === 'input.changed') {
         const { input } = event
@@ -232,10 +246,7 @@ export class ChildThreadProjection {
     const contextVersion = this.contextVersion
     const usage = await this.handle.contextUsage()
     if (!this.stopped && this.source === source && contextVersion === this.contextVersion)
-      application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
-        sessionId: this.context.sessionId,
-        result: usage
-      })
+      this.persistContextUsage(usage)
     await this.flush()
   }
 

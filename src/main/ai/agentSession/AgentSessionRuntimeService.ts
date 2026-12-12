@@ -189,6 +189,7 @@ import {
 } from './agentSessionRuntimeState'
 import { AgentSessionUsageAttribution } from './AgentSessionUsageAttribution'
 import { childTimelines } from './childTimelines'
+import { isExplicitContextUsageInvalidation } from './contextUsageInvalidation'
 import { validateEditedInput } from './editInput'
 import { resolveLocalContext, resolveLocalSessionBinding } from './localContext'
 import { bindNativeInput, markLocalInput, nativeOutcomeTerminal } from './nativeSubmission'
@@ -4144,6 +4145,17 @@ export class AgentSessionRuntimeService extends BaseService {
   private persistContextUsage(entry: AgentSessionRuntimeEntry, result: AgentSessionContextUsage['result']): void {
     if (!this.isCurrentEntry(entry)) return
     if (entry.contextUsageModel !== entry.modelId) return
+    if (result.status !== 'confirmed' && !isExplicitContextUsageInvalidation(result)) {
+      // Hover refreshes and live pushes can race a confirmed reading mid-turn (#26743): a transient
+      // unknown/unsupported/rejected must never clobber a confirmed value for the same model.
+      // Explicit invalidations (ACP model switch, Claude model-changed / compacted / reset, Pi
+      // Durable commit including automatic compaction) still clear it, and after an explicit
+      // invalidate the cache is empty so a first unknown is still stored.
+      const cached = application.get('CacheService').getShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
+      if (cached?.result?.status === 'confirmed') {
+        if (!cached.modelId || cached.modelId === entry.modelId) return
+      }
+    }
     application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), {
       modelId: entry.modelId,
       sessionId: entry.sessionId,
