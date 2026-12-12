@@ -266,6 +266,7 @@ function GatewayModels({ theme, settingsLayout }: { theme?: ThemeMode; settingsL
                   <ModelListRow
                     model={model}
                     detail={owned_by}
+                    identifier={id}
                     className={cn(
                       'relative h-full px-4 after:pointer-events-none after:absolute after:inset-x-4 after:bottom-0 after:border-b after:border-border-subtle',
                       settingsLayout && 'px-0 after:inset-x-0 after:border-border/70'
