@@ -126,6 +126,15 @@ function materialize(tools, platformKey, cacheRoot, bundleDir) {
     // a published tree and must not replace the bundle.
     if (!isUpToDate(binaryPaths, null, packageVersion(tool, platformKey), treeRoot, pkg.tree)) continue
 
+    // Size and mtime cannot tell two reproducible builds apart, so a version
+    // change replaces the bundle's copy instead of linking over it.
+    const markerPath = path.join(bundleDir, tool.versionFile)
+    const bundledVersion = fs.existsSync(markerPath) ? fs.readFileSync(markerPath, 'utf8').trim() : null
+    if (bundledVersion !== packageVersion(tool, platformKey)) {
+      if (pkg.dir) fs.rmSync(path.join(bundleDir, pkg.dir), { recursive: true, force: true })
+      else for (const binary of pkg.binaries) fs.rmSync(path.join(bundleDir, binary), { force: true })
+    }
+
     if (pkg.dir) linkTree(path.join(versionDir, pkg.dir), path.join(bundleDir, pkg.dir), stats)
     else for (const binary of pkg.binaries) linkFile(path.join(versionDir, binary), path.join(bundleDir, binary), stats)
 

@@ -668,6 +668,43 @@ describe('materialize – assembling the bundle from the shared cache', () => {
     expect(fs.existsSync(path.join(bundle, 'git', 'cmd', 'dropped.exe'))).toBe(false)
   })
 
+  it('replaces every tree file on a version change even when size and mtime match', () => {
+    const cache = makeTmpDir('dl-cache-')
+    const bundle = makeTmpDir('dl-bundle-')
+    const pkg = { dir: 'ffmpeg', binaries: ['ffmpeg/bin/ffmpeg'] }
+    const r2 = fakeTool('ffmpeg', 'ffmpeg-lgpl-v8.1.2-r2', pkg)
+    const r3 = fakeTool('ffmpeg', 'ffmpeg-lgpl-v8.1.3-r1', pkg)
+    const oldFiles = {
+      'ffmpeg/bin/ffmpeg': 'ffmpeg 8.1.2',
+      'ffmpeg/lib/libavformat.so.62': 'demuxer 8.1.2',
+      'ffmpeg/SOURCE.txt': 'source 8.1.2',
+      'ffmpeg/lib/only-in-r2.so': 'old'
+    }
+    const newFiles = {
+      'ffmpeg/bin/ffmpeg': 'ffmpeg 8.1.3',
+      'ffmpeg/lib/libavformat.so.62': 'demuxer 8.1.3',
+      'ffmpeg/SOURCE.txt': 'source 8.1.3'
+    }
+    // A reproducible build normalizes mtimes, and same-length version strings keep sizes equal.
+    const epoch = new Date('2026-01-01T00:00:00Z')
+    for (const [tool, files] of [
+      [r2, oldFiles],
+      [r3, newFiles]
+    ] as const) {
+      const dir = seedCache(cache, tool, files)
+      for (const rel of Object.keys(files)) fs.utimesSync(path.join(dir, rel), epoch, epoch)
+    }
+
+    materialize([r2], PLATFORM, cache, bundle)
+    materialize([r3], PLATFORM, cache, bundle)
+
+    for (const [rel, content] of Object.entries(newFiles)) {
+      expect(fs.readFileSync(path.join(bundle, rel), 'utf8')).toBe(content)
+    }
+    expect(fs.existsSync(path.join(bundle, 'ffmpeg', 'lib', 'only-in-r2.so'))).toBe(false)
+    expect(fs.readFileSync(path.join(bundle, '.ffmpeg-version'), 'utf8')).toBe('ffmpeg-lgpl-v8.1.3-r1')
+  })
+
   it('falls back to a real copy when hard-linking is unavailable, and settles down after', () => {
     const cache = makeTmpDir('dl-cache-')
     const bundle = makeTmpDir('dl-bundle-')
