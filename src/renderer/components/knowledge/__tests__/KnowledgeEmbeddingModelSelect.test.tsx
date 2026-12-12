@@ -137,8 +137,12 @@ describe('KnowledgeEmbeddingModelSelect', () => {
 
         await user.click(screen.getByRole('button', { name: /Choose embedding model/ }))
 
+        expect(await screen.findByRole('option', { name: /Qwen3 Embedding 0.6B/ })).toBeInTheDocument()
+        expect(screen.queryByRole('option', { name: /llama3/ })).not.toBeInTheDocument()
+
+        await user.click(screen.getByTestId('model-selector-group-provider-ollama'))
+
         expect(await screen.findByRole('option', { name: /acme-retriever:latest/ })).toBeInTheDocument()
-        expect(screen.getByRole('option', { name: /Qwen3 Embedding 0.6B/ })).toBeInTheDocument()
         expect(screen.queryByRole('option', { name: /llama3/ })).not.toBeInTheDocument()
         await user.click(screen.getByRole('option', { name: /acme-retriever:latest/ }))
 
