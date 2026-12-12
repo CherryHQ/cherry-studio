@@ -410,6 +410,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
                     id: 'oauth-personal',
                     name: 'Google',
                     ...(scenario === 'auth-terminal' ? { type: 'terminal', args: ['--login'] } : {}),
+                    ...(scenario === 'auth-terminal-invalid-env'
+                      ? { type: 'terminal', env: { 'BAD=KEY': 'value' } }
+                      : {}),
                     ...(scenario === 'auth-terminal-metadata'
                       ? {
                           type: 'terminal',

@@ -6,6 +6,7 @@ import {
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
+import { t } from '@main/i18n'
 import type { CliAuthCommandSpec } from '@main/services/localRuntime'
 import { mergeEnvironment } from '@main/utils/env'
 import {
@@ -78,7 +79,7 @@ export const logout = logoutLocalAcp
 export async function resolveTerminalAuth(config: LocalAgentConfiguration, methodId: string) {
   const { launch, method } = await resolveAcpTerminalAuth(config, methodId)
   if (method.env && Object.keys(method.env).some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) {
-    throw new Error('Unsupported terminal environment variable')
+    throw new Error(t('local_agent.auth.unsupported_terminal_environment_variable'))
   }
   const preset = config.presetId ? localCliPresetById.get(config.presetId) : undefined
   const policy = config.presetId ? acpPreset(config.presetId) : undefined

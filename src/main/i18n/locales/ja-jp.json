@@ -274,6 +274,7 @@
   "file_processing.errors.open_mineru_unreachable": "Open MinerU に接続できません。サーバーが起動しており、アドレスが正しいことを確認してください。",
   "file_processing.errors.pdf_page_limit_exceeded": "この PDF は、現在のドキュメント解析サービスの {{maxPages}} ページ制限を超えています。PDF を手動で分割してから、もう一度追加してください。",
   "knowledge.source.invalid_url": "http:// または https:// で始まる有効な URL を入力してください。",
+  "local_agent.auth.unsupported_terminal_environment_variable": "サポートされていないターミナル環境変数です",
   "local_agent.configuration_required": "エージェントのターミナルでモデルと API キーを設定してから、再試行してください。",
   "local_agent.host_required": "{{agent}} を使用するには {{host}} をインストールし、PATH に含める必要があります。",
   "local_agent.host_required_with_env": "{{agent}} を使用するには {{host}} をインストール（または {{envVar}} で指定）する必要があります。",

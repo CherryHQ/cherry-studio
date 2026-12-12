@@ -274,6 +274,7 @@
   "file_processing.errors.open_mineru_unreachable": "Impossibile connettersi a Open MinerU. Verifica che il server sia in esecuzione e che l'indirizzo sia corretto.",
   "file_processing.errors.pdf_page_limit_exceeded": "Questo PDF supera il limite di {{maxPages}} pagine del servizio attuale di analisi dei documenti. Dividi manualmente il PDF, quindi aggiungilo di nuovo.",
   "knowledge.source.invalid_url": "Inserisci un URL valido che inizi con http:// o https://.",
+  "local_agent.auth.unsupported_terminal_environment_variable": "Variabile d’ambiente del terminale non supportata",
   "local_agent.configuration_required": "Configura un modello e una chiave API nel terminale dell’agente, quindi riprova.",
   "local_agent.host_required": "{{agent}} richiede che {{host}} sia installato e disponibile in PATH.",
   "local_agent.host_required_with_env": "{{agent}} richiede che {{host}} sia installato (o configurato tramite {{envVar}}).",
