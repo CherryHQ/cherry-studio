@@ -6442,6 +6442,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.help": "/images/generations에 사용됩니다. 비워 두면 기본 채팅 엔드포인트의 기본 URL을 사용합니다",
   "settings.provider.image_endpoints.image_generation_base_url.label": "이미지 생성 기본 URL",
   "settings.provider.logo_upload_failed": "선택한 이미지를 처리하지 못했습니다",
+  "settings.provider.more_actions": "{{name}}의 추가 작업",
   "settings.provider.more_endpoints.add": "엔드포인트 추가",
   "settings.provider.more_endpoints.anthropic": "Anthropic",
   "settings.provider.more_endpoints.gemini": "Gemini",

@@ -6442,6 +6442,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.help": "Verwendet für /images/generations; leer lassen, um die standardmäßige Chat-Endpunkt-Basis-URL zu verwenden",
   "settings.provider.image_endpoints.image_generation_base_url.label": "Basis-URL für Bildgenerierung",
   "settings.provider.logo_upload_failed": "Verarbeitung des ausgewählten Bildes fehlgeschlagen",
+  "settings.provider.more_actions": "Weitere Aktionen für {{name}}",
   "settings.provider.more_endpoints.add": "Endpunkt hinzufügen",
   "settings.provider.more_endpoints.anthropic": "Anthropic Nachrichten",
   "settings.provider.more_endpoints.gemini": "Google Gemini",

@@ -6540,6 +6540,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.help": "Используется для /images/generations; оставьте пустым, чтобы использовать базовый URL конечной точки чата по умолчанию",
   "settings.provider.image_endpoints.image_generation_base_url.label": "Базовый URL генерации изображений",
   "settings.provider.logo_upload_failed": "Не удалось обработать выбранное изображение",
+  "settings.provider.more_actions": "Другие действия для {{name}}",
   "settings.provider.more_endpoints.add": "Добавить конечную точку",
   "settings.provider.more_endpoints.anthropic": "Сообщения Anthropic",
   "settings.provider.more_endpoints.gemini": "Google Gemini",

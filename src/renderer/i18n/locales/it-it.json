@@ -6442,6 +6442,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.help": "Usato per /images/generations; lascia vuoto per usare l'URL di base dell'endpoint di conversazione predefinito",
   "settings.provider.image_endpoints.image_generation_base_url.label": "URL di base per la generazione di immagini",
   "settings.provider.logo_upload_failed": "Impossibile elaborare l'immagine selezionata",
+  "settings.provider.more_actions": "Altre azioni per {{name}}",
   "settings.provider.more_endpoints.add": "Aggiungi endpoint",
   "settings.provider.more_endpoints.anthropic": "Anthropic",
   "settings.provider.more_endpoints.gemini": "Gemini",

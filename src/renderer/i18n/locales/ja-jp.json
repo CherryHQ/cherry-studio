@@ -6442,6 +6442,7 @@
   "settings.provider.image_endpoints.image_generation_base_url.help": "/images/generations用; デフォルトのチャットエンドポイントのBase URLを使用する場合は空白にしてください",
   "settings.provider.image_endpoints.image_generation_base_url.label": "画像生成ベースURL",
   "settings.provider.logo_upload_failed": "選択した画像を処理できませんでした",
+  "settings.provider.more_actions": "{{name}} のその他の操作",
   "settings.provider.more_endpoints.add": "エンドポイントを追加",
   "settings.provider.more_endpoints.anthropic": "Anthropic メッセージ",
   "settings.provider.more_endpoints.gemini": "Google Gemini",
