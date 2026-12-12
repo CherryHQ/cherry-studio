@@ -42,8 +42,8 @@ it('keeps unknown tasks visible and separates workflows and shell tasks from sub
   expect(screen.queryByRole('region', { name: 'agent.right_pane.info.artifacts' })).toBeNull()
 })
 
-// Catches completed work burying live or failing tasks while keeping all tasks in one flat status-ordered list.
-it('orders running, failed and pending tasks before finished tasks without a nested disclosure', () => {
+// Catches completed work burying live or failing tasks while keeping finished tasks behind a disclosure.
+it('orders running, failed and pending tasks first and keeps finished tasks behind disclosure', () => {
   render(
     <AgentSessionDetailsSections
       onOpenFlow={() => {}}
@@ -56,15 +56,19 @@ it('orders running, failed and pending tasks before finished tasks without a nes
       ])}
     />
   )
-  const tasks = screen.getAllByRole('button', { name: /review/ })
-  expect(tasks.map((task) => task.textContent)).toEqual([
+  expect(screen.getAllByRole('button', { name: /review/ }).map((task) => task.textContent)).toEqual([
+    'Running reviewsubagent',
+    'Failed reviewsubagent',
+    'Pending reviewsubagent'
+  ])
+  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
+  expect(screen.getAllByRole('button', { name: /review/ }).map((task) => task.textContent)).toEqual([
     'Running reviewsubagent',
     'Failed reviewsubagent',
     'Pending reviewsubagent',
     'Completed reviewsubagent',
     'Stopped reviewsubagent'
   ])
-  expect(screen.queryByRole('button', { name: /agent.right_pane.info.finished_tasks/ })).toBeNull()
 })
 
 it('shows distinct subagent summaries without duplicating primary titles', () => {
@@ -88,7 +92,7 @@ it('shows distinct subagent summaries without duplicating primary titles', () =>
       ])}
     />
   )
-  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
+  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
   expect(screen.getAllByText('Same text')).toHaveLength(1)
   expect(screen.getByText('Found 3 protocol gaps')).toBeInTheDocument()
 })
@@ -125,7 +129,6 @@ describe('runtime-owned task settlement', () => {
       canStop: true
     }
     render(<AgentSessionDetailsSections sessionId="session" status={status([unstoppable, stoppable])} />)
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
     expect(screen.getByText('Read-only child')).toBeInTheDocument()
     expect(screen.getByText('Cancellable child')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toHaveLength(1)

@@ -33,7 +33,8 @@ async function runTurnObserverHook<TInput>(
   label: string
 ): Promise<void> {
   const registry = application.getExisting('PluginRegistryService')
-  const hooks = registry?.getHooks?.()
+  if (!registry) return
+  const hooks = registry.getHooks?.()
   if (!hooks || typeof hooks.runObserver !== 'function') return
 
   await hooks.runObserver(

@@ -193,7 +193,7 @@ export interface AgentHostCapabilities {
   /**
    * Opens the host permanent-deletion confirmation for an embedded session,
    * including risk inspection and removal of any bound isolated workspace
-   * environment (e.g. Git Worktree). Resolves `true` if deleted.
+   * environment. Resolves `true` if deleted.
    */
   deleteSessionWithCleanup?(sessionId: string): Promise<boolean>
   readonly EmbeddedChat: ComponentType<EmbeddedAgentChatProps>

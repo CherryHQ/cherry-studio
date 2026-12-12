@@ -135,19 +135,21 @@ const workspace = {
   updatedAt: timestamp
 }
 
+const baseSession: NonNullable<AgentConversationBootstrap['session']> = {
+  id: 'session-1',
+  agentId: 'agent-1',
+  name: 'Workspace conversation',
+  isNameManuallyEdited: false,
+  workspaceId: workspace.id,
+  workspace,
+  orderKey: 'a0',
+  lastActivityAt: timestamp,
+  createdAt: timestamp,
+  updatedAt: timestamp
+}
+
 const bootstrap: AgentConversationBootstrap = {
-  session: {
-    id: 'session-1',
-    agentId: 'agent-1',
-    name: 'Workspace conversation',
-    isNameManuallyEdited: false,
-    workspaceId: workspace.id,
-    workspace,
-    orderKey: 'a0',
-    lastActivityAt: timestamp,
-    createdAt: timestamp,
-    updatedAt: timestamp
-  },
+  session: baseSession,
   sessionLoading: false,
   sessionSource: 'query',
   resources: {
@@ -335,7 +337,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
 
     const nextBootstrap: AgentConversationBootstrap = {
       ...bootstrap,
-      session: { ...bootstrap.session, id: 'session-2', name: 'Other session' }
+      session: { ...baseSession, id: 'session-2', name: 'Other session' }
     }
     rerender(
       <AgentChat
@@ -346,7 +348,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       />
     )
 
-    resolveCreate?.({ ...bootstrap.session, environmentId: 'env-1' })
+    resolveCreate?.({ ...baseSession, environmentId: 'env-1' })
     expect(await pending).toBe(false)
     expect(onEnvironmentSessionUpdated).not.toHaveBeenCalled()
     expect(mocks.sendMessage).not.toHaveBeenCalled()

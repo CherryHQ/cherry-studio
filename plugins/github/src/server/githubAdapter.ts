@@ -2041,7 +2041,8 @@ export function createGhCliGitHubAdapter(
       }
     }
 
-    const host = repo.remote.host
+    const remote = repo.remote
+    const host = remote.host
     const auth = await cachedReadAuthStatus(host, ghExecutablePath, signal)
 
     let pr: PullRequestSummary | null = null
@@ -2054,7 +2055,7 @@ export function createGhCliGitHubAdapter(
             'view',
             prNumber !== undefined ? String(prNumber) : currentBranch,
             '-R',
-            formatRepoSpec(repo.remote),
+            formatRepoSpec(remote),
             '--json',
             'number,title,state,isDraft,url,headRefName,baseRefName,reviewDecision,statusCheckRollup'
           ],

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import type { CallOptions, PluginStorageHandle, ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
+import type { CallOptions } from '@cherrystudio/plugin-sdk'
+import type { PluginStorageHandle, ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
 import type { AgentTurnAfterInput, AgentTurnBeforeInput } from '@cherrystudio/plugin-sdk/server/agent'
 
 import type { VcsProvider } from '../contract'

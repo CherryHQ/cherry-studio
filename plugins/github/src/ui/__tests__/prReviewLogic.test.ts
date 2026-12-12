@@ -198,8 +198,10 @@ describe('countUnresolvedThreadsByFile', () => {
     id,
     path,
     line: 10,
+    startLine: null,
     side: 'RIGHT' as const,
     isResolved,
+    isOutdated: false,
     comments: []
   })
 

@@ -44,10 +44,10 @@ describe('pluginTurnHooks', () => {
       defineServerPlugin({
         id: 'fixture.turn-failing',
         setup: (ctx) => {
-          ctx.hooks.tap(agentTurnBeforeHook, () => {
+          ctx.hooks.tap(agentTurnBeforeHook, async () => {
             throw new Error('before boom')
           })
-          ctx.hooks.tap(agentTurnAfterHook, () => {
+          ctx.hooks.tap(agentTurnAfterHook, async () => {
             throw new Error('after boom')
           })
         }
@@ -59,10 +59,10 @@ describe('pluginTurnHooks', () => {
       defineServerPlugin({
         id: 'fixture.turn-ok',
         setup: (ctx) => {
-          ctx.hooks.tap(agentTurnBeforeHook, (input) => {
+          ctx.hooks.tap(agentTurnBeforeHook, async (input) => {
             beforeSeen.push(input)
           })
-          ctx.hooks.tap(agentTurnAfterHook, (input) => {
+          ctx.hooks.tap(agentTurnAfterHook, async (input) => {
             afterSeen.push(input)
           })
         }

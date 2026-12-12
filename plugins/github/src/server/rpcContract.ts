@@ -19,7 +19,9 @@ export const GhAuthStatusSchema = z.object({
 export type GhAuthStatus = z.infer<typeof GhAuthStatusSchema>
 
 export const PullRequestStateSchema = z.enum(['OPEN', 'CLOSED', 'MERGED'])
+export type PullRequestState = z.infer<typeof PullRequestStateSchema>
 export const ReviewDecisionSchema = z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable()
+export type ReviewDecision = z.infer<typeof ReviewDecisionSchema>
 export const CheckConclusionSchema = z.enum(['SUCCESS', 'FAILURE', 'PENDING', 'SKIPPED', 'CANCELLED', 'NEUTRAL'])
 
 export const AccountPrCategorySchema = z.enum(['authored', 'review_requested', 'assigned', 'mentioned', 'other'])
