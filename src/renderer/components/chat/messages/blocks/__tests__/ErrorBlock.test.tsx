@@ -169,6 +169,8 @@ describe('ErrorBlock', () => {
 
   it('shows a Pi internal gateway routing refusal instead of stream interruption guidance', () => {
     const detail = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
     render(
       <ErrorBlock
         partId="part-1"
@@ -181,6 +183,35 @@ describe('ErrorBlock', () => {
     expect(screen.getByText(detail)).toBeInTheDocument()
     expect(screen.queryByText('error.diagnosis.stream')).not.toBeInTheDocument()
     expect(screen.queryByText('error.diagnosis.network')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+    expect(navigateErrorTarget).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'Provider "deepseek" cannot be routed through the internal gateway for pi agents',
+    'unsupported request parameter'
+  ])('shows bad request guidance and provider settings for a serialized HTTP 400: %s', async (providerMessage) => {
+    const user = userEvent.setup()
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    const error = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { type: 'invalid_request_error', message: providerMessage } })
+      })
+    )
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText('error.diagnosis.bad_request')).toBeVisible()
+    expect(screen.getByText(providerMessage, { exact: false })).toBeVisible()
+    const settingsButton = screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })
+    expect(settingsButton).toBeVisible()
+    await user.click(settingsButton)
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
   })
 
   it.each([false, true])('gates model requests on privacy and a user click (data collection: %s)', async (enabled) => {
