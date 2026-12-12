@@ -5,8 +5,9 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Total icons: 177
  */
+import { AistupidlevelIcon } from './aistupidlevel/aistupidlevel'
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
 import { Ai302Icon } from './302ai'
@@ -195,6 +196,7 @@ export const PROVIDER_ICON_CATALOG = {
   ai21: Ai21Icon,
   aihubmix: AihubmixIcon,
   aionlabs: AionlabsIcon,
+  aistupidlevel: AistupidlevelIcon,
   alayanew: AlayanewIcon,
   allenai: AllenaiIcon,
   'ant-afu': AntAfuIcon,

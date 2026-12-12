@@ -914,6 +914,33 @@
     },
     {
       "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "AI Stupid Level - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://aistupidlevel.info/v1",
+          "modelsApiUrls": {
+            "default": "https://aistupidlevel.info/v1/models"
+          },
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        }
+      },
+      "id": "aistupidlevel",
+      "metadata": {
+        "website": {
+          "apiKey": "https://aistupidlevel.info/router/keys",
+          "docs": "https://aistupidlevel.info/router/docs",
+          "models": "https://aistupidlevel.info/router/docs#strategies",
+          "official": "https://aistupidlevel.info"
+        }
+      },
+      "name": "AI Stupid Level"
+    },
+    {
+      "availableInEditions": ["global"],
       "defaultChatEndpoint": "anthropic-messages",
       "description": "Anthropic - AI model provider",
       "endpointConfigs": {
@@ -3001,5 +3028,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "d0e08bd28cc0c938"
 }
