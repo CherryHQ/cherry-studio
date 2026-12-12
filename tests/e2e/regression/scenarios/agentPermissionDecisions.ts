@@ -57,12 +57,13 @@ export async function agentPermissionDecisions(app: RegressionApp, page: Page, t
     expect(existsSync(output), 'The pending write must not execute before approval').toBe(false)
   }
   const expandProcess = async () => {
-    const process = messages.last().getByTestId('completed-process-trigger')
+    const reply = messages.last()
+    const process = reply.getByTestId('completed-process-trigger')
     await expect(process).toBeVisible({ timeout: 90_000 })
     if ((await process.getAttribute('aria-expanded')) !== 'true') await process.click()
-    const tools = messages.last().getByTestId('child-tool-group').getByRole('button').first()
-    await expect(tools).toBeVisible()
-    if ((await tools.getAttribute('aria-expanded')) !== 'true') await tools.click()
+    const toolHistory = reply.getByTestId('tool-history-content')
+    await expect(toolHistory.getByText('qa-permission.txt', { exact: true }).first()).toBeVisible()
+    return toolHistory
   }
   try {
     await send()
@@ -70,9 +71,12 @@ export async function agentPermissionDecisions(app: RegressionApp, page: Page, t
     await view.getByRole('button', { name: /^Deny/ }).click()
     await expect(preview).toBeHidden()
     await expect(pause).toBeHidden({ timeout: 90_000 })
-    await expandProcess()
+    const deniedHistory = await expandProcess()
     await expect
-      .soft(view.getByText('Denied', { exact: true }), 'The denied tool card must preserve the rejection decision')
+      .soft(
+        deniedHistory.getByText('Denied', { exact: true }),
+        'The denied tool card must preserve the rejection decision'
+      )
       .toBeVisible({ timeout: 1_000 })
     expect(existsSync(output), 'Denied write must leave no file after the turn finishes').toBe(false)
     await screenshot('MP-51 denied tool and absent file')
