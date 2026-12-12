@@ -13,4 +13,9 @@ export type { NativeFileSupport } from './params/nativeFileSupport'
 export { buildApiKeyFallbackModels } from './retry/buildApiKeyFallbackModels'
 export { buildFallbackModels } from './retry/buildFallbackModels'
 export { createRetryableWrap } from './retry/createRetryableWrap'
-export { planModelTransportRetry, readRetryPolicy, resolveModelRetryPolicy } from './retry/retryPolicy'
+export {
+  planModelTransportRetry,
+  readImageMaxRetries,
+  readRetryPolicy,
+  resolveModelRetryPolicy
+} from './retry/retryPolicy'
