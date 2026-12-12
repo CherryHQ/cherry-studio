@@ -64,8 +64,7 @@ export async function mcpSettingsPage(app: RegressionApp, page: Page, testInfo: 
     await selectSidebarApp(page, 'Settings')
     const mcpEntry = page
       .locator('[data-ui~="settings.navigation"]:visible')
-      .getByRole('button')
-      .filter({ hasText: /^MCP$/ })
+      .getByRole('button', { name: /(^|\s)MCP$/ })
     await expect(mcpEntry).toBeVisible()
     await mcpEntry.click()
     const content = page.locator('[data-ui~="settings.content"]:visible')
