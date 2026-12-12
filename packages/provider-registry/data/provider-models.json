@@ -45500,6 +45500,35 @@
       "providerId": "tokenhub"
     },
     {
+      "apiModelId": "huihui-ai/huihui-qwen3.8-27b-abliterated",
+      "capabilities": {
+        "force": ["reasoning", "function-call", "structured-output"]
+      },
+      "description": "Uncensored abliterated Qwen3.8 27B (FP8) served on dedicated bare-metal GPUs with 128K context, reasoning, tool calling, structured outputs, and Zero Data Retention.",
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "huihui-qwen3-8-27b-abliterated",
+      "name": "Huihui Qwen3.8 27B Abliterated",
+      "ownedBy": "huihui-ai",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.125
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.25
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2
+        }
+      },
+      "providerId": "trueopen"
+    },
+    {
       "apiModelId": "claude-fable-5@default",
       "modelId": "claude-fable-5",
       "pricing": {
@@ -47135,5 +47164,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "db1fbf9f17ad7457"
+  "version": "f882d3ab8b9755e1"
 }

@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { resolveIconRef, resolveModelIconRef, resolveModelToProviderIconRef, resolveProviderIconRef } from '../registry'
 
 describe('resolveProviderIconRef', () => {
+  it('resolves the TrueOpen.AI provider icon', () => {
+    expect(resolveProviderIconRef('trueopen')).toEqual(expect.objectContaining({ kind: 'provider', key: 'trueopen' }))
+  })
+
   it('resolves the Rapid-MLX provider icon', () => {
     expect(resolveProviderIconRef('rapid-mlx')).toEqual(expect.objectContaining({ kind: 'provider', key: 'rapid-mlx' }))
   })

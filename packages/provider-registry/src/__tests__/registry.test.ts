@@ -49,6 +49,40 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships TrueOpen.AI as an OpenAI-compatible provider with default Huihui Qwen3.8 27B model', () => {
+    const registry = createRegistry(bundledCatalog)
+    const provider = registry.findProvider('trueopen')
+
+    expect(provider).toMatchObject({
+      name: 'TrueOpen.AI',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://llm.trueopen.ai/v1',
+          modelsApiUrls: { default: 'https://llm.trueopen.ai/v1/models' },
+          reasoningFormat: { type: 'openai-chat' }
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://platform.trueopen.ai/keys',
+          docs: 'https://platform.trueopen.ai/guides',
+          models: 'https://platform.trueopen.ai/pricing',
+          official: 'https://platform.trueopen.ai'
+        }
+      }
+    })
+
+    expect(registry.findOverride('trueopen', 'huihui-ai/huihui-qwen3.8-27b-abliterated')).toMatchObject({
+      apiModelId: 'huihui-ai/huihui-qwen3.8-27b-abliterated',
+      modelId: 'huihui-qwen3-8-27b-abliterated',
+      name: 'Huihui Qwen3.8 27B Abliterated',
+      limits: { contextWindow: 131072, maxOutputTokens: 32768 }
+    })
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 
