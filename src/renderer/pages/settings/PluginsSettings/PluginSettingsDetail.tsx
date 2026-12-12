@@ -714,6 +714,7 @@ export function PluginSettingsDetail({
           if (!open && !clearingData) setConfirmClearDataOpen(false)
         }}
         destructive
+        contentClassName="wrap-anywhere"
         title={t('settings.plugins.clearDataConfirmTitle', { name: title })}
         description={t('settings.plugins.clearDataConfirmDescription', { name: title })}
         confirmText={t('settings.plugins.clearData')}
