@@ -1,3 +1,4 @@
+import type * as FsPromises from 'node:fs/promises'
 import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,6 +20,11 @@ const mocks = vi.hoisted(() => ({
   checkSkillRuntimeDependencies: vi.fn<() => Promise<{ deny?: string; warning?: string }>>(),
   evaluateUserDataSqliteGuard: vi.fn<() => Promise<{ ruleId: 'user-data-sqlite-write'; reason: string } | undefined>>()
 }))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>()
+  return { ...actual, open: vi.fn(actual.open) }
+})
 
 vi.mock('../skillDependencies', () => ({
   SKILL_TOOL_NAME: 'Skill',
@@ -281,6 +287,123 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       await expect(
         evaluate(makeCtx({ toolName: 'Read', input: { file_path: '/ws/src/Game.cs' }, supportsImages: false }))
       ).resolves.toBeUndefined()
+    })
+  })
+
+  describe('undecodable-image-read', () => {
+    let cwd: string
+
+    beforeAll(async () => {
+      const sharp = (await import('sharp')).default
+      const fsp = await import('node:fs/promises')
+      cwd = await mkdtemp(path.join(os.tmpdir(), 'guard-image-'))
+      const png = await sharp({ create: { width: 120, height: 50, channels: 3, background: '#0c8' } })
+        .png()
+        .toBuffer()
+      await fsp.writeFile(path.join(cwd, 'ok.png'), png)
+      // Keeps the signature and IHDR, so the CLI's header fallback would embed it raw.
+      await fsp.writeFile(path.join(cwd, 'broken.png'), png.subarray(0, Math.floor(png.length / 2)))
+      // The CLI sniffs extensionless files by signature, so these reach the same image path.
+      await fsp.writeFile(path.join(cwd, 'ok'), png)
+      await fsp.writeFile(path.join(cwd, 'broken'), png.subarray(0, Math.floor(png.length / 2)))
+      await fsp.writeFile(path.join(cwd, 'Makefile'), 'all:\n\techo ok\n')
+    })
+
+    afterAll(async () => {
+      await rm(cwd, { recursive: true, force: true })
+    })
+
+    const readCtx = (file: string, overrides: Partial<ToolGuardContext> = {}) =>
+      makeCtx({ toolName: 'Read', cwd, agentDataPath: cwd, input: { file_path: path.join(cwd, file) }, ...overrides })
+
+    it.each(['default', 'bypassPermissions'] as const)('denies a truncated image under %s', async (mode) => {
+      const decision = await evaluate(readCtx('broken.png', { permissionMode: mode, supportsImages: true }))
+      expect(decision?.ruleId).toBe('undecodable-image-read')
+      expect(decision?.effect).toBe('deny')
+    })
+
+    it('denies a truncated extensionless image', async () => {
+      const decision = await evaluate(readCtx('broken', { supportsImages: true }))
+      expect(decision?.ruleId).toBe('undecodable-image-read')
+    })
+
+    it.each(['ok.png', 'ok', 'Makefile', 'missing.png', 'missing'])('allows %s', async (file) => {
+      await expect(evaluate(readCtx(file, { supportsImages: true }))).resolves.toBeUndefined()
+    })
+
+    it.each([' ', '\u202f'])('validates the CLI alternate screenshot name (%j)', async (space) => {
+      const fsp = await import('node:fs/promises')
+      const other = space === ' ' ? '\u202f' : ' '
+      const actual = `Screenshot 7.30${other}AM.png`
+      await fsp.copyFile(path.join(cwd, 'broken.png'), path.join(cwd, actual))
+      try {
+        expect((await evaluate(readCtx(`Screenshot 7.30${space}AM.png`, { supportsImages: true })))?.effect).toBe(
+          'deny'
+        )
+      } finally {
+        await fsp.rm(path.join(cwd, actual))
+      }
+    })
+
+    it('does not substitute an alternate when the requested file exists', async () => {
+      const fsp = await import('node:fs/promises')
+      await fsp.copyFile(path.join(cwd, 'ok.png'), path.join(cwd, 'Original AM.png'))
+      await fsp.copyFile(path.join(cwd, 'broken.png'), path.join(cwd, 'Original\u202fAM.png'))
+      await expect(evaluate(readCtx('Original AM.png', { supportsImages: true }))).resolves.toBeUndefined()
+    })
+
+    it('rejects oversized sparse images without reading or decoding them', async () => {
+      const fsp = await import('node:fs/promises')
+      const file = path.join(cwd, 'oversized.png')
+      const handle = await fsp.open(file, 'w')
+      await handle.truncate(128 * 1024 * 1024 + 1)
+      await handle.close()
+      const opened = await fsp.open(file, 'r')
+      const readSpy = vi.spyOn(opened, 'read')
+      vi.mocked(fsp.open).mockResolvedValueOnce(opened)
+      try {
+        const decision = await evaluate(readCtx('oversized.png', { supportsImages: true }))
+        expect(decision?.effect).toBe('deny')
+        expect(readSpy).not.toHaveBeenCalled()
+        expect(opened.fd).toBe(-1)
+      } finally {
+        readSpy.mockRestore()
+      }
+    })
+
+    it('stops bounded reads when cancellation arrives mid-read', async () => {
+      const fsp = await import('node:fs/promises')
+      const abort = new AbortController()
+      const opened = await fsp.open(path.join(cwd, 'broken.png'), 'r')
+      const actualRead = opened.read.bind(opened)
+      const readSpy = vi.spyOn(opened, 'read').mockImplementation(async (...args: Parameters<typeof actualRead>) => {
+        const result = await actualRead(...args)
+        abort.abort()
+        return result
+      })
+      vi.mocked(fsp.open).mockResolvedValueOnce(opened)
+      try {
+        await expect(
+          evaluate(readCtx('broken.png', { supportsImages: true, signal: abort.signal }))
+        ).resolves.toBeUndefined()
+        expect(readSpy).toHaveBeenCalledTimes(1)
+        expect(opened.fd).toBe(-1)
+      } finally {
+        readSpy.mockRestore()
+      }
+    })
+
+    it('skips validation when the tool was already cancelled', async () => {
+      const abort = new AbortController()
+      abort.abort()
+      await expect(
+        evaluate(readCtx('broken.png', { supportsImages: true, signal: abort.signal }))
+      ).resolves.toBeUndefined()
+    })
+
+    it('leaves text-only models to unsupported-image-read', async () => {
+      const decision = await evaluate(readCtx('broken.png', { supportsImages: false }))
+      expect(decision?.ruleId).toBe('unsupported-image-read')
     })
   })
 
