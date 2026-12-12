@@ -17,7 +17,8 @@ const providerState = vi.hoisted(() => ({
     toggleAuthorProfile?: () => void
   },
   selection: undefined as { isMultiSelectMode: boolean; selectedMessageIds: string[] } | undefined,
-  meta: {} as Partial<MessageListMeta>
+  meta: {} as Partial<MessageListMeta>,
+  hideUserChrome: false
 }))
 
 vi.mock('@cherrystudio/ui', async (original) => {
@@ -77,7 +78,9 @@ vi.mock('../../MessageListProvider', () => ({
   useMessageRenderConfig: () => ({
     ...defaultMessageRenderConfig,
     userName: 'User',
-    messageStyle: 'plain'
+    messageStyle: 'plain',
+    showUserAvatar: !providerState.hideUserChrome,
+    showUserTimestamp: !providerState.hideUserChrome
   })
 }))
 
@@ -91,7 +94,7 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-const createMessage = (role: 'assistant' | 'user' = 'assistant', extra: Record<string, unknown> = {}) =>
+const createMessage = (role: 'assistant' | 'user' | 'system' = 'assistant', extra: Record<string, unknown> = {}) =>
   ({
     id: 'message-1',
     role,
@@ -105,6 +108,14 @@ describe('MessageHeader', () => {
     providerState.actions = {}
     providerState.selection = undefined
     providerState.meta = {}
+    providerState.hideUserChrome = false
+  })
+
+  it('keeps the system header avatar and timestamp when user chrome is hidden', () => {
+    providerState.hideUserChrome = true
+    const { container } = render(<MessageHeader message={createMessage('system')} />)
+    expect(container.querySelector('.message-avatar')).toBeInTheDocument()
+    expect(container.querySelector('.message-header-info-wrap')).toHaveTextContent(/\d{2}\/\d{2} \d{2}:\d{2}/)
   })
 
   it('keeps the body DOM and focus when the Run identity slot becomes visible', () => {

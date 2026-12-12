@@ -404,6 +404,9 @@ const UserBubbleMessage = ({
   isEditing: boolean
 }) => {
   const config = useMessageRenderConfig() ?? defaultMessageRenderConfig
+  const isUserMessage = message.role === 'user'
+  const showAvatar = !isUserMessage || config.showUserAvatar
+  const showTimestamp = !isUserMessage || config.showUserTimestamp
   const messageParts = useMessageParts(message.id)
   const { openFile, previewFile, previewInputFile } = useMessageListActions()
   const hoistNonImageFiles = !!(previewInputFile || previewFile || openFile)
@@ -411,7 +414,7 @@ const UserBubbleMessage = ({
 
   return (
     <div className="flex w-full flex-col items-end">
-      <MessageUserLayout>
+      <MessageUserLayout showAvatar={showAvatar}>
         {message.delivery && (
           <div className="mb-1 max-w-full">
             <AgentSessionDeliveryBadge delivery={message.delivery} />
@@ -453,10 +456,10 @@ const UserBubbleMessage = ({
         <div
           className={cn(
             'MessageFooter relative mt-1 flex min-h-6.5 max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary',
-            config.showUserAvatar ? 'mr-[30px] w-[calc(100%-30px)]' : 'w-full'
+            showAvatar ? 'mr-[30px] w-[calc(100%-30px)]' : 'w-full'
           )}>
           <div className={cn(USER_MESSAGE_FOOTER_ACTIONS_CLASS, 'justify-end')}>
-            {config.showUserTimestamp && (
+            {showTimestamp && (
               <span className="shrink-0">{dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>
             )}
             <MessageMenuBar

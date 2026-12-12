@@ -146,10 +146,13 @@ const MessageHeader: FC<Props> = memo(
     }, [authorName, displayModel, message.role, t, userName])
 
     const isAssistantMessage = message.role === 'assistant'
-    const showChromeAvatar = isAssistantMessage ? renderConfig.showAssistantAvatar : renderConfig.showUserAvatar
+    const isUserMessage = message.role === 'user'
+    const showChromeAvatar = isAssistantMessage
+      ? renderConfig.showAssistantAvatar
+      : !isUserMessage || renderConfig.showUserAvatar
     const showChromeTimestamp = isAssistantMessage
       ? renderConfig.showAssistantTimestamp
-      : renderConfig.showUserTimestamp
+      : !isUserMessage || renderConfig.showUserTimestamp
     const { provider: chromeProvider } = useProviderById(
       isAssistantMessage && renderConfig.showProviderName ? (displayModel?.provider ?? undefined) : undefined
     )
