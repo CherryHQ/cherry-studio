@@ -2510,6 +2510,8 @@
   "library.config.dialogs.create.auto.purpose_label": "Účel (volitelné)",
   "library.config.dialogs.create.auto.submit": "Vytvořit automaticky",
   "library.config.dialogs.create.avatar_aria": "Vyberte avatar",
+  "library.config.dialogs.create.avatar_cherry_ip": "Avatar",
+  "library.config.dialogs.create.avatar_emoji_tab": "Emoji",
   "library.config.dialogs.create.avatar_name_label": "Avatar a název",
   "library.config.dialogs.create.avatar_random": "Náhodný avatar",
   "library.config.dialogs.create.avatar_remove_image": "Odebrat obrázek",

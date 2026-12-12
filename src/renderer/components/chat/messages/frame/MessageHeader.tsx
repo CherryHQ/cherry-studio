@@ -184,9 +184,8 @@ const MessageHeader: FC<Props> = memo(
 
     const cherryState = useMemo(() => {
       if (!isAssistantMessage) return 'idle'
-      const parts = liveParts.length > 0 ? liveParts : message.parts
-      return deriveCherryIpStateFromMessage(message.status, parts, justCompleted, isTurnActive)
-    }, [isAssistantMessage, message.status, liveParts, message.parts, justCompleted, isTurnActive])
+      return deriveCherryIpStateFromMessage(message.status, liveParts, justCompleted, isTurnActive)
+    }, [isAssistantMessage, message.status, liveParts, justCompleted, isTurnActive])
     const delivery = message.delivery
     const hiddenContentHoverClass = isAssistantMessage
       ? 'group-hover/header:opacity-100'

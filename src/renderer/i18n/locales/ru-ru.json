@@ -2535,6 +2535,8 @@
   "library.config.dialogs.create.auto.purpose_label": "Назначение (необязательно)",
   "library.config.dialogs.create.auto.submit": "Создать автоматически",
   "library.config.dialogs.create.avatar_aria": "Выберите аватар",
+  "library.config.dialogs.create.avatar_cherry_ip": "Аватар",
+  "library.config.dialogs.create.avatar_emoji_tab": "Эмодзи",
   "library.config.dialogs.create.avatar_name_label": "Аватар и имя",
   "library.config.dialogs.create.avatar_random": "Случайный аватар",
   "library.config.dialogs.create.avatar_remove_image": "Удалить изображение",
