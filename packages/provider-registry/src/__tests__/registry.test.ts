@@ -22,6 +22,34 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships XiuAI as a keyed aggregator with OpenAI, Anthropic and Gemini endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('xiuai')
+
+    expect(provider).toMatchObject({
+      name: 'XiuAI',
+      availableInEditions: ['global', 'cn'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://router-api.xiu.ai/v1',
+          modelsApiUrls: { default: 'https://router-api.xiu.ai/v1/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://router-api.xiu.ai/v1' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://router-api.xiu.ai' },
+        'google-generate-content': { adapterFamily: 'google', baseUrl: 'https://router-api.xiu.ai' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://router.xiu.ai/console/api-keys',
+          docs: 'https://docs.xiu.ai/en/router/integrations/',
+          models: 'https://xiu.ai/pricing',
+          official: 'https://xiu.ai'
+        }
+      }
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
