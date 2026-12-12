@@ -13,6 +13,8 @@ import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl } from '@renderer/components/ModelSpeedControl'
 import { Navbar } from '@renderer/components/Navbar'
+import TranslateSettings from '@renderer/components/translate/TranslateSettings'
+import { useTranslateReasoningEffort } from '@renderer/components/translate/useTranslateReasoningEffort'
 import { detectLanguageOrUnknown, useDetectLang, useTranslate, useTranslateHistory } from '@renderer/hooks/translate'
 import { useDrag } from '@renderer/hooks/useDrag'
 import { useFileProcessingTask } from '@renderer/hooks/useFileProcessingTask'
@@ -27,7 +29,7 @@ import { exportContentToNotes } from '@renderer/services/ExportService'
 import { toast } from '@renderer/services/toast'
 import { type FileMetadata, isImageFileMetadata } from '@renderer/types/file'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { getFileExtension, isTextFile } from '@renderer/utils/file'
+import { getFileExtension, getFileMetadataByPath, isTextFile, readTextFile } from '@renderer/utils/file'
 import { getFilesFromDropEvent, getTextFromDropEvent } from '@renderer/utils/input'
 import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
@@ -52,6 +54,7 @@ import { MB } from '@shared/utils/constants'
 import { createFilePathHandle } from '@shared/utils/file'
 import { documentExts, imageExts, textExts } from '@shared/utils/file'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import TranslateHistoryList from './components/TranslateHistory'
 import TranslateInputPane from './components/TranslateInputPane'
@@ -64,9 +67,7 @@ import type {
   PdfTranslationOutput,
   PdfTranslationStatus
 } from './pdf/PdfTranslationView'
-import TranslateSettings from './TranslateSettings'
 import type { TranslationFiles } from './translationFiles'
-import { useTranslateReasoningEffort } from './useTranslateReasoningEffort'
 
 const PdfTranslationView = lazy(() => import('./pdf/PdfTranslationView'))
 
@@ -133,8 +134,10 @@ const useBabelDoc = (enabled: boolean) => {
 
 const getModelInitial = (model: SelectorModel) => model.name.trim().charAt(0) || 'M'
 
-const getTitleFromTranslationResult = (translationResult: string) =>
-  translationResult.trim().split(/\r?\n/, 1)[0].slice(0, TRANSLATION_RESULT_TITLE_MAX_LENGTH)
+const getTitleFromTranslationResult = (translationResult: string) => {
+  const firstLine = translationResult.trim().split(/\r?\n/, 1)[0]
+  return firstLine.slice(0, clampSurrogateBoundary(firstLine, TRANSLATION_RESULT_TITLE_MAX_LENGTH))
+}
 
 /**
  * Observes a single image OCR task and reports its terminal result.
@@ -222,8 +225,20 @@ const TranslatePage: FC = () => {
   const [translateOutput, setTranslateOutput] = useCache('translate.output')
   const [isDetecting, setIsDetecting] = useCache('translate.detecting')
 
-  // Every output write goes through smoothReset: a direct setTranslateOutput is replayed over by the queue's next frame.
-  const { reset: resetOutputStream, update: smoothUpdate } = useSmoothStream({ onUpdate: setTranslateOutput })
+  const {
+    translate: runTranslate,
+    isTranslating,
+    cancel
+  } = useTranslate({
+    loggerContext: 'TranslatePage',
+    onResponse: (text, isComplete) => smoothUpdate(text, isComplete)
+  })
+
+  const { reset: resetOutputStream, update: smoothUpdate } = useSmoothStream({
+    onUpdate: setTranslateOutput,
+    streamDone: !isTranslating,
+    initialText: translateOutput
+  })
   const [outputRevision, setOutputRevision] = useState(0)
   const smoothReset = useCallback(
     (text = '') => {
@@ -232,14 +247,6 @@ const TranslatePage: FC = () => {
     },
     [resetOutputStream]
   )
-  const {
-    translate: runTranslate,
-    isTranslating,
-    cancel
-  } = useTranslate({
-    loggerContext: 'TranslatePage',
-    onResponse: smoothUpdate
-  })
   const [inputCopied, setInputCopied] = useTemporaryValue(false, 2000)
   const [outputCopied, setOutputCopied] = useTemporaryValue(false, 2000)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -497,7 +504,9 @@ const TranslatePage: FC = () => {
     try {
       const cached = pdfTextCacheRef.current
       const extractedText =
-        cached?.filePath === pdfFile.path ? cached.text : await window.api.file.readExternal(pdfFile.path, true)
+        cached?.filePath === pdfFile.path
+          ? cached.text
+          : await ipcApi.request('file.extract_text', { path: AbsoluteFilePathSchema.parse(pdfFile.path) })
       if (pdfTextRequestIdRef.current !== requestId) return
       pdfTextCacheRef.current = { filePath: pdfFile.path, text: extractedText }
 
@@ -677,8 +686,8 @@ const TranslatePage: FC = () => {
 
         try {
           const result = isDocument
-            ? await window.api.file.readExternal(file.path, true)
-            : await window.api.fs.readText(file.path)
+            ? await ipcApi.request('file.extract_text', { path: AbsoluteFilePathSchema.parse(file.path) })
+            : await readTextFile(file.path, { detectEncoding: true })
           appendTranslateInput(result)
         } catch (error) {
           logger.error('Failed to read file.', error as Error)
@@ -841,9 +850,9 @@ const TranslatePage: FC = () => {
           const arrayBuffer = await file.arrayBuffer()
           const uint8Array = new Uint8Array(arrayBuffer)
           await window.api.file.write(tempFilePath, uint8Array)
-          selectedFile = await window.api.file.get(tempFilePath)
+          selectedFile = await getFileMetadataByPath(tempFilePath)
         } else {
-          selectedFile = await window.api.file.get(filePath)
+          selectedFile = await getFileMetadataByPath(filePath)
         }
 
         if (!selectedFile) {
@@ -943,6 +952,7 @@ const TranslatePage: FC = () => {
               value={selectedModelId}
               onSelect={handleModelIdSelect}
               filter={modelSelectorFilter}
+              forUtilityTask
               showTagFilter={false}
               showPinnedModels
               prioritizedProviderIds={PRIORITIZED_PROVIDER_IDS}

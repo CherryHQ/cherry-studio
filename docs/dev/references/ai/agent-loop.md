@@ -120,7 +120,7 @@ live topic is handled one level up by the stream manager: it persists and
 queues the steer, the current step loop yields cleanly, and a continuation
 answers the queued row — see [Stream Manager → Steering](./stream-manager.md#steering).
 
-Agent-session runtimes are different: a driver with `redirect` can inject the
+Agent-session runtimes are different: a driver with a bound steering operation can inject the
 follow-up at a runtime-native safe point; otherwise the host queues it on
 `pendingTurns` for the next turn —
 see [Agent Session Runtime](./agent-session-runtime.md#live-follow-up).
@@ -147,6 +147,13 @@ see [Agent Session Runtime](./agent-session-runtime.md#live-follow-up).
   `Agent` converts only that outcome into an explicit error. This avoids
   treating an approval pause as cap exhaustion. If a queued steer and the cap
   both trigger on one step, the clean steer yield takes precedence.
+- A streamed turn whose final step ends with `content-filter` and produced no
+  text or tool call is converted into `ContentFilterTerminalError`. Its
+  `finishReason` lets the renderer classify it as a content error, and the
+  stored execution failure record it as `content_filter`, instead of
+  persisting an empty success, and its `i18nKey` (`error.content_filtered`)
+  localizes the message. A filtered step that already streamed text still
+  finishes normally.
 - The writer is settled exactly once via the `then`/`catch` of the
   internal IIFE — listeners never see a half-closed stream.
 

@@ -6,9 +6,10 @@ export function hasUnwrappableLine(text: string): boolean {
   if (text.length <= SOFT_WRAP_MAX_LINE_LENGTH) return false
   for (let start = 0; start < text.length;) {
     const newline = text.indexOf('\n', start)
-    const end = newline < 0 ? text.length : newline
+    if (newline < 0) return text.length - start > SOFT_WRAP_MAX_LINE_LENGTH
+    const end = text[newline - 1] === '\r' ? newline - 1 : newline
     if (end - start > SOFT_WRAP_MAX_LINE_LENGTH) return true
-    start = end + 1
+    start = newline + 1
   }
   return false
 }

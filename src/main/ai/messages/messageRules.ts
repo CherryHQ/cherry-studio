@@ -11,6 +11,7 @@ import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, 
 
 import { withUserDenialFeedback } from '@shared/ai/toolDenialFeedback'
 
+import { isSignedGeminiWhitespace } from './geminiTextSignature'
 import { ALL_MEDIA, type MediaCapabilities, routeToolResultMedia, stripUnsupportedMedia } from './messageCapabilities'
 import { renderPersistedToolOutputs } from './persistedOutputRendering'
 
@@ -97,10 +98,29 @@ export function coalesceConsecutiveSameRole(messages: ModelMessage[]): ModelMess
  */
 export function ensureNonEmptyAssistantContent(messages: ModelMessage[]): ModelMessage[] {
   return messages.map((m) =>
-    m.role === 'assistant' && Array.isArray(m.content) && m.content.length === 0
+    m.role === 'assistant' &&
+    ((Array.isArray(m.content) && m.content.length === 0) ||
+      (typeof m.content === 'string' && m.content.trim().length === 0))
       ? { ...m, content: [{ type: 'text', text: '...' }] }
       : m
   )
+}
+
+/** Opaque provider replay state that makes an otherwise blank reasoning block meaningful on replay. */
+function hasOpaqueReasoningReplayState(metadata: Record<string, unknown> | undefined): boolean {
+  if (!metadata) return false
+  const anthropic = metadata.anthropic as Record<string, unknown> | undefined
+  if (typeof anthropic?.redactedData === 'string' && anthropic.redactedData.length > 0) return true
+  const openrouter = metadata.openrouter as Record<string, unknown> | undefined
+  if (Array.isArray(openrouter?.reasoning_details) && openrouter.reasoning_details.length > 0) return true
+  return Object.values(metadata).some((entry) => {
+    if (!entry || typeof entry !== 'object') return false
+    const record = entry as Record<string, unknown>
+    return (
+      (typeof record.reasoningEncryptedContent === 'string' && record.reasoningEncryptedContent.length > 0) ||
+      (typeof record.itemId === 'string' && record.itemId.length > 0)
+    )
+  })
 }
 
 /** Intersection of the provider rules: OpenAI `^[a-zA-Z0-9_-]{1,64}$`, Gemini's leading letter/underscore. */
@@ -339,7 +359,7 @@ export async function toModelMessages(
   caps?: MediaCapabilities,
   tools?: ToolSet,
   toolResultCaps?: MediaCapabilities,
-  preserveEmptyAnthropicThinking = false
+  options: { preserveEmptyAnthropicThinking?: boolean; preserveSignedGeminiWhitespace?: boolean } = {}
 ): Promise<ModelMessage[]> {
   const rendered = attributeUserDenialReasons(sanitizeDynamicToolNames(renderPersistedToolOutputs(messages), tools))
   const shaped = restoreLegacyToolStepBoundaries(
@@ -351,12 +371,17 @@ export async function toModelMessages(
   // blank-reasoning filter for other adapters, which can reject those blocks.
   const replayable = shaped.map((message) => {
     const parts = message.parts.filter((part) => {
-      if (message.role === 'assistant' && part.type === 'text') return part.text.trim().length > 0
+      if (message.role === 'assistant' && part.type === 'text') {
+        return (
+          part.text.trim().length > 0 ||
+          (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata))
+        )
+      }
       if (part.type !== 'reasoning' || part.text.trim().length > 0) return true
       return (
-        preserveEmptyAnthropicThinking ||
-        typeof part.providerMetadata?.cherry?.replayRouteId === 'string' ||
-        typeof part.providerMetadata?.anthropic?.signature !== 'string'
+        (options.preserveEmptyAnthropicThinking && !!part.providerMetadata?.anthropic?.signature) ||
+        (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata)) ||
+        hasOpaqueReasoningReplayState(part.providerMetadata)
       )
     })
     return parts.length === message.parts.length ? message : { ...message, parts }

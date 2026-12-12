@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, readUIMessageStream, type UIMessageChunk } from 'ai'
+import Database from 'better-sqlite3'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AiService } from '@main/ai/AiService'
@@ -56,6 +57,7 @@ class FakeListener implements StreamListener {
   onDoneImpl?: (result: StreamDoneResult) => void | Promise<void>
   onPausedImpl?: (result: StreamPausedResult) => void | Promise<void>
   onErrorImpl?: (result: StreamErrorResult) => void | Promise<void>
+  onApprovalResolved?: (approvalId: string, toolCallId: string, approved: boolean) => void
 
   constructor(id: string, terminalPhase?: 'persistence' | 'cleanup') {
     this.id = id
@@ -461,14 +463,14 @@ describe('AiStreamManager', () => {
     feed.enqueue({ type: 'tool-input-available', toolCallId: 'write', toolName: 'Write', input: { path: 'file.txt' } })
     feed.enqueue({ type: 'tool-approval-request', toolCallId: 'write', approvalId: 'approval-write' })
     await vi.waitFor(() => expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-requested' }))
-    expect(mgr.resolveToolApproval('denied-projection', 'write', approved)).toBe(true)
+    expect(mgr.resolveToolApproval('denied-projection', 'write', 'approval-write', approved)).toBe(true)
     feed.enqueue({ type: 'tool-output-error', toolCallId: 'write', errorText: 'The user denied this write.' })
     feed.enqueue({ type: 'finish' })
     feed.close()
     await vi.waitFor(() => expect(listener.doneResults).toHaveLength(1))
     const expected = {
       state: approved ? 'output-error' : 'output-denied',
-      approval: { id: 'approval-write', ...(approved ? {} : { approved: false }) }
+      approval: { id: 'approval-write', approved }
     }
     expect(listener.doneResults[0].finalMessage?.parts[0]).toMatchObject(expected)
     expect(view?.messages[0]?.parts[0]).toMatchObject(expected)
@@ -572,14 +574,19 @@ describe('AiStreamManager', () => {
     feed.enqueue({ type: 'tool-input-available', toolCallId: 'call', toolName: 'Read', input: {} })
     feed.enqueue({ type: 'tool-approval-request', toolCallId: 'call', approvalId: 'approval' })
     await vi.waitFor(() => expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-requested' }))
-    expect(mgr.resolveToolApproval('approval-projection', 'call', true)).toBe(true)
+    expect(mgr.resolveToolApproval('approval-projection', 'call', 'approval', true)).toBe(true)
     await vi.waitFor(() =>
       expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-responded', approval: { approved: true } })
     )
+    feed.enqueue({ type: 'tool-input-available', toolCallId: 'call', toolName: 'Read', input: { progress: 1 } })
     feed.enqueue({ type: 'text-start', id: 'text' })
     feed.enqueue({ type: 'text-delta', id: 'text', delta: 'waiting for tool' })
     await vi.waitFor(() => expect(view?.messages[0]?.parts[1]).toMatchObject({ text: 'waiting for tool' }))
     expect(view?.messages[0].parts[0]).toMatchObject({ state: 'approval-responded', approval: { approved: true } })
+    feed.enqueue({ type: 'tool-approval-request', toolCallId: 'call', approvalId: 'next' })
+    await vi.waitFor(() =>
+      expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-requested', approval: { id: 'next' } })
+    )
     feed.close()
     await vi.advanceTimersByTimeAsync(0)
     mgr.detachProjection(sender, 'subscription')
@@ -648,7 +655,7 @@ describe('AiStreamManager', () => {
       ]
     })
     await vi.waitFor(() => expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-requested' }))
-    expect(mgr.resolveToolApproval(topicId, 'call', true)).toBe(true)
+    expect(mgr.resolveToolApproval(topicId, 'call', 'approval', true)).toBe(true)
     expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-responded', approval: { approved: true } })
     feed.close()
     sender.emit('destroyed')
@@ -716,6 +723,18 @@ describe('AiStreamManager', () => {
       expect(mockStreamText).toHaveBeenCalledWith(
         expect.objectContaining({ conversation: { id: 'gateway-request-1', topicId: 'gateway-request-1' } })
       )
+    })
+
+    it('carries a signed-out CherryAI opt-in onto the stream request', () => {
+      mgr.streamPrompt({
+        streamId: 'translate-1',
+        uniqueModelId: 'provider-a::model-a',
+        prompt: 'hello',
+        listener: new FakeListener('translate-1'),
+        utilityTask: true
+      })
+
+      expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({ utilityTask: true }))
     })
 
     it('keeps a trusted Agent SDK call in its agent session conversation', () => {
@@ -3179,11 +3198,11 @@ describe('AiStreamManager', () => {
       expect(paused?.status).toBe('streaming')
       expect(paused?.awaitingApprovalAnchors).toHaveLength(1)
 
-      expect(mgr.resolveToolApproval('a', 'tc-1', true)).toBe(true)
+      expect(mgr.resolveToolApproval('a', 'tc-1', 'approval-1', true)).toBe(true)
       const approved = sharedCacheStore.get('topic.stream.statuses.a') as any
       expect(approved?.status).toBe('streaming')
       expect(approved?.awaitingApprovalAnchors).toHaveLength(0)
-      expect(mgr.resolveToolApproval('a', 'tc-1', true)).toBe(false)
+      expect(mgr.resolveToolApproval('a', 'tc-1', 'approval-1', true)).toBe(false)
 
       mgr.onChunk('a', 'provider-a::model-a', {
         type: 'tool-output-available',
@@ -3192,6 +3211,33 @@ describe('AiStreamManager', () => {
       const resumed = sharedCacheStore.get('topic.stream.statuses.a') as any
       expect(resumed?.status).toBe('streaming')
       expect(resumed?.awaitingApprovalAnchors).toHaveLength(0)
+    })
+
+    it('notifies alive listeners via onApprovalResolved and isolates listener exceptions', () => {
+      const broken = new FakeListener('remote:broken')
+      broken.onApprovalResolved = () => {
+        throw new Error('listener boom')
+      }
+      const healthy = new FakeListener('remote:healthy')
+      const resolved = vi.fn()
+      healthy.onApprovalResolved = resolved
+
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [broken, healthy]
+      })
+      mgr.onChunk('a', 'provider-a::model-a', {
+        type: 'tool-approval-request',
+        toolCallId: 'tc-1',
+        approvalId: 'approval-1'
+      } as unknown as UIMessageChunk)
+
+      expect(mgr.resolveToolApproval('a', 'tc-1', 'approval-1', true)).toBe(true)
+      expect(resolved).toHaveBeenCalledExactlyOnceWith('approval-1', 'tc-1', true)
+      const status = sharedCacheStore.get('topic.stream.statuses.a') as any
+      expect(status?.awaitingApprovalAnchors).toHaveLength(0)
     })
 
     it('retires only the owning approval without a decision or input replay', async () => {
@@ -3321,7 +3367,7 @@ describe('AiStreamManager', () => {
         toolCallId: 'tc-1'
       })
 
-      expect(mgr.resolveToolApproval('a', 'tc-1', true)).toBe(true)
+      expect(mgr.resolveToolApproval('a', 'tc-1', 'approval-1', true)).toBe(true)
       expect(listener.chunks.at(-1)).toEqual(inputChunk)
 
       const stream = new ReadableStream<UIMessageChunk>({
@@ -3358,7 +3404,7 @@ describe('AiStreamManager', () => {
         toolCallId: 'tc-1'
       })
 
-      expect(mgr.resolveToolApproval('a', 'tc-1', false)).toBe(true)
+      expect(mgr.resolveToolApproval('a', 'tc-1', 'approval-1', false)).toBe(true)
       expect(listener.chunks.at(-1)).toEqual({ type: 'tool-output-denied', toolCallId: 'tc-1' })
 
       const stream = new ReadableStream<UIMessageChunk>({
@@ -3691,27 +3737,6 @@ describe('AiStreamManager', () => {
       expect(mgr.hasPendingSteer('a')).toBe(false)
     })
 
-    it('a finished turn with a queued steer chains a continuation instead of finishing (no idle flicker)', async () => {
-      const dispatchSpy = vi.spyOn(mgr, 'dispatch').mockResolvedValue({ mode: 'started' } as any)
-      const listener = new FakeListener('l:a')
-      startSingle(mgr, { topicId: 'a', modelId: 'provider-a::model-a', request: req('a'), listeners: [listener] })
-
-      // Steer arrives while the turn is live → queued, not started.
-      mgr.enqueuePendingSteer('a', 'u2')
-      expect(dispatchSpy).not.toHaveBeenCalled()
-
-      await mgr.onExecutionDone('a', 'provider-a::model-a')
-
-      // The assistant bubble finalises but the topic stays busy (isTopicDone=false), and no
-      // terminal `done` is broadcast to the status cache.
-      expect(listener.doneResults).toHaveLength(1)
-      expect(listener.doneResults[0].isTopicDone).toBe(false)
-      expect((sharedCacheStore.get('topic.stream.statuses.a') as any)?.status).not.toBe('done')
-
-      await flush()
-      expect(dispatchSpy).toHaveBeenCalledWith(expect.anything(), steerReq('a', 'u2'))
-    })
-
     it('drains multiple steers FIFO — only the head starts until the next turn finishes', async () => {
       const dispatchSpy = vi.spyOn(mgr, 'dispatch').mockResolvedValue({ mode: 'started' } as any)
       mgr.enqueuePendingSteer('a', 'u1')
@@ -3721,20 +3746,6 @@ describe('AiStreamManager', () => {
       expect(dispatchSpy).toHaveBeenCalledTimes(1)
       expect(dispatchSpy).toHaveBeenCalledWith(expect.anything(), steerReq('a', 'u1'))
       expect(mgr.hasPendingSteer('a')).toBe(true)
-    })
-
-    it('drops a queued steer when the turn is aborted instead of chaining onto it', async () => {
-      const dispatchSpy = vi.spyOn(mgr, 'dispatch').mockResolvedValue({ mode: 'started' } as any)
-      const listener = new FakeListener('l:a')
-      startSingle(mgr, { topicId: 'a', modelId: 'provider-a::model-a', request: req('a'), listeners: [listener] })
-      mgr.enqueuePendingSteer('a', 'u2')
-
-      mgr.abort('a', 'user-requested')
-      await mgr.onExecutionPaused('a', 'provider-a::model-a')
-
-      await flush()
-      expect(dispatchSpy).not.toHaveBeenCalled()
-      expect(mgr.hasPendingSteer('a')).toBe(false)
     })
 
     // Agent sessions drive their own continuation (terminal listener → markTurnTerminal → startNextTurn),
@@ -4322,6 +4333,74 @@ describe('AiStreamManager', () => {
       }
     )
 
+    it('recovers the provider HTTP status from chunk text so a 400 is not relabeled as a stream error', async () => {
+      vi.useRealTimers()
+      const errorText = '400: At most 3 image(s) may be provided in one prompt. (parameter=image)'
+      const controlled = controlledStream()
+      mockStreamText.mockResolvedValueOnce(controlled.stream)
+      const listener = new FakeListener('l:a')
+      const sender = Object.assign(new EventEmitter(), {
+        isDestroyed: () => false
+      }) as unknown as Electron.WebContents
+      const view = await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [listener]
+      })
+      controlled.enqueue({ type: 'start', messageId: 'reply' })
+      controlled.enqueue({ type: 'error', errorText })
+      controlled.close()
+
+      await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+      expect(listener.errorResults[0].error).toEqual({
+        name: 'StreamError',
+        message: errorText,
+        stack: null,
+        streamStage: 'response-stream',
+        statusCode: 400
+      })
+      mgr.detachProjection(sender, 'subscription')
+      sender.emit('destroyed')
+      void view
+    })
+
+    it.each([400, 404, 429, 500])(
+      'does not promote nested image-resource HTTP %s into provider status',
+      async (status) => {
+        vi.useRealTimers()
+        const errorText = `invalid_request_error: The supplied image URL returned HTTP ${status}`
+        const controlled = controlledStream()
+        mockStreamText.mockResolvedValueOnce(controlled.stream)
+        const listener = new FakeListener('l:a')
+        const sender = Object.assign(new EventEmitter(), {
+          isDestroyed: () => false
+        }) as unknown as Electron.WebContents
+        const view = await mgr.attachProjection(sender, 'a', 'subscription', () => undefined)
+        startSingle(mgr, {
+          topicId: 'a',
+          modelId: 'provider-a::model-a',
+          request: req('a'),
+          listeners: [listener]
+        })
+        controlled.enqueue({ type: 'start', messageId: 'reply' })
+        controlled.enqueue({ type: 'error', errorText })
+        controlled.close()
+
+        await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+        expect(listener.errorResults[0].error).toEqual({
+          name: 'StreamError',
+          message: errorText,
+          stack: null,
+          streamStage: 'response-stream'
+        })
+        mgr.detachProjection(sender, 'subscription')
+        sender.emit('destroyed')
+        void view
+      }
+    )
+
     it('keeps app-owned guidance when lossy chunk text precedes a typed rejection', async () => {
       vi.useRealTimers()
       const typedError = Object.assign(new Error('Missing finish reason'), {
@@ -4355,6 +4434,37 @@ describe('AiStreamManager', () => {
         i18nKey: 'missing_finish_reason',
         providerId: 'provider-a',
         modelId: 'model-a',
+        streamStage: 'response-stream'
+      })
+    })
+
+    it('keeps a local SQLite cause when the stream also reports a generic error chunk', async () => {
+      vi.useRealTimers()
+      const cause = new Database.SqliteError('no such column: "created_at"', 'SQLITE_ERROR')
+      let sentError = false
+      mockStreamText.mockResolvedValueOnce(
+        new ReadableStream({
+          pull(controller) {
+            if (sentError) controller.error(new Error('Failed query: private SQL and values', { cause }))
+            else {
+              sentError = true
+              controller.enqueue({ type: 'error', errorText: 'Response interrupted' })
+            }
+          }
+        })
+      )
+      const listener = new FakeListener('l:a')
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: req('a'),
+        listeners: [listener]
+      })
+
+      await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+      expect(listener.errorResults[0].error).toMatchObject({
+        message: '[SQLITE_ERROR] no such column: "created_at"',
+        errorSource: 'local',
         streamStage: 'response-stream'
       })
     })

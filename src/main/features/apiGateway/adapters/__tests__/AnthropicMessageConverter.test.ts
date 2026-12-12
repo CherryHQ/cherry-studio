@@ -18,6 +18,35 @@ const params = (overrides: Partial<MessageCreateParams>): MessageCreateParams =>
 })
 
 describe('AnthropicMessageConverter.toUIMessages', () => {
+  it('retains Messages JSON schema and PDF documents', async () => {
+    const converter = new AnthropicMessageConverter()
+    const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }
+    const request = params({
+      output_config: { format: { type: 'json_schema', schema } },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'document',
+              title: 'Report',
+              source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' }
+            }
+          ]
+        }
+      ]
+    })
+    expect(await converter.extractStreamOptions(request).output?.responseFormat).toMatchObject({ type: 'json', schema })
+    expect(converter.toUIMessages(request)[0]?.parts).toEqual([
+      {
+        type: 'file',
+        mediaType: 'application/pdf',
+        url: 'data:application/pdf;base64,JVBERg==',
+        providerMetadata: { anthropic: { title: 'Report' } }
+      }
+    ])
+  })
+
   it('emits a leading system message from a string system prompt', () => {
     const msgs = converter.toUIMessages(params({ system: 'Be terse.', messages: [{ role: 'user', content: 'hi' }] }))
     expect(msgs[0]).toMatchObject({ role: 'system', parts: [{ type: 'text', text: 'Be terse.' }] })
@@ -545,4 +574,69 @@ it('preserves cache and parallel-tool policy when trusted reasoning overrides th
     true
   )
   expect(options).toEqual({ anthropic: { cacheControl, disableParallelToolUse: true } })
+})
+
+describe('AnthropicMessageConverter cache control TTL', () => {
+  const bareCache = { type: 'ephemeral' } as const
+  const shortCache = { type: 'ephemeral', ttl: '5m' } as const
+  const longCache = { type: 'ephemeral', ttl: '1h' } as const
+
+  it.each([
+    { ttl: '1h', topLevel: longCache, toolCall: longCache, toolResult: longCache, document: longCache },
+    { ttl: '5m', topLevel: bareCache, toolCall: bareCache, toolResult: bareCache, document: bareCache },
+    { ttl: undefined, topLevel: bareCache, toolCall: shortCache, toolResult: longCache, document: shortCache }
+  ] as const)(
+    'converts existing top-level and tool history markers with cacheControlTtl=$ttl without mutating the request',
+    ({ ttl, topLevel, toolCall, toolResult, document }) => {
+      const converter = new AnthropicMessageConverter({ cacheControlTtl: ttl })
+      const buildInput = () =>
+        params({
+          cache_control: { ...bareCache },
+          messages: [
+            {
+              role: 'assistant',
+              content: [
+                { type: 'text', text: 'Looking up the report' },
+                { type: 'tool_use', id: 'lookup-1', name: 'lookup', input: {}, cache_control: { ...shortCache } }
+              ]
+            },
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'tool_result',
+                  tool_use_id: 'lookup-1',
+                  cache_control: { ...longCache },
+                  content: [
+                    {
+                      type: 'document',
+                      source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERg==' },
+                      cache_control: { ...shortCache }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        })
+      const input = buildInput()
+      const before = buildInput()
+      const options = converter.extractProviderOptions(
+        {} as Provider,
+        { endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] } as Model,
+        input
+      )
+      const [assistant, user] = converter.toUIMessages(input)
+
+      expect(options?.anthropic?.cacheControl).toEqual(topLevel)
+      expect(assistant.parts[0]).not.toHaveProperty('providerMetadata.anthropic.cacheControl')
+      expect(assistant.parts[1]).toMatchObject({ type: 'dynamic-tool', toolCallId: 'lookup-1' })
+      expect(assistant.parts[1]).toHaveProperty('callProviderMetadata.anthropic.cacheControl', toolCall)
+      expect(assistant.parts[1]).toHaveProperty('resultProviderMetadata.anthropic.cacheControl', toolResult)
+      expect(user.parts.find((part) => part.type === 'file')?.providerMetadata?.anthropic?.cacheControl).toEqual(
+        document
+      )
+      expect(input).toEqual(before)
+    }
+  )
 })

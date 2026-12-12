@@ -5,14 +5,14 @@ import { useScopedPartsMap } from '@renderer/components/chat/messages/blocks/Mes
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
 
 import { SubagentStatusContext } from '../../blocks/SubagentStatusContext'
+import { NavigateToolInline } from '../NavigateTool'
 import { AgentToolsType, isAskUserQuestionToolName } from '../shared/agentToolTypes'
 import { getEffectiveStatus, StreamingContext } from '../shared/GenericTools'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
-import { isToolPartAwaitingApproval } from '../toolResponse'
+import { isSubagentToolResponse, isToolPartAwaitingApproval } from '../toolResponse'
 import { useToolResponsePreview } from '../useToolResponsePreview'
 import { AgentToolCallCard } from './AgentToolCallCard'
 import { AskUserQuestionCard } from './AskUserQuestionCard'
-import { NavigateToolInline } from './NavigateTool'
 import { isCherrySessionToolResponse } from './sessionToolResult'
 
 export function AgentExecutionTimeline({ toolResponse: originalResponse }: { toolResponse: NormalToolResponse }) {
@@ -20,8 +20,7 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
   const { toolResponse } = useToolResponsePreview(
     originalResponse,
     isAskUserQuestionToolName(name) ||
-      name === AgentToolsType.Agent ||
-      name === AgentToolsType.Task ||
+      isSubagentToolResponse(originalResponse) ||
       name === AgentToolsType.WebSearch ||
       name === AgentToolsType.WebFetch ||
       name === AgentToolsType.ToolSearch ||
@@ -33,7 +32,7 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
   const partsMap = useScopedPartsMap()
   const awaitingApproval = isToolPartAwaitingApproval(partsMap, toolResponse.toolCallId)
 
-  const isSubagentTool = tool?.name === AgentToolsType.Agent || tool?.name === AgentToolsType.Task
+  const isSubagentTool = isSubagentToolResponse(toolResponse)
   const taskStatus = isSubagentTool ? use(SubagentStatusContext)(toolResponse.toolCallId, status) : undefined
 
   const deferredPartialArguments = useDeferredValue(partialArguments)
@@ -76,6 +75,7 @@ export function AgentExecutionTimeline({ toolResponse: originalResponse }: { too
         toolName={tool?.name}
         input={args ?? parsedPartialArgs}
         output={response}
+        canonicalTool={toolResponse.canonicalTool}
         isStreaming={isLoading}
         status={effectiveStatus}
         hasError={effectiveStatus === 'error'}

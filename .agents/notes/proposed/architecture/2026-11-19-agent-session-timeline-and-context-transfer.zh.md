@@ -39,6 +39,41 @@ harness 放置触发输入时开始一次 run，在原生终态时结算。用�
 
 根和子会话沿用同一契约，各子存档维护自己的顺序和版本。迁移保留消息 ID、分支和 fork 锚点、附件引用和已保存的 part ID。用已有的回复和 composition 事实确定历史 run 归属，证据不足时保留既有边界。读取既有分支时沿用其选中祖先路径和已记录的边界。将旧存档引用对应到 part ID 时，保留原始工具结果的归属。
 
+#### 执行、内容和展示拥有不同寿命
+
+在 `931d854cb87d30bc45d99fcfeba488ac2eb05b27`，#24051、#24100 和 #25406 已提供独立 part 存储、完成写入、按地址投递及按键订阅。这些没有完成 Run 切换：`AgentSessionTurn` 仍混合执行和回复投递，`reserveSteerContinuation()` 仍预留另一条助手行。应视其为已交付的前置能力，而非 AC1 的完成证据。
+
+| 单位 | 身份和寿命 | 通知它的变化 |
+| --- | --- | --- |
+| Run | 既有助手行 ID，从触发输入被原生放置持续到原生执行终态 | 执行状态、待处理交互和用量 |
+| Input | 持久化用户行 ID；接纳、排队、放置和结果是不同事实 | 自身投递／放置／结果 |
+| Part | 既有持久化 part ID 及所属 Run；接纳时固定位置 | 按地址更新自身正文／状态 |
+| 展示段 | 从连续 timeline 条目派生；一个 Run 可以显示在输入两侧 | 段内成员和展示分类 |
+| 投递 attempt | 既有 `turnId`／attempt guards，用于流挂载和回调 | 传输挂载和过期回调处理 |
+
+`runId` 是助手记录既有 ID 的领域名称，不另生成 ID，不新增表或服务。既有 `turnId` 不得定义持久执行归属；仅在真实投递 attempt 需要关联时保留，迁移调用者时删除多余别名。既有准入路径需要时，可以在 dispatch 前预留 pending 助手记录，但不能把预留描述为原生执行已开始。接纳结果未知时通过既有 input／context 身份恢复，而非再分配 Run。
+
+一次原生执行可以接纳多个输入、产生多条原生助手消息。单个输入结果、模型消息结束、part 完成及历史读取成功都不能结束它的 Run。Adapter 报告一次放置是加入活跃执行还是开始新执行；不能根据输入框模式、`followUp` 命名或会话整体 busy 来决定边界。只有原生证据表明前一个 Run 已结束、后台唤醒开始了新执行时，才新建 Run。压缩和审批等待保留当前 Run。
+
+#### 放置与结束的迁移契约
+
+| 既有事实 | Run 必须执行的操作 | Timeline 与持久化 |
+| --- | --- | --- |
+| 输入被接纳或排队 | 保留输入 ID，不推断其与活跃 Run 的关联 | 保存既有接纳／队列状态，不伪造已放置 `pos` |
+| 触发输入被放入新执行 | 激活其预留 Run，或在既有恢复路径下创建 | 发布放置前绑定输入 `replyId` 和位置 |
+| Steer 被放入当前执行 | 将输入关联到同一 Run，不预留续写 | 保留所有既有 part 的所有者／ID／位置；后续新 part 分配新位置 |
+| 排队 follow-up 在原生终态后被放置 | 开始新 Run | 保留排队输入 ID，分配实际放置位置 |
+| Part 完成或收到单个输入结果 | 只更新该 part／input | 复用 part 完成写入，不结束 Run 状态或重复结算用量 |
+| 压缩、审批等待或观察者 detach | 保留正在执行的 Run | 更新既有控件／标记，detach 不取消执行 |
+| 请求 Stop | 对活跃执行调用既有原生 Stop 路径 | 保留已收到的 parts，不伪造成功的原生终态 |
+| 原生终态，或既有确认的连接故障结果 | 必要写入成功后，只结束对应 Run 一次 | 保存尚未完成但已收到的 parts 并结算统计；过期／重复回调不能结束另一个 Run |
+
+放置时的输入关联、位置及必要 checkpoint 关联使用既有同步事务，提交后发布。不增加事件归档或第二套准入状态机。Adapter 的放置／终态契约需要标识执行 context 及既有执行所有者；原生证据有歧义时走当前恢复／错误路径，不根据最新用户行猜测。
+
+Runtime 切换需要删除同一执行 steer 路径上的 `reserveSteerContinuation`、`reserve-steer` 及 `steer-transition` 的 source／reply 对。`AgentSessionRuntimeService` 继续拥有生命周期。Run 的原生寿命与既有流投递状态分开；视图交接关闭或替换观察，不结束执行。Steer 前注册的来源继续把迟到更新路由到同一 Run 和 part。输出归属、用量、审批和工具结果寻址不能跟随最新展示段。
+
+Renderer 从输入和 part 位置派生展示段。段 key 来自稳定首条目，不使用传输 revision 或数组下标。追加后续输入时，既有 part 保留兼容父节点；后续新输出在输入后形成展示段。已经打开的文本 part 或工具在更新时仍保留原位置。这项决策不承诺点击后到达的每个字节都显示在点击位置下面。若启用本地输入立即展示，需要预分配输入身份及明确的未放置状态，最终以原生放置为准。不伪造续写助手记录，也不为模拟立即接续而移动运行中的工具。
+
 #### 表关系与字段
 
 字段名采用 TypeScript schema 的命名。**现有**表示当前栈已有，**切换**表示 Agent Timeline 切换需要，**历史**表示随历史增量读取交付。
@@ -99,6 +134,11 @@ Main、SQLite 和 Renderer 失效通知沿用同一 part ID 寻址当前工具�
 
 新增 fork 只允许从成功结束的 Run 的受支持边界发起。同一 harness 的原生 fork 要求该边界有对应的原生 checkpoint。Renderer 仅在符合条件的边界提供 Fork，Main 在准备 fork 前拒绝 steer 消息及 Run 内部位置。
 
+Fork 和 edit 共用所选分支的 Run 历史投影，复用现有助手 ID、输入的 `replyId` 关联及已接纳的 `pos`。每个 Run 归拢原始输入和已投递的 steer，再按首条已接纳输入排列 Run。消息树选择分支，但不定义执行顺序或原生截止点。Fork 复制至选中边界的完整 Run，并排除已绑定但未投递的输入；没有接纳证据、也没有位置的旧历史仍可读取。Edit 拒绝 Run 内的 steer，使用前一个 Run 的 checkpoint，在同一事务中先按 Run 顺序重接当前路径，再替换目标 Run 及后续子树。保留更早 Run 的 ID、关联输入、checkpoint 和兄弟分支。
+
+Main 的历史解析模块统一负责接纳状态分类、前驱选择和截止范围。公共接口返回已解析的目标和只读、不透明的 fork/edit 计划，不返回排序后的行数组。编辑能力校验与原生准备消费同一解析结果。产品提交只接受读取阶段生成、绑定了历史版本的编辑计划；应用计划中的父链接变更和替换边界前，先拒绝已变化的历史。已知未投递或已撤回的输入保留在产品历史中，但不能成为原生前驱，也不进入 fork 前缀；已接纳的 steer 不能生成编辑计划。对非活动分支中的指定目标，按该目标自己的路径解析。Fork 先通过元数据确定保留 ID，再加载 part 和归档工具结果。原生恢复独立于 Run 是否成功来保存已确认的接纳事实，避免把 error 或 paused Run 的已接纳输入误判为未投递队列。不新增 Run 表或并行事件存储。
+
+
 原生来源明确替换时，将别名解析到原 `partId` 和位置。用户删除时，在删除事务中记录规范来源的重放抑制状态，避免该内容在恢复时复活。只有确认该来源无法再被重放时才清理这条记录。历史游标重置用于刷新读取视图，重放抑制用于约束 Timeline 写入。
 
 删除提交后，Main 通知实时 Timeline 所有者受影响的 part ID。所有者释放其正文引用、已接纳结果和索引，再向订阅端发布移除。当前根投影在成功提交后释放实时正文，会轮询上下文行以发现删除，也可能重读已存 part 做比较。切换后直接投递移除操作。在 Electron 中通过堆引用链验证释放结果。[RootMessageProjection](../../../../src/main/ai/agentSession/RootMessageProjection.ts)
@@ -109,7 +149,7 @@ Main 的 timeline 所有者接纳规范化的来源变化。一次应用直接�
 
 实时接纳入口按单个 part ID 更新。文本和 reasoning 使用 `open`、`append` 和 `finish`。`put` 只接收其他类型的 part。`open` 只创建一次空块，`append` 只添加后缀，`finish` 保留已累计的正文。已有 part 的类型固定。SDK 能指明目标块时，权威修正通过 `correct` 写回原地址。需要重新确定来源或顺序时才进入恢复。
 
-纯文本追加时，原生预览生产者在构建任何累积视图前直接给出变化的来源块身份和后缀。Main 将来源块解析为稳定的 part ID。实时追加处理只接收后缀及对应的 part 或其键。初始化、附着或恢复时构建有作用域的快照。在 `.oxlintrc.json` 中，用 `no-restricted-imports` 的文件级规则约束追加生产和处理模块，禁止导入全量视图类型、快照构建器、历史读取器及整消息 diff，包括其转导出。
+纯文本追加时，原生预览生产者在构建任何累积视图前直接给出变化的来源块身份和后缀。Main 将来源块解析为稳定的 part ID。实时追加处理只接收后缀及对应的 part 或其键。初始化、附着或恢复时构建有作用域的快照。在 `oxlint.config.mts` 中，用 `no-restricted-imports` 的文件级规则约束追加生产和处理模块，禁止导入全量视图类型、快照构建器、历史读取器及整消息 diff，包括其转导出。
 
 下面是 Pi、Main 和 Renderer 各自的调用签名。输入由调度器放置。Timeline 所有者在首次接纳时记录 `runId` 和 `pos`，正文写入沿用已有的 part 操作。通用的 `insert(item: TimelineItem)` 会允许调用方直接塞入整块文字或工具载荷，绕过实时写入约束。
 
@@ -141,14 +181,14 @@ type ProjectionEvents = readonly LivePartInput[] | readonly Exclude<ObservationP
 | 原生入口 | 实时路径具体怎么改 | 适配器要保留的原生语义 |
 | --- | --- | --- |
 | Claude Code · [ClaudeProjection.partial](../../../../packages/agent-runtime-claude-code/src/projection.ts) | 在 `content_block_start` 把 SDK 块下标与该来源的块关联。`text_delta`、`thinking_delta` 直接送到该块。纯追加移除 `RuntimeMessageStream.append → preview → updateSource`。工具参数的 JSON 只在对应调用内拼接，结果按 tool-use ID 找回该调用。 | 保留引用、思考签名、归档消息 UUID 的替换和撤回。`content_block_stop` 结束对应块。消息被中断时，未收完的工具参数仍未就绪。[ClaudeFeed.publish](../../../../packages/agent-runtime-claude-code/src/observation.ts) 要为已接纳的直接 part 更新标明对应的实时来源。 |
-| Pi · [PiProjection.bind、delta 和 result](../../../../packages/agent-runtime-pi/src/runtimeProjection.ts) | 在会话回调入队前捕获来源、`contentIndex` 和不可变的操作参数。能确认是新后缀时直接追加。可变的 `partial` 已经包含后续内容时，只核对目标块及其已接纳值，避免同一段文字追加两次。移除实时路径中的 `message.parts.slice()` 和对 `stream.texts` 的遍历。在已有工具调用索引中记录块地址，让 `result()` 直接更新该块。 | 开块时已有的文字在结束前可见。权威的 `text_end` 或 `thinking_end` 缩短正文时，纠正同一个 part，后续块不能覆盖纠正。临时进度、失败和最终结果沿用工具调用所在的 part。 |
+| Pi · PiProjection.bind、delta 和 result | 在会话回调入队前捕获来源、`contentIndex` 和不可变的操作参数。能确认是新后缀时直接追加。可变的 `partial` 已经包含后续内容时，只核对目标块及其已接纳值，避免同一段文字追加两次。移除实时路径中的 `message.parts.slice()` 和对 `stream.texts` 的遍历。在已有工具调用索引中记录块地址，让 `result()` 直接更新该块。 | 开块时已有的文字在结束前可见。权威的 `text_end` 或 `thinking_end` 缩短正文时，纠正同一个 part，后续块不能覆盖纠正。临时进度、失败和最终结果沿用工具调用所在的 part。 |
 | Pi Durable · [视图和提交观察器](../../../../packages/agent-runtime-pi-durable/src/runtime.ts) 与 [DurableProjection](../../../../packages/agent-runtime-pi-durable/src/projection.ts) | 原生后缀沿用 `previewTextAppends → appendPreview`，工具进度沿用按 slot 定位的 `previewTools`。从文档变更路径和插入值解析新块。更新已有块时只读该块。地址已知的变化移除 `reconcilePreview` 的整轮生成内容比较，以及 `messageChanges` 的整段历史差分。 | 预览归属于原生任务及其生成尝试。已存储的提交和延后送达的预览只应用同一变化一次。只有唯一匹配的提交记录才能替换预览，有歧义时沿用已有的映射断点与基线恢复。单凭预览不能结算 Run。 |
 
 #### 各层实时函数的入参与返回值
 
 | 所有者 | 入参与返回值 | 从实时路径移出的能力 |
 | --- | --- | --- |
-| [Pi 恢复](../../../../packages/agent-runtime-pi/src/runtimeProjection.ts) | `restoreCommitted` 必须同时接收原生投影给出的 ID 和消息。保留子会话的来源过滤、同一来源内的顺序，以及完整归档读取压缩前记录的范围。 | 移除 `currentMessages()` 和逐消息 `entryId()` 回查。构建基线时按键替换已有条目，避免逐条查找前面的元素。实时预览保留临时身份，直到原生持久化给出对应关系。锁定版本的 SDK 发出 `message_end` 时还没有已提交 ID。需要时由原生 append 提供对应关系，或在恢复时核对。[Pi 持久化](../../../../patches/@earendil-works__pi-coding-agent@1.5.2.patch) |
+| Pi 恢复 | `restoreCommitted` 必须同时接收原生投影给出的 ID 和消息。保留子会话的来源过滤、同一来源内的顺序，以及完整归档读取压缩前记录的范围。 | 移除 `currentMessages()` 和逐消息 `entryId()` 回查。构建基线时按键替换已有条目，避免逐条查找前面的元素。实时预览保留临时身份，直到原生持久化给出对应关系。锁定版本的 SDK 发出 `message_end` 时还没有已提交 ID。需要时由原生 append 提供对应关系，或在恢复时核对。[Pi 持久化](../../../../patches/@earendil-works__pi-coding-agent@1.7.0.patch) |
 | [Claude 发布](../../../../packages/agent-runtime-claude-code/src/observation.ts)和 [Durable 预览](../../../../packages/agent-runtime-pi-durable/src/projection.ts) | Claude 接纳正文编辑，观察器将其与本次回调产生的控制事实和调用事实一起投递。需要 `aborted` 时单独读取这个布尔值。Durable 的 SDK 观察器先提取任务、尝试以及变化的块或工具 slot，再调用写入函数。 | 从 Claude 的实时 `publish` 删除控制快照参数和 feed 持有的副本。挂载或恢复时按对应 revision 捕获控制基线。`ConversationView` 和整条分支的核对由 Durable 原生所有者使用。一次投递若启动 Run，先建立 Run 再交付首块。已接纳的编辑送达后再通知终态。 |
 | [Main 发布](../../../../src/main/ai/messages/MessageProjection.ts) | 根或子存档所有者只应用一次批次，持有待提交的值。发布函数绑定目标，只接收 `readonly PublishedPartPatch[]`，返回 `void`。Agent 正文帧携带路由身份、revision 和操作实际需要的参数。 | Run 控制变化在同一有序流中单独表达。移除正文帧展开执行状态的写法，以及发布器对已接纳 part 的第二次应用或回读。挂载和终态持久化分别向所有者读取所需范围。普通 Chat 沿用自己的流。 |
 | [Renderer 更新](../../../../src/renderer/services/aiTransport/applyLiveParts.ts) | `applyParts(revision, patches)` 暂存被寻址槽位的变更，同批后续编辑可以看到前面的写入。整批通过后提交一次，按键通知，再返回 `applied`。后续 revision 不连续或编辑无效时返回 `needs-baseline`，整批都不改动。已过期的 revision 由连接忽略。单块正文变更沿用 `updatedPartValue(before, patch)`。文字块开始时向朗读服务提供前一个文字块的 ID，追加时提供后缀的起始偏移。 | 从编辑函数移除可枚举的 map 和返回整行的 `rowAt()`。每个槽位指向所属的顺序索引页。根会话开块时追加到尾页，子会话开块时更新前驱所在的页，两者都只更新受影响的索引路径。结束时若分组类别变化，则更新受影响的分组边界。已挂载的列表按组或可见范围读取布局 ID，叶组件用 `ProjectionPartReader`。移除这条路径上重新组装正文数组和并排 ID 数组的逻辑。[实际渲染分组](../../../../src/renderer/components/chat/messages/blocks/MessagePartsRenderer.tsx) |
@@ -184,7 +224,7 @@ Renderer 按变化的键通知对应的监听器，这些本地订阅共用该�
 
 #### 用 Oxlint 约束实时路径
 
-现有 [Oxlint 配置](../../../../.oxlintrc.json)对部分写入方法和导入路径有检查。把真正执行实时更新的函数及其能调用的 helper 都放进受约束的模块。覆盖三个原生解码入口、feed 发布、Main 的 part 写入、Renderer 更新存储的函数，以及根和子会话的实时 hook。`applyLiveParts()` 接收按键查询 part 和插入位置的两个函数，分别返回本次编辑所需的字段。行内顺序由连接持有，批次被拒绝或 revision 断档时也由连接负责恢复。
+现有 [Oxlint 配置](../../../../oxlint.config.mts)对部分写入方法和导入路径有检查。把真正执行实时更新的函数及其能调用的 helper 都放进受约束的模块。覆盖三个原生解码入口、feed 发布、Main 的 part 写入、Renderer 更新存储的函数，以及根和子会话的实时 hook。`applyLiveParts()` 接收按键查询 part 和插入位置的两个函数，分别返回本次编辑所需的字段。行内顺序由连接持有，批次被拒绝或 revision 断档时也由连接负责恢复。
 
 下面以只依赖本地契约的写入模块为例。每层列出它需要的模块和导出名，hook 可导入 `react` 和按键读取的接口。未列入的 barrel 即使为全量读取函数改名也无法导入。获准使用的混合 barrel 只开放列出的导出名。[Oxlint 导入规则](https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-restricted-imports.html)
 
@@ -264,21 +304,27 @@ Renderer 按变化的键通知对应的监听器，这些本地订阅共用该�
 
 ### 7. 交付顺序
 
-1. 本 Spec 放在栈底，连同 runtime 契约的修订。
-2. 存储：复用 #24051 的 part 表，提交正文时写入已分配的位置及 Run 归属，迁移 sidecar 关联，遵循已发布迁移的追加规则。
-3. 同次交付切换 Agent timeline：根和子会话接纳条目操作，复用 #24100 的完成写入，迁移按键投递与订阅，移除 Agent 的整消息热路径。
-4. 验证迁移后的消费者，独立测量 Markdown。
-5. 新上下文初始化、绑定和旧运行时释放，session runtime binding 在它自己的分支里修订。
-6. Electron 验收。只有这一层把 note 移到 implemented。
+Part 存储和按地址更新的前置能力已经在 `main`，不要重新实现，也不要把它们的完成描述成 Run 验收。剩余工作按以下可评审单元交付。Runtime 和 renderer 单元互相依赖，对用户同时生效；不要永久保留新旧执行双模式。
 
-#23873 和 #23909 保持它们的工具结果范围。在切换时让 Agent 调用者使用工具 part 地址。message-list subscriptions 在它自己的那一层修订，在 steer 放置、part 身份和游标上以本 note 为准。
+| 单元 | 具体修改和删除边界 | 进入下一单元前的验证 |
+| --- | --- | --- |
+| 1. 执行事实和身份 | 逐 adapter 追踪触发输入、steer、排队 follow-up、Stop 和终态；将既有助手 ID 明确为 Run 所有者，只保留必要的投递 attempt ID。 | Adapter 轨迹标明 steer 前后是同次执行，并区分下一次排队执行，不从 UI 时序推断（AC1、AC3） |
+| 2. Main Run 生命周期 | 已放置 steer 输入共用 `replyId`；删除续写分配及同次执行的 source／reply 迁移。Parts、用量、审批和终态回调路由到稳定 Run。 | 确定性 runtime 与 SQLite 测试断言只有一个助手记录、归属 ID 稳定、输入放置原子写入且只结束一次（AC1、AC3、AC13） |
+| 3. Timeline 展示 | 依据已接纳位置独立派生展示段，与 Run 所有权分离。保留 part key 和兼容父节点，Run 控件与正文分开订阅。 | 挂载 input／ack／steer 测试统计挂载及通知，保留工具展开／审批／焦点，重连后重现顺序（AC2、AC5、AC11） |
+| 4. 恢复和消费者 | 核对投递恢复、后台唤醒、子存档、用量、fork、复制／导出、搜索和工具结果读取。歧义历史保留旧边界，不按时间合并。 | 已有数据迁移／重启及来源重放覆盖迟到事件、重复终态、Stop／保存失败、受支持的 Run 边界 fork（AC12、AC13、AC15、AC16、AC18） |
+| 5. 真实 steer 验收 | 在 Claude Code、Pi、Pi Durable 上执行下述矩阵，把 SDK 放置／终态事实与 DOM key 和视口移动一起记录。 | Electron 证据区分模型响应延迟、自然增长、重挂载和意外滚动，不从单测推断流畅度（AC11、AC14、AC19） |
+| 6. 独立的剩余能力 | 增量历史游标、新上下文初始化和旧 runtime 释放保留各自有范围的实现与证据。 | AC4、AC7–AC10、AC17、AC20 独立验证；只有累计覆盖完整时才将 note 移到 implemented |
+
+Steer 矩阵包括：文本打开；工具运行和审批等待；连续 steer 后再排队输入；压缩期间输入；外部会话投递；输入未放置和已放置时 Stop；观察者 detach／重连；原生终态后的排队放置；原生后台唤醒。每条轨迹记录 input ID、Run ID、part ID／位置及原生执行边界。Run 结束和用量只计一次。排队输入不伪造已放置 timeline 条目；既有打开的 part 保留较早位置。真实失败时保留可读输出，不重放输入或工具。
+
+#23873 和 #23909 保持它们的工具结果范围。复用 #24051、#24100 和 #25406，不增加另一份正文 accumulator 或 publisher。下方已有增量链路细项继续作为回归要求；性能检查通过不等于 Run 生命周期契约通过。
 
 #### 增量链路的修改与验证顺序
 
 1. **先收窄公共发布函数并迁移调用方。** 给实时生产者绑定 `ThreadFeed.publishPart`。只解码后缀的函数拿到的回调只接收 `Extract<NativePartUpdate, { type: 'message.text-append' }>`，无法交付 `correct` 或快照。通用 `publish` 只接收 `Exclude<ObservationPayload, LivePartInput>`，`ThreadProjection.accept()` 继续只接收这一分支的批次。同一来源的 `message.parts` 继续支持不同种类的有序编辑。从文字 `a` 开始验证 `append("b"), put(tool), append("b")`。已挂载的观察者和后来读取基线的观察者都应得到 `abb` 和更新后的工具。最后一项无效时，整批都不可见。[Feed 发布函数](../../../../packages/agent-runtime/src/observation.ts) · [观察用例](../../../../packages/agent-runtime/tests/observation.test.ts)
 2. **接入 Claude 的实际 SDK 观察器。** `observeRoot()` 和 `observeChild()` 按原生顺序投递已接纳的编辑和控制事件。移除根会话普通更新经过的 `ThreadMessageProjection.accept → message-projection`。`ClaudeFeed.publish()` 回退到原事件的逻辑不能转发已被拒绝的内容编辑。展示元数据只作用于目标块。提醒过滤器跟随打开的文本块，逐段接收后缀，块结束时输出剩余可见文字。验证跨片段的提醒、被中断的工具，以及终态控制事件之前交付的最后一段可见正文。[Claude 连接](../../../../src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts) · [展示元数据](../../../../src/main/ai/runtime/claudeCode/ClaudeMessageMetadata.ts) · [SDK 观察用例](../../../../packages/agent-runtime-claude-code/tests/observation.test.ts)
 3. **沿 Claude 的一次更新走到 Main 和已挂载的行。** `RootMessageProjection.changePart()` 和子会话所有者一次接纳即产出发布操作及需要提交的值。批次中的非文本 `put` 更新其地址对应的 part，大工具结果发布前经过结果投影。删除子会话的 `delivery.applyLivePart → partValue` 回读。`MessageProjectionService.connect()` 先应用同一有效 revision 内的全部定点更新，再按键通知 hook。一个有效 revision 含有多条编辑时无需重新挂载。块结束时只更新受影响的分组。在实际挂载的根、子视图验证 AC5。[根会话所有者](../../../../src/main/ai/agentSession/RootMessageProjection.ts) · [子会话所有者](../../../../src/main/ai/agentSession/ChildThreadProjection.ts) · [Renderer 存储](../../../../src/renderer/services/aiTransport/MessageProjectionService.ts)
-4. **让 Pi 和 Pi Durable 接入同一写入函数。** 通过 `PiRuntimeConnection.handleObservation()` 和 `PiDurableRuntimeConnection.onObservation()` 转发有明确块地址的编辑。对 Pi 分别模拟有间隔和连续到达的更新，再用终态纠正。对 Durable 的视图与提交回调交错投递工具进度、能确认归属的提交和有歧义的替换。重新挂载后核对可见结果和顺序，确认映射的来源应沿用原 ID。三个 harness 的 AC14 都从各自的生产回调开始，先比较 20 条和 20,000 条旧消息，再单独增加当前 Run 中已结束的兄弟块。统计发布前和已挂载 selector 的访问数，包括 React 跳过提交的更新。用 AC19 的堆引用链检查持有者，分别采样 Main 和 Renderer 的 CPU。[Pi 连接](../../../../src/main/ai/runtime/pi/PiRuntimeConnection.ts) · [Pi 会话用例](../../../../packages/agent-runtime-pi/tests/streamObservation.test.ts) · [Durable 连接](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.ts) · [Durable 预览与提交用例](../../../../packages/agent-runtime-pi-durable/tests/projection.test.ts)
+4. **让 Pi 和 Pi Durable 接入同一写入函数。** 通过 `PiRuntimeConnection.handleObservation()` 和 `PiDurableRuntimeConnection.onObservation()` 转发有明确块地址的编辑。对 Pi 分别模拟有间隔和连续到达的更新，再用终态纠正。对 Durable 的视图与提交回调交错投递工具进度、能确认归属的提交和有歧义的替换。重新挂载后核对可见结果和顺序，确认映射的来源应沿用原 ID。三个 harness 的 AC14 都从各自的生产回调开始，先比较 20 条和 20,000 条旧消息，再单独增加当前 Run 中已结束的兄弟块。统计发布前和已挂载 selector 的访问数，包括 React 跳过提交的更新。用 AC19 的堆引用链检查持有者，分别采样 Main 和 Renderer 的 CPU。Pi 连接 · Pi 会话用例 · [Durable 连接](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.ts) · [Durable 预览与提交用例](../../../../packages/agent-runtime-pi-durable/tests/projection.test.ts)
 
 分别在实际执行操作的位置验收。Pi 用 20 和 1,000 条历史恢复，读取整条分支的次数保持有界，包括基线构建在内的来源总访问量至多线性增长。Claude 在 20 和 1,000 个后台任务下追加相同后缀，两种情况都读取零个任务条目。桌面远程投递分别把旧消息数和兄弟 ID 数增至 20,000，单次追加读取零个无关条目，也不枚举归属行的顺序。批次末项无效时，先前编辑不可见，批次游标保持原值。通过已挂载的分组验证开块和结束 reasoning。成功和失败结果各用 64 KiB，在提交前后展开和复制均可取得原文，并覆盖 provider metadata 中重复携带失败正文的情况。成功结果的原生元数据单独超出预算时，复制和分段读取仍返回原始输出。执行和导出读取完整数据时也会还原原生元数据。
 
@@ -306,7 +352,7 @@ Renderer 按变化的键通知对应的监听器，这些本地订阅共用该�
 
 ## 验收标准
 
-- AC1 — run 进行中被接受的 steer 通过 `replyId` 挂到该 run 上；不创建续写行，run 在原生终态时只结束一次（verification: unit；Main runtime 负责人）
+- AC1 — 已放置的 steer 通过同一个助手行 Run ID 和 `replyId` 加入活跃原生执行，不分配另一条助手记录，也不由投递定义执行。连续 steer、压缩及审批等待保留该所有者；单个输入结果不结束 Run。对应原生终态只结束 Run 并结算用量一次，随后排队的新执行获得新 Run（verification: adapter 契约、runtime 状态及 SQLite 测试；Main runtime 负责人）
 - AC2 — 输入和 part 按 `pos` 顺序渲染。即使后来的 steer 先提交，先接纳的 part 在流式输出和保存后都留在它上方。第二个窗口挂载、窗口刷新和重连到同一个 Main 进程都重现实时顺序（verification: unit 与 Electron；投影和渲染负责人）
 - AC3 — 在同一个 Main 进程内，已接纳的 part 在重连和快照替换后保持 ID。已提交的 part 在重启后保持 ID，在 Claude Code、Pi 和 Pi Durable 依据已知原生来源重放时复用该 ID。新写入不再添加 offset/count composition，遗留行保持可读（verification: harness 契约与 setupTestDatabase unit；runtime 负责人）
 - AC4 — 每次提交的行变更都会增大 `rev`；游标为 N 的读取方恰好收到 N 之后变更的行，删除或切换分支返回新快照（verification: setupTestDatabase unit；Main 数据负责人）
