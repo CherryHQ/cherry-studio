@@ -15,7 +15,7 @@ import type { FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
-import { canonicalizeFilePath, toFileUrl } from '@shared/utils/file'
+import { canonicalizeFilePath, stripFilenameExtension, toFileUrl } from '@shared/utils/file'
 
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '../core/lifecycle'
 import { agentSessionService } from '../data/services/AgentSessionService'
@@ -354,7 +354,7 @@ export class ComposerFollowupQueueService extends BaseService {
           ? await application.get('FileManager').createInternalEntry({
               source: 'bytes',
               data,
-              name: attachment.origin_name || attachment.name,
+              name: stripFilenameExtension(attachment.origin_name || attachment.name, attachment.ext),
               ext: attachment.ext.replace(/^\./, '') || null,
               cleanupPolicy: 'delete_when_unreferenced'
             })

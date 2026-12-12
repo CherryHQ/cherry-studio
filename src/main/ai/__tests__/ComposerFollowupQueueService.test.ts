@@ -309,7 +309,7 @@ describe('ComposerFollowupQueueService', () => {
     await expect(service.send(topicId, item.id)).resolves.toBe(true)
 
     expect(createInternalEntry).toHaveBeenCalledWith(
-      expect.objectContaining({ source: 'bytes', name: 'notes.txt', cleanupPolicy: 'delete_when_unreferenced' })
+      expect.objectContaining({ source: 'bytes', name: 'notes', cleanupPolicy: 'delete_when_unreferenced' })
     )
     const [, request] = dispatch.mock.calls[0]
     expect(request.userMessageParts.at(-1)).toMatchObject({
