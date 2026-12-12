@@ -3,9 +3,21 @@ import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'a
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
 import type { SerializedError } from '@shared/types/error'
 import type { Serializable } from '@shared/types/serializable'
-import { isErrorCategory } from '@shared/utils/errorCategory'
+import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 import { hasReportingOwner } from '@shared/utils/errorReporting'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
+
+const MAX_PROVIDER_ERROR_TYPE_LENGTH = 500
+
+function readHttpStatus(value: unknown, min: 100 | 400): number | undefined {
+  const status =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^[1-5]\d{2}$/.test(value.trim())
+        ? Number(value.trim())
+        : undefined
+  return status !== undefined && Number.isInteger(status) && status >= min && status <= 599 ? status : undefined
+}
 
 /** Lenient JSON serialization with circular-reference safety.
  *  Returns null for absent values so callers can preserve the `string | null`
@@ -144,10 +156,31 @@ export function serializeError(error: unknown): SerializedError {
     return serialized
   }
   const safeMessage = getSafeProviderErrorMessage({ data: error })
+  let statusCode: number | undefined
+  let category: ErrorCategory | undefined
+  if (typeof error === 'object' && error !== null && !Array.isArray(error)) {
+    const record = error as Record<string, unknown>
+    if (record.errorSource !== 'local' && typeof record.message === 'string') {
+      statusCode =
+        readHttpStatus(record.statusCode, 100) ?? readHttpStatus(record.status, 100) ?? readHttpStatus(record.code, 400)
+      if (statusCode !== undefined) {
+        const errorType =
+          typeof record.type === 'string' && record.type.length <= MAX_PROVIDER_ERROR_TYPE_LENGTH
+            ? record.type.trim()
+            : ''
+        category = classifyErrorCategory({
+          text: [safeMessage, errorType].filter(Boolean).join('\n'),
+          status: statusCode
+        })
+      }
+    }
+  }
   return {
     name: null,
     message: safeMessage || (typeof error === 'object' && error !== null ? null : String(error)),
     stack: null,
+    ...(statusCode !== undefined ? { statusCode } : {}),
+    ...(category && category !== 'unknown' ? { providerErrorCategory: category } : {}),
     ...ownership
   }
 }

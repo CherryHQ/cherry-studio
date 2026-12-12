@@ -65,6 +65,102 @@ describe('serializeError', () => {
     }
   })
   describe('unknown thrown values', () => {
+    it('preserves the HTTP status from a string provider code without a type', () => {
+      const message = 'At most 3 image(s) may be provided in one prompt.'
+      expect(serializeError({ message, code: '400' })).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    })
+
+    it.each([
+      ['content_policy_violation', 'content'],
+      ['invalid_request_error', 'bad_request']
+    ] as const)('classifies provider type %s without exposing it or the raw code', (type, category) => {
+      const message = 'Request rejected by provider.'
+      const result = serializeError({ message, code: 400, type })
+
+      expect(result).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: category
+      })
+      expect(result).not.toHaveProperty('code')
+      expect(result).not.toHaveProperty('type')
+    })
+
+    it.each([{ status: 429 }, { statusCode: 'bad', status: 429 }])(
+      'prefers valid explicit HTTP status fields %j over the code and message',
+      (fields) => {
+        const message = 'Error code: 400 - throttled'
+        expect(serializeError({ ...fields, code: 400, message })).toStrictEqual({
+          name: null,
+          message,
+          stack: null,
+          statusCode: 429,
+          providerErrorCategory: 'rate_limit'
+        })
+      }
+    )
+
+    it('preserves HTTP 200 over provider error code and text', () => {
+      const message = 'Error code: 400 - bad'
+      expect(serializeError({ status: 200, code: 400, message })).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 200
+      })
+    })
+
+    it.each([200, '200'])('ignores a vendor success code %j in an error record', (code) => {
+      const message = 'Error code: 400 - bad'
+      expect(serializeError({ code, message })).toStrictEqual({ name: null, message, stack: null })
+    })
+
+    it('keeps unrelated non-HTTP provider records statusless', () => {
+      const message = 'Upstream idle timeout exceeded'
+      expect(serializeError({ message, type: 'server_error', code: 'mock_error' })).toStrictEqual({
+        name: null,
+        message,
+        stack: null
+      })
+    })
+
+    it('omits metadata from opaque and local records even if they contain a provider code', () => {
+      expect(serializeError({ code: 400, apiKey: 'object-secret', prompt: 'private prompt' })).toStrictEqual({
+        name: null,
+        message: null,
+        stack: null
+      })
+      expect(
+        serializeError({ errorSource: 'local', code: 400, message: 'local detail', apiKey: 'object-secret' })
+      ).toStrictEqual({ name: null, message: 'local detail', stack: null })
+    })
+
+    it('preserves only the safe fields of a structured provider rejection', () => {
+      const message = 'At most 3 image(s) may be provided in one prompt.'
+      const result = serializeError({
+        message,
+        code: 400,
+        type: 'invalid_request_error',
+        apiKey: 'object-secret',
+        prompt: 'private prompt'
+      })
+      expect(result).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    })
+
     it('serializes only the safe message from a structured provider event', () => {
       const result = serializeError({
         type: 'error',
