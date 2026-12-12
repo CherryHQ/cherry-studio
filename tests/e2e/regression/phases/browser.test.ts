@@ -500,8 +500,12 @@ test(...caseDefinition('MP-175'), async ({ app, mainWindow }, testInfo) => {
     await closeButton.click()
   }
 
+  // The address bar mirrors the guest's real URL (`useWebviewNavigation` seeds it from the page URL and
+  // `compactAddress` leaves non-http(s) values untouched), so a blank tab shows `about:blank`, not an empty string.
   const expectBlankBrowserTab = async () => {
-    await expect(address()).toHaveValue('')
+    await expect(address()).toHaveValue('about:blank')
+    await expect(address()).not.toHaveValue(new RegExp(baseUrl))
+    await expect(address()).toHaveAttribute('title', 'about:blank')
     await expect.poll(readGuest).toMatchObject({ url: 'about:blank', text: '' })
   }
 
@@ -519,7 +523,7 @@ test(...caseDefinition('MP-175'), async ({ app, mainWindow }, testInfo) => {
       await page.keyboard.press('Escape')
     })
 
-    await test.step('Blank page mode opens a new browser tab with an empty address bar and blank content', async () => {
+    await test.step('Blank page mode opens a new browser tab with the about:blank address and blank content', async () => {
       await openBrowserTab()
       await expectBlankBrowserTab()
       await attachScreenshot('MP-175 blank start page')

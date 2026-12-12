@@ -172,12 +172,17 @@ export async function paintingGenerationParams(page: Page, testInfo: TestInfo): 
       .filter({ has: page.locator('textarea') })
       .last()
       .locator('textarea')
+    const paramsButton = view.getByRole('button', { name: /^Settings(:|$)/ })
     const openSettings = async (): Promise<void> => {
-      await view.getByRole('button', { name: /^Settings(:|$)/ }).click()
+      if (!(await panel.isVisible().catch(() => false))) await paramsButton.click()
       await expect(panel).toBeVisible()
     }
+    // `InputNumber` stops Escape propagation (the field discards its own edit first), so Escape only
+    // reaches the popover while focus is outside its number fields. Toggling the trigger closes it
+    // regardless of where focus sits; the assertions confirm the popover actually went away.
     const closeSettings = async (): Promise<void> => {
-      await page.keyboard.press('Escape')
+      if (await panel.isVisible().catch(() => false)) await paramsButton.click()
+      await expect(paramsButton).toHaveAttribute('aria-expanded', 'false')
       await expect(panel).toBeHidden()
     }
     // The dock folds onto the artboard once a painting has output files.

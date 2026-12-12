@@ -52,8 +52,10 @@ async function assignAssistantGroupViaEditDialog(page: Page, assistantName: stri
   await dialog.getByRole('combobox').last().click()
   await page.getByRole('option', { name: groupName, exact: true }).click()
 
-  // Close the edit dialog; AssistantEditDialog flushes its debounced auto-save on unmount/close.
-  await page.keyboard.press('Escape')
+  // Assigning a group makes the dialog guard its dismissal (DialogContent with guardDismiss blocks both
+  // Escape and overlay clicks), so the only way out is the header Close button, which flushes the
+  // debounced auto-save in handleOpenChange before the dialog actually closes.
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toBeHidden({ timeout: 15_000 })
 }
 
