@@ -126,13 +126,6 @@ vi.mock('@renderer/utils/naming', () => ({
   isEmoji: () => false
 }))
 
-vi.mock('@renderer/hooks/useAssistant', () => ({
-  useAssistant: () => ({
-    assistant: null,
-    setModel: vi.fn()
-  })
-}))
-
 vi.mock('@renderer/hooks/useMessageOperations', () => ({
   useMessageOperations: () => ({
     editMessage: mocks.editMessage,

@@ -177,7 +177,7 @@ export interface UseActiveSessionOptions {
 
 /**
  * Resolves the active session (query-backed, with an optimistic fallback) and owns the pending
- * session itself — mirroring {@link import('@renderer/hooks/useTopic').useActiveTopic}. Callers pass
+ * session itself. Callers pass
  * `activeSessionId` + `setActiveSessionId`, may provide a list-backed `initialSession`, and drive
  * selection through `setActiveSession` / `selectSession` / `clearActiveSession`; the hook keeps
  * explicitly selected pending entities in `useState` so stale optimistic state is ignored via the
@@ -572,9 +572,8 @@ export const useUpdateSession = () => {
   const { t } = useTranslation()
   const { trigger: updateTrigger } = useMutation('PATCH', '/agent-sessions/:sessionId', {
     // `args.params.sessionId` is always supplied by `updateSession` below.
-    // The non-null assertion mirrors useTopic.ts and crashes loud
-    // if the contract is ever broken instead of silently producing
-    // '/agent-sessions/undefined' (which would miss every cache entry).
+    // Fail loud with a non-null assertion so an invalid empty id cannot
+    // silently produce '/agent-sessions/undefined' (which would miss every cache entry).
     refresh: ({ args }) => ['/agent-sessions', `/agent-sessions/${args!.params.sessionId}`]
   })
   const { trigger: setWorkspaceTrigger } = useMutation('PUT', '/agent-sessions/:sessionId/workspace', {

@@ -1169,7 +1169,6 @@
   "chat.topics.copy.plain_text": "Als reinen Text kopieren (Markdown entfernen)",
   "chat.topics.copy.title": "Kopieren",
   "chat.topics.delete.shortcut": "{{key}} gedrückt halten zum direkten Löschen",
-  "chat.topics.display.assistant": "Assistent",
   "chat.topics.export.failed": "Export fehlgeschlagen",
   "chat.topics.export.image": "Als Bild exportieren",
   "chat.topics.export.image_exporting_keep_page": "Bild wird exportiert. Bitte bleiben Sie auf dieser Seite.",

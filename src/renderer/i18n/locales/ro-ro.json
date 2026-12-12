@@ -1171,7 +1171,6 @@
   "chat.topics.copy.plain_text": "Copiază ca text simplu (elimină Markdown)",
   "chat.topics.copy.title": "Copiază",
   "chat.topics.delete.shortcut": "Ține apăsat {{key}} pentru a șterge direct",
-  "chat.topics.display.assistant": "Asistent",
   "chat.topics.export.failed": "Exportul a eșuat",
   "chat.topics.export.image": "Exportă ca imagine",
   "chat.topics.export.image_exporting_keep_page": "Se exportă imaginea. Rămâi pe această pagină.",

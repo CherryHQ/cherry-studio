@@ -1169,7 +1169,6 @@
   "chat.topics.copy.plain_text": "複製為純文字（移除 Markdown）",
   "chat.topics.copy.title": "複製",
   "chat.topics.delete.shortcut": "按住 {{key}} 可直接刪除",
-  "chat.topics.display.assistant": "助理",
   "chat.topics.export.failed": "匯出失敗",
   "chat.topics.export.image": "匯出為圖片",
   "chat.topics.export.image_exporting_keep_page": "正在匯出圖片，請保持在此頁面。",

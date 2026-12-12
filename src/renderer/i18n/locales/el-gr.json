@@ -1169,7 +1169,6 @@
   "chat.topics.copy.plain_text": "Αντιγραφή ως απλό κείμενο (αφαίρεση Markdown)",
   "chat.topics.copy.title": "Αντιγραφή",
   "chat.topics.delete.shortcut": "Πατήστε {{key}} για να διαγράψετε αμέσως",
-  "chat.topics.display.assistant": "Βοηθός",
   "chat.topics.export.failed": "Η εξαγωγή απέτυχε",
   "chat.topics.export.image": "Εξαγωγή ως εικόνα",
   "chat.topics.export.image_exporting_keep_page": "Εξαγωγή εικόνας. Παρακαλώ παραμείνετε σε αυτή τη σελίδα.",

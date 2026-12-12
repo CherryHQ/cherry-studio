@@ -1169,7 +1169,6 @@
   "chat.topics.copy.plain_text": "プレーンテキストとしてコピー（Markdownを除去）",
   "chat.topics.copy.title": "コピー",
   "chat.topics.delete.shortcut": "{{key}}キーを押しながらで直接削除",
-  "chat.topics.display.assistant": "アシスタント",
   "chat.topics.export.failed": "エクスポートに失敗しました",
   "chat.topics.export.image": "画像としてエクスポート",
   "chat.topics.export.image_exporting_keep_page": "画像をエクスポートしています。このページから離れないでください。",

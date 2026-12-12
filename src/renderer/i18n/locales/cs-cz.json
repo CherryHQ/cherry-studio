@@ -1171,7 +1171,6 @@
   "chat.topics.copy.plain_text": "Kopírovat jako prostý text (bez Markdownu)",
   "chat.topics.copy.title": "Kopírovat",
   "chat.topics.delete.shortcut": "Podržením {{key}} smažete přímo",
-  "chat.topics.display.assistant": "Asistent",
   "chat.topics.export.failed": "Export se nezdařil",
   "chat.topics.export.image": "Exportovat jako obrázek",
   "chat.topics.export.image_exporting_keep_page": "Exportuje se obrázek. Zůstaňte prosím na této stránce.",

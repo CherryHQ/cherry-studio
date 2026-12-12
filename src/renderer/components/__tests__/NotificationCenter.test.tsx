@@ -239,8 +239,6 @@ describe('NotificationCenter reading', () => {
         if (path === '/agents/agent') return { name: 'Current agent', configuration: { avatar: '🍒' } }
         if (path === '/agent-sessions/topic') return { agentId: 'completed-agent' }
         if (path === '/agents/completed-agent') return { name: 'Completed source', configuration: { avatar: '🍒' } }
-        if (path === '/topics/topic') return { assistantId: 'assistant' }
-        if (path === '/assistants/assistant') return { name: 'Completed source', emoji: '🤖' }
         throw new Error('Deleted source')
       })
       const user = userEvent.setup()

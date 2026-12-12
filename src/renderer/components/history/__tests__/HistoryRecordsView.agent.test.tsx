@@ -153,10 +153,10 @@ vi.mock('@renderer/hooks/useConversationNavigation', () => {
   return { useConversationNavigation: () => navigation }
 })
 
-vi.mock('@renderer/hooks/useTopic', () => ({
+vi.mock('@renderer/hooks/chat/useTopicRenameState', () => ({
   finishTopicRenaming: vi.fn(),
-  getTopicMessages: vi.fn().mockResolvedValue([]),
-  startTopicRenaming: vi.fn()
+  startTopicRenaming: vi.fn(),
+  useTopicRenameState: () => ({ isRenaming: false, isNewlyRenamed: false })
 }))
 
 vi.mock('@renderer/hooks/usePins', () => ({
