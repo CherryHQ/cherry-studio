@@ -203,4 +203,5 @@ export type PluginEventSchemas = {
   'plugin.event': PluginEventEnvelope
   'plugin.state_changed': PluginDescriptorSummary
   'plugin.storage_cleared': PluginStorageClearedEvent
+  'plugin.settings_changed': { readonly pluginId: string }
 }

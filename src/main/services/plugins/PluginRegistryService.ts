@@ -812,6 +812,7 @@ export class PluginRegistryService extends BaseService {
   setPluginSetting(pluginId: string, key: string, value: unknown): void {
     assertValidPluginSettingKey(key)
     pluginStorageService.setKv(pluginId, `${PLUGIN_SETTINGS_KEY_PREFIX}${key}`, value)
+    application.get('IpcApiService').broadcast('plugin.settings_changed', { pluginId })
   }
 
   private toSummary(record: PluginRecord): PluginDescriptorSummary {
