@@ -1285,6 +1285,20 @@ describe('MessageService', () => {
       }
     )
 
+    it('shows escaped comparison operators without Markdown backslashes in a search result', async () => {
+      const topicId = 'topic-escaped-comparison'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'assistant',
+        data: partsText(String.raw`If score \< 100 and threshold \> 10, continue.`),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'threshold > 10' }).items).toMatchObject([
+        { messageId: message.id, snippet: 'If score < 100 and threshold > 10, continue.' }
+      ])
+    })
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(

@@ -53,6 +53,10 @@ describe('searchSnippet', () => {
     expect(stripMarkdownFormatting('Example: `<314qa@example.invalid>`.')).toBe('Example: <314qa@example.invalid>.')
   })
 
+  it('keeps literal comparison escapes inside inline code', () => {
+    expect(stripMarkdownFormatting('Use `score \\< 100` in code.')).toBe(String.raw`Use score \< 100 in code.`)
+  })
+
   it('fragments long lines around search matches', () => {
     const line = `${'a'.repeat(90)}needle${'b'.repeat(90)}target${'c'.repeat(90)}`
 
