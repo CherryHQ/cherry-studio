@@ -204,3 +204,35 @@ index 6244b8c..34e1b8c 100644
          const cscInfo = await this.cscInfo.value;
          if (cscInfo) {
              let logInfo = {
+diff --git a/out/options/macOptions.d.ts b/out/options/macOptions.d.ts
+--- a/out/options/macOptions.d.ts
++++ b/out/options/macOptions.d.ts
+@@ -256,8 +256,8 @@
+     contents?: Array<DmgContent>;
+     /**
+-     * The disk image format. `ULFO` (lzfse-compressed image (OS X 10.11+ only)).
++     * The disk image format. `ULFO` (lzfse-compressed image (OS X 10.11+ only)). `ULMO` (lzma-compressed image (macOS 10.15+ only)).
+      * @default UDZO
+      */
+-    format?: "UDRW" | "UDRO" | "UDCO" | "UDZO" | "UDBZ" | "ULFO";
++    format?: "UDRW" | "UDRO" | "UDCO" | "UDZO" | "UDBZ" | "ULFO" | "ULMO";
+     /**
+      * The filesystem for the DMG volume (e.g. `"APFS"` or `"HFS+"`)
+diff --git a/scheme.json b/scheme.json
+--- a/scheme.json
++++ b/scheme.json
+@@ -972,5 +972,5 @@
+         "format": {
+           "default": "UDZO",
+-          "description": "The disk image format. `ULFO` (lzfse-compressed image (OS X 10.11+ only)).",
++          "description": "The disk image format. `ULFO` (lzfse-compressed image (OS X 10.11+ only)). `ULMO` (lzma-compressed image (macOS 10.15+ only)).",
+           "enum": [
+             "UDBZ",
+@@ -979,5 +979,6 @@
+             "UDRW",
+             "UDZO",
+-            "ULFO"
++            "ULFO",
++            "ULMO"
+           ],
+           "type": "string"
