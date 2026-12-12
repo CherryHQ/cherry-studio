@@ -272,6 +272,53 @@ const closeTabToolDefinition = {
   inputSchema: CloseTabSchema
 }
 
+export const DownloadSchema = z.strictObject({
+  ...targetShape,
+  url: z.url().describe('URL of the resource to download using the tab session'),
+  timeout: z.number().int().min(1000).max(120_000).optional().describe('Download timeout in ms (default: 30000)')
+})
+
+export const ListDownloadsSchema = z.strictObject(targetShape)
+
+export const CancelDownloadSchema = z.strictObject({
+  ...targetShape,
+  downloadId: z.string().min(1).describe('Download ID returned by download or list_downloads')
+})
+
+const downloadToolDefinitions = [
+  {
+    name: 'download',
+    description:
+      'Download a file from the current browser session into a sandboxed directory without native save dialogs. Executables, local/private SSRF targets, and dangerous pages are blocked; cross-origin, archive, and cleartext HTTP downloads require user approval.',
+    inputSchema: DownloadSchema
+  },
+  {
+    name: 'list_downloads',
+    description: 'List tracked browser downloads and their state, sanitized filename, path, size, and SHA-256 hash.',
+    inputSchema: ListDownloadsSchema
+  },
+  {
+    name: 'cancel_download',
+    description: 'Cancel an in-progress browser download by its downloadId.',
+    inputSchema: CancelDownloadSchema
+  }
+]
+
+export const HistorySearchSchema = z.strictObject({
+  query: z.string().optional().describe('Optional keyword to filter browsing history URLs and titles'),
+  limit: z.number().int().min(1).max(100).optional().describe('Maximum history entries to return (default: 20)'),
+  startTime: z.number().optional().describe('Lower visit timestamp bound in epoch milliseconds'),
+  endTime: z.number().optional().describe('Upper visit timestamp bound in epoch milliseconds'),
+  ...targetShape
+})
+
+const historySearchToolDefinition = {
+  name: 'history_search',
+  description:
+    'Search persistent browser history by keyword and optional time range. Disabled when privateMode is true.',
+  inputSchema: HistorySearchSchema
+}
+
 export const toolDefinitions = [
   openToolDefinition,
   executeToolDefinition,
@@ -285,5 +332,7 @@ export const toolDefinitions = [
   ...interactionToolDefinitions,
   ...inspectToolDefinitions,
   ...webMcpToolDefinitions,
-  ...navigateToolDefinitions
+  ...navigateToolDefinitions,
+  ...downloadToolDefinitions,
+  historySearchToolDefinition
 ]

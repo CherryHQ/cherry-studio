@@ -2,7 +2,9 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 
 import type { BrowserController } from '../browserController'
 import { handleDialog } from './dialog'
+import { handleCancelDownload, handleDownload, handleListDownloads } from './download'
 import { handleExecute } from './execute'
+import { handleHistorySearch } from './history'
 import { handleConsoleMessages, handleFind, handleNetworkRequests } from './inspect'
 import { handleInteraction } from './interact'
 import { handleHistory, handleWaitFor } from './navigate'
@@ -39,5 +41,9 @@ export const toolHandlers: Record<
   list_web_tools: handleListWebTools,
   call_web_tool: handleCallWebTool,
   console_messages: handleConsoleMessages,
-  network_requests: handleNetworkRequests
+  network_requests: handleNetworkRequests,
+  download: handleDownload,
+  list_downloads: handleListDownloads,
+  cancel_download: handleCancelDownload,
+  history_search: handleHistorySearch
 }

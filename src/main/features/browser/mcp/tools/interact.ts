@@ -5,6 +5,8 @@ import { pressKey, typeText } from '../../actions/keyboard'
 import { click, hover, scroll } from '../../actions/mouse'
 import { settleAction } from '../../actions/settle'
 import type { BrowserActionOptions } from '../../BrowserCursor'
+import { getWebContentsSecurityState } from '../../native/nativeSecurityAdapter'
+import { BrowserSessionError } from '../../session/BrowserSessionError'
 import type { GuestSession } from '../../session/GuestSession'
 import type { BrowserController } from '../browserController'
 import { browserResult } from './result'
@@ -17,6 +19,10 @@ export async function handleInteraction(
 ) {
   const input = interactionSchemas[name].parse(args)
   return browserResult(controller, input, signal, async (session, options) => {
+    const mutating = name !== 'hover' && name !== 'scroll'
+    if (mutating && getWebContentsSecurityState(session.guest).level === 'dangerous') {
+      throw new BrowserSessionError('unsafe_page')
+    }
     const act = async (session: GuestSession, options: BrowserActionOptions) => {
       switch (name) {
         case 'click': {

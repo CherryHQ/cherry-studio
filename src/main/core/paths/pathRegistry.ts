@@ -348,6 +348,7 @@ export function buildPathRegistry() {
 
     // Feature-owned temp dirs (all under app.temp)
     'feature.browser.import.temp': path.join(appTemp, 'browser-import'),
+    'feature.browser.downloads': path.join(appUserDataData, 'BrowserDownloads'),
     'feature.backup.temp': path.join(appTemp, 'backup'),
     'feature.cli.temp': path.join(appTemp, 'cli'),
     'feature.sandbox.temp': path.join(appTemp, 'sandbox'),
