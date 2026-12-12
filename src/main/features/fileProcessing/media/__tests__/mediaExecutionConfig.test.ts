@@ -310,7 +310,9 @@ describe('resolveMediaExecutionConfig vision fallback', () => {
   const models: Record<string, { capabilities: string[] }> = {
     'openai::gpt-4o': { capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] },
     'openai::gpt-4.1-mini': { capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] },
-    'deepseek::deepseek-chat': { capabilities: [] }
+    'openai::gpt-text-only': { capabilities: [] },
+    'deepseek::deepseek-chat': { capabilities: [] },
+    'off::vision': { capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
   }
 
   beforeEach(() => {
@@ -320,7 +322,7 @@ describe('resolveMediaExecutionConfig vision fallback', () => {
       return { id, providerId, apiModelId: modelId, name: modelId, ...models[id] } as never
     })
     vi.mocked(providerService.getByProviderId).mockImplementation(
-      (id: string) => ({ id, name: id, settings: {} }) as never
+      (id: string) => ({ id, name: id, isEnabled: id !== 'off', settings: {} }) as never
     )
     state.resolveEffectiveEndpoint.mockReturnValue({ endpointType: 'openai-chat-completions', baseUrl: 'https://x/v1' })
     state.resolveSdkConfig.mockImplementation(async (_provider, model: { apiModelId: string }) => ({
@@ -344,6 +346,23 @@ describe('resolveMediaExecutionConfig vision fallback', () => {
     state.preferences.set('feature.file_processing.default_video_vision_model', 'openai::gpt-deleted')
     const config = await resolveMediaExecutionConfig({ fallbackVisionModelId: 'openai::gpt-4.1-mini' })
     expect(config.vision?.uniqueModelId).toBe('openai::gpt-4.1-mini')
+  })
+
+  it('falls back to the chat model when the saved Vision Model lost image input', async () => {
+    state.preferences.set('feature.file_processing.default_video_vision_model', 'openai::gpt-text-only')
+    const config = await resolveMediaExecutionConfig({ fallbackVisionModelId: 'openai::gpt-4.1-mini' })
+    expect(config.vision?.uniqueModelId).toBe('openai::gpt-4.1-mini')
+  })
+
+  it('falls back to the chat model when the saved Vision Model provider is disabled', async () => {
+    state.preferences.set('feature.file_processing.default_video_vision_model', 'off::vision')
+    const config = await resolveMediaExecutionConfig({ fallbackVisionModelId: 'openai::gpt-4.1-mini' })
+    expect(config.vision?.uniqueModelId).toBe('openai::gpt-4.1-mini')
+  })
+
+  it('does not use a chat model whose provider is disabled', async () => {
+    const config = await resolveMediaExecutionConfig({ fallbackVisionModelId: 'off::vision' })
+    expect(config.vision).toBeNull()
   })
 
   it('does not use a chat model that cannot see images', async () => {

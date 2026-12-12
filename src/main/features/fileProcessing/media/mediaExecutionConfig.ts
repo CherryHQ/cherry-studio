@@ -115,13 +115,14 @@ function resolveOcrExecutionConfig(): MediaOcrExecutionConfig | null {
   }
 }
 
-function modelExists(uniqueModelId: string): boolean {
+/** Default Models offers only eligible vision models of enabled providers; anything else reads as unset. */
+function isUsableVisionModel(uniqueModelId: string): boolean {
   const parsed = UniqueModelIdSchema.safeParse(uniqueModelId)
   if (!parsed.success) return false
   try {
     const { providerId, modelId } = parseUniqueModelId(parsed.data)
-    modelService.getByKey(providerId, modelId)
-    return true
+    const provider = providerService.getByProviderId(providerId)
+    return provider.isEnabled && isVideoVisionSelectableModel(modelService.getByKey(providerId, modelId), provider)
   } catch {
     return false
   }
@@ -129,8 +130,8 @@ function modelExists(uniqueModelId: string): boolean {
 
 function resolveVisionExecutionConfig(fallbackModelId: UniqueModelId | undefined): MediaVisionExecutionConfig | null {
   const saved = application.get('PreferenceService').get('feature.file_processing.default_video_vision_model')
-  // Settings show a deleted Vision Model as None, so its saved id falls back to the chat model like an unset one.
-  const raw = (saved && modelExists(saved) ? saved : null) || fallbackModelId
+  // Settings show an unusable saved Vision Model as None, so it falls back to the chat model like an unset one.
+  const raw = [saved, fallbackModelId].find((id) => id && isUsableVisionModel(id))
   if (!raw) return null
   const parsed = UniqueModelIdSchema.safeParse(raw)
   if (!parsed.success) return null
