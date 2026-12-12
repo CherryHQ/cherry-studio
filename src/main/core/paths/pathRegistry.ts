@@ -295,11 +295,13 @@ export function buildPathRegistry() {
       'product-manifest.json'
     ),
 
-    // Plugins: disposable cache, private data (`PLUGIN_DATA`), user-owned assets, immutable packages, and install staging
+    // Plugins: disposable cache, private data (`PLUGIN_DATA`), user-owned assets, immutable packages, host runtime state, and install staging
     'feature.plugins.cache': path.join(appUserData, 'Cache', 'Plugins'),
     'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
     'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
     'feature.plugins.packages': path.join(appUserDataData, 'PluginsPackages'),
+    // Sibling to `Plugins/` so per-plugin data purge can never collide with host-owned TLS/runtime files.
+    'feature.plugins.runtime': path.join(appUserDataData, 'PluginsRuntime'),
     'feature.plugins.staging': path.join(appTemp, 'plugin-install'),
 
     // Files / Notes / Knowledgebase
@@ -322,10 +324,6 @@ export function buildPathRegistry() {
     // Per-app activity logs, one `<appId>/activity.<day>.log` tree each — under the logs
     // directory, NOT the app's data: "clear data" must not erase what the app did
     'feature.mini_app.logs': path.join(LOGS_DIR, 'mini-apps'),
-
-    // Plugins
-    'feature.plugins.root': path.join(appUserDataData, 'Plugins', 'packages'),
-    'feature.plugins.storage': path.join(appUserDataData, 'Plugins', 'storage'),
 
     // OCR
     'feature.ocr.tesseract': path.join(appUserData, 'tesseract'),

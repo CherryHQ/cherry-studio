@@ -36,7 +36,7 @@ function bundle() {
   const root = mkdtempSync(path.join(tmpdir(), 'release-bundle-'))
   roots.push(root)
   const directory = path.join(root, 'out')
-  for (const name of ['main', 'preload', 'renderer', 'utility-process']) {
+  for (const name of ['main', 'preload', 'renderer', 'utility-process', 'sandbox-plugin']) {
     mkdirSync(path.join(directory, name), { recursive: true })
     writeFileSync(path.join(directory, name, 'entry.js'), `module.exports = '${name}'`)
   }
@@ -99,6 +99,7 @@ function createBundleRepoFixture(version = '2.2.6') {
   writeFixtureFile(root, 'electron.vite.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'electron.vite.entries.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'electron.vite.pi.config.ts', 'export default {}\n')
+  writeFixtureFile(root, 'electron.vite.sandboxPlugin.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'vite.ui-icons.config.ts', 'export default {}\n')
   writeFixtureFile(root, 'tsconfig.json', '{}\n')
   writeFixtureFile(root, 'tsconfig.node.json', '{}\n')
@@ -221,7 +222,7 @@ describe('release metadata script', () => {
 })
 
 describe('unit cache key isolation', () => {
-  it('keeps all 7 unit keys invariant on version bumps, releaseNotes edits, SENTRY_AUTH_TOKEN, tests, and docs', () => {
+  it('keeps all unit keys invariant on version bumps, releaseNotes edits, SENTRY_AUTH_TOKEN, tests, and docs', () => {
     const root = createBundleRepoFixture('2.2.6')
     const baseEnv = {
       MAIN_VITE_CHERRYAI_CLIENT_SECRET: 'main-sec',
@@ -232,7 +233,7 @@ describe('unit cache key isolation', () => {
       SENTRY_PROJECT: 'desktop'
     }
     const baseKeys = computeAllUnitCacheKeys({ rootDir: root, env: baseEnv })
-    expect(Object.keys(baseKeys)).toHaveLength(7)
+    expect(Object.keys(baseKeys)).toHaveLength(BUNDLE_UNITS.length)
 
     writeFixtureFile(
       root,
@@ -567,6 +568,9 @@ if (args.includes('build:agent-runtimes')) {
 } else if (args.includes('build:pi-acp')) {
   unit = 'pi-acp'
   outDir = path.join(process.cwd(), 'out/pi-acp')
+} else if (args.includes('build:sandbox-plugin')) {
+  unit = 'sandbox-plugin'
+  outDir = path.join(process.cwd(), 'out/sandbox-plugin')
 } else if (process.env.CHERRY_BUILD_TARGETS === 'renderer') {
   unit = 'renderer-' + process.env.CHERRY_RENDERER_GROUP
   outDir = process.env.CHERRY_BUILD_OUT_DIR

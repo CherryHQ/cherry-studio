@@ -12,7 +12,15 @@ const {
 } = require('./js-bundle-cache')
 const { writeReleaseMetadata } = require('./release-metadata')
 
-const KNOWN_UNIT_DIRS = new Set(['main', 'preload', 'renderer', 'ui-icons', 'utility-process', 'pi-acp'])
+const KNOWN_UNIT_DIRS = new Set([
+  'main',
+  'preload',
+  'renderer',
+  'ui-icons',
+  'utility-process',
+  'pi-acp',
+  'sandbox-plugin'
+])
 
 function parseBundleManifest(value) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -53,7 +61,7 @@ function inventory(directory) {
     }
   }
   walk('')
-  for (const part of ['main', 'preload', 'renderer', 'utility-process']) {
+  for (const part of ['main', 'preload', 'renderer', 'utility-process', 'sandbox-plugin']) {
     if (!entries.some(([name]) => name.startsWith(`${part}/`))) throw new Error(`Missing bundle output: ${part}`)
   }
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)))
@@ -323,6 +331,12 @@ function getUnitBuildCommand(unit) {
       return {
         command: 'pnpm',
         args: ['run', 'build:pi-acp'],
+        env: customEnv
+      }
+    case 'sandbox-plugin':
+      return {
+        command: 'pnpm',
+        args: ['run', 'build:sandbox-plugin'],
         env: customEnv
       }
     default:
