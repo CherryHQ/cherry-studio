@@ -331,6 +331,13 @@ export const REGRESSION_CASES = [
     phase: 'topics',
     capabilities: []
   },
+  {
+    id: 'MP-45',
+    title: 'Topic list grouping and display mode',
+    tasks: ['topics', 'daily-20261211'],
+    phase: 'topics',
+    capabilities: []
+  },
   { id: 'MP-46', title: 'Bulk delete and move topics', tasks: ['topics'], phase: 'topics', capabilities: [] },
   {
     id: 'MP-47',
@@ -746,6 +753,13 @@ export const REGRESSION_CASES = [
     tasks: ['cherryin-chat'],
     phase: 'cherryIn',
     capabilities: []
+  },
+  {
+    id: 'MP-176',
+    title: 'Knowledge file sources accept OpenDocument and RTF documents',
+    tasks: ['knowledge', 'daily-20261211'],
+    phase: 'knowledge',
+    capabilities: ['desktopAutomation']
   }
 ] as const
 

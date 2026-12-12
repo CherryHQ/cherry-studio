@@ -24,7 +24,6 @@ const shortcutsMock = vi.hoisted(() => ({
 
 const setTimeoutTimerMock = vi.hoisted(() => vi.fn((_key: string, callback: () => void) => callback()))
 const clearTimeoutTimerMock = vi.hoisted(() => vi.fn())
-const registrationConflictMock = vi.hoisted(() => vi.fn(() => vi.fn()))
 const preferenceServiceSetMultipleMock = vi.hoisted(() => vi.fn())
 
 vi.mock('react-i18next', () => ({
@@ -36,6 +35,8 @@ vi.mock('react-i18next', () => ({
     t: (key: string) => key
   })
 }))
+
+vi.mock('@renderer/ipc', () => ({ useIpcOn: vi.fn() }))
 
 vi.mock('@renderer/hooks/useTheme', () => ({
   useTheme: () => ({ theme: 'light' })
@@ -196,13 +197,6 @@ describe('ShortcutSettings shortcut recorder', () => {
     preferenceServiceSetMultipleMock.mockResolvedValue(undefined)
     setTimeoutTimerMock.mockClear()
     clearTimeoutTimerMock.mockClear()
-    registrationConflictMock.mockClear()
-
-    window.api = {
-      shortcut: {
-        onRegistrationConflict: registrationConflictMock
-      }
-    } as unknown as typeof window.api
   })
 
   it('allows toggling the real exit fullscreen shortcut while keeping Escape fixed', async () => {

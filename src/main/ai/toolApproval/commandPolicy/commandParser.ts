@@ -49,6 +49,7 @@ export interface CommandAnalysis {
   hasPowerShellAssignment?: boolean
   sources: { text: string; dialect?: CommandDialect; origin?: CommandRange }[]
   commands: ExecutableCommand[]
+  assignments: CommandWord[]
   redirections: CommandRedirection[]
   heredocs: CommandHeredoc[]
   diagnostics: { reason: string; range: CommandRange }[]
@@ -159,6 +160,33 @@ function decodeAssignment(node: Node, dialect: CommandDialect, source: number): 
   return { ...word, quoted, value: value === undefined ? undefined : `${name.text}=${value}` }
 }
 
+function decodeBashAssignmentWords(node: Node, source: number): CommandWord[] {
+  const valueNode = node.childForFieldName('value')
+  if (valueNode?.type === 'array') {
+    return children(valueNode).map((element) => decodeWord(element, 'bash', source))
+  }
+  return [decodeAssignment(node, 'bash', source)]
+}
+
+function decodePowerShellAssignmentValues(node: Node, source: number): CommandWord[] {
+  const valueNode = node.childForFieldName('value')
+  if (!valueNode) return []
+  const words: CommandWord[] = []
+  const pending = [valueNode]
+  let visited = 0
+  while (pending.length && visited++ < MAX_NODES) {
+    const current = pending.pop()!
+    if (current.type === 'command' || current.type === 'assignment_expression') continue
+    if (current.type === 'string_literal') {
+      words.push(decodeWord(current, 'powershell', source))
+      continue
+    }
+    const next = children(current)
+    for (let index = next.length - 1; index >= 0; index--) pending.push(next[index])
+  }
+  return words
+}
+
 function isSplitHerestringPrefix(node: Node, dialect: CommandDialect): boolean {
   if (dialect !== 'bash' || node.type !== 'ERROR' || node.text !== '<<') return false
   const next = node.nextSibling
@@ -175,6 +203,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
   const result: CommandAnalysis = {
     sources: [{ text, dialect }],
     commands: [],
+    assignments: [],
     redirections: [],
     heredocs: [],
     diagnostics: []
@@ -310,7 +339,21 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
           })
         }
       }
-      if (dialect === 'powershell' && node.type === 'assignment_expression') result.hasPowerShellAssignment = true
+      if (
+        dialect === 'bash' &&
+        node.type === 'variable_assignment' &&
+        node.parent?.type !== 'command' &&
+        !node.hasError &&
+        (text.length <= MAX_INPUT || node.endIndex < MAX_INPUT)
+      ) {
+        result.assignments.push(...decodeBashAssignmentWords(node, source))
+      }
+      if (dialect === 'powershell' && node.type === 'assignment_expression') {
+        result.hasPowerShellAssignment = true
+        if (!node.hasError && (text.length <= MAX_INPUT || node.endIndex < MAX_INPUT)) {
+          result.assignments.push(...decodePowerShellAssignmentValues(node, source))
+        }
+      }
       if (dialect === 'powershell' && node.type === 'invokation_expression')
         diagnostic('dynamic-executable-input', range(node))
       for (const child of children(node)) walk(child, pipeline, controls, depth + 1, functionSource, heredocPipeline)

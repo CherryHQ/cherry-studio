@@ -26,6 +26,7 @@ no additional prompt category.
 | `code-checklist.md` | Code review checklist |
 | `doc-checklist.md` | Document review checklist |
 | `cherry-review-guidance.md` | Cherry Studio project-specific review boundaries |
+| `engineering-principles.md` | First-principles operational review tests and rationalization guards |
 | `judgment-matrix.md` | Risk levels, worth-fixing criteria, special rules |
 | `checklist-evolution.md` | Checklist update flow and rules |
 
@@ -44,22 +45,24 @@ resolved scope is empty. Do not restate the derivation here.
 
 Run the review stages defined in `SKILL.md` § Review Stages in order.
 
-1. **Product Demand gate** — follow `SKILL.md` § Review Stages, stage 1 for
-   the semantic-impact, decision-evidence, and mode rules. Preserve its three
-   states: no product impact, established direction, and open product decision.
-   Only an open product decision may prompt in an interactive run or use
-   record-only behavior in an explicitly automated run. Skip this step when
-   the PR wrapper already ran the gate.
+1. **Product Demand gate** — follow `SKILL.md` § Review Stages, stage 1
+   (evaluating user-facing behavior against `engineering-principles.md`
+   § Experience First alongside any recorded decision). Preserve its three
+   states: no product impact, aligned/clear, and conflict or genuine unresolved
+   trade-off. Only a genuine unresolved trade-off may prompt in an interactive
+   run or record a concise trade-off note in the local report for an explicitly
+   automated run. Skip this step when the PR wrapper already ran the gate.
 2. **Consumer review** — whenever the diff adds or expands shared surface,
    judged by diff semantics rather than change label. Follow
    `consumer-review.md`; only surviving surfaces continue to the stages below.
 3. **Architecture-First, Implementation, Style** — as follows.
 
 Review the diff. Apply `code-checklist.md` to code files,
-`doc-checklist.md` to documentation files. Apply `cherry-review-guidance.md` to
-code, mixed, Cherry architecture documentation, and project-skill changes:
-first read the docs its "Mandatory Baseline Docs" section requires for the
-touched processes, then load only the on-demand references it routes to.
+`doc-checklist.md` to documentation files. Apply `cherry-review-guidance.md` and
+`engineering-principles.md` to code, mixed, Cherry architecture documentation,
+and project-skill changes: first read the docs `cherry-review-guidance.md`
+§ Mandatory Baseline Docs requires for the touched processes, then load only
+the on-demand references it routes to.
 Review architecture-first — settle placement, ownership, and
 abstraction-integrity findings against those docs before line-level detail;
 doc violations are Warning minimum. For React component changes, also consult
@@ -109,9 +112,9 @@ with their fix guidance or "no issues found". If
 `LIMITED_SINGLE_AGENT = true`, explicitly state that the scope was non-small
 but the runtime had no subagent capability, so the review was single-agent and
 did not include independent adversarial verification. In an automated session
-with an open product decision, include the Product Demand summary — impact,
-direction, and points needing human confirmation — explicitly marked as
-awaiting a product decision, never as approved.
+with a genuine unresolved product trade-off, include a concise note of the
+trade-off in the local report for the caller (never as approved, and without
+third-party role-play boilerplate).
 
 Validation: when fixes were applied, the session is a coding task — run the
 validation selected per `SKILL.md` § Validation after applied fixes and report

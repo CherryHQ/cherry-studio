@@ -8,6 +8,7 @@ import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
 import { TabsProvider } from '@renderer/components/layout/TabsProvider'
 import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
+import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
@@ -47,19 +48,21 @@ function SubWindowApp(): React.ReactElement {
         <CodeStyleProvider>
           <FileEditSessionProvider>
             <CommandContextKeyProvider>
-              <CommandProvider>
-                <TabsProvider initialDefaultTab={null} includePinnedTabs={false}>
-                  <SubWindowAppShell />
-                  <SubWindowRuntime />
-                  <ConversationNotificationRuntime />
-                  <McpInteractionHost />
-                  <PopupHost />
-                  <ToastHost />
-                  <WindowFileEditRecovery />
-                  <DictationShortcutHost />
-                  <VoicePlaybackHost />
-                </TabsProvider>
-              </CommandProvider>
+              <CherryPluginUiHostProvider>
+                <CommandProvider>
+                  <TabsProvider initialDefaultTab={null} includePinnedTabs={false}>
+                    <SubWindowAppShell />
+                    <SubWindowRuntime />
+                    <ConversationNotificationRuntime />
+                    <McpInteractionHost />
+                    <PopupHost />
+                    <ToastHost />
+                    <WindowFileEditRecovery />
+                    <DictationShortcutHost />
+                    <VoicePlaybackHost />
+                  </TabsProvider>
+                </CommandProvider>
+              </CherryPluginUiHostProvider>
             </CommandContextKeyProvider>
           </FileEditSessionProvider>
         </CodeStyleProvider>

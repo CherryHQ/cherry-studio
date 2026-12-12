@@ -306,6 +306,7 @@ vi.mock('@renderer/services/NotesService', async (importOriginal) => ({
   addNote: vi.fn(),
   addNoteInDirectory: vi.fn(),
   delNode: vi.fn(),
+  findNotesNeedingEncoding: vi.fn(async () => []),
   renameNode: mocks.renameEntry,
   resolveNotesPath: vi.fn(async (path: string) => ({ path, isFallback: false })),
   uploadNotes: vi.fn()
@@ -406,6 +407,8 @@ vi.mock('../NotesSidebar', () => ({
     mocks.renameNote = onRenameNode
     mocks.deleteNode = onDeleteNode
     mocks.moveNote = onMoveNode
+    const flattenFolders = (nodes: NotesTreeNode[]): NotesTreeNode[] =>
+      nodes.flatMap((node) => (node.type === 'folder' ? [node, ...flattenFolders(node.children ?? [])] : []))
     return (
       <>
         <button type="button" onClick={() => onCreateFolder('notes.untitled_folder')}>
@@ -414,22 +417,20 @@ vi.mock('../NotesSidebar', () => ({
         <button type="button" onClick={() => onCreateNote('notes.untitled_note')}>
           sidebar new note
         </button>
-        {notesTree
-          .filter((node) => node.type === 'folder')
-          .map((folder) => (
-            <div key={folder.id}>
-              <button
-                type="button"
-                aria-expanded={folder.expanded}
-                aria-pressed={selectedFolderId === folder.id}
-                onClick={() => onSelectNode(folder)}>
-                {folder.name}
-              </button>
-              <button type="button" onClick={() => onCreateFolder('notes.untitled_folder', folder.id)}>
-                {`new folder in ${folder.name}`}
-              </button>
-            </div>
-          ))}
+        {flattenFolders(notesTree).map((folder) => (
+          <div key={folder.id}>
+            <button
+              type="button"
+              aria-expanded={folder.expanded}
+              aria-pressed={selectedFolderId === folder.id}
+              onClick={() => onSelectNode(folder)}>
+              {folder.name}
+            </button>
+            <button type="button" onClick={() => onCreateFolder('notes.untitled_folder', folder.id)}>
+              {`new folder in ${folder.name}`}
+            </button>
+          </div>
+        ))}
         <button type="button" onClick={() => onSelectNode(mocks.noteNode)}>
           select current note
         </button>
@@ -520,7 +521,8 @@ describe('NotesPage print payloads', () => {
           checkFileName: vi.fn().mockResolvedValue({ safeName: 'note' }),
           write: vi.fn().mockResolvedValue(undefined),
           listDirectory: vi.fn().mockResolvedValue([]),
-          move: vi.fn().mockResolvedValue(undefined)
+          move: vi.fn().mockResolvedValue(undefined),
+          moveDir: vi.fn().mockResolvedValue(undefined)
         }
       }
     })
@@ -1113,6 +1115,164 @@ describe('NotesPage print payloads', () => {
       await mocks.deleteNode!(renamedSibling.id)
     })
     expect(delNode).toHaveBeenCalledWith(expect.objectContaining({ id: renamedSibling.id }))
+    expect(folderButton).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new folder' }))
+
+    expect(addDirInDirectory).toHaveBeenCalledWith('notes.untitled_folder', projectsFolder.externalPath)
+    expect(addDir).not.toHaveBeenCalled()
+  })
+
+  it('creates at the root after moving the selected folder until the moved folder is re-selected', async () => {
+    const archiveFolder: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Archive',
+      name: 'Archive',
+      treePath: '/Archive',
+      externalPath: '/notes/Archive',
+      children: []
+    }
+    const movedProjects: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Archive/Projects',
+      treePath: '/Archive/Projects',
+      externalPath: '/notes/Archive/Projects',
+      children: []
+    }
+    const { user, rerender } = await selectProjectsFolder()
+    mocks.projectedNodes = [mocks.noteNode, projectsFolder, archiveFolder]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    vi.mocked(window.api.file.checkFileName).mockResolvedValueOnce({ safeName: 'Projects' })
+    await act(async () => {
+      await mocks.moveNote!(projectsFolder.id, archiveFolder.id, 'inside')
+    })
+    expect(window.api.file.moveDir).toHaveBeenCalledWith(projectsFolder.externalPath, movedProjects.externalPath)
+
+    mocks.projectedNodes = [mocks.noteNode, { ...archiveFolder, children: [movedProjects] }]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    const newFolderButton = screen.getByRole('button', { name: 'sidebar new folder' })
+    await user.click(newFolderButton)
+
+    expect(addDir).toHaveBeenCalledWith('notes.untitled_folder', '/notes')
+    expect(addDirInDirectory).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new note' }))
+
+    expect(addNote).toHaveBeenCalledWith('notes.untitled_note', '', '/notes')
+    expect(addNoteInDirectory).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Projects' }))
+    await user.click(newFolderButton)
+
+    expect(addDirInDirectory).toHaveBeenCalledWith('notes.untitled_folder', movedProjects.externalPath)
+  })
+
+  it('creates a root folder after moving an ancestor of the selected folder', async () => {
+    const subFolder: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Projects/Sub',
+      name: 'Sub',
+      treePath: '/Projects/Sub',
+      externalPath: '/notes/Projects/Sub',
+      children: []
+    }
+    const projectsWithSub: NotesTreeNode = { ...projectsFolder, children: [subFolder] }
+    const archiveFolder: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Archive',
+      name: 'Archive',
+      treePath: '/Archive',
+      externalPath: '/notes/Archive',
+      children: []
+    }
+    const movedSub: NotesTreeNode = {
+      ...subFolder,
+      id: '/notes/Archive/Projects/Sub',
+      treePath: '/Archive/Projects/Sub',
+      externalPath: '/notes/Archive/Projects/Sub'
+    }
+    const movedProjects: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Archive/Projects',
+      treePath: '/Archive/Projects',
+      externalPath: '/notes/Archive/Projects',
+      children: [movedSub]
+    }
+    mocks.showWorkspace = true
+    mocks.projectedNodes = [mocks.noteNode, projectsWithSub, archiveFolder]
+    mocks.patchNode.mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    const { rerender } = await renderReadyNotesPage()
+
+    const subButton = await screen.findByRole('button', { name: 'Sub' })
+    await user.click(subButton)
+    expect(subButton).toHaveAttribute('aria-pressed', 'true')
+
+    vi.mocked(window.api.file.checkFileName).mockResolvedValueOnce({ safeName: 'Projects' })
+    await act(async () => {
+      await mocks.moveNote!(projectsWithSub.id, archiveFolder.id, 'inside')
+    })
+
+    mocks.projectedNodes = [mocks.noteNode, { ...archiveFolder, children: [movedProjects] }]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    await user.click(screen.getByRole('button', { name: 'sidebar new folder' }))
+
+    expect(addDir).toHaveBeenCalledWith('notes.untitled_folder', '/notes')
+    expect(addDirInDirectory).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('preserves the selected folder across a rolled-back move and an unrelated sibling move', async () => {
+    const siblingFolder: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Projects2',
+      name: 'Projects2',
+      treePath: '/Projects2',
+      externalPath: '/notes/Projects2',
+      children: []
+    }
+    const archiveFolder: NotesTreeNode = {
+      ...projectsFolder,
+      id: '/notes/Archive',
+      name: 'Archive',
+      treePath: '/Archive',
+      externalPath: '/notes/Archive',
+      children: []
+    }
+    const movedSibling: NotesTreeNode = {
+      ...siblingFolder,
+      id: '/notes/Archive/Projects2',
+      treePath: '/Archive/Projects2',
+      externalPath: '/notes/Archive/Projects2'
+    }
+    const { user, rerender, folderButton } = await selectProjectsFolder()
+    mocks.projectedNodes = [mocks.noteNode, projectsFolder, siblingFolder, archiveFolder]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
+
+    vi.mocked(window.api.file.checkFileName).mockResolvedValueOnce({ safeName: 'Projects' })
+    mocks.rewritePath.mockRejectedValueOnce(new Error('metadata failed'))
+    await act(async () => {
+      await mocks.moveNote!(projectsFolder.id, archiveFolder.id, 'inside')
+    })
+    expect(toast.error).toHaveBeenCalledWith('notes.metadata_sync_failed')
+    expect(folderButton).toHaveAttribute('aria-pressed', 'true')
+
+    vi.mocked(window.api.file.checkFileName).mockResolvedValueOnce({ safeName: 'Projects2' })
+    await act(async () => {
+      await mocks.moveNote!(siblingFolder.id, archiveFolder.id, 'inside')
+    })
+    mocks.projectedNodes = [mocks.noteNode, projectsFolder, { ...archiveFolder, children: [movedSibling] }]
+    mocks.treeVersion += 1
+    rerender(<NotesPage />)
     expect(folderButton).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(screen.getByRole('button', { name: 'sidebar new folder' }))
