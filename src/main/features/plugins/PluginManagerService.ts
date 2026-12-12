@@ -14,13 +14,14 @@ import { loggerService } from '@logger'
 import { normalizeFolderKey } from '@main/ai/skills/skillPaths'
 import { resolvePluginSkillFolderName } from '@main/ai/skills/SkillService'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { PHASE1_CAPABILITY_METHODS, type PluginPolicySnapshot } from '@main/services/plugins'
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { PluginCatalogItem, PluginInstallPreview, PluginInstallSourceRequest } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 
 import { computeDirectoryDigest, isPathWithinAnyRoot } from './package/containment'
-import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
+import { type ParsedPluginPackage, type ParsedPluginServerRuntime, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginSource } from './package/sourceFetcher'
 import {
   applyPluginMcpProjectionTx,
@@ -119,8 +120,46 @@ function toCatalogMetadata(parsed: ParsedPluginPackage): ResolvedPackageMetadata
   }
 }
 
-function rowToDescriptorSummary(row: PluginInstallationRow): PluginDescriptorSummary {
+const NON_NETWORK_PHASE1_CAPABILITIES = PHASE1_CAPABILITY_METHODS.filter(
+  (method) => method !== 'cap.network.fetch' && method !== 'cap.network.stream'
+)
+const VALID_PHASE1_CAPABILITIES = new Set<string>(PHASE1_CAPABILITY_METHODS)
+
+function buildSandboxedPolicy(pluginId: string, serverRuntime: ParsedPluginServerRuntime): PluginPolicySnapshot {
+  const networkGrants = serverRuntime.networkHosts.map((host) => ({
+    kind: 'manifest-host' as const,
+    host
+  }))
+
+  let capabilityGrants: readonly string[]
+  if (serverRuntime.permissions !== undefined) {
+    const unknown = serverRuntime.permissions.filter((perm) => !VALID_PHASE1_CAPABILITIES.has(perm))
+    if (unknown.length > 0) {
+      logger.warn('Ignored unsupported manifest capability permission(s)', { pluginId, unknown })
+    }
+    capabilityGrants = serverRuntime.permissions.filter((perm) => VALID_PHASE1_CAPABILITIES.has(perm))
+  } else {
+    capabilityGrants = networkGrants.length > 0 ? PHASE1_CAPABILITY_METHODS : NON_NETWORK_PHASE1_CAPABILITIES
+  }
+
+  return {
+    capabilityGrants,
+    networkGrants
+  }
+}
+
+function rowToDescriptorSummary(
+  row: PluginInstallationRow,
+  liveSummary?: PluginDescriptorSummary
+): PluginDescriptorSummary {
   const enabled = row.installState === 'installed-enabled'
+  if (liveSummary) {
+    return {
+      ...liveSummary,
+      builtin: false,
+      installState: enabled ? 'installed-enabled' : 'installed-disabled'
+    }
+  }
   return {
     id: row.id,
     version: row.version ?? '0.0.0',
@@ -131,8 +170,12 @@ function rowToDescriptorSummary(row: PluginInstallationRow): PluginDescriptorSum
   }
 }
 
-function buildCatalogItem(row: PluginInstallationRow, metadata: ResolvedPackageMetadata): PluginCatalogItem {
-  const summary = rowToDescriptorSummary(row)
+function buildCatalogItem(
+  row: PluginInstallationRow,
+  metadata: ResolvedPackageMetadata,
+  liveSummary?: PluginDescriptorSummary
+): PluginCatalogItem {
+  const summary = rowToDescriptorSummary(row, liveSummary)
   const source: PluginCatalogItem['source'] = row.source === 'local' || row.source === 'archive' ? row.source : 'remote'
   return {
     ...summary,
@@ -162,6 +205,7 @@ export class PluginManagerService extends BaseService {
   private readonly metadataCache = new Map<string, CachedPackageMetadata>()
 
   protected async onReady(): Promise<void> {
+    await this.discoverInstalledServerPlugins()
     this.registerInterval(() => {
       void this.expirePendingPreviews()
     }, PREVIEW_SWEEP_INTERVAL_MS)
@@ -175,15 +219,19 @@ export class PluginManagerService extends BaseService {
   }
 
   listPlugins(): PluginDescriptorSummary[] {
-    const builtins = application.get('PluginRegistryService').listPlugins()
-    const installed = pluginInstallationService.listAll().map(rowToDescriptorSummary)
+    const registry = application.get('PluginRegistryService')
+    const builtins = registry.listPlugins().filter((summary) => summary.builtin)
+    const installed = pluginInstallationService
+      .listAll()
+      .map((row) => rowToDescriptorSummary(row, registry.getPlugin(row.id)))
     return [...builtins, ...installed]
   }
 
   async listCatalog(): Promise<PluginCatalogItem[]> {
-    const builtins: PluginCatalogItem[] = application
-      .get('PluginRegistryService')
+    const registry = application.get('PluginRegistryService')
+    const builtins: PluginCatalogItem[] = registry
       .listPlugins()
+      .filter((summary) => summary.builtin)
       .map((summary) => ({
         ...summary,
         source: 'builtin',
@@ -210,11 +258,16 @@ export class PluginManagerService extends BaseService {
       const fetched = await fetchPluginSource(input, stagingDir)
       const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
 
-      if (application.get('PluginRegistryService').hasPlugin(parsed.id)) {
+      if (application.get('PluginRegistryService').isBuiltinPlugin(parsed.id)) {
         throw new IpcError(
           IpcErrorCode.VALIDATION_FAILED,
           `Plugin "${parsed.id}" conflicts with a built-in plugin and cannot be overridden`
         )
+      }
+
+      const invalidServerDiag = parsed.diagnostics.find((d) => d.code === 'SERVER_ENTRY_INVALID')
+      if (invalidServerDiag) {
+        throw new IpcError(IpcErrorCode.VALIDATION_FAILED, invalidServerDiag.message)
       }
 
       this.assertUniqueProjectedSkillFolders(parsed.id, parsed.skills)
@@ -291,7 +344,7 @@ export class PluginManagerService extends BaseService {
     const pluginId = entry.parsed.id
     return this.getPluginLock(pluginId).runExclusive(async () => {
       try {
-        if (application.get('PluginRegistryService').hasPlugin(pluginId)) {
+        if (application.get('PluginRegistryService').isBuiltinPlugin(pluginId)) {
           throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Plugin "${pluginId}" conflicts with a built-in plugin`)
         }
 
@@ -335,6 +388,11 @@ export class PluginManagerService extends BaseService {
             pluginDataDir: finalDataDir,
             fallbackName: entry.fetched.fallbackName
           })
+
+          const invalidServerDiag = finalParsed.diagnostics.find((d) => d.code === 'SERVER_ENTRY_INVALID')
+          if (invalidServerDiag) {
+            throw new IpcError(IpcErrorCode.VALIDATION_FAILED, invalidServerDiag.message)
+          }
 
           this.assertUniqueProjectedSkillFolders(pluginId, finalParsed.skills)
 
@@ -391,15 +449,25 @@ export class PluginManagerService extends BaseService {
           await fs.promises.rm(backupDir, { recursive: true, force: true }).catch(() => {})
         }
 
+        await this.syncInstalledServerRuntime(
+          pluginId,
+          finalParsed.version,
+          finalPackageDir,
+          enabled,
+          finalParsed.serverRuntime
+        )
+
         const metadata = toCatalogMetadata(finalParsed)
         this.metadataCache.set(pluginId, { digest: savedRow.digest, metadata })
-        const item = buildCatalogItem(savedRow, metadata)
-        this.broadcastStateChanged(rowToDescriptorSummary(savedRow))
+        const liveSummary = application.get('PluginRegistryService').getPlugin(pluginId)
+        const item = buildCatalogItem(savedRow, metadata, liveSummary)
+        this.broadcastStateChanged(rowToDescriptorSummary(savedRow, liveSummary))
         logger.info('Installed plugin package', {
           pluginId,
           version: finalParsed.version,
           skills: finalParsed.skills.length,
-          mcpServers: finalParsed.mcpServers.length
+          mcpServers: finalParsed.mcpServers.length,
+          hasServerRuntime: Boolean(finalParsed.serverRuntime)
         })
         return item
       } finally {
@@ -410,8 +478,10 @@ export class PluginManagerService extends BaseService {
 
   async setEnabled(pluginId: string, enabled: boolean): Promise<PluginDescriptorSummary> {
     const registry = application.get('PluginRegistryService')
-    if (registry.hasPlugin(pluginId)) {
-      return enabled ? registry.enablePlugin(pluginId) : registry.disablePlugin(pluginId)
+    if (registry.isBuiltinPlugin(pluginId) || !pluginInstallationService.getById(pluginId)) {
+      if (registry.hasPlugin(pluginId)) {
+        return enabled ? registry.enablePlugin(pluginId) : registry.disablePlugin(pluginId)
+      }
     }
 
     return this.getPluginLock(pluginId).runExclusive(async () => {
@@ -428,8 +498,15 @@ export class PluginManagerService extends BaseService {
       await setPluginSkillsProjectionEnabled(pluginId, enabled)
       await setPluginMcpProjectionEnabled(pluginId, enabled)
 
+      let liveSummary: PluginDescriptorSummary | undefined
+      if (registry.hasPlugin(pluginId)) {
+        liveSummary = enabled
+          ? await registry.enablePlugin(pluginId, { activate: false, persistPreference: false, broadcast: false })
+          : await registry.disablePlugin(pluginId, { persistPreference: false, broadcast: false })
+      }
+
       const updated = pluginInstallationService.getById(pluginId) ?? { ...existing, installState: nextState }
-      const summary = rowToDescriptorSummary(updated)
+      const summary = rowToDescriptorSummary(updated, liveSummary)
       this.broadcastStateChanged(summary)
       return summary
     })
@@ -452,7 +529,10 @@ export class PluginManagerService extends BaseService {
 
   async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
     const registry = application.get('PluginRegistryService')
-    if (registry.hasPlugin(pluginId)) {
+    if (
+      (registry.isBuiltinPlugin(pluginId) || !pluginInstallationService.getById(pluginId)) &&
+      registry.hasPlugin(pluginId)
+    ) {
       await registry.clearPluginData(pluginId, options)
       return
     }
@@ -468,10 +548,15 @@ export class PluginManagerService extends BaseService {
         await Promise.allSettled(stdioServers.map((server) => runtime.stopServer(server.id)))
       }
 
-      this.clearPersistedCacheEntries(pluginId)
-      pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
-      this.purgePluginDir('feature.plugins.cache', pluginId)
-      this.purgePluginDir('feature.plugins.data', pluginId)
+      if (registry.hasPlugin(pluginId)) {
+        await registry.clearPluginData(pluginId, options)
+      } else {
+        this.clearPersistedCacheEntries(pluginId)
+        pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
+        this.purgePluginDir('feature.plugins.cache', pluginId)
+        this.purgePluginDir('feature.plugins.data', pluginId)
+        this.broadcastStorageCleared(pluginId, 'data')
+      }
 
       if (stdioServers.length > 0) {
         await this.ensurePluginStdioWorkingDirs(
@@ -479,8 +564,6 @@ export class PluginManagerService extends BaseService {
           stdioServers.map((server) => server.cwd)
         )
       }
-
-      this.broadcastStorageCleared(pluginId, 'data')
     })
   }
 
@@ -489,14 +572,19 @@ export class PluginManagerService extends BaseService {
     if (registry.isBuiltinPlugin(pluginId)) {
       throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Built-in plugin "${pluginId}" cannot be uninstalled`)
     }
-    if (registry.hasPlugin(pluginId)) {
-      await registry.uninstallPlugin(pluginId)
-    }
 
     await this.getPluginLock(pluginId).runExclusive(async () => {
       const existing = pluginInstallationService.getById(pluginId)
       if (!existing) {
         throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
+      }
+
+      let uninstalledSummary: PluginDescriptorSummary | undefined
+      if (registry.hasPlugin(pluginId)) {
+        uninstalledSummary = await registry.uninstallPlugin(pluginId, {
+          persistPreference: false,
+          broadcast: false
+        })
       }
 
       await removePluginSkillsProjection(pluginId)
@@ -513,22 +601,25 @@ export class PluginManagerService extends BaseService {
       })
       this.metadataCache.delete(pluginId)
 
-      this.broadcastStateChanged({
-        id: pluginId,
-        version: existing.version ?? '0.0.0',
-        builtin: false,
-        installState: 'uninstalled',
-        runtimeState: 'disposed',
-        generation: 1
-      })
+      this.broadcastStateChanged(
+        uninstalledSummary ?? {
+          id: pluginId,
+          version: existing.version ?? '0.0.0',
+          builtin: false,
+          installState: 'uninstalled',
+          runtimeState: 'disposed',
+          generation: 1
+        }
+      )
       logger.info('Uninstalled plugin package', { pluginId })
     })
   }
 
   private async resolveCatalogItem(row: PluginInstallationRow): Promise<PluginCatalogItem | null> {
+    const liveSummary = application.get('PluginRegistryService').getPlugin(row.id)
     const cached = this.metadataCache.get(row.id)
     if (cached && cached.digest === row.digest) {
-      return buildCatalogItem(row, cached.metadata)
+      return buildCatalogItem(row, cached.metadata, liveSummary)
     }
 
     // Serialize cold disk reads per plugin so in-flight swaps/rollbacks cannot poison metadataCache.
@@ -536,9 +627,10 @@ export class PluginManagerService extends BaseService {
       const current = pluginInstallationService.getById(row.id)
       if (!current) return null
 
+      const currentLiveSummary = application.get('PluginRegistryService').getPlugin(current.id)
       const cachedAfterLock = this.metadataCache.get(current.id)
       if (cachedAfterLock && cachedAfterLock.digest === current.digest) {
-        return buildCatalogItem(current, cachedAfterLock.metadata)
+        return buildCatalogItem(current, cachedAfterLock.metadata, currentLiveSummary)
       }
 
       const packageDir = application.getPath('feature.plugins.packages', current.id)
@@ -547,27 +639,107 @@ export class PluginManagerService extends BaseService {
         const parsed = await parsePluginPackage(packageDir, { pluginDataDir: dataDir, fallbackName: current.id })
         const metadata = toCatalogMetadata(parsed)
         this.metadataCache.set(current.id, { digest: current.digest, metadata })
-        return buildCatalogItem(current, metadata)
+        return buildCatalogItem(current, metadata, currentLiveSummary)
       } catch (error) {
         logger.warn('Failed to parse installed plugin package metadata from disk', {
           pluginId: current.id,
           packageDir,
           error
         })
-        return buildCatalogItem(current, {
-          manifestSource: 'plugin.json',
-          display: { displayName: titleCaseId(current.id) },
-          skills: [],
-          mcpServers: [],
-          diagnostics: [
-            {
-              level: 'error',
-              code: 'PACKAGE_UNREADABLE',
-              message: error instanceof Error ? error.message : String(error)
-            }
-          ]
+        return buildCatalogItem(
+          current,
+          {
+            manifestSource: 'plugin.json',
+            display: { displayName: titleCaseId(current.id) },
+            skills: [],
+            mcpServers: [],
+            diagnostics: [
+              {
+                level: 'error',
+                code: 'PACKAGE_UNREADABLE',
+                message: error instanceof Error ? error.message : String(error)
+              }
+            ]
+          },
+          currentLiveSummary
+        )
+      }
+    })
+  }
+
+  private async discoverInstalledServerPlugins(): Promise<void> {
+    const rows = pluginInstallationService.listAll()
+    for (const row of rows) {
+      const registry = application.get('PluginRegistryService')
+      if (registry.hasPlugin(row.id)) continue
+      const packageDir = application.getPath('feature.plugins.packages', row.id)
+      if (!(await this.pathExists(packageDir))) continue
+      const dataDir = application.getPath('feature.plugins.data', row.id)
+      try {
+        const parsed = await parsePluginPackage(packageDir, { pluginDataDir: dataDir, fallbackName: row.id })
+        this.metadataCache.set(row.id, { digest: row.digest, metadata: toCatalogMetadata(parsed) })
+        if (!parsed.serverRuntime) continue
+        await this.syncInstalledServerRuntime(
+          row.id,
+          parsed.version || row.version || '0.0.0',
+          packageDir,
+          row.installState === 'installed-enabled',
+          parsed.serverRuntime
+        )
+      } catch (error) {
+        logger.warn('Failed to discover installed server plugin on startup', {
+          pluginId: row.id,
+          packageDir,
+          error
         })
       }
+    }
+  }
+
+  private async syncInstalledServerRuntime(
+    pluginId: string,
+    version: string,
+    packageDir: string,
+    enabled: boolean,
+    serverRuntime: ParsedPluginServerRuntime | undefined
+  ): Promise<void> {
+    const registry = application.get('PluginRegistryService')
+    if (!serverRuntime) {
+      if (registry.hasPlugin(pluginId) && !registry.isBuiltinPlugin(pluginId)) {
+        await registry.unregisterPluginRuntime(pluginId)
+      }
+      return
+    }
+
+    const policy = buildSandboxedPolicy(pluginId, serverRuntime)
+    const mode = serverRuntime.isolation === 'dedicated' ? 'sandbox-dedicated' : 'sandbox-bucket-1'
+    if (registry.hasPlugin(pluginId)) {
+      await registry.updatePlugin(pluginId, {
+        version,
+        policy,
+        allowDisabled: true,
+        activateIfDormant: false,
+        target: {
+          mode,
+          pluginId,
+          version,
+          pluginRoot: packageDir,
+          entryPath: serverRuntime.entryPath,
+          policy
+        }
+      })
+      return
+    }
+
+    await registry.registerSandboxedPlugin({
+      id: pluginId,
+      version,
+      enabled,
+      lazy: true,
+      mode,
+      pluginRoot: packageDir,
+      entryPath: serverRuntime.entryPath,
+      policy
     })
   }
 

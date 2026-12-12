@@ -357,12 +357,15 @@ export class PluginRegistryService extends BaseService {
             policy
           }
 
+    const highWaterGen = this.generationHighWater.get(options.id) ?? 0
     const record: PluginRecord = {
       id: options.id,
       version,
       builtin: false,
       installState: enabled ? 'installed-enabled' : 'installed-disabled',
-      lifecycleState: createInitialLifecycleState(this.generationHighWater.get(options.id) ?? 0),
+      lifecycleState: enabled
+        ? createInitialLifecycleState(highWaterGen)
+        : { kind: 'disposed', generation: highWaterGen, reason: 'disabled' },
       target,
       runtime,
       lastActiveAt: Date.now(),
@@ -377,12 +380,21 @@ export class PluginRegistryService extends BaseService {
     return this.toSummary(record)
   }
 
-  async enablePlugin(pluginId: string): Promise<PluginDescriptorSummary> {
+  async enablePlugin(
+    pluginId: string,
+    options?: {
+      readonly activate?: boolean
+      readonly persistPreference?: boolean
+      readonly broadcast?: boolean
+    }
+  ): Promise<PluginDescriptorSummary> {
     const record = this.plugins.get(pluginId)
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
-    await this.setPluginDisabled(pluginId, false)
+    if (options?.persistPreference !== false) {
+      await this.setPluginDisabled(pluginId, false)
+    }
 
     await this.enqueueLifecycleOp(pluginId, async () => {
       if (record.installState === 'uninstalling' || record.installState === 'uninstalled') return
@@ -393,6 +405,7 @@ export class PluginRegistryService extends BaseService {
     })
 
     if (
+      options?.activate !== false &&
       record.installState === 'installed-enabled' &&
       (record.lifecycleState.kind === 'dormant' || record.lifecycleState.kind === 'activating')
     ) {
@@ -400,11 +413,16 @@ export class PluginRegistryService extends BaseService {
     }
 
     const summary = this.toSummary(record)
-    this.broadcastStateChanged(summary)
+    if (options?.broadcast !== false) {
+      this.broadcastStateChanged(summary)
+    }
     return summary
   }
 
-  async disablePlugin(pluginId: string): Promise<PluginDescriptorSummary> {
+  async disablePlugin(
+    pluginId: string,
+    options?: { readonly persistPreference?: boolean; readonly broadcast?: boolean }
+  ): Promise<PluginDescriptorSummary> {
     const record = this.plugins.get(pluginId)
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
@@ -414,13 +432,15 @@ export class PluginRegistryService extends BaseService {
     record.installState = 'installed-disabled'
     this.abortPendingActivationsForPlugin(pluginId)
 
-    try {
-      await this.setPluginDisabled(pluginId, true)
-    } catch (err) {
-      if (this.plugins.get(pluginId) === record && record.installState === 'installed-disabled') {
-        record.installState = previousInstallState
+    if (options?.persistPreference !== false) {
+      try {
+        await this.setPluginDisabled(pluginId, true)
+      } catch (err) {
+        if (this.plugins.get(pluginId) === record && record.installState === 'installed-disabled') {
+          record.installState = previousInstallState
+        }
+        throw err
       }
-      throw err
     }
 
     await this.enqueueLifecycleOp(pluginId, async () => {
@@ -434,7 +454,9 @@ export class PluginRegistryService extends BaseService {
     })
 
     const summary = this.toSummary(record)
-    this.broadcastStateChanged(summary)
+    if (options?.broadcast !== false) {
+      this.broadcastStateChanged(summary)
+    }
     return summary
   }
 
@@ -459,13 +481,18 @@ export class PluginRegistryService extends BaseService {
       readonly version?: string
       readonly target?: PluginActivationTarget
       readonly policy?: PluginPolicySnapshot
+      readonly allowDisabled?: boolean
+      readonly activateIfDormant?: boolean
     }
   ): Promise<PluginDescriptorSummary> {
     const record = this.plugins.get(pluginId)
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
-    if (record.installState !== 'installed-enabled') {
+    if (
+      record.installState !== 'installed-enabled' &&
+      !(record.installState === 'installed-disabled' && next?.allowDisabled)
+    ) {
       throw new PluginError(PluginErrorCode.UNAVAILABLE, `Cannot update disabled plugin "${pluginId}"`, {
         outcome: 'not-dispatched'
       })
@@ -489,7 +516,11 @@ export class PluginRegistryService extends BaseService {
       if (nextTarget.mode !== 'in-process' && nextTarget.policy) {
         this.getHostService()?.setPluginPolicy(pluginId, nextTarget.policy)
       }
-      if (record.lifecycleState.kind === 'dormant') {
+      if (
+        record.installState === 'installed-enabled' &&
+        record.lifecycleState.kind === 'dormant' &&
+        next?.activateIfDormant !== false
+      ) {
         await this.activatePlugin(pluginId)
       }
       return this.toSummary(record)
@@ -574,7 +605,10 @@ export class PluginRegistryService extends BaseService {
     return this.toSummary(record)
   }
 
-  async uninstallPlugin(pluginId: string): Promise<PluginDescriptorSummary> {
+  async uninstallPlugin(
+    pluginId: string,
+    options?: { readonly persistPreference?: boolean; readonly broadcast?: boolean }
+  ): Promise<PluginDescriptorSummary> {
     const record = this.plugins.get(pluginId)
     if (!record) {
       throw new PluginError(PluginErrorCode.NOT_FOUND, `Unknown plugin "${pluginId}"`, {
@@ -591,7 +625,9 @@ export class PluginRegistryService extends BaseService {
     record.installState = 'uninstalling'
     this.abortPendingActivationsForPlugin(pluginId)
 
-    await this.setPluginDisabled(pluginId, false).catch(() => undefined)
+    if (options?.persistPreference !== false) {
+      await this.setPluginDisabled(pluginId, false).catch(() => undefined)
+    }
 
     await this.enqueueLifecycleOp(pluginId, async () => {
       this.clearRetireTimer(record)
@@ -606,8 +642,31 @@ export class PluginRegistryService extends BaseService {
 
     const summary = this.toSummary(record)
     this.plugins.delete(pluginId)
-    this.broadcastStateChanged(summary)
+    if (options?.broadcast !== false) {
+      this.broadcastStateChanged(summary)
+    }
     return summary
+  }
+
+  /** Removes runtime registration without purging durable plugin storage (used when an upgrade drops server entry). */
+  async unregisterPluginRuntime(pluginId: string): Promise<void> {
+    const record = this.plugins.get(pluginId)
+    if (!record || record.builtin) return
+
+    record.installState = 'installed-disabled'
+    this.abortPendingActivationsForPlugin(pluginId)
+
+    await this.enqueueLifecycleOp(pluginId, async () => {
+      this.clearRetireTimer(record)
+      const transition = await this.applyTransition(record, { type: 'disable' }, { broadcast: false })
+      const drainingGen = record.lifecycleState.kind === 'draining' ? record.lifecycleState.generation : undefined
+      if (transition.nextState.kind === 'draining' && drainingGen !== undefined) {
+        await this.applyTransition(record, { type: 'drain_complete', generation: drainingGen }, { broadcast: false })
+      }
+      this.getHostService()?.removePluginPolicy(pluginId)
+    })
+
+    this.plugins.delete(pluginId)
   }
 
   async reclaimIdlePlugins(now = Date.now()): Promise<{
@@ -772,6 +831,11 @@ export class PluginRegistryService extends BaseService {
 
   listPlugins(): PluginDescriptorSummary[] {
     return [...this.plugins.values()].map((record) => this.toSummary(record))
+  }
+
+  getPlugin(pluginId: string): PluginDescriptorSummary | undefined {
+    const record = this.plugins.get(pluginId)
+    return record ? this.toSummary(record) : undefined
   }
 
   hasPlugin(pluginId: string): boolean {
@@ -1270,7 +1334,7 @@ export class PluginRegistryService extends BaseService {
       }
       record.inFlightCallsByGen.delete(generation)
     }
-    this.getHostService()?.capabilityRouter.abortGeneration(record.id, generation)
+    this.getHostService()?.capabilityRouter?.abortGeneration(record.id, generation)
   }
 
   private clearRetireTimer(record: PluginRecord): void {
@@ -1561,7 +1625,7 @@ export class PluginRegistryService extends BaseService {
   private clearPluginCacheData(pluginId: string, record: PluginRecord): void {
     record.memoryCache.clear()
     this.clearPersistedPluginCache(pluginId)
-    this.getHostService()?.capabilityRouter.clearCaches(pluginId)
+    this.getHostService()?.capabilityRouter?.clearCaches?.(pluginId)
   }
 
   private safeGetPluginPath(

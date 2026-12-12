@@ -1,4 +1,5 @@
 import * as fs from 'node:fs'
+import * as net from 'node:net'
 import * as path from 'node:path'
 
 import { findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
@@ -41,6 +42,8 @@ const LOGO_MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp'
 }
+const SERVER_ENTRY_EXTS = new Set(['.mjs', '.js', '.cjs'])
+const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 
 export interface PluginDisplayMetadata {
   readonly displayName: string
@@ -94,6 +97,14 @@ export interface PluginPackageDiagnostic {
   readonly path?: string
 }
 
+export interface ParsedPluginServerRuntime {
+  readonly entryPath: string
+  readonly absoluteEntryPath: string
+  readonly isolation: 'shared' | 'dedicated'
+  readonly permissions?: readonly string[]
+  readonly networkHosts: readonly string[]
+}
+
 export interface ParsedPluginPackage {
   readonly id: string
   readonly name: string
@@ -103,6 +114,7 @@ export interface ParsedPluginPackage {
   readonly display: PluginDisplayMetadata
   readonly skills: readonly ParsedPluginSkill[]
   readonly mcpServers: readonly ParsedPluginMcpServer[]
+  readonly serverRuntime?: ParsedPluginServerRuntime
   readonly diagnostics: readonly PluginPackageDiagnostic[]
 }
 
@@ -714,6 +726,98 @@ async function discoverMcpServers(
   return servers
 }
 
+async function discoverServerRuntime(
+  packageRoot: string,
+  primary: JsonObject,
+  diagnostics: PluginPackageDiagnostic[]
+): Promise<ParsedPluginServerRuntime | undefined> {
+  const cherryExt =
+    isRecord(primary.extensions) && isRecord(primary.extensions['com.cherryai.studio'])
+      ? primary.extensions['com.cherryai.studio']
+      : undefined
+  if (!cherryExt) return undefined
+
+  const rawEntry =
+    typeof cherryExt.entry === 'string'
+      ? asNonEmptyString(cherryExt.entry)
+      : isRecord(cherryExt.entry)
+        ? asNonEmptyString(cherryExt.entry.server)
+        : undefined
+  if (!rawEntry) return undefined
+
+  const normalizedEntry =
+    rawEntry.startsWith('./') || rawEntry.startsWith('../') || path.isAbsolute(rawEntry) ? rawEntry : `./${rawEntry}`
+  const resolvedEntry = await resolveContainedPath(packageRoot, normalizedEntry)
+  if (!resolvedEntry) {
+    diagnostics.push({
+      level: 'error',
+      code: 'SERVER_ENTRY_INVALID',
+      message: `Declared server entry "${rawEntry}" does not exist or escapes package root`,
+      path: rawEntry
+    })
+    return undefined
+  }
+
+  let isRegularFile = false
+  try {
+    isRegularFile = (await fs.promises.stat(resolvedEntry)).isFile()
+  } catch {
+    isRegularFile = false
+  }
+  if (!isRegularFile || !SERVER_ENTRY_EXTS.has(path.extname(resolvedEntry).toLowerCase())) {
+    diagnostics.push({
+      level: 'error',
+      code: 'SERVER_ENTRY_INVALID',
+      message: `Declared server entry "${rawEntry}" must be an existing .mjs, .js, or .cjs file`,
+      path: rawEntry
+    })
+    return undefined
+  }
+
+  let isolation: 'shared' | 'dedicated' = 'shared'
+  const rawIsolation = asNonEmptyString(cherryExt.isolation)
+  if (rawIsolation !== undefined) {
+    if (rawIsolation === 'shared' || rawIsolation === 'dedicated') {
+      isolation = rawIsolation
+    } else {
+      diagnostics.push({
+        level: 'warning',
+        code: 'INVALID_ISOLATION_MODE',
+        message: `Unsupported server isolation mode "${rawIsolation}", defaulting to "shared"`
+      })
+    }
+  }
+
+  const permissions = asStringArray(cherryExt.permissions)
+  const networkHosts: string[] = []
+  if (isRecord(cherryExt.network) && cherryExt.network.hosts !== undefined) {
+    const rawHosts = asStringArray(cherryExt.network.hosts) ?? []
+    for (const candidate of rawHosts) {
+      const normalizedHost = candidate.toLowerCase()
+      if (net.isIP(normalizedHost) !== 0 || !HOSTNAME_RE.test(normalizedHost)) {
+        diagnostics.push({
+          level: 'warning',
+          code: 'INVALID_NETWORK_HOST',
+          message: `Ignored invalid network host declaration "${candidate}"`
+        })
+        continue
+      }
+      if (!networkHosts.includes(normalizedHost)) {
+        networkHosts.push(normalizedHost)
+      }
+    }
+  }
+
+  const entryPath = path.relative(packageRoot, resolvedEntry).split(path.sep).join('/')
+  return {
+    entryPath,
+    absoluteEntryPath: resolvedEntry,
+    isolation,
+    ...(permissions !== undefined ? { permissions } : {}),
+    networkHosts
+  }
+}
+
 /**
  * Parse a plugin package directory on disk.
  *
@@ -819,6 +923,7 @@ export async function parsePluginPackage(
     options.pluginDataDir,
     diagnostics
   )
+  const serverRuntime = await discoverServerRuntime(realRoot, primary, diagnostics)
 
   return {
     id,
@@ -829,6 +934,7 @@ export async function parsePluginPackage(
     display,
     skills,
     mcpServers,
+    ...(serverRuntime ? { serverRuntime } : {}),
     diagnostics
   }
 }
