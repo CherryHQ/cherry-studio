@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Assistenten erstellen",
   "agent.toolPermission.agent_config.title.self_update": "Eigene Einstellungen ändern",
   "agent.toolPermission.agent_config.title.update": "Agent-Einstellungen ändern",
+  "agent.toolPermission.agent_config.unknown_skills": "Nicht verfügbare Skills ({{ids}}). Importiere sie in die Skill-Bibliothek oder bitte den Agenten, die Anfrage zu ändern. Bitte den Agenten nach dem Import, eine neue Anfrage zu stellen.",
   "agent.toolPermission.background": "Hintergrundaufgabe",
   "agent.toolPermission.button.allow": "Erlauben",
   "agent.toolPermission.button.allowOnce": "Diesen Aufruf erlauben",

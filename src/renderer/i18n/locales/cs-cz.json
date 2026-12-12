@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Vytvořit asistenta",
   "agent.toolPermission.agent_config.title.self_update": "Změnit moje nastavení",
   "agent.toolPermission.agent_config.title.update": "Změnit nastavení agenta",
+  "agent.toolPermission.agent_config.unknown_skills": "Nedostupné dovednosti ({{ids}}). Importujte je do knihovny dovedností nebo požádejte agenta o úpravu požadavku. Po importu požádejte agenta o odeslání nového požadavku.",
   "agent.toolPermission.background": "Úloha na pozadí",
   "agent.toolPermission.button.allow": "Povolit",
   "agent.toolPermission.button.allowOnce": "Povolit toto spuštění",

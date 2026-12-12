@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Criar assistente",
   "agent.toolPermission.agent_config.title.self_update": "Alterar as minhas definições",
   "agent.toolPermission.agent_config.title.update": "Alterar as definições do agente",
+  "agent.toolPermission.agent_config.unknown_skills": "Competências indisponíveis ({{ids}}). Importe-as para a biblioteca de competências ou peça ao agente para alterar o pedido. Após a importação, peça ao agente para enviar um novo pedido.",
   "agent.toolPermission.background": "Tarefa em segundo plano",
   "agent.toolPermission.button.allow": "Permitir",
   "agent.toolPermission.button.allowOnce": "Permitir esta execução",

@@ -611,6 +611,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Utwórz asystenta",
   "agent.toolPermission.agent_config.title.self_update": "Zmień moje ustawienia",
   "agent.toolPermission.agent_config.title.update": "Zmień ustawienia agenta",
+  "agent.toolPermission.agent_config.unknown_skills": "Niedostępne umiejętności ({{ids}}). Zaimportuj je do biblioteki umiejętności lub poproś agenta o zmianę żądania. Po zaimportowaniu poproś agenta o wysłanie nowego żądania.",
   "agent.toolPermission.background": "Zadanie w tle",
   "agent.toolPermission.button.allow": "Zezwól",
   "agent.toolPermission.button.allowOnce": "Zezwól na to wywołanie",

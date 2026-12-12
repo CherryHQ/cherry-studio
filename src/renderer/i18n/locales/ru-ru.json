@@ -611,6 +611,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "Создать ассистента",
   "agent.toolPermission.agent_config.title.self_update": "Изменить свои настройки",
   "agent.toolPermission.agent_config.title.update": "Изменить настройки агента",
+  "agent.toolPermission.agent_config.unknown_skills": "Недоступные навыки ({{ids}}). Импортируйте их в библиотеку навыков или попросите агента изменить запрос. После импорта попросите агента отправить запрос заново.",
   "agent.toolPermission.background": "Фоновая задача",
   "agent.toolPermission.button.allow": "Разрешить",
   "agent.toolPermission.button.allowOnce": "Разрешить этот запуск",

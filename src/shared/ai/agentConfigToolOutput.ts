@@ -41,6 +41,6 @@ export const AgentConfigChangePreviewSchema = z.discriminatedUnion('ok', [
       })
       .optional()
   }),
-  z.strictObject({ ok: z.literal(false) })
+  z.strictObject({ ok: z.literal(false), unknownSkillIds: z.array(z.string()).optional() })
 ])
 export type AgentConfigChangePreview = z.infer<typeof AgentConfigChangePreviewSchema>

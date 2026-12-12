@@ -597,6 +597,7 @@
   "agent.toolPermission.agent_config.title.create_assistant": "アシスタントを作成",
   "agent.toolPermission.agent_config.title.self_update": "自分の設定を変更",
   "agent.toolPermission.agent_config.title.update": "エージェントの設定を変更",
+  "agent.toolPermission.agent_config.unknown_skills": "利用できないスキルがあります（{{ids}}）。スキルライブラリにインポートするか、エージェントにリクエストの修正を依頼してください。インポート後は、エージェントに再送信を依頼してください。",
   "agent.toolPermission.background": "バックグラウンドタスク",
   "agent.toolPermission.button.allow": "許可",
   "agent.toolPermission.button.allowOnce": "今回のみ許可",
