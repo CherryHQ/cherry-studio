@@ -75,6 +75,7 @@ const mocks = vi.hoisted(() => ({
   MessageMenuBar: vi.fn((props: ComponentProps<typeof MessageMenuBarComponent>) => (
     <div className="message-menubar" data-message-id={props.message.id}>
       menubar
+      {props.aiDisclaimer && <span>{props.aiDisclaimer}</span>}
     </div>
   )),
   MessageOutline: vi.fn(() => null),
@@ -819,6 +820,21 @@ describe('MessageGroup', () => {
     expect(container.querySelector('#message-msg-1 [data-testid="message-tail"]')).toBeNull()
     expect(container.querySelector('#message-msg-2 [data-testid="message-tail"]')).toHaveTextContent('background tasks')
     expect(container.querySelectorAll('[data-testid="message-tail"]')).toHaveLength(1)
+  })
+
+  it('places the disclaimer only in the selected reply footer and clears it when a newer turn starts', () => {
+    const messages = [
+      { ...createMessage('model-a', 0, 'horizontal'), isActiveBranch: true },
+      createMessage('model-b', 1, 'horizontal')
+    ]
+    const { container, rerender } = render(<MessageGroup messages={messages} isLatestAssistantGroup />)
+    rerender(<MessageGroup messages={messages} isLatestAssistantGroup aiDisclaimer="AI-generated content" />)
+    expect(container.querySelector('#message-model-a .message-footer-slot')).toContainElement(
+      screen.getByText('AI-generated content')
+    )
+
+    rerender(<MessageGroup messages={messages} />)
+    expect(screen.queryByText('AI-generated content')).not.toBeInTheDocument()
   })
 
   it('makes horizontal message content keyboard focusable', () => {

@@ -36,6 +36,7 @@ interface Props {
   message: MessageListItem
   isGrouped?: boolean
   isLastMessage: boolean
+  aiDisclaimer?: string
   forceVisible?: boolean
   isAssistantMessage: boolean
   isProcessing: boolean
@@ -51,6 +52,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     message,
     isGrouped,
     isLastMessage,
+    aiDisclaimer,
     forceVisible = false,
     isAssistantMessage,
     isProcessing,
@@ -169,31 +171,54 @@ const MessageMenuBar: FC<Props> = (props) => {
     [actionContext]
   )
 
+  const toolbar = (
+    <div
+      data-ui="part:message-actions"
+      className={classNames(
+        'menubar flex select-none flex-row items-center justify-end gap-1.5 @max-[19rem]/message-footer:gap-0',
+        isUserBubbleStyleMessage && 'user-bubble-style mt-[5px]',
+        (isLastMessage || forceVisible) && 'show'
+      )}>
+      {toolbarActions.map((action) => (
+        <MessageMenuBarToolbarAction
+          key={action.id}
+          action={action}
+          actionContext={actionContext}
+          executeAction={executeAction}
+          hasMenuActions={hasMenuActions}
+          getMenuActions={getMenuActions}
+          onMenuOpenChange={onMenuOpenChange}
+          softHoverBg={softHoverBg}
+          hasTranslationItems={hasTranslationItems}
+          getTranslationItems={getTranslationItems}
+        />
+      ))}
+    </div>
+  )
+  const tokens = showMessageTokens && <MessageTokens message={message} />
+
+  if (aiDisclaimer) {
+    return (
+      <div className="@container/message-footer flex w-full min-w-0 items-center gap-1.5">
+        {toolbar}
+        <div className="@container/message-meta flex min-w-12 flex-1 items-center justify-end text-xs leading-5 whitespace-nowrap text-muted-foreground">
+          <span className="truncate" title={aiDisclaimer}>
+            {aiDisclaimer}
+          </span>
+          <span
+            aria-hidden
+            className="mx-1.5 h-3 w-px shrink-0 bg-border-strong last:hidden @[15rem]/message-meta:mx-2"
+          />
+          {tokens}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <>
-      <div
-        data-ui="part:message-actions"
-        className={classNames(
-          'menubar flex select-none flex-row items-center justify-end gap-1.5',
-          isUserBubbleStyleMessage && 'user-bubble-style mt-[5px]',
-          (isLastMessage || forceVisible) && 'show'
-        )}>
-        {toolbarActions.map((action) => (
-          <MessageMenuBarToolbarAction
-            key={action.id}
-            action={action}
-            actionContext={actionContext}
-            executeAction={executeAction}
-            hasMenuActions={hasMenuActions}
-            getMenuActions={getMenuActions}
-            onMenuOpenChange={onMenuOpenChange}
-            softHoverBg={softHoverBg}
-            hasTranslationItems={hasTranslationItems}
-            getTranslationItems={getTranslationItems}
-          />
-        ))}
-      </div>
-      {showMessageTokens && <MessageTokens message={message} />}
+      {toolbar}
+      {tokens}
     </>
   )
 }

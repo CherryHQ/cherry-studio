@@ -17,7 +17,6 @@ import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
-import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
 import {
@@ -72,8 +71,6 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
 
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const { t } = useTranslation()
-  const edition = useAppEdition()
-  const showAiDisclaimer = props.showAiDisclaimer && edition === 'cn'
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const selectionRef = useRef({ start: props.text.length, end: props.text.length })
   const intentRef = useRef<ComposerDeferredIntent>({})
@@ -281,7 +278,6 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       <ActiveRuntime
         key={props.markdownLivePreview ? 'markdown' : 'plain'}
         {...props}
-        showAiDisclaimer={showAiDisclaimer}
         initialTextSelection={selectionRef.current}
         deferredIntent={intentRef.current}
         onInputAdapterChange={handleInputAdapterChange}
@@ -549,11 +545,6 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               <div className="relative">{inputbarElement}</div>
             </>
           )}
-          {showAiDisclaimer ? (
-            <div className="text-muted-foreground -mt-3 pt-1.5 pb-2.5 text-center text-[11px]">
-              {t('chat.input.ai_disclaimer')}
-            </div>
-          ) : null}
         </div>
       </div>
     </NarrowLayout>

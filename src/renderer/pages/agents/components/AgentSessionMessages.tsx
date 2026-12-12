@@ -218,7 +218,7 @@ const AgentSessionMessages = ({
     <AskUserQuestionOptimisticInputProvider value={optimisticAskUserQuestionInputsByToolCallId}>
       <ProjectionReaderProvider reader={partReader}>
         <MessageListProvider value={messageList} taskRows={partsByMessageId} taskTarget={target}>
-          <MessageList enableSearch />
+          <MessageList enableSearch showAiDisclaimer />
         </MessageListProvider>
       </ProjectionReaderProvider>
     </AskUserQuestionOptimisticInputProvider>

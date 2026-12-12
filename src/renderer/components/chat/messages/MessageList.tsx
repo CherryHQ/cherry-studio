@@ -10,6 +10,7 @@ import {
   useRef,
   useState
 } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { HtmlArtifactPopupHost } from '@renderer/components/chat/HtmlArtifactPopupHost'
 import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -17,6 +18,7 @@ import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/Chat
 import MultiSelectActionPopup from '@renderer/components/chat/messages/MultiSelectActionPopup'
 import LoadingIcon from '@renderer/components/icons/LoadingIcon'
 import SelectionContextMenu from '@renderer/components/SelectionContextMenu'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
@@ -189,16 +191,20 @@ const MessageLayer = memo(MessageGroupLayer, (previous, next) => {
     previous.isLatestAssistantGroup === next.isLatestAssistantGroup &&
     previous.directAssistantModelsByUserId === next.directAssistantModelsByUserId &&
     previous.messageTail === next.messageTail &&
-    previous.messageHead === next.messageHead
+    previous.messageHead === next.messageHead &&
+    previous.aiDisclaimer === next.aiDisclaimer
   )
 })
 
 interface MessageListProps {
   enableSearch?: boolean
+  showAiDisclaimer?: boolean
   scrollPositionKey?: string
 }
 
-const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListProps) => {
+const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPositionKey }: MessageListProps) => {
+  const { t } = useTranslation()
+  const edition = useAppEdition()
   const data = useMessageListData()
   const actions = useMessageListActions()
   const meta = useMessageListMeta()
@@ -284,7 +290,11 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
         : [],
     [groupedMessages, latestAssistantGroupKey]
   )
-  const shouldKeepLatestAssistantGroupMounted = useAnyMessageListItemProcessing(latestAssistantGroupMessages)
+  const isLatestAssistantGroupProcessing = useAnyMessageListItemProcessing(latestAssistantGroupMessages)
+  const aiDisclaimer =
+    showAiDisclaimer && edition === 'cn' && !isLatestAssistantGroupProcessing
+      ? t('chat.input.ai_disclaimer')
+      : undefined
   const streamingLayers = data.streamingLayers
   const liveMessageIds = streamingLayers?.liveMessageIds ?? EMPTY_LIVE_MESSAGE_IDS
   const liveMessageIdSet = useMemo(() => new Set(liveMessageIds), [liveMessageIds])
@@ -778,10 +788,10 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
 
   const keepMountedKeys = useMemo(() => {
     const keys = new Set<string>()
-    if (shouldKeepLatestAssistantGroupMounted && latestAssistantGroupKey) keys.add(latestAssistantGroupKey)
+    if (isLatestAssistantGroupProcessing && latestAssistantGroupKey) keys.add(latestAssistantGroupKey)
     for (const key of leasedGroupKeys) keys.add(key)
     return [...keys]
-  }, [leasedGroupKeys, latestAssistantGroupKey, shouldKeepLatestAssistantGroupMounted])
+  }, [leasedGroupKeys, latestAssistantGroupKey, isLatestAssistantGroupProcessing])
 
   if (data.isInitialLoading && (messages.length === 0 || data.isMessagesStale)) {
     return <MessageListInitialLoading />
@@ -867,6 +877,7 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
                 )
               }
               const [key, groupMessages] = item
+              const isLatestAssistantGroup = key === latestAssistantGroupKey
               const groupMessageTail =
                 messageTail && groupMessages.some((message) => message.id === messageTail.messageId)
                   ? messageTail
@@ -880,7 +891,8 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
                 sidePaddingPx,
                 messageEndInsetPx,
                 quoteTopicId: actions.locateMessage ? topic.id : undefined,
-                isLatestAssistantGroup: key === latestAssistantGroupKey,
+                isLatestAssistantGroup,
+                aiDisclaimer: isLatestAssistantGroup ? aiDisclaimer : undefined,
                 directAssistantModelsByUserId,
                 messageTail: groupMessageTail,
                 messageHead: groupMessageHead,

@@ -355,8 +355,6 @@ export interface ComposerSurfaceProps {
   focusOnTabActivation?: boolean
   fontSize: number
   narrowMode: boolean
-  /** Opts this composer into the China-edition AI-generated content disclaimer. */
-  showAiDisclaimer?: boolean
   /** Extra padding on both sides matching the message column's anchor-rail gutter,
    * keeping the composer centred and its margins symmetric while the rail shows. */
   railGutterPx?: number
@@ -748,8 +746,7 @@ export default function ComposerSurfaceRuntime({
   sendAccessory,
   deferQuickPanel = false,
   initialTextSelection,
-  deferredIntent,
-  showAiDisclaimer = false
+  deferredIntent
 }: ComposerSurfaceProps) {
   const [editorReady, setEditorReady] = useState(!deferQuickPanel)
   const quickPanelReady = !deferQuickPanel || editorReady
@@ -2888,11 +2885,6 @@ export default function ComposerSurfaceRuntime({
               {inputbarStack}
             </>
           )}
-          {showAiDisclaimer ? (
-            <div className="text-muted-foreground -mt-3 pt-1.5 pb-2.5 text-center text-[11px]">
-              {t('chat.input.ai_disclaimer')}
-            </div>
-          ) : null}
         </div>
       </div>
     </NarrowLayout>

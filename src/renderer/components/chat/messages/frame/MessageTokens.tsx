@@ -1,3 +1,4 @@
+import { ChartColumn } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -18,10 +19,12 @@ interface MessageTokensProps {
 
 function TokenDetailsPopover({
   label,
+  throughputLabel,
   children,
   compact = false
 }: {
   label: string
+  throughputLabel?: string
   children: ReactNode
   compact?: boolean
 }) {
@@ -51,8 +54,9 @@ function TokenDetailsPopover({
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
         ref={trigger}
+        aria-label={throughputLabel ? `${label} · ${throughputLabel}` : label}
         aria-describedby={mode === 'preview' ? contentId : undefined}
-        className="message-tokens cursor-pointer select-text text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+        className="message-tokens shrink-0 cursor-pointer select-text rounded-sm text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
         onPointerEnter={(event) => {
           if (event.pointerType !== 'touch') schedulePreview(true)
         }}
@@ -66,7 +70,9 @@ function TokenDetailsPopover({
           handleOpenChange(true)
           if (event.detail === 0) content.current?.focus({ preventScroll: true })
         }}>
-        {label}
+        <ChartColumn aria-hidden size={20} className="hidden p-[3px] text-current @max-[14rem]/message-meta:block" />
+        <span className="@max-[14rem]/message-meta:hidden">{label}</span>
+        {throughputLabel && <span className="@max-[20rem]/message-meta:hidden"> · {throughputLabel}</span>}
       </PopoverTrigger>
       <PopoverContent
         ref={content}
@@ -201,10 +207,8 @@ const MessageTokens: FC<MessageTokensProps> = ({ message }) => {
         : t('chat.message.token_details.tokens_per_second_value', {
             value: decimalFormatter.format(tokensPerSecond)
           })
-    const label = throughputLabel ? `${tokenLabel} · ${throughputLabel}` : tokenLabel
-
     return (
-      <TokenDetailsPopover label={label}>
+      <TokenDetailsPopover label={tokenLabel} throughputLabel={throughputLabel}>
         <AssistantTokenDetails message={message} showThroughput={showThroughput} />
       </TokenDetailsPopover>
     )
