@@ -67,6 +67,8 @@ Decided per file part in `prepareChatMessages`
   and OGG and checks base64 growth before accepting a send.
   Subscription Codex routes retain text/image input only. OpenRouter Astra keeps
   audio but excludes video; Vercel AI Gateway Astra keeps text/image only.
+  AiHubMix Astra Responses accepts native audio with the same format and size
+  checks; video remains gated because its Files API cannot host these uploads.
   Locally decoded PNG, JPEG, WebP, and GIF images with a short edge below the
   15 px attachment compatibility target are padded with opaque white before
   the request bytes leave the main process; stored FileEntry and persisted message

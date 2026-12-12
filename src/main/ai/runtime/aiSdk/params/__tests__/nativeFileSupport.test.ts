@@ -7,6 +7,19 @@ import { makeProvider } from '../../../../__tests__/fixtures/provider'
 import { resolveNativeFileSupport } from '../nativeFileSupport'
 
 describe('resolveNativeFileSupport', () => {
+  it.each(['aihubmix', 'custom-aihubmix'])('preserves Astra audio but gates video for %s', (id) => {
+    const result = resolveNativeFileSupport(
+      makeProvider({ id, presetProviderId: 'aihubmix' }),
+      makeModel({ apiModelId: 'gpt-6.3-astra', inputModalities: ['text', 'audio', 'video'] }),
+      {
+        aiSdkProviderId: 'aihubmix',
+        runtimeProviderId: 'aihubmix',
+        endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES
+      }
+    )
+    expect(result).toMatchObject({ audio: true, video: false, audioInputPolicy: 'openai-responses' })
+  })
+
   it.each([
     ['openai', 'openai', 'gpt-6.3-astra', true],
     ['custom', 'openai', 'gpt-6.3-astra', true],

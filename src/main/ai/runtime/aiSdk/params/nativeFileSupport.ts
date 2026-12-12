@@ -165,13 +165,19 @@ export function resolveNativeFileSupport(
   model: Model,
   routing: NativeFileRouting
 ): NativeFileSupport {
-  const mediaSupport = supportsOpenAIResponsesMedia(provider, model, routing)
+  const openaiMedia = supportsOpenAIResponsesMedia(provider, model, routing)
+  // AiHubMix accepts Astra Responses audio, but its Files API cannot host video.
+  const aihubmixAudio =
+    routing.runtimeProviderId === 'aihubmix' &&
+    routing.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES &&
+    model.apiModelId === 'gpt-6.3-astra'
+  const mediaSupport = openaiMedia
     ? { audio: true, video: true }
-    : resolveNativeAudioVideoSupport(routing.runtimeProviderId, routing.endpointType)
+    : aihubmixAudio
+      ? { audio: true, video: false }
+      : resolveNativeAudioVideoSupport(routing.runtimeProviderId, routing.endpointType)
   return {
-    ...(supportsOpenAIResponsesMedia(provider, model, routing)
-      ? { audioInputPolicy: 'openai-responses' as const }
-      : {}),
+    ...(openaiMedia || aihubmixAudio ? { audioInputPolicy: 'openai-responses' as const } : {}),
     image: isVisionModel(model),
     pdf: supportsNativePdf(provider, model, routing.aiSdkProviderId),
     audio: mediaSupport.audio && isAudioModel(model),
