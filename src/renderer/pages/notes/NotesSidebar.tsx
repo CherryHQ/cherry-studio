@@ -438,6 +438,7 @@ const NotesSidebar: FC<NotesSidebarProps> = ({
               <FileTree
                 contentProps={{ className: 'px-2 pt-2' }}
                 nodes={fileTreeNodes}
+                showFolderIcons={false}
                 expandedIds={expandedIds}
                 onExpandedChange={handleFileTreeExpandedChange}
                 selectedId={selectedId}
