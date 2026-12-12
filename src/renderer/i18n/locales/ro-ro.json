@@ -2491,7 +2491,6 @@
   "library.config.basic.model_not_found": "Modelul nu a fost găsit (poate a fost eliminat): {{id}}",
   "library.config.basic.model_pick": "+ Alege modelul",
   "library.config.basic.precise": "Precis",
-  "library.config.basic.stream_output": "Ieșire flux",
   "library.config.basic.tag_empty": "Nu există etichete disponibile",
   "library.config.basic.tag_placeholder": "Selectează etichete",
   "library.config.basic.tag_search": "etichete de căutare",

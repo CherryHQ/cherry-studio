@@ -24,7 +24,6 @@ export interface ResolvedCapabilities {
   enableReasoning: boolean
   enableGenerateImage: boolean
   isSupportedToolUse: boolean
-  streamOutput: boolean
   webSearchPluginConfig?: AppWebSearchPluginConfig
 }
 
@@ -44,7 +43,6 @@ type CapabilitiesProvider = Pick<RuntimeProvider, 'id' | 'presetProviderId' | 'd
 export interface ResolvePortableCapabilitiesInput {
   readonly model: CapabilitiesModel
   readonly provider: CapabilitiesProvider
-  readonly streamOutput: boolean
   readonly webToolRoutes?: WebToolRoutes
   readonly serving?: KimiFormulaCredentials
   readonly aiSdkProviderId: string
@@ -63,7 +61,6 @@ function mapVertexAIGatewayModelToProviderId(model: Pick<RuntimeModel, 'id' | 'a
 export function resolvePortableCapabilities({
   model,
   provider,
-  streamOutput,
   webToolRoutes,
   serving,
   aiSdkProviderId,
@@ -106,7 +103,6 @@ export function resolvePortableCapabilities({
     enableReasoning,
     enableGenerateImage,
     isSupportedToolUse,
-    streamOutput,
     webSearchPluginConfig
   }
 }

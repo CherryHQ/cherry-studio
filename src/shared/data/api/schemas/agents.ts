@@ -13,7 +13,7 @@ import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@sh
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
-import { MAX_TOOL_CALLS, MIN_TOOL_CALLS } from '@shared/data/types/assistant'
+import { MAX_TOOL_CALLS, McpModeSchema, MIN_TOOL_CALLS } from '@shared/data/types/assistant'
 import { ContextSettingsOverrideSchema } from '@shared/data/types/contextSettings'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import { GroupIdSchema } from '@shared/data/types/group'
@@ -101,7 +101,9 @@ export const AgentConfigurationSchema = z
     max_tool_calls: z.number().int().min(MIN_TOOL_CALLS).max(MAX_TOOL_CALLS).optional(),
     enable_max_tool_calls: z.boolean().optional(),
     context_settings: ContextSettingsOverrideSchema.nullable().optional(),
-    prompt_mode: z.enum(['composed', 'instructions-only']).optional()
+    prompt_mode: z.enum(['composed', 'instructions-only']).optional(),
+    /** 'auto' mounts active non-browser MCP servers behind `tool_search`; 'manual'/unset uses `agent.mcps`; 'disabled' mounts none. */
+    mcp_mode: McpModeSchema.optional()
   })
   // .loose() (passthrough) is intentional: the configuration object is stored as a JSON blob
   // and may contain keys written by older or newer versions of the app. Unknown fields must

@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "ไม่พบโมเดล (อาจถูกลบ): {{id}}",
   "library.config.basic.model_pick": "เลือกโมเดล",
   "library.config.basic.precise": "แม่นยำ",
-  "library.config.basic.stream_output": "สตรีมเอาต์พุต",
   "library.config.basic.tag_empty": "ไม่มีแท็ก",
   "library.config.basic.tag_placeholder": "เลือกแท็ก",
   "library.config.basic.tag_search": "ค้นหาแท็ก",

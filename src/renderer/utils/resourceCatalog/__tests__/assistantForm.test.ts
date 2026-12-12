@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { UpdateAssistantSchema } from '@shared/data/api/schemas/assistants'
 import type { Assistant, AssistantSettings } from '@shared/data/types/assistant'
-import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
+import { AssistantSettingsSchema, DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 import { diffAssistantSaveIntent, diffAssistantUpdate, initialAssistantFormState } from '../assistantForm'
 
@@ -398,5 +398,16 @@ describe('diffAssistantSaveIntent', () => {
       kind: 'update',
       payload: { groupId: '22222222-2222-4222-8222-222222222222' }
     })
+  })
+})
+
+describe('AssistantSettingsSchema legacy streamOutput compatibility', () => {
+  it('parses persisted assistant settings carrying removed streamOutput and omits it', () => {
+    const parsed = AssistantSettingsSchema.parse({
+      ...DEFAULT_ASSISTANT_SETTINGS,
+      streamOutput: false
+    })
+    expect(parsed).not.toHaveProperty('streamOutput')
+    expect(parsed.mcpMode).toBe(DEFAULT_ASSISTANT_SETTINGS.mcpMode)
   })
 })

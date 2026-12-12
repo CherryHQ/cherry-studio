@@ -2516,7 +2516,6 @@
   "library.config.basic.model_not_found": "Модель не найдена (возможно, была удалена): {{id}}",
   "library.config.basic.model_pick": "+ Выбрать модель",
   "library.config.basic.precise": "Точный",
-  "library.config.basic.stream_output": "Потоковый вывод",
   "library.config.basic.tag_empty": "Нет доступных тегов",
   "library.config.basic.tag_placeholder": "Выберите теги",
   "library.config.basic.tag_search": "Поиск по тегам",

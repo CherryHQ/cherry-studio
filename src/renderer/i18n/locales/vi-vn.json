@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "Không tìm thấy mô hình (có thể đã bị xóa): {{id}}",
   "library.config.basic.model_pick": "+ Chọn mô hình",
   "library.config.basic.precise": "Chính xác",
-  "library.config.basic.stream_output": "Đầu ra luồng",
   "library.config.basic.tag_empty": "Không có thẻ nào",
   "library.config.basic.tag_placeholder": "Chọn thẻ",
   "library.config.basic.tag_search": "Tìm kiếm thẻ",

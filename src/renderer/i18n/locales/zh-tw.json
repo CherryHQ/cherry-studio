@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "找不到模型（可能已被移除）：{{id}}",
   "library.config.basic.model_pick": "選擇模型",
   "library.config.basic.precise": "精確",
-  "library.config.basic.stream_output": "串流輸出",
   "library.config.basic.tag_empty": "無可用標籤",
   "library.config.basic.tag_placeholder": "選擇標籤",
   "library.config.basic.tag_search": "搜尋標籤",

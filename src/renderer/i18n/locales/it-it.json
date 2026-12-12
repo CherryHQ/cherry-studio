@@ -2488,7 +2488,6 @@
   "library.config.basic.model_not_found": "Modello non trovato (potrebbe essere stato rimosso): {{id}}",
   "library.config.basic.model_pick": "Scegli modello",
   "library.config.basic.precise": "Preciso",
-  "library.config.basic.stream_output": "Output in streaming",
   "library.config.basic.tag_empty": "Nessuna etichetta disponibile",
   "library.config.basic.tag_placeholder": "Seleziona etichetta",
   "library.config.basic.tag_search": "Cerca etichette",

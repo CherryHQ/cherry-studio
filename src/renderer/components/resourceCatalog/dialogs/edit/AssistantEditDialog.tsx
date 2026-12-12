@@ -92,7 +92,6 @@ type AssistantEditFormValues = {
   enableTopP: boolean
   maxTokens: number
   enableMaxTokens: boolean
-  streamOutput: boolean
   maxToolCalls: number
   enableMaxToolCalls: boolean
   enableBrowser: boolean
@@ -130,7 +129,6 @@ function defaultValuesForAssistant(resource: AssistantEditDialogResource): Assis
     enableTopP: form.enableTopP,
     maxTokens: form.maxTokens,
     enableMaxTokens: form.enableMaxTokens,
-    streamOutput: form.streamOutput,
     maxToolCalls: form.maxToolCalls,
     enableMaxToolCalls: form.enableMaxToolCalls,
     enableBrowser: form.enableBrowser,
@@ -171,7 +169,6 @@ function buildAssistantFormState(baseline: AssistantFormState, values: Assistant
     enableTopP: values.enableTopP,
     maxTokens: values.maxTokens,
     enableMaxTokens: values.enableMaxTokens,
-    streamOutput: values.streamOutput,
     maxToolCalls: values.maxToolCalls,
     enableMaxToolCalls: values.enableMaxToolCalls,
     enableBrowser: values.enableBrowser,
@@ -607,7 +604,6 @@ function AssistantSettingsCards({
     temperature: t('library.config.basic.temperature'),
     topP: t('library.config.basic.top_p'),
     maxTokens: t('library.config.basic.max_tokens'),
-    stream: t('library.config.basic.stream_output'),
     maxToolCalls: t('library.config.basic.max_tool_calls'),
     context: t('library.config.dialogs.edit.page.context'),
     prompt: t('library.config.prompt.label'),
@@ -733,14 +729,6 @@ function AssistantSettingsCards({
             aria-label={labels.maxTokens}
             checked={values.enableMaxTokens}
             onCheckedChange={(checked) => set('enableMaxTokens', checked)}
-          />
-        </SettingsRow>
-        <SettingsRow label={labels.stream}>
-          <Switch
-            size="sm"
-            aria-label={labels.stream}
-            checked={values.streamOutput}
-            onCheckedChange={(checked) => set('streamOutput', checked)}
           />
         </SettingsRow>
         {/* The "Other language…" input spans the next grid row, under the name and the select. */}

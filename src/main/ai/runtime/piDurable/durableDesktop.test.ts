@@ -769,4 +769,86 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       await plainDesktop.close()
     }
   })
+
+  it('mounts active non-browser MCP tools deferred behind tool_search when mcp_mode is auto and omits them when disabled', async () => {
+    const activeServer = mcpServerService.create({ name: 'Auto Server', isActive: true })
+    const inactiveServer = mcpServerService.create({ name: 'Inactive Server', isActive: false })
+    catalogTools = [
+      {
+        id: buildMcpToolWireId({ serverId: activeServer.id, serverName: activeServer.name, toolName: 'auto_tool' }),
+        name: 'auto_tool',
+        serverId: activeServer.id,
+        serverName: activeServer.name,
+        type: 'mcp',
+        inputSchema: { type: 'object', properties: {} }
+      },
+      {
+        id: buildMcpToolWireId({
+          serverId: inactiveServer.id,
+          serverName: inactiveServer.name,
+          toolName: 'inactive_tool'
+        }),
+        name: 'inactive_tool',
+        serverId: inactiveServer.id,
+        serverName: inactiveServer.name,
+        type: 'mcp',
+        inputSchema: { type: 'object', properties: {} }
+      }
+    ]
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+
+    const autoAgent = agentService.createAgentWithId('mcp-auto-agent', {
+      type: 'pi-durable',
+      name: 'Auto MCP Agent',
+      model: MODEL,
+      mcps: [],
+      configuration: { mcp_mode: 'auto' }
+    })
+    const autoSession = agentSessionService.create({
+      agentId: autoAgent.id,
+      name: 'Auto MCP Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const autoDesktop = await prepareDurableDesktop(
+      { sessionId: autoSession.id, agentId: autoAgent.id, modelId: MODEL },
+      () => {}
+    )
+    try {
+      const autoToolName = buildPiMcpToolName(activeServer.id, 'auto_tool')
+      const inactiveToolName = buildPiMcpToolName(inactiveServer.id, 'inactive_tool')
+      const registered = autoDesktop.mcp.extension.tools ?? []
+      expect(registered.find((t) => t.name === autoToolName)).toMatchObject({ deferred: true })
+      expect(registered.find((t) => t.name === inactiveToolName)).toBeUndefined()
+      expect(
+        (Array.isArray(autoDesktop.agentConfig.extensions) ? autoDesktop.agentConfig.extensions : []).flatMap((ext) =>
+          (ext.tools ?? []).map((t) => t.name)
+        )
+      ).toContain('tool_search')
+    } finally {
+      await autoDesktop.close()
+    }
+
+    const disabledAgent = agentService.createAgentWithId('mcp-disabled-agent', {
+      type: 'pi-durable',
+      name: 'Disabled MCP Agent',
+      model: MODEL,
+      mcps: [activeServer.id],
+      configuration: { mcp_mode: 'disabled' }
+    })
+    const disabledSession = agentSessionService.create({
+      agentId: disabledAgent.id,
+      name: 'Disabled MCP Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const disabledDesktop = await prepareDurableDesktop(
+      { sessionId: disabledSession.id, agentId: disabledAgent.id, modelId: MODEL },
+      () => {}
+    )
+    try {
+      const autoToolName = buildPiMcpToolName(activeServer.id, 'auto_tool')
+      expect((disabledDesktop.mcp.extension.tools ?? []).find((t) => t.name === autoToolName)).toBeUndefined()
+    } finally {
+      await disabledDesktop.close()
+    }
+  })
 })

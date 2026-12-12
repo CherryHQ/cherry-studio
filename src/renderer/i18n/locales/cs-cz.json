@@ -2491,7 +2491,6 @@
   "library.config.basic.model_not_found": "Model nebyl nalezen (možná byl odstraněn): {{id}}",
   "library.config.basic.model_pick": "Vybrat model",
   "library.config.basic.precise": "Přesný",
-  "library.config.basic.stream_output": "Streamovaný výstup",
   "library.config.basic.tag_empty": "Nejsou k dispozici žádné štítky",
   "library.config.basic.tag_placeholder": "Vyberte štítek",
   "library.config.basic.tag_search": "Hledat štítky",

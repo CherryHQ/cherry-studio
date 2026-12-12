@@ -1,7 +1,6 @@
 /**
  * Internal request features — one bundle per concern. Order matters because
- * AI SDK plugin order is significant (e.g. `reasoning-extraction` must run
- * before `simulate-streaming`). Mirrors the prior `PluginBuilder.buildPlugins`
+ * AI SDK plugin order is significant. Mirrors the prior `PluginBuilder.buildPlugins`
  * decision tree, now expressed as `RequestFeature.applies` gates.
  *
  * Attachments (pdf/office/image/audio/video) are routed in `prepareChatMessages`
@@ -33,7 +32,6 @@ import { qwenAnthropicWebToolsFeature } from './qwenAnthropicWebTools'
 import { qwenEnableThinkingFeature } from './qwenEnableThinking'
 import { qwenThinkingFeature } from './qwenThinking'
 import { reasoningExtractionFeature } from './reasoningExtraction'
-import { simulateStreamingFeature } from './simulateStreaming'
 import { steerYieldFeature } from './steerYield'
 import { stripReasoningReplayFeature } from './stripReasoningReplay'
 import { terminalToolFailureFeature } from './terminalToolFailure'
@@ -49,7 +47,6 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   grokReasoningReplayFeature,
   conversationStateReplayFeature,
   reasoningExtractionFeature,
-  simulateStreamingFeature,
   // Must precede anthropic-cache: middleware array order = transformParams
   // order, and truncation has to rewrite tool results BEFORE cache markers
   // are placed on trailing messages (part-level providerOptions survive

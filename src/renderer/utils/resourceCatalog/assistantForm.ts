@@ -39,7 +39,6 @@ export interface AssistantFormState {
   enableTopP: boolean
   maxTokens: number
   enableMaxTokens: boolean
-  streamOutput: boolean
   maxToolCalls: number
   enableMaxToolCalls: boolean
   enableBrowser: boolean
@@ -91,7 +90,6 @@ export function initialAssistantFormState(assistant: Assistant): AssistantFormSt
     enableTopP: settings.enableTopP ?? false,
     maxTokens: maxTokens.success ? maxTokens.data : UI_DEFAULT_MAX_TOKENS,
     enableMaxTokens: settings.enableMaxTokens ?? false,
-    streamOutput: settings.streamOutput ?? true,
     maxToolCalls: settings.maxToolCalls ?? DEFAULT_ASSISTANT_SETTINGS.maxToolCalls,
     enableMaxToolCalls: settings.enableMaxToolCalls ?? true,
     enableBrowser: settings.enableBrowser ?? true,
@@ -172,7 +170,6 @@ export function diffAssistantUpdate(
     ...(baseline.enableTopP !== form.enableTopP ? { enableTopP: form.enableTopP } : {}),
     ...(maxTokensChanged || (enableMaxTokensChanged && form.enableMaxTokens) ? { maxTokens: form.maxTokens } : {}),
     ...(enableMaxTokensChanged ? { enableMaxTokens: form.enableMaxTokens } : {}),
-    ...(baseline.streamOutput !== form.streamOutput ? { streamOutput: form.streamOutput } : {}),
     ...(baseline.maxToolCalls !== form.maxToolCalls ? { maxToolCalls: form.maxToolCalls } : {}),
     ...(baseline.enableMaxToolCalls !== form.enableMaxToolCalls ? { enableMaxToolCalls: form.enableMaxToolCalls } : {}),
     ...(baseline.enableBrowser !== form.enableBrowser ? { enableBrowser: form.enableBrowser } : {}),

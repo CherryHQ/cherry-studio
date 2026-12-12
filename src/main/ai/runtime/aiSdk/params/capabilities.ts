@@ -15,7 +15,6 @@ export interface ResolvedCapabilities {
   enableReasoning: boolean
   enableGenerateImage: boolean
   isSupportedToolUse: boolean
-  streamOutput: boolean
   webSearchPluginConfig?: AppWebSearchPluginConfig
 }
 
@@ -28,13 +27,12 @@ export interface ResolveCapabilitiesOptions {
 export function resolveCapabilities(
   model: Model,
   provider: Provider,
-  assistant: Assistant,
+  _assistant: Assistant,
   options: ResolveCapabilitiesOptions = {}
 ): ResolvedCapabilities {
   return resolvePortableCapabilities({
     model,
     provider,
-    streamOutput: assistant.settings?.streamOutput !== false,
     webToolRoutes: options.webToolRoutes,
     serving: options.serving,
     aiSdkProviderId: options.runtimeProviderId ?? getAiSdkProviderId(provider, model),
