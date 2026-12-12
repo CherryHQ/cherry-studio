@@ -13,6 +13,7 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useInstalledSkills } from '@renderer/hooks/useSkills'
 import { permissionModeCards } from '@renderer/utils/agent'
+import { getCreateAgentSkillIds } from '@shared/ai/agentCreateCommand'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { isQrLoginChannel } from '@shared/data/api/schemas/agentChannels'
 
@@ -308,11 +309,7 @@ export function ResourceCreateResultView({
   const builtinTools = getAgentBuiltinTools(values.agentType, values.knowledgeBaseIds.length > 0)
   const disabledTools = new Set(values.disabledTools)
   const settings = values.agentSettings
-  // Builtin skills are always enabled for a new Agent, whatever was picked.
-  const skillIds = [
-    ...skills.filter((skill) => skill.source === 'builtin').map((skill) => skill.id),
-    ...values.skillIds
-  ]
+  const skillIds = getCreateAgentSkillIds(skills, values)
 
   return (
     <>

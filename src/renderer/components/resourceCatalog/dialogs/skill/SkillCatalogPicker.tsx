@@ -27,9 +27,6 @@ const skillIcon = (
   </CapabilityIconTile>
 )
 
-/**
- * Builtin skills default to on. An existing Agent can restore a previously disabled builtin.
- */
 export function SkillCatalogPicker({
   mode,
   skills,
@@ -45,7 +42,6 @@ export function SkillCatalogPicker({
   const [importOpen, setImportOpen] = useState(false)
   const [systemSkillOpen, setSystemSkillOpen] = useState(false)
   const availableSkills = useMemo(() => skills.filter((skill) => skill.isGlobalEnabled), [skills])
-  const selected = useMemo(() => new Set(selectedIds), [selectedIds])
 
   const items = useMemo<CapabilityItem[]>(
     () =>
@@ -56,15 +52,14 @@ export function SkillCatalogPicker({
           name: skill.name,
           description: skill.description,
           icon: skillIcon,
-          locked: builtin && (mode === 'create' || selected.has(skill.id)),
           badge: builtin ? t('library.config.dialogs.create.capability.builtin_badge') : undefined
         }
       }),
-    [availableSkills, mode, selected, t]
+    [availableSkills, t]
   )
   const changeSelection = (ids: string[]) => {
     if (mode === 'edit') return onSelectedIdsChange(ids)
-    const selectable = new Set(items.filter((item) => !item.locked).map((item) => item.id))
+    const selectable = new Set(items.map((item) => item.id))
     onSelectedIdsChange(ids.filter((id) => selectable.has(id)))
   }
 

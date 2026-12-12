@@ -50,6 +50,7 @@ export const AgentSystemPromptDraftSchema = z.strictObject({
   /** As `configuration.language`: a label, `null` for none, absent to follow the global setting. */
   language: z.string().nullable().optional(),
   skillIds: z.array(z.string()),
+  disabledSkillIds: z.array(z.string()).optional(),
   disabledTools: z.array(z.string()),
   knowledgeBaseIds: z.array(z.string())
 })

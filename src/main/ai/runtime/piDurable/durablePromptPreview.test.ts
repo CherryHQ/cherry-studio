@@ -101,10 +101,10 @@ describe('previewAgentSystemPrompt', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  async function seedSkill(id: string, folderName: string, description: string) {
+  async function seedSkill(id: string, folderName: string, description: string, source = 'local') {
     dbh.db
       .insert(agentGlobalSkillTable)
-      .values({ id, name: folderName, folderName, source: 'local', contentHash: id, isEnabled: true })
+      .values({ id, name: folderName, folderName, source, contentHash: id, isEnabled: true })
       .run()
     const directory = application.getPath('feature.agents.skills', folderName)
     await mkdir(directory, { recursive: true })
@@ -132,7 +132,7 @@ describe('previewAgentSystemPrompt', () => {
     dbh.db.transaction((tx) => agentSessionService.advanceLastActivityAtTx(tx, second.id, Date.now() + 1000))
 
     const preview = await previewAgentSystemPrompt(draft({ agentId: agent.id, sessionId: first.id }))
-    expect(block(preview, 'cwd')?.text).toBe(first.workspace.path)
+    expect(block(preview, 'cwd')?.text).toBe(first.workspace.path.replaceAll('\\', '/'))
     expect(block(preview, 'project_context')?.text).toContain('Instructions for first')
     expect(block(preview, 'project_context')?.text).not.toContain('Instructions for second')
 
@@ -284,6 +284,14 @@ describe('previewAgentSystemPrompt', () => {
     expect(block(off, 'language')).toBeUndefined()
     expect(fullText(english, '')).not.toContain('Write release notes from merged changes.')
     expect(block(withSkill, 'skills')?.text).toContain('Write release notes from merged changes.')
+  })
+
+  it('previews a new Agent with its builtin skills except for explicit opt-outs', async () => {
+    const description = 'Check the release for breaking changes.'
+    await seedSkill('builtin-review', 'release-review', description, 'builtin')
+    expect(block(await previewAgentSystemPrompt(draft()), 'skills')?.text).toContain(description)
+    const optedOut = await previewAgentSystemPrompt(draft({ disabledSkillIds: ['builtin-review'] }))
+    expect(fullText(optedOut, '')).not.toContain(description)
   })
 
   it('shows the generated guidance while the Agent overrides it, and sends the override at run time', async () => {

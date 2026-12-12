@@ -88,6 +88,7 @@ type AgentCreateInput = Omit<AgentBase, 'model'> & {
   model: UniqueModelId | null
   type: AgentType
   skillIds?: string[]
+  disabledSkillIds?: string[]
   channels?: AgentChannelDraft[]
   localRuntime?: CreateLocalAgentBindingDto & { encryptedEnv?: string | null }
 }
@@ -420,7 +421,8 @@ export class AgentService {
         req.model !== null ||
         req.mcps?.length ||
         req.knowledgeBaseIds?.length ||
-        req.skillIds?.length
+        req.skillIds?.length ||
+        req.disabledSkillIds?.length
       )
         throw DataApiErrorFactory.invalidOperation('create local agent', 'Local agents own their model and resources')
     } else if (!req.model || req.localRuntime)
@@ -428,7 +430,8 @@ export class AgentService {
     const mcps = req.mcps ?? []
     const knowledgeBaseIds = req.knowledgeBaseIds ?? []
     const globalSkillService = getDataService('AgentGlobalSkillService')
-    const skillIds = Array.from(new Set(req.skillIds ?? []))
+    const disabledSkillIds = new Set(req.disabledSkillIds)
+    const skillIds = [...new Set([...(req.skillIds ?? []), ...disabledSkillIds])]
 
     // Omit undefined fields so DB defaults apply; instructions is required and has no DB default.
     // `insertWithOrderKey` computes the omitted orderKey for the requested position.
@@ -483,7 +486,7 @@ export class AgentService {
           // symlinks don't exist yet (no session/workspace at create time) and get
           // reconciled later by SkillService when a workspace appears.
           for (const skillId of skillIds) {
-            globalSkillService.upsertJoinTx(tx, id, skillId, true)
+            globalSkillService.upsertJoinTx(tx, id, skillId, !disabledSkillIds.has(skillId))
           }
           if (avatarFileId) this.setAvatarSlotTx(tx, id, avatarFileId)
           // A rejected channel throws here and rolls back the Agent with it.
