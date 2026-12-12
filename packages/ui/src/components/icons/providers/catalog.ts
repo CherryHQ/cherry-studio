@@ -5,7 +5,7 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Total icons: 177
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -136,6 +136,7 @@ import { PerplexityIcon } from './perplexity'
 import { Ph8Icon } from './ph8'
 import { PoeIcon } from './poe'
 import { PpioIcon } from './ppio'
+import { ProxystacksIcon } from './proxystacks/proxystacks'
 import { PulseIcon } from './pulse'
 import { QiniuIcon } from './qiniu'
 import { QueritIcon } from './querit'
@@ -314,6 +315,7 @@ export const PROVIDER_ICON_CATALOG = {
   ph8: Ph8Icon,
   poe: PoeIcon,
   ppio: PpioIcon,
+  proxystacks: ProxystacksIcon,
   pulse: PulseIcon,
   qiniu: QiniuIcon,
   querit: QueritIcon,
