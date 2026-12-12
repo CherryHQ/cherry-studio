@@ -6,7 +6,7 @@ Status: implemented
 
 ## Problem
 
-在 [#27281](https://github.com/CherryHQ/cherry-studio/pull/27281) 之前，安装器将 `/zipball/<ref>` 和 `/tarball/<ref>` 链接视为仓库根链接，并改写为默认分支的 zipball 链接，因此 `/zipball/<tag>` 链接可能在没有提示的情况下安装默认分支。#27281 改为遇到无法识别的子路径时让安装失败，报告中的 `/zipball/main` 链接随即进入通用 Git 流程，并报错 `fatal: repository ... not found`。唯一绕开该流程的归档链接，是命中原有直接下载 ZIP 判据的 URL——即 URL 以 `.zip` 结尾、其后可带查询串或片段——例如 `/zipball/release.zip`；它们被原样交给下载器，并由文件名充当备用安装包名称（`release.zip` → `release`）。
+在 [#27281](https://github.com/CherryHQ/cherry-studio/pull/27281) 之前，安装器将 `/zipball/<ref>` 和 `/tarball/<ref>` 链接视为仓库根链接，并改写为默认分支的 zipball 链接，因此 `/zipball/<tag>` 链接可能在没有提示的情况下安装默认分支。#27281 之后，安装器仍将符合现有直接下载条件（去除首尾空白后的完整 URL 以 `.zip` 结尾，其后可带查询字符串或片段）的归档 URL 原样传给下载器，保留 ref，并以文件名作为安装包的回退名称（`release.zip` → `release`）。这两种路由的其余链接（包括报告中的 `/zipball/main`）都进入通用 Git 流程，并报错 `fatal: repository ... not found`。
 
 ## Decision
 

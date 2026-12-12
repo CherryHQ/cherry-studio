@@ -6,7 +6,7 @@ English | [中文](2026-12-13-github-source-package-archives.zh.md)
 
 ## Problem
 
-Before [#27281](https://github.com/CherryHQ/cherry-studio/pull/27281), the installer treated `/zipball/<ref>` and `/tarball/<ref>` links as repository roots and rewrote them to the default-branch zipball, so a `/zipball/<tag>` link could silently install the default branch. #27281 made unrecognized subpaths fail instead, and the reported `/zipball/main` link then fell through to the generic Git path and failed with `fatal: repository ... not found`. The only archive links that escaped that path were the URLs matching the existing direct-ZIP predicate — `.zip` at the end of the URL, optionally followed by a query or fragment — such as `/zipball/release.zip`; those were passed to the downloader unchanged, and the file name supplied the fallback package name (`release.zip` → `release`).
+Before [#27281](https://github.com/CherryHQ/cherry-studio/pull/27281), the installer treats `/zipball/<ref>` and `/tarball/<ref>` links as repository roots and rewrites them to the default-branch zipball, so a `/zipball/<tag>` link can silently install the default branch. After #27281, the installer still passes an archive URL that matches the existing direct-download predicate (the full trimmed URL ends in `.zip`, optionally followed by a query or fragment) to the downloader unchanged, preserving the ref and using the file name as the fallback package name (`release.zip` → `release`). All other links on those two routes, including the reported `/zipball/main` link, fall through to the generic Git path and fail with `fatal: repository ... not found`.
 
 ## Decision
 
