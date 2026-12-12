@@ -25,6 +25,7 @@ export type {
   QuickPanelListItem,
   QuickPanelOpenOptions,
   QuickPanelScrollTrigger,
+  QuickPanelSectionHeader,
   QuickPanelSortFn,
   QuickPanelTriggerInfo
 } from './types'

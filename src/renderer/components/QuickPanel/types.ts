@@ -128,6 +128,12 @@ export type QuickPanelOpenOptions = {
   sortFn?: QuickPanelSortFn
 }
 
+export type QuickPanelSectionHeader = {
+  actionLabel?: string
+  actionPressed?: boolean
+  onAction?: (options: QuickPanelCallBackOptions) => void
+}
+
 export type QuickPanelListItem = {
   /** Stable identity for selection updates and DOM keys. */
   id?: string
@@ -151,6 +157,7 @@ export type QuickPanelListItem = {
   isSelected?: boolean
   isMenu?: boolean
   disabled?: boolean
+  sectionHeader?: QuickPanelSectionHeader
   hidden?: boolean
   /**
    * Pinned items do not participate in filtering and always appear at the top.

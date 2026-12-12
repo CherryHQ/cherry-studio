@@ -63,3 +63,35 @@ export const buildKnowledgeBaseGroupSections = (
 
   return sections
 }
+
+export interface KnowledgeBasePickerSection {
+  groupId: string | null
+  label: string
+  items: KnowledgeBaseListItem[]
+}
+
+export function buildKnowledgeBasePickerSections(
+  bases: readonly KnowledgeBaseListItem[],
+  groups: readonly Group[],
+  ungroupedLabel: string
+): KnowledgeBasePickerSection[] {
+  if (bases.length === 0) return []
+
+  const groupById = new Map(groups.map((group) => [group.id, group]))
+  const sections: KnowledgeBasePickerSection[] = []
+
+  for (const section of buildKnowledgeBaseGroupSections(bases, groups, '')) {
+    if (section.groupId === null) continue
+    const group = groupById.get(section.groupId)
+    if (!group || section.items.length === 0) continue
+    sections.push({ groupId: section.groupId, label: group.name, items: section.items })
+  }
+
+  // Filter the original list so orphaned and ungrouped bases keep their relative order.
+  const ungroupedItems = bases.filter((base) => base.groupId == null || !groupById.has(base.groupId))
+  if (ungroupedItems.length > 0) {
+    sections.push({ groupId: null, label: ungroupedLabel, items: ungroupedItems })
+  }
+
+  return sections
+}
