@@ -216,7 +216,8 @@ export async function createExternalMcpConnection({
     const { launch, loginShellEnv, serverEnv } = await resolveStdioLaunch({
       server,
       args,
-      logger: loggerService.withContext('ExternalMcpConnection', { serverId: server.id })
+      logger: loggerService.withContext('ExternalMcpConnection', { serverId: server.id }),
+      signal: initialAuthorization.signal
     })
     if (launch.unavailableReason) throw new McpConfigurationError(launch.unavailableReason)
     if (launch.resolution === 'unresolved') {
