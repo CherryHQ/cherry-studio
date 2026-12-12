@@ -128,3 +128,27 @@ describe('git global version flags', () => {
     expect(forcePush.hits.map(({ ruleId }) => ruleId)).toContain('git-force-push')
   })
 })
+
+describe('read-only git tag and remote commands', () => {
+  it.each([
+    'git tag',
+    'git -C repo tag',
+    'git tag --sort=-creatordate',
+    'git remote -v',
+    'git remote show -n origin',
+    'git remote get-url --push origin'
+  ])('classifies %s as read-only', async (command) => {
+    await expect(isReadOnlyCommand(command, 'bash')).resolves.toBe(true)
+  })
+
+  it.each([
+    'git tag -a "$TAG" -m -l',
+    'git tag -ml "$TAG"',
+    'git tag --l',
+    'git remote "$ACTION"',
+    'git remote "$ACTION" show',
+    'git remote {remove,origin} show'
+  ])('keeps %s non-read-only', async (command) => {
+    await expect(isReadOnlyCommand(command, 'bash')).resolves.toBe(false)
+  })
+})
