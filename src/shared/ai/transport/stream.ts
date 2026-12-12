@@ -4,6 +4,7 @@ import type { AssistantTurnOptions, CherryMessagePart, CherryUIMessage } from '.
 import type { ServiceTierSelection, UniqueModelId } from '../../data/types/model'
 import type { ReasoningEffortOption } from '../../types/aiSdk'
 import type { SerializedError } from '../../types/error'
+import type { AbsoluteFilePath, FileType } from '../../types/file'
 import type { ExecutionId } from '../executionIdentity'
 
 export const aiStreamAdmissionReasons = {
@@ -34,6 +35,8 @@ export interface AiChatRequestBody extends AssistantTurnOptions {
   files?: Array<{ id: string; name: string; type: string; size: number; url: string }>
   /** Agent sessions: a busy session answers this input after its current work instead of steering it. */
   followUp?: boolean
+  /** Temporary chats: the window shows this reply but cannot send another message, so inline UI is not offered. */
+  oneShot?: boolean
 }
 
 // ── Push payloads (Main → Renderer) ─────────────────────────────────
@@ -93,15 +96,26 @@ export interface ComposerChatTarget {
   mode: 'active-path' | 'reserved-branch'
 }
 
+/** Clone-safe composer attachment retained by the main-process follow-up queue. */
+export interface ComposerQueuedAttachment {
+  fileTokenSourceId: string
+  path?: AbsoluteFilePath
+  /** In-memory attachment bytes captured before the owning renderer can close. */
+  data?: Uint8Array
+  previewUrl?: string
+  name: string
+  origin_name: string
+  ext: string
+  size: number
+  type: FileType
+  composerFileKind?: 'pasted-text'
+}
+
 export interface ComposerQueuedMessagePayload {
   text: string
   userMessageParts: CherryMessagePart[]
-  /**
-   * Composer attachments held for this queued draft. Loosely typed here (the
-   * concrete `ComposerAttachment` lives in the renderer); main ignores it — only
-   * the renderer queue (re-edit/restore + send-time part build) reads it.
-   */
-  attachments?: Array<Record<string, unknown>>
+  /** Attachments held for this queued draft; main turns them into file parts at dispatch time. */
+  attachments?: ComposerQueuedAttachment[]
   /** Models selected by the composer model selector for this queued draft. */
   mentionedModels?: UniqueModelId[]
   /** Canonical reasoning selection captured with this queued draft. */
@@ -219,6 +233,10 @@ export type AiStreamOpenRequest = {
       fastMode?: boolean
       /** Agent sessions: a busy session answers this input after its current work instead of steering it. */
       followUp?: boolean
+      /** Temporary chats: the window shows this reply but cannot send another message, so inline UI is not offered. */
+      oneShot?: boolean
+      /** Agent sessions: replace this paused user input when the new attempt is saved. */
+      resendUnsentMessageId?: string
     }
   | ({
       /** Re-run the assistant under an existing user msg. */

@@ -39,19 +39,23 @@ export function WordFilePreviewToolbar({
 
   return (
     <FilePreviewToolbar aria-label={t('preview.label')}>
-      <FilePreviewToolbarButton label={t('common.previous')} disabled={!canPreviousPage} onClick={onPreviousPage}>
-        <ChevronLeft aria-hidden />
-      </FilePreviewToolbarButton>
-      <span
-        aria-live="polite"
-        className="min-w-14 px-1 text-center text-xs text-muted-foreground tabular-nums"
-        data-testid="docx-preview-page-indicator">
-        {currentPage} / {pageCount}
-      </span>
-      <FilePreviewToolbarButton label={t('common.next')} disabled={!canNextPage} onClick={onNextPage}>
-        <ChevronRight aria-hidden />
-      </FilePreviewToolbarButton>
-      <span className="mx-1 h-4 w-px bg-border-subtle" aria-hidden />
+      {pageCount > 1 && (
+        <>
+          <FilePreviewToolbarButton label={t('common.previous')} disabled={!canPreviousPage} onClick={onPreviousPage}>
+            <ChevronLeft aria-hidden />
+          </FilePreviewToolbarButton>
+          <span
+            aria-live="polite"
+            className="min-w-14 px-1 text-center text-xs text-muted-foreground tabular-nums"
+            data-testid="docx-preview-page-indicator">
+            {currentPage} / {pageCount}
+          </span>
+          <FilePreviewToolbarButton label={t('common.next')} disabled={!canNextPage} onClick={onNextPage}>
+            <ChevronRight aria-hidden />
+          </FilePreviewToolbarButton>
+          <span className="mx-1 h-4 w-px bg-border-subtle" aria-hidden />
+        </>
+      )}
       <FilePreviewToolbarButton label={t('preview.zoom_out')} disabled={!canZoomOut} onClick={onZoomOut}>
         <ZoomOut aria-hidden />
       </FilePreviewToolbarButton>

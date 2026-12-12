@@ -59,8 +59,22 @@ describe('packaged dependency contents', () => {
     for (const modules of ['node_modules', 'node_modules/consumer/node_modules']) {
       for (const targetPlatform of ['darwin', 'linux', 'win32']) {
         for (const targetArch of ['arm64', 'x64']) {
-          const file = `${modules}/selection-hook/prebuilds/${targetPlatform}-${targetArch}/selection.node`
-          expect(includesFile(file, patterns), file).toBe(targetPlatform === platform && targetArch === arch)
+          const matchesTarget = targetPlatform === platform && targetArch === arch
+          for (const file of [
+            `${modules}/selection-hook/prebuilds/${targetPlatform}-${targetArch}/selection.node`,
+            `${modules}/node-pty/prebuilds/${targetPlatform}-${targetArch}/pty.node`,
+            `${modules}/@earendil-works/pi-tui/native/${targetPlatform}/prebuilds/${targetPlatform}-${targetArch}/pi_tui.node`
+          ]) {
+            expect(includesFile(file, patterns), file).toBe(matchesTarget)
+          }
+          if (!(targetPlatform === 'win32' && targetArch === 'arm64')) {
+            const cursorFile = `${modules}/@cursor/sdk-${targetPlatform}-${targetArch}/bin/rg`
+            const expectedCursor =
+              platform === 'win32' && arch === 'arm64'
+                ? targetPlatform === 'win32' && targetArch === 'x64'
+                : matchesTarget
+            expect(includesFile(cursorFile, patterns), cursorFile).toBe(expectedCursor)
+          }
         }
       }
     }

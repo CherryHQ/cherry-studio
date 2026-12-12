@@ -2,11 +2,21 @@ import { resolve } from 'node:path'
 
 import Anthropic from '@anthropic-ai/sdk'
 import type { Message, MessageCreateParamsNonStreaming, MessageParam } from '@anthropic-ai/sdk/resources/messages'
+import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
+import { ModelRuntime } from '@earendil-works/pi-coding-agent'
+import { createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable'
+import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
+import { obj, opt, str } from '@earendil-works/pi-schema'
 import { setupTestDatabase } from '@test-helpers/db'
+import { tempDir } from '@test-helpers/piGateway'
+import { createTestBehavior } from '@test-helpers/piTestSupport'
 import { eq } from 'drizzle-orm'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { type InputState, runtimeId } from '@cherrystudio/agent-runtime'
+import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
@@ -16,11 +26,14 @@ import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
 import { AiService } from '@main/ai/AiService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
+import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
+import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
 
 const mocks = vi.hoisted(() => ({
@@ -208,6 +221,392 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       })
       .run()
   }
+
+  it('streams a Chat Write argument to an Anthropic SDK caller while the upstream is paused', async () => {
+    addModel('streamed-write', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    let upstream!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        upstream = controller
+      }
+    })
+    const encoder = new TextEncoder()
+    const enqueue = (delta: object, finish_reason: string | null = null) => {
+      upstream.enqueue(
+        encoder.encode(
+          `data: ${JSON.stringify({
+            id: 'chatcmpl-write',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'streamed-write',
+            choices: [{ index: 0, delta, finish_reason }]
+          })}\n\n`
+        )
+      )
+    }
+    mocks.transport.mockResolvedValue(new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
+    enqueue({
+      role: 'assistant',
+      tool_calls: [
+        {
+          index: 0,
+          id: 'call_write',
+          type: 'function',
+          function: { name: 'Write', arguments: '{"content":"first chapter' }
+        }
+      ]
+    })
+    const client = new Anthropic({
+      apiKey: 'internal-key',
+      baseURL: 'http://gateway.test',
+      maxRetries: 0,
+      fetch: async (_url, init) =>
+        processMessage({
+          params: JSON.parse(String(init?.body)),
+          inputFormat: 'anthropic',
+          outputFormat: 'anthropic',
+          requestHeaders: new Headers(init?.headers)
+        })
+    })
+    const stream = await client.messages.create({
+      model: 'wire:streamed-write',
+      max_tokens: 256,
+      stream: true,
+      messages: [{ role: 'user', content: 'Write a chapter' }],
+      tools: [{ name: 'Write', input_schema: { type: 'object', properties: { content: { type: 'string' } } } }]
+    })
+    const iterator = stream[Symbol.asyncIterator]()
+    try {
+      expect((await iterator.next()).value).toMatchObject({ type: 'message_start' })
+      expect((await iterator.next()).value).toMatchObject({
+        type: 'content_block_start',
+        content_block: { type: 'tool_use', id: 'call_write', name: 'Write' }
+      })
+      expect((await iterator.next()).value).toMatchObject({
+        type: 'content_block_delta',
+        delta: { type: 'input_json_delta', partial_json: '{"content":"first chapter' }
+      })
+      enqueue({ tool_calls: [{ index: 0, function: { arguments: ' done"}' } }] })
+      enqueue({}, 'tool_calls')
+      upstream.enqueue(encoder.encode('data: [DONE]\n\n'))
+      upstream.close()
+      expect((await iterator.next()).value).toMatchObject({
+        type: 'content_block_delta',
+        delta: { type: 'input_json_delta', partial_json: ' done"}' }
+      })
+      expect((await iterator.next()).value).toMatchObject({ type: 'content_block_stop' })
+      expect((await iterator.next()).value).toMatchObject({ type: 'message_delta', delta: { stop_reason: 'tool_use' } })
+    } finally {
+      await iterator.return?.()
+    }
+  })
+
+  it('streams a non-strict tool with an oversized maxLength through the CherryIN Chat Completions gateway', async () => {
+    const model = 'cherryin-chat-model'
+    addModel(model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        presetProviderId: 'cherryin',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://cherryin.test/v1', adapterFamily: 'cherryin' }
+        }
+      })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+
+    const parameters = { type: 'object', properties: { script: { type: 'string', maxLength: 10_001 } } }
+    const sentParameters: Array<typeof parameters> = []
+    mocks.transport.mockImplementation(async (_url, init) => {
+      const { tools } = JSON.parse(String(init?.body))
+      const schema: typeof parameters = tools[0].function.parameters
+      sentParameters.push(schema)
+      if (schema.properties.script.maxLength > 10_000) {
+        return Response.json(
+          {
+            error: { message: "tools[0].parameters: 'maxLength' must not exceed 10000.", code: 'invalid_request_error' }
+          },
+          { status: 400 }
+        )
+      }
+      const chunk = {
+        id: 'cherryin-result',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model,
+        choices: [{ index: 0, delta: { content: 'Model answer' }, finish_reason: 'stop' }]
+      }
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    })
+    const transport = createGatewayObjectTransports({
+      agentContext: {
+        agentSessionId: mocks.sessionId,
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })['openai-completions']
+    const response = await transport(
+      {
+        model: `wire:${model}`,
+        messages: [{ role: 'user', content: 'Hello' }],
+        tools: [{ type: 'function', function: { name: 'workflow', parameters, strict: false } }],
+        stream: true
+      },
+      {}
+    )
+
+    const events = await Array.fromAsync(response.events)
+    expect(JSON.stringify(events)).toContain('Model answer')
+    expect(sentParameters).toEqual([{ type: 'object', properties: { script: { type: 'string' } } }])
+    expect(parameters.properties.script.maxLength).toBe(10_001)
+  })
+
+  it('keeps Claude Code runtime reminders after parallel tool results without rewriting the Chat Completions prefix', async () => {
+    const model = 'chat-model'
+    addModel(model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const upstream: Array<{ messages: Array<{ role: string; content?: unknown; tool_call_id?: string }> }> = []
+    mocks.transport.mockImplementation(async (_url, init) => {
+      upstream.push(JSON.parse(String(init?.body)))
+      return new Response(
+        `data: ${JSON.stringify({
+          id: 'openai-result',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model,
+          choices: [{ index: 0, delta: { content: 'Done' }, finish_reason: 'stop' }]
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+    const callIds = ['call_first', 'call_second']
+    const history: MessageParam[] = [
+      { role: 'user', content: 'Write one chapter' },
+      {
+        role: 'assistant',
+        content: callIds.map((id, value) => ({ type: 'tool_use', id, name: 'echo', input: { value } }))
+      },
+      {
+        role: 'user',
+        content: callIds.map((tool_use_id) => ({ type: 'tool_result', tool_use_id, content: 'File saved' }))
+      }
+    ]
+    const initialNotice = { role: 'system', content: 'The file tool is available.' }
+    const runtimeNotice = 'MCP server fixture connected.'
+    const firstSteer = [
+      'The user sent a new message while you were working:',
+      wrapSteerReminder('Write at least seven chapters'),
+      '',
+      'This is how Claude Code surfaces messages the user sends mid-turn — within the running turn, often alongside the next tool result, rather than as a separate conversation turn. Address the message above as you continue this turn.'
+    ].join('\n')
+    const secondSteer = wrapSteerReminder('Keep the ending')
+    const initialized = [history[0], initialNotice, ...history.slice(1)]
+    for (const messages of [
+      initialized,
+      [
+        ...initialized,
+        { role: 'system', content: [{ type: 'text', text: firstSteer }] },
+        { role: 'system', content: runtimeNotice },
+        { role: 'system', content: secondSteer }
+      ]
+    ]) {
+      const response = await processMessage({
+        params: {
+          model: `wire:${model}`,
+          max_tokens: 2048,
+          system: 'Agent instructions',
+          messages,
+          tools: [{ name: 'echo', input_schema: { type: 'object' } }]
+        },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers()
+      })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ content: [{ type: 'text', text: 'Done' }] })
+    }
+    const [before, after] = upstream.map(({ messages }) => messages)
+    expect(before.map(({ role }) => role)).toEqual(['system', 'user', 'assistant', 'tool', 'tool'])
+    expect(before[0].content).toBe('Agent instructions\n\nThe file tool is available.')
+    expect(before.slice(-2).map(({ tool_call_id }) => tool_call_id)).toEqual(callIds)
+    expect(after.slice(0, before.length)).toEqual(before)
+    expect(after.slice(before.length)).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: `Context from Claude Code runtime:\n${firstSteer}` },
+          { type: 'text', text: `Context from Claude Code runtime:\n${runtimeNotice}` },
+          { type: 'text', text: `Context from Claude Code runtime:\n${secondSteer}` }
+        ]
+      }
+    ])
+  })
+
+  it.each(['openai', 'open-responses'] as const)(
+    'preserves the Responses prefix and runtime reminder position through %s',
+    async (adapterFamily) => {
+      const model = 'o3'
+      addModel(model, ENDPOINT_TYPE.OPENAI_RESPONSES)
+      dbh.db
+        .update(userProviderTable)
+        .set({
+          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openai.test/v1', adapterFamily } }
+        })
+        .where(eq(userProviderTable.providerId, 'wire'))
+        .run()
+
+      const sent: Array<{ instructions?: string; input: Array<{ role?: string; type?: string; content?: unknown }> }> =
+        []
+      mocks.transport.mockImplementation(async (_url, init) => {
+        sent.push(JSON.parse(String(init?.body)))
+        const response = {
+          id: 'resp_fixture',
+          object: 'response',
+          created_at: 1,
+          model,
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 10, output_tokens: 0 }
+        }
+        return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
+          headers: { 'content-type': 'text/event-stream' }
+        })
+      })
+
+      const history = [
+        { role: 'user', content: 'Use the tool.' },
+        { role: 'system', content: 'Initial tool catalog.' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'call_echo', name: 'echo', input: { value: 1 } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_echo', content: 'Done.' }] }
+      ]
+      const notice = 'MCP server fixture connected.'
+      for (const messages of [history, [...history, { role: 'system', content: notice }]]) {
+        const response = await processMessage({
+          params: {
+            model: `wire:${model}`,
+            max_tokens: 1024,
+            system: 'Agent instructions',
+            messages,
+            tools: [{ name: 'echo', input_schema: { type: 'object' } }]
+          },
+          inputFormat: 'anthropic',
+          outputFormat: 'anthropic',
+          requestHeaders: new Headers()
+        })
+        expect(response.status).toBe(200)
+        await response.text()
+      }
+
+      const [before, after] = sent
+      expect(before.input.at(-1)?.type).toBe('function_call_output')
+      expect(after.input.slice(0, before.input.length)).toEqual(before.input)
+      if (adapterFamily === 'open-responses') {
+        expect(before.instructions).toBe('Agent instructions\nInitial tool catalog.')
+        expect(after.instructions).toBe(before.instructions)
+        expect(after.input.at(-1)).toMatchObject({
+          role: 'user',
+          content: [{ type: 'input_text', text: `Context from Claude Code runtime:\n${notice}` }]
+        })
+      } else {
+        expect(after.input.at(-1)).toMatchObject({ role: 'developer', content: notice })
+      }
+    }
+  )
+
+  it.each([
+    {
+      scenario: 'explicit role rejection',
+      message: "Unsupported value: 'developer'.",
+      param: 'input[0].role',
+      retry: true
+    },
+    {
+      scenario: 'repeated role rejection',
+      message: 'Developer role is not supported.',
+      retry: true,
+      rejectAgain: true
+    },
+    { scenario: 'unrelated validation error', message: 'Invalid model configuration.', retry: false },
+    { scenario: 'external request', message: 'Unsupported role: developer.', retry: false, external: true }
+  ])(
+    'handles a Responses developer-role repair for $scenario',
+    async ({ message, param, retry, rejectAgain, external }) => {
+      const model = 'o3'
+      addModel(model, ENDPOINT_TYPE.OPENAI_RESPONSES)
+      mocks.internal = !external
+      const sent: Array<{
+        body: { instructions?: string; input: Array<{ role?: string; type?: string; content?: unknown }> }
+        url: string
+        authorization: string | null
+      }> = []
+      mocks.transport.mockImplementation(async (input, init) => {
+        sent.push({
+          body: JSON.parse(String(init?.body)),
+          url: String(input),
+          authorization: new Headers(init?.headers).get('authorization')
+        })
+        if (sent.length === 1 || rejectAgain) {
+          return Response.json(
+            { error: { message, type: 'invalid_request_error', code: 'unsupported_value', param } },
+            { status: 400 }
+          )
+        }
+        const response = {
+          id: 'resp_retry',
+          object: 'response',
+          created_at: 1,
+          model,
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 10, output_tokens: 0 }
+        }
+        return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
+          headers: { 'content-type': 'text/event-stream' }
+        })
+      })
+      const output = processMessage({
+        params: {
+          model: `wire:${model}`,
+          max_tokens: 1024,
+          system: 'Agent instructions',
+          messages: [
+            { role: 'user', content: 'Use the tool.' },
+            { role: 'assistant', content: [{ type: 'tool_use', id: 'call_echo', name: 'echo', input: {} }] },
+            { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_echo', content: 'Done.' }] },
+            { role: 'system', content: 'MCP server fixture connected.' }
+          ],
+          tools: [{ name: 'echo', input_schema: { type: 'object' } }],
+          stream: true
+        },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers()
+      })
+
+      if (retry && !rejectAgain) {
+        const response = await output
+        expect(response.status).toBe(200)
+        await response.text()
+      } else {
+        await expect(output).rejects.toBeDefined()
+      }
+      expect(sent).toHaveLength(retry ? 2 : 1)
+      const [original, repaired] = sent
+      expect(original.body.input.at(-1)).toMatchObject({ role: 'developer', content: 'MCP server fixture connected.' })
+      if (!retry) return
+      expect(repaired.url).toBe(original.url)
+      expect(repaired.authorization).toBe(original.authorization)
+      expect(repaired.body.instructions).toBe('Agent instructions')
+      expect(repaired.body.input.slice(0, -1)).toEqual(original.body.input.slice(1, -1))
+      expect(repaired.body.input.at(-2)?.type).toBe('function_call_output')
+      expect(repaired.body.input.at(-1)).toMatchObject({
+        role: 'user',
+        content: [{ type: 'input_text', text: 'Context from Claude Code runtime:\nMCP server fixture connected.' }]
+      })
+    }
+  )
 
   it('restores a Gemini 4 tool signature after reopen, pins its continuation, and cleans completed foreign history', async () => {
     const gemini = 'gemini-4-flash'
@@ -622,6 +1021,113 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     }
   )
 
+  it('replays historical images as Chat Completions image URLs when the model accepts image input', async () => {
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://openai.test/v1' } },
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+    dbh.db
+      .update(userModelTable)
+      .set({
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      .where(eq(userModelTable.id, 'wire::wire-model'))
+      .run()
+
+    const image = sharp({ create: { width: 32, height: 32, channels: 3, background: '#123456' } })
+    const png = (await image.clone().png().toBuffer()).toString('base64')
+    const jpeg = (await image.jpeg().toBuffer()).toString('base64')
+    const prompt = 'Describe these images'
+    const followUp = 'What color were they?'
+    const firstAnswer = 'Both images are blue'
+    const followUpAnswer = 'They were blue'
+    const history: MessageParam[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpeg } }
+        ]
+      }
+    ]
+
+    const sent: Array<{ url: string; messages: Array<{ role: string; content: string | Array<{ type: string }> }> }> =
+      []
+    mocks.transport.mockImplementation(async (url, init) => {
+      const { messages }: (typeof sent)[number] = JSON.parse(String(init?.body))
+      sent.push({ url: String(url), messages })
+      const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+      if (parts.some(({ type }) => type === 'file')) {
+        return Response.json(
+          { error: { message: 'file content parts are not supported here; send the image as an image_url part' } },
+          { status: 400 }
+        )
+      }
+      return new Response(
+        `data: ${JSON.stringify({
+          id: `openai-image-${sent.length}`,
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: 'wire-model',
+          choices: [
+            { index: 0, delta: { content: sent.length === 1 ? firstAnswer : followUpAnswer }, finish_reason: 'stop' }
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+
+    const options = { thinking: { type: 'disabled' as const }, tools: [] }
+    const first = await request(history, false, options)
+    expect(first.content).toMatchObject([{ type: 'text', text: firstAnswer }])
+    history.push({ role: 'assistant', content: first.content }, { role: 'user', content: followUp })
+    const second = await request(history, false, options)
+    expect(second.content).toMatchObject([{ type: 'text', text: followUpAnswer }])
+    expect(sent).toHaveLength(2)
+    for (const { url, messages } of sent) {
+      expect(url).toBe('https://openai.test/v1/chat/completions')
+      const originalUser = messages.find(({ role }) => role === 'user')
+      expect(originalUser?.content).toEqual([
+        { type: 'text', text: prompt },
+        { type: 'image_url', image_url: { url: `data:image/png;base64,${png}` } },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpeg}` } }
+      ])
+      const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+      expect(parts.map(({ type }) => type)).not.toContain('file')
+    }
+    expect(sent[1].messages.slice(-2)).toMatchObject([
+      { role: 'assistant', content: firstAnswer },
+      { role: 'user', content: followUp }
+    ])
+
+    dbh.db
+      .update(userModelTable)
+      .set({ capabilities: [], inputModalities: [], inputModalitiesExplicit: true })
+      .where(eq(userModelTable.id, 'wire::wire-model'))
+      .run()
+    const nonVision = await request(history, false, options)
+    expect(nonVision.content).toMatchObject([{ type: 'text', text: followUpAnswer }])
+    expect(sent).toHaveLength(3)
+    const { url, messages } = sent[2]
+    expect(url).toBe('https://openai.test/v1/chat/completions')
+    const omitted = { type: 'text', text: '[image attachment omitted: this model does not accept image input]' }
+    expect(messages.find(({ role }) => role === 'user')?.content).toEqual([
+      { type: 'text', text: prompt },
+      omitted,
+      omitted
+    ])
+    const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+    expect(parts.every(({ type }) => type !== 'image_url' && type !== 'file')).toBe(true)
+    expect(messages.at(-1)).toMatchObject({ role: 'user', content: followUp })
+  })
+
   // #25526: Claude Code embeds `x-anthropic-billing-header:` in `system`; non-Anthropic
   // OpenAI-compatible relays reject requests carrying it with HTTP 400 while native
   // Anthropic endpoints must keep it unchanged.
@@ -714,5 +1220,571 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     })
 
     expect(sentBody.system).toMatchObject([{ type: 'text', text: `${billingBlock.text}\n\n${promptBlock.text}` }])
+  })
+
+  it('breaks bound tool pinning when a new visible user message is merged into the tool_result message', async () => {
+    const gemini = 'gemini-4-flash'
+    const other = 'gemini-4-pro'
+    addModel(gemini, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+    addModel(other, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+    const signature = Buffer.from('gemini-tool-state').toString('base64')
+    const upstream: Array<{
+      url: string
+      body: { contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> }
+    }> = []
+    mocks.transport.mockImplementation(async (url, init) => {
+      upstream.push({ url: String(url), body: JSON.parse(String(init?.body)) })
+      const parts =
+        upstream.length === 1
+          ? [{ functionCall: { id: 'call_google', name: 'echo', args: { value: 7 } }, thoughtSignature: signature }]
+          : [{ text: `Done ${upstream.length}` }]
+      const response = {
+        candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 }
+      }
+      return new Response(`data: ${JSON.stringify(response)}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+    })
+    const user: MessageParam = { role: 'user', content: 'Call echo' }
+    const first = await request([user], true, { model: `wire:${gemini}` })
+    const call = first.content.find((block) => block.type === 'tool_use')!
+    const history: MessageParam[] = [
+      user,
+      { role: 'assistant', content: first.content },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: call.id, content: '7' },
+          { type: 'text', text: '<system-reminder>harness note</system-reminder>' },
+          { type: 'text', text: 'Switch to the new model' }
+        ]
+      }
+    ]
+    await request(history, false, { model: `wire:${other}` })
+    expect(upstream[1].url).toContain(`/models/${other}:streamGenerateContent`)
+    const parts = upstream[1].body.contents.flatMap(({ parts }) => parts)
+    expect(parts).toEqual(
+      expect.arrayContaining([
+        { functionCall: expect.objectContaining({ name: 'echo', args: { value: 7 } }) },
+        expect.objectContaining({ functionResponse: expect.objectContaining({ name: 'echo' }) }),
+        expect.objectContaining({ text: 'Switch to the new model' })
+      ])
+    )
+    expect(JSON.stringify(upstream[1].body)).not.toContain(signature)
+  })
+
+  it('keeps bound tool pinning when the tool_result user message contains only system-reminders', async () => {
+    const gemini = 'gemini-4-flash'
+    const other = 'gemini-4-pro'
+    addModel(gemini, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+    addModel(other, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+    const signature = Buffer.from('gemini-tool-state').toString('base64')
+    const upstream: Array<{ url: string }> = []
+    mocks.transport.mockImplementation(async (url) => {
+      upstream.push({ url: String(url) })
+      const parts =
+        upstream.length === 1
+          ? [{ functionCall: { id: 'call_google', name: 'echo', args: { value: 7 } }, thoughtSignature: signature }]
+          : [{ text: 'Pinned response' }]
+      const response = {
+        candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 }
+      }
+      return new Response(`data: ${JSON.stringify(response)}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+    })
+    const user: MessageParam = { role: 'user', content: 'Call echo' }
+    const first = await request([user], true, { model: `wire:${gemini}` })
+    const call = first.content.find((block) => block.type === 'tool_use')!
+    const history: MessageParam[] = [
+      user,
+      { role: 'assistant', content: first.content },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: call.id, content: '7' },
+          { type: 'text', text: '<system-reminder>harness note</system-reminder>' }
+        ]
+      }
+    ]
+    await request(history, false, { model: `wire:${other}` })
+    expect(upstream[1].url).toContain(`/models/${gemini}:streamGenerateContent`)
+  })
+
+  it('does not pin a DeepSeek OpenAI-compatible tool continuation when reasoning_content is empty', async () => {
+    const origin = 'deepseek-v4.1-flash'
+    const next = 'deepseek-chat'
+    addModel(origin, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    addModel(next, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const upstream: Array<{ model?: string }> = []
+    mocks.transport.mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { model?: string }
+      upstream.push(body)
+      if (upstream.length === 1) {
+        const chunks = [
+          { delta: { reasoning_content: '' }, finish_reason: null },
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_ds_empty',
+                  type: 'function',
+                  function: { name: 'echo', arguments: '{"value":7}' }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ].map(
+          (choice) =>
+            `data: ${JSON.stringify({ id: 'ds-1', object: 'chat.completion.chunk', created: 1, model: origin, choices: [{ index: 0, ...choice }] })}\n\n`
+        )
+        return new Response(`${chunks.join('')}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      }
+      return new Response(
+        `data: ${JSON.stringify({
+          id: 'ds-2',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: next,
+          choices: [{ index: 0, delta: { content: 'Switched' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+    const user: MessageParam = { role: 'user', content: 'Call echo' }
+    const first = await request([user], true, { model: `wire:${origin}` })
+    const call = first.content.find((block) => block.type === 'tool_use')!
+    const reply = await request(
+      [
+        user,
+        { role: 'assistant', content: first.content },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: '7' }] }
+      ],
+      false,
+      { model: `wire:${next}` }
+    )
+    expect(reply.content).toMatchObject([{ type: 'text', text: 'Switched' }])
+    expect(upstream.map((entry) => entry.model)).toEqual([origin, next])
+  })
+
+  it('switches a non-empty DeepSeek plain-reasoning continuation to Anthropic while pinning plain-reasoning peers', async () => {
+    const origin = 'deepseek-v4.1-flash'
+    const chatPeer = 'deepseek-chat'
+    const anthropicTarget = 'deepseek-flash'
+    addModel(origin, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    addModel(chatPeer, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    addModel(anthropicTarget, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const upstream: Array<{
+      url: string
+      body: { model?: string; messages?: Array<{ role: string; content?: unknown; reasoning_content?: string }> }
+    }> = []
+    mocks.transport.mockImplementation(async (url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        model?: string
+        messages?: Array<{ role: string; content?: unknown; reasoning_content?: string }>
+      }
+      upstream.push({ url: String(url), body })
+      if (upstream.length === 1) {
+        const chunks = [
+          { delta: { reasoning_content: 'Thinking step' }, finish_reason: null },
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_ds_plain',
+                  type: 'function',
+                  function: { name: 'echo', arguments: '{"value":7}' }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ].map(
+          (choice) =>
+            `data: ${JSON.stringify({ id: 'ds-1', object: 'chat.completion.chunk', created: 1, model: origin, choices: [{ index: 0, ...choice }] })}\n\n`
+        )
+        return new Response(`${chunks.join('')}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      }
+      if (String(url).includes('anthropic.test')) {
+        return anthropicResponse(false)
+      }
+      return new Response(
+        `data: ${JSON.stringify({
+          id: 'ds-2',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: origin,
+          choices: [{ index: 0, delta: { content: 'Pinned' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+    const user: MessageParam = { role: 'user', content: 'Call echo' }
+    const first = await request([user], true, { model: `wire:${origin}` })
+    const call = first.content.find((block) => block.type === 'tool_use')!
+    const pendingHistory: MessageParam[] = [
+      user,
+      { role: 'assistant', content: first.content },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: '7' }] }
+    ]
+
+    await request(pendingHistory, false, { model: `wire:${chatPeer}` })
+    expect(upstream[1].url).toContain('openai.test')
+    expect(upstream[1].body.model).toBe(origin)
+    expect(upstream[1].body.messages?.find((m) => m.role === 'assistant')?.reasoning_content).toBe('Thinking step')
+
+    await request(pendingHistory, false, { model: `wire:${anthropicTarget}` })
+    expect(upstream[2].url).toContain('anthropic.test')
+    expect(upstream[2].body.model).toBe(anthropicTarget)
+    expect(JSON.stringify(upstream[2].body)).not.toContain('Thinking step')
+    expect(upstream[2].body.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'assistant',
+          content: [expect.objectContaining({ type: 'tool_use', id: call.id, name: 'echo' })]
+        }),
+        expect.objectContaining({
+          role: 'user',
+          content: [expect.objectContaining({ type: 'tool_result', tool_use_id: call.id })]
+        })
+      ])
+    )
+  })
+
+  it('continues a multi-step tool loop on signed Anthropic after leaving DeepSeek plain reasoning', async () => {
+    const origin = 'deepseek-v4.1-flash'
+    const anthropicTarget = 'deepseek-flash'
+    const thirdAnthropic = 'claude-other'
+    addModel(origin, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    addModel(anthropicTarget, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    addModel(thirdAnthropic, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const upstream: Array<{
+      url: string
+      body: { model?: string; messages?: Array<{ role: string; content?: unknown }> }
+    }> = []
+    mocks.transport.mockImplementation(async (url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        model?: string
+        messages?: Array<{ role: string; content?: unknown }>
+      }
+      upstream.push({ url: String(url), body })
+      if (upstream.length === 1) {
+        const chunks = [
+          { delta: { reasoning_content: 'Thinking step 1' }, finish_reason: null },
+          {
+            delta: {
+              tool_calls: [
+                { index: 0, id: 'call_step_1', type: 'function', function: { name: 'echo', arguments: '{"value":7}' } }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ].map(
+          (choice) =>
+            `data: ${JSON.stringify({ id: 'ds-1', object: 'chat.completion.chunk', created: 1, model: origin, choices: [{ index: 0, ...choice }] })}\n\n`
+        )
+        return new Response(`${chunks.join('')}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      }
+      return anthropicResponse(upstream.length === 2)
+    })
+
+    const user: MessageParam = { role: 'user', content: 'Run multi-step tool' }
+    const step1 = await request([user], true, { model: `wire:${origin}` })
+    const call1 = step1.content.find((block) => block.type === 'tool_use')!
+    const afterTool1: MessageParam[] = [
+      user,
+      { role: 'assistant', content: step1.content },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: call1.id, content: '7' }] }
+    ]
+
+    const step2 = await request(afterTool1, true, { model: `wire:${anthropicTarget}` })
+    const call2 = step2.content.find((block) => block.type === 'tool_use')!
+    const afterTool2: MessageParam[] = [
+      ...afterTool1,
+      { role: 'assistant', content: step2.content },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: call2.id, content: '8' }] }
+    ]
+
+    const step3 = await request(afterTool2, false, { model: `wire:${anthropicTarget}` })
+    expect(step3.content).toMatchObject([{ type: 'text', text: 'Done' }])
+    expect(upstream[2].url).toContain('anthropic.test')
+    expect(upstream[2].body.model).toBe(anthropicTarget)
+    expect(JSON.stringify(upstream[2].body)).not.toContain('Thinking step 1')
+    expect(JSON.stringify(upstream[2].body)).toContain('native-signature')
+
+    await request(afterTool2, false, { model: `wire:${thirdAnthropic}` })
+    expect(upstream[3].body.model).toBe(anthropicTarget)
+  })
+
+  it('keeps pinning a DeepSeek encrypted-reasoning continuation even after streaming plaintext deltas', async () => {
+    const origin = 'deepseek-v4.1-flash'
+    const anthropicTarget = 'deepseek-flash'
+    addModel(origin, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    addModel(anthropicTarget, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const encryptedContent = 'cipher-ds-1'
+    const upstream: Array<{
+      url: string
+      body: { model?: string; messages?: Array<{ role: string; encrypted_content?: string }> }
+    }> = []
+    mocks.transport.mockImplementation(async (url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        model?: string
+        messages?: Array<{ role: string; encrypted_content?: string }>
+      }
+      upstream.push({ url: String(url), body })
+      if (upstream.length === 1) {
+        const chunks = [
+          { delta: { reasoning_content: 'Thinking summary' }, finish_reason: null },
+          {
+            delta: {
+              content: '',
+              reasoning_content: '',
+              encrypted_content: encryptedContent,
+              tool_calls: [
+                { index: 0, id: 'call_enc_1', type: 'function', function: { name: 'echo', arguments: '{"value":7}' } }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ].map(
+          (choice) =>
+            `data: ${JSON.stringify({ id: 'ds-enc', object: 'chat.completion.chunk', created: 1, model: origin, choices: [{ index: 0, ...choice }] })}\n\n`
+        )
+        return new Response(`${chunks.join('')}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      }
+      return new Response(
+        `data: ${JSON.stringify({
+          id: 'ds-enc-2',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: origin,
+          choices: [{ index: 0, delta: { content: 'Pinned encrypted' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+
+    const user: MessageParam = { role: 'user', content: 'Call echo' }
+    const first = await request([user], true, { model: `wire:${origin}` })
+    const call = first.content.find((block) => block.type === 'tool_use')!
+    const reply = await request(
+      [
+        user,
+        { role: 'assistant', content: first.content },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: '7' }] }
+      ],
+      false,
+      { model: `wire:${anthropicTarget}` }
+    )
+    expect(reply.content).toMatchObject([{ type: 'text', text: 'Pinned encrypted' }])
+    expect(upstream[1].url).toContain('openai.test')
+    expect(upstream[1].body.model).toBe(origin)
+    expect(upstream[1].body.messages?.find((m) => m.role === 'assistant')?.encrypted_content).toBe(encryptedContent)
+  })
+
+  it('recovers through Pi Durable when DeepSeek streams read tool arguments missing a closing brace', async () => {
+    const modelId = 'deepseek-v4.1-flash'
+    addModel(modelId, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const toolCallId = 'call_00_xs1zztwpo8ktcrouvo8saapg'
+    const malformedArgs = '{"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+    const validArgs = `${malformedArgs}}`
+    const upstreamRequests: Array<{
+      messages: Array<{ role: string; content?: unknown; tool_call_id?: string }>
+    }> = []
+
+    const sseResponse = (chunks: Array<{ delta: object; finish_reason: string | null }>) => {
+      const lines = chunks.map(
+        (choice) =>
+          `data: ${JSON.stringify({
+            id: `chatcmpl-${upstreamRequests.length}`,
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: modelId,
+            choices: [{ index: 0, ...choice }]
+          })}\n\n`
+      )
+      return new Response(`${lines.join('')}data: [DONE]\n\n`, {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    }
+
+    mocks.transport.mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ role: string; content?: unknown; tool_call_id?: string }>
+      }
+      upstreamRequests.push(body)
+      if (upstreamRequests.length === 1) {
+        return sseResponse([
+          {
+            delta: {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: toolCallId,
+                  type: 'function',
+                  function: { name: 'read', arguments: '{"path": "/tmp/az_ax2.png",' }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  function: { arguments: ' "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"' }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ])
+      }
+      if (upstreamRequests.length === 2) {
+        return sseResponse([
+          {
+            delta: {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_fixed',
+                  type: 'function',
+                  function: { name: 'read', arguments: validArgs }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ])
+      }
+      return sseResponse([{ delta: { role: 'assistant', content: '已确认开关状态' }, finish_reason: 'stop' }])
+    })
+
+    const executed: unknown[] = []
+    const readTool = defineTool({
+      name: 'read',
+      description: 'Read a file',
+      parameters: obj({ path: str(), intent: opt(str()) }),
+      async execute(args) {
+        executed.push(args)
+        return { output: [{ type: 'text', text: 'image loaded' }] }
+      }
+    })
+
+    const objectTransports = createGatewayObjectTransports({
+      agentContext: {
+        agentSessionId: mocks.sessionId,
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })
+    const nativeStream = await loadPiApiStreamSimple('openai-completions')
+    const modelRuntime = await ModelRuntime.create({
+      credentials: new InMemoryCredentialStore(),
+      modelsPath: null,
+      refreshOnCreate: false
+    })
+    modelRuntime.registerProvider('wire', {
+      api: 'openai-completions',
+      apiKey: 'cherry-object-transport',
+      baseUrl: 'http://cherry-runtime.invalid',
+      models: [
+        {
+          id: `wire:${modelId}`,
+          name: modelId,
+          api: 'openai-completions',
+          baseUrl: 'http://cherry-runtime.invalid',
+          reasoning: true,
+          input: ['text'],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 32_000,
+          maxTokens: 4_096
+        }
+      ],
+      streamSimple: (model, context, options) =>
+        nativeStream(model, context, {
+          ...options,
+          maxRetries: 0,
+          objectTransports
+        })
+    })
+    const registeredModel = modelRuntime.getModel('wire', `wire:${modelId}`)!
+    const registry = createRegistry()
+    registry.install(defineExtension({ name: 'test-tools', tools: [readTool] }))
+    const created = await createPiDurableRuntime({
+      backendId: runtimeId('gateway-prod-fixture'),
+      openStorage: async () => new MemoryStorage(),
+      harness: {
+        models: modelRuntime,
+        registry,
+        settings: { retry: { enabled: false } },
+        onReport: () => {}
+      },
+      behavior: createTestBehavior(registeredModel)
+    })
+    if (created.status !== 'confirmed') throw new Error(created.error.message)
+    const runtime = created.value
+    try {
+      const opened = await runtime.create({
+        ownership: { kind: 'ownerless' },
+        agent: {
+          model: { provider: registeredModel.provider, modelId: registeredModel.id },
+          instructions: 'You are Cherry.',
+          cwd: tempDir('prod-read-recovery')
+        }
+      })
+      if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+      const handle = opened.value
+      const inputs = new Map<string, InputState>()
+      const observed = await handle.observe((event) => {
+        if (event.type === 'snapshot') {
+          for (const input of event.inputs) if (input.inputId) inputs.set(input.inputId, input)
+        } else if (event.type === 'input.changed' && event.input.inputId) inputs.set(event.input.inputId, event.input)
+      })
+      if (observed.status !== 'confirmed') throw new Error(observed.error.message)
+
+      const inputId = runtimeId<'input'>('check-accessibility')
+      const submitted = await handle.input.submit!({ inputId, text: '检查辅助功能开关状态' })
+      if (submitted.status !== 'acknowledged') throw new Error(submitted.error.message)
+      await runtime.settled()
+      await observed.value.drain()
+
+      const inputState = inputs.get(inputId)
+      const archived = await handle.archive()
+      if (archived.status !== 'confirmed') throw new Error(archived.error.message)
+
+      expect(executed).toEqual([{ path: '/tmp/az_ax2.png', intent: '确认辅助功能列表中 Cherry Studio 的开关状态' }])
+      expect(upstreamRequests).toHaveLength(3)
+      const toolErrorMsg = upstreamRequests[1].messages.find((m) => m.role === 'tool' && m.tool_call_id === toolCallId)
+      expect(toolErrorMsg).toBeDefined()
+      const errorContent =
+        typeof toolErrorMsg?.content === 'string' ? toolErrorMsg.content : JSON.stringify(toolErrorMsg?.content)
+      expect(errorContent).toContain('Invalid arguments for tool "read"')
+      expect(errorContent).toContain("Expected ',' or '}' after property value in JSON at position 69")
+      expect(errorContent).toContain(malformedArgs)
+      expect(inputState?.outcome).toBe('completed')
+      expect(archived.value.messages.flatMap((message) => message.parts)).toContainEqual(
+        expect.objectContaining({ type: 'dynamic-tool', toolCallId, state: 'output-error' })
+      )
+      expect(archived.value.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
+        { type: 'text', text: '已确认开关状态' }
+      ])
+    } finally {
+      await runtime.shutdown()
+    }
   })
 })

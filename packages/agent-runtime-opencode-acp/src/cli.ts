@@ -2,9 +2,15 @@ import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const openCodeCli = {
   modelConfig: {
+    tool: 'opencode',
     target: 'opencode-config',
     overrides: ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT']
   },
+  modelSupport: {
+    endpoints: ['anthropic-messages', 'google-generate-content', 'openai-chat-completions', 'openai-responses']
+  },
+  launchBinding: { kind: 'config-content', variable: 'OPENCODE_CONFIG_CONTENT' },
+  legacyCliId: 'opencode',
   id: 'opencode',
   permissionMode: { values: { build: 'default', plan: 'plan' } },
   cliLogin: [

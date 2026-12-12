@@ -52,6 +52,7 @@ import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/mod
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { SerializedError } from '@shared/types/error'
 import { KeyedMutex } from '@shared/utils/async'
+import { extractProviderRequestStatus } from '@shared/utils/errorCategory'
 
 import type { AiRequestOptions, AsInProcess } from '../AiService'
 import { applyTurnOutputAttributes } from '../observability'
@@ -292,11 +293,15 @@ function toActiveExecution(exec: StreamExecution): ActiveExecution {
 }
 
 function errorFromStreamChunk(errorText: string): SerializedError {
+  // The AI SDK `error` chunk carries only `error.message`; recover an explicit HTTP status marker
+  // from that text so a provider's 400 is not relabeled as a stream interruption (#25617).
+  const statusCode = extractProviderRequestStatus(errorText)
   return {
     name: 'StreamError',
     message: getSafeProviderErrorMessage({ message: errorText }),
     stack: null,
-    streamStage: 'response-stream'
+    streamStage: 'response-stream',
+    ...(statusCode !== undefined ? { statusCode } : {})
   }
 }
 
@@ -1077,7 +1082,7 @@ export class AiStreamManager extends BaseService {
     /** Which layer owns history shaping; omitted means Cherry-managed. */
     contextOwner?: ContextOwner
     replayProviderState?: boolean
-    retryOutputTokenLimit?: boolean
+    repairRejectedRequest?: boolean
     /** Explicit reasoning selection; 'none' disables thinking when the model's wire profile supports off. */
     reasoningEffort?: ReasoningEffortOption
     serviceTier?: ServiceTierSelection
@@ -1113,7 +1118,7 @@ export class AiStreamManager extends BaseService {
       callOverrides: input.callOverrides,
       contextOwner: input.contextOwner,
       replayProviderState: input.replayProviderState,
-      retryOutputTokenLimit: input.retryOutputTokenLimit,
+      repairRejectedRequest: input.repairRejectedRequest,
       reasoningEffort: input.reasoningEffort,
       serviceTier: input.serviceTier,
       fastMode: input.fastMode,
@@ -1411,6 +1416,14 @@ export class AiStreamManager extends BaseService {
       } else if (exec.finalMessage) {
         exec.finalMessage = withResolvedApprovals(exec.finalMessage, exec)
         this.projections.get(topicId)?.accumulate(exec.modelId, exec.attemptId, exec.finalMessage)
+      }
+      for (const [id, listener] of stream.listeners) {
+        if (!listener.isAlive()) continue
+        try {
+          listener.onApprovalResolved?.(approvalId, toolCallId, approved)
+        } catch (err) {
+          logger.warn('Listener threw', { topicId, listenerId: id, event: 'onApprovalResolved', err })
+        }
       }
       if (pendingApprovals.size === 0) pendingApprovalFlipped = true
     }
@@ -2493,7 +2506,8 @@ export class AiStreamManager extends BaseService {
         !signal.aborted &&
         !hasHttpMetadata(fromThrow) &&
         !fromThrow.providerErrorCategory &&
-        !fromThrow.i18nKey
+        !fromThrow.i18nKey &&
+        fromThrow.errorSource !== 'local'
           ? errorFromStreamChunk(result.streamErrorText)
           : fromThrow
       if (fromThrow.reportingHandled === true) serialized.reportingHandled = true

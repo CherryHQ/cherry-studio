@@ -101,7 +101,6 @@ function createProps() {
     entries: [tavilyEntry],
     providerOverrides: {},
     sectionTitle: 'settings.tool.websearch.search_provider',
-    sectionTitleId: 'web-search-searchKeywords-title',
     onSetApiKeys: vi.fn().mockResolvedValue(undefined),
     onSetBasicAuth: vi.fn().mockResolvedValue(undefined),
     onSetCapabilityApiHost: vi.fn().mockResolvedValue(undefined),

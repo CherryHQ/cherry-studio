@@ -1,69 +1,61 @@
-import { PassThrough, Readable } from 'node:stream'
+import { mkdtemp, mkdir, rm, appendFile, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { PassThrough } from 'node:stream'
+import { fileURLToPath } from 'node:url'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { mapAcpPermissionOptions } from '@cherrystudio/agent-runtime-acp/v1'
-import { antigravityPreset, readAntigravitySubscriptionUsage } from '@cherrystudio/agent-runtime-antigravity-acp'
-import type { SpawnStdio, StdioProcess } from '@cherrystudio/agent-runtime/stdio'
+import { runtimeId } from '@cherrystudio/agent-runtime'
+import {
+  connectAcpStdio,
+  mapAcpPermissionOptions,
+  type AcpSessionNotification
+} from '@cherrystudio/agent-runtime-acp/v1'
+import {
+  antigravityPreset,
+  AntigravitySubagentBridge,
+  createAntigravityAdapter
+} from '@cherrystudio/agent-runtime-antigravity-acp'
+
+import { readAntigravityCheckpoint } from '../antigravityCheckpoint'
+import { createAntigravityTranscriptWatcher } from '../antigravitySubagent'
 
 const { describePermissionOption, permissionQuestion } = antigravityPreset.protocol
 
 describe('antigravityProtocol', () => {
-  it('preserves quota groups and periods and omits the native zero-date sentinel', async () => {
-    const resetTime = '2026-11-28T09:00:00.000Z'
-    const spawn: SpawnStdio = ({ args }) => {
-      const result =
-        args[0] === '--version'
-          ? '1.5.18'
-          : args[0] === 'models'
-            ? 'Gemini'
-            : JSON.stringify({
-                status: 'SUCCESS',
-                num_turns: 0,
-                command: {
-                  name: 'usage',
-                  data: {
-                    groups: [
-                      {
-                        name: 'Gemini',
-                        buckets: [
-                          { name: 'Five Hour Limit', window: '5h', remaining_fraction: 0.75, reset_time: resetTime },
-                          {
-                            name: 'Weekly Limit',
-                            window: 'weekly',
-                            remaining_fraction: 1,
-                            reset_time: '1970-01-01T00:00:00Z'
-                          }
-                        ]
-                      }
-                    ]
-                  }
-                }
-              })
-      const stdout = Readable.from([Buffer.from(result)])
-      const closed: StdioProcess['closed'] = new Promise((resolve) =>
-        stdout.once('end', () => resolve({ kind: 'exited', code: 0, signal: null }))
-      )
-      return { stdout, stdin: new PassThrough(), stderr: new PassThrough().end(), closed, closeAndJoin: async () => {} }
-    }
-    const quota = await readAntigravitySubscriptionUsage(
-      { executable: 'agy', args: [], env: {}, cwd: '/test' },
-      spawn,
-      new AbortController().signal
-    )
-    expect(quota).toMatchObject({
-      status: 'available',
-      windows: [
-        {
-          groupLabel: 'Gemini',
-          label: 'Five Hour Limit',
-          durationMinutes: 300,
-          usedRatio: 0.25,
-          resetsAt: Date.parse(resetTime)
-        },
-        { groupLabel: 'Gemini', label: 'Weekly Limit', durationMinutes: 10080, usedRatio: 0, resetsAt: undefined }
-      ]
+  it('waits for a recognized terminal receipt after an unknown compaction status', async () => {
+    const session = antigravityPreset.protocol.bind!({
+      agent: { request: vi.fn().mockResolvedValue({ stopReason: 'end_turn' }) },
+      agentCapabilities: undefined,
+      sessionId: 'session',
+      currentModel: () => undefined
     })
+    session.observeUpdate!({
+      sessionUpdate: 'available_commands_update',
+      availableCommands: [{ name: 'compact', description: 'Compact context' }]
+    })
+    const compacted = session.compact!()
+    session.observeUpdate!({ sessionUpdate: 'compaction_update', compactionId: 'compact-1', status: 'queued' })
+    session.observeUpdate!({
+      sessionUpdate: 'compaction_update',
+      compactionId: 'compact-1',
+      status: 'completed',
+      summary: [{ type: 'text', text: 'Continuation summary.' }]
+    })
+
+    await expect(compacted).resolves.toEqual({ status: 'confirmed', value: { summary: 'Continuation summary.' } })
+  })
+
+  it('attributes a native checkpoint only to the new bare /compact in the matching conversation', () => {
+    // Uses the Antigravity 1.5 SQLite schema and synthetic conversation payloads.
+    const filename = fileURLToPath(new URL('../../__tests__/fixtures/antigravity-checkpoint.sqlite', import.meta.url))
+    const sessionId = 'a1234261-e89b-12d3-a456-426614174000'
+    expect(readAntigravityCheckpoint(filename, sessionId)).toEqual({ index: 5 })
+    expect(readAntigravityCheckpoint(filename, sessionId, 1)).toEqual({ index: 3, summary: 'Continuation fixture.' })
+    expect(readAntigravityCheckpoint(filename, sessionId, 3)).toBeUndefined()
+    expect(readAntigravityCheckpoint(filename, sessionId, 5)).toBeUndefined()
+    expect(readAntigravityCheckpoint(filename, 'another-session', 1)).toBeUndefined()
   })
 
   it('keeps Antigravity always approval scoped to the current session', () => {
@@ -112,7 +104,11 @@ describe('antigravityProtocol', () => {
     const question = permissionQuestion(request)
     expect(question).toMatchObject({
       text: 'Which target?',
-      options: [{ label: 'Staging' }, { label: 'Production' }]
+      allowCustomAnswer: false,
+      options: [
+        { id: 'opt-staging', label: 'Staging' },
+        { id: 'opt-prod', label: 'Production' }
+      ]
     })
     expect(question?.optionIdFor('Production')).toBe('opt-prod')
     expect(question?.optionIdFor('opt-prod')).toBe('opt-prod')
@@ -166,7 +162,7 @@ describe('antigravityProtocol', () => {
     })
   })
 
-  it('ignores ordinary tool calls and rejects ambiguous question labels', () => {
+  it('ignores ordinary tool calls, rejects ambiguous/invalid options, and bounds long question text', () => {
     const question = permissionQuestion({
       sessionId: 'session',
       toolCall: { toolCallId: 'interaction_2', title: 'Fallback prompt' },
@@ -178,8 +174,46 @@ describe('antigravityProtocol', () => {
     expect(
       permissionQuestion({ sessionId: 'session', toolCall: { toolCallId: 'call_1' }, options: [] })
     ).toBeUndefined()
+    expect(
+      permissionQuestion({ sessionId: 'session', toolCall: { toolCallId: 'interaction_empty' }, options: [] })
+    ).toBeUndefined()
+    expect(
+      permissionQuestion({
+        sessionId: 'session',
+        toolCall: { toolCallId: 'interaction_blank_id' },
+        options: [{ optionId: '   ', name: 'Ok', kind: 'allow_once' }]
+      })
+    ).toBeUndefined()
+    expect(
+      permissionQuestion({
+        sessionId: 'session',
+        toolCall: { toolCallId: 'interaction_dup_id' },
+        options: [
+          { optionId: 'dup', name: 'One', kind: 'allow_once' },
+          { optionId: 'dup', name: 'Two', kind: 'allow_once' }
+        ]
+      })
+    ).toBeUndefined()
+
     expect(question?.text).toBe('Fallback prompt')
+    expect(question?.allowCustomAnswer).toBe(false)
+    expect(question?.options).toEqual([
+      { id: 'a', label: 'Same' },
+      { id: 'b', label: 'Same' }
+    ])
     expect(question?.optionIdFor('Same')).toBeUndefined()
+    expect(question?.optionIdFor('a')).toBe('a')
+    expect(question?.optionIdFor('b')).toBe('b')
+
+    const bounded = permissionQuestion({
+      sessionId: 'session',
+      toolCall: { toolCallId: 'interaction_long', rawInput: { prompt: 'q'.repeat(8_100) } },
+      options: [{ optionId: 'long-opt', name: 'l'.repeat(600), kind: 'allow_once' }]
+    })
+    expect(bounded?.text).toHaveLength(8_000)
+    expect(bounded?.text.endsWith('...')).toBe(true)
+    expect(bounded?.options[0].label).toHaveLength(512)
+    expect(bounded?.options[0].label.endsWith('...')).toBe(true)
   })
 
   it('assigns structured i18n labels for Yes allow once, Reject once, Cancel, and Never allow ACP options', () => {
@@ -196,5 +230,604 @@ describe('antigravityProtocol', () => {
       { optionId: 'rej-cancel', label: 'cancel' },
       { optionId: 'rej-always', label: 'deny_always' }
     ])
+  })
+
+  it('streams parallel invoke_subagent transcripts into ACP v1.35 subagent updates and cleans up on close', async () => {
+    const brainDir = await mkdtemp(path.join(os.tmpdir(), 'agy-subagent-test-'))
+    const rootId = '11111111-1111-4111-8111-111111111111'
+    const childOne = '22222222-2222-4222-8222-222222222222'
+    const childTwo = '33333333-3333-4333-8333-333333333333'
+    const logPath = (id: string) => path.join(brainDir, id, '.system_generated', 'logs', 'transcript.jsonl')
+
+    try {
+      await mkdir(path.dirname(logPath(rootId)), { recursive: true })
+      await mkdir(path.dirname(logPath(childOne)), { recursive: true })
+      await mkdir(path.dirname(logPath(childTwo)), { recursive: true })
+
+      const notifications: AcpSessionNotification[] = []
+      const adapter = createAntigravityAdapter({
+        watchTranscript: createAntigravityTranscriptWatcher(brainDir, 15)
+      })
+      const session = adapter.bind!({
+        agent: { request: vi.fn() },
+        agentCapabilities: undefined,
+        sessionId: rootId,
+        currentModel: () => undefined,
+        emitUpdate: (note) => notifications.push(note)
+      })
+
+      const invokeOneInput = { Prompt: 'Inspect main architecture', Role: 'Main Researcher', TypeName: 'research' }
+      const invokeTwoInput = { Prompt: 'Inspect renderer UI', Role: 'UI Researcher', TypeName: 'research' }
+      session.observeUpdate!({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-invoke-1',
+        title: 'Run invoke_subagent',
+        name: 'invoke_subagent',
+        rawInput: invokeOneInput
+      })
+      session.observeUpdate!({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-invoke-2',
+        title: 'Run invoke_subagent',
+        name: 'invoke_subagent',
+        rawInput: invokeTwoInput
+      })
+
+      await writeFile(
+        logPath(rootId),
+        [
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            tool_calls: [
+              { name: 'invoke_subagent', args: { Prompt: '"Inspect main architecture"', Role: '"Main Researcher"' } },
+              { name: 'invoke_subagent', args: { Prompt: '"Inspect renderer UI"', Role: '"UI Researcher"' } }
+            ]
+          }),
+          JSON.stringify({
+            type: 'GENERIC',
+            content: `Created the following subagent:\n{"conversationId":"${childOne}"}`
+          }),
+          JSON.stringify({
+            type: 'GENERIC',
+            content: `Created the following subagent:\n{"conversationId":"${childTwo}"}`
+          })
+        ].join('\n') + '\n'
+      )
+
+      await writeFile(
+        logPath(childOne),
+        [
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            thinking: 'Reading architecture doc',
+            input_tokens: 1200,
+            output_tokens: 80,
+            tool_calls: [{ name: 'read_file', args: { Path: '"/repo/README.md"' } }]
+          }),
+          JSON.stringify({ type: 'GENERIC', content: 'README lines 1-20' }),
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            tool_calls: [{ name: 'send_message', args: { Recipient: `"${rootId}"`, Message: '"Main findings"' } }]
+          }),
+          JSON.stringify({ type: 'GENERIC', content: 'Message delivered' }),
+          JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', content: 'All done.' })
+        ].join('\n') + '\n'
+      )
+
+      await writeFile(
+        logPath(childTwo),
+        [
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            tool_calls: [
+              { name: 'run_command', args: { CommandLine: '"ls src/renderer"', toolSummary: '"List renderer"' } }
+            ]
+          }),
+          JSON.stringify({ type: 'GENERIC', content: 'pages/\ncomponents/' })
+        ].join('\n') + '\n'
+      )
+
+      await vi.waitFor(() => {
+        expect(
+          notifications.some(
+            (n) =>
+              n.sessionId === rootId &&
+              n.update.sessionUpdate === 'subagent_update' &&
+              n.update.sessionId === childOne &&
+              n.update.state?.state === 'idle'
+          )
+        ).toBe(true)
+        expect(
+          notifications.some(
+            (n) =>
+              n.sessionId === childTwo &&
+              n.update.sessionUpdate === 'tool_call_update' &&
+              n.update.status === 'completed'
+          )
+        ).toBe(true)
+      })
+
+      expect(notifications).toContainEqual({
+        sessionId: rootId,
+        update: expect.objectContaining({
+          sessionUpdate: 'subagent_update',
+          sessionId: childOne,
+          title: 'Main Researcher',
+          state: { state: 'running' }
+        })
+      })
+      expect(notifications).toContainEqual({
+        sessionId: rootId,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc-invoke-1',
+          content: [{ type: 'session', sessionId: childOne }]
+        }
+      })
+      expect(notifications).toContainEqual({
+        sessionId: rootId,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc-invoke-2',
+          content: [{ type: 'session', sessionId: childTwo }]
+        }
+      })
+      expect(notifications).toContainEqual({
+        sessionId: rootId,
+        update: expect.objectContaining({
+          sessionUpdate: 'session_message',
+          senderSessionId: childOne,
+          recipientSessionId: rootId,
+          content: [{ type: 'text', text: 'Main findings' }]
+        })
+      })
+      expect(notifications).toContainEqual({
+        sessionId: childOne,
+        update: expect.objectContaining({
+          sessionUpdate: 'tool_call',
+          name: 'read_file',
+          kind: 'read',
+          locations: [{ path: '/repo/README.md' }]
+        })
+      })
+      expect(notifications).toContainEqual({
+        sessionId: childOne,
+        update: { sessionUpdate: 'usage_update', used: 1280, size: 0 }
+      })
+
+      await appendFile(
+        logPath(rootId),
+        JSON.stringify({
+          type: 'SYSTEM_MESSAGE',
+          content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-07T04:00:00Z sender=${childTwo} priority=HIGH content=UI summary\n</SYSTEM_MESSAGE>`
+        }) + '\n'
+      )
+
+      await vi.waitFor(() => {
+        expect(
+          notifications.some(
+            (n) =>
+              n.sessionId === rootId &&
+              n.update.sessionUpdate === 'subagent_update' &&
+              n.update.sessionId === childTwo &&
+              n.update.state?.state === 'idle'
+          )
+        ).toBe(true)
+      })
+
+      session.close!()
+    } finally {
+      await rm(brainDir, { recursive: true, force: true })
+    }
+  })
+
+  it('disables synthetic transcript watching if Antigravity emits native subagent_update and rejects non-UUID paths', () => {
+    const watchMock = vi.fn(() => vi.fn())
+    const adapter = createAntigravityAdapter({ watchTranscript: watchMock })
+    const notifications: AcpSessionNotification[] = []
+
+    const nonUuidSession = adapter.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      sessionId: '../escape',
+      currentModel: () => undefined,
+      emitUpdate: (note) => notifications.push(note)
+    })
+    nonUuidSession.observeUpdate!({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-bad',
+      title: 'Run invoke_subagent',
+      name: 'invoke_subagent',
+      rawInput: { Prompt: 'x' }
+    })
+    expect(watchMock).not.toHaveBeenCalled()
+
+    const stopParent = vi.fn()
+    watchMock.mockReturnValueOnce(stopParent)
+    const uuidSession = adapter.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      currentModel: () => undefined,
+      emitUpdate: (note) => notifications.push(note)
+    })
+    uuidSession.observeUpdate!({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-native',
+      title: 'Run invoke_subagent',
+      name: 'invoke_subagent',
+      rawInput: { Prompt: 'Check native' }
+    })
+    expect(watchMock).toHaveBeenCalledTimes(1)
+
+    uuidSession.observeUpdate!({
+      sessionUpdate: 'subagent_update',
+      sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      title: 'Native Subagent',
+      state: { state: 'running' }
+    })
+    expect(stopParent).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps child session invoke_subagent updates out of the Antigravity root observer', () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const childId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const watchMock = vi.fn(() => vi.fn())
+    const adapter = createAntigravityAdapter({ watchTranscript: watchMock })
+    const session = adapter.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      sessionId: rootId,
+      currentModel: () => undefined,
+      emitUpdate: () => {}
+    })
+    // Antigravity harness only observes root updates (does not opt into observeChildUpdate).
+    expect(session.observeChildUpdate).toBeUndefined()
+
+    const bridge = new AntigravitySubagentBridge(rootId, () => {}, watchMock)
+    bridge.observeUpdate(
+      {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'child-invoke-call',
+        title: 'Run invoke_subagent',
+        name: 'invoke_subagent',
+        rawInput: { Prompt: 'Nested child call' }
+      },
+      childId
+    )
+    expect(watchMock).not.toHaveBeenCalled()
+
+    bridge.observeUpdate(
+      {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'root-invoke-call',
+        title: 'Run invoke_subagent',
+        name: 'invoke_subagent',
+        rawInput: { Prompt: 'Root call' }
+      },
+      rootId
+    )
+    expect(watchMock).toHaveBeenCalledTimes(1)
+    bridge.close()
+  })
+
+  it('closes synthetic post-settle continuation immediately when fresh transcript SYSTEM_MESSAGE + DONE arrives', async () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+    const notify = (update: object) => emit({ method: 'session/update', params: { sessionId: rootId, update } })
+    const prompts: Array<number | string> = []
+    stdin.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        if (!line) continue
+        const msg = JSON.parse(line) as { id?: number | string; method?: string }
+        if (msg.method === 'initialize' && msg.id != null) {
+          emit({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+        } else if (msg.method === 'session/new' && msg.id != null) {
+          emit({ id: msg.id, result: { sessionId: rootId } })
+        } else if (msg.method === 'session/prompt' && msg.id != null) {
+          prompts.push(msg.id)
+        }
+      }
+    })
+
+    let pushTranscriptLines: ((lines: readonly string[]) => void) | undefined
+    const watchMock = vi.fn((_sessionId: string, onLines: (lines: readonly string[]) => void) => {
+      pushTranscriptLines = onLines
+      // Historical replay lines before wake must not break later continuations.
+      onLines([JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [] })])
+      return vi.fn()
+    })
+
+    const nativeTurns: Array<{ state: string }> = []
+    const chunks: string[] = []
+    const client = connectAcpStdio(stdin, stdout, {
+      clientInfo: { name: 'fixture', version: '0.0.0' },
+      backendId: runtimeId<'backend'>('antigravity-acp'),
+      closeAndJoin: async () => {
+        stdin.destroy()
+        stdout.destroy()
+      },
+      report: (error) => {
+        throw error
+      },
+      callbacks: {},
+      events: {
+        opened() {},
+        nativeTurn(event) {
+          nativeTurns.push({ state: event.state })
+          return true
+        },
+        content(_kind, part) {
+          if (part.type === 'text') chunks.push(part.text)
+        },
+        tool() {},
+        plan() {},
+        title() {},
+        notice() {},
+        usage() {},
+        commands() {},
+        options() {},
+        compaction() {}
+      },
+      harness: createAntigravityAdapter({ watchTranscript: watchMock })
+    })
+
+    try {
+      const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+      const p1 = session.acp.runPrompt({
+        inputId: runtimeId<'input'>('t1'),
+        content: [{ type: 'text', text: 'run daemon' }]
+      })
+      await vi.waitFor(() => expect(prompts).toHaveLength(1))
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'cmd-1',
+        kind: 'execute',
+        name: 'run_command',
+        title: 'sleep 10',
+        status: 'in_progress'
+      })
+      notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'DAEMON_STARTED' } })
+      emit({ id: prompts[0], result: { stopReason: 'end_turn' } })
+      await p1
+      expect(watchMock).toHaveBeenCalledTimes(1)
+      expect(nativeTurns).toEqual([])
+
+      notify({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'cmd-1',
+        status: 'completed',
+        rawOutput: { output: 'DONE' }
+      })
+      notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Finished!' } })
+      await vi.waitFor(() => expect(nativeTurns).toEqual([{ state: 'started' }]))
+
+      pushTranscriptLines?.([
+        JSON.stringify({ type: 'SYSTEM_MESSAGE', content: 'Task finished' }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Finished!' })
+      ])
+      expect(nativeTurns).toEqual([{ state: 'started' }, { state: 'finished' }])
+      expect(chunks).toEqual(['DAEMON_STARTED', 'Finished!'])
+    } finally {
+      await client.shutdown()
+    }
+  })
+
+  it('tracks Antigravity mid-turn background command tasks from transcript GENERIC and clears them on SYSTEM_MESSAGE', async () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+    const notify = (update: object) => emit({ method: 'session/update', params: { sessionId: rootId, update } })
+    const prompts: Array<number | string> = []
+    stdin.on('data', (chunk: Buffer) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        if (!line) continue
+        const msg = JSON.parse(line) as { id?: number | string; method?: string }
+        if (msg.method === 'initialize' && msg.id != null) {
+          emit({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+        } else if (msg.method === 'session/new' && msg.id != null) {
+          emit({ id: msg.id, result: { sessionId: rootId } })
+        } else if (msg.method === 'session/prompt' && msg.id != null) {
+          prompts.push(msg.id)
+        }
+      }
+    })
+
+    let pushTranscriptLines: ((lines: readonly string[]) => void) | undefined
+    const watchMock = vi.fn((_sessionId: string, onLines: (lines: readonly string[]) => void) => {
+      pushTranscriptLines = onLines
+      // Completed historical pair in initial batch must cancel out without emitting an active task.
+      onLines([
+        JSON.stringify({
+          type: 'GENERIC',
+          content: 'Tool is running as a background task with task id: old/task-1\nTask Description: old cmd'
+        }),
+        JSON.stringify({
+          type: 'SYSTEM_MESSAGE',
+          content: 'Task id "old/task-1" finished with result:\nCommand exited with code 0.'
+        })
+      ])
+      return vi.fn()
+    })
+
+    const seenTools = new Set<string>()
+    const taskSnapshots: Array<
+      ReadonlyArray<{ id: string; type: string; description: string; toolCallId?: string; outputFile?: string }>
+    > = []
+    const client = connectAcpStdio(stdin, stdout, {
+      clientInfo: { name: 'fixture', version: '0.0.0' },
+      backendId: runtimeId<'backend'>('antigravity-acp'),
+      closeAndJoin: async () => {
+        stdin.destroy()
+        stdout.destroy()
+      },
+      report: (error) => {
+        throw error
+      },
+      callbacks: {},
+      events: {
+        opened() {},
+        backgroundTasks(tasks) {
+          taskSnapshots.push(tasks)
+        },
+        content() {},
+        tool(id) {
+          seenTools.add(id)
+        },
+        plan() {},
+        title() {},
+        notice() {},
+        usage() {},
+        commands() {},
+        options() {},
+        compaction() {}
+      },
+      harness: createAntigravityAdapter({ watchTranscript: watchMock })
+    })
+
+    try {
+      const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+      const p1 = session.acp.runPrompt({
+        inputId: runtimeId<'input'>('t1'),
+        content: [{ type: 'text', text: 'git fetch origin main' }]
+      })
+      await vi.waitFor(() => expect(prompts).toHaveLength(1))
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'cmd-fetch-1',
+        kind: 'execute',
+        name: 'run_command',
+        title: 'git fetch origin main',
+        rawInput: { CommandLine: 'git fetch origin main', WaitMsBeforeAsync: 5000 },
+        status: 'in_progress'
+      })
+      await vi.waitFor(() => expect(watchMock).toHaveBeenCalledTimes(1))
+      expect(taskSnapshots).toEqual([])
+
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'GENERIC',
+          status: 'RUNNING',
+          content:
+            'Tool is running as a background task with task id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-2\nTask Description: git fetch origin main\nTask logs are available at: file:///tmp/agy/task-2.log'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([
+        {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-2',
+          type: 'local_bash',
+          description: 'git fetch origin main',
+          toolCallId: 'cmd-fetch-1',
+          outputFile: '/tmp/agy/task-2.log'
+        }
+      ])
+
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'SYSTEM_MESSAGE',
+          status: 'DONE',
+          content:
+            'sender=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-2 Task id "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-2" finished with result:\nCommand exited with code 0.'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([])
+
+      // Also verify manage_task(status) keeps a running task while manage_task(kill) clears it.
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'cmd-daemon-2',
+        kind: 'execute',
+        name: 'run_command',
+        title: 'pnpm dev',
+        rawInput: { CommandLine: 'pnpm dev', IsDaemon: true },
+        status: 'in_progress'
+      })
+      await vi.waitFor(() => expect(seenTools.has('cmd-daemon-2')).toBe(true))
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'GENERIC',
+          status: 'RUNNING',
+          content:
+            'Tool is running as a background task with task id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-3\nTask Description: pnpm dev'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([
+        {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-3',
+          type: 'local_bash',
+          description: 'pnpm dev',
+          toolCallId: 'cmd-daemon-2'
+        }
+      ])
+
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'mt-status',
+        name: 'manage_task',
+        title: 'Run manage_task',
+        rawInput: { Action: 'status', TaskId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-3' },
+        status: 'in_progress'
+      })
+      notify({ sessionUpdate: 'tool_call_update', toolCallId: 'mt-status', status: 'completed' })
+      await vi.waitFor(() => expect(seenTools.has('mt-status')).toBe(true))
+      expect(taskSnapshots.at(-1)).toEqual([
+        {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-3',
+          type: 'local_bash',
+          description: 'pnpm dev',
+          toolCallId: 'cmd-daemon-2'
+        }
+      ])
+
+      notify({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'mt-kill',
+        name: 'manage_task',
+        title: 'Run manage_task',
+        rawInput: { Action: 'kill', TaskId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-3' },
+        status: 'in_progress'
+      })
+      notify({ sessionUpdate: 'tool_call_update', toolCallId: 'mt-kill', status: 'completed' })
+      await vi.waitFor(() => expect(taskSnapshots.at(-1)).toEqual([]))
+
+      emit({ id: prompts[0], result: { stopReason: 'end_turn' } })
+      await p1
+    } finally {
+      await client.shutdown()
+    }
+  })
+
+  it('routes Antigravity built-in task commands as user messages while keeping controls and Skills distinct', () => {
+    const session = antigravityPreset.protocol.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      sessionId: 'session',
+      currentModel: () => undefined
+    })
+
+    for (const name of [
+      'agy-customizations',
+      'antigravity-guide',
+      'boost',
+      'browser',
+      'btw',
+      'goal',
+      'grill-me',
+      'learn',
+      'plugin',
+      'run-workflow',
+      'schedule',
+      'swarm',
+      'teamwork'
+    ]) {
+      expect(session.describeCommand!({ name, description: name })).toEqual({ submitAsMessage: true })
+    }
+    expect(session.describeCommand!({ name: 'compact', description: 'Compact' })).toEqual({ argsAsMessage: true })
+    expect(session.describeCommand!({ name: 'plan', description: 'Plan' })).toBeUndefined()
+    expect(session.describeCommand!({ name: 'clear', description: 'Clear' })).toBeUndefined()
+    expect(session.describeCommand!({ name: 'poteto-mode', description: 'Skill' })).toEqual({ skill: true })
   })
 })

@@ -90,6 +90,7 @@ export function buildPathRegistry() {
     'app.logs': LOGS_DIR,
     'app.crash_dumps': app.getPath('crashDumps'),
     'app.session': appSession,
+    'app.session.partitions': path.join(appSession, 'Partitions'),
     'app.session.cache': path.join(appSession, 'Cache'), // Chromium cache Directory
     'app.session.webview': path.join(appSession, 'Partitions', 'webview'), // persist:webview Chromium partition
     'app.pi_acp.file': app.isPackaged
@@ -158,6 +159,9 @@ export function buildPathRegistry() {
 
     'feature.claude_code.binary': path.join(appUserDataToolchain, 'claude-agent-sdk'),
 
+    // Managed Windows PowerShell 7 portable runtime, downloaded silently when missing on Windows.
+    'feature.binary.powershell': path.join(appUserDataToolchain, 'powershell'),
+
     // onnxruntime-node native binary (napi addon + shared lib), downloaded on first
     // use of local embedding or local OCR — see ai/localModel's shared artifacts.
     'feature.onnxruntime.binary': path.join(appUserDataToolchain, 'onnxruntime'),
@@ -184,6 +188,17 @@ export function buildPathRegistry() {
 
     // BinaryManager (tool manager)
     'feature.binary.data': appUserDataToolchainMise,
+    'feature.binary.data.cache': path.join(appUserDataToolchainMise, 'cache'),
+    'feature.binary.data.npm_cache': isWin
+      ? path.join(appUserDataToolchainMise, 'localappdata', 'npm-cache', '_cacache')
+      : path.join(appUserDataToolchainMise, 'home', '.npm', '_cacache'),
+    'feature.binary.data.aube_metadata_cache': path.join(
+      appUserDataToolchainMise,
+      'xdg',
+      'cache',
+      'aube',
+      'packuments-full-v1'
+    ),
     // Cherry-provisioned CPython for pipx tools. mise is never told about it —
     // naming a Python runtime there is what makes mise fetch its own from
     // GitHub releases (see binaryManager/pythonRuntime.ts).
@@ -252,6 +267,7 @@ export function buildPathRegistry() {
     'feature.agents.skills.builtin': path.join(appRootResources, 'skills'), // bundled skill templates (read-only)
     'feature.agents.skills': path.join(appUserDataData, 'Skills'), // installed skills storage
     'feature.agents.skills.install.temp': path.join(appTemp, 'skill-install'),
+    'feature.agents.claude.sandbox_status.temp': path.join(appTemp, 'claude-sandbox-status'),
     'feature.agents.claude.root': path.join(appUserDataData, 'Agents', '.claude'), // v1 userData/.claude is copied here during v2 migration
     'feature.agents.claude.skills': path.join(appUserDataData, 'Agents', '.claude', 'skills'), // symlinks → feature.agents.skills
     // Claude Code's own session transcripts under Cherry's config dir. A registry key
@@ -275,6 +291,13 @@ export function buildPathRegistry() {
       'cherry-assistant',
       'product-manifest.json'
     ),
+
+    // Plugins: disposable cache, private data (`PLUGIN_DATA`), user-owned assets, immutable packages, and install staging
+    'feature.plugins.cache': path.join(appUserData, 'Cache', 'Plugins'),
+    'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
+    'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
+    'feature.plugins.packages': path.join(appUserDataData, 'PluginsPackages'),
+    'feature.plugins.staging': path.join(appTemp, 'plugin-install'),
 
     // Files / Notes / Knowledgebase
     'feature.files.data': path.join(appUserDataData, 'Files'),
@@ -327,6 +350,15 @@ export function buildPathRegistry() {
     'feature.browser.import.temp': path.join(appTemp, 'browser-import'),
     'feature.backup.temp': path.join(appTemp, 'backup'),
     'feature.cli.temp': path.join(appTemp, 'cli'),
+    'feature.sandbox.temp': path.join(appTemp, 'sandbox'),
+    'feature.sandbox.native.builtin': path.join(
+      app.getAppPath().replace(/\.asar$/, '.asar.unpacked'),
+      'node_modules',
+      '@microsoft',
+      'mxc-sdk',
+      'bin',
+      process.arch
+    ),
     'feature.dxt.uploads.temp': path.join(appTemp, 'dxt_uploads'),
     'feature.file_processing.temp': path.join(appTemp, 'file-processing'),
     'feature.mcp.resource_results.temp': path.join(appTemp, 'mcp-resource-results'),
@@ -387,6 +419,8 @@ export function buildPathRegistry() {
     'external.antigravity.cli.file': isWin
       ? path.join(process.env.LOCALAPPDATA || path.join(sysHome, 'AppData', 'Local'), 'agy', 'bin', 'agy.exe')
       : path.join(sysHome, '.local', 'bin', 'agy'),
+    'external.antigravity.conversations': path.join(sysHome, '.gemini', 'antigravity-cli', 'conversations'),
+    'external.antigravity.brain': path.join(sysHome, '.gemini', 'antigravity-cli', 'brain'),
     'external.xdg.config': path.join(sysHome, '.config'),
     'external.windows.roaming': path.join(sysHome, 'AppData', 'Roaming'),
     'external.omp.config': path.join(sysHome, '.omp'),
@@ -459,8 +493,9 @@ export function buildPathRegistry() {
         ? path.join(process.env.APPDATA || path.join(sysHome, 'AppData/Roaming'), 'Mozilla/Firefox/Profiles')
         : path.join(sysHome, '.mozilla/firefox'),
     'external.openclaw.config': path.join(sysHome, '.openclaw'),
+    'external.kimi.home': path.join(sysHome, '.kimi-code'),
+    'external.qwen.projects': path.join(sysHome, '.qwen', 'projects'),
     'external.deepseek_harness.config': path.join(sysHome, '.dsh'),
-    'external.pi.settings_file': path.join(sysHome, '.pi', 'agent', 'settings.json'),
     'external.grok.version_file': path.join(sysHome, '.grok', 'version.json'),
     'external.hermes.default_home': isWin
       ? path.join(process.env.LOCALAPPDATA?.trim() || path.join(sysHome, 'AppData', 'Local'), 'hermes')
@@ -498,6 +533,7 @@ type NoEnsureEntry = PathKey | `${TopNamespace}.`
  * Type-checked — typos or stale keys fail at compile time.
  */
 const NO_ENSURE = [
+  'app.session.partitions',
   'feature.acp.agents',
   'feature.agents.command_parser_assets',
   'feature.agents.pi.sessions',
@@ -510,6 +546,7 @@ const NO_ENSURE = [
   'app.root',
   'app.install',
   'app.exe_file',
+  'app.portable_executable',
   'app.extra_resources',
   'feature.voice.helper_file',
   'feature.external_app.native_file',
@@ -532,12 +569,23 @@ const NO_ENSURE = [
   'feature.agents.assistant.manifest.file',
   'feature.agents.skills.builtin',
   'feature.mini_app.builtin',
+  'feature.sandbox.native.builtin',
+  'feature.binary.data.cache',
+  'feature.binary.data.npm_cache',
+  'feature.binary.data.aube_metadata_cache',
   'feature.binary.data.uv_cache',
+  'feature.binary.powershell',
   // AgentSessionService stores this path through DataApi. The runtime creates
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',
   // Claude Code owns materialization of its transcript store.
-  'feature.agents.claude.projects'
+  'feature.agents.claude.projects',
+  // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.
+  'feature.plugins.cache',
+  'feature.plugins.data',
+  'feature.plugins.user_assets',
+  'feature.plugins.packages',
+  'feature.plugins.staging'
 ] as const satisfies readonly NoEnsureEntry[]
 
 /** Whether Application.getPath() should auto-create the directory for this key. */

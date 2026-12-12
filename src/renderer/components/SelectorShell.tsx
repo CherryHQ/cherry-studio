@@ -19,6 +19,7 @@ import {
   DialogContent,
   DialogTitle,
   DialogTrigger,
+  FloatingSurface,
   Input,
   Popover,
   PopoverContent,
@@ -456,10 +457,10 @@ export function SelectorShell({
   const body = canRenderContent ? (typeof children === 'function' ? children(layout) : children) : null
 
   const panel = (
-    <div
+    <FloatingSurface
       ref={setPanelElement}
       className={cn(
-        'flex h-full max-h-[inherit] w-full flex-col overflow-hidden rounded-lg border-[0.5px] border-border bg-popover pt-1 shadow-lg',
+        'flex h-full max-h-[inherit] w-full flex-col overflow-hidden pt-1',
         !isDialog && SELECTOR_PANEL_ANIMATION_CLASS
       )}
       data-selector-shell-panel="true">
@@ -577,7 +578,7 @@ export function SelectorShell({
                   aria-pressed={action.type === 'selectable' ? selected : undefined}
                   onClick={action.onClick}
                   className={cn(
-                    'relative flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                    'relative flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-[color] disabled:cursor-not-allowed disabled:opacity-50',
                     selected
                       ? 'bg-accent/70 text-accent-foreground'
                       : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
@@ -597,7 +598,7 @@ export function SelectorShell({
           {footerEnd ? <div className="shrink-0 p-1">{footerEnd}</div> : null}
         </div>
       ) : null}
-    </div>
+    </FloatingSurface>
   )
 
   return (
@@ -607,9 +608,10 @@ export function SelectorShell({
           <DialogTrigger asChild>{triggerNode}</DialogTrigger>
           <DialogContent
             ref={setContentElement}
+            surface="bare"
             showCloseButton={false}
             aria-describedby={undefined}
-            className={cn('block gap-0 rounded-lg bg-transparent p-0 shadow-none', contentClassName)}
+            className={cn('block', contentClassName)}
             style={{
               width: toCssSize(width),
               maxWidth: 'calc(100vw - 32px)',
@@ -639,6 +641,7 @@ export function SelectorShell({
           <PopoverTrigger asChild>{triggerNode}</PopoverTrigger>
           {canRenderContent ? (
             <PopoverContent
+              surface="bare"
               side={side}
               align={align}
               sideOffset={sideOffset}
@@ -680,7 +683,7 @@ export function SelectorShell({
               }}
               onKeyDown={onKeyDown}
               className={cn(
-                'max-h-[var(--radix-popover-content-available-height)] w-90 overflow-visible rounded-none border-0 bg-transparent p-0 shadow-none',
+                'max-h-[var(--radix-popover-content-available-height)] w-90 overflow-visible',
                 'motion-reduce:data-[state=closed]:hidden',
                 SELECTOR_CONTENT_POSITION_CLASS,
                 contentClassName

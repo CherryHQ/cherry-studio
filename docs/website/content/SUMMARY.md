@@ -75,7 +75,7 @@
   * [自动化与外部触达](advanced-basic/automation/README.md)
     * [频道](advanced-basic/automation/channels.md)
     * [定时任务、心跳与运行记录](advanced-basic/automation/scheduled-heartbeat.md)
-  * [编码搭档（Code CLI）](advanced-basic/developer-tools/code-cli.md)
+  * [智能体服务（Code CLI）](advanced-basic/developer-tools/code-cli.md)
 * **配置与数据**
   * [模型服务](pre-basic/providers/README.md)
     * [模型服务设置](pre-basic/settings/providers.md)
@@ -116,7 +116,7 @@
     * **模型**
       * [默认模型设置](pre-basic/settings/default-models.md)
       * [本地模型](pre-basic/settings/local-models.md)
-      * [API 网关](advanced-basic/developer-tools/api-gateway.md)
+      * [统一网关](advanced-basic/developer-tools/api-gateway.md)
     * **工具与联网**
       * [联网模式](pre-basic/websearch/README.md)
         * [免费联网模式](pre-basic/websearch/free-search.md)
@@ -124,7 +124,7 @@
         * [火山引擎接入联网](pre-basic/websearch/volcengine.md)
         * [Tavily 联网登录注册教程](pre-basic/websearch/tavily.md)
         * [SearXNG 本地部署与配置](pre-basic/websearch/searxng.md)
-      * [文档处理](pre-basic/settings/doc-process.md)
+      * [文档解析](pre-basic/settings/doc-process.md)
       * [OCR](pre-basic/settings/ocr.md)
     * **外观与效率**
       * [外观](pre-basic/settings/display.md)

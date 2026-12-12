@@ -7,10 +7,10 @@ import { loggerService } from '@logger'
 
 const logger = loggerService.withContext('DifyKnowledgeServer')
 
-interface DifyListKnowledgeResponse {
+interface DifyKnowledgeBase {
   id: string
   name: string
-  description: string
+  description?: string | null
 }
 
 interface DifySearchKnowledgeResponse {
@@ -45,8 +45,8 @@ export function createDifyKnowledgeServer(difyKey: string, args: string[]): McpS
   const apiHost = args[0]
   const server = new McpServer({ name: '@cherry/dify-knowledge-server', version: '0.1.0' })
 
-  server.registerTool('list_knowledges', { description: 'List all knowledges' }, () =>
-    performListKnowledges(difyKey, apiHost)
+  server.registerTool('list_knowledges', { description: 'List all knowledges' }, (ctx) =>
+    performListKnowledges(difyKey, apiHost, ctx.mcpReq.signal)
   )
   server.registerTool(
     'search_knowledge',
@@ -56,35 +56,27 @@ export function createDifyKnowledgeServer(difyKey: string, args: string[]): McpS
   return server
 }
 
-async function performListKnowledges(difyKey: string, apiHost: string): Promise<CallToolResult> {
+async function performListKnowledges(difyKey: string, apiHost: string, signal: AbortSignal): Promise<CallToolResult> {
   try {
     const url = `${apiHost.replace(/\/$/, '')}/datasets`
-    const response = await net.fetch(url, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${difyKey}`
+    const entries: string[] = []
+    for (let page = 1; ; page++) {
+      const response = await net.fetch(`${url}?page=${page}`, {
+        headers: { Authorization: `Bearer ${difyKey}` },
+        signal
+      })
+      if (!response.ok) {
+        const errorText = await response.text()
+        throw new Error(`API request failed, status code ${response.status}: ${errorText}`)
       }
-    })
-
-    if (!response.ok) {
-      const errorText = await response.text()
-      throw new Error(`API request failed, status code ${response.status}: ${errorText}`)
+      const { data, has_more }: { data?: DifyKnowledgeBase[]; has_more?: boolean } = await response.json()
+      for (const { id, name, description } of data ?? []) {
+        entries.push(`- **${name}** (ID: ${id})\n  ${description || 'No Description'}`)
+      }
+      if (has_more !== true) break
     }
 
-    const apiResponse = await response.json()
-
-    const knowledges: DifyListKnowledgeResponse[] =
-      apiResponse?.data?.map((item: any) => ({
-        id: item.id,
-        name: item.name,
-        description: item.description || ''
-      })) || []
-
-    const listText =
-      knowledges.length > 0
-        ? knowledges.map((k) => `- **${k.name}** (ID: ${k.id})\n  ${k.description || 'No Description'}`).join('\n')
-        : '- No knowledges found.'
-
+    const listText = entries.length ? entries.join('\n') : '- No knowledges found.'
     const formattedText = `### Available Knowledge Bases:\n\n${listText}`
 
     return {

@@ -3,6 +3,7 @@ import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -84,6 +85,120 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       })
     }
   )
+
+  describe('shell-plan', () => {
+    it.each([
+      ['Bash', "printf 'x' | tee ./new-file.txt"],
+      ['Bash', "cat << 'EOF' >> ./notes.txt\nhello\nEOF"],
+      ['Bash', 'echo x > /outside/new.txt'],
+      ['Bash', 'cp a.txt b.txt'],
+      ['Bash', 'rm ./old.txt'],
+      ['Bash', 'mkdir ./sub && touch ./sub/a'],
+      ['Bash', 'sed -i s/a/b/ file.txt'],
+      ['Bash', 'sed "s/.*/touch evil/e" file.txt'],
+      ['Bash', "sed -n -e '1,5p' -e 's/.*/touch evil/e' file.txt"],
+      ['Bash', 'sed "1w /tmp/out.txt" file.txt'],
+      ['Bash', 'sort -o sorted.txt input.txt'],
+      ['Bash', 'sort /O result.txt input.txt'],
+      ['Bash', 'uniq input.txt result.txt'],
+      ['Bash', "sed -ne '2p' -e '1p' input.txt"],
+      ['Bash', './bin/cat README.md'],
+      ['Bash', './bin/rtk ls'],
+      ['Bash', 'rtk ./bin/ls'],
+      ['Bash', 'time -o timing.txt ls'],
+      ['Bash', 'date --set tomorrow'],
+      ['PowerShell', '$count = 1; Get-Location'],
+      ['Bash', 'git checkout -b temp'],
+      ['Bash', 'git branch temp'],
+      ['Bash', 'git branch -D temp'],
+      ['Bash', 'git --help --version'],
+      ['Bash', 'git -c core.pager=sh --version'],
+      ['Bash', 'GIT_EXTERNAL_DIFF="sh -c touch" git diff'],
+      ['Bash', 'git grep -Osh foo'],
+      ['Bash', 'git grep -iOsh foo'],
+      ['Bash', 'git grep --open-files-in-pager=sh foo'],
+      ['Bash', 'git grep --op=sh foo'],
+      ['Bash', 'rg --pre=sh foo .'],
+      ['Bash', 'rg --pre sh foo .'],
+      ['Bash', 'rg --hostname-bin=./deploy.sh foo .'],
+      ['Bash', 'rg -n --hostname-bin ./deploy.sh foo src/'],
+      ['Bash', 'fd --exec=rm'],
+      ['Bash', 'fd --exec-batch=rm'],
+      ['Bash', 'fd -X ls'],
+      ['Bash', 'fd -Hx rm'],
+      ['Bash', 'fd -HX rm'],
+      ['Bash', 'fd -xrm'],
+      ['Bash', 'fd -Xrm'],
+      ['Bash', '> empty.txt'],
+      ['Bash', "python -c \"open('x', 'w').write('y')\""],
+      ['Bash', '"$DYNAMIC_CMD" status'],
+      ['PowerShell', "Set-Content ./new-file.txt 'x'"],
+      ['PowerShell', 'Remove-Item ./old.txt']
+    ] as const)('denies non-read-only %s in Plan Only: %s', async (toolName, command) => {
+      const decision = await evaluate(makeCtx({ permissionMode: 'plan', toolName, input: { command } }))
+      expect(decision).toMatchObject({
+        effect: 'deny',
+        ruleId: 'shell-plan'
+      })
+      expect(decision?.reason).toContain('ExitPlanMode')
+    })
+
+    it.each([
+      ['Bash', 'ls -la'],
+      ['Bash', 'cat ./README.md | grep -n plan'],
+      ['Bash', 'git -C repo status'],
+      ['Bash', 'git --version'],
+      ['Bash', 'git -v'],
+      ['Bash', 'git diff --stat HEAD~1'],
+      ['Bash', 'git grep -n foo -- src'],
+      ['Bash', 'git grep -eOops -A1 -- src'],
+      ['Bash', 'git grep -e -Osh -- src'],
+      ['Bash', 'find . -maxdepth 2 -name "*.ts"'],
+      ['Bash', 'fd -e ts'],
+      ['Bash', 'fd --exclude dist'],
+      ['Bash', 'find . -xdev -name "*.ts"'],
+      ['Bash', 'sed -n "1,20p" ./README.md 2>&1'],
+      ['Bash', 'rg -n "foo" src/ >/dev/null'],
+      ['Bash', 'rg -n hostname-bin src/'],
+      ['Bash', "rg --pre-glob '*.gz' foo src/"],
+      ['Bash', 'rtk ls -la'],
+      ['Bash', 'sort input.txt | uniq'],
+      ['Bash', "sed -n -e '1p' --expression=3p README.md"],
+      ['Bash', 'uniq input.txt'],
+      ['Bash', 'date'],
+      ['PowerShell', "Select-String 'a=b' README.md"],
+      ['PowerShell', 'Get-ChildItem -Path .'],
+      ['PowerShell', 'Get-Content ./README.md | Select-String plan']
+    ] as const)('allows provably read-only %s in Plan Only: %s', async (toolName, command) => {
+      await expect(evaluate(makeCtx({ permissionMode: 'plan', toolName, input: { command } }))).resolves.toBeUndefined()
+    })
+
+    it.each(['default', 'acceptEdits', 'auto', 'bypassPermissions'] as const)(
+      'does not fire shell-plan in %s mode',
+      async (permissionMode) => {
+        await expect(
+          evaluate(makeCtx({ permissionMode, input: { command: 'cp a.txt b.txt' } }))
+        ).resolves.toBeUndefined()
+      }
+    )
+  })
+
+  // Catches a subagent drawing UI that only the user's conversation shows and its parent never reads.
+  describe('gen-ui-subagent', () => {
+    const toolName = 'mcp__cherry-tools__render_ui'
+
+    it.each(['default', 'bypassPermissions'] as const)('denies render_ui from a subagent under %s', async (mode) => {
+      expect(await evaluate(makeCtx({ toolName, permissionMode: mode, fromSubagent: true }))).toMatchObject({
+        effect: 'deny',
+        ruleId: 'gen-ui-subagent'
+      })
+    })
+
+    it('leaves render_ui on the main thread and other subagent tools alone', async () => {
+      expect(await evaluate(makeCtx({ toolName }))).toBeUndefined()
+      expect(await evaluate(makeCtx({ toolName: 'mcp__cherry-tools__kb_search', fromSubagent: true }))).toBeUndefined()
+    })
+  })
 
   describe('disabled-tool', () => {
     it.each(['default', 'acceptEdits', 'bypassPermissions'] as const)(
@@ -609,6 +724,84 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       expect(decision?.ruleId).toBe('support-bash')
       expect(decision?.effect).toBe('deny')
     })
+
+    describe('with a verified sandbox', () => {
+      const sandboxed = { ...supportCtx, sandboxed: true } as const
+      const escape = (command: string, flag: unknown = true) => ({ command, dangerouslyDisableSandbox: flag })
+
+      it.each(['default', 'acceptEdits'] as const)('runs local Bash without a card in %s mode (AC1)', async (mode) => {
+        await expect(
+          evaluate(makeCtx({ ...sandboxed, permissionMode: mode, input: { command: 'ls -la' } }))
+        ).resolves.toBeUndefined()
+      })
+
+      it.each([true, 'true', 1])(
+        'asks before a Bash call leaves the sandbox, saying so (AC3, flag %s)',
+        async (flag) => {
+          const decision = await evaluate(makeCtx({ ...sandboxed, input: escape('gh issue create', flag) }))
+          expect(decision).toMatchObject({ effect: 'ask', ruleId: 'sandbox-escape' })
+          expect(decision?.reason).toContain('outside the sandbox')
+        }
+      )
+
+      it('words the escape card in the current app language', async () => {
+        const ctx = makeCtx({ ...sandboxed, input: escape('gh issue create') })
+
+        MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+        expect((await evaluate(ctx))?.reason).toContain('沙箱外运行')
+        MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+        expect((await evaluate(ctx))?.reason).toContain('outside the sandbox')
+      })
+
+      it('keeps asking in plan mode, where sandboxed writes would still change the workspace', async () => {
+        const decision = await evaluate(makeCtx({ ...sandboxed, permissionMode: 'plan', input: { command: 'ls' } }))
+        expect(decision).toMatchObject({ effect: 'ask', ruleId: 'support-bash' })
+      })
+
+      it('still asks for PowerShell, which the sandbox does not cover', async () => {
+        const decision = await evaluate(
+          makeCtx({ ...sandboxed, toolName: 'PowerShell', input: { command: 'Get-ChildItem' } })
+        )
+        expect(decision).toMatchObject({ effect: 'ask', ruleId: 'support-bash' })
+      })
+
+      it('lets Full Access leave the sandbox without a card (AC5)', async () => {
+        await expect(
+          evaluate(makeCtx({ ...sandboxed, permissionMode: 'bypassPermissions', input: escape('gh issue create') }))
+        ).resolves.toBeUndefined()
+      })
+
+      it.each([
+        ['sandboxed Bash', { command: 'ls' }],
+        ['an escape', escape('gh issue create')]
+      ])('denies %s on headless turns even under bypass (AC5)', async (_label, input) => {
+        for (const interaction of [HEADLESS, { currentTurn: 'interactive', userResponse: 'unavailable' } as const]) {
+          const decision = await evaluate(
+            makeCtx({ ...sandboxed, permissionMode: 'bypassPermissions', input, interaction })
+          )
+          expect(decision?.effect).toBe('deny')
+        }
+      })
+    })
+
+    it('denies an unattended escape for any sandboxed Agent unless Full Access lifts it', async () => {
+      const escape = { sandboxed: true, input: { command: 'gh api /zen', dangerouslyDisableSandbox: true } } as const
+
+      await expect(evaluate(makeCtx({ ...escape, interaction: HEADLESS }))).resolves.toMatchObject({
+        effect: 'deny',
+        ruleId: 'sandbox-escape'
+      })
+      await expect(
+        evaluate(makeCtx({ ...escape, interaction: HEADLESS, permissionMode: 'bypassPermissions' }))
+      ).resolves.toBeUndefined()
+    })
+
+    it('never treats an escape flag as a sandbox when the connection has none (AC6)', async () => {
+      const decision = await evaluate(
+        makeCtx({ ...supportCtx, input: { command: 'ls', dangerouslyDisableSandbox: false } })
+      )
+      expect(decision).toMatchObject({ effect: 'ask', ruleId: 'support-bash' })
+    })
   })
 
   describe('support-diagnostic-draft', () => {
@@ -792,6 +985,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ).resolves.toBeUndefined()
     })
 
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates a dangling file symlink without special permissions.
     it.skipIf(process.platform === 'win32')('asks for a dangling symlink that points outside', async () => {
       const link = path.join(cwd, 'dangling-file')
       await symlink(path.join(root, 'missing.txt'), link)

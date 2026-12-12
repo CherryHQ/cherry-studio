@@ -2,6 +2,7 @@
 description: User-configurable same-model retry plus fallback models via ai-retry wrapModel, driven by chat.retry.* preferences
 sources:
   - src/main/ai/runtime/aiSdk/retry
+  - src/main/ai/provider/deepseekOutputBudget.ts
   - src/renderer/pages/settings/ModelSettings/ModelSettings.tsx
 ---
 
@@ -19,7 +20,7 @@ backoff — `TimeoutError`s are deliberately not retried, see below) retry the
 order. Retry happens at the model layer — below the agent loop, so tool state
 and hook composition are untouched.
 
-### Output token limits
+### Request repair
 
 Chat and trusted desktop Work requests recover when the provider rejects the
 SDK-managed output budget with a recognized HTTP 400 or 422 before any content.
@@ -32,6 +33,22 @@ retain their no-retry policy. The reduction applies to the current model call.
 After key failover, the replacement credential shares its attempt count across
 budget reduction and transient retry. Pre-content stream errors use the options
 that opened the failing stream, including any preceding reduction.
+
+If the official DeepSeek Chat Completions endpoint rejects an SDK-managed
+`max_tokens` value above the unsigned 32-bit range for `deepseek-flash`,
+the provider repair reads the output token ceiling from the model registry.
+
+For Chat Completions, a compatible host can reject the optional
+`stream_options.include_usage` field. Chat and trusted desktop Work calls
+retry once without `stream_options` when the serialized request contained the
+field and the provider explicitly rejects it with HTTP 400. The repair shares
+the model attempt budget. Usage reporting can be absent on the repaired
+response. If the endpoint explicitly sets `streamOptions: false`, the first
+request already omits the field.
+
+Authenticated Claude Code Responses requests can repair an explicit HTTP 400
+rejection of the `developer` role once on the same model and credential. See
+[the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).
 
 ```text
 AiService.streamText/generateText
@@ -84,13 +101,20 @@ in `buildAgentParams`, closed over that model). So for each configured fallback
    `resolveLanguageModel(providerId, settings, modelId, plugins)` (the `plugins`
    arg applies the fallback's own middleware), and lifts its own
    sampling/`providerOptions`/`headers` as a per-fallback call-option override.
+   Fields omitted by the fallback are cleared before its adapter runs so it
+   cannot inherit the primary model’s custom sampling or provider options.
 4. A deleted provider/model (`NOT_FOUND`) is logged + skipped. Abort,
    configuration, authentication, plugin, and other unexpected errors propagate
    instead of being silently converted into "no fallback".
 
-**`createRetryableWrap`** (`createRetryableWrap.ts`) assembles the ai-retry
-policy and checks route-bound tool continuations. An eligible fallback, a
-model retry policy, or a replay route guard can install the wrapper. Key failover
+**`resolveModelRetryPolicy`** derives the allowed same-model rules and
+fallback settings for Chat and caller-owned requests. Both Chat entry points
+use it. **`createRetryableWrap`** assembles the ordered rules and checks
+route-bound tool continuations. It activates the selected credential and
+tool repair when dispatch starts. The credential pool retains the active key
+across tool steps, and each model call owns its attempt execution and status.
+An eligible fallback, a model retry policy, or a replay route guard can install
+the wrapper. Key failover
 is attempted first for 401/429 responses. When model retry is enabled, a selected
 replacement key still receives the configured same-model retry for other
 retryable errors (such as 503/529) before cross-model fallback begins. A recognized
@@ -133,6 +157,11 @@ resolved model right before constructing the `ToolLoopAgent`.
 > handle the request shape. Per-fallback tools/system without a separate
 > `buildAgentParams` recompute would need the context-driven feature refactor
 > tracked in #16197.
+>
+> **Exception:** GPT-6.2+ OpenAI Responses fallbacks that send the system prompt
+> as a `developer` message rewrite the leading system turn to their own assembled
+> prompt (`withFallbackSystemPrompt`). Every other fallback keeps the primary's,
+> including OpenAI Codex OAuth, which sends top-level `instructions`.
 
 The `wrapModel` hook input is typed `LanguageModelV3` on purpose. The plugin
 engine validates the resolved value at its public `resolveModel` boundary
@@ -145,10 +174,14 @@ before applying middleware, so callers never need a V3 assertion.
 — a **stable-id, non-transient** data part, so it rides `message.parts` and the
 renderer renders it as a "retrying…" status line (`RetryStatusBlock`). The
 stable `id` makes repeated retries reconcile into one part (latest wins), and
-the wrapper publishes `{ state: 'settled' }` after success or terminal failure,
-which clears the live spinner. `PersistenceListener` calls
+the wrappers share one reporter per model call. Once a retry is reported, the
+reporter publishes `{ state: 'settled' }` once when the call succeeds, fails, or
+is cancelled. For a stream, receiving its handle does not settle the call.
+`PersistenceListener` calls
 `stripTransientStatusParts` before every terminal write, so retry status is
-live-only and never persisted. Cross-model fallback is logged at warning level
+live-only and never persisted. The outer retry wrapper logs failed attempts at
+debug level, including terminal failures that never produce `retrying`.
+Cross-model fallback is logged at warning level
 with both failed and fallback ids; terminal logs preserve the original error
 and per-attempt diagnostics. All logging goes through
 `loggerService.withContext('ModelRetry')`.
@@ -182,7 +215,7 @@ per-batch retry handles residual 429s. The degrade-to-vector-results fallback in
 
 ## Interaction with other retry knobs
 
-Pi and Pi Durable internal object requests reuse `createRetryableWrap` through the
+Pi Durable internal object requests reuse `createRetryableWrap` through the
 caller-owned single-step path. `RuntimeExecutor.streamText` / `generateText` apply the
 wrapper after provider middleware. An explicit request count enables three retries,
 independently of the chat retry toggle and count; backoff uses `chat.retry.backoff_enabled`.
@@ -192,8 +225,7 @@ disabled. The AI SDK integration sets the retry budget and backoff for recognize
 in Pi Durable, including failures after content has been forwarded. Pi Durable persists the plan
 and resumes the generation at the scheduled time. See
 [Pi Durable model recovery](../../../../src/main/ai/runtime/piDurable/README.md).
-An explicit zero keeps HTTP gateway requests outside the wrapper. See the
-[Pi model request contract](../../../../src/main/ai/runtime/pi/README.md#model-requests).
+An explicit zero keeps HTTP gateway requests outside the wrapper.
 
 - **AI SDK `maxRetries`** is set to `0` when ai-retry owns retries or API-key
   failover. A route guard on its own preserves an explicit SDK retry budget.

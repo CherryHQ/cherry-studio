@@ -2,6 +2,7 @@ import type { Client } from '@modelcontextprotocol/client'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as WebSearchModule from '@main/services/webSearch'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 const { getImageGenerationSupport, getModelByKey, loggerWarn } = vi.hoisted(() => ({
@@ -39,10 +40,17 @@ vi.mock('@logger', () => ({
   }
 }))
 
+vi.mock('@main/services/webSearch', async (importOriginal) => {
+  const actual = await importOriginal<typeof WebSearchModule>()
+  return {
+    ...actual,
+    webSearchService: { searchKeywords, fetchUrls }
+  }
+})
+
 vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
-      if (name === 'WebSearchService') return { searchKeywords, fetchUrls }
       if (name === 'KnowledgeService') {
         return {
           search: kbSearch,
@@ -114,6 +122,48 @@ function textOf(result: Result): string {
   const part = result.content[0]
   return part.type === 'text' ? (part.text ?? '') : ''
 }
+
+describe('cherry-tools render_ui', () => {
+  const connect = async (genUiEnabled: boolean) => {
+    const client = await connectMcpTestClient(() =>
+      createCherryToolsServer({ ...agentContext, genUiEnabled, getKnowledgeAccess: restrictedTo(KB_SCOPE) })
+    )
+    clients.push(client)
+    return client
+  }
+
+  afterEach(async () => {
+    await Promise.all(clients.splice(0).map((client) => client.close()))
+  })
+
+  // Catches the session flag being ignored, which would hand render_ui to channel-linked sessions.
+  it('registers render_ui, marked always-load, only when the session enables it', async () => {
+    const tool = (await (await connect(true)).listTools()).tools.find((entry) => entry.name === 'render_ui')
+    expect(tool?._meta).toEqual({ 'anthropic/alwaysLoad': true })
+    expect((await (await connect(false)).listTools()).tools.map((entry) => entry.name)).not.toContain('render_ui')
+  })
+
+  // Catches a broken structure reported as rendered, which leaves the model unaware that the UI is missing.
+  it('returns the structural issues as a tool error', async () => {
+    const client = await connect(true)
+    const elements = [
+      { id: 'a', type: 'Stack', props: {}, children: ['missing'] },
+      { id: 'a', type: 'Text', props: { text: 'x' } }
+    ]
+    const failed = (await client.callTool({ name: 'render_ui', arguments: { elements } })) as Result
+    expect(failed.isError).toBe(true)
+    // The protocol package owns the issue wording; here each issue only has to name its element.
+    expect(textOf(failed)).toContain('"a"')
+    expect(textOf(failed)).toContain('"missing"')
+
+    const rendered = (await client.callTool({
+      name: 'render_ui',
+      arguments: { elements: [{ id: 't', type: 'Text', props: { text: 'Hi' } }] }
+    })) as Result
+    expect(rendered.isError).toBeFalsy()
+    expect(textOf(rendered)).toContain('The UI is now visible to the user.')
+  })
+})
 
 describe('cherry-tools builtin tools', () => {
   beforeEach(() => {
@@ -582,21 +632,24 @@ describe('cherry-tools builtin tools', () => {
     expect(schema.properties.image_ids).toBeUndefined()
   })
 
-  it('resolves image ids and calls the edit mode with edit-specific params', async () => {
+  it('passes multiple edit references to the painting model and enforces its input limit', async () => {
     const support = {
       modes: {
         generate: { supports: { size: { type: 'enum', options: ['1024x1024'] } } },
-        edit: { supports: { quality: { type: 'enum', options: ['low', 'high'] } } }
+        edit: { maxInputImages: 2, supports: { quality: { type: 'enum', options: ['low', 'high'] } } }
       }
     } satisfies ImageGenerationSupport
     getPreference.mockReturnValue('openai::gpt-image-1')
     getImageGenerationSupport.mockReturnValue(support)
-    fileRead.mockResolvedValue({ content: 'AAAA', mime: 'image/png' })
+    fileRead.mockImplementation(async (id: string) => ({
+      content: id === 'f1' ? 'AAAA' : 'BBBB',
+      mime: 'image/png'
+    }))
     generateImage.mockResolvedValue({ files: [] })
 
     const result = await callCherryTool('generate_image', {
       prompt: 'make it blue',
-      image_ids: ['f1'],
+      image_ids: ['f1', 'f2'],
       quality: 'high'
     })
 
@@ -605,10 +658,17 @@ describe('cherry-tools builtin tools', () => {
     expect(generateImage).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: 'edit',
-        inputImages: ['data:image/png;base64,AAAA'],
+        inputImages: ['data:image/png;base64,AAAA', 'data:image/png;base64,BBBB'],
         paramValues: { quality: 'high' }
       })
     )
+
+    const overflow = await callCherryTool('generate_image', {
+      prompt: 'make it blue',
+      image_ids: ['f1', 'f2', 'f3']
+    })
+    expect(overflow.isError).toBe(true)
+    expect(generateImage).toHaveBeenCalledTimes(1)
   })
 
   it('still summarizes generate_image when reading the file back for inline rendering fails', async () => {
@@ -622,6 +682,52 @@ describe('cherry-tools builtin tools', () => {
     expect(result.isError).toBeFalsy()
 
     expect(result.content).toHaveLength(1)
+  })
+
+  it('honors a painting model configured after the session started', async () => {
+    // One connection: the factory's once-per-connection tool decisions must not pin the model.
+    getPreference.mockReturnValue(null)
+    const client = await connectCherryTools()
+
+    const before = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
+    expect(textOf(before)).toContain('No painting model is configured')
+
+    getPreference.mockReturnValue('openai::dall-e-3')
+    generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'image-1.png' }] })
+    fileRead.mockResolvedValue({ content: 'BASE64DATA', mime: 'image/png', version: 1 })
+
+    const after = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
+    expect(after.isError).toBeFalsy()
+    expect(generateImage).toHaveBeenCalledWith(expect.objectContaining({ uniqueModelId: 'openai::dall-e-3' }))
+    expect(textOf(after)).toContain('image-1.png')
+  })
+
+  it('generates after switching from an edit-only model to a generation model mid-session', async () => {
+    const editOnly = {
+      modes: { edit: { supports: { quality: { type: 'enum', options: ['low', 'high'] } } } }
+    } satisfies ImageGenerationSupport
+    const generateOnly = {
+      modes: { generate: { supports: { size: { type: 'enum', options: ['1024x1024'] } } } }
+    } satisfies ImageGenerationSupport
+    getPreference.mockReturnValue('dashscope::qwen-image-edit')
+    getImageGenerationSupport.mockReturnValue(editOnly)
+    const client = await connectCherryTools()
+
+    // The schema is registered once for the edit-only model, so it must not require `image_ids`.
+    const tool = (await client.listTools()).tools.find(({ name }) => name === 'generate_image')!
+    expect((tool.inputSchema as { required?: string[] }).required ?? []).not.toContain('image_ids')
+
+    getPreference.mockReturnValue('dashscope::qwen-image')
+    getImageGenerationSupport.mockReturnValue(generateOnly)
+    generateImage.mockResolvedValue({ files: [{ id: 'f1', name: 'image-1.png' }] })
+    fileRead.mockResolvedValue({ content: 'BASE64DATA', mime: 'image/png', version: 1 })
+
+    const result = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
+    expect(result.isError).toBeFalsy()
+    expect(generateImage).toHaveBeenCalledWith(
+      expect.objectContaining({ uniqueModelId: 'dashscope::qwen-image', mode: 'generate' })
+    )
+    expect(textOf(result)).toContain('image-1.png')
   })
 
   it('steers the model to configure a painting model when none is set', async () => {

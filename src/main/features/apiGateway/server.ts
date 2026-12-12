@@ -1,4 +1,5 @@
 import type { Server as HttpServer } from 'http'
+import { createConnection } from 'node:net'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -12,6 +13,7 @@ const logger = loggerService.withContext('ApiGateway')
 const GLOBAL_REQUEST_TIMEOUT_MS = 5 * 60_000
 const GLOBAL_HEADERS_TIMEOUT_MS = GLOBAL_REQUEST_TIMEOUT_MS + 5_000
 const GLOBAL_KEEPALIVE_TIMEOUT_MS = 60_000
+const PORT_PROBE_TIMEOUT_MS = 250
 /** How long a still-running response may delay shutdown before its socket is destroyed. */
 const SHUTDOWN_GRACE_MS = 3_000
 
@@ -36,6 +38,45 @@ function settledWithin(promise: Promise<unknown>, ms: number): Promise<boolean> 
   })
 }
 
+async function assertPortAvailable(port: number): Promise<void> {
+  // A wildcard and a loopback listener can share a port on macOS.
+  const occupied = await Promise.all(
+    ['127.0.0.1', '::1'].map(
+      (host) =>
+        new Promise<string | undefined>((resolve) => {
+          let socket
+          try {
+            socket = createConnection({ host, port })
+          } catch {
+            resolve(undefined)
+            return
+          }
+
+          let finished = false
+          const finish = (address?: string) => {
+            if (finished) return
+            finished = true
+            clearTimeout(timer)
+            socket.destroy()
+            resolve(address)
+          }
+          const timer = setTimeout(() => finish(), PORT_PROBE_TIMEOUT_MS)
+          socket.once('connect', () => finish(host))
+          socket.once('error', () => finish())
+        })
+    )
+  )
+  const address = occupied.find(Boolean)
+  if (address) {
+    throw Object.assign(new Error(`listen EADDRINUSE: address already in use ${address}:${port}`), {
+      code: 'EADDRINUSE',
+      syscall: 'listen',
+      address,
+      port
+    })
+  }
+}
+
 export class ApiGateway {
   private readonly servers: NodeServerInfo[] = []
   private boundPort?: number
@@ -52,6 +93,7 @@ export class ApiGateway {
     const port = this.endpoint?.port ?? preferences.get('feature.api_gateway.port')
     const host = this.endpoint?.host ?? preferences.get('feature.api_gateway.host')
     try {
+      if (port > 0) await assertPortAvailable(port)
       await this.listen(host, port)
       this.boundPort = this.getPort()
       try {
@@ -103,7 +145,7 @@ export class ApiGateway {
     const previousHost = this.getHost()
     if (previousHost === host) return
     const port = this.boundPort
-    if (!previousHost || port === undefined) throw new Error('API Gateway has no TCP listener')
+    if (!previousHost || port === undefined) throw new Error('Unified Gateway has no TCP listener')
 
     const releaseListeners = () => {
       // Releasing listening handles does not terminate existing streams.
@@ -196,7 +238,7 @@ export class ApiGateway {
 
   getPort(): number {
     const address = this.servers[0]?.raw.node.server.address()
-    if (!address || typeof address === 'string') throw new Error('API Gateway is not listening on a TCP port')
+    if (!address || typeof address === 'string') throw new Error('Unified Gateway is not listening on a TCP port')
     return address.port
   }
 }

@@ -224,6 +224,7 @@ export interface RemoveMessageErrorPartInput {
 export interface MessageListItem {
   /** Durable owner when this row is a segment of an execution. */
   sourceMessageId?: string
+  isBeforeLatestRunInput?: boolean
   isRunBoundary?: boolean
   presentation?: 'content' | 'marker' | 'interrupted'
   showHeader?: boolean
@@ -403,6 +404,8 @@ export const DEFAULT_MESSAGE_LIST_CONFIG = {
 export interface MessageListActions {
   openMcpApp?: (messageId: string, toolCallId: string, requestId: string) => Promise<OutputFor<'mcp.app.open'>>
   addGeneratedImageToComposer?: (image: { url: string; name: string }) => void | Promise<void>
+  /** Sends `text` as the user's next message; resolves false when the conversation did not accept it. */
+  sendMessage?: (text: string) => Promise<boolean>
   openForkSourceSession?: (sessionId: string) => Promise<void>
   /** Sends again a user message (status `paused`) that the runtime withdrew before the agent received it. */
   resendUnsentMessage?: (message: MessageListItem) => void

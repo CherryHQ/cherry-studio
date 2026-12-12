@@ -21,7 +21,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 
 const comboboxTriggerVariants = cva(
   cn(
-    'inline-flex items-center justify-between rounded-md border-1 text-sm font-normal transition-colors',
+    'inline-flex items-center justify-between rounded-md border-1 text-sm font-normal transition-colors outline-none',
     'bg-muted/20',
     'text-foreground'
   ),
@@ -46,7 +46,7 @@ const comboboxTriggerVariants = cva(
 )
 
 const comboboxItemVariants = cva(
-  'relative flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors outline-none select-none',
+  'relative flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-[color] outline-none select-none',
   {
     variants: {
       state: {
@@ -614,7 +614,7 @@ export function Combobox<TExtra extends object = Record<never, never>>({
         </PopoverTrigger>
       )}
       <PopoverContent
-        className={cn('rounded-md p-0', popoverClassName)}
+        className={cn('p-0', popoverClassName)}
         align={popoverAlign}
         portalContainer={portalContainer}
         style={{ width: popoverWidth }}
