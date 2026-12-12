@@ -4,7 +4,7 @@
  * Do not edit manually
  *
  * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Total icons: 177
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -45,6 +45,7 @@ export { ComposioIcon as Composio } from './composio'
 export { CozeIcon as Coze } from './coze'
 export { DangbeiIcon as Dangbei } from './dangbei'
 export { DashscopeIcon as Dashscope } from './dashscope'
+export { DeapiIcon as Deapi } from './deapi/deapi'
 export { DatabricksIcon as Databricks } from './databricks'
 export { DeepcogitoIcon as Deepcogito } from './deepcogito'
 export { DeepseekIcon as Deepseek } from './deepseek'
