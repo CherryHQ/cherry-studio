@@ -3925,6 +3925,7 @@
   "paintings.inference_steps": "Inference-Schritte",
   "paintings.inference_steps_tip": "Anzahl der Inferenzschritte ({{min}}–{{max}}). Mehr Schritte liefern eine höhere Qualität, dauern aber länger",
   "paintings.input_image_limit_exceeded": "Zu viele Referenzbilder für das ausgewählte Modell. Entfernen Sie einige Bilder und versuchen Sie es erneut.",
+  "paintings.input_image_pixel_limit_exceeded": "Das Eingabebild überschreitet die Obergrenze von 100.000.000 Pixeln. Bitte verkleinern Sie das Bild und versuchen Sie es erneut.",
   "paintings.magic_prompt_option": "Prompt-Verbesserung",
   "paintings.mask.active": "Maske angewendet",
   "paintings.mask.apply": "Maske anwenden",
