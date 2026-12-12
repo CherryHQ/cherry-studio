@@ -6035,6 +6035,8 @@
   "settings.models.manage.models_not_listed": "{{count}} Modell(e) konnten nicht aufgelistet werden.",
   "settings.models.manage.operation_failed": "Modellvorgang fehlgeschlagen.",
   "settings.models.manage.remove_listed": "Alle Modelle entfernen",
+  "settings.models.manage.remove_listed_confirm_content": "Dadurch werden {{count}} Modell(e) von diesem Anbieter entfernt. Assistenten und Einstellungen, die diese Modelle verwenden, verlieren sie. Dies kann nicht rückgängig gemacht werden.",
+  "settings.models.manage.remove_listed_confirm_title": "Alle Modelle entfernen?",
   "settings.models.manage.remove_model": "Modell entfernen",
   "settings.models.manage.remove_skipped_default_in_use": "{{count}} Standardmodell(e) übersprungen",
   "settings.models.manage.remove_whole_group": "Gesamte Gruppe entfernen",

@@ -6035,6 +6035,8 @@
   "settings.models.manage.models_not_listed": "No se pudieron listar {{count}} modelos.",
   "settings.models.manage.operation_failed": "La operación del modelo ha fallado.",
   "settings.models.manage.remove_listed": "Eliminar todos los modelos",
+  "settings.models.manage.remove_listed_confirm_content": "Se eliminarán {{count}} modelo(s) de este proveedor. Los asistentes y los ajustes que usan estos modelos los perderán. Esta acción no se puede deshacer.",
+  "settings.models.manage.remove_listed_confirm_title": "¿Eliminar todos los modelos?",
   "settings.models.manage.remove_model": "Eliminar modelo",
   "settings.models.manage.remove_skipped_default_in_use": "Se omitieron {{count}} modelos predeterminados",
   "settings.models.manage.remove_whole_group": "Eliminar todo el grupo",

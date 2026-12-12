@@ -6133,6 +6133,8 @@
   "settings.models.manage.models_not_listed": "Nie udało się wyświetlić modeli: {{count}}",
   "settings.models.manage.operation_failed": "Operacja na modelach nie powiodła się.",
   "settings.models.manage.remove_listed": "Usuń wszystkie modele",
+  "settings.models.manage.remove_listed_confirm_content": "Spowoduje to usunięcie {{count}} modeli od tego dostawcy. Asystenci i ustawienia korzystające z tych modeli utracą je. Tej operacji nie można cofnąć.",
+  "settings.models.manage.remove_listed_confirm_title": "Usunąć wszystkie modele?",
   "settings.models.manage.remove_model": "Usuń model",
   "settings.models.manage.remove_skipped_default_in_use": "Pominięto modele domyślne: {{count}}",
   "settings.models.manage.remove_whole_group": "Usuń grupę",

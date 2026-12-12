@@ -6035,6 +6035,8 @@
   "settings.models.manage.models_not_listed": "{{count}} model(s) could not be listed.",
   "settings.models.manage.operation_failed": "Model operation failed.",
   "settings.models.manage.remove_listed": "Remove all models",
+  "settings.models.manage.remove_listed_confirm_content": "This will remove {{count}} model(s) from this provider. Assistants and settings that use these models will lose them. This cannot be undone.",
+  "settings.models.manage.remove_listed_confirm_title": "Remove all models?",
   "settings.models.manage.remove_model": "Delete model",
   "settings.models.manage.remove_skipped_default_in_use": "Skipped {{count}} default model(s)",
   "settings.models.manage.remove_whole_group": "Delete group",

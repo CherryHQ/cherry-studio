@@ -6035,6 +6035,8 @@
   "settings.models.manage.models_not_listed": "모델 {{count}}개를 목록에 표시하지 못했습니다.",
   "settings.models.manage.operation_failed": "모델 작업에 실패했습니다.",
   "settings.models.manage.remove_listed": "모든 모델 삭제",
+  "settings.models.manage.remove_listed_confirm_content": "이 제공업체에서 모델 {{count}}개를 삭제합니다. 이 모델을 사용하는 어시스턴트와 설정에서 해당 모델을 잃게 됩니다. 이 작업은 되돌릴 수 없습니다.",
+  "settings.models.manage.remove_listed_confirm_title": "모든 모델을 삭제하시겠습니까?",
   "settings.models.manage.remove_model": "모델 삭제",
   "settings.models.manage.remove_skipped_default_in_use": "기본 모델 {{count}}개 건너뜀",
   "settings.models.manage.remove_whole_group": "그룹 삭제",

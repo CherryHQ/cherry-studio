@@ -6035,6 +6035,8 @@
   "settings.models.manage.models_not_listed": "Δεν ήταν δυνατή η εμφάνιση {{count}} μοντέλων στη λίστα.",
   "settings.models.manage.operation_failed": "Η λειτουργία μοντέλου απέτυχε.",
   "settings.models.manage.remove_listed": "Αφαίρεση όλων των μοντέλων",
+  "settings.models.manage.remove_listed_confirm_content": "Θα αφαιρεθούν {{count}} μοντέλα από αυτόν τον πάροχο. Οι βοηθοί και οι ρυθμίσεις που τα χρησιμοποιούν θα τα χάσουν. Αυτή η ενέργεια δεν μπορεί να αναιρεθεί.",
+  "settings.models.manage.remove_listed_confirm_title": "Αφαίρεση όλων των μοντέλων;",
   "settings.models.manage.remove_model": "Αφαίρεση Μοντέλου",
   "settings.models.manage.remove_skipped_default_in_use": "Παραλείφθηκαν {{count}} προεπιλεγμένα μοντέλα",
   "settings.models.manage.remove_whole_group": "Αφαίρεση ολόκληρης ομάδας",

@@ -6035,6 +6035,8 @@
   "settings.models.manage.models_not_listed": "Impossible de lister {{count}} modèle(s).",
   "settings.models.manage.operation_failed": "Échec de l'opération sur le modèle.",
   "settings.models.manage.remove_listed": "Supprimer tous les modèles",
+  "settings.models.manage.remove_listed_confirm_content": "Cette action supprimera {{count}} modèle(s) de ce fournisseur. Les assistants et les paramètres qui utilisent ces modèles les perdront. Cette action est irréversible.",
+  "settings.models.manage.remove_listed_confirm_title": "Supprimer tous les modèles ?",
   "settings.models.manage.remove_model": "Supprimer le modèle",
   "settings.models.manage.remove_skipped_default_in_use": "{{count}} modèle(s) par défaut ignoré(s)",
   "settings.models.manage.remove_whole_group": "Supprimer tout le groupe",

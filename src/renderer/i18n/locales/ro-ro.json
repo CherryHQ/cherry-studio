@@ -6039,6 +6039,8 @@
   "settings.models.manage.models_not_listed": "Nu s-au putut lista {{count}} modele.",
   "settings.models.manage.operation_failed": "Operațiunea asupra modelului a eșuat.",
   "settings.models.manage.remove_listed": "Elimină toate modelele",
+  "settings.models.manage.remove_listed_confirm_content": "Se vor elimina {{count}} modele de la acest furnizor. Asistenții și setările care folosesc aceste modele le vor pierde. Această acțiune nu poate fi anulată.",
+  "settings.models.manage.remove_listed_confirm_title": "Eliminați toate modelele?",
   "settings.models.manage.remove_model": "Elimină modelul",
   "settings.models.manage.remove_skipped_default_in_use": "Au fost omise {{count}} modele implicite",
   "settings.models.manage.remove_whole_group": "Elimină întregul grup",

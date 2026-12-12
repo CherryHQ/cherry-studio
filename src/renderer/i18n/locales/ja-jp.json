@@ -6035,6 +6035,8 @@
   "settings.models.manage.models_not_listed": "{{count}} 件のモデルを一覧に表示できませんでした。",
   "settings.models.manage.operation_failed": "モデルの操作に失敗しました。",
   "settings.models.manage.remove_listed": "すべてのモデルを削除",
+  "settings.models.manage.remove_listed_confirm_content": "このプロバイダーから {{count}} 件のモデルを削除します。これらのモデルを使用しているアシスタントや設定はそれらを失います。この操作は元に戻せません。",
+  "settings.models.manage.remove_listed_confirm_title": "すべてのモデルを削除しますか？",
   "settings.models.manage.remove_model": "モデルを削除",
   "settings.models.manage.remove_skipped_default_in_use": "{{count}} 個のデフォルトモデルをスキップしました",
   "settings.models.manage.remove_whole_group": "グループ全体を削除",

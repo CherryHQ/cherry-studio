@@ -6035,6 +6035,8 @@
   "settings.models.manage.models_not_listed": "有 {{count}} 個模型無法列出。",
   "settings.models.manage.operation_failed": "模型操作失敗。",
   "settings.models.manage.remove_listed": "移除全部模型",
+  "settings.models.manage.remove_listed_confirm_content": "將從此提供者移除 {{count}} 個模型。使用這些模型的助理和設定將失去這些模型。此操作無法復原。",
+  "settings.models.manage.remove_listed_confirm_title": "移除全部模型？",
   "settings.models.manage.remove_model": "刪除模型",
   "settings.models.manage.remove_skipped_default_in_use": "已跳過 {{count}} 個預設模型",
   "settings.models.manage.remove_whole_group": "刪除群組",

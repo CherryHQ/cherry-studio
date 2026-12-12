@@ -6039,6 +6039,8 @@
   "settings.models.manage.models_not_listed": "{{count}} modelů nelze vypsat.",
   "settings.models.manage.operation_failed": "Operace s modelem selhala.",
   "settings.models.manage.remove_listed": "Odebrat všechny modely",
+  "settings.models.manage.remove_listed_confirm_content": "Tímto odeberete {{count}} model(ů) od tohoto poskytovatele. Asistenti a nastavení, která tyto modely používají, o ně přijdou. Tuto akci nelze vrátit zpět.",
+  "settings.models.manage.remove_listed_confirm_title": "Odebrat všechny modely?",
   "settings.models.manage.remove_model": "Smazat model",
   "settings.models.manage.remove_skipped_default_in_use": "Přeskočeno výchozích modelů: {{count}}",
   "settings.models.manage.remove_whole_group": "Smazat skupinu",
