@@ -286,6 +286,37 @@ const normalizeToolIdentity = (tool: string): string => {
   return LEGACY_TOOL_IDENTITIES.get(identity) ?? identity
 }
 
+// Binaries mise ships inside another managed runtime instead of tracking as an
+// independent `mise ls` entry. `mise ls --json npm` is empty when npm comes
+// from the active node install, while `mise which npm` resolves into that
+// install (CherryStudio/Toolchain/mise/installs/node/<version>/...). Without
+// this, an npm snapshot degrades to `conflict` and can never be installed or
+// removed (#26505).
+const NODE_PROVIDED_BINARIES = new Set(['npm', 'npx'])
+
+function nodeProvidedBase(tool: string): string | null {
+  const base = normalizeToolIdentity(tool).split('@')[0]
+  return NODE_PROVIDED_BINARIES.has(base) ? base : null
+}
+
+function providerSpecForTool(tool: string): string | null {
+  return nodeProvidedBase(tool) ? 'node' : null
+}
+
+function findProviderEntries(
+  installed: Record<string, MiseInstallEntry[]>,
+  providerSpec: string
+): MiseInstallEntry[] | undefined {
+  const normalizedProvider = normalizeToolIdentity(providerSpec)
+  const direct = installed[normalizedProvider]
+  if (direct) return direct
+  const found = Object.entries(installed).find(([spec]) => normalizeToolIdentity(spec) === normalizedProvider)
+  if (found) return found[1]
+  const providerBase = normalizedProvider.split('@')[0]
+  const byBase = Object.entries(installed).find(([spec]) => normalizeToolIdentity(spec).split('@')[0] === providerBase)
+  return byBase?.[1]
+}
+
 function addNpmAllowBuildsOption(tool: string, packages?: readonly string[]): string {
   if (!packages?.length) return tool
   // mise 2026.7.14 splits ToolArg on `@` before parsing options, so scoped values use TOML Unicode escapes.
@@ -628,13 +659,18 @@ export class BinaryManager extends BaseService {
     const installedFor = (tool: string) => {
       const normalized = normalizeToolIdentity(tool)
       const runtimeName = isRuntimeDependency(tool) ? normalized.split('@')[0] : undefined
-      return (
+      const direct =
         installed[normalized] ??
         Object.entries(installed).find(([spec]) => normalizeToolIdentity(spec) === normalized)?.[1] ??
         (runtimeName
           ? Object.entries(installed).find(([spec]) => normalizeToolIdentity(spec).split('@')[0] === runtimeName)?.[1]
           : undefined)
-      )
+      if (direct) return direct
+      // npm/npx ship inside the active node install without their own `mise ls`
+      // entry. Fall back to the provider so the snapshot can prove `applied`
+      // instead of degrading to `conflict` (#26505).
+      const providerSpec = providerSpecForTool(tool)
+      return providerSpec ? findProviderEntries(installed, providerSpec) : undefined
     }
     const names = new Set([...requestedNames, ...definitionsByName.keys(), ...Object.keys(operations)])
     for (const [spec] of Object.entries(installed)) {
@@ -667,6 +703,39 @@ export class BinaryManager extends BaseService {
           return { application: backendUnknown, mise: { path: shimPath } }
         }
         return { application: backendUnknown }
+      }
+
+      // npm/npx ship inside node without their own `mise ls` entry. Prove them
+      // against the provider install so they count as available instead of
+      // degrading to `conflict` (#26505). Never report `conflict` for these:
+      // a runnable provider target is `applied`, otherwise `broken`/`absent`
+      // so the card stays retryable and removable.
+      const providerSpec = providerSpecForTool(tool)
+      if (providerSpec) {
+        const normalized = normalizeToolIdentity(tool)
+        const hasDirect =
+          installed[normalized] !== undefined ||
+          Object.entries(installed).some(([spec]) => normalizeToolIdentity(spec) === normalized)
+        if (!hasDirect) {
+          const providerEntries = findProviderEntries(installed, providerSpec)
+          const providerActive = providerEntries?.find((entry) => entry.active)
+          if (providerActive) {
+            const runnable = await this.resolveRunnableShim(name, tool)
+            if (runnable && (await this.isWithinInstall(providerActive, runnable.canonical))) {
+              return { application: { status: 'applied' }, mise: { path: runnable.path } }
+            }
+            if (runnable) {
+              return { application: { status: 'broken' }, mise: { path: runnable.path } }
+            }
+            return { application: { status: 'broken' } }
+          }
+          const shimPath = await findCommandShim(name, hasExecutableCandidateShim)
+          if (!shimPath) return { application: { status: 'absent' } }
+          const runnable = await this.resolveRunnableShim(name, tool)
+          if (runnable) return { application: { status: 'broken' }, mise: { path: runnable.path } }
+          logger.warn('Ignoring stale mise shim with no resolvable install', { name, shimPath })
+          return { application: { status: 'absent' } }
+        }
       }
 
       const entries = installedFor(tool)
@@ -917,7 +986,10 @@ export class BinaryManager extends BaseService {
   /**
    * Return a live Agent-facing CLI inventory without the Dependencies panel's
    * per-tool `mise which` verification. One `mise ls` and one shims listing are
-   * sufficient for this read-only managed-tool surface.
+   * sufficient for this read-only managed-tool surface — except for
+   * provider-backed aliases (npm/npx inside node), whose shim alone proves
+   * nothing: each such alias costs one `mise which` target check so a stale
+   * shim cannot advertise `ready` through `cli_list` (#26505).
    */
   public async getToolInventory(signal?: AbortSignal): Promise<readonly ManagedCliInventoryEntry[]> {
     signal?.throwIfAborted()
@@ -966,12 +1038,21 @@ export class BinaryManager extends BaseService {
     const installedFor = (tool: string): MiseInstallEntry[] | undefined => {
       const normalized = normalizeToolIdentity(tool)
       const runtimeName = isRuntimeDependency(tool) ? normalized.split('@')[0] : undefined
-      return (
+      const direct =
         installed[normalized] ??
         Object.entries(installed).find(([spec]) => normalizeToolIdentity(spec) === normalized)?.[1] ??
         (runtimeName
           ? Object.entries(installed).find(([spec]) => normalizeToolIdentity(spec).split('@')[0] === runtimeName)?.[1]
           : undefined)
+      if (direct) return direct
+      const providerSpec = providerSpecForTool(tool)
+      return providerSpec ? findProviderEntries(installed, providerSpec) : undefined
+    }
+    const hasDirectInstall = (tool: string): boolean => {
+      const normalized = normalizeToolIdentity(tool)
+      return (
+        installed[normalized] !== undefined ||
+        Object.entries(installed).some(([spec]) => normalizeToolIdentity(spec) === normalized)
       )
     }
 
@@ -1012,13 +1093,46 @@ export class BinaryManager extends BaseService {
       ).filter((name): name is string => name !== null)
     )
 
+    // Provider-backed aliases (npm/npx inside node) have no independent entry:
+    // a present shim alone does not prove runnability. Verify the target the
+    // way the snapshot does — `mise which` must resolve inside the provider
+    // install — so a stale shim cannot advertise `ready` through `cli_list`.
+    // Bounded to these aliases (at most two `which` calls, only for aliases
+    // with an active provider entry and a present shim).
+    const providerTargetVerified = new Map<string, boolean>()
+    for (const name of names) {
+      const tool = definitions.get(name)?.tool
+      if (!tool || !providerSpecForTool(tool) || hasDirectInstall(tool)) continue
+      const providerActive = installedFor(tool)?.find((entry) => entry.active)
+      if (providerActive === undefined) continue
+      if (!shimNames.has(toShimStem(name)) && !exposedNames.has(name)) continue
+      signal?.throwIfAborted()
+      const canonical = await this.resolveManagedBinaryPath(name, signal).catch(() => {
+        // An abort during the provider target check must reject the inventory
+        // instead of reporting the alias as unverified.
+        signal?.throwIfAborted()
+        return null
+      })
+      providerTargetVerified.set(name, canonical !== null && (await this.isWithinInstall(providerActive, canonical)))
+    }
+
     const entries = [...names].map((name): ManagedCliInventoryEntry => {
       const definition = definitions.get(name)
       const installs = definition ? installedFor(definition.tool) : undefined
       const active = installs?.find((entry) => entry.active)
-      const version = bundled[name] ?? active?.version ?? installs?.at(-1)?.version
+      // npm/npx report the provider's version in `mise ls` (node 22.x), not
+      // their own (npm 10.x). Omit the version for provider-backed tools
+      // without an independent entry rather than misreporting it.
+      const isProviderBacked =
+        !!definition && !!providerSpecForTool(definition.tool) && !hasDirectInstall(definition.tool)
+      const version = isProviderBacked
+        ? (bundled[name] ?? undefined)
+        : (bundled[name] ?? active?.version ?? installs?.at(-1)?.version)
       const runnable =
-        name in bundled || (active !== undefined && (shimNames.has(toShimStem(name)) || exposedNames.has(name)))
+        name in bundled ||
+        (active !== undefined &&
+          (shimNames.has(toShimStem(name)) || exposedNames.has(name)) &&
+          (!isProviderBacked || (providerTargetVerified.get(name) ?? false)))
       const operation = operations[name]
       const staleInFlight = this.isStaleInFlightOperation(name, operation?.status)
       const statusRules: ReadonlyArray<readonly [matches: boolean, status: ManagedCliStatus]> = [
@@ -1334,11 +1448,11 @@ export class BinaryManager extends BaseService {
     }
   }
 
-  private async resolveManagedBinaryPath(toolName: string): Promise<string | null> {
+  private async resolveManagedBinaryPath(toolName: string, signal?: AbortSignal): Promise<string | null> {
     try {
       // `mise which` exits 0 if mise *thinks* the tool is installed; it does
       // not stat the resolved file. Verify the target before exposing it.
-      const { stdout } = await this.runMise(['which', toolName])
+      const { stdout } = await this.runMise(['which', toolName], { signal })
       const resolved = stdout.trim().split(/\r?\n/)[0]
       if (!resolved) return null
       // mise commonly returns an alias path such as `installs/<tool>/latest/bin`.
@@ -1349,6 +1463,9 @@ export class BinaryManager extends BaseService {
       await fsp.access(canonical, isWin ? fs.constants.F_OK : fs.constants.X_OK)
       return canonical
     } catch {
+      // An abort must reject the caller (e.g. CLI inventory) instead of
+      // degrading to an unverified target.
+      signal?.throwIfAborted()
       return null
     }
   }
@@ -1428,6 +1545,41 @@ export class BinaryManager extends BaseService {
 
   /** Reports which installation check failed, using the same facts as the tool snapshot. */
   private async getRecipeRunnabilityFailure(name: string, tool: string): Promise<string | undefined> {
+    const providerSpec = providerSpecForTool(tool)
+    if (providerSpec) {
+      // A directly installed entry (standalone npm) is proven against its own
+      // install — not the provider — so a versioned update that moves the shim
+      // out of node's install still verifies after mise applies it (#26505).
+      try {
+        const { stdout } = await this.runMise(['ls', '--json', tool])
+        const directActive = this.parseMiseEntries(stdout).find((entry) => entry.active)
+        if (directActive) {
+          const runnable = await this.resolveRunnableShim(name, tool)
+          if (!runnable) return t('binary.verification.no_runnable_shim')
+          if (!(await this.isWithinInstall(directActive, runnable.canonical))) {
+            return t('binary.verification.unverified_installation')
+          }
+          if (!this.hasRequiredRuntimeDependencies(tool, runnable.canonical)) {
+            return t('binary.verification.missing_runtime_dependency')
+          }
+          return undefined
+        }
+      } catch {
+        // No direct entry (or an unreadable one): fall through to the provider proof.
+      }
+      // npm/npx have no independent `mise ls` entry when provided by node.
+      // Prove them against the provider install instead of failing closed.
+      const { stdout } = await this.runMise(['ls', '--json', providerSpec])
+      const entries = this.parseMiseEntries(stdout)
+      const activeEntry = entries.find((entry) => entry.active)
+      if (!activeEntry) return t('binary.verification.no_active_installation')
+      const runnable = await this.resolveRunnableShim(name, tool)
+      if (!runnable) return t('binary.verification.no_runnable_shim')
+      if (!(await this.isWithinInstall(activeEntry, runnable.canonical))) {
+        return t('binary.verification.unverified_installation')
+      }
+      return undefined
+    }
     const { stdout } = await this.runMise(['ls', '--json', tool])
     const entries = this.parseMiseEntries(stdout)
     const activeEntry = entries.find((entry) => entry.active)
@@ -2068,6 +2220,70 @@ export class BinaryManager extends BaseService {
     targetVersion: string | undefined,
     definitions: CustomToolDefinition[]
   ): Promise<void> {
+    // npm/npx ship inside node without their own `mise ls` entry. Adopt a
+    // runnable provider target without requiring an independent install, and
+    // otherwise ensure the provider runtime instead of `mise use npm` (#26505).
+    // A provider-backed alias carries no independent version: an explicit
+    // version request cannot be adopted or applied, so reject actionably
+    // before mutating node. An independently installed entry (direct `mise ls`
+    // hit) keeps the normal exact-recipe repair path below — including the
+    // unversioned retry, where adopting a provider target would mask a broken
+    // standalone install whose shim resolves inside node.
+    const providerSpec = providerSpecForTool(definition.tool)
+    if (providerSpec) {
+      let hasDirectEntry = false
+      try {
+        const { stdout } = await this.runMise(['ls', '--json', definition.tool])
+        hasDirectEntry = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat().length > 0
+      } catch {
+        hasDirectEntry = false
+      }
+      if (hasDirectEntry) {
+        // Directly installed npm/npx owns its version and install root: leave
+        // it on the normal install path so post-install verification checks
+        // the shim against its own entry, not the node provider.
+      } else if (targetVersion ?? definition.requestedVersion) {
+        const requestedAliasVersion = targetVersion ?? definition.requestedVersion
+        const aliasBase = nodeProvidedBase(definition.tool) ?? definition.tool
+        throw new Error(
+          `Cannot satisfy ${definition.name}@${requestedAliasVersion}: ${aliasBase} is provided by the active Node install and cannot be versioned independently. Omit the version target (requestedVersion in cli_install) to use the Node-provided copy, or version the Node provider instead.`
+        )
+      } else {
+        const runnable = await this.resolveRunnableShim(definition.name, definition.tool)
+        if (runnable) {
+          try {
+            const { stdout } = await this.runMise(['ls', '--json', providerSpec])
+            const providerEntries = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat()
+            const providerActive = providerEntries.find((entry) => entry.active)
+            if (providerActive && (await this.isWithinInstall(providerActive, runnable.canonical))) {
+              return
+            }
+          } catch {
+            // Fall through to provider install when the provider query fails.
+          }
+        }
+        const backend = definition.tool.split(':')[0]
+        const defaultRuntime = RUNTIME_DEPS[backend] ?? (`${providerSpec}@22` as `${RuntimeInterpreter}@${string}`)
+        const pinned = definitions.find((entry) => {
+          const runtimeTool = entry.tool.startsWith('core:') ? entry.tool.slice('core:'.length) : entry.tool
+          return isRuntimeDependency(entry.tool) && runtimeTool.split('@')[0] === providerSpec
+        })
+        let runtime: string = defaultRuntime
+        if (pinned) {
+          const runtimeTool = pinned.tool.replace(/@[^@]+$/, '')
+          const runtimeVersion =
+            pinned.requestedVersion ?? (await this.getInstalledVersion(runtimeTool).catch(() => undefined))
+          runtime = runtimeVersion ? `${runtimeTool}@${runtimeVersion}` : runtimeTool
+        }
+        await this.runMise(['use', '-g', '--pin', runtime], { timeoutMs: MISE_INSTALL_TIMEOUT_MS })
+        await this.runMise(['reshim'])
+        const providerFailure = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
+        if (providerFailure) {
+          throw new Error(t('binary.verification.after_install', { name: definition.name, reason: providerFailure }))
+        }
+        return
+      }
+    }
     const isRuntime = isRuntimeDependency(definition.tool)
     // Adoption stays deliberately looser than the post-install gate: it only asks
     // whether the runtime runs today, and `getInstalledVersion` below decides
@@ -2484,7 +2700,14 @@ export class BinaryManager extends BaseService {
     const snapshots = await this.getToolSnapshots(names)
     // Only an exactly-applied recipe has a meaningful managed "latest": bundled /
     // system-only, absent, broken, conflict, and unknown are all excluded.
-    const applied = names.filter((name) => snapshots[name]?.application?.status === 'applied')
+    // A provider-backed npm/npx snapshot carries no version to compare, so it
+    // is excluded; a directly installed entry keeps its lookup.
+    const applied = names.filter((name) => {
+      const snapshot = snapshots[name]
+      if (snapshot?.application?.status !== 'applied') return false
+      if (providerSpecForTool(candidates.get(name)!.tool) && snapshot.application.version === undefined) return false
+      return true
+    })
 
     let cursor = 0
     const workers = Array.from({ length: Math.min(LATEST_VERSIONS_CONCURRENCY, applied.length) }, async () => {
@@ -2687,6 +2910,22 @@ export class BinaryManager extends BaseService {
         if (isCustom) return this.deleteToolDefinition(name)
         this.setOperation(name, null)
         return { status: 'removed' }
+      }
+
+      // npm/npx without an independent `mise ls` entry are provided by node.
+      // There is nothing to `unuse`/`uninstall` for the alias itself; removing
+      // the node provider here would strand every npm-backed tool. Drop the
+      // definition (or no-op for fixed identity) without backend mutation.
+      if (providerSpecForTool(definition.tool)) {
+        try {
+          if (await this.isMiseToolAbsent(definition.tool)) {
+            if (isCustom) return this.deleteToolDefinition(name)
+            this.setOperation(name, null)
+            return { status: 'removed' }
+          }
+        } catch {
+          // Fall through to the normal backend cleanup which fails closed.
+        }
       }
 
       // applied or broken → the exact recipe is present; clean it up and verify.

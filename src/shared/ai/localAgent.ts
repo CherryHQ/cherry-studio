@@ -362,7 +362,12 @@ export const LocalAgentInstallResultSchema = z.discriminatedUnion('ok', [
       'stopping'
     ]),
     manager: z.enum(['npm', 'uv', 'bun']).optional(),
-    detail: z.string().optional()
+    detail: z.string().optional(),
+    // Structured context for localized missing/managed-runtime guidance.
+    // `detail` stays reserved for raw installer output (`failed`).
+    package: z.string().optional(),
+    toolDir: z.string().optional(),
+    binDir: z.string().optional()
   })
 ])
 export type LocalAgentInstallResult = z.infer<typeof LocalAgentInstallResultSchema>
