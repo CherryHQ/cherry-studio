@@ -75,6 +75,31 @@ describe('reindex-subtree job handler', () => {
     }
   )
 
+  it.each(['/dir-1', '/dir-1/node_modules'])(
+    'rejects a rebuild of %s before purging a separately added dependency document',
+    async (rootSource) => {
+      const root = createDirectoryItem('dir-1')
+      root.data.source = rootSource
+      const file = createExpandedFile('independent-dependency-note', 'dir-1')
+      file.data.source = '/dir-1/node_modules/independent-dependency-note.md'
+      knowledgeItemGetSubtreeItemsMock.mockImplementation((_baseId, _rootIds, options = {}) =>
+        options.includeRoots ? [root, file] : [file]
+      )
+      const handler = createReindexSubtreeJobHandler(
+        knowledgeLockManager as never,
+        ingestionService,
+        new FileProcessingWaitManager()
+      )
+
+      await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }))).rejects.toThrow(
+        'independently added documents'
+      )
+      expect(deleteMaterialsMock).not.toHaveBeenCalled()
+      expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+      expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+    }
+  )
+
   it('rechecks a note added between activation and the reset lock', async () => {
     const root = createDirectoryItem('dir-1')
     const note = createNoteItem('late-note', 'dir-1')

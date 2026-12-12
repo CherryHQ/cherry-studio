@@ -19,8 +19,12 @@ const DEVELOPMENT_DEPENDENCY_DIRECTORY_NAMES = new Set([
   'venv'
 ])
 
-function isDevelopmentDependencyDirectory(name: string): boolean {
+export function isDevelopmentDependencyDirectory(name: string): boolean {
   return DEVELOPMENT_DEPENDENCY_DIRECTORY_NAMES.has(name.toLowerCase())
+}
+
+export function isIgnoredDirectoryScanEntry(name: string, isDirectory: boolean): boolean {
+  return name.startsWith('.') || (isDirectory && isDevelopmentDependencyDirectory(name))
 }
 
 /** A scanned filesystem entry under a directory owner — only the fields this module reads. */
@@ -57,7 +61,7 @@ async function readDirectoryTree(
   for (const entry of entries) {
     signal.throwIfAborted()
 
-    if (entry.name.startsWith('.') || (entry.isDirectory() && isDevelopmentDependencyDirectory(entry.name))) {
+    if (isIgnoredDirectoryScanEntry(entry.name, entry.isDirectory())) {
       continue
     }
 
