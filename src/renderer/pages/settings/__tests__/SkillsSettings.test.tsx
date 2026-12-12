@@ -128,7 +128,7 @@ describe('SkillsSettings', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(5)
 
     await user.click(screen.getByRole('tab', { name: '系统' }))
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/skills', search: { scope: 'system' } })
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/skills', search: { scope: 'system' } })
     view.rerender(<SkillsSettings />)
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'System import',
@@ -160,7 +160,7 @@ describe('SkillsSettings', () => {
 
     props.onOpenSkill?.({ id: 'skill-1' } as Parameters<NonNullable<ResourceCatalogViewProps['onOpenSkill']>>[0])
     expect(navigateMock).toHaveBeenCalledWith({
-      to: '/settings/skills/$skillId',
+      to: '/app/marketplace/skills/$skillId',
       params: { skillId: 'skill-1' },
       search: { scope: 'system' }
     })
@@ -173,7 +173,7 @@ describe('SkillsSettings', () => {
 
     props.onOpenSkill?.({ id: 'skill-1' } as Parameters<NonNullable<ResourceCatalogViewProps['onOpenSkill']>>[0])
     expect(navigateMock).toHaveBeenCalledWith({
-      to: '/settings/skills/$skillId',
+      to: '/app/marketplace/skills/$skillId',
       params: { skillId: 'skill-1' },
       search: { scope: 'all' }
     })

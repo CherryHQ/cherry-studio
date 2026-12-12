@@ -16,6 +16,8 @@ import {
   TabsTrigger
 } from '@cherrystudio/ui'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
+import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import {
   SettingDivider,
   SettingGroup,
@@ -69,6 +71,7 @@ function activateRowOnKeyDown(event: KeyboardEvent<HTMLDivElement>, activate: ()
 export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettingsProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const extensionsCtx = useOptionalExtensionsContext()
   const uiSnapshot = useUiPluginRegistrySnapshot(registry)
   void uiSnapshot.version
   const [catalog, setCatalog] = useState<readonly PluginCatalogItem[]>([])
@@ -169,10 +172,14 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
               tooltip={t('common.search')}
               variant="settings"
             />
-            <Button variant="default" size="sm" className="h-8" onClick={() => setInstallOpen(true)}>
-              <Plus className="size-3.5" />
-              <span>{t('settings.plugins.install')}</span>
-            </Button>
+            {extensionsCtx ? (
+              <ExtensionsAddMenu />
+            ) : (
+              <Button variant="default" size="sm" className="h-8" onClick={() => setInstallOpen(true)}>
+                <Plus className="size-3.5" />
+                <span>{t('settings.plugins.install')}</span>
+              </Button>
+            )}
           </>
         }
       />
@@ -229,7 +236,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
                         ? t('settings.plugins.configure')
                         : t('settings.plugins.details')
                     const openPluginDetail = () =>
-                      void navigate({ to: '/settings/plugins/$pluginId', params: { pluginId } })
+                      void navigate({ to: '/app/marketplace/plugins/$pluginId', params: { pluginId } })
 
                     return (
                       <div key={pluginId} role="listitem">
@@ -312,17 +319,19 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         </TabsContent>
       </Tabs>
 
-      <InstallPluginDialog
-        open={installOpen}
-        onOpenChange={setInstallOpen}
-        onInstalled={(installed) => {
-          setCatalog((prev) =>
-            prev.some((item) => item.id === installed.id)
-              ? prev.map((item) => (item.id === installed.id ? installed : item))
-              : [...prev, installed]
-          )
-        }}
-      />
+      {!extensionsCtx && (
+        <InstallPluginDialog
+          open={installOpen}
+          onOpenChange={setInstallOpen}
+          onInstalled={(installed) => {
+            setCatalog((prev) =>
+              prev.some((item) => item.id === installed.id)
+                ? prev.map((item) => (item.id === installed.id ? installed : item))
+                : [...prev, installed]
+            )
+          }}
+        />
+      )}
     </SettingsContentBody>
   )
 }

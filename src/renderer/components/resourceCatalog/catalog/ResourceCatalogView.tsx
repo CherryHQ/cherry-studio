@@ -30,6 +30,7 @@ export type ResourceCatalogViewProps = {
   title?: ReactNode
   description?: ReactNode
   headerActions?: ReactNode
+  addActions?: ReactNode
   toolbarFooter?: ReactNode
   filterResource?: (resource: ResourceItem) => boolean
   onManagePlugin?: (pluginId?: string) => void
@@ -47,6 +48,7 @@ export function ResourceCatalogView({
   title,
   description,
   headerActions,
+  addActions,
   toolbarFooter,
   filterResource,
   onManagePlugin
@@ -115,6 +117,7 @@ export function ResourceCatalogView({
             resources={visibleResources}
             hasHiddenResources={hasHiddenResources}
             headerActions={headerActions}
+            addActions={addActions}
             toolbarFooter={toolbarFooter}
             onOpenSystemSkills={resourceType === 'skill' ? gridProps.onOpenSystemSkills : undefined}
             onManagePlugin={onManagePlugin}

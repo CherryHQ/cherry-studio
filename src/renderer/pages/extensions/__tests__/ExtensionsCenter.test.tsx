@@ -1,0 +1,326 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+
+const mocks = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  pathname: '/app/marketplace/plugins',
+  pluginsCatalog: [
+    {
+      id: 'plug-1',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'local',
+      installedAt: 200,
+      display: { displayName: 'Recent Plugin', shortDescription: 'desc' },
+      skills: [],
+      mcpServers: [],
+      diagnostics: []
+    },
+    {
+      id: 'builtin-plug',
+      version: '1.0.0',
+      builtin: true,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'builtin',
+      installedAt: 500,
+      display: { displayName: 'Builtin Plugin', shortDescription: 'builtin' },
+      skills: [],
+      mcpServers: [],
+      diagnostics: []
+    }
+  ],
+  skills: [
+    { id: 'skill-1', name: 'Recent Skill', source: 'local', createdAt: '2026-01-02T00:00:00Z' },
+    {
+      id: 'skill-creator',
+      name: 'skill-creator',
+      folderName: 'skill-creator',
+      source: 'builtin',
+      createdAt: '2026-01-01T00:00:00Z'
+    }
+  ],
+  mcpServers: [] as Array<Record<string, unknown>>,
+  ipcRequest: vi.fn(),
+  addMcpServer: vi.fn(),
+  installSkill: vi.fn(),
+  launchSkill: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
+  fileSave: vi.fn()
+}))
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
+
+vi.mock('@tanstack/react-router', () => ({
+  Outlet: () => <div data-testid="extensions-outlet">outlet</div>,
+  useLocation: () => ({ pathname: mocks.pathname }),
+  useNavigate: () => mocks.navigate
+}))
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: { request: mocks.ipcRequest },
+  useIpcOn: vi.fn()
+}))
+
+vi.mock('@renderer/data/hooks/useDataApi', () => ({
+  useQuery: (path: string) =>
+    path === '/skills' ? { data: mocks.skills, refetch: vi.fn() } : { data: [], refetch: vi.fn() },
+  useDataChange: vi.fn(),
+  useInvalidateCache: () => vi.fn()
+}))
+
+vi.mock('@renderer/hooks/useMcpServer', () => ({
+  useMcpServers: () => ({
+    mcpServers: mocks.mcpServers,
+    addMcpServer: mocks.addMcpServer
+  })
+}))
+
+vi.mock('@renderer/hooks/useSkills', () => ({
+  useInvalidateSkills: () => vi.fn(),
+  useSkillInstall: () => ({ install: mocks.installSkill })
+}))
+
+vi.mock('@renderer/hooks/useSkillLauncher', () => ({
+  SkillLauncherProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  useSkillLauncher: () => mocks.launchSkill
+}))
+
+vi.mock('@renderer/services/toast', () => ({
+  toast: { success: mocks.toastSuccess, error: mocks.toastError }
+}))
+
+vi.mock('@renderer/components/dependencies/EnvironmentDependencies', () => ({
+  default: () => <div data-testid="env-deps-grid">deps</div>
+}))
+
+vi.mock('@renderer/components/resourceCatalog/dialogs/skill', () => ({
+  SkillMarketplaceDialog: () => null,
+  SystemSkillDialog: () => null
+}))
+
+vi.mock('@renderer/components/extensions/AddSubscriptionDialog', () => ({
+  AddSubscriptionDialog: () => null
+}))
+
+vi.mock('@renderer/components/LazyCodeEditor', () => ({
+  LazyCodeEditor: ({ value }: { value: string }) => <textarea data-testid="mock-code-editor" value={value} readOnly />
+}))
+
+import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcpDialog'
+import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
+import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
+import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
+
+import { ExtensionsLayout } from '../ExtensionsLayout'
+
+beforeEach(async () => {
+  await i18next.changeLanguage('en-us')
+  vi.clearAllMocks()
+  MockUsePreferenceUtils.resetMocks()
+  MockUsePreferenceUtils.setPreferenceValue('agent.skills.external_export.enabled', false)
+  mocks.pathname = '/app/marketplace/plugins'
+  mocks.ipcRequest.mockImplementation(async (route: string) => {
+    if (route === 'plugin.catalog') return mocks.pluginsCatalog
+    if (route === 'binary.get_tool_snapshots') {
+      return {
+        uv: { availability: { source: 'managed' } },
+        bun: { availability: { source: 'none' } }
+      }
+    }
+    return undefined
+  })
+  mocks.mcpServers = [
+    { id: 'mcp-1', name: 'Recent MCP', type: 'stdio', isActive: false, installSource: 'manual', installedAt: 300 },
+    {
+      id: 'mcp-builtin',
+      name: 'Builtin MCP',
+      type: 'stdio',
+      isActive: false,
+      installSource: 'builtin',
+      installedAt: 999
+    },
+    {
+      id: 'mcp-browser',
+      name: BuiltinMcpServerNames.browser,
+      type: 'inMemory',
+      isActive: true,
+      installSource: 'builtin',
+      installedAt: 999
+    }
+  ]
+  mocks.installSkill.mockResolvedValue({ skill: { id: 'skill-1', name: 'weather-skill' } })
+  Object.assign(window, {
+    api: {
+      ...window.api,
+      file: { save: mocks.fileSave, select: vi.fn(), getPathForFile: vi.fn() }
+    }
+  })
+})
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
+  it('renders Qoder sub-sidebar counts, non-builtin recent installs, and navigates subviews', async () => {
+    const user = userEvent.setup()
+    render(<ExtensionsLayout />)
+
+    const nav = screen.getByRole('complementary')
+    expect(within(nav).getByText('Extensions')).toBeVisible()
+    expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toHaveAttribute('data-active', 'true')
+    expect(within(nav).getByRole('button', { name: /^Skills\s+2$/ })).toBeVisible()
+    expect(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ })).toBeVisible()
+
+    // Non-builtin/non-plugin items appear in Recent Installs; builtins are filtered out.
+    expect(within(nav).getByRole('button', { name: 'Recent Skill' })).toBeVisible()
+    expect(within(nav).getByRole('button', { name: 'Recent MCP' })).toBeVisible()
+    expect(within(nav).getByRole('button', { name: 'Recent Plugin' })).toBeVisible()
+    expect(within(nav).queryByRole('button', { name: 'Builtin Plugin' })).not.toBeInTheDocument()
+    expect(within(nav).queryByRole('button', { name: 'Builtin MCP' })).not.toBeInTheDocument()
+
+    await user.click(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' })
+
+    await user.click(within(nav).getByRole('button', { name: 'Sources & Sync' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/sources' })
+
+    await user.click(within(nav).getByRole('button', { name: 'Recent Skill' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/app/marketplace/skills/$skillId',
+      params: { skillId: 'skill-1' }
+    })
+  })
+
+  it('exposes runtime dependencies, ~/.agents/skills toggle, and custom MCP JSON export in the gear popover', async () => {
+    const user = userEvent.setup()
+    render(<ExtensionsLayout />)
+
+    await user.click(screen.getByTestId('extensions-settings-trigger'))
+
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('binary.get_tool_snapshots', ['uv', 'bun'])
+    })
+    expect(screen.getByText('uv')).toBeVisible()
+    expect(screen.getByText('bun')).toBeVisible()
+    expect(screen.getByText('npx')).toBeVisible()
+
+    const exportToggle = screen.getByRole('switch')
+    await user.click(exportToggle)
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('skill.reconcile', { externalExportsOnly: true })
+    })
+
+    await user.click(screen.getByTestId('extensions-export-mcp-json'))
+    await waitFor(() => {
+      expect(mocks.fileSave).toHaveBeenCalledWith('mcp-servers.json', expect.anything(), expect.any(Object))
+    })
+    expect(new TextDecoder().decode(mocks.fileSave.mock.calls[0][1])).toContain('Recent MCP')
+
+    await user.click(screen.getByRole('button', { name: 'Manage dependencies' }))
+    expect(await screen.findByTestId('env-deps-grid')).toBeVisible()
+  })
+})
+
+describe('ExtensionsAddMenu', () => {
+  it('opens the unified 5-action dropdown and launches package/mcp dialogs or actions', async () => {
+    const user = userEvent.setup()
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu />
+      </ExtensionsProvider>
+    )
+
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    expect(screen.getByTestId('extensions-add-package')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-mcp')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-create-skill')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-scan')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-source')).toBeVisible()
+
+    await user.click(screen.getByTestId('extensions-add-mcp'))
+    expect(await screen.findByTestId('add-custom-mcp-dialog')).toBeVisible()
+  })
+})
+
+describe('Modal A / Modal B handoffs and skill URL detection', () => {
+  it('detects a clawhub.ai skill link in InstallExtensionDialog and installs via useSkillInstall', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} />)
+
+    const input = screen.getByPlaceholderText('Paste Git URL, owner/repo, or SKILL.md / clawhub.ai link')
+    await user.type(input, 'https://clawhub.ai/alice/skills/weather-skill')
+
+    expect(await screen.findByText('Detected skill link from clawhub.ai')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Install' }))
+
+    await waitFor(() => {
+      expect(mocks.installSkill).toHaveBeenCalledWith('clawhub:alice/weather-skill')
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('hands off valid mcp.json files dropped in InstallExtensionDialog to AddCustomMcpDialog', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onHandoffMcpJson = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+
+    await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
+    const jsonText = JSON.stringify({ mcpServers: { demo: { command: 'npx', args: ['-y', 'demo'] } } })
+    const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
+      text: async () => jsonText
+    })
+    const dropzone = screen.getByRole('button', { name: /Drop or choose \.zip, \.dxt, \.mcpb, or mcp\.json/ })
+
+    fireEvent.drop(dropzone, {
+      dataTransfer: {
+        files: [file],
+        items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
+        types: ['Files']
+      }
+    })
+
+    await waitFor(() => {
+      expect(onHandoffMcpJson).toHaveBeenCalledWith(jsonText)
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('hands off .mcpb archives dropped in AddCustomMcpDialog to InstallExtensionDialog', async () => {
+    const onOpenChange = vi.fn()
+    const onHandoffArchive = vi.fn()
+    render(
+      <AddCustomMcpDialog
+        open
+        initialTab="json"
+        onOpenChange={onOpenChange}
+        onCreateServers={async () => []}
+        onHandoffArchive={onHandoffArchive}
+      />
+    )
+
+    const dialog = screen.getByTestId('add-custom-mcp-dialog')
+    const archive = new File(['zip-bytes'], 'bundle.mcpb', { type: 'application/octet-stream' })
+    fireEvent.drop(dialog, { dataTransfer: { files: [archive], types: ['Files'] } })
+
+    await waitFor(() => {
+      expect(onHandoffArchive).toHaveBeenCalledWith(archive)
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})

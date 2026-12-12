@@ -25,7 +25,8 @@ const mocks = vi.hoisted(() => ({
   subscribePromptSeen: true,
   shortcuts: [] as any[],
   showUpdatePopup: vi.fn(),
-  openSettingsTab: vi.fn()
+  openSettingsTab: vi.fn(),
+  openRoute: vi.fn()
 }))
 
 vi.unmock('@cherrystudio/ui')
@@ -50,7 +51,10 @@ vi.mock('@data/hooks/useCache', () => ({
 }))
 vi.mock('@data/hooks/usePreference', () => ({ usePreference: () => ['User', vi.fn()] }))
 vi.mock('@renderer/hooks/useAvatar', () => ({ default: () => null }))
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettingsTab }))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({
+  openSettingsTab: mocks.openSettingsTab,
+  openRoute: mocks.openRoute
+}))
 vi.mock('@renderer/hooks/useMiniAppPopup', () => ({ useMiniAppPopup: () => ({ openSmartMiniApp: vi.fn() }) }))
 vi.mock('@renderer/hooks/useOpenReleaseNotes', () => ({ useOpenReleaseNotes: () => vi.fn() }))
 vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
@@ -102,6 +106,9 @@ vi.mock('../../Sidebar', async () => {
       onHoverChange,
       actions,
       renderUserTrigger,
+      extensionsLabel,
+      extensionsActive,
+      onExtensionsClick,
       user,
       userAction
     }: {
@@ -118,6 +125,9 @@ vi.mock('../../Sidebar', async () => {
       onHoverChange?: (visible: boolean) => void
       actions?: ReactNode | ((layout: 'full' | 'icon', onOverlayOpenChange?: (open: boolean) => void) => ReactNode)
       renderUserTrigger?: (trigger: ReactElement) => ReactElement
+      extensionsLabel?: string
+      extensionsActive?: boolean
+      onExtensionsClick?: () => void
       user?: { name: string; avatar?: string; indicator?: ReactNode; onClick?: () => void }
       userAction?: ReactNode | ((layout: 'full' | 'icon', onOverlayOpenChange?: (open: boolean) => void) => ReactNode)
     }) => {
@@ -133,6 +143,9 @@ vi.mock('../../Sidebar', async () => {
             <SidebarFooter
               layout={footerLayout}
               actions={actions}
+              extensionsLabel={extensionsLabel}
+              extensionsActive={extensionsActive}
+              onExtensionsClick={onExtensionsClick}
               user={user}
               userAction={userAction}
               renderUserTrigger={renderUserTrigger}
@@ -514,5 +527,15 @@ describe('app Sidebar', () => {
 
     expect(renderedShortcutLabels()).toEqual(['Two', 'One'])
     await waitFor(() => expect(renderedShortcutLabels()).toEqual(['One', 'Two']))
+  })
+
+  it('opens /app/marketplace when the Extensions footer action is clicked', () => {
+    render(<Sidebar />)
+    const button = within(screen.getByTestId('docked-sidebar')).getByRole('button', { name: 'extensions.title' })
+    expect(button.getAttribute('data-ui')).toMatch(/^sidebar\.extensions(\s|$)/)
+    expect(button).not.toHaveAttribute('data-active')
+
+    fireEvent.click(button)
+    expect(mocks.openRoute).toHaveBeenCalledWith('/app/marketplace')
   })
 })

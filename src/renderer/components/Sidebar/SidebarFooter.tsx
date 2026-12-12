@@ -1,4 +1,4 @@
-import { Columns2 } from 'lucide-react'
+import { Blocks } from 'lucide-react'
 import React from 'react'
 
 import { Button } from '@cherrystudio/ui'
@@ -17,6 +17,7 @@ export interface SidebarFooterProps {
   actions?: SidebarFooterActions
   userAction?: SidebarFooterActions
   extensionsLabel?: string
+  extensionsActive?: boolean
   onExtensionsClick?: () => void
   onOverlayOpenChange?: (open: boolean) => void
   renderUserTrigger?: (trigger: React.ReactElement) => React.ReactElement
@@ -35,7 +36,15 @@ type FooterProps = Omit<SidebarFooterProps, 'layout' | 'actions' | 'userAction' 
   userAction?: React.ReactNode
 }
 
-function IconFooter({ user, userAction, actions, extensionsLabel, onExtensionsClick, renderUserTrigger }: FooterProps) {
+function IconFooter({
+  user,
+  userAction,
+  actions,
+  extensionsLabel,
+  extensionsActive,
+  onExtensionsClick,
+  renderUserTrigger
+}: FooterProps) {
   const userButton = user ? (
     <Button
       type="button"
@@ -55,11 +64,13 @@ function IconFooter({ user, userAction, actions, extensionsLabel, onExtensionsCl
           <Button
             type="button"
             variant="ghost"
+            data-ui="sidebar.extensions"
+            data-active={extensionsActive || undefined}
             aria-label={extensionsLabel}
             onClick={onExtensionsClick}
             size="icon"
             className="shell-navigation-item size-9 rounded-full">
-            <Columns2 className="size-4.5" strokeWidth={1.6} />
+            <Blocks className="size-4.5" strokeWidth={1.6} />
           </Button>
         </SidebarTooltip>
       )}
@@ -72,7 +83,15 @@ function IconFooter({ user, userAction, actions, extensionsLabel, onExtensionsCl
   )
 }
 
-function FullFooter({ user, userAction, actions, extensionsLabel, onExtensionsClick, renderUserTrigger }: FooterProps) {
+function FullFooter({
+  user,
+  userAction,
+  actions,
+  extensionsLabel,
+  extensionsActive,
+  onExtensionsClick,
+  renderUserTrigger
+}: FooterProps) {
   const userButton = user ? (
     <Button
       type="button"
@@ -91,11 +110,13 @@ function FullFooter({ user, userAction, actions, extensionsLabel, onExtensionsCl
         <Button
           type="button"
           variant="ghost"
+          data-ui="sidebar.extensions"
+          data-active={extensionsActive || undefined}
           aria-label={extensionsLabel}
           onClick={onExtensionsClick}
-          className="shell-navigation-item flex w-full items-center gap-2.5 rounded-full px-2.5 py-1.75 text-[13px]">
-          <Columns2 size={16} strokeWidth={1.6} />
-          <span>{extensionsLabel}</span>
+          className="shell-navigation-item flex w-full items-center justify-start gap-2.5 rounded-full px-2.5 py-1.75 text-[13px]">
+          <Blocks size={16} strokeWidth={1.6} />
+          <span className="truncate">{extensionsLabel}</span>
         </Button>
       )}
 

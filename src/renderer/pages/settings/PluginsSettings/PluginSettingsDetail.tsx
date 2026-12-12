@@ -382,7 +382,7 @@ export function PluginSettingsDetail({
       clearPluginUiPersistCache(pluginId)
       setConfirmUninstallOpen(false)
       toast.success({ title: t('settings.plugins.uninstallSuccess', { name: title }) })
-      void navigate({ to: '/settings/plugins' })
+      void navigate({ to: '/app/marketplace/plugins' })
     } catch {
       toast.error({ title: t('settings.plugins.uninstallFailed', { name: title }) })
     } finally {
@@ -438,7 +438,7 @@ export function PluginSettingsDetail({
               className="-ml-1.5 mt-0.5 size-8 shrink-0 text-muted-foreground hover:text-foreground"
               aria-label={t('settings.plugins.back')}
               title={t('settings.plugins.back')}
-              onClick={() => void navigate({ to: '/settings/plugins' })}>
+              onClick={() => void navigate({ to: '/app/marketplace/plugins' })}>
               <ArrowLeft className="size-4" />
             </Button>
             {display?.logoDataUrl && (
@@ -549,7 +549,11 @@ export function PluginSettingsDetail({
                       tabIndex={targetSkillId ? 0 : undefined}
                       onClick={
                         targetSkillId
-                          ? () => void navigate({ to: '/settings/skills/$skillId', params: { skillId: targetSkillId } })
+                          ? () =>
+                              void navigate({
+                                to: '/app/marketplace/skills/$skillId',
+                                params: { skillId: targetSkillId }
+                              })
                           : undefined
                       }
                       onKeyDown={
@@ -557,7 +561,10 @@ export function PluginSettingsDetail({
                           ? (event) => {
                               if (event.key === 'Enter' || event.key === ' ') {
                                 event.preventDefault()
-                                void navigate({ to: '/settings/skills/$skillId', params: { skillId: targetSkillId } })
+                                void navigate({
+                                  to: '/app/marketplace/skills/$skillId',
+                                  params: { skillId: targetSkillId }
+                                })
                               }
                             }
                           : undefined
@@ -608,7 +615,7 @@ export function PluginSettingsDetail({
                         targetServerId
                           ? () =>
                               void navigate({
-                                to: '/settings/mcp/settings/$serverId',
+                                to: '/app/marketplace/mcp/$serverId',
                                 params: { serverId: targetServerId }
                               })
                           : undefined
@@ -619,7 +626,7 @@ export function PluginSettingsDetail({
                               if (event.key === 'Enter' || event.key === ' ') {
                                 event.preventDefault()
                                 void navigate({
-                                  to: '/settings/mcp/settings/$serverId',
+                                  to: '/app/marketplace/mcp/$serverId',
                                   params: { serverId: targetServerId }
                                 })
                               }

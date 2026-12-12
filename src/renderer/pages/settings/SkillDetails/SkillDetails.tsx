@@ -62,7 +62,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
 
   const isPluginManaged = Boolean(skill?.sourcePluginId) || skill?.source === 'plugin'
 
-  const goBack = () => void navigate({ to: '/settings/skills', search: { scope } })
+  const goBack = () => void navigate({ to: '/app/marketplace/skills', search: { scope } })
 
   const handleOpenFolder = async () => {
     try {
@@ -287,8 +287,8 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                   onSelect={() =>
                     void navigate(
                       skill?.sourcePluginId
-                        ? { to: '/settings/plugins/$pluginId', params: { pluginId: skill.sourcePluginId } }
-                        : { to: '/settings/plugins' }
+                        ? { to: '/app/marketplace/plugins/$pluginId', params: { pluginId: skill.sourcePluginId } }
+                        : { to: '/app/marketplace/plugins' }
                     )
                   }>
                   <ExternalLink size={14} />

@@ -23,8 +23,9 @@ import { loggerService } from '@logger'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute, openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { isExtensionsPath } from '@renderer/utils/extensionsRoute'
 import { isMac } from '@renderer/utils/platform'
 
 import { HelpMenu } from '../layout/HelpMenu'
@@ -297,11 +298,16 @@ export default function Sidebar({
     setFeedbackOpen(true)
   }, [])
 
+  const isExtensionsActive = isExtensionsPath(navigation.url)
+
   const sidebarProps = {
     isFullscreen,
     entries,
     emptyHint: t('sidebar.empty_hint', { launchpad: t('title.launchpad') }),
     user: sidebarUser,
+    extensionsLabel: t('extensions.title'),
+    extensionsActive: isExtensionsActive,
+    onExtensionsClick: () => openRoute('/app/marketplace'),
     actions: !showUserInFooter
       ? (footerLayout: SidebarVisibleLayout) => (
           <Tooltip

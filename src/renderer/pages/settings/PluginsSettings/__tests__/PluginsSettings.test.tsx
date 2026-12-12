@@ -246,7 +246,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(configureButtons).toHaveLength(2)
       fireEvent.click(configureButtons[0])
       expect(navigateMock).toHaveBeenCalledWith({
-        to: '/settings/plugins/$pluginId',
+        to: '/app/marketplace/plugins/$pluginId',
         params: { pluginId: 'fixture.remote' }
       })
 
@@ -714,7 +714,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await waitFor(() => {
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare' })
     })
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/plugins' })
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' })
   })
 
   it('navigates when clicking a flat plugin list row and filters via search', async () => {
@@ -759,7 +759,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(screen.getByRole('button', { name: 'Beta Utilities' })).toBeInTheDocument()
     fireEvent.click(alphaRow)
     expect(navigateMock).toHaveBeenCalledWith({
-      to: '/settings/plugins/$pluginId',
+      to: '/app/marketplace/plugins/$pluginId',
       params: { pluginId: 'alpha-tools' }
     })
 
@@ -819,7 +819,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(skillRow).toBeTruthy()
     fireEvent.click(skillRow)
     expect(navigateMock).toHaveBeenCalledWith({
-      to: '/settings/skills/$skillId',
+      to: '/app/marketplace/skills/$skillId',
       params: { skillId: 'skill-row-1' }
     })
 
@@ -827,7 +827,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(mcpRow).toBeTruthy()
     fireEvent.click(mcpRow)
     expect(navigateMock).toHaveBeenCalledWith({
-      to: '/settings/mcp/settings/$serverId',
+      to: '/app/marketplace/mcp/$serverId',
       params: { serverId: 'mcp-row-1' }
     })
   })

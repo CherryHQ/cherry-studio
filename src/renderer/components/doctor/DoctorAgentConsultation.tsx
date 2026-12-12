@@ -22,12 +22,12 @@ import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useDoctorAgent } from '@renderer/hooks/doctor'
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { checkDoctorAgentModel, healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import { serializeHealthCheckError } from '@renderer/utils/error'
 import { classifyError } from '@renderer/utils/errorClassifier'
 import type { Model } from '@shared/data/types/model'
-import { normalizeSettingsPath, type SettingsPath } from '@shared/data/types/settingsPath'
+import { normalizeSettingsPath } from '@shared/data/types/settingsPath'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
 import type {
@@ -50,7 +50,7 @@ const PROPOSAL_STATUS_KEYS = {
 type ModelCheckState =
   | { status: 'idle' }
   | { status: 'checking'; key: string }
-  | { status: 'failed'; key: string; message: string; settingsPath: SettingsPath }
+  | { status: 'failed'; key: string; message: string; settingsPath: string }
 
 const GENERIC_MODEL_CHECK_ERRORS = new Set(['Error', 'IpcError', 'AI_APICallError'])
 export interface DoctorAgentDialogProps {
@@ -204,10 +204,10 @@ function ModelPicker({
           : !detail || GENERIC_MODEL_CHECK_ERRORS.has(detail)
             ? t('settings.doctor.agent.model_picker.check_failed')
             : detail
-      const settingsPath = normalizeSettingsPath(
+      const rawNavTarget =
         classification.navTarget ??
-          (providerId ? `/settings/provider?id=${encodeURIComponent(providerId)}` : '/settings/provider')
-      )
+        (providerId ? `/settings/provider?id=${encodeURIComponent(providerId)}` : '/settings/provider')
+      const settingsPath = rawNavTarget.startsWith('/app/') ? rawNavTarget : normalizeSettingsPath(rawNavTarget)
       setCheckState({ status: 'failed', key, message, settingsPath })
     }
   }
@@ -241,7 +241,7 @@ function ModelPicker({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => onSettingsNavigate(() => openSettingsTab(currentCheckState.settingsPath))}>
+              onClick={() => onSettingsNavigate(() => openRoute(currentCheckState.settingsPath))}>
               <Settings2 className="size-4" aria-hidden />
               {t('common.go_to_settings')}
             </Button>

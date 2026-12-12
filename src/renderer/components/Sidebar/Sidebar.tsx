@@ -26,6 +26,7 @@ export interface SidebarProps {
   isFullscreen?: boolean
   searchLabel?: string
   extensionsLabel?: string
+  extensionsActive?: boolean
   actions?: SidebarFooterActions
   userAction?: SidebarFooterActions
   onHoverChange?: (visible: boolean) => void
@@ -47,6 +48,7 @@ export function Sidebar({
   isFullscreen = false,
   searchLabel = '',
   extensionsLabel = '',
+  extensionsActive = false,
   actions,
   userAction,
   onHoverChange,
@@ -142,6 +144,7 @@ export function Sidebar({
     userAction,
     actions,
     extensionsLabel,
+    extensionsActive,
     onExtensionsClick,
     onOverlayOpenChange: handleFooterOverlayOpenChange
   }

@@ -1,4 +1,4 @@
-import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { ChevronDown, Filter, Plus } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
@@ -19,6 +19,9 @@ import {
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
+import EnvironmentDependencies from '@renderer/components/dependencies/EnvironmentDependencies'
+import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import AddMcpServerModal from '@renderer/components/mcp/AddMcpServerModal'
 import QuickCreateMcpServerDialog from '@renderer/components/mcp/QuickCreateMcpServerDialog'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
@@ -31,9 +34,7 @@ import {
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi } from '@renderer/ipc'
-import EnvironmentDependencies from '@renderer/pages/settings/DependenciesSettings/EnvironmentDependencies'
 import { toast } from '@renderer/services/toast'
-import type { AppRouter } from '@renderer/types/router'
 import { matchKeywordsInString } from '@renderer/utils/match'
 import { isExportableMcpServer, serializeMcpServersForExport } from '@renderer/utils/mcpTransfer'
 import { cn } from '@renderer/utils/style'
@@ -46,7 +47,6 @@ import McpProtocolInstallDialog from './McpProtocolInstallDialog'
 import McpServerCard from './McpServerCard'
 
 const logger = loggerService.withContext('McpServersList')
-const mcpServersRouteApi = getRouteApi('/settings/mcp/servers')
 
 type ImportMethod = 'json' | 'dxt' | 'mcpb'
 type McpServerFilter = 'all' | 'enabled' | 'disabled' | 'stdio' | 'sse' | 'streamableHttp' | 'builtin'
@@ -64,7 +64,8 @@ const McpServersList: FC = () => {
   const { mcpServers, addMcpServer, reorderMcpServers, refetch } = useMcpServers()
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const search = mcpServersRouteApi.useSearch<AppRouter>()
+  const extensionsCtx = useOptionalExtensionsContext()
+  const search: { protocolInstallRequestId?: string } = useSearch({ strict: false })
   const [isAddModalVisible, setIsAddModalVisible] = useState(false)
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -113,7 +114,7 @@ const McpServersList: FC = () => {
   const openProtocolServer = useCallback(
     (serverId: string) => {
       void navigate({
-        to: '/settings/mcp/settings/$serverId',
+        to: '/app/marketplace/mcp/$serverId',
         params: { serverId },
         search: { autoEnable: 'true' }
       })
@@ -194,7 +195,7 @@ const McpServersList: FC = () => {
   const handleQuickCreate = useCallback(
     async (dto: CreateMcpServerDto) => {
       const newServer = await addMcpServer(dto)
-      void navigate({ to: `/settings/mcp/settings/${newServer.id}` })
+      void navigate({ to: '/app/marketplace/mcp/$serverId', params: { serverId: newServer.id } })
       toast.success(t('settings.mcp.addSuccess'))
     },
     [addMcpServer, navigate, t]
@@ -277,7 +278,7 @@ const McpServersList: FC = () => {
         actionLayout="toolbar"
         action={
           <>
-            <EnvironmentDependencies mini />
+            {!extensionsCtx && <EnvironmentDependencies mini />}
             <DropdownMenu open={isFilterMenuOpen} onOpenChange={setIsFilterMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -312,32 +313,36 @@ const McpServersList: FC = () => {
               tooltip={t('settings.mcp.search.tooltip')}
               variant="settings"
             />
-            <DropdownMenu open={isAddMenuOpen} onOpenChange={setIsAddMenuOpen}>
-              <DropdownMenuTrigger asChild>
-                <Button variant="default" size="sm" className="h-8">
-                  <Plus size={12} className="lucide-custom" />
-                  <span>{t('common.add')}</span>
-                  <ChevronDown size={12} />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-40">
-                <DropdownMenuItem onSelect={handleManualAdd}>{t('settings.mcp.addServer.create')}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => handleImport('json')}>
-                  {t('settings.mcp.addServer.importFrom.json')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => handleImport('dxt')}>
-                  {t('settings.mcp.addServer.importFrom.dxt')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => handleImport('mcpb')}>
-                  {t('settings.mcp.addServer.importFrom.mcpb')}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => void handleExport()}
-                  disabled={exporting || !mcpServers.some(isExportableMcpServer)}>
-                  {t('settings.mcp.exportAsJson')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {extensionsCtx ? (
+              <ExtensionsAddMenu />
+            ) : (
+              <DropdownMenu open={isAddMenuOpen} onOpenChange={setIsAddMenuOpen}>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="default" size="sm" className="h-8">
+                    <Plus size={12} className="lucide-custom" />
+                    <span>{t('common.add')}</span>
+                    <ChevronDown size={12} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-40">
+                  <DropdownMenuItem onSelect={handleManualAdd}>{t('settings.mcp.addServer.create')}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => handleImport('json')}>
+                    {t('settings.mcp.addServer.importFrom.json')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => handleImport('dxt')}>
+                    {t('settings.mcp.addServer.importFrom.dxt')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => handleImport('mcpb')}>
+                    {t('settings.mcp.addServer.importFrom.mcpb')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => void handleExport()}
+                    disabled={exporting || !mcpServers.some(isExportableMcpServer)}>
+                    {t('settings.mcp.exportAsJson')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </>
         }
       />
@@ -365,7 +370,10 @@ const McpServersList: FC = () => {
               useDragOverlay
               showGhost
               renderItem={(server) => (
-                <McpServerCard server={server} onEdit={() => navigate({ to: `/settings/mcp/settings/${server.id}` })} />
+                <McpServerCard
+                  server={server}
+                  onEdit={() => navigate({ to: '/app/marketplace/mcp/$serverId', params: { serverId: server.id } })}
+                />
               )}
             />
           ) : (
@@ -378,18 +386,22 @@ const McpServersList: FC = () => {
         </SettingGroup>
       </ScrollArea>
 
-      <QuickCreateMcpServerDialog
-        open={isQuickCreateOpen}
-        onOpenChange={setIsQuickCreateOpen}
-        onCreate={handleQuickCreate}
-      />
+      {!extensionsCtx && (
+        <>
+          <QuickCreateMcpServerDialog
+            open={isQuickCreateOpen}
+            onOpenChange={setIsQuickCreateOpen}
+            onCreate={handleQuickCreate}
+          />
 
-      <AddMcpServerModal
-        visible={isAddModalVisible}
-        onClose={() => setIsAddModalVisible(false)}
-        onSuccess={handleAddServerSuccess}
-        initialImportMethod={modalType}
-      />
+          <AddMcpServerModal
+            visible={isAddModalVisible}
+            onClose={() => setIsAddModalVisible(false)}
+            onSuccess={handleAddServerSuccess}
+            initialImportMethod={modalType}
+          />
+        </>
+      )}
 
       {protocolDialog.value && (
         <McpProtocolInstallDialog

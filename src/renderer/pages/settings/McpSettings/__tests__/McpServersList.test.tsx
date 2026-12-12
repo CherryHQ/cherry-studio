@@ -41,12 +41,10 @@ vi.mock('@renderer/ipc', () => ({
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
-  getRouteApi: () => ({
-    useSearch: () => ({ protocolInstallRequestId: mocks.protocolInstallRequestId })
-  })
+  useSearch: () => ({ protocolInstallRequestId: mocks.protocolInstallRequestId })
 }))
 
-vi.mock('@renderer/pages/settings/DependenciesSettings/EnvironmentDependencies', () => ({ default: () => null }))
+vi.mock('@renderer/components/dependencies/EnvironmentDependencies', () => ({ default: () => null }))
 vi.mock('@renderer/components/mcp/AddMcpServerModal', () => ({ default: () => null }))
 vi.mock('@renderer/components/mcp/QuickCreateMcpServerDialog', () => ({ default: () => null }))
 vi.mock('../McpServerCard', () => ({ default: () => null }))
@@ -137,7 +135,7 @@ describe('McpServersList protocol install', () => {
     expect(mocks.refetch).toHaveBeenCalledOnce()
     await waitFor(() =>
       expect(mocks.navigate).toHaveBeenCalledWith({
-        to: '/settings/mcp/settings/$serverId',
+        to: '/app/marketplace/mcp/$serverId',
         params: { serverId: 'second-server-id' },
         search: { autoEnable: 'true' }
       })
@@ -251,7 +249,7 @@ describe('McpServersList protocol install', () => {
     await user.click(screen.getByRole('button', { name: 'common.cancel' }))
     await waitFor(() =>
       expect(mocks.navigate).toHaveBeenCalledWith({
-        to: '/settings/mcp/settings/$serverId',
+        to: '/app/marketplace/mcp/$serverId',
         params: { serverId: 'second-server-id' },
         search: { autoEnable: 'true' }
       })

@@ -6,7 +6,7 @@ import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type * as assistantCatalog from '@renderer/hooks/useAssistantCatalogPresets'
-import { Route as MarketplaceRoute } from '@renderer/routes/app/marketplace'
+import { Route as MarketplaceRoute } from '@renderer/routes/app/marketplace.index'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 
 const marketplaceState = vi.hoisted(() => ({ data: [] as MarketplaceSkill[] }))

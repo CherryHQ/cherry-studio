@@ -14,7 +14,7 @@ import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentMutationsById, useAssistantMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useMcpRuntimeStatusMap } from '@renderer/hooks/useMcpRuntimeStatus'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
@@ -252,7 +252,7 @@ export function buildMcpGlobalConfigFooterItem(t: TFunction): ComposerToolFooter
     ariaLabel,
     tooltip: ariaLabel,
     icon: <Globe2 />,
-    action: () => openSettingsTab('/settings/mcp/servers')
+    action: () => openRoute('/app/marketplace/mcp')
   }
 }
 

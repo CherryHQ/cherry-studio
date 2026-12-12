@@ -95,6 +95,7 @@ interface Props {
   title?: ReactNode
   description?: ReactNode
   headerActions?: ReactNode
+  addActions?: ReactNode
   toolbarFooter?: ReactNode
 }
 
@@ -252,6 +253,7 @@ export const ResourceGrid: FC<Props> = ({
   title,
   description,
   headerActions,
+  addActions: customAddActions,
   toolbarFooter
 }) => {
   const { t } = useTranslation()
@@ -356,8 +358,9 @@ export const ResourceGrid: FC<Props> = ({
     }
   }, [activeGroupId, deleteGroup, deleting, deletingGroup, onGroupFilter, t])
 
-  const addActions =
-    activeResourceType === 'assistant' ? (
+  const resolvedAddActions =
+    customAddActions ??
+    (activeResourceType === 'assistant' ? (
       <AssistantAddActions
         onNew={() => onCreate('assistant')}
         onImport={onImportAssistant}
@@ -381,7 +384,7 @@ export const ResourceGrid: FC<Props> = ({
         <Plus size={isSettings ? 16 : 12} className="lucide-custom" />
         <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META[activeResourceType].labelKey) })}</span>
       </Button>
-    )
+    ))
 
   const searchInput = (
     <ResourceCatalogSearchInput
@@ -421,7 +424,7 @@ export const ResourceGrid: FC<Props> = ({
                   {headerActions}
                   {toolbarLeading}
                   {settingsSearchInput}
-                  {addActions}
+                  {resolvedAddActions}
                 </>
               }
             />
@@ -438,7 +441,7 @@ export const ResourceGrid: FC<Props> = ({
 
               <div className="flex-1" />
 
-              <div className="flex shrink-0 items-center gap-2">{addActions}</div>
+              <div className="flex shrink-0 items-center gap-2">{resolvedAddActions}</div>
             </div>
             {toolbarFooter ? (
               <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle">

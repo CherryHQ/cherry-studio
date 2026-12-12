@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { getRouteApi, useNavigate, useParams } from '@tanstack/react-router'
+import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, SaveIcon } from 'lucide-react'
 import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -31,7 +31,6 @@ import { ipcApi } from '@renderer/ipc'
 import McpDescription from '@renderer/pages/settings/McpSettings/McpDescription'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import type { AppRouter } from '@renderer/types/router'
 import { formatMcpError } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
@@ -50,7 +49,6 @@ import { useMcpServerTrust } from './useMcpServerTrust'
 import { toUpdateMcpServerDto } from './utils'
 
 const logger = loggerService.withContext('McpSettings')
-const mcpSettingsRouteApi = getRouteApi('/settings/mcp/settings/$serverId')
 
 type TabKey = 'settings' | 'description' | 'logs' | 'tools' | 'prompts' | 'resources' | 'instructions' | 'skills'
 type McpTabItem = {
@@ -72,7 +70,7 @@ interface McpSettingsContentProps {
 
 const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateMcpServer }) => {
   const { t } = useTranslation()
-  const search = mcpSettingsRouteApi.useSearch<AppRouter>()
+  const search: { autoEnable?: 'true' } = useSearch({ strict: false })
   const serverId = server.id
   const isPluginManaged = Boolean(server.sourcePluginId) || server.installSource === 'plugin'
   const [initialFormValues] = useState(() => toMcpFormDefaultValues(server))
@@ -110,8 +108,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const handleManagePlugin = () =>
     void navigate(
       server.sourcePluginId
-        ? { to: '/settings/plugins/$pluginId', params: { pluginId: server.sourcePluginId } }
-        : { to: '/settings/plugins' }
+        ? { to: '/app/marketplace/plugins/$pluginId', params: { pluginId: server.sourcePluginId } }
+        : { to: '/app/marketplace/plugins' }
     )
 
   // Watch for serverType changes
@@ -328,7 +326,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       )
       await removal
       toast.success(t('settings.mcp.deleteSuccess'))
-      void navigate({ to: '/settings/mcp' })
+      void navigate({ to: '/app/marketplace/mcp' })
     } catch (error: any) {
       toast.error(`${t('settings.mcp.deleteError')}: ${error.message}`)
     }
@@ -419,7 +417,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
     handledAutoEnableServerIdRef.current = server.id
     void navigate({
-      to: '/settings/mcp/settings/$serverId',
+      to: '/app/marketplace/mcp/$serverId',
       params: { serverId: server.id },
       search: {},
       replace: true
@@ -642,7 +640,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                     className="-ml-2 shrink-0 rounded-full"
                     aria-label={t('common.back')}
                     title={t('common.back')}
-                    onClick={() => void navigate({ to: '/settings/mcp/servers' })}>
+                    onClick={() => void navigate({ to: '/app/marketplace/mcp' })}>
                     <ArrowLeft size={16} />
                   </Button>
                   <Flex className="min-w-0 flex-1 items-center gap-2">
@@ -757,9 +755,9 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   )
 }
 
-const McpSettings: React.FC = () => {
+const McpSettings: React.FC<{ serverId?: string }> = ({ serverId: propServerId }) => {
   const params = useParams({ strict: false })
-  const serverId = params.serverId
+  const serverId = propServerId ?? params.serverId
   const { server, isLoading, updateMcpServer } = useMcpServer(serverId ?? '')
 
   if (!server || isLoading) {

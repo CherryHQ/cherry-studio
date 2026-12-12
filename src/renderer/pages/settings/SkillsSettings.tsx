@@ -30,6 +30,8 @@ import {
 } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
+import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { ResourceCatalogView } from '@renderer/components/resourceCatalog/catalog'
 import {
   SettingDescription,
@@ -49,6 +51,7 @@ export function SkillsSettings() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const launchSkill = useSkillLauncher()
+  const extensionsCtx = useOptionalExtensionsContext()
   const [exportEnabled, setExportEnabled] = usePreference('agent.skills.external_export.enabled', { optimistic: false })
   const [saving, setSaving] = useState(false)
   const syncExports = async () => {
@@ -80,7 +83,8 @@ export function SkillsSettings() {
   // The scope lives in the route search so it survives the round-trip through the detail route.
   const search: { scope?: SkillScopeTab } = useSearch({ strict: false })
   const scope = search.scope ?? 'all'
-  const setScope = (next: string) => void navigate({ to: '/settings/skills', search: { scope: next as SkillScopeTab } })
+  const setScope = (next: string) =>
+    void navigate({ to: '/app/marketplace/skills', search: { scope: next as SkillScopeTab } })
   const filterResource = useCallback(
     (resource: ResourceItem) =>
       resource.type === 'skill' &&
@@ -103,74 +107,77 @@ export function SkillsSettings() {
             title={t('settings.skills.title')}
             description={t('settings.skills.description')}
             headerActions={
-              <Dialog>
-                <Tooltip title={t('settings.skills.settings.title')} asChild>
-                  <DialogTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-8 text-muted-foreground"
-                      aria-label={t('settings.skills.settings.title')}>
-                      <Settings className="size-3.5" aria-hidden />
-                    </Button>
-                  </DialogTrigger>
-                </Tooltip>
-                <DialogContent
-                  size="lg"
-                  closeLabel={t('common.close')}
-                  className="flex max-h-[80dvh] flex-col gap-0 p-0">
-                  <DialogHeader className="shrink-0 border-b border-border-subtle px-6 py-4 text-start">
-                    <DialogTitle>{t('settings.skills.settings.title')}</DialogTitle>
-                    <DialogDescription className="sr-only">
-                      {t('settings.skills.externalExportSummary')}
-                    </DialogDescription>
-                  </DialogHeader>
-                  <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-6' }}>
-                    <SettingRow className="flex-nowrap gap-4">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1">
-                          <SettingRowTitle id="external-export-label" className="font-medium">
-                            {t('settings.skills.externalExportLabel')}
-                          </SettingRowTitle>
-                          <Popover>
-                            <PopoverTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                className="text-muted-foreground"
-                                aria-label={t('common.help')}>
-                                <Info size={16} aria-hidden />
-                              </Button>
-                            </PopoverTrigger>
-                            <PopoverContent
-                              align="start"
-                              collisionPadding={16}
-                              className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-2rem)] overflow-y-auto text-xs leading-relaxed">
-                              {t('settings.skills.externalExportDescription')}
-                            </PopoverContent>
-                          </Popover>
+              extensionsCtx ? undefined : (
+                <Dialog>
+                  <Tooltip title={t('settings.skills.settings.title')} asChild>
+                    <DialogTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-8 text-muted-foreground"
+                        aria-label={t('settings.skills.settings.title')}>
+                        <Settings className="size-3.5" aria-hidden />
+                      </Button>
+                    </DialogTrigger>
+                  </Tooltip>
+                  <DialogContent
+                    size="lg"
+                    closeLabel={t('common.close')}
+                    className="flex max-h-[80dvh] flex-col gap-0 p-0">
+                    <DialogHeader className="shrink-0 border-b border-border-subtle px-6 py-4 text-start">
+                      <DialogTitle>{t('settings.skills.settings.title')}</DialogTitle>
+                      <DialogDescription className="sr-only">
+                        {t('settings.skills.externalExportSummary')}
+                      </DialogDescription>
+                    </DialogHeader>
+                    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-6' }}>
+                      <SettingRow className="flex-nowrap gap-4">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1">
+                            <SettingRowTitle id="external-export-label" className="font-medium">
+                              {t('settings.skills.externalExportLabel')}
+                            </SettingRowTitle>
+                            <Popover>
+                              <PopoverTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="text-muted-foreground"
+                                  aria-label={t('common.help')}>
+                                  <Info size={16} aria-hidden />
+                                </Button>
+                              </PopoverTrigger>
+                              <PopoverContent
+                                align="start"
+                                collisionPadding={16}
+                                className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-2rem)] overflow-y-auto text-xs leading-relaxed">
+                                {t('settings.skills.externalExportDescription')}
+                              </PopoverContent>
+                            </Popover>
+                          </div>
+                          <SettingDescription id="external-export-path" className="mt-1 font-mono">
+                            ~/.agents/skills
+                          </SettingDescription>
                         </div>
-                        <SettingDescription id="external-export-path" className="mt-1 font-mono">
-                          ~/.agents/skills
-                        </SettingDescription>
-                      </div>
-                      <Switch
-                        checked={exportEnabled}
-                        disabled={saving}
-                        aria-labelledby="external-export-label"
-                        aria-describedby="external-export-path"
-                        onCheckedChange={(next) => void changeExport(next)}
-                      />
-                    </SettingRow>
-                  </ScrollArea>
-                  <DialogFooter className="shrink-0 border-t border-border-subtle px-6 py-4">
-                    <DialogClose asChild>
-                      <Button size="sm">{t('settings.skills.settings.done')}</Button>
-                    </DialogClose>
-                  </DialogFooter>
-                </DialogContent>
-              </Dialog>
+                        <Switch
+                          checked={exportEnabled}
+                          disabled={saving}
+                          aria-labelledby="external-export-label"
+                          aria-describedby="external-export-path"
+                          onCheckedChange={(next) => void changeExport(next)}
+                        />
+                      </SettingRow>
+                    </ScrollArea>
+                    <DialogFooter className="shrink-0 border-t border-border-subtle px-6 py-4">
+                      <DialogClose asChild>
+                        <Button size="sm">{t('settings.skills.settings.done')}</Button>
+                      </DialogClose>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
+              )
             }
+            addActions={extensionsCtx ? <ExtensionsAddMenu /> : undefined}
             toolbarLeading={
               <DropdownMenu>
                 <Tooltip title={t('settings.skills.filterLabel')} asChild>
@@ -200,12 +207,18 @@ export function SkillsSettings() {
             }
             className="min-h-0 flex-1"
             onOpenSkill={(skill) =>
-              void navigate({ to: '/settings/skills/$skillId', params: { skillId: skill.id }, search: { scope } })
+              void navigate({
+                to: '/app/marketplace/skills/$skillId',
+                params: { skillId: skill.id },
+                search: { scope }
+              })
             }
             onLaunchSkill={launchSkill}
             onManagePlugin={(pluginId) =>
               void navigate(
-                pluginId ? { to: '/settings/plugins/$pluginId', params: { pluginId } } : { to: '/settings/plugins' }
+                pluginId
+                  ? { to: '/app/marketplace/plugins/$pluginId', params: { pluginId } }
+                  : { to: '/app/marketplace/plugins' }
               )
             }
             filterResource={filterResource}

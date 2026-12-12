@@ -40,7 +40,7 @@ vi.mock('@renderer/hooks/useMcpServer', async (importOriginal) => ({
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
   useParams: () => ({ serverId: currentServer.id }),
-  getRouteApi: () => ({ useSearch: () => currentSearch })
+  useSearch: () => currentSearch
 }))
 
 vi.mock('@renderer/services/popup', () => ({
@@ -157,7 +157,7 @@ describe('McpSettings', () => {
     )
     expect(mocks.confirm.mock.calls[0][0].content).toMatchObject({ props: { server: currentServer } })
     expect(mocks.navigate).toHaveBeenCalledWith({
-      to: '/settings/mcp/settings/$serverId',
+      to: '/app/marketplace/mcp/$serverId',
       params: { serverId: currentServer.id },
       search: {},
       replace: true
@@ -391,7 +391,7 @@ describe('McpSettings', () => {
         expect(mocks.popupError).toHaveBeenCalledWith(expect.objectContaining({ title: 'settings.mcp.startError' }))
         expect(mocks.navigate).not.toHaveBeenCalled()
       } else {
-        expect(mocks.navigate).toHaveBeenCalledWith({ to: '/settings/mcp' })
+        expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' })
         expect(mocks.popupError).not.toHaveBeenCalled()
       }
     }
@@ -407,7 +407,7 @@ describe('McpSettings', () => {
     render(<McpSettings />)
     await user.click(screen.getByRole('button', { name: /common\.delete/ }))
 
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/settings/mcp' }))
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' }))
     expect(mocks.request).toHaveBeenCalledWith('mcp.server.remove', { serverId: 'server-a' })
     expect(mocks.invalidate).toHaveBeenCalledWith('/mcp-servers')
     expect(mocks.toastSuccess).toHaveBeenCalled()
@@ -443,7 +443,7 @@ describe('McpSettings', () => {
     render(<McpSettings />)
     await user.click(screen.getByRole('button', { name: /common\.delete/ }))
 
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/settings/mcp' }))
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' }))
     expect(mocks.toastSuccess).toHaveBeenCalled()
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
@@ -489,7 +489,7 @@ describe('McpSettings', () => {
 
     await user.click(screen.getAllByRole('button', { name: 'settings.mcp.manageInPlugins' })[0])
     expect(mocks.navigate).toHaveBeenCalledWith({
-      to: '/settings/plugins/$pluginId',
+      to: '/app/marketplace/plugins/$pluginId',
       params: { pluginId: 'acme-tools' }
     })
   })

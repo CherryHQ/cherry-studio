@@ -28,7 +28,7 @@ import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { getBuiltInMcpServerDescriptionLabelKey } from '@renderer/i18n/label'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
@@ -136,7 +136,7 @@ export function MarketplaceMcp({
   const busy = selected ? catalog.adding.has(selected.name) : false
   const configure = (id: string) => {
     setSelected(null)
-    openSettingsTab(`/settings/mcp/settings/${id}`)
+    openRoute(`/app/marketplace/mcp/${encodeURIComponent(id)}`)
   }
   const add = async (preset: McpServerPreset) => {
     const existing = catalog.findInstalled(preset)

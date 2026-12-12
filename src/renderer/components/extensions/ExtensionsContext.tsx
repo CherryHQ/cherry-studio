@@ -1,0 +1,301 @@
+import { useNavigate } from '@tanstack/react-router'
+import { createContext, type PropsWithChildren, use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { SkillMarketplaceDialog, SystemSkillDialog } from '@renderer/components/resourceCatalog/dialogs/skill'
+import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
+import { useMcpServers } from '@renderer/hooks/useMcpServer'
+import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
+import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
+import type { McpServer } from '@shared/data/types/mcpServer'
+import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+import { isBrowserMcpServer } from '@shared/utils/mcp'
+
+import { AddCustomMcpDialog, type CustomMcpDialogTab } from './AddCustomMcpDialog'
+import { AddSubscriptionDialog } from './AddSubscriptionDialog'
+import { InstallExtensionDialog, type InstallExtensionSourceTab } from './InstallExtensionDialog'
+
+export interface ExtensionsInstallPackageOptions {
+  tab?: InstallExtensionSourceTab
+  file?: File | null
+  target?: string
+}
+
+export interface ExtensionsCustomMcpOptions {
+  tab?: CustomMcpDialogTab
+  json?: string
+}
+
+export interface RecentExtensionItem {
+  id: string
+  entityId: string
+  kind: 'plugin' | 'skill' | 'mcp'
+  name: string
+  timestamp: number
+}
+
+export interface ExtensionsContextValue {
+  pluginsCatalog: readonly PluginCatalogItem[]
+  refreshPluginsCatalog: () => Promise<void>
+  counts: {
+    plugins: number
+    skills: number
+    mcp: number
+  }
+  recentInstalls: readonly RecentExtensionItem[]
+  openInstallPackage: (opts?: ExtensionsInstallPackageOptions) => void
+  openAddCustomMcp: (opts?: ExtensionsCustomMcpOptions) => void
+  openCreateSkill: () => void
+  openLocalScan: () => void
+  openAddSource: () => void
+  openSkillMarketplaceDialog: () => void
+}
+
+const ExtensionsContext = createContext<ExtensionsContextValue | null>(null)
+
+export function ExtensionsProvider({ children }: PropsWithChildren) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const launchSkill = useSkillLauncher()
+  const { data: skills = [], refetch: refetchSkills } = useQuery('/skills')
+  const { mcpServers, addMcpServer } = useMcpServers()
+
+  const [pluginsCatalog, setPluginsCatalog] = useState<readonly PluginCatalogItem[]>([])
+  const knownPluginIdsRef = useRef<Set<string>>(new Set())
+
+  const [installDialogOpen, setInstallDialogOpen] = useState(false)
+  const [installDialogOpts, setInstallDialogOpts] = useState<ExtensionsInstallPackageOptions>({})
+
+  const [mcpDialogOpen, setMcpDialogOpen] = useState(false)
+  const [mcpDialogOpts, setMcpDialogOpts] = useState<ExtensionsCustomMcpOptions>({})
+
+  const [localScanOpen, setLocalScanOpen] = useState(false)
+  const [skillMarketplaceOpen, setSkillMarketplaceOpen] = useState(false)
+  const [addSourceOpen, setAddSourceOpen] = useState(false)
+
+  const refreshPluginsCatalog = useCallback(async () => {
+    try {
+      const list = await ipcApi.request('plugin.catalog')
+      const next = Array.isArray(list) ? list : []
+      knownPluginIdsRef.current = new Set(next.map((item) => item.id))
+      setPluginsCatalog(next)
+    } catch {
+      knownPluginIdsRef.current = new Set()
+      setPluginsCatalog([])
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshPluginsCatalog()
+  }, [refreshPluginsCatalog])
+
+  useIpcOn('plugin.state_changed', (summary) => {
+    if (summary.installState === 'uninstalled') {
+      knownPluginIdsRef.current.delete(summary.id)
+      setPluginsCatalog((prev) => prev.filter((item) => item.id !== summary.id))
+      return
+    }
+    if (!knownPluginIdsRef.current.has(summary.id)) {
+      void refreshPluginsCatalog()
+      return
+    }
+    setPluginsCatalog((prev) => prev.map((item) => (item.id === summary.id ? { ...item, ...summary } : item)))
+  })
+
+  useDataChange('/skills', () => {
+    void refetchSkills()
+  })
+
+  const nonBrowserMcpServers = useMemo(() => mcpServers.filter((server) => !isBrowserMcpServer(server)), [mcpServers])
+
+  const counts = useMemo(
+    () => ({
+      plugins: pluginsCatalog.length,
+      skills: skills.length,
+      mcp: nonBrowserMcpServers.length
+    }),
+    [pluginsCatalog.length, skills.length, nonBrowserMcpServers.length]
+  )
+
+  const recentInstalls = useMemo<RecentExtensionItem[]>(() => {
+    const items: RecentExtensionItem[] = []
+
+    for (const plugin of pluginsCatalog) {
+      if (plugin.builtin) continue
+      const timestamp = plugin.installedAt ?? plugin.updatedAt ?? 0
+      if (timestamp <= 0) continue
+      items.push({
+        id: `plugin:${plugin.id}`,
+        entityId: plugin.id,
+        kind: 'plugin',
+        name: plugin.display?.displayName ?? plugin.id,
+        timestamp
+      })
+    }
+
+    for (const skill of skills) {
+      if (skill.source === 'builtin' || skill.sourcePluginId) continue
+      const timestamp = Date.parse(skill.createdAt) || 0
+      if (timestamp <= 0) continue
+      items.push({
+        id: `skill:${skill.id}`,
+        entityId: skill.id,
+        kind: 'skill',
+        name: skill.name,
+        timestamp
+      })
+    }
+
+    for (const server of nonBrowserMcpServers) {
+      if (server.installSource === 'builtin' || server.sourcePluginId) continue
+      const timestamp = server.installedAt ?? (server.createdAt ? Date.parse(server.createdAt) || 0 : 0)
+      if (timestamp <= 0) continue
+      items.push({
+        id: `mcp:${server.id}`,
+        entityId: server.id,
+        kind: 'mcp',
+        name: server.name,
+        timestamp
+      })
+    }
+
+    return items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5)
+  }, [nonBrowserMcpServers, pluginsCatalog, skills])
+
+  const openInstallPackage = useCallback((opts: ExtensionsInstallPackageOptions = {}) => {
+    setInstallDialogOpts(opts)
+    setInstallDialogOpen(true)
+  }, [])
+
+  const openAddCustomMcp = useCallback((opts: ExtensionsCustomMcpOptions = {}) => {
+    setMcpDialogOpts(opts)
+    setMcpDialogOpen(true)
+  }, [])
+
+  const openCreateSkill = useCallback(() => {
+    const creator = skills.find((skill) => skill.source === 'builtin' && skill.folderName === 'skill-creator')
+    if (!creator) {
+      toast.error(t('settings.skills.creatorUnavailable'))
+      return
+    }
+    void launchSkill(creator)
+  }, [launchSkill, skills, t])
+
+  const openLocalScan = useCallback(() => {
+    setLocalScanOpen(true)
+  }, [])
+
+  const openAddSource = useCallback(() => {
+    setAddSourceOpen(true)
+  }, [])
+
+  const openSkillMarketplaceDialog = useCallback(() => {
+    setSkillMarketplaceOpen(true)
+  }, [])
+
+  const handleCreateMcpServers = useCallback(
+    async (dtos: CreateMcpServerDto[]): Promise<McpServer[]> => {
+      const created: McpServer[] = []
+      for (const dto of dtos) {
+        created.push(await addMcpServer(dto))
+      }
+      return created
+    },
+    [addMcpServer]
+  )
+
+  const value = useMemo<ExtensionsContextValue>(
+    () => ({
+      pluginsCatalog,
+      refreshPluginsCatalog,
+      counts,
+      recentInstalls,
+      openInstallPackage,
+      openAddCustomMcp,
+      openCreateSkill,
+      openLocalScan,
+      openAddSource,
+      openSkillMarketplaceDialog
+    }),
+    [
+      pluginsCatalog,
+      refreshPluginsCatalog,
+      counts,
+      recentInstalls,
+      openInstallPackage,
+      openAddCustomMcp,
+      openCreateSkill,
+      openLocalScan,
+      openAddSource,
+      openSkillMarketplaceDialog
+    ]
+  )
+
+  return (
+    <ExtensionsContext value={value}>
+      {children}
+
+      <InstallExtensionDialog
+        open={installDialogOpen}
+        onOpenChange={setInstallDialogOpen}
+        initialTab={installDialogOpts.tab}
+        initialFile={installDialogOpts.file}
+        initialTarget={installDialogOpts.target}
+        onInstalled={() => {
+          void refreshPluginsCatalog()
+        }}
+        onHandoffMcpJson={(jsonContent) => {
+          openAddCustomMcp({ tab: 'json', json: jsonContent })
+        }}
+        onOpenSkillRegistries={() => {
+          openSkillMarketplaceDialog()
+        }}
+      />
+
+      <AddCustomMcpDialog
+        open={mcpDialogOpen}
+        onOpenChange={setMcpDialogOpen}
+        initialTab={mcpDialogOpts.tab}
+        initialJson={mcpDialogOpts.json}
+        onCreateServers={handleCreateMcpServers}
+        onCreated={(servers, opts) => {
+          const first = servers[0]
+          if (opts?.openDetail && first) {
+            void navigate({ to: '/app/marketplace/mcp/$serverId', params: { serverId: first.id } })
+          }
+        }}
+        onHandoffArchive={(file) => {
+          openInstallPackage({ tab: 'zip', file })
+        }}
+      />
+
+      <SystemSkillDialog mode="manage" open={localScanOpen} onOpenChange={setLocalScanOpen} />
+
+      <SkillMarketplaceDialog open={skillMarketplaceOpen} onOpenChange={setSkillMarketplaceOpen} settingsLayout />
+
+      <AddSubscriptionDialog
+        open={addSourceOpen}
+        onClose={() => setAddSourceOpen(false)}
+        onAdded={() => {
+          setAddSourceOpen(false)
+          toast.success(t('extensions.sources.added_success'))
+        }}
+        onReturnFocus={() => {}}
+      />
+    </ExtensionsContext>
+  )
+}
+
+export function useExtensionsContext(): ExtensionsContextValue {
+  const ctx = use(ExtensionsContext)
+  if (!ctx) {
+    throw new Error('useExtensionsContext must be used within ExtensionsProvider')
+  }
+  return ctx
+}
+
+export function useOptionalExtensionsContext(): ExtensionsContextValue | null {
+  return use(ExtensionsContext)
+}

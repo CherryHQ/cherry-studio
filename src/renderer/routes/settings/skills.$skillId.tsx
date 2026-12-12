@@ -1,10 +1,6 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import * as z from 'zod'
 
-import { SkillDetails } from '@renderer/pages/settings/SkillDetails/SkillDetails'
-
-// Receives the originating tab scope from the list so the back navigation can
-// hand it back; absent when the detail route is opened directly.
 const skillDetailsSearchSchema = z.object({
   scope: z.enum(['all', 'system', 'builtin']).optional()
 })
@@ -14,10 +10,11 @@ export const Route = createFileRoute('/settings/skills/$skillId')({
     const parsed = skillDetailsSearchSchema.safeParse(search)
     return parsed.success ? parsed.data : { scope: 'all' as const }
   },
-  component: SkillDetailsRoute
+  beforeLoad: ({ params, search }) => {
+    throw redirect({
+      to: '/app/marketplace/skills/$skillId',
+      params: { skillId: params.skillId },
+      search
+    })
+  }
 })
-
-function SkillDetailsRoute() {
-  const { skillId } = Route.useParams()
-  return <SkillDetails skillId={skillId} />
-}

@@ -265,7 +265,7 @@ describe('SkillDetails', () => {
     expect(dialog).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: 'library.action.uninstall' }))
     await waitFor(() => expect(mocks.uninstallSkill).toHaveBeenCalledOnce())
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/settings/skills', search: { scope: undefined } })
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/skills', search: { scope: undefined } })
   })
 
   it('keeps export changes pending until saved, then displays the refreshed preference', async () => {
@@ -318,7 +318,7 @@ describe('SkillDetails', () => {
     render(<SkillDetails skillId="skill-1" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/settings/skills', search: { scope: undefined } })
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/skills', search: { scope: undefined } })
   })
 
   it('passes the originating tab scope back to the list when leaving the detail', () => {
@@ -326,7 +326,7 @@ describe('SkillDetails', () => {
     render(<SkillDetails skillId="skill-1" />)
 
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/settings/skills', search: { scope: 'builtin' } })
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/skills', search: { scope: 'builtin' } })
   })
 
   it('checks and applies a remote update only after flushing the editor', async () => {
@@ -387,7 +387,7 @@ describe('SkillDetails', () => {
 
     await user.click(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' }))
     expect(mocks.navigate).toHaveBeenCalledWith({
-      to: '/settings/plugins/$pluginId',
+      to: '/app/marketplace/plugins/$pluginId',
       params: { pluginId: 'acme-tools' }
     })
   })
