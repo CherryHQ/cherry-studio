@@ -90,15 +90,6 @@ diff --git a/dist/index.js b/dist/index.js
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2421,7 +2425,7 @@
-                   (_f2 = response2.usage) == null ? void 0 : _f2.input_tokens_details,
-                   index,
-                   response2.data.length
--                )
-+                ).nullish().transform((v) => v ?? [])
-               };
-             })
-           }
 @@ -2465,7 +2469,11 @@
        fetch: this.config.fetch
      });
@@ -1081,15 +1072,6 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2461,7 +2465,7 @@
-                   (_f2 = response2.usage) == null ? void 0 : _f2.input_tokens_details,
-                   index,
-                   response2.data.length
--                )
-+                ).nullish().transform((v) => v ?? [])
-               };
-             })
-           }
 @@ -2505,7 +2509,11 @@
        fetch: this.config.fetch
      });
@@ -1562,15 +1544,6 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2458,7 +2462,7 @@
-                   (_f2 = response2.usage) == null ? void 0 : _f2.input_tokens_details,
-                   index,
-                   response2.data.length
--                )
-+                ).nullish().transform((v) => v ?? [])
-               };
-             })
-           }
 @@ -2502,7 +2506,11 @@
        fetch: this.config.fetch
      });

@@ -258,7 +258,7 @@ patchedDependencies:
   '@ai-sdk/mistral@3.0.30': 3710fecbbc04d615926d406e0c6beb4fc855a1491e8014d2ada2c1ee7f86a452
   '@ai-sdk/open-responses@1.0.34': 65ba6f6ecfda3207c661980ab6f4fa4b7a7bc5ba163ff6048186db6947e2e8b9
   '@ai-sdk/openai-compatible@2.0.72': 8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b
-  '@ai-sdk/openai@3.0.149': 518ddc8dead443e0c54727142822f7eeeb326132e5d1491343d01f90d6a32a08
+  '@ai-sdk/openai@3.0.149': 5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995
   '@aiden0z/pptx-renderer@1.2.2': cef8fdac29413f0b6e59df97fe5c874f536c1bc064d77aa88f7d5028f78a6329
   '@anthropic-ai/claude-agent-sdk@0.3.311': b89b3f4bbaf29e79be6f1de79f027ab65862b7656ce3d1c3ae7481f016093abe
   '@earendil-works/pi-agent-core@1.7.0': a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e
@@ -496,7 +496,7 @@ importers:
         version: 1.0.34(patch_hash=65ba6f6ecfda3207c661980ab6f4fa4b7a7bc5ba163ff6048186db6947e2e8b9)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.149
-        version: 3.0.149(patch_hash=518ddc8dead443e0c54727142822f7eeeb326132e5d1491343d01f90d6a32a08)(zod@4.6.6)
+        version: 3.0.149(patch_hash=5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995)(zod@4.6.6)
       '@ai-sdk/openai-compatible':
         specifier: 2.0.72
         version: 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
@@ -2551,7 +2551,7 @@ importers:
         version: 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.149
-        version: 3.0.149(patch_hash=518ddc8dead443e0c54727142822f7eeeb326132e5d1491343d01f90d6a32a08)(zod@4.6.6)
+        version: 3.0.149(patch_hash=5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995)(zod@4.6.6)
       '@ai-sdk/openai-compatible':
         specifier: ^2.0.72
         version: 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
@@ -2588,7 +2588,7 @@ importers:
         version: 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.149
-        version: 3.0.149(patch_hash=518ddc8dead443e0c54727142822f7eeeb326132e5d1491343d01f90d6a32a08)(zod@4.6.6)
+        version: 3.0.149(patch_hash=5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995)(zod@4.6.6)
       '@ai-sdk/openai-compatible':
         specifier: ^2.0.72
         version: 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
@@ -17471,7 +17471,7 @@ snapshots:
   '@ai-sdk/azure@3.0.116(zod@4.6.6)':
     dependencies:
       '@ai-sdk/deepseek': 2.0.62(zod@4.6.6)
-      '@ai-sdk/openai': 3.0.149(patch_hash=518ddc8dead443e0c54727142822f7eeeb326132e5d1491343d01f90d6a32a08)(zod@4.6.6)
+      '@ai-sdk/openai': 3.0.149(patch_hash=5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
       zod: 4.6.6
@@ -17569,7 +17569,7 @@ snapshots:
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/openai@3.0.149(patch_hash=518ddc8dead443e0c54727142822f7eeeb326132e5d1491343d01f90d6a32a08)(zod@4.6.6)':
+  '@ai-sdk/openai@3.0.149(patch_hash=5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)

@@ -60,11 +60,16 @@ Decided per file part in `prepareChatMessages`
   later turns upload from those attachments again. Upload errors or cancellation
   stop generation. The adapter inspects materialized parts, including files whose
   original MIME was generic. A caller-owned `video_read` function causes an
-  explicit conflict error before upload; it is never overwritten.
+  explicit invalid-request error before upload; it is never overwritten. A disabled
+  or filtered-out hosted tool also rejects video before upload. Text-only requests
+  do not register the hosted video tool, and `disableTools` is respected.
   Responses audio is checked against the adapter's supported MIME types and a
   50 MiB encoded data-URL limit. Unsupported or oversized historical audio becomes
   a readable omission note. The chat composer restricts Astra audio to MP3, WAV,
-  and OGG and checks base64 growth before accepting a send.
+  and OGG and checks base64 growth before accepting a send or new edited attachment.
+  It resolves the provider route even when synced model endpoint metadata is absent.
+  Serving adapters also apply the audio guard when a cross-model retry preserves
+  audio from another primary model.
   Subscription Codex routes retain text/image input only. OpenRouter Astra keeps
   audio but excludes video; Vercel AI Gateway Astra keeps text/image only.
   AiHubMix Astra Responses accepts native audio with the same format and size

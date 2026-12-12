@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 
+import { useProviders } from '@renderer/hooks/useProvider'
 import { anyFileExt } from '@renderer/utils/file'
 import {
   acceptsOpenAIResponsesAudioFile,
@@ -59,8 +60,17 @@ export function useComposerFileCapabilities(args: ComposerFileCapabilitiesArgs):
 export function useComposerFileCapabilities(
   input: Model | undefined | ComposerFileCapabilitiesArgs
 ): ComposerFileCapabilities {
+  const { providers } = useProviders()
   const isChatSurface = isMultiModelArgs(input)
   const { models, fallbackModel } = isChatSurface ? input : { models: EMPTY_MODELS, fallbackModel: input }
+
+  const selectedModels = models.length ? models : fallbackModel ? [fallbackModel] : []
+  const restrictedAudio = selectedModels.some((model) =>
+    usesOpenAIResponsesAudio(
+      model,
+      providers.find((provider) => provider.id === model.providerId)
+    )
+  )
 
   return useMemo(() => {
     // Agent reads attachments from disk by path → all file types, any active model.
@@ -78,8 +88,6 @@ export function useComposerFileCapabilities(
 
     const supports = (predicate: (model: Model) => boolean) =>
       models.length > 0 ? models.every(predicate) : fallbackModel ? predicate(fallbackModel) : false
-    const selectedModels = models.length ? models : fallbackModel ? [fallbackModel] : []
-    const restrictedAudio = selectedModels.some(usesOpenAIResponsesAudio)
     const audio = supports(MEDIA_INPUT_PREDICATES.audio)
     const video = supports(MEDIA_INPUT_PREDICATES.video)
     return {
@@ -97,5 +105,5 @@ export function useComposerFileCapabilities(
         ...textExts
       ]
     }
-  }, [isChatSurface, models, fallbackModel])
+  }, [isChatSurface, models, fallbackModel, restrictedAudio])
 }

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { openai, type OpenAIProviderSettings } from '@ai-sdk/openai'
-import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
+import { InvalidArgumentError, UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import {
   combineHeaders,
   createJsonErrorResponseHandler,
@@ -17,7 +17,7 @@ import { definePlugin } from '@cherrystudio/ai-core'
 import { openAIResponsesAudioRejection } from '@shared/ai/nativeAudio'
 
 import type { RequestFeature } from '../feature'
-import { supportsOpenAIResponsesMedia } from '../nativeFileSupport'
+import { resolveNativeFileSupport, supportsOpenAIResponsesMedia } from '../nativeFileSupport'
 
 const uploadedFileSchema = zodSchema(z.object({ id: z.string().startsWith('file-') }))
 const uploadErrorHandler = createJsonErrorResponseHandler({
@@ -36,7 +36,16 @@ export function createOpenAIVideoMiddleware(settings: OpenAIProviderSettings): L
           message.content.some((part) => part.type === 'file' && part.mediaType.startsWith('video/'))
       )
       if (hasVideo && params.tools?.some((tool) => tool.type === 'function' && tool.name === 'video_read')) {
-        throw new Error('video_read tool conflict: native video requires the OpenAI hosted tool')
+        throw new InvalidArgumentError({
+          argument: 'tools',
+          message: 'video_read tool conflict: native video requires the OpenAI hosted tool'
+        })
+      }
+      if (hasVideo && !params.tools?.some((tool) => tool.type === 'provider' && tool.id === 'openai.video_read')) {
+        throw new InvalidArgumentError({
+          argument: 'tools',
+          message: 'Native video requires the enabled OpenAI hosted video_read tool'
+        })
       }
       const prompt = await Promise.all(
         params.prompt.map(async (message) => {
@@ -114,11 +123,11 @@ export function createOpenAIVideoMiddleware(settings: OpenAIProviderSettings): L
 export const openaiVideoFeature: RequestFeature = {
   name: 'openai-video',
   applies: (scope) =>
-    supportsOpenAIResponsesMedia(scope.provider, scope.model, {
+    resolveNativeFileSupport(scope.provider, scope.model, {
       aiSdkProviderId: scope.aiSdkProviderId,
       runtimeProviderId: scope.sdkConfig.providerId,
       endpointType: scope.endpointType
-    }),
+    }).audioInputPolicy === 'openai-responses',
   contributeModelAdapters: (scope) => [
     definePlugin({
       name: 'openai-video',
@@ -128,10 +137,28 @@ export const openaiVideoFeature: RequestFeature = {
           createOpenAIVideoMiddleware(scope.sdkConfig.providerSettings as OpenAIProviderSettings)
         )
       },
-      transformParams: (params) => ({
-        ...params,
-        tools: { video_read: openai.tools.videoRead({ execution: 'server' }), ...params.tools }
-      })
+      transformParams: (params) => {
+        const mayContainVideo = scope.request.messages?.some(
+          (message) =>
+            message.role === 'user' &&
+            message.parts.some(
+              (part) =>
+                part.type === 'file' &&
+                (part.mediaType.startsWith('video/') || part.mediaType === 'application/octet-stream')
+            )
+        )
+        if (
+          scope.request.disableTools ||
+          !mayContainVideo ||
+          !supportsOpenAIResponsesMedia(scope.provider, scope.model, {
+            aiSdkProviderId: scope.aiSdkProviderId,
+            runtimeProviderId: scope.sdkConfig.providerId,
+            endpointType: scope.endpointType
+          })
+        )
+          return params
+        return { ...params, tools: { video_read: openai.tools.videoRead({ execution: 'server' }), ...params.tools } }
+      }
     })
   ]
 }

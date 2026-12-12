@@ -5,6 +5,8 @@ import { createOpenAI, openai, type OpenAIProviderSettings } from '@ai-sdk/opena
 import { generateText, streamText, tool, jsonSchema, type ModelMessage, wrapLanguageModel } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
+import { openaiErrorHandler } from '../../../../../features/apiGateway/errors'
+import { serializeError } from '../../../../utils/serializeError'
 import { createOpenAIVideoMiddleware } from '../features/openaiVideo'
 
 const video = readFileSync(resolve('scripts/e2e/regression/fixtures/media/sample-5s.mp4'))
@@ -263,4 +265,28 @@ describe('OpenAI native media wire contract', () => {
     ).rejects.toThrow()
     expect(fetch).toHaveBeenCalledTimes(1)
   })
+})
+
+it.each([false, true])('rejects unavailable hosted video tool before upload (collision=%s)', async (collision) => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+  let error: unknown
+  try {
+    await generateText({
+      model: setup(fetch),
+      messages: videoMessages,
+      maxRetries: 0,
+      tools: collision ? { video_read: tool({ inputSchema: jsonSchema({ type: 'object' }) }) } : tools,
+      ...(collision ? {} : { activeTools: [] })
+    })
+  } catch (caught) {
+    error = caught
+  }
+  expect(error).toBeDefined()
+  const status = vi.fn()
+  openaiErrorHandler({ code: 'UNKNOWN', error: serializeError(error), status } as never)
+  expect(status).toHaveBeenCalledWith(
+    400,
+    expect.objectContaining({ error: expect.objectContaining({ message: expect.stringContaining('video_read') }) })
+  )
+  expect(fetch).not.toHaveBeenCalled()
 })

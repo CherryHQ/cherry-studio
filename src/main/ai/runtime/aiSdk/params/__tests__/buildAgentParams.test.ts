@@ -630,6 +630,76 @@ describe('buildAgentParams provider resolution', () => {
     expect(result.options.providerOptions).toBeUndefined()
   })
 
+  it.each(['openai', 'aihubmix'] as const)(
+    'guards the serving %s adapter without adding text-only video tools',
+    async (providerId) => {
+      const sent: any[] = []
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: {
+          providerId,
+          providerSettings: {
+            apiKey: 'test-key',
+            baseURL: 'https://astra.test/v1',
+            fetch: async (_url: unknown, init: RequestInit) => {
+              sent.push(JSON.parse(String(init.body)))
+              return Response.json({
+                id: 'resp_test',
+                created_at: 0,
+                model: 'gpt-6.3-astra',
+                status: 'completed',
+                output: [],
+                usage: { input_tokens: 1, output_tokens: 1 }
+              })
+            }
+          }
+        },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      for (const disableTools of [false, true]) {
+        const params = await buildAgentParams({
+          request: {
+            conversation: CONVERSATION,
+            disableTools,
+            messages: [{ id: 'text', role: 'user', parts: [{ type: 'text', text: 'Hi' }] }]
+          },
+          signal: undefined,
+          provider: makeProvider({ id: providerId, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES }),
+          model: makeModel({
+            apiModelId: 'gpt-6.3-astra',
+            inputModalities: ['text', 'audio'],
+            endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+          })
+        })
+        const agent = await createAgent<AppProviderSettingsMap>({
+          providerId: params.sdkConfig.providerId,
+          providerSettings: params.sdkConfig.providerSettings,
+          modelId: params.sdkConfig.modelId,
+          plugins: params.plugins,
+          agentSettings: { tools: params.tools, maxRetries: 0 }
+        })
+        await agent.generate({ messages: [{ role: 'user', content: 'Hi' }] })
+        expect(sent.at(-1).tools ?? []).toEqual([])
+        const serving = await resolveLanguageModel<AppProviderSettingsMap>(
+          params.sdkConfig.providerId,
+          params.sdkConfig.providerSettings,
+          params.sdkConfig.modelId,
+          params.plugins
+        )
+        await generateText({
+          model: serving,
+          maxRetries: 0,
+          messages: [
+            { role: 'user', content: [{ type: 'file', mediaType: 'audio/flac', data: new Uint8Array([1, 2, 3]) }] }
+          ]
+        })
+        expect(sent.at(-1).input[0].content[0]).toMatchObject({
+          type: 'input_text',
+          text: expect.stringContaining('audio attachment omitted')
+        })
+      }
+    }
+  )
+
   it.each(['video/mp4', 'application/octet-stream', 'caller-tool-collision'])(
     'connects Astra %s attachments to upload after materialization',
     async (mediaType) => {
@@ -3048,9 +3118,10 @@ describe('buildAgentParams — Responses instructions delivery', () => {
   })
 
   it.each([
+    ['gpt-6.3-astra', 'gpt-6.2-sol'],
     ['gpt-6-astra', 'gpt-6.2-sol'],
     ['gpt-6.2-sol', 'gpt-6-astra']
-  ])('sends each model’s own system prompt on %s → %s retry', async (primaryId, fallbackId) => {
+  ])('preserves model prompts and tool-free text on %s → %s retry', async (primaryId, fallbackId) => {
     const provider = makeProvider({
       id: 'openai',
       isEnabled: true,
@@ -3061,7 +3132,7 @@ describe('buildAgentParams — Responses instructions delivery', () => {
       makeModel({
         id: `openai::${apiModelId.replace('.', '-')}`,
         providerId: 'openai',
-        name: apiModelId === 'gpt-6-astra' ? 'GPT-6 Astra' : 'GPT-6.2 Sol',
+        name: apiModelId.includes('astra') ? 'GPT-6 Astra' : 'GPT-6.2 Sol',
         apiModelId,
         endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
       })
@@ -3117,16 +3188,40 @@ describe('buildAgentParams — Responses instructions delivery', () => {
         createUsagePlugin: () => ({ name: 'test-usage' })
       })
       const wrapModel = createRetryableWrap({ fallbacks, retryPolicy })!
-      const result = await generateText({
-        model: wrapModel(primaryResolved),
-        system: built.system,
-        messages: firstTurn,
-        providerOptions: built.options.providerOptions,
-        maxRetries: 0
-      })
+      const result =
+        primaryId === 'gpt-6.3-astra'
+          ? await (
+              await createAgent<AppProviderSettingsMap>({
+                providerId,
+                providerSettings,
+                modelId,
+                plugins: built.plugins,
+                wrapModel,
+                agentSettings: {
+                  instructions: built.system,
+                  providerOptions: built.options.providerOptions,
+                  maxRetries: 0
+                }
+              })
+            ).generate({ messages: firstTurn })
+          : await generateText({
+              model: wrapModel(primaryResolved),
+              system: built.system,
+              messages: firstTurn,
+              providerOptions: built.options.providerOptions,
+              maxRetries: 0
+            })
 
       expect(rawBodies).toHaveLength(2)
       const primaryBody = JSON.parse(rawBodies[0])
+      if (primaryId === 'gpt-6.3-astra') {
+        expect(primaryBody.tools ?? []).toEqual([])
+        expect(JSON.parse(rawBodies[1]).tools ?? []).toEqual([])
+        expect(JSON.parse(rawBodies[1]).model).toBe('gpt-6.2-sol')
+        expect(rawBodies[0]).toContain('You are GPT-6 Astra.')
+        expect(rawBodies[1]).toContain('You are GPT-6.2 Sol.')
+        return
+      }
       const solInput = { role: 'developer', content: 'You are GPT-6.2 Sol.' }
       if (fallbackId === 'gpt-6.2-sol') {
         expect(primaryBody.instructions).toBe('You are GPT-6 Astra.')
