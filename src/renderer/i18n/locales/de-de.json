@@ -545,7 +545,7 @@
   "agent.tasks.reuseSession.description": "Führen Sie jede Ausführung in derselben Sitzung fort, anstatt eine neue zu starten.",
   "agent.tasks.reuseSession.label": "Sitzung wiederverwenden",
   "agent.tasks.reuseSession.pending": "Warten auf den ersten Lauf",
-  "agent.tasks.reuseSession.warning": "Eine wiederverwendete Sitzung sammelt kontinuierlich Kontext an, was die Token-Kosten im Laufe der Zeit erhöht und das Kontextfenster des Modells überlaufen lassen kann. Um eine saubere Sitzung neu zu binden, deaktivieren und speichern Sie, dann aktivieren und speichern Sie erneut.",
+  "agent.tasks.reuseSession.warning": "Jeder Lauf verwendet nur den Kontext des aktuellen Auslösers. Nachrichten aus früheren Läufen bleiben in dieser Sitzung sichtbar.",
   "agent.tasks.run": "Ausführen",
   "agent.tasks.runSummary.cancelled": "Letzter Lauf abgebrochen · {{time}}",
   "agent.tasks.runSummary.completed": "Letzter Lauf erfolgreich · {{time}}",

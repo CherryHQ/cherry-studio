@@ -11,6 +11,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '../claudeContext'
 
@@ -124,4 +125,32 @@ it('supersedes an incompatible active Claude configDir context even on an empty 
   expect(settled?.superseded.map((row) => row.id)).toContain(original.id)
   expect(contexts.context(original.id).status).toBe('reclaimable')
   expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(false)
+})
+
+it('prepares a fresh Claude context with no handoff after a same-runtime data-clear', async () => {
+  const original = prepareClaudeBranch(sessionId, '/test/claude')
+  contexts.activateContext(original.id, original.nativeThreadId!, { supersedeSession: false })
+  const answer = messages.saveMessage({
+    sessionId,
+    contextId: original.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Previous answer' }] } }
+  })
+  const { anchor } = messages.persistContextBoundary(sessionId, answer.id, () => undefined)
+  const input = messages.saveMessage({
+    sessionId,
+    parentId: anchor,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Independent question' }] } }
+  })
+
+  const pending = messages.saveMessage({
+    sessionId,
+    parentId: input.id,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  expect(messages.getLastRuntimeResumeToken(sessionId, pending.id)).toBeNull()
+  const fresh = prepareClaudeBranch(sessionId, '/test/claude', undefined, pending.id)
+  expect(fresh).toMatchObject({ handoffStatus: 'none', handoffCutoffMessageId: null, status: 'pending' })
+  expect(fresh.nativeThreadId).toBeTruthy()
+  expect(fresh.nativeThreadId).not.toBe(original.nativeThreadId)
+  expect(await readSessionHistory(sessionId, input.id, fresh.id)).toBeUndefined()
 })

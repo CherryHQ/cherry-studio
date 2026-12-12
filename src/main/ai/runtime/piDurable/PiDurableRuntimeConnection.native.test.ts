@@ -81,9 +81,11 @@ import { readForkResources } from '@main/ai/agentSession/fork/resources'
 import { bindNativeInput, lookupNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { AiService } from '@main/ai/AiService'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { getPiTraceContext, observabilitySinks } from '@main/ai/observability'
-import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
+import { AiStreamManager, type StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
+import { startAgentSessionRun } from '@main/ai/streamManager/api/startAgentSessionRun'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
@@ -2111,6 +2113,105 @@ describe('desktop Pi Durable connection', () => {
       }
     }
   )
+
+  it('isolates second turn model requests across warm retainWhileIdle Pi Durable connection while preserving first-turn history', async () => {
+    BaseService.resetInstances()
+    const runtime = new AgentSessionRuntimeService()
+    const manager = new AiStreamManager()
+    MockApplicationUtils.setService('AgentSessionRuntimeService', runtime)
+    MockApplicationUtils.setService('AiStreamManager', manager)
+    MockApplicationUtils.setService('AiService', new AiService())
+    const { sessionId, agentId } = input
+    const connect = driver.connect.bind(driver)
+    const closed = vi.fn()
+    const connectSpy = vi.spyOn(driver, 'connect').mockImplementationOnce(async (request) => {
+      const connection = await connect(request)
+      const close = connection.close.bind(connection)
+      vi.spyOn(connection, 'close').mockImplementation(() => {
+        closed()
+        return close()
+      })
+      return connection
+    })
+    const u1 = 'U1-unique-isolation-input'
+    const a1 = 'A1-unique-isolation-reply'
+    const u2 = 'U2-unique-isolation-input'
+    const a2 = 'A2-unique-isolation-reply'
+    setScript([assistantReply(a1), assistantReply(a2)])
+
+    async function run(text: string, isolateContext?: boolean) {
+      const terminal = Promise.withResolvers<void>()
+      const started = await startAgentSessionRun({
+        sessionId,
+        userParts: [{ type: 'text', text }],
+        listeners: [
+          {
+            id: text,
+            isAlive: () => true,
+            onChunk: () => {},
+            onPaused: () => terminal.reject(new Error('Unexpected pause')),
+            onDone: () => terminal.resolve(),
+            onError: (error) => terminal.reject(error)
+          }
+        ],
+        headless: true,
+        requireIdle: { expectedAgentId: agentId },
+        isolateContext
+      })
+      expect(started).toEqual({ mode: 'started' })
+      await terminal.promise
+      await manager.whenTerminalDispatchSettled(`agent-session:${sessionId}`)
+      await vi.waitFor(() => expect(runtime.isSessionBusy(sessionId)).toBe(false))
+    }
+
+    try {
+      sharedHosts()
+      await run(u1)
+      expect(connectSpy).toHaveBeenCalledOnce()
+      const firstConnection = await connectSpy.mock.results[0].value
+      expect(firstConnection.retainWhileIdle).toBe(true)
+      expect(closed).not.toHaveBeenCalled()
+      const callsBeforeRun2 = script.calls.length
+      expect(callsBeforeRun2).toBeGreaterThan(0)
+      expect(JSON.stringify(script.calls[0].messages)).toContain(u1)
+
+      await run(u2, true)
+      expect(closed).toHaveBeenCalledOnce()
+      expect(connectSpy).toHaveBeenCalledTimes(2)
+      const run2Calls = script.calls.slice(callsBeforeRun2)
+      expect(run2Calls.length).toBeGreaterThanOrEqual(1)
+      expect(run2Calls.some((call) => JSON.stringify(call.messages).includes(u2))).toBe(true)
+      for (const call of run2Calls) {
+        for (const prior of [u1, a1, 'Previous conversation history']) {
+          expect(JSON.stringify(call.messages)).not.toContain(prior)
+          expect(call.systemPrompt).not.toContain(prior)
+        }
+      }
+
+      const history = messages.listSessionMessages(sessionId).items
+      expect(
+        [...history]
+          .reverse()
+          .map(({ role, data }) => [
+            role,
+            data.parts?.flatMap((part) =>
+              part.type === 'text' ? [part.text] : part.type === 'data-clear' ? ['data-clear'] : []
+            )
+          ])
+      ).toEqual([
+        ['user', [u1]],
+        ['assistant', [a1]],
+        ['system', ['data-clear']],
+        ['user', [u2]],
+        ['assistant', [a2]]
+      ])
+    } finally {
+      await runtime.closeSession(sessionId)
+      await manager._doStop()
+      MockApplicationUtils.resetServices()
+      BaseService.resetInstances()
+    }
+  })
 
   it('reports unchanged history when standalone /compact has no summary to commit', async () => {
     BaseService.resetInstances()

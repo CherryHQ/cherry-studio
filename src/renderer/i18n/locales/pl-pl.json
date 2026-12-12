@@ -559,7 +559,7 @@
   "agent.tasks.reuseSession.description": "Kontynuuj każde uruchomienie w tej samej sesji zamiast rozpoczynać nową.",
   "agent.tasks.reuseSession.label": "Użyj ponownie sesji",
   "agent.tasks.reuseSession.pending": "Oczekiwanie na pierwsze uruchomienie",
-  "agent.tasks.reuseSession.warning": "Ponownie używana sesja stale gromadzi kontekst, co z czasem zwiększa koszt tokenów i może przepełnić okno kontekstowe modelu. Aby powiązać czystą sesję, wyłącz i zapisz, a następnie włącz i zapisz.",
+  "agent.tasks.reuseSession.warning": "Każde uruchomienie korzysta tylko z kontekstu bieżącego wyzwolenia. Wiadomości z wcześniejszych uruchomień pozostają widoczne w tej sesji.",
   "agent.tasks.run": "Uruchom",
   "agent.tasks.runSummary.cancelled": "Ostatnie uruchomienie anulowane · {{time}}",
   "agent.tasks.runSummary.completed": "Ostatnie uruchomienie powiodło się · {{time}}",

@@ -545,7 +545,7 @@
   "agent.tasks.reuseSession.description": "Continue every run in the same session instead of starting a new one.",
   "agent.tasks.reuseSession.label": "Reuse session",
   "agent.tasks.reuseSession.pending": "Waiting for the first run",
-  "agent.tasks.reuseSession.warning": "A reused session keeps accumulating context, which raises token cost over time and can overflow the model's context window. To rebind a clean session, disable and save, then enable and save.",
+  "agent.tasks.reuseSession.warning": "Each run uses only the current trigger's context. Messages from earlier runs remain visible in this session.",
   "agent.tasks.run": "Run",
   "agent.tasks.runSummary.cancelled": "Last run cancelled · {{time}}",
   "agent.tasks.runSummary.completed": "Last run succeeded · {{time}}",
