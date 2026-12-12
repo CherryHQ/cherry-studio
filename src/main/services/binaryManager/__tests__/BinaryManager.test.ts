@@ -2726,12 +2726,16 @@ describe('BinaryManager', () => {
             }
           return { stdout: '', stderr: '' }
         })
-        mockCreateRequire.mockReturnValue({
-          resolve: (request: string) => {
-            if (request === '@deepseek-ai/dsh-scope') throw new Error('MODULE_NOT_FOUND')
-            return '/mock/managed/agent-loop.js'
-          }
-        })
+        // The merged probe is filesystem-based (never `createRequire`, whose miss
+        // cache is stale within one process): simulate a tree where the host
+        // package is installed but the required peer is missing.
+        ;(mockFs.existsSync as any).mockImplementation(
+          (candidate: string) =>
+            typeof candidate === 'string' &&
+            candidate.includes(
+              `${path.sep}node_modules${path.sep}@deepseek-ai${path.sep}dsh-agent-loop${path.sep}package.json`
+            )
+        )
         if (failure === 'dependency') manifestRef.value = [{ name, tool }]
         const message =
           failure === 'prune'

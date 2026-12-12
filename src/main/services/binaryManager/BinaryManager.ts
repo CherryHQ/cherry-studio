@@ -2365,18 +2365,7 @@ export class BinaryManager extends BaseService {
     // actually applied the request; the value itself is not consumed.
     await this.installWithMise(definition, targetVersion, definitions, opts)
     const failure = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
-    if (failure) {
-      const required = MISE_REQUIRED_PEERS.get(definition.tool)
-      // A missing shim alone leaves an otherwise intact tree: report the
-      // runnable failure, not a peer failure, so Retry does not mislabel it.
-      // Only a verified peer loss names the missing package.
-      if (required && (await this.isPeerMissing(definition))) {
-        throw new Error(
-          `Tool installed but incomplete: missing '${required.peer}' required by '${required.host}'. Retry the install; if it persists, remove the tool and install again`
-        )
-      }
-      throw new Error(t('binary.verification.after_install', { name: definition.name, reason: failure }))
-    }
+    if (failure) throw new Error(t('binary.verification.after_install', { name: definition.name, reason: failure }))
 
     // Only explicit updates clean versions no longer referenced by mise.
     if (targetVersion) {
