@@ -25,8 +25,7 @@ const mocks = vi.hoisted(() => ({
   subscribePromptSeen: true,
   shortcuts: [] as any[],
   showUpdatePopup: vi.fn(),
-  openSettingsTab: vi.fn(),
-  openRoute: vi.fn()
+  openSettingsTab: vi.fn()
 }))
 
 vi.unmock('@cherrystudio/ui')
@@ -52,8 +51,7 @@ vi.mock('@data/hooks/useCache', () => ({
 vi.mock('@data/hooks/usePreference', () => ({ usePreference: () => ['User', vi.fn()] }))
 vi.mock('@renderer/hooks/useAvatar', () => ({ default: () => null }))
 vi.mock('@renderer/services/mainWindowNavigation', () => ({
-  openSettingsTab: mocks.openSettingsTab,
-  openRoute: mocks.openRoute
+  openSettingsTab: mocks.openSettingsTab
 }))
 vi.mock('@renderer/hooks/useMiniAppPopup', () => ({ useMiniAppPopup: () => ({ openSmartMiniApp: vi.fn() }) }))
 vi.mock('@renderer/hooks/useOpenReleaseNotes', () => ({ useOpenReleaseNotes: () => vi.fn() }))
@@ -106,15 +104,13 @@ vi.mock('../../Sidebar', async () => {
       onHoverChange,
       actions,
       renderUserTrigger,
-      extensionsLabel,
-      extensionsActive,
-      onExtensionsClick,
       user,
       userAction
     }: {
       width?: number
       entries: Array<{
         key: string
+        dataUi?: string
         label: string
         disabled?: boolean
         onOpen: () => void
@@ -125,9 +121,6 @@ vi.mock('../../Sidebar', async () => {
       onHoverChange?: (visible: boolean) => void
       actions?: ReactNode | ((layout: 'full' | 'icon', onOverlayOpenChange?: (open: boolean) => void) => ReactNode)
       renderUserTrigger?: (trigger: ReactElement) => ReactElement
-      extensionsLabel?: string
-      extensionsActive?: boolean
-      onExtensionsClick?: () => void
       user?: { name: string; avatar?: string; indicator?: ReactNode; onClick?: () => void }
       userAction?: ReactNode | ((layout: 'full' | 'icon', onOverlayOpenChange?: (open: boolean) => void) => ReactNode)
     }) => {
@@ -143,9 +136,6 @@ vi.mock('../../Sidebar', async () => {
             <SidebarFooter
               layout={footerLayout}
               actions={actions}
-              extensionsLabel={extensionsLabel}
-              extensionsActive={extensionsActive}
-              onExtensionsClick={onExtensionsClick}
               user={user}
               userAction={userAction}
               renderUserTrigger={renderUserTrigger}
@@ -156,6 +146,7 @@ vi.mock('../../Sidebar', async () => {
               <li key={entry.key} aria-label={entry.label}>
                 <button
                   type="button"
+                  data-ui={entry.dataUi}
                   aria-disabled={entry.disabled || undefined}
                   onClick={() => !entry.disabled && entry.onOpen()}>
                   {entry.label}
@@ -201,6 +192,7 @@ describe('app Sidebar', () => {
     mocks.sidebarWidth = 170
     mocks.subscribePromptSeen = true
     mocks.registryResolve.mockReturnValue({ activate: mocks.activate })
+    mocks.activate.mockResolvedValue(undefined)
     mocks.reorder.mockResolvedValue(undefined)
   })
 
@@ -529,13 +521,42 @@ describe('app Sidebar', () => {
     await waitFor(() => expect(renderedShortcutLabels()).toEqual(['One', 'Two']))
   })
 
-  it('opens /app/marketplace when the Extensions footer action is clicked', () => {
-    render(<Sidebar />)
-    const button = within(screen.getByTestId('docked-sidebar')).getByRole('button', { name: 'extensions.title' })
-    expect(button.getAttribute('data-ui')).toMatch(/^sidebar\.extensions(\s|$)/)
-    expect(button).not.toHaveAttribute('data-active')
+  it('exposes data-ui="sidebar.extensions" on the core.app:marketplace list entry and not in the footer', () => {
+    const agents = shortcut('core.app', 'agents')
+    const marketplace = shortcut('core.app', 'marketplace')
+    mocks.shortcuts = [agents, marketplace]
+    mocks.resolutions = [
+      {
+        status: 'resolved',
+        shortcut: agents,
+        resource: { label: 'title.work', renderIcon: () => null, supportsNewTab: true }
+      },
+      {
+        status: 'resolved',
+        shortcut: marketplace,
+        resource: { label: 'extensions.title', renderIcon: () => null, supportsNewTab: true }
+      }
+    ]
 
-    fireEvent.click(button)
-    expect(mocks.openRoute).toHaveBeenCalledWith('/app/marketplace')
+    render(<Sidebar />)
+
+    expect(
+      within(screen.getByTestId('sidebar-footer-user')).queryByRole('button', { name: 'extensions.title' })
+    ).not.toBeInTheDocument()
+
+    const list = screen.getByRole('list', { name: 'shortcuts' })
+    const agentsButton = within(list).getByRole('button', { name: 'title.work' })
+    const extensionsButton = within(list).getByRole('button', { name: 'extensions.title' })
+
+    expect(agentsButton).not.toHaveAttribute('data-ui')
+    expect(extensionsButton).toHaveAttribute('data-ui', 'sidebar.extensions')
+
+    fireEvent.click(extensionsButton)
+    expect(mocks.activate).toHaveBeenCalledWith(
+      expect.anything(),
+      marketplace.target,
+      mocks.resolutions[1].resource,
+      false
+    )
   })
 })

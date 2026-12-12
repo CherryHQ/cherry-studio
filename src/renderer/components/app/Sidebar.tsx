@@ -23,9 +23,8 @@ import { loggerService } from '@logger'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
-import { openRoute, openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
-import { isExtensionsPath } from '@renderer/utils/extensionsRoute'
 import { isMac } from '@renderer/utils/platform'
 
 import { HelpMenu } from '../layout/HelpMenu'
@@ -236,9 +235,14 @@ export default function Sidebar({
         }
         const activateInNewTab =
           isResolved && provider && resolution.resource.supportsNewTab ? () => activate(true) : undefined
+        const dataUi =
+          shortcut.target.locator.providerId === 'core.app' && shortcut.target.locator.resourceId === 'marketplace'
+            ? 'sidebar.extensions'
+            : undefined
 
         return {
           key: shortcut.id,
+          dataUi,
           label,
           renderIcon,
           disabled: !isResolved || !provider,
@@ -298,16 +302,11 @@ export default function Sidebar({
     setFeedbackOpen(true)
   }, [])
 
-  const isExtensionsActive = isExtensionsPath(navigation.url)
-
   const sidebarProps = {
     isFullscreen,
     entries,
     emptyHint: t('sidebar.empty_hint', { launchpad: t('title.launchpad') }),
     user: sidebarUser,
-    extensionsLabel: t('extensions.title'),
-    extensionsActive: isExtensionsActive,
-    onExtensionsClick: () => openRoute('/app/marketplace'),
     actions: !showUserInFooter
       ? (footerLayout: SidebarVisibleLayout) => (
           <Tooltip
