@@ -7,6 +7,7 @@ import { runtimeId, ThreadFeed, type ObservationPayload } from '@cherrystudio/ag
 
 import { claudeThread, type ClaudeObservation } from '../src'
 import { ClaudeProjection } from '../src/projection'
+import { projectClaudeToolCall } from '../src/tools'
 import { assistantMessage } from './wireFixture'
 
 type NativeBlock = SDKAssistantMessage['message']['content'][number]
@@ -408,3 +409,11 @@ it.each([
   },
   30_000
 )
+
+it('projects Claude Code PowerShell tool calls as canonical shell tools', () => {
+  expect(projectClaudeToolCall('PowerShell', { command: 'Get-ChildItem' })).toEqual({
+    kind: 'shell',
+    rawName: 'PowerShell',
+    command: 'Get-ChildItem'
+  })
+})
