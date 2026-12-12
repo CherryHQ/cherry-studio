@@ -251,6 +251,23 @@ required service tier.`,
       expect(callArgs.system).toContain('Network or proxy error')
     })
 
+    it('routes a truncated edit diagnostic to malformed tool-argument context, not network (#26543)', async () => {
+      respondWith(JSON.stringify({ summary: 'x', category: 'parse', explanation: 'x', steps: [] }))
+
+      await diagnoseError(
+        makeError({
+          message:
+            '响应传输中断，请检查网络稳定性或重试 (Invalid input for tool edit: JSON parsing failed: Text: {"edits": [{"newText": "x", "oldText": "y")'
+        }),
+        'en'
+      )
+
+      const callArgs = requestInput()
+      expect(callArgs.system).toContain('malformed tool-call JSON')
+      expect(callArgs.system).toContain('This is not a network interruption')
+      expect(callArgs.system).not.toContain('Network or proxy error')
+    })
+
     it('forwards finishReason for safety-blocked responses', async () => {
       respondWith(JSON.stringify({ summary: 'x', category: 'content', explanation: 'x', steps: [] }))
 

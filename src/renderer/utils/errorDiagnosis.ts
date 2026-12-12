@@ -152,6 +152,15 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     return `## Context\nModel "${model}" was not found. The model may be deprecated, the ID may be wrong, or the user's API plan may not include this model.\n`
   }
 
+  // Truncated or malformed tool-call arguments (#26543): the model emitted tool JSON that failed
+  // client-side validation (e.g. an `edit` call whose `edits` array stops mid-string), so the
+  // turn failed before any tool executed. This is not a network interruption even when wrapped
+  // in a stream banner or retry wrapper. Keep before the network/proxy branch, mirroring
+  // `classifyErrorCategory`, which also classifies this as `parse`.
+  if (msg.includes('invalid input for tool') && msg.includes('json parsing failed')) {
+    return `## Context\nThe model emitted malformed tool-call JSON that failed client-side validation, so the tool was not executed. This is not a network interruption. Suggest retrying the request, simplifying a long multi-line tool payload, or switching models if it repeats. DO NOT suggest checking network stability, proxy settings, the API key, or billing.\n`
+  }
+
   if (
     msg.includes('content_filter') ||
     msg.includes('content_policy') ||

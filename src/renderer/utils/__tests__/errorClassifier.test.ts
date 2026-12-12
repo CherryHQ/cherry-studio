@@ -87,7 +87,11 @@ describe('classifyError', () => {
 
   it.each([
     ['write', '{"path":"draft.md","content":"unfinished markdown'],
-    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset'],
+    [
+      'edit',
+      '{"edits": [{"newText": "        nums.append(ORDER.index(k)+1)\\n    return \\"[\\"", "oldText": "        nums.append(ORDER.ind'
+    ]
   ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
     const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
     const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
@@ -107,8 +111,16 @@ describe('classifyError', () => {
     [
       'retry wrapper',
       'Failed after 2 attempts. Last error: Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "后期跃")'
+    ],
+    [
+      'stream-banner-wrapped edit truncation (#26543)',
+      '响应传输中断，请检查网络稳定性或重试 (Invalid input for tool edit: JSON parsing failed: Text: {"edits": [{"newText": "        nums.append(ORDER.index(k)+1)\\n    return \\"[\\"", "oldText": "        nums.append(ORDER.ind")'
+    ],
+    [
+      'retry-wrapped edit truncation (#26543)',
+      'Failed after 2 attempts. Last error: Invalid input for tool edit: JSON parsing failed: Text: {"edits": [{"newText": "x", "oldText": "y")'
     ]
-  ])('reports a %s truncated AskUserQuestion diagnostic as parse, not stream', (_kind, message) => {
+  ])('reports a %s truncated tool diagnostic as parse, not stream', (_kind, message) => {
     const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
 
     expect(classifyError(error)).toEqual({
