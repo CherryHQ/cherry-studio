@@ -1475,6 +1475,24 @@ describe('AgentSessionRuntimeService', () => {
       expect(getEntry(service).runtimeState.launch).toEqual({ kind: 'idle' })
     })
 
+    it('schedules the queued follow-up drain when the live turn errors (e.g. 429)', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      service.enqueueUserMessage('session-1', userMessage('user-2'))
+
+      service.markTurnTerminal('session-1', 'error') // 429 on the live turn must not strand the queue
+
+      const entry = getEntry(service)
+      expect(entry.pendingTurns.length).toBe(1)
+      expect(entry.runtimeState.lastTerminal).toBe('error')
+      expect(entry.runtimeState.launch).toEqual({ kind: 'scheduled', target: { kind: 'queued-turn' } })
+      expect(service.isSessionBusy('session-1')).toBe(true)
+
+      await new Promise((resolve) => setTimeout(resolve, 0)) // drain completes → fresh live turn
+      expect(service.isSessionBusy('session-1')).toBe(true)
+      expect(getEntry(service).runtimeState.launch).toEqual({ kind: 'idle' })
+    })
+
     it('waits for stream persistence before scheduling a queued turn after runtime completion', () => {
       const service = new AgentSessionRuntimeService()
       const handle = service.beginTurn(baseTurnInput)
