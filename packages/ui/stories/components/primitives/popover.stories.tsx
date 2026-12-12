@@ -1,12 +1,17 @@
 import type { Meta, StoryObj } from '@storybook/react'
-import { Check, CopyPlus, Edit, Trash2, UserPen } from 'lucide-react'
+import { CopyPlus, Edit, Trash2, UserPen } from 'lucide-react'
+import { useState } from 'react'
 
 import {
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
   Input,
   Label,
-  MenuItem,
-  MenuList,
   Popover,
   PopoverAnchor,
   PopoverContent,
@@ -111,68 +116,73 @@ export const WithAnchor: Story = {
   )
 }
 
+function CompactFilterMenu() {
+  const [value, setValue] = useState('enabled')
+  return (
+    <DropdownMenu defaultOpen modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm">
+          Filter
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-fit min-w-32 rounded-xl p-1.5">
+        <DropdownMenuRadioGroup value={value} onValueChange={setValue}>
+          <DropdownMenuRadioItem value="enabled" className="h-8 rounded-lg text-sm">
+            Only enabled
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="disabled" className="h-8 rounded-lg text-sm">
+            Only disabled
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="all" className="h-8 rounded-lg text-sm">
+            All providers
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="agent" className="h-8 rounded-lg text-sm">
+            Agent-capable
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export const CompactMenu: Story = {
   parameters: {
     docs: {
       description: {
         story:
-          'Compact action menu pattern. Width follows content via `w-fit` with a 128px floor (`min-w-32`) — short labels stay tight, long labels grow naturally. Compose with `MenuList` + `MenuItem`.'
+          'Compact menu pattern. Width follows content via `w-fit` with a 128px floor (`min-w-32`), so short labels stay tight and long labels grow naturally. Menus use `DropdownMenu`, which provides `role="menu"`, arrow-key and typeahead navigation, and focus return. Do not build a menu from `Popover` + `MenuList`.'
       }
     }
   },
   render: () => (
     <div className="flex items-start gap-8">
-      <Popover defaultOpen>
-        <PopoverTrigger asChild>
-          <Button variant="outline" size="sm">
-            Filter
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-fit min-w-32 rounded-xl p-1.5">
-          <MenuList className="gap-1">
-            <MenuItem
-              label="Only enabled"
-              className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className="size-3.5" />}
-            />
-            <MenuItem
-              label="Only disabled"
-              className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className="size-3.5 opacity-0" />}
-            />
-            <MenuItem
-              label="All providers"
-              className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className="size-3.5 opacity-0" />}
-            />
-            <MenuItem
-              label="Agent-capable"
-              className="h-8 rounded-lg px-2.5 text-sm"
-              icon={<Check className="size-3.5 opacity-0" />}
-            />
-          </MenuList>
-        </PopoverContent>
-      </Popover>
+      <CompactFilterMenu />
 
-      <Popover defaultOpen>
-        <PopoverTrigger asChild>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm">
             More actions
           </Button>
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-fit min-w-32 rounded-xl p-1.5">
-          <MenuList className="gap-1">
-            <MenuItem label="Edit" className="h-8 rounded-lg px-2.5 text-sm" icon={<Edit size={14} />} />
-            <MenuItem label="Duplicate" className="h-8 rounded-lg px-2.5 text-sm" icon={<CopyPlus size={14} />} />
-            <MenuItem label="Model notes" className="h-8 rounded-lg px-2.5 text-sm" icon={<UserPen size={14} />} />
-            <MenuItem
-              label="Delete"
-              className="h-8 rounded-lg px-2.5 text-sm text-(--color-destructive)"
-              icon={<Trash2 size={14} />}
-            />
-          </MenuList>
-        </PopoverContent>
-      </Popover>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-fit min-w-32 rounded-xl p-1.5">
+          <DropdownMenuItem className="h-8 rounded-lg text-sm">
+            <Edit size={14} />
+            Edit
+          </DropdownMenuItem>
+          <DropdownMenuItem className="h-8 rounded-lg text-sm">
+            <CopyPlus size={14} />
+            Duplicate
+          </DropdownMenuItem>
+          <DropdownMenuItem className="h-8 rounded-lg text-sm">
+            <UserPen size={14} />
+            Model notes
+          </DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" className="h-8 rounded-lg text-sm">
+            <Trash2 size={14} />
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 }
