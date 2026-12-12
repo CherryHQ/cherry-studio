@@ -1,6 +1,6 @@
 import type { FC } from 'react'
 
-import { ReorderableList } from '@cherrystudio/ui'
+import { ReorderableList, Separator } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import SelectionToolbarView from '@renderer/components/selection/SelectionToolbarView'
 import { SettingDivider, SettingGroup } from '@renderer/components/SettingsPrimitives'
@@ -103,6 +103,7 @@ const SelectionActionsList: FC<SelectionActionsListProps> = ({ actionItems, setA
           gap={0}
           // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
           itemStyle={{ cursor: 'default', borderRadius: 'var(--radius-md)' }}
+          renderSeparator={(row) => (row === ACTIONS_DIVIDER ? null : <Separator className="bg-border/70" />)}
           renderItem={(row) =>
             row === ACTIONS_DIVIDER ? (
               <ActionsListDivider enabledCount={enabledItems.length} maxEnabled={MAX_ENABLED_ITEMS} />
@@ -118,6 +119,7 @@ const SelectionActionsList: FC<SelectionActionsListProps> = ({ actionItems, setA
             )
           }
         />
+        <SettingDivider className={settingsFlatDividerClassName} />
       </fieldset>
 
       {userModal.isPresent && (

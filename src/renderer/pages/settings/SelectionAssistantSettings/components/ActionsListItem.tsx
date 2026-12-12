@@ -107,7 +107,7 @@ const ActionOperations = memo(({ item, onEdit, onDelete }: ActionOperationsProps
 
 const Item = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
   <div
-    className={cn('flex min-h-11 items-center justify-between gap-2 border-b border-border/70 text-sm', className)}
+    className={cn('flex min-h-[calc(2.75rem-1px)] items-center justify-between gap-2 text-sm', className)}
     {...props}
   />
 )

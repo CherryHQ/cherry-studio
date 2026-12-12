@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { KeyboardSensor, PointerSensor, useDragDropManager } from '@dnd-kit/react'
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -515,6 +515,66 @@ describe('Sortable', () => {
   })
 
   describe('rendering', () => {
+    it('keeps separators between rows outside both drag copies and the drag activator', async () => {
+      const onDragStateChange = vi.fn()
+      const { container } = render(
+        <ReorderableList
+          items={items}
+          getId={(item) => item.id}
+          onReorder={() => {}}
+          onDragStateChange={onDragStateChange}
+          renderItem={renderRow}
+          renderSeparator={() => <hr />}
+        />
+      )
+
+      const row = screen.getByTestId('row-a')
+      const idleRows = items.map(({ id }) => screen.getByTestId(`row-${id}`).closest('[data-index]')!)
+      const idleSeparators = screen.getAllByRole('separator', { hidden: true })
+      expect(idleSeparators).toHaveLength(2)
+      expect([...idleRows[0].parentElement!.children]).toEqual([
+        idleRows[0],
+        idleSeparators[0],
+        idleRows[1],
+        idleSeparators[1],
+        idleRows[2]
+      ])
+
+      await pressAndMove(row)
+      await waitFor(() => expect(screen.getAllByTestId('row-a')).toHaveLength(2))
+
+      const source = row.closest<HTMLElement>('[data-index]')!
+      expect(row.parentElement).toHaveStyle({ opacity: '0.25' })
+      expect(within(source).queryByRole('separator')).not.toBeInTheDocument()
+      const separators = within(container).getAllByRole('separator', { hidden: true })
+      expect(separators).toHaveLength(2)
+      const rows = container.querySelectorAll('[data-index]')
+      expect([...source.parentElement!.children]).toEqual([rows[0], separators[0], rows[1], separators[1], rows[2]])
+      // Any separator in the portaled overlay would be outside the list container.
+      expect(screen.getAllByRole('separator', { hidden: true })).toEqual(separators)
+      await stopDrag(true)
+      onDragStateChange.mockClear()
+
+      await pressAndMove(separators[0])
+      pointer(document, 'pointerup')
+      expect(onDragStateChange).not.toHaveBeenCalled()
+    })
+
+    it('renders no separator for a single item', () => {
+      render(
+        <ReorderableList
+          items={items.slice(0, 1)}
+          getId={(item) => item.id}
+          onReorder={() => {}}
+          renderItem={renderRow}
+          renderSeparator={() => <hr />}
+        />
+      )
+
+      expect(screen.getByTestId('row-a')).toBeInTheDocument()
+      expect(screen.queryByRole('separator')).not.toBeInTheDocument()
+    })
+
     it('marks only the overlay copy with overlay:true while dragging', async () => {
       const states: Array<{ dragging: boolean; overlay: boolean }> = []
       render(

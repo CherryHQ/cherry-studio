@@ -16,6 +16,7 @@ export interface ReorderableListProps<T> {
     index: number,
     state: { dragging: boolean; dragHandleProps?: SortableDragHandleProps }
   ) => ReactNode
+  renderSeparator?: (item: T) => ReactNode
   onReorder: (nextItems: T[]) => void | Promise<void>
   layout?: 'list' | 'grid'
   direction?: 'vertical' | 'horizontal'
@@ -45,6 +46,7 @@ export function ReorderableList<T>({
   visibleItems = items,
   getId,
   renderItem,
+  renderSeparator,
   onReorder,
   layout = 'list',
   direction = 'vertical',
@@ -117,6 +119,7 @@ export function ReorderableList<T>({
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
       renderItem={(item, state) => renderItem(item, visibleIndexById.get(getId(item)) ?? -1, state)}
+      renderSeparator={renderSeparator}
       layout={layout}
       horizontal={direction === 'horizontal'}
       className={className}
