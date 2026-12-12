@@ -1,7 +1,6 @@
 import { type ReactNode, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Switch } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { type ModelSelectorFilter, ModelSelector } from '@renderer/components/ModelSelector'
 import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
@@ -10,19 +9,15 @@ import { ReplyLanguageSelect } from '@renderer/components/resourceCatalog/dialog
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useAgentMutationsById } from '@renderer/hooks/resourceCatalog'
-import { useAssistant } from '@renderer/hooks/useAssistant'
 import { useModelById } from '@renderer/hooks/useModel'
 import { toast } from '@renderer/services/toast'
 import type { PermissionMode } from '@renderer/types/agent'
 import { getPermissionModeCards } from '@renderer/utils/agent'
-import { diffAssistantUpdate, initialAssistantFormState } from '@renderer/utils/resourceCatalog'
 import { cn } from '@renderer/utils/style'
 import { type AgentFormState, buildInitialAgentFormState, diffAgentUpdate } from '@shared/ai/agentForm'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentEntity } from '@shared/data/types/agent'
-import type { Assistant } from '@shared/data/types/assistant'
 import type { Model } from '@shared/data/types/model'
-import { isNonChatModel } from '@shared/utils/model'
 
 import { ProfilePaneSection, ProfilePaneSectionAction, ProfileSettingsRow } from './ProfilePaneParts'
 
@@ -30,8 +25,6 @@ const logger = loggerService.withContext('ProfilePaneSettings')
 
 const pillClassName =
   'h-8 max-w-56 gap-1.5 rounded-lg border-0 bg-muted/50 px-2.5 text-[13px] text-foreground shadow-none hover:bg-muted focus-visible:bg-muted aria-expanded:bg-muted dark:bg-muted/50 dark:focus-visible:bg-muted'
-
-const assistantModelFilter: ModelSelectorFilter = (model) => !isNonChatModel(model)
 
 type ReplyLanguageValue = Pick<AgentFormState, 'languageMode' | 'languageCustom'>
 
@@ -46,52 +39,6 @@ function useSaveWithToast() {
       })
     },
     [t]
-  )
-}
-
-/** The Assistant's model, browser and reply language, changed in place. */
-export function AssistantProfileSettings({ assistant }: { assistant: Assistant }) {
-  const { t } = useTranslation()
-  const { model, setModel, updateAssistant } = useAssistant(assistant.id)
-  const saveWithToast = useSaveWithToast()
-  const baseline = initialAssistantFormState(assistant)
-  const context = { assistantId: assistant.id }
-
-  const saveSettings = (patch: Partial<typeof baseline>) => {
-    const diff = diffAssistantUpdate({ ...baseline, ...patch }, baseline, assistant)
-    if (diff) saveWithToast(updateAssistant(diff.dto), context)
-  }
-
-  const modelLabel = t('common.model')
-  const browserLabel = t('settings.browser.title')
-
-  return (
-    <ProfileSettingsSection onOpenAll={() => openResourceEditDialog({ kind: 'assistant', id: assistant.id })}>
-      <ProfileSettingsRow label={modelLabel}>
-        <ModelPill
-          label={modelLabel}
-          model={model}
-          fallbackName={assistant.modelName}
-          filter={assistantModelFilter}
-          onSelect={(next) => {
-            const update = setModel(next)
-            if (update) saveWithToast(update, context)
-          }}
-        />
-      </ProfileSettingsRow>
-      <ProfileSettingsRow label={browserLabel}>
-        <Switch
-          size="sm"
-          aria-label={browserLabel}
-          checked={baseline.enableBrowser}
-          onCheckedChange={(enableBrowser) => saveSettings({ enableBrowser })}
-        />
-      </ProfileSettingsRow>
-      <ReplyLanguageRow
-        value={{ languageMode: baseline.languageMode, languageCustom: baseline.languageCustom }}
-        onSave={saveSettings}
-      />
-    </ProfileSettingsSection>
   )
 }
 

@@ -28,8 +28,6 @@ const hookMocks = vi.hoisted(() => ({
   openConversationTab: vi.fn(),
   restoreSession: vi.fn(),
   useAgents: vi.fn(),
-  useTopics: vi.fn(),
-  useAssistants: vi.fn(),
   useDataApiQuery: vi.fn(),
   useMultiplePreferences: vi.fn(),
   usePins: vi.fn(),
@@ -139,31 +137,15 @@ vi.mock('@renderer/hooks/agent/useSession', () => ({
   useUpdateSession: hookMocks.useUpdateSession
 }))
 
-vi.mock('@renderer/hooks/resourceViewSources', async () => {
-  // Resolves to the mocked useTopic module, so rendererTopics uses the same mapper as the test.
-  const { mapApiTopicToRendererTopic } = await import('@renderer/hooks/useTopic')
-  return {
-    useAgentSessionsSource: () => {
-      const source = hookMocks.useSessions()
-      return {
-        ...source,
-        isLoadingAll: source.isLoadingAll ?? source.isLoading,
-        isFullyLoaded: source.isFullyLoaded ?? !source.isLoading
-      }
-    },
-    useAssistantTopicsSource: () => {
-      const source = hookMocks.useTopics()
-      return {
-        ...source,
-        rendererTopics: (source.topics ?? []).map(mapApiTopicToRendererTopic),
-        orderSignature: ''
-      }
+vi.mock('@renderer/hooks/resourceViewSources', () => ({
+  useAgentSessionsSource: () => {
+    const source = hookMocks.useSessions()
+    return {
+      ...source,
+      isLoadingAll: source.isLoadingAll ?? source.isLoading,
+      isFullyLoaded: source.isFullyLoaded ?? !source.isLoading
     }
   }
-})
-
-vi.mock('@renderer/hooks/useAssistant', () => ({
-  useAssistants: hookMocks.useAssistants
 }))
 
 vi.mock('@renderer/hooks/useConversationNavigation', () => {
@@ -174,12 +156,6 @@ vi.mock('@renderer/hooks/useConversationNavigation', () => {
 vi.mock('@renderer/hooks/useTopic', () => ({
   finishTopicRenaming: vi.fn(),
   getTopicMessages: vi.fn().mockResolvedValue([]),
-  mapApiTopicToRendererTopic: (topic: { id: string }) => topic,
-  useTopics: hookMocks.useTopics,
-  useTopicMutations: () => ({
-    deleteTopic: vi.fn(),
-    updateTopic: vi.fn()
-  }),
   startTopicRenaming: vi.fn()
 }))
 
@@ -484,8 +460,6 @@ describe('HistoryRecordsView agent mode', () => {
     hookMocks.updateSession.mockReset()
     hookMocks.updateSession.mockResolvedValue(createSession({ name: 'Renamed session' }))
     hookMocks.useAgents.mockReset()
-    hookMocks.useTopics.mockReset()
-    hookMocks.useAssistants.mockReset()
     hookMocks.openConversationTab.mockReset()
     hookMocks.openConversationTab.mockReturnValue('new-history-session-tab')
     hookMocks.useDataApiQuery.mockReset()

@@ -1,16 +1,15 @@
 /**
- * Assistant data layer — three tiers in one module:
+ * Assistant data layer — two tiers in one module:
  *
  *  1. DataApi tier — raw SQLite-backed queries/mutations
  *     (`useAssistantsApi` / `useAssistantApiById` / `useAssistantMutations`).
- *  2. Composed hooks — `useAssistants` / `useAssistant`.
+ *  2. Composed hook — `useAssistant`.
  *
  * Returns the canonical {@link Assistant} entity straight from SQLite via
  * `/assistants`. No v1 shape adaptation — consumers use the v2 shape
  * directly (`modelId`, `mcpServerIds`, `knowledgeBaseIds`).
  *
  * Companion hooks for the entities Assistant references:
- *  - {@link import('./useTopic').useTopicsByAssistant} for topics
  *  - {@link import('./useModel').useModelById} for the model
  *  - {@link import('./useMcpServer').useMcpServer} for MCP servers
  *  - {@link import('./useKnowledgeBase').useKnowledgeBases} for KBs
@@ -189,23 +188,6 @@ export function useAssistantMutations() {
 }
 
 // ─── Tier 2: composed hooks ───────────────────────────────────────────────
-
-export function useAssistants() {
-  const { assistants, hasLoaded, isLoading, isRefreshing, error, refetch } = useAssistantsApi()
-  const { createAssistant, deleteAssistant, updateAssistant } = useAssistantMutations()
-
-  return {
-    assistants,
-    hasLoaded,
-    isLoading,
-    isRefreshing,
-    error,
-    refetch,
-    addAssistant: (dto: CreateAssistantDto) => createAssistant(dto),
-    removeAssistant: (id: string) => deleteAssistant(id),
-    updateAssistant: (id: string, patch: UpdateAssistantDto) => updateAssistant(id, patch)
-  }
-}
 
 /**
  * Hook for a single persisted assistant. Returns `assistant: undefined` when
