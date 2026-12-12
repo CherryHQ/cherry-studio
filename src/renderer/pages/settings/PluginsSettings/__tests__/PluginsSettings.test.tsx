@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -538,6 +539,131 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     } finally {
       unregisterDisabled.dispose()
       unregisterEnabled.dispose()
+    }
+  })
+
+  it('saves the latest focused text edit once when the renderer unloads', async () => {
+    const pluginId = 'fixture.reload'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Reload',
+          schema: [{ key: 'customPath', type: 'string', labelKey: 'Custom Path', defaultValue: '' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    const request = vi.mocked(ipcApi.request)
+    request.mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') return { customPath: '/saved' }
+      return undefined
+    }) as typeof ipcApi.request)
+    const settingsWrites = () => request.mock.calls.filter(([route]) => route === 'plugin.settings.set')
+    const reload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+
+    const { unmount } = render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue('/saved')
+    await userEvent.setup().click(input)
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.change(input, { target: { value: '/saved/n' } })
+      fireEvent.change(input, { target: { value: '/saved/ne' } })
+      fireEvent.change(input, { target: { value: '/saved/new' } })
+      expect(input).toHaveValue('/saved/new')
+      expect(settingsWrites()).toHaveLength(0)
+
+      act(() => {
+        expect(reload()).toBe(true)
+        expect(settingsWrites()).toEqual([
+          ['plugin.settings.set', { pluginId, key: 'customPath', value: '/saved/new' }]
+        ])
+        reload()
+        expect(settingsWrites()).toHaveLength(1)
+      })
+
+      act(() => {
+        vi.advanceTimersByTime(251)
+      })
+      expect(settingsWrites()).toHaveLength(1)
+
+      fireEvent.change(input, { target: { value: '/saved/newx' } })
+      fireEvent.change(input, { target: { value: '/saved/new' } })
+      expect(input).toHaveValue('/saved/new')
+      act(() => {
+        reload()
+        vi.advanceTimersByTime(251)
+      })
+      expect(settingsWrites()).toHaveLength(1)
+
+      fireEvent.change(input, { target: { value: '/saved/new/discarded' } })
+      expect(input).toHaveValue('/saved/new/discarded')
+      unmount()
+      act(() => {
+        reload()
+        vi.advanceTimersByTime(251)
+      })
+      expect(settingsWrites()).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not save a queued edit discarded by rollback on blur or unload', async () => {
+    const pluginId = 'fixture.rollback'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Rollback',
+          schema: [{ key: 'customPath', type: 'string', labelKey: 'Custom Path', defaultValue: '' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    const firstSave = Promise.withResolvers<void>()
+    const request = vi.mocked(ipcApi.request)
+    request.mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') return { customPath: '/saved' }
+      if (route === 'plugin.settings.set') return firstSave.promise
+      return undefined
+    }) as typeof ipcApi.request)
+    const settingsWrites = () => request.mock.calls.filter(([route]) => route === 'plugin.settings.set')
+    const firstWrite = ['plugin.settings.set', { pluginId, key: 'customPath', value: '/first' }]
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue('/saved')
+    await userEvent.setup().click(input)
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.change(input, { target: { value: '/first' } })
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      fireEvent.change(input, { target: { value: '/newer' } })
+      expect(input).toHaveValue('/newer')
+      expect(settingsWrites()).toEqual([firstWrite])
+
+      await act(async () => firstSave.reject(new Error('save failed')))
+      expect(input).toHaveValue('/saved')
+
+      await act(async () => {
+        fireEvent.blur(input)
+        window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+      })
+      expect(settingsWrites()).toEqual([firstWrite])
+    } finally {
+      vi.useRealTimers()
     }
   })
 
