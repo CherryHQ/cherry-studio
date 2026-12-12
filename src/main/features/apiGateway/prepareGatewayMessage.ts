@@ -56,9 +56,9 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   let resolvedTarget: ResolvedGatewayModelAddress | undefined
   let targetRequiresPlainReasoning = true
   if (claudeCodeSession) {
-    resolvedTarget = await resolveGatewayModelAddress(incoming.modelString, incoming.isInternalRequest).catch(
-      () => undefined
-    )
+    resolvedTarget = await resolveGatewayModelAddress(incoming.modelString, incoming.isInternalRequest, {
+      cloudGatewayCatalog: incoming.cloudGatewayCatalog
+    }).catch(() => undefined)
     if (resolvedTarget) {
       const targetEndpoint = resolveEffectiveEndpoint(
         config.provider ?? resolvedTarget.provider,

@@ -104,6 +104,18 @@ Each sync also reports `catalogModelIds`, every model the server lists. A stored
 Cloud model missing from it has been delisted; the field is null when the
 catalog could not be read, so a failed read never delists anything.
 
+Each sync also reads `GET /v1/gateway/models`, the models the deployment opens
+to the API gateway, with the same signed-out or signed-in signing and an empty
+body. It reports them as `gatewayModelIds`. The API gateway serves a Cloud
+model only when it is entitled and in that list, for external clients and for
+the scoped credentials of Cherry-launched Code tools; other internal callers
+keep every entitled model, and token-count estimates skip the check. A failed
+read, or one that takes longer than five seconds or runs into the last second
+before the sync deadline (which starts when the sync is queued), sets the field
+to null. That opens no Cloud model to the gateway without failing or delaying
+the rest of the sync beyond that bound. See the
+[gateway catalog Spec](../../../../.agents/notes/proposed/feature/2026-12-06-cloud-gateway-model-catalog.md).
+
 ## Signed-out request signing
 
 Requests made while signed out (the model catalog and standalone models) carry

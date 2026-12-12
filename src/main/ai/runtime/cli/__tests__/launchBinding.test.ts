@@ -115,7 +115,7 @@ describe('launch model binding', () => {
     expect(models).toContain(credential.apiKey)
     expect(models).not.toContain('upstream-secret')
     expect(createScopedCredential).toHaveBeenCalledWith(
-      expect.objectContaining({ model: ADDRESS, agentSessionId: 'session' })
+      expect.objectContaining({ model: ADDRESS, agentSessionId: 'session', cloudGatewayCatalog: true })
     )
     await writeFile(path.join(home, 'sessions', 'run.jsonl'), 'kept')
 

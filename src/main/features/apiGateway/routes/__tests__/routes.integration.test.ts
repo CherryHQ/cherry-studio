@@ -792,7 +792,9 @@ describe('API gateway routes (integration)', () => {
       )
 
       expect(response.status).toBe(200)
-      expect(mockResolveGatewayModelAddress).toHaveBeenCalledWith('cherryai-subscription:gemini-2.5', true)
+      expect(mockResolveGatewayModelAddress).toHaveBeenCalledWith('cherryai-subscription:gemini-2.5', true, {
+        cloudGatewayCatalog: false
+      })
     })
 
     // Media is now counted (converted → shared walker, or the provider's remote count) rather

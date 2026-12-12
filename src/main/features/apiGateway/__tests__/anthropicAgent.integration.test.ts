@@ -59,6 +59,7 @@ vi.mock('@application', async () => {
     ApiGatewayService: {
       isInternalRequest: () => mocks.internal,
       getAgentSessionId: () => (mocks.internal ? mocks.sessionId : undefined),
+      getCredentialScope: () => undefined,
       createAgentObjectTransports: (input: Parameters<ApiGatewayService['createAgentObjectTransports']>[0]) => {
         const requestHeaders = new Headers()
         for (const [name, value] of Object.entries(input.headers ?? {})) {

@@ -72,7 +72,8 @@ async function estimateConvertedRequest(
   let preserveSignedGeminiWhitespace = false
   let resolved: ResolvedGatewayModelAddress | undefined
   try {
-    resolved = await resolveGatewayModelAddress(modelString, internal)
+    // Estimates read only stored model metadata, so they skip the Cloud gateway catalog that generation enforces.
+    resolved = await resolveGatewayModelAddress(modelString, internal, { cloudGatewayCatalog: false })
     dialect = resolveModelTokenDialect(resolved.provider, resolved.model)
     caps = resolveMediaCapabilities(resolved.model)
     if (hasSignedWhitespace) {

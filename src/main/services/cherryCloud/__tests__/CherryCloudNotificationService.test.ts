@@ -708,6 +708,7 @@ describe('Cherry Cloud notification credential rotation', () => {
       if (response) return typeof response === 'function' ? response(init) : response
       if (path === accountPath) return account()
       if (path === '/v1/models?limit=1000&catalog=full') return json({ data: [] })
+      if (path === '/v1/gateway/models') return json({ data: [] })
       if (path === '/api/v1/account/plans') {
         return json({ measured_at: '2030-01-02T03:00:00Z', entitlements: [], available_plans: [] })
       }
