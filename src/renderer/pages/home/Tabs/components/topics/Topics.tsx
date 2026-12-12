@@ -671,7 +671,7 @@ export function Topics({
             if (currentActiveTopic?.groupId === group.id) {
               setActiveTopic({ ...currentActiveTopic, groupId: undefined })
             }
-            toast.success(t('common.deleted'))
+            toast.success(t('common.delete_success'))
           } catch (err) {
             logger.error('Failed to delete topic custom group', { err, groupId: group.id })
             toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.delete_failed')))
