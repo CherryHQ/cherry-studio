@@ -67,6 +67,7 @@ import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
 import type * as LocalRuntimeDriver from '@main/ai/runtime/LocalRuntimeDriver'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
+import type * as StreamManagerModule from '@main/ai/streamManager'
 import type { StreamErrorResult } from '@main/ai/streamManager'
 import {
   agentChatContextProvider,
@@ -197,7 +198,8 @@ vi.mock('@main/ai/runtime/LocalRuntimeDriver', async (importOriginal) => {
   }
 })
 
-vi.mock('@main/ai/streamManager', () => ({
+vi.mock('@main/ai/streamManager', async (importOriginal) => ({
+  ...(await importOriginal<typeof StreamManagerModule>()),
   startAgentSessionRun: vi.fn(
     async (input: {
       sessionId: string

@@ -82,6 +82,7 @@ import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import {
   applyApprovalDecisions,
   type ApprovalDecision,
+  blobRefsOf,
   isDeferredToolOutput,
   toolResultValue,
   isPersistedToolOutput
@@ -433,25 +434,74 @@ function replaceAgentSessionMessageFileRefsTx(
     )
   ]
   const attachmentIds = new Set(ids)
-  if (snapshot?.avatarFileId && !ids.includes(snapshot.avatarFileId)) ids.push(snapshot.avatarFileId)
-  if (ids.length === 0) return
+  // #24555: persisted oversized tool outputs live in FileManager blobs referenced
+  // by `$persistedToolOutput` envelopes. They need `tool_output` refs to survive
+  // the `delete_when_unreferenced` cleanup — mirroring chat's
+  // `extractChatMessageFileRefs`. Without this the trim in
+  // `AgentSessionMessageBackend` would write blobs that the cleanup pass reaps.
+  const toolOutputIds: string[] = []
+  for (const part of data.parts ?? []) {
+    if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) continue
+    const output = part.state === 'output-available' ? part.output : undefined
+    if (!isPersistedToolOutput(output)) continue
+    for (const blob of blobRefsOf(output.$persistedToolOutput)) {
+      if (blob.fileEntryId && !attachmentIds.has(blob.fileEntryId) && !toolOutputIds.includes(blob.fileEntryId))
+        toolOutputIds.push(blob.fileEntryId)
+    }
+  }
+  // Preserve pins for retained sidecar envelopes: a trimmed result whose
+  // provider metadata triggers sidecar archival stores its blob refs inside
+  // `agent_session_tool_output` while `data.parts` shows only a deferred ref.
+  // Rewrites from stored parts (e.g. late task updates) must keep those blobs
+  // pinned in the same tx, or cleanup could reap the only full copy.
+  try {
+    const sidecarRows = tx
+      .select({ output: sessionToolOutputsTable.output })
+      .from(sessionToolOutputsTable)
+      .where(eq(sessionToolOutputsTable.messageId, messageId))
+      .all()
+    for (const row of sidecarRows) {
+      const candidates: unknown[] = []
+      if (row.output && typeof row.output === 'object') {
+        candidates.push(row.output)
+        const wrapped = (row.output as { output?: unknown }).output
+        if (wrapped !== undefined) candidates.push(wrapped)
+      }
+      for (const candidate of candidates) {
+        if (!isPersistedToolOutput(candidate)) continue
+        for (const blob of blobRefsOf(candidate.$persistedToolOutput)) {
+          if (blob.fileEntryId && !attachmentIds.has(blob.fileEntryId) && !toolOutputIds.includes(blob.fileEntryId))
+            toolOutputIds.push(blob.fileEntryId)
+        }
+      }
+    }
+  } catch {
+    // Pinning is best-effort; a failed sidecar scan must not block the message write.
+  }
+  const allIds = [...ids, ...toolOutputIds]
+  if (snapshot?.avatarFileId && !allIds.includes(snapshot.avatarFileId)) allIds.push(snapshot.avatarFileId)
+  if (allIds.length === 0) return
 
   const existingIds = new Set<string>()
-  for (let index = 0; index < ids.length; index += SQLITE_INARRAY_CHUNK) {
+  for (let index = 0; index < allIds.length; index += SQLITE_INARRAY_CHUNK) {
     const rows = tx
       .select({ id: fileEntryTable.id })
       .from(fileEntryTable)
-      .where(inArray(fileEntryTable.id, ids.slice(index, index + SQLITE_INARRAY_CHUNK)))
+      .where(inArray(fileEntryTable.id, allIds.slice(index, index + SQLITE_INARRAY_CHUNK)))
       .all()
     rows.forEach((row) => existingIds.add(row.id))
   }
 
+  const toolOutputIdSet = new Set(toolOutputIds)
   const now = Date.now()
-  const rows = ids
+  const rows = allIds
     .filter((fileEntryId) => existingIds.has(fileEntryId))
     .flatMap((fileEntryId) => [
       ...(attachmentIds.has(fileEntryId)
         ? [{ fileEntryId, sourceId: messageId, role: 'attachment' as const, createdAt: now, updatedAt: now }]
+        : []),
+      ...(toolOutputIdSet.has(fileEntryId)
+        ? [{ fileEntryId, sourceId: messageId, role: 'tool_output' as const, createdAt: now, updatedAt: now }]
         : []),
       ...(fileEntryId === snapshot?.avatarFileId
         ? [{ fileEntryId, sourceId: messageId, role: 'author_avatar' as const, createdAt: now, updatedAt: now }]
@@ -461,11 +511,11 @@ function replaceAgentSessionMessageFileRefsTx(
   if (retainCurrentRefs && [...attachmentIds].some((id) => !existingIds.has(id))) {
     throw new AgentSessionEditError('attachment_unavailable')
   }
-  if (existingIds.size !== ids.length) {
+  if (existingIds.size !== allIds.length) {
     logger.warn('Dropped agent-session message file refs without matching file_entry', {
       messageId,
-      dropped: ids.length - existingIds.size,
-      total: ids.length
+      dropped: allIds.length - existingIds.size,
+      total: allIds.length
     })
   }
 
@@ -523,6 +573,20 @@ type AcceptedToolPart = { messageId: string; partId: string; projected: CherryMe
 
 function archiveKey(toolCallId: string, partId: string): string {
   return `${toolCallId}\0${partId}`
+}
+
+/**
+ * Identify persisted-envelope sidecars without parsing the full body: trimmed
+ * outputs archived with provider metadata keep a `$persistedToolOutput`
+ * envelope at the top level of the sidecar JSON
+ * (`{"$persistedToolOutput":…}`). The SQL projection already unwraps genuine
+ * archived pairs before this check, so only the direct envelope shape is
+ * matched here. A raw tool result that merely mentions the marker in ordinary
+ * text — including a nested `output` object starting with the marker — stays
+ * a bounded sidecar read, so match the envelope shape — not a substring.
+ */
+function isPersistedSidecarEnvelopePrefix(prefix: string): boolean {
+  return prefix.startsWith('{"$persistedToolOutput":{')
 }
 
 function extractMessageToolOutputs(
@@ -2645,7 +2709,13 @@ export class AgentSessionMessageService {
     const row = database
       .select({
         bytes: sql<Buffer>`substr(cast(${body} as blob), ${cursor + 1}, ${limit + 4})`,
-        total: sql<number>`length(cast(${body} as blob))`
+        total: sql<number>`length(cast(${body} as blob))`,
+        // Identify persisted envelopes without parsing the full body: trimmed
+        // outputs archived with provider metadata keep a `$persistedToolOutput`
+        // envelope in the sidecar. Ranging over its JSON would page the envelope
+        // instead of streaming the blob — return undefined so the caller falls
+        // through to the blob range path (`readPersistedRange`).
+        prefix: sql<Buffer | string | null>`substr(cast(${body} as blob), 1, 200)`
       })
       .from(sessionToolOutputsTable)
       .where(
@@ -2660,6 +2730,13 @@ export class AgentSessionMessageService {
       .limit(1)
       .get()
     if (!row) return undefined
+    const prefixText =
+      typeof row.prefix === 'string'
+        ? row.prefix
+        : Buffer.isBuffer(row.prefix)
+          ? row.prefix.subarray(0, 200).toString('utf8')
+          : null
+    if (prefixText && isPersistedSidecarEnvelopePrefix(prefixText)) return undefined
     if (cursor > row.total || (row.bytes.length && (row.bytes[0] & 0xc0) === 0x80)) return null
     return { bytes: row.bytes, hasMore: cursor + row.bytes.length < row.total }
   }
@@ -2701,6 +2778,38 @@ export class AgentSessionMessageService {
       return { found: false }
     const output = toolResultValue(part)
     return isDeferredToolOutput(output) ? { found: false } : { found: true, output }
+  }
+
+  /**
+   * Reads the raw sidecar body by part identity without the
+   * `storedToolOutput` archived-metadata unwrapping. Terminal settlement uses
+   * this so `hydrateStoredToolPart` receives the `{ output,
+   * resultProviderMetadata }` pair it expects; the read path keeps using the
+   * unwrapped `getSessionToolOutput`.
+   */
+  getRawSessionToolOutput(
+    sessionId: string,
+    messageId: string,
+    toolCallId: string,
+    partId: string
+  ): { found: true; output: unknown } | { found: false } {
+    const database = application.get('DbService').getDb()
+    this.assertActiveSession(database, sessionId)
+    const row = database
+      .select({ output: sessionToolOutputsTable.output })
+      .from(sessionToolOutputsTable)
+      .where(
+        and(
+          eq(sessionToolOutputsTable.messageId, messageId),
+          eq(sessionToolOutputsTable.toolCallId, toolCallId),
+          sql`${sessionToolOutputsTable.partId} IN (${partId}, '')`,
+          eq(sessionToolOutputsTable.sessionId, sessionId)
+        )
+      )
+      .orderBy(desc(sessionToolOutputsTable.partId))
+      .limit(1)
+      .get()
+    return row ? { found: true, output: row.output } : { found: false }
   }
 
   getSessionCost(sessionId: string): AgentSessionCostSnapshot | null {

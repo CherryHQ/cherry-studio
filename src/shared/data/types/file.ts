@@ -480,10 +480,14 @@ export const chatMessageFileRefSchema = createRefSchema(chatMessageRefFields)
 // Agent uploads are internal FileEntries referenced from an agent-session user
 // message's FileUIParts. The ref keeps those bytes alive for exactly as long as
 // the message; runtime delivery (managed path, native image, etc.) is a projection.
+// `tool_output` mirrors the chat_message role: a persisted oversized tool-result
+// blob referenced by a `$persistedToolOutput` envelope in `message.data` (the blob
+// is the only full copy; the ref keeps it alive until the message is deleted).
+// Added for #24555 — agent `Read` outputs stored in full produced 10-15 MB messages.
 
 export const agentSessionMessageSourceType = 'agent_session_message' as const
 
-export const agentSessionMessageRoles = ['attachment', 'author_avatar'] as const
+export const agentSessionMessageRoles = ['attachment', 'author_avatar', 'tool_output'] as const
 export const agentSessionMessageRoleSchema = z.enum(agentSessionMessageRoles)
 
 export const agentSessionMessageRefFields = {
