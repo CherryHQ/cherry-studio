@@ -6221,6 +6221,7 @@
   "settings.plugins.diagnosticsTitle": "Предупреждения",
   "settings.plugins.emptyDescription": "Зарегистрированные плагины отсутствуют.",
   "settings.plugins.emptyTitle": "Нет плагинов",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "Возможности",
   "settings.plugins.infoCategory": "Категория",
   "settings.plugins.infoDeveloper": "Разработчик",

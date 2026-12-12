@@ -6123,6 +6123,7 @@
   "settings.plugins.diagnosticsTitle": "Προειδοποιήσεις",
   "settings.plugins.emptyDescription": "Δεν υπάρχουν καταχωρημένα πρόσθετα αυτή τη στιγμή.",
   "settings.plugins.emptyTitle": "Χωρίς πρόσθετα",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "Δυνατότητες",
   "settings.plugins.infoCategory": "Κατηγορία",
   "settings.plugins.infoDeveloper": "Προγραμματιστής",

@@ -6,9 +6,8 @@ import { loggerService } from '@logger'
 import { copyDirectoryRecursive, deleteDirectoryRecursive } from '@main/utils/fileOperations'
 import { pathExists } from '@main/utils/legacyFile'
 import { findSkillMdPath } from '@main/utils/markdownParser'
+import { SkillImportError } from '@main/utils/skillErrors'
 import { SKILL_DIRECTORY_CONTENT_HASH_PREFIX } from '@shared/utils/skillMarketplace'
-
-import { SkillImportError } from './SkillImportError'
 
 const logger = loggerService.withContext('SkillInstaller')
 

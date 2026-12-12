@@ -6123,6 +6123,7 @@
   "settings.plugins.diagnosticsTitle": "Uyarılar",
   "settings.plugins.emptyDescription": "Şu anda kayıtlı eklenti yok.",
   "settings.plugins.emptyTitle": "Eklenti Yok",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "Yetenekler",
   "settings.plugins.infoCategory": "Kategori",
   "settings.plugins.infoDeveloper": "Geliştirici",

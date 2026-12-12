@@ -442,4 +442,133 @@ describe('parsePluginPackage', () => {
     expect(parsed.rejectedMcpServerKeys).toEqual(['escapingSibling', 'symlinkEscapingSibling'])
     expect(parsed.diagnostics.filter((d) => d.code === 'MCP_UNSAFE_CONFIG')).toHaveLength(2)
   })
+
+  it('parses single nested SKILL.md directories and multi-skill collections without plugin.json', async () => {
+    const nestedSingleRoot = makeTempDir('plugin-parser-nested-single-')
+    writeFile(
+      nestedSingleRoot,
+      'skills/solo/SKILL.md',
+      '---\nname: solo-skill\ndescription: Nested single skill\nversion: 1.4.0\n---\n# Solo\n'
+    )
+
+    const singleParsed = await parsePluginPackage(nestedSingleRoot, {
+      pluginIdOverride: 'skill-solo-custom',
+      displayNameOverride: 'Solo Display'
+    })
+    expect(singleParsed.manifestSource).toBe('SKILL.md')
+    expect(singleParsed.id).toBe('skill-solo-custom')
+    expect(singleParsed.display.displayName).toBe('Solo Display')
+    expect(singleParsed.skills).toHaveLength(1)
+    expect(singleParsed.skills[0]).toMatchObject({
+      id: 'skill-solo-custom',
+      relativeDir: 'skills/solo'
+    })
+
+    const collectionRoot = makeTempDir('plugin-parser-multi-skills-')
+    const escapedSkillDir = makeTempDir('plugin-parser-collection-escape-')
+    writeFile(escapedSkillDir, 'SKILL.md', '---\nname: escaped-skill\ndescription: outside\n---\n# Escaped\n')
+    writeFile(collectionRoot, 'skills/one/SKILL.md', '---\nname: Skill One\ndescription: First\n---\n# One\n')
+    writeFile(collectionRoot, 'skills/two/SKILL.md', '---\nname: Skill Two\ndescription: Second\n---\n# Two\n')
+    writeFile(
+      collectionRoot,
+      'nested/中文技能/SKILL.md',
+      '---\nname: 中文技能\ndescription: Unicode fallback\n---\n# CJK\n'
+    )
+    fs.symlinkSync(escapedSkillDir, path.join(collectionRoot, 'skills/escaped'), 'dir')
+
+    const parsed = await parsePluginPackage(collectionRoot, { fallbackName: 'Skill Bundle' })
+    expect(parsed.manifestSource).toBe('skills-collection')
+    expect(parsed.id).toBe('skill-bundle')
+    expect(parsed.skills).toHaveLength(3)
+    const ids = parsed.skills.map((s) => s.id)
+    expect(new Set(ids).size).toBe(3)
+    expect(ids).toEqual(expect.arrayContaining(['one', 'two']))
+    expect(ids.some((skillId) => /^s-[a-f0-9]+$/.test(skillId))).toBe(true)
+    expect(parsed.diagnostics).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'SKILL_PATH_ESCAPES_PACKAGE' })])
+    )
+  })
+
+  it('ignores stray metadata-only plugin.json when parseMode is skills-only', async () => {
+    const root = makeTempDir('plugin-parser-skills-only-')
+    writeFile(root, 'plugin.json', JSON.stringify({ name: 'stray-plugin', version: '9.9.9', description: 'Stray' }))
+    writeFile(root, 'SKILL.md', '---\nname: solo-skill\ndescription: Root skill\nversion: 1.2.3\n---\n# Solo\n')
+
+    const autoParsed = await parsePluginPackage(root, { pluginIdOverride: 'skill-local-abc' })
+    expect(autoParsed.id).toBe('stray-plugin')
+    expect(autoParsed.skills).toEqual([])
+
+    const skillsOnlyParsed = await parsePluginPackage(root, {
+      parseMode: 'skills-only',
+      pluginIdOverride: 'skill-local-abc'
+    })
+    expect(skillsOnlyParsed.id).toBe('skill-local-abc')
+    expect(skillsOnlyParsed.manifestSource).toBe('SKILL.md')
+    expect(skillsOnlyParsed.mcpServers).toEqual([])
+    expect(skillsOnlyParsed.skills).toHaveLength(1)
+    expect(skillsOnlyParsed.skills[0]).toMatchObject({
+      id: 'skill-local-abc',
+      name: 'solo-skill',
+      relativeDir: '.'
+    })
+  })
+
+  it.each(['mcp.json', '.mcp.json', 'mcp_config.json'] as const)(
+    'discovers standalone %s packages in auto parseMode while ignoring them in skills-only mode',
+    async (filename) => {
+      const root = makeTempDir('plugin-parser-standalone-mcp-')
+      writeFile(
+        root,
+        filename,
+        JSON.stringify({
+          mcpServers: {
+            standalone: {
+              command: 'npx',
+              args: ['-y', '@example/server']
+            }
+          }
+        })
+      )
+
+      const autoParsed = await parsePluginPackage(root, { fallbackName: 'Standalone Bundle' })
+      expect(autoParsed.manifestSource).toBe(filename)
+      expect(autoParsed.id).toBe('standalone-bundle')
+      expect(autoParsed.skills).toEqual([])
+      expect(autoParsed.mcpServers).toHaveLength(1)
+      expect(autoParsed.mcpServers[0]).toMatchObject({
+        key: 'standalone',
+        command: 'npx',
+        args: ['-y', '@example/server'],
+        relativeDir: '.'
+      })
+
+      await expect(
+        parsePluginPackage(root, { parseMode: 'skills-only', fallbackName: 'Standalone Bundle' })
+      ).rejects.toThrow(/Package does not contain SKILL\.md/)
+    }
+  )
+
+  it('includes mcp.json servers alongside SKILL.md when parseMode is auto', async () => {
+    const root = makeTempDir('plugin-parser-mixed-skill-mcp-')
+    writeFile(root, 'SKILL.md', '---\nname: mixed-skill\ndescription: Mixed package\n---\n# Mixed\n')
+    writeFile(
+      root,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: {
+          helper: {
+            command: 'node',
+            args: ['helper.js']
+          }
+        }
+      })
+    )
+    writeFile(root, 'helper.js', 'console.log("ok")')
+
+    const parsed = await parsePluginPackage(root)
+    expect(parsed.manifestSource).toBe('SKILL.md')
+    expect(parsed.skills).toHaveLength(1)
+    expect(parsed.mcpServers).toHaveLength(1)
+    expect(parsed.mcpServers[0]).toMatchObject({ key: 'helper', relativeDir: '.' })
+  })
 })

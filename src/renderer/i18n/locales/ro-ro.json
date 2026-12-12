@@ -6127,6 +6127,7 @@
   "settings.plugins.diagnosticsTitle": "Avertismente",
   "settings.plugins.emptyDescription": "Nu există pluginuri înregistrate momentan.",
   "settings.plugins.emptyTitle": "Fără pluginuri",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "Capabilități",
   "settings.plugins.infoCategory": "Categorie",
   "settings.plugins.infoDeveloper": "Dezvoltator",

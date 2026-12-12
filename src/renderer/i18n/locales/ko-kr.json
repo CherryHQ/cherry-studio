@@ -6123,6 +6123,7 @@
   "settings.plugins.diagnosticsTitle": "경고",
   "settings.plugins.emptyDescription": "현재 등록된 플러그인이 없습니다.",
   "settings.plugins.emptyTitle": "플러그인 없음",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "기능",
   "settings.plugins.infoCategory": "카테고리",
   "settings.plugins.infoDeveloper": "개발자",

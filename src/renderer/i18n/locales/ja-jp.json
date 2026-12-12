@@ -6123,6 +6123,7 @@
   "settings.plugins.diagnosticsTitle": "警告",
   "settings.plugins.emptyDescription": "登録されているプラグインはありません。",
   "settings.plugins.emptyTitle": "プラグインなし",
+  "settings.plugins.filter.mcp": "MCP",
   "settings.plugins.infoCapabilities": "機能",
   "settings.plugins.infoCategory": "カテゴリ",
   "settings.plugins.infoDeveloper": "開発元",

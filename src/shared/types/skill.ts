@@ -146,6 +146,7 @@ export const InstalledSkillSchema = z.object({
   source: z.string(),
   sourceUrl: z.string().nullable(),
   sourcePluginId: z.string().nullable().optional(),
+  sourcePluginSkillPath: z.string().nullable().optional(),
   namespace: z.string().nullable(),
   author: z.string().nullable(),
   version: z.string().nullable(),

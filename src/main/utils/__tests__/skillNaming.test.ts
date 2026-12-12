@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { normalizeFolderKey, sanitizeFolderName } from '../skillPaths'
+import { normalizeFolderKey, resolvePluginSkillFolderName, sanitizeFolderName } from '../skillNaming'
 
-describe('skillPaths', () => {
+describe('skillNaming', () => {
   describe('sanitizeFolderName', () => {
     it('preserves existing ASCII folder names and replaces unsafe characters with underscores', () => {
       expect(sanitizeFolderName('find-skills')).toBe('find-skills')
@@ -68,6 +68,14 @@ describe('skillPaths', () => {
     it('folds both case and Unicode composition so NFD and NFC names match', () => {
       expect(normalizeFolderKey('Cafe\u0301')).toBe(normalizeFolderKey('CAF\u00c9'))
       expect(normalizeFolderKey('剪口播')).toBe('剪口播')
+    })
+  })
+
+  describe('resolvePluginSkillFolderName', () => {
+    it('uses bare pluginId when matching and scopes nested skill folders with pluginId--', () => {
+      expect(resolvePluginSkillFolderName('writer', 'writer')).toBe('writer')
+      expect(resolvePluginSkillFolderName('acme-tools', 'lint')).toBe('acme-tools--lint')
+      expect(resolvePluginSkillFolderName('acme-tools', 'foo.bar')).toBe('acme-tools--foo_bar')
     })
   })
 })

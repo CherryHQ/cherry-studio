@@ -72,7 +72,7 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
     () =>
       new Map(
         installed.skills
-          .filter((skill) => skill.source === 'marketplace')
+          .filter((skill) => skill.source === 'marketplace' || Boolean(skill.sourcePluginId))
           .flatMap((skill) => (skill.sourceUrl ? [[skillInstallIdentity(skill.sourceUrl), skill] as const] : []))
       ),
     [installed.skills]
@@ -92,7 +92,7 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
             })
         return members.flatMap((member) => {
           const local = installedSources.get(skillInstallIdentity(subscriptionMemberSource(skill, member.path)))
-          return local ? [{ ...member, skillId: local.id }] : []
+          return local ? [{ ...member, skillId: local.id, sourcePluginId: local.sourcePluginId ?? null }] : []
         })
       }
       return (
@@ -109,7 +109,9 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
             })
       ).flatMap((member) => {
         const local = installedSources.get(marketplaceSkillSource(skill.id, member.path))
-        return local?.namespace === marketplaceSkillNamespace(skill.id) ? [{ ...member, skillId: local.id }] : []
+        return local?.namespace === marketplaceSkillNamespace(skill.id)
+          ? [{ ...member, skillId: local.id, sourcePluginId: local.sourcePluginId ?? null }]
+          : []
       })
     },
     [installedSources]
@@ -175,8 +177,16 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
         }
 
         const failed: MarketplaceInstallResult['failed'] = []
+        const uninstalledPlugins = new Set<string>()
         for (const member of installedMembers(skill)) {
           try {
+            if (member.sourcePluginId) {
+              if (!uninstalledPlugins.has(member.sourcePluginId)) {
+                uninstalledPlugins.add(member.sourcePluginId)
+                await ipcApi.request('plugin.uninstall', { pluginId: member.sourcePluginId })
+              }
+              continue
+            }
             const result = await ipcApi.request('skill.uninstall', { skillId: member.skillId })
             if (!result.success) throw result.error
           } catch (error) {

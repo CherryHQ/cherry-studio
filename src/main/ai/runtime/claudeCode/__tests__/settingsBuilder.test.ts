@@ -1004,6 +1004,44 @@ describe('buildClaudeCodeSessionSettings', () => {
       await expect(decide(tool, path.join(mirrored, 'reference.md'))).resolves.toBe('ask')
     })
 
+    it('keeps enabled plugin-owned skills discoverable without granting write access to package directories', async () => {
+      const packagesRoot = path.join(root, 'packages')
+      const packageSkillDir = path.join(packagesRoot, 'acme-tools', 'skills', 'lint')
+      await mkdir(packageSkillDir, { recursive: true })
+      await writeFile(path.join(packageSkillDir, 'SKILL.md'), '# Lint')
+      mocks.applicationGetPath.mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'feature.agents.skills'
+            ? library
+            : key === 'feature.agents.claude.skills'
+              ? mirror
+              : key === 'feature.plugins.packages'
+                ? packagesRoot
+                : `/app/${key}`
+        return filename ? path.join(base, filename) : base
+      })
+      mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { permission_mode: 'bypassPermissions' } })
+      mocks.listSkills.mockResolvedValue([
+        {
+          folderName: 'acme-tools--lint',
+          isEnabled: true,
+          source: 'plugin',
+          sourcePluginId: 'acme-tools',
+          sourcePluginSkillPath: 'skills/lint'
+        }
+      ])
+
+      const settings = await build()
+      const options = createClaudeCodeQueryOptions({ modelId: 'claude-sonnet', settings })
+      const decide = fileDecision(settings)
+
+      expect(options.skills).toEqual(['acme-tools--lint'])
+      expect(options.additionalDirectories).toEqual([path.join('/app/feature.agents.data', 'agent-1')])
+      expect(JSON.stringify(settings.systemPrompt)).not.toContain('Managed Skill Directories')
+      await expect(decide('Write', path.join(packageSkillDir, 'SKILL.md'))).resolves.toBe('ask')
+      await expect(decide('Edit', path.join(packageSkillDir, 'SKILL.md'))).resolves.toBe('ask')
+    })
+
     it('does not add host skill folders for sealed agents', async () => {
       mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), configuration: { builtin_role: 'support' } })
       const settings = await build()

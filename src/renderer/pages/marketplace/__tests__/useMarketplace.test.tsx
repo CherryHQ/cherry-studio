@@ -1,11 +1,14 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
+import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import type { MarketplaceSkill, MarketplaceSkillPage } from '@shared/types/skillMarketplace'
+import { marketplaceSkillSource } from '@shared/utils/cherrySkillMarketplace'
 
 import { useMarketplace } from '../useMarketplace'
 
@@ -40,6 +43,7 @@ function wrapper({ children }: { children: ReactNode }) {
 
 beforeEach(() => {
   MockUseCacheUtils.resetMocks()
+  MockUseDataApiUtils.resetMocks()
   vi.mocked(ipcApi.request).mockReset()
 })
 afterEach(cleanup)
@@ -117,4 +121,111 @@ it('keeps a subscription catalog separate from the persisted curated catalog', a
   expect(result.current.catalog.data).not.toEqual([skill])
   await waitFor(() => expect(result.current.catalog.data).toEqual([subscribed]))
   expect(MockUseCacheUtils.getPersistCacheValue(cacheKey)).toEqual([skill])
+})
+
+it('matches plugin-installed skills by sourcePluginId and uninstalls distinct owning plugins via plugin.uninstall while preserving legacy skill.uninstall', async () => {
+  const bundleSkill: MarketplaceSkill = {
+    ...skill,
+    id: 'bundle',
+    name: { en: 'Bundle', zh: null },
+    isCollection: true,
+    membersKnown: true,
+    members: [
+      { path: 'alpha', name: 'Alpha' },
+      { path: 'beta', name: 'Beta' }
+    ]
+  }
+  const legacySkill: MarketplaceSkill = {
+    ...skill,
+    id: 'legacy-pack',
+    name: { en: 'Legacy', zh: null }
+  }
+  MockUseCacheUtils.setPersistCacheValue(cacheKey, [bundleSkill, legacySkill])
+
+  const installedRows: InstalledSkill[] = [
+    {
+      id: 'skill-alpha',
+      name: 'Alpha',
+      description: null,
+      folderName: 'cherryin-bundle--alpha',
+      source: 'plugin',
+      sourceUrl: marketplaceSkillSource('bundle', 'alpha'),
+      sourcePluginId: 'cherryin-bundle',
+      namespace: 'cherryin:bundle',
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: 'h1',
+      isGlobalEnabled: false,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    },
+    {
+      id: 'skill-beta',
+      name: 'Beta',
+      description: null,
+      folderName: 'cherryin-bundle--beta',
+      source: 'plugin',
+      sourceUrl: marketplaceSkillSource('bundle', 'beta'),
+      sourcePluginId: 'cherryin-bundle',
+      namespace: 'cherryin:bundle',
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: 'h2',
+      isGlobalEnabled: false,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    },
+    {
+      id: 'skill-legacy',
+      name: 'Legacy',
+      description: null,
+      folderName: 'legacy-pack',
+      source: 'marketplace',
+      sourceUrl: marketplaceSkillSource('legacy-pack', ''),
+      sourcePluginId: null,
+      namespace: 'cherryin:legacy-pack',
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: 'h3',
+      isGlobalEnabled: false,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    }
+  ]
+  MockUseDataApiUtils.mockQueryData('/skills', installedRows)
+
+  vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+    if (route === 'skill.marketplace.list') {
+      return {
+        items: [bundleSkill, legacySkill],
+        pagination: { offset: 0, limit: 100, total: 2, hasMore: false }
+      }
+    }
+    if (route === 'plugin.uninstall') return undefined
+    if (route === 'skill.uninstall') return { success: true, data: undefined }
+    return undefined
+  })
+
+  const { result } = renderHook(() => useMarketplace(null, false), { wrapper })
+  expect(result.current.installedMembers(bundleSkill)).toHaveLength(2)
+  expect(result.current.installedMembers(legacySkill)).toHaveLength(1)
+
+  await act(async () => {
+    expect(await result.current.mutateSkill(bundleSkill, 'uninstall')).toBe(true)
+    expect(await result.current.mutateSkill(legacySkill, 'uninstall')).toBe(true)
+  })
+
+  const pluginUninstallCalls = vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'plugin.uninstall')
+  const skillUninstallCalls = vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'skill.uninstall')
+  expect(pluginUninstallCalls).toEqual([['plugin.uninstall', { pluginId: 'cherryin-bundle' }]])
+  expect(skillUninstallCalls).toEqual([['skill.uninstall', { skillId: 'skill-legacy' }]])
 })
