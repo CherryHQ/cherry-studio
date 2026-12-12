@@ -1,6 +1,7 @@
 import type { ProxyConfig } from 'electron'
 import { app, session } from 'electron'
 import { getSystemProxy } from 'os-proxy-config'
+import type { Dispatcher } from 'undici'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -9,8 +10,10 @@ import { BaseService, type Disposable, Injectable, Phase, ServicePhase } from '@
 import type { ProxyMode, UnifiedPreferenceKeyType } from '@shared/data/preference/preferenceTypes'
 import { WEBVIEW_SECURITY_PARTITIONS } from '@shared/utils/webviewSecurity'
 
+import { createScopedProxyDispatcher, type ScopedDispatcherOptions } from './NodeProxyBackend'
 import { NodeProxyController } from './NodeProxyController'
-import { normalizeProxyEndpoint } from './proxyRouting'
+import { normalizeProxyBypassRules } from './proxyEnv'
+import { normalizeProxyEndpoint, type ProxyEndpoint } from './proxyRouting'
 
 const logger = loggerService.withContext('ProxyService')
 
@@ -149,6 +152,9 @@ export class ProxyService extends BaseService {
   private desiredKey: string | null = null
   private systemProxyReadFailed = false
   private nodeProxyController: NodeProxyController | null = null
+  private activeProxyEndpoint: ProxyEndpoint | null = null
+  private activeBypassRules: string[] = []
+  private activeUpstreamProxyUrl: string | undefined
   private proxyTestQueue: Promise<void> = Promise.resolve()
 
   // Latest-wins reconciler: rapid proxy-preference toggles (or system-proxy changes) collapse
@@ -168,6 +174,25 @@ export class ProxyService extends BaseService {
    */
   get appliedProxyKey(): string | null {
     return this.appliedKey
+  }
+
+  /**
+   * Builds an isolated `SelectiveDispatcher` honoring the active proxy, bypass rules,
+   * optional `connect.lookup` on direct sockets, and strict TLS custom CA trust policy.
+   */
+  createScopedDispatcher(options?: ScopedDispatcherOptions): Dispatcher {
+    return createScopedProxyDispatcher({
+      endpoint: this.activeProxyEndpoint,
+      bypassRules: this.activeBypassRules,
+      options,
+      logger
+    })
+  }
+
+  /** Resolves the active upstream proxy URL (after any in-flight proxy apply settles) for Bucket 2..k. */
+  async resolveActiveUpstreamProxyUrl(): Promise<string | undefined> {
+    await this.proxyReconciler.flush()
+    return this.activeUpstreamProxyUrl
   }
 
   /** Read-only view of intent vs. what is in effect, for diagnostics. */
@@ -328,13 +353,28 @@ export class ProxyService extends BaseService {
   }
 
   private async setGlobalProxy(config: ProxyConfig): Promise<void> {
+    const proxyRules = config.mode === 'direct' ? undefined : config.proxyRules
     await this.getNodeProxyController().configure({
-      proxyRules: config.mode === 'direct' ? undefined : config.proxyRules,
+      proxyRules,
       // Verbatim: the Node matcher consumes `<-loopback>` with Chromium's later-rules-override
       // ordering, so the session and Node stacks derive their loopback policy from this one
       // rule string.
       proxyBypassRules: config.proxyBypassRules
     })
+
+    const trimmedUrl = proxyRules?.trim()
+    const normalizedBypassRules = normalizeProxyBypassRules(config.proxyBypassRules)
+    const loopbackEscape = normalizedBypassRules.some((rule) => rule.toLowerCase() === '<-loopback>')
+    if (trimmedUrl && !loopbackEscape) {
+      for (const hostname of ['localhost', '127.0.0.1', '::1', '[::1]']) {
+        if (!normalizedBypassRules.includes(hostname)) normalizedBypassRules.push(hostname)
+      }
+    }
+    const endpoint = normalizeProxyEndpoint(trimmedUrl)
+    this.activeProxyEndpoint = endpoint
+    this.activeBypassRules = normalizedBypassRules
+    this.activeUpstreamProxyUrl = endpoint ? trimmedUrl : undefined
+
     await this.setSessionsProxy(config)
   }
 
