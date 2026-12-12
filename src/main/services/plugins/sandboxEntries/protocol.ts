@@ -76,8 +76,45 @@ export interface PluginActivateParams {
   readonly resourceLimits?: WorkerResourceLimits
 }
 
+export interface RegisteredHookTap {
+  readonly tapId: string
+  readonly tokenId: string
+}
+
 export interface PluginActivateResult {
   readonly hookTokenIds: readonly string[]
+  readonly hookTaps?: readonly RegisteredHookTap[]
+}
+
+export interface CapabilitySuccessEnvelope {
+  readonly __capEnvelope: true
+  readonly ok: true
+  readonly data: unknown
+}
+
+export interface CapabilityErrorEnvelope {
+  readonly __capEnvelope: true
+  readonly ok: false
+  readonly error: SerializedPluginError
+}
+
+export type CapabilityResponseEnvelope = CapabilitySuccessEnvelope | CapabilityErrorEnvelope
+
+export interface StreamErrorFrame {
+  readonly type: 'error'
+  readonly error: SerializedPluginError
+}
+
+export function isCapabilityEnvelope(value: unknown): value is CapabilityResponseEnvelope {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const rec = value as Record<string, unknown>
+  return rec.__capEnvelope === true && typeof rec.ok === 'boolean'
+}
+
+export function isStreamErrorFrame(value: unknown): value is StreamErrorFrame {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const rec = value as Record<string, unknown>
+  return rec.type === 'error' && typeof rec.error === 'object' && rec.error !== null && !Array.isArray(rec.error)
 }
 
 export type PluginDeactivateReason = 'disable' | 'update' | 'uninstall' | 'reclaim' | 'shutdown'
@@ -115,7 +152,8 @@ export interface PluginHookInvokeParams {
   readonly pluginId: string
   readonly generation: number
   readonly tokenId: string
-  readonly input: unknown
+  readonly tapId?: string
+  readonly input?: unknown
   readonly requestId?: string
 }
 

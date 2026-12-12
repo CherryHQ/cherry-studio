@@ -9,6 +9,7 @@ import type { JsonObject, JsonValue, RpcPeer } from '@cherrystudio/sandbox/types
 
 import { PortRpcClient, PortRpcError } from './portRpc'
 import {
+  isStreamErrorFrame,
   type PluginActivateParams,
   type PluginDeactivateParams,
   type PluginHookInvokeParams,
@@ -21,6 +22,7 @@ import {
 
 const ALLOWED_WORKER_ENV_KEYS = ['NODE_ENV', 'TZ', 'LANG', 'LC_ALL', 'LC_CTYPE'] as const
 const DEFAULT_DEACTIVATE_GRACE_MS = 2000
+const MAX_WORKER_STDOUT_LINE_BYTES = 4096
 
 interface WorkerEntry {
   readonly key: string
@@ -73,6 +75,62 @@ function workerKey(pluginId: string, generation: number): string {
   return `${pluginId}:${generation}`
 }
 
+function toSerializedStreamError(err: unknown, signal: AbortSignal) {
+  if (err instanceof PluginError) return err.toJSON()
+  if (err instanceof PortRpcError) {
+    return {
+      code: String(err.code),
+      message: err.message,
+      ...(err.outcome !== undefined ? { outcome: err.outcome } : {}),
+      ...(err.data !== undefined ? { data: err.data } : {})
+    }
+  }
+  if (signal.aborted) {
+    return new PluginError(PluginErrorCode.CANCELLED, 'Stream was cancelled', { outcome: 'unknown' }).toJSON()
+  }
+  return new PluginError(PluginErrorCode.INTERNAL, err instanceof Error ? err.message : String(err), {
+    outcome: 'response-received'
+  }).toJSON()
+}
+
+async function pumpUpstreamWithFailureWake<T>(
+  stream: {
+    readonly done: Promise<T>
+    cancel(): void
+    [Symbol.asyncIterator](): AsyncIterator<unknown>
+  },
+  onChunk: (chunk: unknown) => Promise<void>,
+  signal: AbortSignal
+): Promise<T> {
+  let rejectFailure!: (err: unknown) => void
+  const failureRace = new Promise<never>((_resolve, reject) => {
+    rejectFailure = reject
+  })
+  // Guard standalone rejection before async consumption starts.
+  void failureRace.catch(() => undefined)
+  void stream.done.catch((err) => rejectFailure(err))
+
+  const onAbort = () => {
+    stream.cancel()
+    rejectFailure(new PluginError(PluginErrorCode.CANCELLED, 'Stream cancelled', { outcome: 'unknown' }))
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+
+  try {
+    const iter = stream[Symbol.asyncIterator]()
+    for (;;) {
+      const next = await Promise.race([iter.next(), failureRace])
+      if (next.done) break
+      await Promise.race([onChunk(next.value), failureRace])
+    }
+    return await stream.done
+  } catch (err) {
+    stream.cancel()
+    throw err
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
+}
 function validatePluginAndGeneration(params: JsonObject): { pluginId: string; generation: number } {
   const pluginId = typeof params.pluginId === 'string' ? params.pluginId : ''
   assertValidPluginId(pluginId)
@@ -81,6 +139,56 @@ function validatePluginAndGeneration(params: JsonObject): { pluginId: string; ge
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Expected positive safe integer generation')
   }
   return { pluginId, generation }
+}
+
+function forwardWorkerStdout(
+  worker: Worker,
+  pluginId: string,
+  generation: number,
+  peer: RpcPeer,
+  isStopped: () => boolean
+): void {
+  const stdout = worker.stdout
+  if (!stdout) return
+
+  let buffer = ''
+  const emitLine = (line: string) => {
+    if (!line || isStopped()) return
+    const bounded =
+      line.length > MAX_WORKER_STDOUT_LINE_BYTES ? `${line.slice(0, MAX_WORKER_STDOUT_LINE_BYTES)}…` : line
+    void peer
+      .notify(STDIO_RPC_METHODS.PLUGIN_LOG, {
+        __caller: { pluginId, generation },
+        level: 'info',
+        message: bounded,
+        meta: { stream: 'stdout' }
+      })
+      .catch(() => undefined)
+  }
+
+  stdout.setEncoding('utf8')
+  stdout.on('data', (chunk: string) => {
+    if (isStopped()) return
+    buffer += chunk
+    if (buffer.length > MAX_WORKER_STDOUT_LINE_BYTES * 4) {
+      const slice = buffer.slice(0, MAX_WORKER_STDOUT_LINE_BYTES)
+      buffer = ''
+      emitLine(slice)
+      return
+    }
+    const lines = buffer.split(/\r?\n/)
+    buffer = lines.pop() ?? ''
+    for (const line of lines) {
+      emitLine(line)
+    }
+  })
+  stdout.on('end', () => {
+    if (buffer.length > 0) {
+      const tail = buffer
+      buffer = ''
+      emitLine(tail)
+    }
+  })
 }
 
 async function waitWithTimeout(promise: Promise<unknown>, timeoutMs: number): Promise<boolean> {
@@ -204,6 +312,7 @@ function configureSupervisorPeer(
     const worker = new Worker(workerBootstrapPath, {
       workerData: bootstrapData,
       transferList: [port2],
+      stdout: true,
       ...(params.resourceLimits ? { resourceLimits: params.resourceLimits } : {}),
       env: buildSafeWorkerEnv()
     })
@@ -225,6 +334,7 @@ function configureSupervisorPeer(
     }
 
     activeWorkers.set(key, entry)
+    forwardWorkerStdout(worker, pluginId, generation, peer, () => entry.deactivating || isShuttingDown())
 
     worker.on('error', (err) => {
       handleWorkerCrash(entry, err instanceof Error ? err.message : String(err))
@@ -250,10 +360,16 @@ function configureSupervisorPeer(
         __caller: { pluginId: entry.pluginId, generation: entry.generation }
       }
       const upstream = peer.requestStream(method, stamped, { signal: capSignal })
-      for await (const chunk of upstream) {
-        await sink.push(chunk)
-      }
-      return await upstream.done
+      return await pumpUpstreamWithFailureWake(
+        upstream,
+        async (chunk) => {
+          if (isStreamErrorFrame(chunk)) {
+            throw PluginError.fromJSON(chunk.error)
+          }
+          await sink.push(chunk)
+        },
+        capSignal
+      )
     })
 
     portRpc.on(STDIO_RPC_METHODS.PLUGIN_LOG, (logParams) => {
@@ -302,14 +418,16 @@ function configureSupervisorPeer(
       typeof params.graceMs === 'number' && Number.isFinite(params.graceMs) && params.graceMs > 0
         ? params.graceMs
         : DEFAULT_DEACTIVATE_GRACE_MS
+    const deadline = Date.now() + graceMs
 
     try {
       await entry.portRpc.request(
         WORKER_RPC_METHODS.DISPOSE,
         { reason: params.reason ?? 'disable' },
-        { timeoutMs: graceMs }
+        { timeoutMs: Math.max(50, deadline - Date.now()) }
       )
-      const exitedGracefully = await waitWithTimeout(entry.exitPromise, graceMs)
+      const remainingExitMs = Math.max(0, deadline - Date.now())
+      const exitedGracefully = await waitWithTimeout(entry.exitPromise, remainingExitMs)
       if (!exitedGracefully) {
         await entry.worker.terminate().catch(() => undefined)
       }
@@ -340,7 +458,7 @@ function configureSupervisorPeer(
         WORKER_RPC_METHODS.RPC_CALL,
         {
           path: Array.isArray(params.path) ? params.path : [],
-          input: params.input,
+          ...('input' in params ? { input: params.input } : {}),
           ...(params.requestId !== undefined ? { requestId: params.requestId } : {}),
           ...(params.idempotencyKey !== undefined ? { idempotencyKey: params.idempotencyKey } : {})
         },
@@ -368,26 +486,38 @@ function configureSupervisorPeer(
     const { pluginId, generation } = validatePluginAndGeneration(rawParams)
     const entry = activeWorkers.get(workerKey(pluginId, generation))
     if (!entry) {
-      throw new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin worker "${pluginId}:${generation}" is not active`, {
-        outcome: 'not-dispatched'
-      })
+      await sink.push({
+        type: 'error',
+        error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin worker "${pluginId}:${generation}" is not active`, {
+          outcome: 'not-dispatched'
+        }).toJSON()
+      } as unknown as JsonValue)
+      return null
     }
 
     const stream = entry.portRpc.requestStream(
       WORKER_RPC_METHODS.RPC_STREAM,
       {
         path: Array.isArray(params.path) ? params.path : [],
-        input: params.input,
+        ...('input' in params ? { input: params.input } : {}),
         ...(params.requestId !== undefined ? { requestId: params.requestId } : {}),
         ...(params.idempotencyKey !== undefined ? { idempotencyKey: params.idempotencyKey } : {})
       },
       { signal }
     )
-    for await (const chunk of stream) {
-      await sink.push(chunk as JsonValue)
+    try {
+      const result = await pumpUpstreamWithFailureWake(
+        stream,
+        async (chunk) => {
+          await sink.push(chunk as JsonValue)
+        },
+        signal
+      )
+      return (result ?? null) as JsonValue
+    } catch (err) {
+      await sink.push({ type: 'error', error: toSerializedStreamError(err, signal) } as unknown as JsonValue)
+      return null
     }
-    const result = await stream.done
-    return (result ?? null) as JsonValue
   })
 
   peer.handle(STDIO_RPC_METHODS.PLUGIN_HOOK_INVOKE, async (rawParams, signal) => {
@@ -408,7 +538,8 @@ function configureSupervisorPeer(
         WORKER_RPC_METHODS.HOOK_INVOKE,
         {
           tokenId: typeof params.tokenId === 'string' ? params.tokenId : '',
-          input: params.input,
+          ...(typeof params.tapId === 'string' ? { tapId: params.tapId } : {}),
+          ...('input' in params ? { input: params.input } : {}),
           ...(params.requestId !== undefined ? { requestId: params.requestId } : {})
         },
         { signal }

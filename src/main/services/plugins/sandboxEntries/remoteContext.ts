@@ -12,7 +12,9 @@ import {
 } from '@cherrystudio/plugin-sdk/server'
 
 import { type PortRpcClient, PortRpcError } from './portRpc'
-import { STDIO_RPC_METHODS } from './protocol'
+import { isCapabilityEnvelope, isStreamErrorFrame, type RegisteredHookTap, STDIO_RPC_METHODS } from './protocol'
+
+const MAX_FETCH_REQUEST_BODY_BYTES = 1024 * 1024 // 1 MiB matching PluginNetworkBroker
 
 export interface AsyncPluginCacheHandle {
   get<T = unknown>(key: string): Promise<T | undefined>
@@ -90,8 +92,10 @@ export interface RemotePluginContextRuntime {
   readonly context: RemoteServerPluginContext
   readonly rpcRouters: PluginRpcRouterRegistry
   readonly hookMap: Map<string, HookHandler<unknown, unknown>[]>
+  readonly hookTaps: Map<string, { readonly tokenId: string; readonly handler: HookHandler<unknown, unknown> }>
   readonly fetchShim: (input: string | URL | Request, init?: RemoteFetchInit) => Promise<Response>
   getHookTokenIds(): string[]
+  getHookTaps(): readonly RegisteredHookTap[]
   isDisposed(): boolean
   dispose(): Promise<void>
 }
@@ -139,8 +143,78 @@ export function normalizeWorkerError(err: unknown, signal?: AbortSignal): Plugin
   return toPluginError(err, signal)
 }
 
-function isNullBodyStatus(status: number): boolean {
-  return status === 204 || status === 205 || status === 304
+function isNullBodyResponse(method: string, status: number): boolean {
+  return method === 'HEAD' || status === 204 || status === 205 || status === 304
+}
+
+interface EncodedBinaryBody {
+  readonly bodyEncoding: 'base64'
+  readonly body: string
+}
+
+function assertUploadWithinCap(byteLength: number): void {
+  if (byteLength > MAX_FETCH_REQUEST_BODY_BYTES) {
+    throw new PluginError(
+      PluginErrorCode.QUOTA_EXCEEDED,
+      `Request body exceeds ${MAX_FETCH_REQUEST_BODY_BYTES} byte limit`,
+      { outcome: 'not-dispatched' }
+    )
+  }
+}
+
+function encodeBinaryBody(bytes: Uint8Array): EncodedBinaryBody {
+  assertUploadWithinCap(bytes.byteLength)
+  return {
+    bodyEncoding: 'base64',
+    body: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
+  }
+}
+
+async function readBoundedReadableStream(
+  stream: ReadableStream<Uint8Array>,
+  signal?: AbortSignal
+): Promise<Uint8Array> {
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  const cancelReader = () => {
+    void reader.cancel().catch(() => undefined)
+  }
+  signal?.addEventListener('abort', cancelReader, { once: true })
+
+  try {
+    for (;;) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => undefined)
+        throw new PluginError(PluginErrorCode.CANCELLED, 'Request upload aborted', { outcome: 'not-dispatched' })
+      }
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value) {
+        total += value.byteLength
+        if (total > MAX_FETCH_REQUEST_BODY_BYTES) {
+          await reader.cancel().catch(() => undefined)
+          throw new PluginError(
+            PluginErrorCode.QUOTA_EXCEEDED,
+            `Request body exceeds ${MAX_FETCH_REQUEST_BODY_BYTES} byte limit`,
+            { outcome: 'not-dispatched' }
+          )
+        }
+        chunks.push(new Uint8Array(value))
+      }
+    }
+  } finally {
+    signal?.removeEventListener('abort', cancelReader)
+    reader.releaseLock()
+  }
+
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return merged
 }
 
 function serializeHeaders(input: HeadersInit | undefined, requestHeaders?: Headers): Record<string, string> {
@@ -161,52 +235,61 @@ function serializeHeaders(input: HeadersInit | undefined, requestHeaders?: Heade
 async function serializeBody(
   body: BodyInit | null | undefined,
   requestInput: Request | undefined,
-  method: string
-): Promise<Uint8Array | string | undefined> {
+  method: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal
+): Promise<EncodedBinaryBody | string | undefined> {
+  if (signal?.aborted) {
+    throw new PluginError(PluginErrorCode.CANCELLED, 'Request aborted before dispatch', { outcome: 'not-dispatched' })
+  }
   if (body === undefined) {
     if (requestInput && requestInput.body !== null && method !== 'GET' && method !== 'HEAD') {
-      return new Uint8Array(await requestInput.arrayBuffer())
+      const bytes = await readBoundedReadableStream(requestInput.body, signal)
+      return encodeBinaryBody(bytes)
     }
     return undefined
   }
   if (body === null) return undefined
-  if (typeof body === 'string') return body
-  if (body instanceof Uint8Array) {
-    if (body.byteOffset === 0 && body.byteLength === body.buffer.byteLength && body.buffer instanceof ArrayBuffer) {
-      return body
+  if (typeof body === 'string') {
+    assertUploadWithinCap(Buffer.byteLength(body, 'utf8'))
+    return body
+  }
+  if (typeof FormData !== 'undefined' && body instanceof FormData) {
+    // Normalize multipart boundary headers without exposing internal host Request transport.
+    const formMethod = method === 'GET' || method === 'HEAD' ? 'POST' : method
+    const normalizedReq = new Request('http://plugin-local.invalid/', {
+      method: formMethod,
+      headers,
+      body
+    })
+    const contentType = normalizedReq.headers.get('content-type')
+    if (contentType) {
+      headers['content-type'] = contentType
     }
-    return new Uint8Array(body)
+    const bytes = new Uint8Array(await normalizedReq.arrayBuffer())
+    return encodeBinaryBody(bytes)
+  }
+  if (body instanceof Uint8Array) {
+    return encodeBinaryBody(body)
   }
   if (body instanceof ArrayBuffer) {
-    return new Uint8Array(body)
+    return encodeBinaryBody(new Uint8Array(body))
   }
   if (ArrayBuffer.isView(body)) {
-    return new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength))
+    return encodeBinaryBody(new Uint8Array(body.buffer, body.byteOffset, body.byteLength))
   }
   if (body instanceof URLSearchParams) {
-    return body.toString()
+    const serialized = body.toString()
+    assertUploadWithinCap(Buffer.byteLength(serialized, 'utf8'))
+    return serialized
   }
   if (typeof (body as Blob).arrayBuffer === 'function') {
-    return new Uint8Array(await (body as Blob).arrayBuffer())
+    const blob = body as Blob
+    assertUploadWithinCap(blob.size)
+    return encodeBinaryBody(new Uint8Array(await blob.arrayBuffer()))
   }
-  const reader = (body as ReadableStream<Uint8Array>).getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (value) {
-      chunks.push(value)
-      total += value.byteLength
-    }
-  }
-  const merged = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    merged.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return merged
+  const bytes = await readBoundedReadableStream(body as ReadableStream<Uint8Array>, signal)
+  return encodeBinaryBody(bytes)
 }
 
 function toUint8Array(chunk: unknown): Uint8Array {
@@ -234,6 +317,8 @@ export function createRemotePluginContext(options: {
   const asyncCleanups: Array<() => void | Promise<void>> = []
   const rpcRouters = new PluginRpcRouterRegistry()
   const hookMap = new Map<string, HookHandler<unknown, unknown>[]>()
+  const hookTaps = new Map<string, { readonly tokenId: string; readonly handler: HookHandler<unknown, unknown> }>()
+  let nextTapSeq = 0
   let draining = false
   let disposed = false
 
@@ -255,7 +340,14 @@ export function createRemotePluginContext(options: {
   ): Promise<T> => {
     assertActive()
     try {
-      return (await portRpc.request(method, params, { signal })) as T
+      const raw = await portRpc.request(method, params, { signal })
+      if (isCapabilityEnvelope(raw)) {
+        if (!raw.ok) {
+          throw PluginError.fromJSON(raw.error)
+        }
+        return raw.data as T
+      }
+      return raw as T
     } catch (err) {
       throw toPluginError(err, signal)
     }
@@ -318,8 +410,13 @@ export function createRemotePluginContext(options: {
 
   const storage: RemotePluginStorageHandle = {
     kv: {
-      get: <T = unknown>(key: string) =>
-        callCapability<RemotePluginStoredRecord<T> | undefined>(STDIO_RPC_METHODS.CAP_STORAGE_KV_GET, { key }),
+      get: async <T = unknown>(key: string) => {
+        const res = await callCapability<RemotePluginStoredRecord<T> | null | undefined>(
+          STDIO_RPC_METHODS.CAP_STORAGE_KV_GET,
+          { key }
+        )
+        return res ?? undefined
+      },
       set: <T>(key: string, value: T) =>
         callCapability<{ readonly revision: number }>(STDIO_RPC_METHODS.CAP_STORAGE_KV_SET, { key, value }),
       delete: (key: string) => callCapability<void>(STDIO_RPC_METHODS.CAP_STORAGE_KV_DELETE, { key }),
@@ -330,13 +427,18 @@ export function createRemotePluginContext(options: {
         )
     },
     entity: {
-      get: <T = unknown>(entityType: string, entityId: string, namespace: string, key: string) =>
-        callCapability<RemotePluginStoredRecord<T> | undefined>(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_GET, {
-          entityType,
-          entityId,
-          namespace,
-          key
-        }),
+      get: async <T = unknown>(entityType: string, entityId: string, namespace: string, key: string) => {
+        const res = await callCapability<RemotePluginStoredRecord<T> | null | undefined>(
+          STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_GET,
+          {
+            entityType,
+            entityId,
+            namespace,
+            key
+          }
+        )
+        return res ?? undefined
+      },
       set: <T>(entityType: string, entityId: string, namespace: string, key: string, value: T) =>
         callCapability<{ readonly revision: number }>(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_SET, {
           entityType,
@@ -376,11 +478,16 @@ export function createRemotePluginContext(options: {
 
   const prepareFetchParams = async (input: string | URL | Request, init?: RemoteFetchInit) => {
     const requestInput = input instanceof Request ? input : undefined
+    const signal = init?.signal ?? requestInput?.signal
+    if (signal?.aborted) {
+      throw new PluginError(PluginErrorCode.CANCELLED, 'Fetch aborted before dispatch', {
+        outcome: 'not-dispatched'
+      })
+    }
     const url = requestInput ? requestInput.url : input instanceof URL ? input.toString() : String(input)
     const method = (init?.method ?? requestInput?.method ?? 'GET').toUpperCase()
     const headers = serializeHeaders(init?.headers, requestInput?.headers)
-    const body = await serializeBody(init?.body, requestInput, method)
-    const signal = init?.signal ?? requestInput?.signal
+    const body = await serializeBody(init?.body, requestInput, method, headers, signal)
     const connectionId = init?.connectionId
     const params: Record<string, unknown> = {
       url,
@@ -389,16 +496,16 @@ export function createRemotePluginContext(options: {
       ...(body !== undefined ? { body } : {}),
       ...(connectionId !== undefined ? { connectionId } : {})
     }
-    return { params, signal }
+    return { params, method, signal }
   }
 
   const network: RemotePluginNetworkHandle = {
     async fetch(input, init) {
       assertActive()
-      const { params, signal } = await prepareFetchParams(input, init)
+      const { params, method, signal } = await prepareFetchParams(input, init)
       const res = await callCapability<NetworkFetchPayload>(STDIO_RPC_METHODS.CAP_NETWORK_FETCH, params, signal)
       const bodyInit =
-        isNullBodyStatus(res.status) || res.body === undefined || res.body === null
+        isNullBodyResponse(method, res.status) || res.body === undefined || res.body === null
           ? null
           : res.body instanceof Uint8Array
             ? new Uint8Array(res.body)
@@ -413,7 +520,7 @@ export function createRemotePluginContext(options: {
     },
     async stream(input, init) {
       assertActive()
-      const { params, signal } = await prepareFetchParams(input, init)
+      const { params, method, signal } = await prepareFetchParams(input, init)
       const stream = portRpc.requestStream(STDIO_RPC_METHODS.CAP_NETWORK_STREAM, params, { signal })
       const iter = stream[Symbol.asyncIterator]()
       let first: IteratorResult<unknown>
@@ -421,6 +528,11 @@ export function createRemotePluginContext(options: {
         first = await iter.next()
       } catch (err) {
         throw toPluginError(err, signal)
+      }
+
+      if (!first.done && isStreamErrorFrame(first.value)) {
+        stream.cancel()
+        throw toPluginError(PluginError.fromJSON(first.value.error), signal)
       }
 
       let status = 200
@@ -443,7 +555,7 @@ export function createRemotePluginContext(options: {
         bufferedFirstBody = toUint8Array(first.value)
       }
 
-      if (isNullBodyStatus(status)) {
+      if (isNullBodyResponse(method, status)) {
         stream.cancel()
         return new Response(null, { status, statusText, headers })
       }
@@ -463,6 +575,11 @@ export function createRemotePluginContext(options: {
             if (next.done) {
               await stream.done
               controller.close()
+              return
+            }
+            if (isStreamErrorFrame(next.value)) {
+              stream.cancel()
+              controller.error(toPluginError(PluginError.fromJSON(next.value.error), signal))
               return
             }
             const bytes = toUint8Array(next.value)
@@ -513,12 +630,15 @@ export function createRemotePluginContext(options: {
         handler: HookHandler<TInput, TOutput>
       ): Disposable => {
         if (isRegisterBlocked()) return toDisposable(() => {})
+        const tapId = `${token.id}#${++nextTapSeq}`
         const list = hookMap.get(token.id) ?? []
         const typedHandler = handler as HookHandler<unknown, unknown>
         list.push(typedHandler)
         hookMap.set(token.id, list)
+        hookTaps.set(tapId, { tokenId: token.id, handler: typedHandler })
         return store.add(
           toDisposable(() => {
+            hookTaps.delete(tapId)
             const current = hookMap.get(token.id)
             if (!current) return
             const next = current.filter((item) => item !== typedHandler)
@@ -561,8 +681,10 @@ export function createRemotePluginContext(options: {
     context,
     rpcRouters,
     hookMap,
+    hookTaps,
     fetchShim,
     getHookTokenIds: () => [...hookMap.keys()],
+    getHookTaps: () => [...hookTaps.entries()].map(([tapId, entry]) => ({ tapId, tokenId: entry.tokenId })),
     isDisposed: () => disposed,
     async dispose(): Promise<void> {
       if (draining || disposed) return
@@ -572,6 +694,7 @@ export function createRemotePluginContext(options: {
       } catch (err) {
         logger.error(`Error disposing sync resources for plugin "${pluginId}"`, err)
       }
+      hookTaps.clear()
       const cleanups = asyncCleanups.splice(0).reverse()
       for (const cleanup of cleanups) {
         try {

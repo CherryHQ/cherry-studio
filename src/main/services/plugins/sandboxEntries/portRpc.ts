@@ -516,9 +516,12 @@ export class PortRpcClient {
     const refillThreshold = Math.max(1, Math.floor(creditWindow / 2))
     let subscribed = false
 
+    const onDone = () => cleanupListeners()
+    void done.then(onDone, onDone)
+
     return {
       id: streamId,
-      done: done.finally(cleanupListeners),
+      done,
       cancel: () => {
         failStream(new PortRpcError(PluginErrorCode.CANCELLED, 'Stream cancelled', { outcome: 'unknown' }), true)
       },

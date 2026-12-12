@@ -1,20 +1,20 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { SandboxManager } from '@cherrystudio/sandbox'
-import type { JsonObject, RpcSandboxInstance, SandboxSpec } from '@cherrystudio/sandbox/types'
+import type { JsonObject, JsonValue, RpcSandboxInstance, SandboxSpec } from '@cherrystudio/sandbox/types'
 
 import { STDIO_RPC_METHODS } from '../protocol'
+import { ensureSandboxPluginBundle } from './ensureSandboxPluginBundle'
 
 const ALLOWED_WORKER_ENV_KEYS = new Set(['NODE_ENV', 'TZ', 'LANG', 'LC_ALL', 'LC_CTYPE'])
 
 const hostSupport = new SandboxManager().getHostSupport()
 const bundleDir = resolve('out/sandbox-plugin')
 const supervisorEntry = join(bundleDir, 'extHostSupervisor.mjs')
-const hasBuiltBundle = existsSync(supervisorEntry)
 
 function createPluginPackage(pluginsRoot: string, pluginId: string, files: Record<string, string>): string {
   const dir = join(pluginsRoot, pluginId)
@@ -72,7 +72,11 @@ async function drainStderr(instance: RpcSandboxInstance): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-describe.skipIf(!hostSupport.supported || !hasBuiltBundle)('ExtHostSupervisor sandbox integration', () => {
+describe.skipIf(!hostSupport.supported)('ExtHostSupervisor sandbox integration', () => {
+  beforeAll(() => {
+    ensureSandboxPluginBundle()
+  }, 60_000)
+
   const managers: SandboxManager[] = []
   const tempRoots: string[] = []
 
@@ -387,7 +391,7 @@ export default defineServerPlugin({
             kvWrites.push({ key: String(params.key), caller: params.__caller })
             return { revision: 1 }
           })
-          peer.handle(STDIO_RPC_METHODS.CAP_NETWORK_FETCH, async (params) => {
+          peer.handle(STDIO_RPC_METHODS.CAP_NETWORK_FETCH, async (params): Promise<JsonValue> => {
             recordedCallers.push({ method: STDIO_RPC_METHODS.CAP_NETWORK_FETCH, caller: params.__caller })
             return {
               status: 200,
@@ -415,14 +419,20 @@ export default defineServerPlugin({
       generation: 1,
       entryPath: 'index.mjs'
     })
-    expect(act1).toEqual({ hookTokenIds: ['fixture.policy'] })
+    expect(act1).toEqual({
+      hookTokenIds: ['fixture.policy'],
+      hookTaps: [{ tapId: 'fixture.policy#1', tokenId: 'fixture.policy' }]
+    })
 
     const act2 = await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_ACTIVATE, {
       pluginId: 'plugin.alpha',
       generation: 2,
       entryPath: 'index.mjs'
     })
-    expect(act2).toEqual({ hookTokenIds: ['fixture.policy'] })
+    expect(act2).toEqual({
+      hookTokenIds: ['fixture.policy'],
+      hookTaps: [{ tapId: 'fixture.policy#1', tokenId: 'fixture.policy' }]
+    })
 
     // Verify forged __caller in Worker payload was overwritten with trusted identity.
     expect(recordedCallers.filter((r) => r.method === STDIO_RPC_METHODS.CAP_STORAGE_KV_SET)).toEqual([
@@ -707,6 +717,299 @@ export default defineServerPlugin({
 
     const completion = await instance.stop()
     expect(completion.target).toEqual({ status: 'exited', exitCode: 0 })
+    await stderrPromise
+  })
+
+  it('preserves Worker console.log isolation, multi-tap hooks, large binary/FormData/HEAD/non-detached fetch, structured errors, null vs undefined input, and clean stream cancellation', async () => {
+    const pluginsRoot = makeTempPluginsRoot()
+    createPluginPackage(pluginsRoot, 'plugin.edge', {
+      'index.mjs': `
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { definePolicyHook, defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+
+const anySchema = { '~standard': { version: 1, vendor: 'test', validate: (v) => ({ value: v }) } }
+const policyHook = definePolicyHook('edge.policy')
+const contract = {
+  checkInput: oc.input(anySchema),
+  logBurst: oc.input(anySchema),
+  largeRoundtrip: oc.input(anySchema),
+  binaryViewNoDetach: oc.input(anySchema),
+  formDataFetch: oc.input(anySchema),
+  headFetch: oc.input(anySchema),
+  failEnvelope: oc.input(anySchema),
+  failStream: oc.input(anySchema)
+}
+
+export default defineServerPlugin({
+  id: 'plugin.edge',
+  setup(ctx) {
+    const osContract = implement(contract).$context()
+    ctx.registerRpcRouter(osContract.router({
+      checkInput: osContract.checkInput.handler(async ({ input }) => ({
+        isUndefined: input === undefined,
+        isNull: input === null,
+        value: input
+      })),
+      logBurst: osContract.logBurst.handler(async () => {
+        console.log('raw-stdout-hello', 123)
+        return 'ok'
+      }),
+      largeRoundtrip: osContract.largeRoundtrip.handler(async () => {
+        const upload = new Uint8Array(300 * 1024).fill(0x41)
+        const res = await fetch('https://api.example.com/large', { method: 'POST', body: upload })
+        const buf = await res.arrayBuffer()
+        return { uploadBytes: upload.byteLength, responseBytes: buf.byteLength }
+      }),
+      binaryViewNoDetach: osContract.binaryViewNoDetach.handler(async () => {
+        const arr = new Uint8Array([1, 2, 3, 4])
+        await fetch('https://api.example.com/bin', { method: 'POST', body: arr })
+        return { byteLengthAfter: arr.byteLength, bytes: Array.from(arr) }
+      }),
+      formDataFetch: osContract.formDataFetch.handler(async () => {
+        const form = new FormData()
+        form.set('field', 'hello-form')
+        const res = await fetch('https://api.example.com/form', { method: 'POST', body: form })
+        return await res.json()
+      }),
+      headFetch: osContract.headFetch.handler(async () => {
+        const res = await fetch('https://api.example.com/head', { method: 'HEAD' })
+        return { status: res.status, text: await res.text() }
+      }),
+      failEnvelope: osContract.failEnvelope.handler(async () => {
+        await fetch('https://api.example.com/forbidden')
+        return 'unreachable'
+      }),
+      failStream: osContract.failStream.handler(async function* () {
+        yield { seq: 1 }
+        throw new PluginError(PluginErrorCode.INTERNAL, 'mid-stream boom')
+      })
+    }))
+
+    ctx.hooks.tap(policyHook, async () => ({ action: 'deny', reason: 'tap-1-denied' }))
+    ctx.hooks.tap(policyHook, async () => ({ action: 'allow' }))
+  }
+})
+`
+    })
+
+    const logs: Array<Record<string, unknown>> = []
+    let lastFormBody = ''
+    let lastFormContentType = ''
+    const manager = new SandboxManager()
+    managers.push(manager)
+
+    const instance = manager.start(createSupervisorSpec(pluginsRoot), {
+      rpc: {
+        limits: { maxFrameBytes: 8 * 1024 * 1024, maxBufferedBytes: 16 * 1024 * 1024 },
+        authorize: async () => true,
+        configure(peer) {
+          peer.on(STDIO_RPC_METHODS.PLUGIN_LOG, (params) => logs.push(params))
+          peer.handle(STDIO_RPC_METHODS.CAP_NETWORK_FETCH, async (params): Promise<JsonValue> => {
+            const p = params as Record<string, unknown>
+            if (p.url === 'https://api.example.com/forbidden') {
+              return {
+                __capEnvelope: true,
+                ok: false,
+                error: {
+                  code: 'PERMISSION_DENIED',
+                  message: 'denied by host policy',
+                  outcome: 'not-dispatched',
+                  data: { rule: 'manifest' }
+                }
+              }
+            }
+            if (p.url === 'https://api.example.com/large') {
+              const bigResp = Buffer.alloc(3.5 * 1024 * 1024, 0x62).toString('base64')
+              return {
+                __capEnvelope: true,
+                ok: true,
+                data: { status: 200, headers: {}, bodyEncoding: 'base64', body: bigResp }
+              }
+            }
+            if (p.url === 'https://api.example.com/form') {
+              lastFormContentType = ((p.headers as Record<string, string>) ?? {})['content-type'] ?? ''
+              const rawBody = p.body
+              lastFormBody =
+                typeof rawBody === 'object' &&
+                rawBody !== null &&
+                !Array.isArray(rawBody) &&
+                (rawBody as Record<string, unknown>).bodyEncoding === 'base64'
+                  ? Buffer.from(String((rawBody as Record<string, unknown>).body ?? ''), 'base64').toString('utf8')
+                  : typeof rawBody === 'string'
+                    ? rawBody
+                    : ''
+              return {
+                __capEnvelope: true,
+                ok: true,
+                data: {
+                  status: 200,
+                  headers: { 'content-type': 'application/json' },
+                  bodyEncoding: 'utf8',
+                  body: JSON.stringify({ hasBoundary: lastFormContentType.includes('boundary='), ok: true })
+                }
+              }
+            }
+            if (p.url === 'https://api.example.com/head') {
+              return {
+                __capEnvelope: true,
+                ok: true,
+                data: { status: 204, headers: {}, bodyEncoding: 'utf8', body: '' }
+              }
+            }
+            return {
+              __capEnvelope: true,
+              ok: true,
+              data: { status: 200, headers: {}, bodyEncoding: 'utf8', body: 'ok' }
+            }
+          })
+          return undefined
+        }
+      }
+    })
+    const stderrPromise = drainStderr(instance)
+    await instance.ready
+
+    const act = (await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_ACTIVATE, {
+      pluginId: 'plugin.edge',
+      generation: 1,
+      entryPath: 'index.mjs'
+    })) as { hookTaps: Array<{ tapId: string; tokenId: string }> }
+    expect(act.hookTaps).toEqual([
+      { tapId: 'edge.policy#1', tokenId: 'edge.policy' },
+      { tapId: 'edge.policy#2', tokenId: 'edge.policy' }
+    ])
+
+    // Multi-tap dispatch invokes the exact tapId without cross-firing.
+    expect(
+      await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_HOOK_INVOKE, {
+        pluginId: 'plugin.edge',
+        generation: 1,
+        tokenId: 'edge.policy',
+        tapId: 'edge.policy#1',
+        input: {}
+      })
+    ).toEqual({ ok: true, data: { action: 'deny', reason: 'tap-1-denied' } })
+    expect(
+      await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_HOOK_INVOKE, {
+        pluginId: 'plugin.edge',
+        generation: 1,
+        tokenId: 'edge.policy',
+        tapId: 'edge.policy#2',
+        input: {}
+      })
+    ).toEqual({ ok: true, data: { action: 'allow' } })
+
+    // null vs omitted/undefined RPC input fidelity
+    expect(
+      await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_RPC_CALL, {
+        pluginId: 'plugin.edge',
+        generation: 1,
+        path: ['checkInput']
+      })
+    ).toEqual({ ok: true, data: { isUndefined: true, isNull: false } })
+    expect(
+      await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_RPC_CALL, {
+        pluginId: 'plugin.edge',
+        generation: 1,
+        path: ['checkInput'],
+        input: null
+      })
+    ).toEqual({ ok: true, data: { isUndefined: false, isNull: true, value: null } })
+
+    // console.log forwarded cleanly via PLUGIN_LOG without corrupting stdio RPC
+    expect(
+      await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_RPC_CALL, {
+        pluginId: 'plugin.edge',
+        generation: 1,
+        path: ['logBurst'],
+        input: {}
+      })
+    ).toEqual({ ok: true, data: 'ok' })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(logs.some((entry) => String(entry.message).includes('raw-stdout-hello 123'))).toBe(true)
+
+    // >256 KiB upload + 3.5 MiB response roundtrip
+    expect(
+      await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_RPC_CALL, {
+        pluginId: 'plugin.edge',
+        generation: 1,
+        path: ['largeRoundtrip'],
+        input: {}
+      })
+    ).toEqual({ ok: true, data: { uploadBytes: 300 * 1024, responseBytes: 3.5 * 1024 * 1024 } })
+
+    // Caller Uint8Array must not be detached after fetch
+    expect(
+      await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_RPC_CALL, {
+        pluginId: 'plugin.edge',
+        generation: 1,
+        path: ['binaryViewNoDetach'],
+        input: {}
+      })
+    ).toEqual({ ok: true, data: { byteLengthAfter: 4, bytes: [1, 2, 3, 4] } })
+
+    // FormData multipart boundary + HEAD empty response
+    expect(
+      await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_RPC_CALL, {
+        pluginId: 'plugin.edge',
+        generation: 1,
+        path: ['formDataFetch'],
+        input: {}
+      })
+    ).toEqual({ ok: true, data: { hasBoundary: true, ok: true } })
+    expect(lastFormBody).toContain('hello-form')
+
+    expect(
+      await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_RPC_CALL, {
+        pluginId: 'plugin.edge',
+        generation: 1,
+        path: ['headFetch'],
+        input: {}
+      })
+    ).toEqual({ ok: true, data: { status: 204, text: '' } })
+
+    // Structured PluginError envelope returned intact across host capability call
+    expect(
+      await instance.rpc.request(STDIO_RPC_METHODS.PLUGIN_RPC_CALL, {
+        pluginId: 'plugin.edge',
+        generation: 1,
+        path: ['failEnvelope'],
+        input: {}
+      })
+    ).toMatchObject({
+      ok: false,
+      error: {
+        code: 'PERMISSION_DENIED',
+        message: 'denied by host policy',
+        outcome: 'not-dispatched',
+        data: { rule: 'manifest' }
+      }
+    })
+
+    // Stream error delivers structured error frame cleanly without unhandled rejection
+    const failStream = instance.rpc.requestStream(STDIO_RPC_METHODS.PLUGIN_RPC_STREAM, {
+      pluginId: 'plugin.edge',
+      generation: 1,
+      path: ['failStream'],
+      input: {}
+    })
+    const seen: unknown[] = []
+    for await (const item of failStream) {
+      seen.push(item)
+    }
+    await failStream.done
+    expect(seen).toEqual([
+      { seq: 1 },
+      {
+        type: 'error',
+        error: expect.objectContaining({
+          code: 'INTERNAL',
+          message: expect.stringContaining('mid-stream boom')
+        })
+      }
+    ])
+
+    await instance.stop()
     await stderrPromise
   })
 })

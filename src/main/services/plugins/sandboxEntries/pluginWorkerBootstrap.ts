@@ -214,7 +214,11 @@ function bootstrapWorker(): void {
         }
       }
 
-      return { hookTokenIds: remoteCtx.getHookTokenIds() }
+      const hookTaps = remoteCtx.getHookTaps()
+      return {
+        hookTokenIds: remoteCtx.getHookTokenIds(),
+        ...(hookTaps.length > 0 ? { hookTaps } : {})
+      }
     } catch (err) {
       await remoteCtx.dispose()
       throw normalizeWorkerError(err)
@@ -223,18 +227,20 @@ function bootstrapWorker(): void {
 
   portRpc.handle(WORKER_RPC_METHODS.RPC_CALL, async (params, signal) => {
     const rpcPath = Array.isArray(params.path) ? params.path.map(String) : []
+    const input = 'input' in params ? params.input : undefined
     const requestId = typeof params.requestId === 'string' ? params.requestId : undefined
     const idempotencyKey = typeof params.idempotencyKey === 'string' ? params.idempotencyKey : undefined
     const callCtx = buildWorkerCallContext(data.pluginId, data.generation, signal, requestId, idempotencyKey)
-    return await remoteCtx.rpcRouters.invoke(data.pluginId, rpcPath, params.input, callCtx)
+    return await remoteCtx.rpcRouters.invoke(data.pluginId, rpcPath, input, callCtx)
   })
 
   portRpc.handleStream(WORKER_RPC_METHODS.RPC_STREAM, async (params, sink, signal) => {
     const rpcPath = Array.isArray(params.path) ? params.path.map(String) : []
+    const input = 'input' in params ? params.input : undefined
     const requestId = typeof params.requestId === 'string' ? params.requestId : undefined
     const idempotencyKey = typeof params.idempotencyKey === 'string' ? params.idempotencyKey : undefined
     const callCtx = buildWorkerCallContext(data.pluginId, data.generation, signal, requestId, idempotencyKey)
-    const response = await remoteCtx.rpcRouters.invoke(data.pluginId, rpcPath, params.input, callCtx)
+    const response = await remoteCtx.rpcRouters.invoke(data.pluginId, rpcPath, input, callCtx)
     if (!response.ok) {
       throw PluginError.fromJSON(response.error)
     }
@@ -255,7 +261,33 @@ function bootstrapWorker(): void {
 
   portRpc.handle(WORKER_RPC_METHODS.HOOK_INVOKE, async (params, signal) => {
     const tokenId = typeof params.tokenId === 'string' ? params.tokenId : ''
+    const tapId = typeof params.tapId === 'string' ? params.tapId : undefined
+    const input = 'input' in params ? params.input : undefined
     const requestId = typeof params.requestId === 'string' ? params.requestId : undefined
+    const callCtx = buildWorkerCallContext(data.pluginId, data.generation, signal, requestId)
+
+    if (tapId !== undefined) {
+      const tapEntry = remoteCtx.hookTaps.get(tapId)
+      if (!tapEntry) {
+        return {
+          ok: false,
+          error: new PluginError(
+            PluginErrorCode.NOT_FOUND,
+            `Hook tap "${tapId}" is not registered on "${data.pluginId}"`,
+            {
+              outcome: 'not-dispatched'
+            }
+          ).toJSON()
+        }
+      }
+      try {
+        const result = await tapEntry.handler(input, callCtx)
+        return { ok: true, data: result }
+      } catch (err) {
+        return { ok: false, error: normalizeWorkerError(err, signal).toJSON() }
+      }
+    }
+
     const handlers = remoteCtx.hookMap.get(tokenId)
     if (!handlers || handlers.length === 0) {
       return {
@@ -265,12 +297,8 @@ function bootstrapWorker(): void {
         }).toJSON()
       }
     }
-    const callCtx = buildWorkerCallContext(data.pluginId, data.generation, signal, requestId)
     try {
-      let result: unknown
-      for (const handler of handlers) {
-        result = await handler(params.input, callCtx)
-      }
+      const result = await handlers[handlers.length - 1](input, callCtx)
       return { ok: true, data: result }
     } catch (err) {
       return { ok: false, error: normalizeWorkerError(err, signal).toJSON() }
