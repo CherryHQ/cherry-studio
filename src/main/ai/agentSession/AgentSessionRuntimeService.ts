@@ -3547,9 +3547,14 @@ export class AgentSessionRuntimeService extends BaseService {
             ? agentSessionMessageService.getSessionMessage(entry.sessionId, continuedRowId)
             : undefined
         const modelId = saved?.modelId ? UniqueModelIdSchema.parse(saved.modelId) : (source?.modelId ?? entry.modelId)
+        // A fresh row records the model that writes it, the waking connection's own: a rebuild
+        // deferred behind background work leaves the session's selection ahead of that connection.
+        const connectionModelId = entry.contextUsageModel ?? entry.modelId
+        const connectionProviderModelId =
+          connectionModelId === entry.modelId ? undefined : getProviderModelId(connectionModelId)
         const turn = createSessionRun({
           ...this.connectionTarget(entry),
-          modelId: continuedRowId ? modelId : entry.modelId,
+          modelId: continuedRowId ? modelId : connectionModelId,
           taskIds: recoveredInput ? [recoveredInput] : [],
           userMessage: recoveredInput
             ? agentSessionMessageService.getSessionMessage(entry.sessionId, recoveredInput)
@@ -3557,7 +3562,15 @@ export class AgentSessionRuntimeService extends BaseService {
           parentId: this.liveBranchHead(entry),
           messageSnapshot: continuedRowId
             ? (saved?.messageSnapshot ?? source?.messageSnapshot ?? entry.messageSnapshot)
-            : entry.messageSnapshot,
+            : connectionProviderModelId
+              ? reconcileSnapshotModel(
+                  entry.messageSnapshot,
+                  connectionModelId,
+                  modelService
+                    .getNamesByUniqueIdsTx(application.get('DbService').getDb(), [connectionProviderModelId])
+                    .get(connectionProviderModelId)
+                )
+              : entry.messageSnapshot,
           headless,
           origin: event.origin,
           ...(continuedRowId ? { runId: continuedRowId, continuesRow: true } : {})
