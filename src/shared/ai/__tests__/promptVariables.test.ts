@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   containsSupportedVariables,
@@ -15,6 +15,22 @@ const sources = (overrides: Partial<PromptVariableSources> = {}): PromptVariable
 })
 
 describe('replacePromptVariables', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('writes {{datetime}} year-first with a numeric offset so day and month cannot be swapped', async () => {
+    vi.useFakeTimers()
+    // 8 December: day 08 is below 13, the case a model misreads as August 12th in MM/DD order.
+    vi.setSystemTime(new Date(2026, 11, 8, 14, 5, 9))
+    const offsetMinutes = -new Date(2026, 11, 8, 14, 5, 9).getTimezoneOffset()
+    const offset = `${offsetMinutes < 0 ? '-' : '+'}${String(Math.floor(Math.abs(offsetMinutes) / 60)).padStart(2, '0')}:${String(Math.abs(offsetMinutes) % 60).padStart(2, '0')}`
+
+    const result = await replacePromptVariables('It is currently {{datetime}}.', undefined, sources())
+
+    expect(result).toBe(`It is currently Tue 2026-12-08 14:05:09 ${offset}.`)
+  })
+
   it('fills every sourced variable and the model name', async () => {
     const result = await replacePromptVariables(
       '{{username}} on {{system}}/{{arch}} speaks {{language}} to {{model_name}}',
