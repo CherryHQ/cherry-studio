@@ -399,7 +399,7 @@ describe('headless Ghostty engine', () => {
       index
     )
     try {
-      const before = structuredClone(query.step(core.revision))
+      const before = { ...query.step(core.revision) }
       expect(before.count).toBe(1)
       expect(before.highlightsLimited).toBe(false)
       expect(core.formatRange(before.matches[0].start, before.matches[0].end, 1024)).toBe('中文🙂alpha')

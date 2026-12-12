@@ -6668,6 +6668,19 @@ describe('AgentComposer', () => {
         isStreaming={false}
       />
     )
+    const failed = async () => {
+      throw new Error('capture failed')
+    }
+    for (let i = 0; i < 128; i++) {
+      expect(
+        await attachGeneratedText({
+          intentId: String(i),
+          topicId: 'agent-session:session-1',
+          name: 'output.txt',
+          capture: failed
+        })
+      ).toEqual({ kind: 'failed' })
+    }
     let text = 'original output'
     const capture = vi.fn(async () => text)
     expect(

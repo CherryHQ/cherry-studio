@@ -367,12 +367,12 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
         consumedMods: 0,
         composing: false,
         unshiftedCodepoint: 0,
-        text: "printf 'RECONNECTED_INPUT\\n'\r",
+        text: "printf 'RECONNECTED_%s\\n' INPUT\r",
         repeat: false
       }
     })
     expect(sent.kind).toBe('resource')
-    await expect.poll(() => service.readText(ref).output).toMatch(/\r\nRECONNECTED_INPUT\r\n/)
+    await expect.poll(() => service.readText(ref).output).toContain('RECONNECTED_INPUT\r\n')
     await service.closeView(reopened, 'window')
   })
 

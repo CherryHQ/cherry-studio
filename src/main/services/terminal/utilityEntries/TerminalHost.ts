@@ -670,7 +670,7 @@ export class TerminalHost {
   private shellEvent(resource: Resource, event: ShellIntegrationEvent): void {
     if (event.kind === 'ready') {
       if (
-        resource.state.shell === 'powershell' &&
+        (resource.state.shell === 'powershell' || resource.state.shell === 'zsh') &&
         resource.state.shellFacts?.kind === 'prompt' &&
         resource.state.shellFacts.revision === event.promptRevision &&
         resource.state.editor?.kind === 'unknown'
@@ -705,7 +705,7 @@ export class TerminalHost {
         }
       if (resource.boundary === 'initial' || resource.boundary === 'program')
         resource.state.editor = {
-          kind: resource.state.shell === 'powershell' ? 'unknown' : 'empty',
+          kind: resource.state.shell === 'bash' && resource.state.editor?.kind !== 'dirty' ? 'empty' : 'unknown',
           revision: (resource.state.editor?.revision ?? 0) + 1
         }
       resource.boundary = 'prompt'

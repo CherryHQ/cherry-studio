@@ -189,6 +189,13 @@ export function TerminalCanvas(props: TerminalViewProps) {
                 extendSelection(event)
               }
             }}
+            onPointerCancel={(event) => {
+              blockClick.current = null
+              if (mousePress.current) void mouse(event, 'release', mousePress.current)
+              mousePress.current = null
+              selection.current = null
+              schedule()
+            }}
             onPointerUp={(event) => {
               if (event.button === 2) return
               if (mousePress.current) void mouse(event, 'release', mousePress.current)

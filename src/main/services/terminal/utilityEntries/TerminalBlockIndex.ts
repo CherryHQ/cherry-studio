@@ -253,7 +253,7 @@ export class TerminalBlockIndex {
             else mappingBytes -= size(span)
           }
           mapped += line
-          if (!row.wrapsToNext && y < end.y - 1) mapped += '\n'
+          if (!row.wrapsToNext && y < (end.x > 0 ? end.y : end.y - 1)) mapped += '\n'
           y++
           if (mapped.length > output.length + cols) break
         }

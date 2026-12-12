@@ -27,3 +27,13 @@ __cherry_zsh_before_command() {
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd __cherry_zsh_prompt
 add-zsh-hook preexec __cherry_zsh_before_command
+
+__cherry_zsh_ready() {
+  emulate -L zsh
+  [[ -z $BUFFER && $PENDING == 0 && $KEYS_QUEUED_COUNT == 0 ]] || return 0
+  local prompt_revision=$__cherry_sequence
+  (( ++__cherry_sequence ))
+  builtin printf '\033]633;Cherry;%s;%s;R;%s\007' "$__cherry_token" "$__cherry_sequence" "$prompt_revision"
+}
+autoload -Uz add-zle-hook-widget
+add-zle-hook-widget line-init __cherry_zsh_ready

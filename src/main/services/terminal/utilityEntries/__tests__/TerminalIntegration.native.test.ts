@@ -69,6 +69,7 @@ function create() {
 
 it.skipIf(process.platform === 'win32')(
   'redraws a full-width zsh prompt and draft on resize without duplicating them or erasing output',
+  { tags: ['native/macos'] },
   async () => {
     execFileSync('node', ['native/terminal-scope/build.cjs'], { cwd: root })
     const home = await mkdtemp(path.join(tmpdir(), 'cherry-terminal-resize-'))
@@ -435,6 +436,30 @@ describe.skipIf(process.platform === 'win32').each([
         )
         const after = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
         expect(after.kind === 'blocks' && after.blocks.length).toBe(list.blocks.length + 1)
+        if (shell === 'zsh') {
+          await waitForHost(() => expect(state().editor?.kind).toBe('empty'))
+          const type = (data: string) =>
+            item.run({ kind: 'input', id, actor: { kind: 'user' }, controlRevision: state().controlRevision, data })
+          await type("printf 'first\\nsecond'; sleep 1\r")
+          await waitForHost(() => expect(output()).toContain('first\r\nsecond'))
+          const running = item.host.listBlocks({ ...ref, cursor: null, expectedIndexRevision: null, limit: 32 })
+          if (running.kind !== 'blocks') throw new Error('No running block')
+          const blockId = running.blocks.at(-1)!.id
+          const content = item.host.readBlock({ ...ref, blockId, part: 'output', consistency: { kind: 'latest' } })
+          expect(content).toMatchObject({ kind: 'content', text: 'first\nsecond' })
+          if (content.kind === 'content') expect(content.mapping.length).toBeGreaterThan(0)
+          await type('x')
+          await waitForHost(() => expect(state().shellFacts?.kind).toBe('prompt'))
+          const facts = state().shellFacts
+          if (facts?.kind !== 'prompt' || repeat.command.kind !== 'rerun') throw new Error('Missing prompt')
+          expect(
+            await item.run({
+              ...repeat.command,
+              promptRevision: facts.revision,
+              draftRevision: state().editor!.revision
+            })
+          ).toEqual({ kind: 'rejected', reason: 'busy' })
+        }
         if (shell === 'powershell') {
           const interactive = "[Console]::WriteLine('INTERACTIVE 中文🙂')"
           await item.run({

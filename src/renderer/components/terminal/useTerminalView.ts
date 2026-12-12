@@ -928,15 +928,29 @@ export function useTerminalView({
     },
     []
   )
+  const lastMouse = useRef<GhosttyMouseInput | null>(null)
   const mouse = (
     event: React.PointerEvent,
     action: 'press' | 'motion' | 'release',
     acceptedPress?: Promise<boolean>
-  ) =>
-    projected.current &&
-    (terminalSourceAt(projected.current, point(event).y) === null || mouseData(event, action).y < 0)
-      ? Promise.resolve(false)
-      : send({ kind: 'mouse', geometryEpoch: epoch.current, event: mouseData(event, action) }, undefined, acceptedPress)
+  ) => {
+    const data = { ...mouseData(event, action) }
+    const valid = !projected.current || (terminalSourceAt(projected.current, point(event).y) !== null && data.y >= 0)
+    if (action === 'press') lastMouse.current = valid ? data : null
+    if (action === 'release') {
+      const last = lastMouse.current
+      lastMouse.current = null
+      if (!last) return Promise.resolve(false)
+      data.button = last.button
+      if (!valid || event.type === 'pointercancel') {
+        data.x = last.x
+        data.y = last.y
+        data.anyButtonPressed = false
+      }
+    } else if (!valid) return Promise.resolve(false)
+    else if (lastMouse.current) lastMouse.current = { ...data, button: lastMouse.current.button }
+    return send({ kind: 'mouse', geometryEpoch: epoch.current, event: data }, undefined, acceptedPress)
+  }
   const onScroll = useCallback(() => {
     const element = scrollViewport.current
     if (!element) return

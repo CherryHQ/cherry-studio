@@ -977,7 +977,12 @@ const AgentComposerInner = ({
     generation: 0,
     intents: new Map<
       string,
-      { controller: AbortController; generation: number; result: Promise<GeneratedTextAttachmentResult> }
+      {
+        controller: AbortController
+        generation: number
+        settled: boolean
+        result: Promise<GeneratedTextAttachmentResult>
+      }
     >()
   })
   const cancelGeneratedText = useCallback(() => {
@@ -996,7 +1001,11 @@ const AgentComposerInner = ({
         const previous = state.intents.get(request.intentId)
         if (previous)
           return previous.generation === state.generation ? previous.result : Promise.resolve({ kind: 'cancelled' })
-        if (state.intents.size >= 128) return Promise.resolve({ kind: 'unavailable' })
+        if (state.intents.size >= 128) {
+          const oldest = [...state.intents].find(([, intent]) => intent.settled)
+          if (!oldest) return Promise.resolve({ kind: 'unavailable' })
+          state.intents.delete(oldest[0])
+        }
         const generation = state.generation
         const controller = new AbortController()
         const result = (async (): Promise<GeneratedTextAttachmentResult> => {
@@ -1027,7 +1036,11 @@ const AgentComposerInner = ({
             return { kind: controller.signal.aborted ? 'cancelled' : 'failed' }
           }
         })()
-        state.intents.set(request.intentId, { controller, generation, result })
+        const intent = { controller, generation, result, settled: false }
+        state.intents.set(request.intentId, intent)
+        void result.then(() => {
+          intent.settled = true
+        })
         return result
       })
     })
