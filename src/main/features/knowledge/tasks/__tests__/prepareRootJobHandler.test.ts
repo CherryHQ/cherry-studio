@@ -2,6 +2,7 @@ import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { describe, expect, it } from 'vitest'
 
 import { KeyedMutex } from '@shared/utils/async'
+import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import { getKnowledgeBaseFilePath } from '../../pathStorage'
 import {
@@ -67,6 +68,27 @@ describe('prepare-root job handler', () => {
       )
     }
   )
+
+  it('preserves a file explicitly placed in a parent folder during prepare-root retry cleanup', async () => {
+    const root = createDirectoryItem('dir-1')
+    const nested = { ...createDirectoryItem('nested'), groupId: 'dir-1', data: { source: '/dir-1/nested' } }
+    const placedFile = {
+      ...createFileItem('approved-doc', 'completed'),
+      groupId: 'dir-1',
+      data: { source: '/dir-1/nested/doc.md', relativePath: 'doc.md' as PosixRelativeFilePath }
+    }
+    knowledgeItemGetByIdMock.mockReturnValue(root)
+    knowledgeItemGetSubtreeItemsMock.mockReturnValue([nested, placedFile])
+    const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', itemId: 'dir-1' }))).rejects.toThrow(
+      'independently added documents'
+    )
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
+    expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+    expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+    expect(removeDirMock).not.toHaveBeenCalled()
+    expect(expandDirectoryOwnerToTreeMock).not.toHaveBeenCalled()
+  })
 
   it('clears stale expansion and schedules recreated leaves', async () => {
     const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
