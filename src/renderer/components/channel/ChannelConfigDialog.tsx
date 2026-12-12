@@ -3,9 +3,11 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   HelpTooltip,
@@ -26,6 +28,7 @@ type ChannelConfigDialogProps = Omit<ChannelFormProps, 'channel'> & {
   /** Settings' Agent binding and workspace, between the name and the platform fields. */
   children?: ReactNode
   footer?: ReactNode
+  showConfirm?: boolean
   /** Called when a WeChat QR login is abandoned before it completes. */
   onRemove?: () => void
 }
@@ -38,6 +41,7 @@ export function ChannelConfigDialog({
   settingsLayout = false,
   children,
   footer,
+  showConfirm = false,
   onRemove,
   ...formProps
 }: ChannelConfigDialogProps) {
@@ -116,6 +120,12 @@ export function ChannelConfigDialog({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     onBlur={saveName}
+                    onKeyDown={(event) => {
+                      if (!showConfirm || event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                      event.preventDefault()
+                      event.currentTarget.blur()
+                      onClose()
+                    }}
                     className="h-8 min-w-0 text-sm"
                   />
                 </div>
@@ -145,6 +155,13 @@ export function ChannelConfigDialog({
               )}
             </ScrollArea>
             {footer}
+            {showConfirm && (
+              <DialogFooter>
+                <Button type="button" onClick={onClose}>
+                  {t('common.confirm')}
+                </Button>
+              </DialogFooter>
+            )}
           </>
         )}
       </DialogContent>

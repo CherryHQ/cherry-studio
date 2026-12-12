@@ -245,6 +245,37 @@ describe('ChannelsSettings', () => {
     } as never
   })
 
+  it.each([
+    ['Telegram', 'button'],
+    ['WeChat', 'Enter']
+  ])('finishes adding %s via %s without creating a duplicate', async (platform, activation) => {
+    const user = userEvent.setup()
+    channelMocks.channels = []
+    channelMocks.createChannel.mockImplementationOnce(async (input) => {
+      const created = { ...input, id: 'new-channel' }
+      channelMocks.channels = [created]
+      return created
+    })
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
+      ok: true,
+      data: route === 'channel.wechat.has_credentials' ? { exists: false } : undefined
+    }))
+    render(<ChannelsSettings />)
+
+    await user.click(screen.getByRole('button', { name: platform }))
+    const name = await screen.findByRole('textbox', { name: enUS['common.name'] })
+    const confirm = screen.getByRole('button', { name: enUS['common.confirm'] })
+    await user.clear(name)
+    await user.type(name, 'Renamed channel')
+
+    if (activation === 'button') await user.click(confirm)
+    else await user.keyboard('{Enter}{Enter}')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(channelMocks.createChannel).toHaveBeenCalledTimes(1)
+    expect(channelMocks.updateChannel).toHaveBeenCalledWith('new-channel', { name: 'Renamed channel' })
+  })
+
   it('adds another instance of the selected platform with its own credentials and sequence', async () => {
     const user = userEvent.setup()
     channelMocks.channels = [...channelMocks.channels, { ...channelMocks.channels[0], id: 'qq-existing', type: 'qq' }]

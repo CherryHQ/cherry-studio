@@ -175,13 +175,14 @@ type EditModalProps = {
   agents: ChannelAgentOption[]
   onClose: () => void
   onSave: (id: string, updates: ChannelUpdates) => void
+  showConfirm: boolean
   onDelete: (id: string) => void
 }
 
 /** An Agent a channel can bind to, with what decides which permission overrides the channel may pick. */
 type ChannelAgentOption = { id: string; name: string; type: AgentType; permissionMode: AgentPermissionMode }
 
-const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, onSave, onDelete }) => {
+const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, onSave, onDelete, showConfirm }) => {
   const { t } = useTranslation()
   const agentSelectId = useId()
   const [agentId, setAgentId] = useState<string | null>(null)
@@ -242,6 +243,7 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
       channel={channel}
       onClose={onClose}
       settingsLayout
+      showConfirm={showConfirm}
       onConfigChange={handleUpdate}
       // Only modes the bound Agent's runtime can run, so Pi never offers Plan.
       agentPermissionMode={boundAgent?.permissionMode}
@@ -447,10 +449,12 @@ const ChannelsSettings: FC = () => {
 
   const [editingChannelId, setEditingChannelId] = useState<string | null>(null)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
   const [isAdding, setIsAdding] = useState(false)
   const editingChannel = channelList.find((ch) => ch.id === editingChannelId) ?? null
 
-  const openEditModal = useCallback((channelId: string) => {
+  const openEditModal = useCallback((channelId: string, confirmAfterAdd = false) => {
+    setShowConfirm(confirmAfterAdd)
     setEditingChannelId(channelId)
     setIsEditModalOpen(true)
   }, [])
@@ -500,7 +504,7 @@ const ChannelsSettings: FC = () => {
         // Binding an active Feishu or WeChat channel starts QR registration.
         isActive: platform.type === 'feishu' || platform.type === 'wechat'
       } as never)
-      if (newChannel) openEditModal(newChannel.id)
+      if (newChannel) openEditModal(newChannel.id, true)
     } finally {
       setIsAdding(false)
     }
@@ -638,6 +642,7 @@ const ChannelsSettings: FC = () => {
         agents={agents}
         onClose={closeEditModal}
         onSave={handleSave}
+        showConfirm={showConfirm}
         onDelete={handleDelete}
       />
 
