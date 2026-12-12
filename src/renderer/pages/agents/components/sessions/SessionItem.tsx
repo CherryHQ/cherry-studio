@@ -24,6 +24,7 @@ import { SessionHoverPreview } from '@renderer/components/chat/resourceList/Sess
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
+import { getAgentColorStyle } from '@renderer/utils/agentColor'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { getPrimarySessionWorkdir } from '@renderer/utils/chat/sessionListHelpers'
 import { cn } from '@renderer/utils/style'
@@ -338,7 +339,7 @@ const SessionItem = ({
       item={session}
       data-testid="agent-session-row"
       className="relative"
-      style={{ cursor: 'pointer' }}
+      style={{ cursor: 'pointer', ...getAgentColorStyle(session.agentId) }}
       onClick={handlePress}
       onMouseDown={handleMiddleMouseDown}
       onMouseUp={handleMiddleMouseUp}

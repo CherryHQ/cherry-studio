@@ -66,6 +66,7 @@ import {
 } from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import { getAgentModelFallbackSnapshot } from '@renderer/utils/agent'
+import { getAgentColorStyle } from '@renderer/utils/agentColor'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
 import {
@@ -1842,6 +1843,16 @@ const Sessions = ({
       : 'entity'
   }, [])
 
+  const getGroupHeaderStyle = useCallback(
+    (group: ResourceListGroup) => {
+      if (displayMode !== 'agent') return undefined
+      if (group.id === SESSION_PINNED_GROUP_ID || group.id === SESSION_UNKNOWN_AGENT_GROUP_ID) return undefined
+      const agentId = getAgentIdFromSessionGroupId(group.id)
+      return agentId ? getAgentColorStyle(agentId) : undefined
+    },
+    [displayMode]
+  )
+
   const isGroupHeaderIconVisible = useCallback(
     (group: ResourceListGroup) => {
       if (group.id === SESSION_PINNED_GROUP_ID || isSessionCustomGroupId(group.id)) return false
@@ -2037,6 +2048,7 @@ const Sessions = ({
       isGroupHeaderIconVisible={isGroupHeaderIconVisible}
       getGroupHeaderTooltip={getGroupHeaderTooltip}
       getGroupHeaderKind={getGroupHeaderKind}
+      getGroupHeaderStyle={getGroupHeaderStyle}
       groupHeaderClickBehavior={getGroupHeaderClickBehavior}
       dragCapabilities={{
         groups: (displayMode === 'agent' ? agentDragReady : workdirDragReady) || customGroupDragReady,
