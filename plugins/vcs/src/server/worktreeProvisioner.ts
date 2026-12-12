@@ -25,7 +25,8 @@ const StateSchema = z.object({
   commonDir: z.string(),
   branch: z.string(),
   baseRef: z.string(),
-  branchCreatedByCherry: z.boolean()
+  branchCreatedByCherry: z.boolean(),
+  managedRoot: z.string().optional()
 })
 
 export type WorktreeOptions = z.infer<typeof OptionsSchema>
@@ -35,16 +36,17 @@ const DELETE_BRANCH_OPTION = 'deleteBranch'
 
 /**
  * Isolated Git worktree for one Agent Session: a new (or existing, not
- * checked-out) branch under the plugin's data directory, removed through
- * `git worktree remove` once the host releases it.
+ * checked-out) branch under the configured worktree storage root, removed
+ * through `git worktree remove` once the host releases it.
  */
 export function createWorktreeProvisioner(deps: {
   readonly git: Git
   readonly worktreesRoot: string
+  readonly legacyWorktreesRoot?: string
   readonly logger: ServerPluginLogger
   readonly getSettings?: () => Promise<VcsPluginSettings>
 }): AgentWorkspaceProvisioner<WorktreeOptions, WorktreeState> {
-  const { git, worktreesRoot, logger, getSettings } = deps
+  const { git, worktreesRoot, legacyWorktreesRoot, logger, getSettings } = deps
   const loadSettings = () => (getSettings ? getSettings() : Promise.resolve(DEFAULT_VCS_SETTINGS))
 
   return {
@@ -102,12 +104,19 @@ export function createWorktreeProvisioner(deps: {
       return {
         path: worktreePath,
         name: `${path.basename(repo.root)} (${branch})`,
-        state: { repoRoot: repo.root, commonDir: repo.commonDir, branch, baseRef, branchCreatedByCherry: created }
+        state: {
+          repoRoot: repo.root,
+          commonDir: repo.commonDir,
+          branch,
+          baseRef,
+          branchCreatedByCherry: created,
+          managedRoot: activeWorktreesRoot
+        }
       }
     },
 
     async rollback({ path: worktreePath, state }) {
-      await assertInsideManagedRoot(worktreePath)
+      await assertInsideManagedRoot(worktreePath, state)
       await runInRepo(state, ['worktree', 'remove', '--force', worktreePath]).catch(async (error: unknown) => {
         logger.warn('git worktree remove failed during rollback; deleting the directory', { worktreePath, error })
         await rm(worktreePath, { recursive: true, force: true })
@@ -150,7 +159,7 @@ export function createWorktreeProvisioner(deps: {
     },
 
     async release({ path: worktreePath, state, force, options }) {
-      await assertInsideManagedRoot(worktreePath)
+      await assertInsideManagedRoot(worktreePath, state)
       if (await isDirectory(worktreePath)) {
         await runInRepo(state, ['worktree', 'remove', ...(force ? ['--force'] : []), worktreePath])
       } else {
@@ -164,17 +173,23 @@ export function createWorktreeProvisioner(deps: {
     }
   }
 
-  async function assertInsideManagedRoot(worktreePath: string): Promise<void> {
+  async function assertInsideManagedRoot(worktreePath: string, state?: WorktreeState): Promise<void> {
     const settings = await loadSettings()
     const activeWorktreesRoot = resolveWorktreesRoot(worktreesRoot, settings.worktreeRootDir)
-    if (!(await isInside(activeWorktreesRoot, worktreePath)) && !(await isInside(worktreesRoot, worktreePath))) {
-      throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
+    const allowedRoots = [activeWorktreesRoot, worktreesRoot, ...(legacyWorktreesRoot ? [legacyWorktreesRoot] : [])]
+    if (state?.managedRoot && (await isSafeManagedRoot(state.managedRoot))) {
+      allowedRoots.push(state.managedRoot)
     }
+    for (const root of allowedRoots) {
+      if (await isInside(root, worktreePath)) return
+    }
+    throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
   }
 
   /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone. */
   async function runInRepo(state: WorktreeState, args: readonly string[]): Promise<string> {
     if (await isDirectory(state.repoRoot)) return git.run(args, { cwd: state.repoRoot, timeoutMs: 120_000 })
+    await mkdir(worktreesRoot, { recursive: true })
     return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: worktreesRoot, timeoutMs: 120_000 })
   }
 }
@@ -280,6 +295,15 @@ async function canonicalizePath(target: string): Promise<string> {
       current = parent
     }
   }
+}
+
+async function isSafeManagedRoot(candidate: string): Promise<boolean> {
+  const trimmed = candidate.trim()
+  if (!trimmed) return false
+  const resolved = path.resolve(trimmed)
+  if (path.parse(resolved).root === resolved) return false
+  const canonical = await canonicalizePath(resolved)
+  return path.parse(canonical).root !== canonical
 }
 
 async function isInside(root: string, target: string): Promise<boolean> {

@@ -264,4 +264,86 @@ describe('createWorktreeProvisioner with settings', () => {
       expect(await readdir(path.join(worktreesRoot, bucket))).toEqual([])
     }
   })
+
+  it('allows releasing worktrees in legacyWorktreesRoot after migrating the default worktreesRoot', async () => {
+    const legacyRoot = path.join(tmp, 'legacy-wt')
+    const homeRoot = path.join(tmp, 'home-wt')
+    const silentLogger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+
+    const legacyProvisioner = createWorktreeProvisioner({ git, worktreesRoot: legacyRoot, logger: silentLogger })
+    const created = (await legacyProvisioner.provision(
+      { parentPath: repo, options: { branch: 'feat/legacy-wt' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(created.path.startsWith(legacyRoot)).toBe(true)
+
+    const migratedProvisioner = createWorktreeProvisioner({
+      git,
+      worktreesRoot: path.join(homeRoot, 'worktrees'),
+      legacyWorktreesRoot: legacyRoot,
+      logger: silentLogger
+    })
+
+    await migratedProvisioner.release(
+      { path: created.path, state: created.state, force: false, options: { deleteBranch: true } },
+      call()
+    )
+    expect(existsSync(created.path)).toBe(false)
+
+    await expect(
+      migratedProvisioner.release(
+        { path: path.join(tmp, 'outside-root'), state: created.state, force: false, options: {} },
+        call()
+      )
+    ).rejects.toThrow(/Refusing to remove/)
+  })
+
+  it('releases worktrees created under a custom root even after Clear Data resets or changes worktreeRootDir', async () => {
+    let configuredRoot = customRoot
+    const silentLogger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: silentLogger,
+      getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeRootDir: configuredRoot })
+    })
+
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/custom-root' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(created.path.startsWith(customRoot)).toBe(true)
+    expect(created.state.managedRoot).toBe(path.resolve(customRoot))
+
+    // Simulate Clear Data resetting plugin KV (`worktreeRootDir` becomes empty) and then changing to another custom root.
+    configuredRoot = ''
+    await p.release({ path: created.path, state: created.state, force: false, options: { deleteBranch: true } }, call())
+    expect(existsSync(created.path)).toBe(false)
+
+    configuredRoot = customRoot
+    const created2 = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/changed-root' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    configuredRoot = path.join(tmp, 'other-custom-wt')
+    await p.release(
+      { path: created2.path, state: created2.state, force: false, options: { deleteBranch: true } },
+      call()
+    )
+    expect(existsSync(created2.path)).toBe(false)
+
+    // A forged filesystem-root managedRoot must never authorize removing arbitrary paths.
+    await expect(
+      p.release(
+        {
+          path: repo,
+          state: { ...created2.state, managedRoot: path.parse(tmp).root },
+          force: true,
+          options: {}
+        },
+        call()
+      )
+    ).rejects.toThrow(/Refusing to remove/)
+    expect(existsSync(repo)).toBe(true)
+  })
 })
