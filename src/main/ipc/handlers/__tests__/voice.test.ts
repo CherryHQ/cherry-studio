@@ -19,6 +19,10 @@ const boundary = vi.hoisted(() => ({
   listTranscriptionLocales: vi.fn(),
   speech: vi.fn(),
   startRecording: vi.fn(),
+  startRealtime: vi.fn(),
+  controlRealtimeWork: vi.fn(),
+  recordRealtimeTurn: vi.fn(),
+  endRealtime: vi.fn(),
   transcribe: vi.fn(),
   reportPlayback: vi.fn(),
   window: vi.fn()
@@ -40,6 +44,10 @@ vi.mock('@application', async () => {
         listTranscriptionLocales: boundary.listTranscriptionLocales,
         speech: boundary.speech,
         startRecording: boundary.startRecording,
+        startRealtime: boundary.startRealtime,
+        controlRealtimeWork: boundary.controlRealtimeWork,
+        recordRealtimeTurn: boundary.recordRealtimeTurn,
+        endRealtime: boundary.endRealtime,
         transcribe: boundary.transcribe,
         reportPlayback: boundary.reportPlayback
       }
@@ -78,6 +86,37 @@ describe('Voice handlers through real IpcRouter', () => {
   const router = new IpcRouter(voiceRequestSchemas, voiceHandlers)
   beforeEach(() => {
     for (const mock of Object.values(boundary)) mock.mockReset()
+  })
+
+  it('dispatches Realtime commands for the managed sender and validates incremental turns', async () => {
+    const webContents = { id: 10, isDestroyed: () => false }
+    boundary.window.mockReturnValue({ webContents })
+    const owner = { windowId: 'owner', webContents }
+    const { sessionId } = input
+    const start = { sessionId, modelId: 'openai::gpt-realtime', topicId: `agent-session:${sessionId}` }
+    const work = { sessionId, action: 'submit' as const, instruction: 'Run tests', mode: 'follow-up' as const }
+    const turn = { id: 'turn-1', role: 'user' as const, text: 'Run tests', timestamp: 1 }
+    const end = {
+      sessionId,
+      turns: [turn]
+    }
+    boundary.startRealtime.mockResolvedValue({ sessionId, transport: 'ws', supportsWork: true })
+    boundary.controlRealtimeWork.mockResolvedValue({ ok: true, status: 'started' })
+    boundary.endRealtime.mockResolvedValue({ persistedMessageId: 'msg-1', syncedToNative: false })
+    await router.dispatch('ai.voice.realtime.start', start, { senderId: 'owner' })
+    await router.dispatch('ai.voice.realtime.work', work, { senderId: 'owner' })
+    await router.dispatch('ai.voice.realtime.turn', { sessionId, turn }, { senderId: 'owner' })
+    await expect(router.dispatch('ai.voice.realtime.end', end, { senderId: 'owner' })).resolves.toEqual({
+      persistedMessageId: 'msg-1',
+      syncedToNative: false
+    })
+    await expectValidationFailure(
+      router.dispatch('ai.voice.realtime.turn', { sessionId, turn: { ...turn, text: '' } }, { senderId: 'owner' })
+    )
+    expect(boundary.startRealtime).toHaveBeenCalledWith(owner, start)
+    expect(boundary.controlRealtimeWork).toHaveBeenCalledWith(owner, work)
+    expect(boundary.recordRealtimeTurn).toHaveBeenCalledExactlyOnceWith(owner, { sessionId, turn })
+    expect(boundary.endRealtime).toHaveBeenCalledWith(owner, end)
   })
 
   it('rebuilds the managed owner for every Voice coordination route', async () => {

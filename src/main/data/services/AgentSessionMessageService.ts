@@ -857,10 +857,12 @@ export class AgentSessionMessageService {
   }
 
   hasContextModelInput(sessionId: string, contextId: string): boolean {
+    return this.hasContextModelInputTx(application.get('DbService').getDb(), sessionId, contextId)
+  }
+
+  private hasContextModelInputTx(tx: DbOrTx, sessionId: string, contextId: string): boolean {
     return Boolean(
-      application
-        .get('DbService')
-        .getDb()
+      tx
         .select({ id: sessionMessagesTable.id })
         .from(sessionMessagesTable)
         .where(
@@ -1530,6 +1532,74 @@ export class AgentSessionMessageService {
       this.assertActiveSession(tx, sessionId)
       return getAgentSessionHead(tx, sessionId) ?? ensureAgentSessionRootTx(tx, sessionId)
     })
+  }
+
+  saveReferenceMessage(input: {
+    sessionId: string
+    expectedContextId?: string | null
+    expectedHeadId?: string | null
+    message: SaveAgentSessionMessageDto
+    supportsReferenceContext: (kind: string) => boolean
+    sync: boolean
+    publish: boolean
+  }) {
+    const { sessionId, expectedContextId, expectedHeadId, message } = input
+    const result = application.get('DbService').withWriteTx((tx) => {
+      this.assertActiveSession(tx, sessionId)
+      const head = getAgentSessionHead(tx, sessionId) ?? ensureAgentSessionRootTx(tx, sessionId)
+      const { branchContext, staleAnchor } = agentSessionContextService.resolveBranchContextTx(
+        tx,
+        sessionId,
+        head,
+        undefined,
+        expectedHeadId
+      )
+      const context = branchContext?.row
+      if (staleAnchor || (expectedContextId !== undefined && (context?.id ?? null) !== expectedContextId)) return null
+      const native =
+        context &&
+        input.supportsReferenceContext(context.runtimeKind) &&
+        this.hasContextModelInputTx(tx, sessionId, context.id)
+          ? context
+          : undefined
+      const existing = message.id && this.findExistingMessageRow(tx, sessionId, message.id)
+      if (existing) {
+        if (existing.contextId && existing.contextId !== native?.id) return null
+        return {
+          id: existing.id,
+          native: existing.contextId ? native : undefined,
+          status: existing.status,
+          previousParts: existing.data.parts,
+          saved: undefined
+        }
+      }
+      const saved = this.saveMessageTx(tx, {
+        sessionId,
+        parentId: head,
+        contextId: native?.id,
+        message: { ...message, status: input.sync && native ? 'pending' : 'success' }
+      })
+      return { id: saved.entity.id, native, status: saved.entity.status, saved }
+    })
+    if (result?.saved) this.publishSavedMessage(sessionId, result.saved, input.publish)
+    return result
+  }
+
+  finishReferenceSync(sessionId: string, messageId: string, status: 'success' | 'error') {
+    const changed = application
+      .get('DbService')
+      .getDb()
+      .update(sessionMessagesTable)
+      .set({ status, updatedAt: Date.now() })
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.id, messageId),
+          ne(sessionMessagesTable.status, 'success')
+        )
+      )
+      .run()
+    if (changed.changes) this.publishDeliveryChange(sessionId, messageId, 'projection')
   }
 
   persistContextBoundary<T>(sessionId: string, parentId: string, bind: (tx: DbOrTx, anchor: string) => T) {

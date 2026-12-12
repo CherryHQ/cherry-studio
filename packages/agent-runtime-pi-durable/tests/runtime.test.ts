@@ -181,6 +181,30 @@ describe('Pi Durable runtime contract', () => {
     expect(JSON.stringify(archive.messages)).not.toContain('Remember reference mango')
   })
 
+  it('appends passive reference context idempotently by requestId without triggering a turn or surfacing in archive/facts', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'durable-append-reference-'))
+    onTestFinished(() => rm(dir, { recursive: true, force: true }))
+    const { runtime, faux } = await setup(() => openNodeSqliteStorage(join(dir, 'session.sqlite')))
+    const handle = confirmed(await runtime.create(sessionOptions))
+    await handle.durable.appendReferenceContext('cherry.voice:call-1', 'Voice summary papaya')
+    await handle.durable.appendReferenceContext('cherry.voice:call-1', 'Voice summary papaya')
+    expect(faux.state.callCount).toBe(0)
+    expect(confirmed(await handle.archive()).messages).toEqual([])
+    expect((await handle.durable.facts()).history.filter((entry) => entry.kind === 'user')).toEqual([])
+
+    const events = await observe(handle)
+    faux.setResponses([
+      (context) => {
+        expect(JSON.stringify(context.messages).match(/Voice summary papaya/g)).toHaveLength(1)
+        return fauxAssistantMessage('Recall confirmed: papaya')
+      }
+    ])
+    await handle.input.submit!(draft('What fruit came from voice?'))
+    await expect
+      .poll(() => current(events)?.inputs.find((input) => input.inputId === 'What fruit came from voice?')?.outcome)
+      .toBe('completed')
+  })
+
   it('pairs final content, input failure and foreground completion at one native revision for a delayed observer', async () => {
     const { runtime, faux } = await setup()
     const provider = gate()

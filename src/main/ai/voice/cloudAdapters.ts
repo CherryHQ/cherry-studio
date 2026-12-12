@@ -3,7 +3,8 @@ import {
   createMiniMaxTtsAdapter,
   createOpenAiSttBatchAdapter,
   createOpenAiTtsAdapter,
-  createVolcengineTtsAdapter
+  createVolcengineTtsAdapter,
+  normalizeVoiceBaseUrl
 } from '@cherrystudio/voice-runtime/adapters'
 import { getVoiceVendor, clampSpeechSpeed, supportsSpeechVoice } from '@cherrystudio/voice-runtime/catalog'
 import {
@@ -55,7 +56,7 @@ const transport: { fetch: typeof customFetch } = {
   fetch: (input, init) => customFetch(input, { ...init, redirect: 'error' })
 }
 
-function resolveCloudModel(id: string) {
+export function resolveCloudModel(id: string) {
   if (!isCloudVoiceModelId(id)) throw new VoiceRuntimeError('unsupported')
   const { providerId, modelId } = parseUniqueModelId(id)
   try {
@@ -92,7 +93,7 @@ function allowsAnonymousOpenAiCompatible(provider: CloudModel['provider'], baseU
   }
 }
 
-function mapCloudError(error: unknown, signal?: AbortSignal): VoiceRuntimeError {
+export function mapCloudError(error: unknown, signal?: AbortSignal): VoiceRuntimeError {
   if (
     isTimeoutError(signal?.reason) ||
     isTimeoutError(error) ||
@@ -137,6 +138,9 @@ function assertAllowedVoiceBaseUrl(baseUrl: string): void {
 function resolveConnection({ provider, vendorId, apiModelId }: CloudModel, endpoint?: EndpointType) {
   let baseUrl = withoutTrailingSlash(getBaseUrl(provider, endpoint).trim())
   if (!baseUrl) throw new VoiceRuntimeError('invalid_request')
+  if (vendorId === 'openai' && isRealtimeModel(model)) {
+    baseUrl = normalizeVoiceBaseUrl(baseUrl, getVoiceVendor(vendorId).defaultBaseUrl, vendorId)
+  }
   if (isOpenAiAudio(vendorId)) baseUrl = formatApiHost(baseUrl)
   if (!baseUrl) throw new VoiceRuntimeError('invalid_request')
   if (vendorId === 'minimax' || vendorId === 'elevenlabs') baseUrl = baseUrl.replace(/\/v1$/, '')
@@ -157,7 +161,7 @@ function resolveConnection({ provider, vendorId, apiModelId }: CloudModel, endpo
   return { baseUrl, ...(appId ? { appId } : {}), resourceId, headers }
 }
 
-function resolveCredential(target: CloudModel, endpoint?: EndpointType): VoiceCredential {
+export function resolveCredential(target: CloudModel, endpoint?: EndpointType): VoiceCredential {
   const { headers, ...connection } = resolveConnection(target, endpoint)
   const apiKey = providerService.getRotatedApiKey(target.provider.id).trim()
   const allowAnonymous =

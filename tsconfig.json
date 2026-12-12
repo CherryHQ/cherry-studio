@@ -17,6 +17,7 @@
       "@renderer/*": ["./src/renderer/*"],
       "@shared/*": ["./src/shared/*"],
       "@cherrystudio/provider-registry": ["./packages/provider-registry/src/index.ts"],
+      "@cherrystudio/voice-runtime/*": ["./packages/voice-runtime/src/*"],
       "@cherrystudio/web-search": ["./packages/web-search/src/index.ts"],
       "@cherrystudio/web-search/catalog": ["./packages/web-search/src/catalog.ts"],
       "@cherrystudio/web-search/providers/zhipu": ["./packages/web-search/src/providers/zhipu.ts"],

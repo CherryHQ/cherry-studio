@@ -110,6 +110,28 @@ export interface KnowledgeScopePartData {
 /** Context boundary marker. Hidden from both the transcript and the model. */
 export type ClearPartData = Record<string, never>
 
+/** Realtime voice session timeline entry (started divider or stopped summary card). */
+export interface VoiceSessionTurnData {
+  role: 'user' | 'assistant'
+  text: string
+  interrupted?: boolean
+}
+
+export type VoiceSessionPartData =
+  | {
+      status: 'started'
+      startedAt: number
+    }
+  | {
+      status: 'stopped'
+      startedAt: number
+      endedAt: number
+      durationMs: number
+      summary?: string
+      modelName?: string
+      turns?: VoiceSessionTurnData[]
+    }
+
 /** The runtime could not resume the prior CLI conversation and continued on a fresh one. */
 export type ConversationResetPartData = Record<string, never>
 
@@ -157,6 +179,7 @@ export type CherryDataPartTypes = {
   'conversation-reset': ConversationResetPartData
   'agent-task-event': AgentTaskEventPartData
   'agent-session-fork': { sourceSessionId: string }
+  'voice-session': VoiceSessionPartData
   'knowledge-scope': KnowledgeScopePartData
   clear: ClearPartData
   code: CodePartData
@@ -187,6 +210,16 @@ export interface CherryTextMeta {
   parentToolCallId?: string
   /** Inter-session / subagent message envelope carried on standard text parts. */
   subagentMessage?: CherrySubagentMessageMeta
+  /** Half-open UTF-16 offsets into this part's text, excluding speaker labels (legacy voice rows). */
+  voiceTranscript?: {
+    durationMs: number
+    modelName?: string
+    turns: Array<{ role: 'user' | 'assistant'; start: number; end: number; interrupted?: boolean }>
+  }
+  /** Hidden from UI message rendering while remaining available for model context. */
+  hidden?: boolean
+  /** Marks a silent external-context record (e.g. realtime voice) readable by session history. */
+  externalContext?: boolean
 }
 
 /** Cherry metadata on a ReasoningUIPart. */
@@ -354,6 +387,24 @@ export const CherryTextMetaSchema: z.ZodType<CherryTextMeta> = z.object({
   composer: ComposerMessageSnapshotSchema.optional(),
   parentToolCallId: z.string().optional(),
   subagentMessage: CherrySubagentMessageMetaSchema.optional(),
+  voiceTranscript: z
+    .object({
+      durationMs: z.number().nonnegative(),
+      modelName: z.string().optional(),
+      turns: z.array(
+        z
+          .object({
+            role: z.enum(['user', 'assistant']),
+            start: z.number().int().nonnegative(),
+            end: z.number().int().nonnegative(),
+            interrupted: z.boolean().optional()
+          })
+          .refine(({ start, end }) => start < end)
+      )
+    })
+    .optional(),
+  hidden: z.boolean().optional(),
+  externalContext: z.boolean().optional(),
   reasoning: z.boolean().optional()
 })
 

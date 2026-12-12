@@ -40,3 +40,6 @@ export {
   subscribeMicrophoneChanges
 } from './microphoneDevices'
 export type { MicrophoneDevice } from './microphoneDevices'
+
+export { RealtimeVoiceController } from './RealtimeVoiceController'
+export type { RealtimeVoiceOptions, RealtimeVoiceSnapshot } from './RealtimeVoiceController'

@@ -32,7 +32,13 @@ interface VoiceIpc {
     route: R,
     ...args: InputFor<R> extends void ? [] : [input: InputFor<R>]
   ): Promise<OutputFor<R>>
-  on<E extends 'ai.voice.session_event' | 'ai.voice.stream_event' | 'ai.voice.transcript_event'>(
+  on<
+    E extends
+      | 'ai.voice.session_event'
+      | 'ai.voice.stream_event'
+      | 'ai.voice.transcript_event'
+      | 'ai.voice.realtime_event'
+  >(
     event: E,
     callback: (payload: EventPayload<E>) => void
   ): () => void
@@ -134,8 +140,9 @@ export class VoiceDomainError extends Error {
   }
 }
 
-function toVoiceDomainError(error: unknown): VoiceDomainError {
+export function toVoiceDomainError(error: unknown): VoiceDomainError {
   if (error instanceof VoiceDomainError) return error
+  if (error instanceof Error && error.name === 'AbortError') return new VoiceDomainError('aborted')
   if (error instanceof IpcError) return new VoiceDomainError(reasonByCode.get(error.code) ?? 'operation_failed')
   return new VoiceDomainError('operation_failed')
 }
@@ -460,6 +467,56 @@ export class VoiceService {
 
   openMicrophoneSettings(): Promise<void> {
     return this.invoke(() => this.ipc.request('ai.voice.microphone.open_settings'))
+  }
+
+  startRealtime(input: InputFor<'ai.voice.realtime.start'>) {
+    return this.invoke(async () => {
+      if (input.reconnect) {
+        const { sessionId, modelId, preferWebRtc } = input
+        return this.ipc.request('ai.voice.realtime.start', { sessionId, modelId, preferWebRtc, reconnect: true })
+      }
+      const preferences = await preferenceService.getMultiple({
+        language: 'feature.voice.realtime.language',
+        vadEagerness: 'feature.voice.realtime.vad_eagerness',
+        noiseReduction: 'feature.voice.realtime.noise_reduction'
+      })
+      const language =
+        input.language ?? (preferences.language || getDefaultVoiceLanguage(i18n.resolvedLanguage ?? i18n.language))
+      return this.ipc.request('ai.voice.realtime.start', {
+        ...input,
+        language: this.optionalLanguage(language),
+        vadEagerness: input.vadEagerness ?? preferences.vadEagerness,
+        noiseReduction: input.noiseReduction ?? preferences.noiseReduction
+      })
+    })
+  }
+
+  writeRealtimeAudio(input: InputFor<'ai.voice.realtime.audio'>): Promise<void> {
+    return this.invoke(() => this.ipc.request('ai.voice.realtime.audio', input))
+  }
+
+  writeRealtimeText(input: InputFor<'ai.voice.realtime.text'>): Promise<void> {
+    return this.invoke(() => this.ipc.request('ai.voice.realtime.text', input))
+  }
+
+  interruptRealtime(input: InputFor<'ai.voice.realtime.interrupt'>): Promise<void> {
+    return this.invoke(() => this.ipc.request('ai.voice.realtime.interrupt', input))
+  }
+
+  controlRealtimeWork(input: InputFor<'ai.voice.realtime.work'>) {
+    return this.invoke(() => this.ipc.request('ai.voice.realtime.work', input))
+  }
+
+  recordRealtimeTurn(input: InputFor<'ai.voice.realtime.turn'>): Promise<void> {
+    return this.invoke(() => this.ipc.request('ai.voice.realtime.turn', input))
+  }
+
+  endRealtime(input: InputFor<'ai.voice.realtime.end'>) {
+    return this.invoke(() => this.ipc.request('ai.voice.realtime.end', input))
+  }
+
+  subscribeRealtime(listener: (payload: EventPayload<'ai.voice.realtime_event'>) => void): () => void {
+    return this.ipc.on('ai.voice.realtime_event', listener)
   }
 
   startRecording(input: StartRecordingInput = {}): VoiceOperation<OutputFor<'ai.voice.recording.start'>> {

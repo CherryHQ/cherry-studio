@@ -1,0 +1,218 @@
+import { createOpenAiRealtimeProtocolDriver } from '@cherrystudio/voice-runtime/adapters'
+import { loggerService } from '@logger'
+import {
+  formatRealtimeWorkUpdate,
+  isBenignRealtimeProtocolError,
+  parseRealtimeWorkToolCall,
+  type VoiceRealtimeEvent
+} from '@shared/ai/voice'
+import type { InputFor, OutputFor } from '@shared/ipc/types'
+
+import { awaitWithSignal, createTimeoutAbort, signalError } from './realtimeAbort'
+import { RealtimeAudioOutput } from './realtimeAudio'
+import { VoiceDomainError, voiceService } from './VoiceService'
+
+const logger = loggerService.withContext('WebRtcLink')
+const WEBRTC_DISCONNECT_GRACE_MS = 5_000
+type RtcSetup = Extract<OutputFor<'ai.voice.realtime.start'>, { transport: 'webrtc' }>
+type WorkAnnouncement = Extract<InputFor<'ai.voice.realtime.work'>, { action: 'announce' }>['update']
+
+type Receive = (event: VoiceRealtimeEvent) => void
+
+function bindOpenAiChannel(
+  channel: RTCDataChannel,
+  signal: AbortSignal,
+  sessionId: string,
+  receive: Receive,
+  generation: () => number
+) {
+  const driver = createOpenAiRealtimeProtocolDriver(
+    {},
+    (payload) => {
+      if (channel.readyState === 'open') channel.send(JSON.stringify(payload))
+    },
+    'webrtc'
+  )
+  channel.addEventListener(
+    'message',
+    ({ data }) => {
+      if (typeof data === 'string') driver.handleServerMessage(data)
+    },
+    { signal }
+  )
+  const unsubscribe = driver.subscribe((event) => {
+    switch (event.type) {
+      case 'tool_call': {
+        const parsed = parseRealtimeWorkToolCall(event.call.name, event.call.argumentsJson)
+        if (!parsed.ok) {
+          if (!signal.aborted) {
+            driver.submitToolResult(
+              event.call.callId,
+              JSON.stringify({ ok: false, status: 'error', error: parsed.error })
+            )
+          }
+          break
+        }
+        void voiceService
+          .controlRealtimeWork({
+            sessionId: sessionId,
+            ...parsed.command
+          })
+          .then((result) => {
+            if (!signal.aborted) driver.submitToolResult(event.call.callId, JSON.stringify(result))
+          })
+          .catch(() => {
+            if (!signal.aborted) {
+              driver.submitToolResult(
+                event.call.callId,
+                JSON.stringify({ ok: false, status: 'error', error: 'Work control failed.' })
+              )
+            }
+          })
+        break
+      }
+      case 'barge_in':
+        if (event.stage === 'confirmed')
+          receive({
+            type: 'barge_in',
+            generation: generation() + 1,
+            responseId: event.responseId,
+            itemId: event.itemId
+          })
+        break
+      case 'audio':
+        break
+      case 'error':
+        logger.warn('OpenAI WebRTC protocol error', {
+          code: event.error.code,
+          message: event.error.message
+        })
+        if (isBenignRealtimeProtocolError(event.error.message)) break
+        receive({ type: 'error', reason: 'operation_failed' })
+        break
+      default:
+        receive(event)
+    }
+  })
+  signal.addEventListener('abort', unsubscribe, { once: true })
+  return driver
+}
+
+export class WebRtcLink {
+  readonly output = new RealtimeAudioOutput(document.createElement('audio'))
+  private readonly peer = new RTCPeerConnection()
+  private readonly abort = new AbortController()
+  private established = false
+
+  close() {
+    this.abort.abort()
+    this.peer.close()
+  }
+
+  async connect(
+    setup: RtcSetup,
+    stream: MediaStream,
+    track: MediaStreamTrack,
+    outputDeviceId: string | null,
+    parent: AbortSignal,
+    receive: Receive,
+    generation: () => number,
+    recover: () => void
+  ) {
+    const { peer, output } = this
+    const { signal } = this.abort
+    const channel = peer.createDataChannel('oai-events')
+    const driver = bindOpenAiChannel(channel, signal, setup.sessionId, receive, generation)
+    const sender = peer.addTrack(track, stream)
+    peer.addEventListener('track', (event) => output.attachRemoteTrack(event.track), { signal })
+    const negotiationTimeout = createTimeoutAbort(AbortSignal.any([parent, signal]), 12_000)
+    const negotiation = negotiationTimeout.signal
+    const ready = Promise.withResolvers<void>()
+    let disconnectTimer: ReturnType<typeof setTimeout> | undefined
+    const clearDisconnectTimer = () => {
+      if (disconnectTimer !== undefined) {
+        clearTimeout(disconnectTimer)
+        disconnectTimer = undefined
+      }
+    }
+    signal.addEventListener('abort', clearDisconnectTimer, { once: true })
+    const failed = (cause: string) => {
+      clearDisconnectTimer()
+      logger.warn('WebRTC link interrupted', {
+        cause,
+        connectionState: peer.connectionState,
+        channelState: channel.readyState,
+        established: this.established
+      })
+      if (this.established) recover()
+      else ready.reject(new VoiceDomainError('operation_failed'))
+    }
+    const check = () => {
+      if (peer.connectionState === 'connected') {
+        if (disconnectTimer !== undefined) {
+          clearDisconnectTimer()
+          logger.info('WebRTC connection recovered from transient disconnect')
+        }
+        if (channel.readyState === 'open') ready.resolve()
+        return
+      }
+      if (peer.connectionState === 'disconnected') {
+        if (this.established && disconnectTimer === undefined) {
+          logger.warn('WebRTC transiently disconnected, waiting for ICE recovery', {
+            graceMs: WEBRTC_DISCONNECT_GRACE_MS
+          })
+          disconnectTimer = setTimeout(() => {
+            disconnectTimer = undefined
+            if (!signal.aborted && peer.connectionState === 'disconnected') {
+              failed('ice_disconnect_timeout')
+            }
+          }, WEBRTC_DISCONNECT_GRACE_MS)
+        }
+        return
+      }
+      if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
+        failed(`peer_${peer.connectionState}`)
+      }
+    }
+    peer.addEventListener('connectionstatechange', check, { signal })
+    channel.addEventListener('open', check, { signal })
+    channel.addEventListener('close', () => failed('channel_closed'), { signal })
+    channel.addEventListener('error', () => failed('channel_error'), { signal })
+    const abortReady = () => ready.reject(signalError(negotiation.reason))
+    negotiation.addEventListener('abort', abortReady, { once: true })
+    try {
+      await Promise.all([
+        ready.promise,
+        (async () => {
+          await awaitWithSignal(output.start(outputDeviceId), negotiation)
+          const offer = await awaitWithSignal(peer.createOffer(), negotiation)
+          await awaitWithSignal(peer.setLocalDescription(offer), negotiation)
+          const response = await fetch(setup.callsUrl, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${setup.clientSecret}`, 'Content-Type': 'application/sdp' },
+            body: offer.sdp,
+            redirect: 'error',
+            signal: negotiation
+          })
+          if (!response.ok) throw new VoiceDomainError('operation_failed')
+          const answer = await awaitWithSignal(response.text(), negotiation)
+          await awaitWithSignal(peer.setRemoteDescription({ type: 'answer', sdp: answer }), negotiation)
+          check()
+        })()
+      ])
+    } finally {
+      negotiation.removeEventListener('abort', abortReady)
+      negotiationTimeout.dispose()
+    }
+    negotiation.throwIfAborted()
+    this.established = true
+    return {
+      replaceMicrophone: async (_stream: MediaStream, track: MediaStreamTrack) => {
+        await sender.replaceTrack(track)
+      },
+      sendText: (text: string) => driver.sendText(text),
+      announce: (update: WorkAnnouncement) => driver.sendText(formatRealtimeWorkUpdate(update), 'system'),
+      interrupt: () => driver.interrupt()
+    }
+  }
+}
