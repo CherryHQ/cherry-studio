@@ -2155,9 +2155,9 @@ describe('CherryCloudService', () => {
     await vi.waitFor(() => expect(mocks.windowLookup).toHaveBeenCalledWith(`w${clicks}`))
     expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([accountPlansEntry()])
     opened.resolve()
-    await Promise.all(requests)
+    expect(await Promise.all(requests)).toEqual(requests.map(() => ({ outcome: 'opened' })))
 
-    await service.startSubscription('w3')
+    await expect(service.startSubscription('w3')).resolves.toEqual({ outcome: 'opened' })
     expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([accountPlansEntry(), accountPlansEntry()])
     await service._doStop()
   })
@@ -2172,6 +2172,7 @@ describe('CherryCloudService', () => {
     const login = service.startLogin()
     await loopbackCallback()(portalCallback())
     await Promise.all([first, second])
+    await expect(second).resolves.toEqual({ outcome: 'opened' })
     await expect(login).resolves.toMatchObject({ outcome: 'signed-in' })
     expect(mocks.portal.beginSignIn).toHaveBeenCalledTimes(1)
     expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([portalStartUrl, accountPlansEntry()])
@@ -2188,11 +2189,12 @@ describe('CherryCloudService', () => {
     mocks.windowLookup.mockReturnValue({ isDestroyed: () => true })
     await loopbackCallback()(portalCallback())
     await pending
+    await expect(pending).resolves.toEqual({ outcome: 'not-opened' })
     await expect(login).resolves.toMatchObject({ outcome: 'signed-in' })
     expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([portalStartUrl])
     expect((await service.getStatus()).phase).toBe('signed-in')
     mocks.windowLookup.mockReturnValue({ isDestroyed: () => false })
-    await service.startSubscription('w2')
+    await expect(service.startSubscription('w2')).resolves.toEqual({ outcome: 'opened' })
     expect(mocks.openExternal.mock.calls.at(-1)?.[0]).toBe(accountPlansEntry())
     await service._doStop()
   })
@@ -2208,6 +2210,8 @@ describe('CherryCloudService', () => {
       if (end === 'cancel') await service.cancelLogin()
       else await service._doStop()
       await Promise.all([first, second])
+      await expect(first).resolves.toEqual({ outcome: 'not-opened' })
+      await expect(second).resolves.toEqual({ outcome: 'not-opened' })
       expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([portalStartUrl])
       if (end === 'cancel') await service._doStop()
     }
@@ -2245,7 +2249,7 @@ describe('CherryCloudService', () => {
     const retry = service.startSubscription('w2')
     await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
     await service.cancelLogin()
-    await retry
+    await expect(retry).resolves.toEqual({ outcome: 'not-opened' })
     expect(mocks.portal.beginSignIn).toHaveBeenCalledTimes(2)
     expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([portalStartUrl])
     await service._doStop()
@@ -2305,9 +2309,9 @@ describe('CherryCloudService', () => {
 
   it('does not start authentication for an absent or destroyed sender', async () => {
     const service = await createService()
-    await service.startSubscription(null)
+    await expect(service.startSubscription(null)).resolves.toEqual({ outcome: 'not-opened' })
     mocks.windowLookup.mockReturnValue({ isDestroyed: () => true })
-    await service.startSubscription('w1')
+    await expect(service.startSubscription('w1')).resolves.toEqual({ outcome: 'not-opened' })
     expect(mocks.netFetch).not.toHaveBeenCalled()
     expect(mocks.openExternal).not.toHaveBeenCalled()
     await service._doStop()
