@@ -166,7 +166,8 @@ The shared `TreeMutationEvent` union is:
 
 - `added`: path, kind, basename, parent path, and optional stats;
 - `removed`: path;
-- `updated`: path and stats, only for a watched `change` when `withStats` is enabled;
+- `updated`: path and stats. With `withStats` enabled, a watched `change` emits it when stats are
+  available. A watched `add` or `addDir` emits it when it fills in or changes an existing node's stats;
 - `status`: `stale` or `unavailable` coverage, requiring a new baseline;
 - `renamed`: old path, new path, and basename, only from explicit rename coordination.
 
