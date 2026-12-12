@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-10-cloud-voice-and-realtime.md
+2026-12-10-cloud-voice-and-realtime.md: 23d05abef87343452306abab99f925267f6a9c9f
+2026-12-10-cloud-voice-and-realtime.zh.md: 361a3af88a80d8ff25d487a31521fe81541d6d05
