@@ -844,6 +844,7 @@
   "chat.conversation.new": "Chat nou",
   "chat.default.name": "Asistent Cherry",
   "chat.default.topic.name": "Subiect implicit",
+  "chat.genUi.missingFieldHint": "Din formular lipsește un câmp de care are nevoie acest buton. Răspunde direct în câmpul de text al conversației.",
   "chat.home.welcome_title": "Despre ce să vorbim astăzi?",
   "chat.input.ai_disclaimer": "Conținut generat de IA, doar pentru referință",
   "chat.input.cancel_editing": "Anulează editarea",

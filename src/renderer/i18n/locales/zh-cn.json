@@ -844,6 +844,7 @@
   "chat.conversation.new": "新对话",
   "chat.default.name": "Cherry 助手",
   "chat.default.topic.name": "默认对话",
+  "chat.genUi.missingFieldHint": "此按钮需要的字段未显示在表单中。请直接在聊天输入框中回复。",
   "chat.home.welcome_title": "今天想聊点什么？",
   "chat.input.ai_disclaimer": "内容由 AI 生成，仅供参考",
   "chat.input.cancel_editing": "取消编辑",

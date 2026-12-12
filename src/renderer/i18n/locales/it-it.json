@@ -844,6 +844,7 @@
   "chat.conversation.new": "Nuova chat",
   "chat.default.name": "Assistente Cherry",
   "chat.default.topic.name": "Conversazione predefinita",
+  "chat.genUi.missingFieldHint": "Nel modulo manca un campo necessario per questo pulsante. Rispondi direttamente nel campo di testo della chat.",
   "chat.home.welcome_title": "Di cosa parliamo oggi?",
   "chat.input.ai_disclaimer": "Contenuto generato dall'IA, solo a scopo informativo",
   "chat.input.cancel_editing": "Annulla modifica",

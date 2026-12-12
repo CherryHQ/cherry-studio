@@ -844,6 +844,7 @@
   "chat.conversation.new": "Neuer Chat",
   "chat.default.name": "Cherry-Assistent",
   "chat.default.topic.name": "Standardthema",
+  "chat.genUi.missingFieldHint": "Ein Feld, das diese Schaltfläche benötigt, fehlt im Formular. Antworte direkt im Chat-Eingabefeld.",
   "chat.home.welcome_title": "Worüber sollen wir heute sprechen?",
   "chat.input.ai_disclaimer": "KI-generierte Inhalte, nur zur Orientierung",
   "chat.input.cancel_editing": "Bearbeitung abbrechen",

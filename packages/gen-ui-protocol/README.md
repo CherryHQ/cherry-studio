@@ -21,6 +21,7 @@ enter through the package exports.
   negative value.
 - `buildGenUiView` reads a stored or still-streaming input leniently and returns the render tree.
 - `composeGenUiMessage`, `formatGenUiFieldValue` and `isGenUiField` implement Button messages.
+  When a message references a field absent from the rendered field map, `composeGenUiMessage` returns `undefined`.
 - `genUiMetricTone` picks the color of a Metric's change: its own tone, otherwise green for up and red
   for down.
 - `GEN_UI_ICON_NAMES` lists the icon names, which describe meaning. `GEN_UI_LUCIDE_ICONS` maps each to the

@@ -844,6 +844,7 @@
   "chat.conversation.new": "Yeni Sohbet",
   "chat.default.name": "Cherry Asistanı",
   "chat.default.topic.name": "Varsayılan Konuşma",
+  "chat.genUi.missingFieldHint": "Bu düğmenin ihtiyaç duyduğu bir alan formda eksik. Doğrudan sohbet giriş kutusundan yanıt verin.",
   "chat.home.welcome_title": "Bugün ne hakkında konuşalım?",
   "chat.input.ai_disclaimer": "Yapay zekâ tarafından oluşturulan içerik yalnızca referans amaçlıdır",
   "chat.input.cancel_editing": "Düzenlemeyi iptal et",

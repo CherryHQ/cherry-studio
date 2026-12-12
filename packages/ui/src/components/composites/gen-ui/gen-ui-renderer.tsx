@@ -12,6 +12,8 @@ export interface GenUiRendererProps {
   input: unknown
   /** Whether fields and Buttons accept input. Pass false while the UI streams or a reply is generating. */
   interactive: boolean
+  /** Explains how to reply when a Button needs a missing field. */
+  missingFieldHint?: string
   /** Sends a Button's filled message as the user's next message. */
   onSend: (message: string) => void
   /** Field values to start from, such as an unsent draft. Read on mount only. */
@@ -27,6 +29,7 @@ export interface GenUiRendererProps {
 export function GenUiRenderer({
   input,
   interactive,
+  missingFieldHint,
   onSend,
   initialValues,
   onValuesChange,
@@ -52,12 +55,13 @@ export function GenUiRenderer({
   const context = useMemo<GenUiContextValue>(
     () => ({
       interactive,
+      missingFieldHint,
       fields: view?.fields ?? new Map(),
       valueOf: (name) => values.get(name),
       setValue,
       send: onSend
     }),
-    [interactive, view, values, setValue, onSend]
+    [interactive, missingFieldHint, view, values, setValue, onSend]
   )
 
   if (!spec) return fallback
