@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   ),
   request: vi.fn(),
   toastError: vi.fn(),
+  toastErrorFromException: vi.fn(),
   toastSuccess: vi.fn(),
   updateMcpServer: vi.fn()
 }))
@@ -64,7 +65,8 @@ vi.mock('@renderer/data/hooks/useDataApi', async (importOriginal) => {
 vi.mock('@renderer/services/toast', () => ({
   toast: {
     success: mocks.toastSuccess,
-    error: mocks.toastError
+    error: mocks.toastError,
+    errorFromException: mocks.toastErrorFromException
   }
 }))
 vi.mock('@renderer/hooks/useMcpRuntimeStatus', () => ({
@@ -353,6 +355,43 @@ describe('McpSettings', () => {
     await waitFor(() =>
       expect(mocks.request).toHaveBeenCalledWith('mcp.server.refresh_tools', { serverId: currentServer.id })
     )
+  })
+
+  it('shows a generic error for a failed inactive server save and lets the user retry', async () => {
+    currentSearch = {}
+    currentServer = { id: 'server-a', name: 'Server A', type: 'stdio', command: 'server-a', isActive: false }
+    mocks.updateMcpServer.mockRejectedValueOnce(new Error('Authorization: Bearer test-only'))
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    await user.type(screen.getByRole('textbox', { name: 'Server name' }), ' edited')
+    const save = screen.getByRole('button', { name: /common\.save/ })
+    await user.click(save)
+
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith('settings.mcp.updateError'))
+    expect(mocks.toastErrorFromException).not.toHaveBeenCalled()
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+    expect(save).toBeEnabled()
+
+    await user.click(save)
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith('settings.mcp.updateSuccess'))
+    expect(mocks.toastError).toHaveBeenCalledTimes(1)
+    expect(mocks.toastErrorFromException).not.toHaveBeenCalled()
+  })
+
+  it('reports an active server save failure only through the existing exception toast', async () => {
+    currentSearch = {}
+    currentServer = { id: 'server-a', name: 'Server A', type: 'stdio', command: 'server-a', isActive: true }
+    mocks.updateMcpServer.mockRejectedValueOnce(new Error('Update failed'))
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    await user.type(screen.getByRole('textbox', { name: 'Server name' }), ' edited')
+    await user.click(screen.getByRole('button', { name: /common\.save/ }))
+
+    await waitFor(() => expect(mocks.toastErrorFromException).toHaveBeenCalledTimes(1))
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
   })
 
   it('deletes via the mcp.server.remove IPC channel, refreshes the cache, and navigates back', async () => {
