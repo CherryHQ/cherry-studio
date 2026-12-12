@@ -561,7 +561,7 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
   }
 
   const writtenPaths: string[] = []
-  if (tool.status !== 'failed') {
+  if (tool.status !== 'failed' && tool.kind !== 'delete') {
     const seen = new Set<string>()
     const add = (value: string | undefined) => {
       const trimmed = value?.trim()
@@ -586,7 +586,7 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
     ...(tool.locations?.length && {
       locations: tool.locations.map((loc) => ({ path: loc.path, ...(loc.line != null && { line: loc.line }) }))
     }),
-    ...(writtenPaths.length > 0 && { writtenPaths }),
+    ...((writtenPaths.length > 0 || (tool.kind === 'delete' && diffBlocks.length > 0)) && { writtenPaths }),
     ...(blocks.length > 0 && { blocks }),
     ...(tool.rawInput !== undefined && { args: tool.rawInput }),
     ...(tool.rawOutput !== undefined

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
+
 import {
   extractAcpAskUserQuestion,
   projectAcpToolCall,
@@ -111,5 +113,22 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
       title: 'Explore architecture',
       sessionId: 'child-1'
     })
+  })
+
+  it('excludes diff blocks on delete tools from canonical written paths', () => {
+    const projected = projectAcpToolCall({
+      title: 'Delete file',
+      name: 'Delete',
+      kind: 'delete',
+      status: 'completed',
+      locations: [{ path: '/repo/old.ts' }],
+      content: [{ type: 'diff', path: '/repo/old.ts', oldText: 'gone', newText: '' }]
+    })
+    expect(projected).toMatchObject({
+      kind: 'generic',
+      writtenPaths: [],
+      blocks: [{ type: 'diff', path: '/repo/old.ts', oldText: 'gone', newText: '' }]
+    })
+    expect(extractCanonicalWrittenPaths(projected)).toEqual([])
   })
 })

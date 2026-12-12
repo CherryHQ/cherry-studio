@@ -94,6 +94,31 @@ describe('@cherrystudio/agent-runtime/tools', () => {
         status: 'failed'
       })
     ).toEqual([])
+
+    expect(
+      extractCanonicalWrittenPaths({
+        kind: 'generic',
+        name: 'fileChange',
+        title: 'Edit 2 files',
+        category: 'file',
+        writtenPaths: ['/repo/updated.ts'],
+        blocks: [
+          { type: 'diff', path: '/repo/updated.ts', oldText: 'a', newText: 'b' },
+          { type: 'diff', path: '/repo/deleted.ts', oldText: 'gone', newText: '' }
+        ]
+      })
+    ).toEqual(['/repo/updated.ts'])
+
+    expect(
+      extractCanonicalWrittenPaths({
+        kind: 'generic',
+        name: 'fileChange',
+        title: '/repo/legacy.ts',
+        category: 'file',
+        writtenPaths: [],
+        blocks: [{ type: 'diff', path: '/repo/legacy.ts', oldText: 'line 1', newText: '' }]
+      })
+    ).toEqual([])
   })
 
   it('patches terminal deltas for shell and generic terminal blocks', () => {
