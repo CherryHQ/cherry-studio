@@ -52,6 +52,7 @@ import p_perplexity from './perplexity'
 import p_ph8 from './ph8'
 import p_poe from './poe'
 import p_ppio from './ppio'
+import p_prismgrid from './prismgrid'
 import p_qiniu from './qiniu'
 import p_qwencloud from './qwencloud'
 import p_radeon_cloud from './radeon-cloud'
@@ -139,5 +140,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_prismgrid
 ]

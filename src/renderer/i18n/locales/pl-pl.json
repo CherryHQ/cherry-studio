@@ -4124,6 +4124,7 @@
   "provider.ph8": "PH8",
   "provider.poe": "Poe",
   "provider.ppio": "PPIO",
+  "provider.prismgrid": "PrismGrid",
   "provider.qiniu": "Qiniu AI",
   "provider.qwencloud": "Qwen Cloud",
   "provider.qwenlm": "QwenLM",
