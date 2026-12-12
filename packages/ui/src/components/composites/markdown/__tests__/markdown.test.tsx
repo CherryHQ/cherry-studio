@@ -6,19 +6,104 @@
  * `<sup data-citation>` through, code blocks render).
  */
 
-import { render } from '@testing-library/react'
+import { render, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { Markdown } from '../markdown'
 import { withChatPlugins, withFullMarkdown } from '../mermaid-presets'
+import { StreamingMarkdown } from '../streaming-markdown'
 
 function expectMath(container: HTMLElement, tex: string[]) {
-  expect(container.querySelectorAll('.katex')).toHaveLength(tex.length)
+  const annotations = Array.from(
+    container.querySelectorAll('annotation[encoding="application/x-tex"]'),
+    (node) => node.textContent
+  )
+  expect(container.querySelectorAll('.katex'), `Rendered TeX: ${JSON.stringify(annotations)}`).toHaveLength(tex.length)
   expect(container.querySelectorAll('.katex-error')).toHaveLength(0)
-  expect(
-    Array.from(container.querySelectorAll('annotation[encoding="application/x-tex"]'), (node) => node.textContent)
-  ).toEqual(tex)
+  expect(annotations).toEqual(tex)
 }
+
+describe('single-dollar math beside prose', () => {
+  it('preserves the price range and parenthesized formula in Cost: $5 to $10 ($x$)', () => {
+    const { container } = render(
+      <Markdown id="price-with-parenthesized-math" plugins={withFullMarkdown({ singleDollarMath: true })}>
+        {'Cost: $5 to $10 ($x$)'}
+      </Markdown>
+    )
+
+    expectMath(container, ['x'])
+    const formula = container.querySelector('.katex')!
+    expect(formula.previousSibling?.textContent).toBe('Cost: $5 to $10 (')
+    expect(formula.nextSibling?.textContent).toBe(')')
+  })
+
+  describe.each([
+    {
+      prefix: 'See $2 + 2 = 4 $',
+      suffix: '[source](https://example.org) and $x=4$.',
+      prose: ' and ',
+      punctuation: '.',
+      linkHref: 'https://example.org'
+    },
+    {
+      prefix: '因此 $2 + 2 = 4 $',
+      suffix: '所以 $x=4$。',
+      prose: '所以 ',
+      punctuation: '。'
+    }
+  ])('$prefix', ({ prefix, suffix, prose, punctuation, linkHref }) => {
+    const source = prefix + suffix
+    const plugins = withFullMarkdown({ singleDollarMath: true })
+    // Inspect the parsed destination directly through a native link.
+    const components = { a: 'a' } as const
+
+    function expectCompleteMath(container: HTMLElement) {
+      expectMath(container, ['2 + 2 = 4 ', 'x=4'])
+      const [first, second] = container.querySelectorAll('.katex')
+      const between = document.createRange()
+      between.setStartAfter(first)
+      between.setEndBefore(second)
+      if (linkHref) {
+        const link = within(container).getByRole('link', { name: 'source' })
+        expect(link.getAttribute('href')).toBe(new URL(linkHref).href)
+        expect(between.comparePoint(link, 0)).toBe(0)
+        between.setStartAfter(link)
+      }
+      expect(between.toString()).toBe(prose)
+
+      const end = document.createRange()
+      end.selectNodeContents(second.closest('p')!)
+      end.setStartAfter(second)
+      expect(end.toString()).toBe(punctuation)
+    }
+
+    it(`preserves both formulas in static Markdown for ${source}`, () => {
+      const { container } = render(
+        <Markdown id="math-before-prose" plugins={plugins} components={components}>
+          {source}
+        </Markdown>
+      )
+
+      expectCompleteMath(container)
+    })
+
+    it(`keeps the first formula closed during streaming for ${source}`, () => {
+      const view = render(
+        <StreamingMarkdown id="streamed-math-before-prose" plugins={plugins} components={components}>
+          {prefix}
+        </StreamingMarkdown>
+      )
+      expectMath(view.container, ['2 + 2 = 4 '])
+
+      view.rerender(
+        <StreamingMarkdown id="streamed-math-before-prose" plugins={plugins} components={components}>
+          {source}
+        </StreamingMarkdown>
+      )
+      expectCompleteMath(view.container)
+    })
+  })
+})
 
 describe('Markdown (static)', () => {
   it('renders a heading with the prefixed id', () => {
