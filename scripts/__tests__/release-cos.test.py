@@ -259,6 +259,84 @@ class ReleaseCosTests(unittest.TestCase):
             inventory = release.read_json(self.store, f"{self.prefix}/global/mac/{arch}.json")
             self.assertEqual(list(inventory), [f"global/mac/{arch}.bin"])
 
+    def test_cache_save_and_restore_roundtrip_with_excludes(self):
+        key = "a" * 64
+        src = Path("src-renderer")
+        (src / "assets").mkdir(parents=True)
+        (src / "assets" / "app.js").write_text("console.log('app')", encoding="utf-8")
+        (src / "release-metadata.js").write_text("globalThis.__APP_RELEASE_VERSION__ = '1.0.0';", encoding="utf-8")
+
+        self.run_cli("cache-save", "renderer", key, str(src), "--exclude", "release-metadata.js")
+        manifest = release.read_json(self.store, f"{release.BUNDLE_CACHE_PREFIX}/renderer/{key}.json")
+        self.assertEqual(list(manifest["files"]), ["assets/app.js"])
+
+        dest = Path("restored-renderer")
+        (dest / "stale.js").parent.mkdir(parents=True, exist_ok=True)
+        (dest / "stale.js").write_text("stale", encoding="utf-8")
+        self.assertTrue(release.cache_restore(self.store, "renderer", key, str(dest)))
+        self.assertEqual((dest / "assets" / "app.js").read_text(encoding="utf-8"), "console.log('app')")
+        self.assertFalse((dest / "stale.js").exists())
+        self.assertFalse((dest / "release-metadata.js").exists())
+
+    def test_cache_restore_misses_when_manifest_absent_or_archive_fails(self):
+        key = "b" * 64
+        dest = Path("dest-miss")
+        self.assertFalse(release.cache_restore(self.store, "main", key, str(dest)))
+        self.assertFalse(dest.exists())
+
+        src = Path("src-main")
+        src.mkdir()
+        (src / "main.js").write_text("console.log('main')", encoding="utf-8")
+        self.store.fail_key = f"{release.BUNDLE_CACHE_PREFIX}/main/{key}.tar.gz"
+        with self.assertRaisesRegex(RuntimeError, "interrupted upload"):
+            release.cache_save(self.store, "main", key, str(src))
+        self.assertNotIn(f"{release.BUNDLE_CACHE_PREFIX}/main/{key}.json", self.store.objects)
+
+    def test_cache_restore_rejects_corrupted_archive_and_traversal_and_cleans_dest(self):
+        import io
+        import tarfile
+
+        key = "c" * 64
+        src = Path("src-preload")
+        src.mkdir()
+        (src / "preload.js").write_text("ok", encoding="utf-8")
+        release.cache_save(self.store, "preload", key, str(src))
+
+        archive_key = f"{release.BUNDLE_CACHE_PREFIX}/preload/{key}.tar.gz"
+        manifest_key = f"{release.BUNDLE_CACHE_PREFIX}/preload/{key}.json"
+        dest = Path("dest-corrupt")
+
+        # Corrupt archive bytes
+        orig_archive = self.store.objects[archive_key]
+        self.store.objects[archive_key] = b"not-a-valid-archive"
+        self.assertFalse(release.cache_restore(self.store, "preload", key, str(dest)))
+        self.assertFalse(dest.exists())
+
+        # Symlink / path traversal inside archive even if archive hash matches manifest
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("../escape.js")
+            info.type = tarfile.SYMTYPE
+            info.linkname = "/etc/passwd"
+            tar.addfile(info)
+        bad_bytes = buf.getvalue()
+        import hashlib
+
+        manifest = json.loads(self.store.objects[manifest_key])
+        manifest["archiveSize"] = len(bad_bytes)
+        manifest["archiveSha256"] = hashlib.sha256(bad_bytes).hexdigest()
+        self.store.objects[archive_key] = bad_bytes
+        self.store.objects[manifest_key] = json.dumps(manifest).encode("utf-8")
+        self.assertFalse(release.cache_restore(self.store, "preload", key, str(dest)))
+        self.assertFalse(dest.exists())
+
+        # Restore original valid archive -> succeeds
+        self.store.objects[archive_key] = orig_archive
+        manifest["archiveSize"] = len(orig_archive)
+        manifest["archiveSha256"] = hashlib.sha256(orig_archive).hexdigest()
+        self.store.objects[manifest_key] = json.dumps(manifest).encode("utf-8")
+        self.assertTrue(release.cache_restore(self.store, "preload", key, str(dest)))
+
 
 if __name__ == "__main__":
     unittest.main()

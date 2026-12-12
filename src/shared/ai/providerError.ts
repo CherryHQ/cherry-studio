@@ -22,6 +22,9 @@ const TERMINATED_RESPONSE_MESSAGE = 'Invalid response: response processing termi
 const UNPROCESSABLE_RESPONSE_MESSAGE =
   'Invalid response: the provider response could not be processed. Retry or check the provider endpoint and model.'
 
+export const PROXY_413_ERROR_MESSAGE =
+  'Upstream proxy rejected the request (HTTP 413 Request Entity Too Large): the request body exceeded the proxy size limit.'
+
 interface ProviderErrorSource {
   message?: unknown
   responseBody?: unknown
@@ -160,7 +163,11 @@ const HTTP_STATUS_JSON_PREFIX =
 
 /** Drops the `API Error: Request rejected (429) · ` prefix Claude Code puts before a provider's own rejection text. */
 export function stripClaudeCodeRejectionPrefix(text: string): string {
-  return text.replace(CLAUDE_CODE_REJECTION_PREFIX, '')
+  const stripped = text.replace(CLAUDE_CODE_REJECTION_PREFIX, '')
+  if (stripped.replace(/^(?:API Error:\s*)?400\s+/i, '') === PROXY_413_ERROR_MESSAGE) {
+    return PROXY_413_ERROR_MESSAGE
+  }
+  return stripped
 }
 
 // Claude Code formats HTTP rejections as `API Error: 400 {"error":{"message":"..."}}`;

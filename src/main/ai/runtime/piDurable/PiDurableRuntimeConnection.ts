@@ -45,7 +45,6 @@ import { AsyncEventQueue } from '@shared/utils/async'
 import { validateEditedInput } from '../../agentSession/editInput'
 import { buildAgentUserContent } from '../agentUserContent'
 import { PROMPT_SUGGESTION_INSTRUCTION } from '../promptSuggestion'
-import { withRuntimeSkillPrompt } from '../skillCommands'
 import type { RuntimeSlashCommand } from '../types'
 import type {
   NativeRunCompletion,
@@ -63,6 +62,7 @@ import type { DurableBackend, DurableRoot } from './DurableBackend'
 import type { prepareDurableBranch } from './durableContext'
 import { saveDurableRequest } from './durableRequest'
 import { PiChildTasks } from './PiChildTasks'
+import { expandPiSkillPrompt } from './piCommandCatalog'
 import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
 import { PiMessageMetadata } from './PiMessageMetadata'
 import { PiTurnUsage } from './PiTurnUsage'
@@ -101,6 +101,14 @@ function isCompactCommand(text: string) {
 export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   get contextId(): string | undefined {
     return this.context?.id
+  }
+
+  get sessionId(): string {
+    return this.input.sessionId
+  }
+
+  get isClosing(): boolean {
+    return this.closing
   }
 
   readonly retainWhileIdle = true
@@ -257,7 +265,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   async send(input: AgentRuntimeCommand): Promise<void> {
     if (!this.handle || !this.context || this.closing) throw new Error('Durable runtime is unavailable')
     const stopGeneration = this.stopGeneration
-    const message = await withRuntimeSkillPrompt(this.input.sessionId, input.message)
+    const message = await expandPiSkillPrompt(this.input.sessionId, input.message)
     if (this.stopGeneration !== stopGeneration || this.closing) return
     const text = buildAgentUserContent(message)
     const manual = !input.systemReminder && isCompactCommand(text)
@@ -357,7 +365,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       (kind: 'steer' | 'follow-up'): NonNullable<AgentRuntimeInput['submit']> =>
       async ({ inputId, message }) => {
         const native = kind === 'steer' ? handle.input.steer.submit : followUp?.submit
-        const prompt = await withRuntimeSkillPrompt(this.input.sessionId, message)
+        const prompt = await expandPiSkillPrompt(this.input.sessionId, message)
         const text = buildAgentUserContent(prompt)
         if (
           !native ||
@@ -520,7 +528,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.editingFollowups.add(inputId)
     try {
       await validateEditedInput(parts)
-      const prompt = await withRuntimeSkillPrompt(this.input.sessionId, {
+      const prompt = await expandPiSkillPrompt(this.input.sessionId, {
         ...message,
         data: { ...message.data, parts }
       })

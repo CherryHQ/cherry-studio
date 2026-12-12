@@ -91,6 +91,7 @@ import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
+import * as commandResolver from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
 // oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
@@ -109,7 +110,7 @@ import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
 import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
-import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import type { AgentRuntimeConnection, AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
@@ -233,11 +234,7 @@ describe('desktop Pi Durable connection', () => {
     directory = await realpath(tempDir('desktop-pi'))
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       const dir = join(directory, key)
-      if (
-        key !== 'external.pi.settings_file' &&
-        key !== 'feature.agents.pi.sessions' &&
-        key !== 'feature.backup.restore.file'
-      )
+      if (!existsSync(dir) && key !== 'feature.agents.pi.sessions' && key !== 'feature.backup.restore.file')
         mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
@@ -1973,9 +1970,13 @@ describe('desktop Pi Durable connection', () => {
   })
 
   it.runIf(process.platform === 'win32')(
-    'runs PowerShell file commands with Unicode paths and preserves the configured PATH',
+    'runs PowerShell with Unicode paths and the configured PATH despite an invalid standalone Pi shell',
     { tags: ['native/windows'] },
     async () => {
+      const externalSettings = join(directory, 'external.pi.settings_file')
+      const settings = JSON.stringify({ shellPath: 'powershell.exe' })
+      writeFileSync(externalSettings, settings)
+      vi.spyOn(commandResolver, 'autoDiscoverGitBash').mockReturnValue(null)
       const binDirectory = join(directory, 'test bin')
       mkdirSync(binDirectory)
       writeFileSync(join(binDirectory, 'cherry-path-probe.cmd'), '@echo off\r\necho PATH probe succeeded\r\n')
@@ -2014,6 +2015,7 @@ describe('desktop Pi Durable connection', () => {
       expect(JSON.stringify(output)).toContain('PATH probe succeeded')
       expect(JSON.stringify(output)).toContain('PowerShell 正常')
       expect(output).toMatchObject({ state: 'output-available' })
+      expect(readFileSync(externalSettings, 'utf8')).toBe(settings)
     }
   )
 
@@ -3612,6 +3614,70 @@ describe('desktop Pi Durable connection', () => {
     expect(view.snapshot().available).toBe(false)
   })
 
+  // Catches a failed release handing its half-closed connection to the next connect.
+  it.each([
+    [
+      'owner shutdown',
+      (connection: PiDurableRuntimeConnection) =>
+        vi.spyOn(connection['access']!.owner, 'shutdown').mockRejectedValueOnce(new Error('release failed'))
+    ],
+    [
+      'access flush',
+      () =>
+        vi.spyOn(toolApprovalRegistry, 'abort').mockImplementationOnce(() => {
+          throw new Error('release failed')
+        })
+    ]
+  ] as const)('reopens a working connection after %s fails during close', async (_, failRelease) => {
+    const first = await connect()
+    failRelease(first.connection)
+    await expect(first.connection.close()).rejects.toThrow('release failed')
+
+    const second = await connect()
+    expect(second.connection).not.toBe(first.connection)
+    const prompt = message('After failed close')
+    await second.connection.send({ message: prompt, context: await readSessionHistory(input.sessionId, prompt.id) })
+    await savedAnswer(second)
+  })
+
+  it('rejects reconnect while a failed release keeps failing', async () => {
+    const first = await connect()
+    const shutdown = vi
+      .spyOn(first.connection['access']!.owner, 'shutdown')
+      .mockRejectedValue(new Error('release failed'))
+    try {
+      await expect(first.connection.close()).rejects.toThrow('release failed')
+      await expect(driver.connect(input)).rejects.toThrow('release failed')
+    } finally {
+      shutdown.mockRestore()
+    }
+  })
+
+  // Catches a sibling connect queued behind a release that stopped the shared owner and then failed its flush.
+  it('opens a sibling context after a queued release stops the owner and fails its flush', async () => {
+    sharedHosts()
+    const parent = await connect()
+    await parent.connection.send({ message: message('remember original') })
+    const answer = await savedAnswer(parent)
+    const forkId = await new AgentSessionForkOperations().fork(input.sessionId, answer.id)
+    vi.spyOn(toolApprovalRegistry, 'abort').mockImplementationOnce(() => {
+      throw new Error('release failed')
+    })
+    const closing = expect(parent.connection.close()).rejects.toThrow('release failed')
+    const parentSessionId = input.sessionId
+    const retryClose = vi.fn(async (connection: AgentRuntimeConnection) => connection.close())
+    input = { ...input, sessionId: forkId, retryClose }
+    const child = await connect()
+    await closing
+    expect(retryClose).toHaveBeenLastCalledWith(parent.connection, parentSessionId)
+
+    setScript([assistantReply('fork answer')])
+    await child.connection.send({ message: message('fork followup') })
+    await done(child.events)
+    expect(text(child.events)).toContain('fork answer')
+    expect(child.events.filter((event) => event.type === 'error')).toEqual([])
+  })
+
   it.each(['shutdown', 'stop'] as const)('distinguishes %s from durable cancellation', async (action) => {
     const held = gate()
     script = respondingModel(() => held.wait(assistantReply('unfinished')))
@@ -4639,6 +4705,75 @@ describe('desktop Pi Durable connection', () => {
       .poll(() => reopened.events.filter((event) => event.type === 'run-checkpoint'))
       .toEqual(expect.arrayContaining([checkpoint, last]))
     expect(script.calls).toHaveLength(2)
+  })
+
+  it('expands an explicit skill chip for Pi while keeping the user-only skill out of discovery', async () => {
+    const { sessionId } = input
+    const skills = [
+      { name: 'ask-matt', userOnly: true },
+      { name: 'ordinary', userOnly: false }
+    ]
+    snapshot.additionalSkillPaths = skills.map(({ name, userOnly }) => {
+      const dir = join(directory, '.claude', 'skills', name)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        `---
+name: ${name}
+description: A native test skill.
+disable-model-invocation: ${userOnly}
+---
+Instructions.
+`
+      )
+      return dir
+    })
+    setScript([assistantReply('Selected skill reply'), assistantReply('Plain text reply')])
+    const promptText = 'Use the ask-matt skill.'
+    const prompt = `${promptText} Help with this type.`
+    const descriptor = join(snapshot.additionalSkillPaths[0], 'SKILL.md')
+    const selected = messages.saveMessage({
+      sessionId,
+      message: {
+        role: 'user',
+        data: {
+          parts: [
+            {
+              type: 'text',
+              text: prompt,
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [
+                      { kind: 'skill', id: 'skill:ask-matt', label: 'ask-matt', promptText, index: 0, textOffset: 0 }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    })
+    const plain = message(prompt)
+    const { connection, events } = await connect()
+    await connection.send({ message: selected })
+    await done(events, 5000)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    const first = script.calls[0]
+    const selectedContent = first.messages.findLast(({ role }) => role === 'user')?.content
+    expect(selectedContent).toContain(JSON.stringify(descriptor))
+    expect(selectedContent).toContain('Help with this type.')
+    const available = first.systemPrompt.match(/<available_skills>([\s\S]*?)<\/available_skills>/)?.[1]
+    expect(available).toContain('<name>ordinary</name>')
+    expect(available).not.toContain('ask-matt')
+
+    await connection.send({ message: plain })
+    await expect.poll(() => events.filter((event) => event.type === 'turn-complete').length, { timeout: 5000 }).toBe(2)
+    expect(script.calls[1].messages.findLast(({ role }) => role === 'user')?.content).toBe(prompt)
+    expect(messages.getSessionMessage(sessionId, selected.id).data.parts).toEqual(selected.data.parts)
+    expect(messages.getSessionMessage(sessionId, plain.id).data.parts).toEqual(plain.data.parts)
   })
 
   it('saves a truncated Skill reply and completes its queued follow-up independently', async () => {

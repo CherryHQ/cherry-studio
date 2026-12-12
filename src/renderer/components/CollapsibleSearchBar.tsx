@@ -12,6 +12,7 @@ interface CollapsibleSearchBarProps {
   tooltip?: string
   clearLabel?: string
   icon?: React.ReactNode
+  variant?: 'settings'
   maxWidth?: string | number
   collapsedSize?: number
   animated?: boolean
@@ -29,7 +30,8 @@ const CollapsibleSearchBar = ({
   tooltip = i18n.t('common.search'),
   clearLabel = i18n.t('common.clear'),
   icon = <Search size={14} color="var(--muted-foreground)" />,
-  maxWidth = '100%',
+  variant,
+  maxWidth = variant === 'settings' ? 'min(13.75rem, 28cqw)' : '100%',
   collapsedSize = 32,
   animated = true,
   style
@@ -119,7 +121,12 @@ const CollapsibleSearchBar = ({
             onBlur={() => {
               if (!searchText) setSearchVisible(false)
             }}
-            style={{ width: '100%', height: collapsedSize, ...style }}
+            style={{
+              width: '100%',
+              height: collapsedSize,
+              borderRadius: variant === 'settings' ? 8 : undefined,
+              ...style
+            }}
           />
           <button
             type="button"

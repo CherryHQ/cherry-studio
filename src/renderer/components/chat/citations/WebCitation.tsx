@@ -5,6 +5,7 @@
  */
 
 import React, { useCallback, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
 
 import { Skeleton } from '@cherrystudio/ui'
@@ -105,6 +106,7 @@ export const WebCitationHoverContent: React.FC<{ citation: WebCitationHoverData;
   isOpen
 }) => {
   const openExternalUrl = useOptionalMessageListActions()?.openExternalUrl
+  const { t } = useTranslation()
   const hostname = useMemo(() => {
     try {
       return new URL(citation.url).hostname
@@ -149,7 +151,7 @@ export const WebCitationHoverContent: React.FC<{ citation: WebCitationHoverData;
         target="_blank"
         rel="noopener noreferrer"
         className="mb-2 flex cursor-pointer items-center gap-2 hover:opacity-80"
-        aria-label={`Open ${sourceTitle} in new tab`}
+        aria-label={t('message.citation_open_in_new_tab', { title: sourceTitle })}
         onClick={handleClick}>
         <Favicon hostname={hostname} alt={sourceTitle} />
         <div
@@ -164,7 +166,7 @@ export const WebCitationHoverContent: React.FC<{ citation: WebCitationHoverData;
         <div
           className="text-muted-foreground mb-2 [display:-webkit-box] overflow-hidden text-[13px] leading-normal [-webkit-box-orient:vertical] [-webkit-line-clamp:3]"
           role="article"
-          aria-label="Citation content"
+          aria-label={t('message.citation_content')}
           style={{
             display: '-webkit-box',
             overflow: 'hidden',
@@ -179,7 +181,7 @@ export const WebCitationHoverContent: React.FC<{ citation: WebCitationHoverData;
         target="_blank"
         rel="noopener noreferrer"
         className="text-link cursor-pointer overflow-hidden text-xs text-ellipsis whitespace-nowrap hover:underline focus-visible:underline focus-visible:outline-hidden"
-        aria-label={`Visit ${hostname}`}
+        aria-label={t('message.citation_visit', { hostname })}
         onClick={handleClick}>
         {hostname}
       </a>

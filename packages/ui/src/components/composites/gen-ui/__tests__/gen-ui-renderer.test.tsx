@@ -3,11 +3,13 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // @vitest-environment jsdom
+import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
 import comparison from '@cherrystudio/gen-ui-protocol/fixtures/comparison.json'
 import dashboard from '@cherrystudio/gen-ui-protocol/fixtures/dashboard.json'
 import form from '@cherrystudio/gen-ui-protocol/fixtures/form.json'
 
 import { GenUiRenderer, type GenUiRendererProps } from '..'
+import { toRenderSpec } from '../registry'
 
 // ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
 vi.mock('../../chart', () => ({
@@ -351,5 +353,91 @@ describe('GenUiRenderer', () => {
         expect(screen.getByText(option).classList.contains('font-normal')).toBe(true)
       }
     })
+  })
+
+  it('treats missing Object.prototype table column keys as empty and preserves own values', () => {
+    const input = {
+      elements: [
+        {
+          id: 'table',
+          type: 'Table',
+          props: {
+            columns: [
+              { key: 'name', label: 'Name' },
+              { key: '__proto__', label: '__proto__' },
+              { key: 'constructor', label: 'constructor' },
+              { key: 'toString', label: 'toString' },
+              { key: 'valueOf', label: 'valueOf' },
+              { key: 'hasOwnProperty', label: 'hasOwnProperty' }
+            ],
+            rows: [{ name: 'Sparse' }, { name: 'Own', constructor: 'Custom', toString: 'own()' }] as Record<
+              string,
+              string
+            >[]
+          }
+        }
+      ]
+    }
+
+    renderUi(input)
+    const rows = screen.getAllByRole('row')
+    expect(rows).toHaveLength(3)
+    expect(Array.from(rows[1].querySelectorAll('td'), (cell) => cell.textContent)).toEqual([
+      'Sparse',
+      '',
+      '',
+      '',
+      '',
+      ''
+    ])
+    expect(Array.from(rows[2].querySelectorAll('td'), (cell) => cell.textContent)).toEqual([
+      'Own',
+      '',
+      'Custom',
+      'own()',
+      '',
+      ''
+    ])
+
+    const spec = toRenderSpec(buildGenUiView(input)!)
+    expect(spec.elements.table.props.cells).toEqual([
+      ['Sparse', null, null, null, null, null],
+      ['Own', null, 'Custom', 'own()', null, null]
+    ])
+
+    const directSpec = toRenderSpec({
+      root: 'table',
+      fields: new Map(),
+      elements: {
+        table: {
+          id: 'table',
+          type: 'Table',
+          children: [],
+          props: {
+            columns: [
+              { key: 'name', label: 'Name' },
+              { key: '__proto__', label: '__proto__' }
+            ],
+            rows: [
+              Object.fromEntries([
+                ['name', 'Own'],
+                ['__proto__', 'null']
+              ])
+            ]
+          }
+        }
+      }
+    })
+    expect(directSpec.elements.table.props.cells).toEqual([['Own', 'null']])
+  })
+
+  it('preserves an element with id "__proto__" as an own spec entry', () => {
+    const input = { elements: [{ id: '__proto__', type: 'Text', props: { text: 'Prototype key' } }] }
+    renderUi(input)
+    expect(screen.getByText('Prototype key')).toBeTruthy()
+
+    const spec = toRenderSpec(buildGenUiView(input)!)
+    expect(Object.hasOwn(spec.elements, '__proto__')).toBe(true)
+    expect(Object.getPrototypeOf(spec.elements)).toBe(Object.prototype)
   })
 })

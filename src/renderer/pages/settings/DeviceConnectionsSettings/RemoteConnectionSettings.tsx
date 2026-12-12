@@ -1,5 +1,5 @@
 import { ArrowUpRight } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { relayOriginSchema } from '@cherrystudio/remote-protocol'
@@ -8,6 +8,7 @@ import {
   Field,
   FieldError,
   FieldLabel,
+  HelpTooltip,
   Input,
   Select,
   SelectContent,
@@ -19,6 +20,11 @@ import {
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { SettingDivider, SettingRow, SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 
 import type { useRelayPreferences } from './useRelayPreferences'
@@ -51,6 +57,8 @@ export function RemoteConnectionSettings({
   addressControls: ReactNode
 }) {
   const { t } = useTranslation()
+  const lanExposureId = useId()
+  const lanExposure = t('deviceConnections.toggle.description')
   const {
     values: { enabled, origin, mode },
     save,
@@ -197,10 +205,10 @@ export function RemoteConnectionSettings({
             onValueChange={(next) => {
               if (next === 'off' || next === 'official' || next === 'custom') void selectRelayMode(next)
             }}>
-            <SelectTrigger id="device-connection-relay-mode" className="w-52 shrink-0">
+            <SelectTrigger id="device-connection-relay-mode" size="sm" className={settingsControlClasses.field}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent align="end" position="popper">
+            <SelectContent align="end" position="popper" className={settingsSelectContentClassName}>
               <SelectItem value="off">{t('deviceConnections.relay.off')}</SelectItem>
               <SelectItem value="official">{t('deviceConnections.relay.title')}</SelectItem>
               <SelectItem value="custom">{t('deviceConnections.setup.self_hosted')}</SelectItem>
@@ -208,8 +216,12 @@ export function RemoteConnectionSettings({
           </Select>
         </SettingRow>
 
-        {isOfficialSelected && isLoginRequired && (
-          <SettingRow className="mt-3">
+        {(relayChoice === 'custom' || isLoginRequired || isPlanRequired) && (
+          <SettingDivider className={settingsFlatDividerClassName} />
+        )}
+
+        {isLoginRequired && (
+          <SettingRow>
             <span className="text-xs text-muted-foreground">{t('deviceConnections.relay.status.signInPrompt')}</span>
             <Button size="sm" disabled={isSaving} loading={isAuthorizing} onClick={() => void signIn()}>
               {t('deviceConnections.setup.login')}
@@ -217,8 +229,8 @@ export function RemoteConnectionSettings({
           </SettingRow>
         )}
 
-        {isOfficialSelected && isPlanRequired && (
-          <SettingRow className="mt-3">
+        {isPlanRequired && (
+          <SettingRow>
             <span className="text-xs text-warning">{t('deviceConnections.relay.status.entitlement_required')}</span>
             <Button size="sm" onClick={() => void startCherryCloudSubscription()}>
               {t('deviceConnections.relay.view_plans')}
@@ -229,7 +241,7 @@ export function RemoteConnectionSettings({
         {relayChoice === 'custom' && (
           <form
             id="managed-relay-form"
-            className="mt-3 flex flex-col gap-3"
+            className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
               void saveCustomAddress()
@@ -290,7 +302,7 @@ export function RemoteConnectionSettings({
         )}
       </section>
 
-      <SettingDivider />
+      <SettingDivider className={settingsFlatDividerClassName} />
 
       <section aria-label={t('deviceConnections.lan.title')}>
         <SettingRow>
@@ -301,6 +313,10 @@ export function RemoteConnectionSettings({
                 className="cursor-pointer text-sm font-medium text-foreground">
                 {t('deviceConnections.lan.title')}
               </label>
+              <HelpTooltip content={lanExposure} placement="right" className="max-w-56 text-balance" />
+              <span id={lanExposureId} hidden>
+                {lanExposure}
+              </span>
               {isDirectReady ? (
                 <span aria-live="polite" className="min-w-0">
                   {discoveryUnavailable ? (
@@ -339,11 +355,17 @@ export function RemoteConnectionSettings({
             loading={isLanBusy}
             disabled={isLanBusy}
             aria-label={t('deviceConnections.lan.title')}
+            aria-describedby={lanExposureId}
             onCheckedChange={onToggleLan}
           />
         </SettingRow>
 
-        {isDirectReady && <div className="mt-3 flex flex-col gap-3">{addressControls}</div>}
+        {isDirectReady && (
+          <>
+            <SettingDivider className={settingsFlatDividerClassName} />
+            <div className="flex flex-col gap-3">{addressControls}</div>
+          </>
+        )}
       </section>
     </div>
   )

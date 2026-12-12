@@ -302,6 +302,19 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
     // in for one, so it has to read identically.
     showsSelectedSurface && 'font-medium'
   )
+  const showLabelOverflowTooltip = !groupHeaderTooltip && labelOverflow.overflowing
+  const labelSpan = (
+    <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
+      {group.label}
+    </span>
+  )
+  const groupHeaderLabel = showLabelOverflowTooltip ? (
+    <Tooltip content={group.label} placement="top" delay={500} asChild>
+      {labelSpan}
+    </Tooltip>
+  ) : (
+    labelSpan
+  )
   const chevron = (
     <ChevronRight
       size={14}
@@ -345,9 +358,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
                 {groupHeaderIcon}
               </ResourceListLeadingSlot>
             )}
-            <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
-              {group.label}
-            </span>
+            {groupHeaderLabel}
             {groupHeaderLabelSuffix}
           </button>
           <button
@@ -383,9 +394,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
               {groupHeaderIcon}
             </ResourceListLeadingSlot>
           )}
-          <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
-            {group.label}
-          </span>
+          {groupHeaderLabel}
           {groupHeaderLabelSuffix}
           <span aria-hidden="true" className={GROUP_HEADER_CHEVRON_SLOT_CLASS}>
             {chevron}
@@ -398,9 +407,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
               {groupHeaderIcon}
             </ResourceListLeadingSlot>
           )}
-          <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
-            {group.label}
-          </span>
+          {groupHeaderLabel}
           {groupHeaderLabelSuffix}
         </div>
       )}

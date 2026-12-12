@@ -22,8 +22,10 @@ import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentWorkspaceService, rowToAgentWorkspace } from '@data/services/AgentWorkspaceService'
 import { getDataService } from '@data/services/dataServiceRegistry'
+import { groupService } from '@data/services/GroupService'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { providerService } from '@data/services/ProviderService'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
@@ -43,6 +45,7 @@ import type {
   GetAgentSessionQuery,
   LatestAgentSessionQuery,
   ListAgentSessionsQuery,
+  MoveAgentSessionDto,
   ReusableAgentSessionPlaceholdersResponse,
   ReuseOrCreateAgentSessionDto,
   UpdateAgentSessionDto
@@ -135,6 +138,7 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     id: clean.id,
     // agentId is legitimately nullable (orphans only via cascade) — preserve T | null.
     agentId: row.session.agentId,
+    groupId: row.session.groupId ?? null,
     model: (row.session.model ?? null) as UniqueModelId | null,
     name: clean.name,
     isNameManuallyEdited: clean.isNameManuallyEdited,
@@ -148,6 +152,21 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     createdAt: timestampToISO(row.session.createdAt),
     updatedAt: timestampToISO(row.session.updatedAt),
     deletedAt: row.session.deletedAt != null ? timestampToISO(row.session.deletedAt) : undefined
+  }
+}
+
+function validateSessionGroupTx(tx: Pick<DbOrTx, 'select'>, groupId: string | null | undefined): void {
+  if (groupId == null) return
+
+  const group = groupService.findByIdTx(tx, groupId)
+  if (!group) {
+    const message = `Session group not found: ${groupId}`
+    throw DataApiErrorFactory.validation({ groupId: [message] }, message)
+  }
+
+  if (group.entityType !== 'session') {
+    const message = `Session group must have entityType 'session': ${groupId}`
+    throw DataApiErrorFactory.validation({ groupId: [message] }, message)
   }
 }
 
@@ -1213,6 +1232,7 @@ export class AgentSessionService {
     }
     if (dto.description !== undefined) patch.description = dto.description
     if (dto.agentId !== undefined) patch.agentId = dto.agentId
+    if (dto.groupId !== undefined) patch.groupId = dto.groupId
     if (dto.model !== undefined) patch.model = dto.model
     if (Object.keys(patch).length === 0) return this.getById(id)
 
@@ -1247,6 +1267,7 @@ export class AgentSessionService {
       .all()
     if (!current) return { row: undefined, clearedTaskScheduleIds: [], artifactOwnershipChanged: false }
     if (patch.agentId !== undefined) this.assertAgentExistsTx(tx, patch.agentId)
+    if (patch.groupId !== undefined) validateSessionGroupTx(tx, patch.groupId)
     if (patch.model !== undefined && patch.model !== null) {
       if (!isUniqueModelId(patch.model)) {
         throw DataApiErrorFactory.invalidOperation('update session', `unknown model: ${patch.model}`)
@@ -1755,16 +1776,19 @@ export class AgentSessionService {
     if (rows.length === 0) return []
 
     const purgedIds = rows.map((row) => row.session.id)
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, purgedIds)
+    const allPurgedIds = Array.from(new Set([...purgedIds, ...descendantIds]))
     const systemWorkspaceIds = rows
       .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
       .map((row) => row.workspace.id)
     for (const idChunk of chunk(purgedIds, SQLITE_INARRAY_CHUNK)) {
       tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
     }
-    deleteImportedHistoryTx(tx, purgedIds)
-    pinService.purgeForEntitiesTx(tx, 'session', purgedIds)
+    deleteImportedHistoryTx(tx, allPurgedIds)
+    pinService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
     for (const workspaceId of systemWorkspaceIds) agentWorkspaceService.deleteByIdTx(tx, workspaceId)
-    return purgedIds
+    return allPurgedIds
   }
 
   deleteWorkspaceCascade(workspaceId: string): DeleteAgentSessionsResult {
@@ -1807,15 +1831,22 @@ export class AgentSessionService {
   }
 
   deleteByWorkspaceTx(tx: DbOrTx, workspaceId: string): string[] {
-    const deletedSessions = tx
-      .delete(sessionsTable)
+    const workspaceSessionIds = tx
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
       .where(eq(sessionsTable.workspaceId, workspaceId))
-      .returning({ id: sessionsTable.id })
       .all()
-    const sessionIds = deletedSessions.map((session) => session.id)
-    deleteImportedHistoryTx(tx, sessionIds)
-    pinService.purgeForEntitiesTx(tx, 'session', sessionIds)
-    return sessionIds
+      .map((session) => session.id)
+    if (workspaceSessionIds.length === 0) return []
+
+    // Collect pre-delete session IDs and descendants before DELETE because FK cascades can omit child rows from RETURNING.
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, workspaceSessionIds)
+    const allSessionIds = Array.from(new Set([...workspaceSessionIds, ...descendantIds]))
+    tx.delete(sessionsTable).where(eq(sessionsTable.workspaceId, workspaceId)).run()
+    deleteImportedHistoryTx(tx, allSessionIds)
+    pinService.purgeForEntitiesTx(tx, 'session', allSessionIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allSessionIds)
+    return allSessionIds
   }
 
   deleteByAgentId(agentId: string, options: { permanent?: boolean } = {}): DeleteAgentSessionsResult {
@@ -2023,22 +2054,110 @@ export class AgentSessionService {
       .flatMap((row) => (row.taskScheduleId ? [row.taskScheduleId] : []))
   }
 
+  private collectDescendantSessionIdsTx(tx: DbOrTx, seedIds: readonly string[]): string[] {
+    const rootSet = new Set(seedIds)
+    const descendants = new Set<string>()
+    let frontier = Array.from(rootSet)
+    while (frontier.length > 0) {
+      const nextFrontier: string[] = []
+      for (const idChunk of chunk(frontier, SQLITE_INARRAY_CHUNK)) {
+        const children = tx
+          .select({ id: sessionsTable.id })
+          .from(sessionsTable)
+          .where(inArray(sessionsTable.ownerSessionId, idChunk))
+          .all()
+        for (const child of children) {
+          if (!rootSet.has(child.id) && !descendants.has(child.id)) {
+            descendants.add(child.id)
+            nextFrontier.push(child.id)
+          }
+        }
+      }
+      frontier = nextFrontier
+    }
+    return Array.from(descendants)
+  }
+
   private deleteByIdsTx(tx: DbOrTx, ids: string[]): string[] {
     const uniqueIds = Array.from(new Set(ids))
     if (uniqueIds.length === 0) return []
 
-    const deletedIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+    // Collect pre-delete session IDs and descendants because SQLite FK cascades can delete children before RETURNING runs.
+    const existingRootIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       tx
-        .delete(sessionsTable)
+        .select({ id: sessionsTable.id })
+        .from(sessionsTable)
         .where(inArray(sessionsTable.id, idChunk))
-        .returning({ id: sessionsTable.id })
         .all()
         .map((row) => row.id)
     )
-    deleteImportedHistoryTx(tx, deletedIds)
+    if (existingRootIds.length === 0) return []
 
-    pinService.purgeForEntitiesTx(tx, 'session', deletedIds)
-    return deletedIds
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, existingRootIds)
+    const allDeletedIds = Array.from(new Set([...existingRootIds, ...descendantIds]))
+
+    for (const idChunk of chunk(existingRootIds, SQLITE_INARRAY_CHUNK)) {
+      tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
+    }
+    deleteImportedHistoryTx(tx, allDeletedIds)
+
+    pinService.purgeForEntitiesTx(tx, 'session', allDeletedIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allDeletedIds)
+    return allDeletedIds
+  }
+
+  /** Atomically update a session's custom group and/or global order. */
+  move(id: string, dto: MoveAgentSessionDto): AgentSessionEntity {
+    application.get('DbService').withWriteTx((tx) => {
+      const [target] = tx
+        .select({ id: sessionsTable.id })
+        .from(sessionsTable)
+        .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
+        .limit(1)
+        .all()
+      if (!target) throw DataApiErrorFactory.notFound('Session', id)
+
+      if (dto.groupId !== undefined) {
+        validateSessionGroupTx(tx, dto.groupId)
+      }
+
+      if ('before' in dto.order || 'after' in dto.order) {
+        const anchorId = 'before' in dto.order ? dto.order.before : dto.order.after
+        if (anchorId === id) {
+          const message = 'move: anchor session must differ from the moved session'
+          throw DataApiErrorFactory.validation({ order: [message] }, message)
+        }
+
+        const [anchor] = tx
+          .select({ groupId: sessionsTable.groupId })
+          .from(sessionsTable)
+          .where(and(eq(sessionsTable.id, anchorId), isNull(sessionsTable.deletedAt)))
+          .limit(1)
+          .all()
+        if (!anchor) throw DataApiErrorFactory.notFound('Session', anchorId)
+        if (typeof dto.groupId === 'string' && anchor.groupId !== dto.groupId) {
+          const message = 'move: anchor session must belong to the target group'
+          throw DataApiErrorFactory.validation({ order: [message] }, message)
+        }
+        if (dto.groupId === null && anchor.groupId !== null) {
+          const message = 'move: anchor session must not belong to a custom group'
+          throw DataApiErrorFactory.validation({ order: [message] }, message)
+        }
+      }
+
+      if (dto.groupId !== undefined) {
+        tx.update(sessionsTable).set({ groupId: dto.groupId }).where(eq(sessionsTable.id, id)).run()
+      }
+
+      applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
+        pkColumn: sessionsTable.id,
+        scope: isNull(sessionsTable.deletedAt)
+      })
+    })
+
+    notifyDataApiDataChange(agentSessionReadModelEffects([id], 'projection'))
+    this.sessionUpdated.fire({ sessionId: id })
+    return this.getById(id)
   }
 
   reorder(id: string, anchor: OrderRequest): void {

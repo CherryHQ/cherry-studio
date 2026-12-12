@@ -18,6 +18,7 @@ import notesIcon from '@renderer/assets/images/apps/launchpad-notes.svg'
 import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
+import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import App from '@renderer/components/MiniApp/MiniApp'
@@ -56,7 +57,8 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
   files: filesIcon,
   code_tools: codeToolsIcon,
   notes: notesIcon,
-  api_gateway: apiGatewayIcon
+  api_gateway: apiGatewayIcon,
+  usage: usageIcon
 }
 
 export default function LaunchpadPage() {

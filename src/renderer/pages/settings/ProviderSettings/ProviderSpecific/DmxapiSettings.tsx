@@ -2,7 +2,7 @@ import type { FC } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Label, RadioGroup, RadioGroupItem } from '@cherrystudio/ui'
+import { ControlRow, Label, RadioGroup, RadioGroupItem } from '@cherrystudio/ui'
 import { Dmxapi } from '@cherrystudio/ui/icons/providers'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { replaceEndpointConfigDomain } from '@renderer/pages/settings/ProviderSettings/utils/providerDisplay'
@@ -100,9 +100,12 @@ const DmxapiSettings: FC<DmxapiSettingsProps> = ({ providerId }) => {
           {PlatformOptions.map((option) => {
             const id = `dmx-platform-${option.value}`
             return (
-              <div key={option.value} className="flex items-start gap-2">
-                <RadioGroupItem value={option.value} id={id} className="mt-0.5" />
-                <Label htmlFor={id} className="max-w-full cursor-pointer leading-snug font-normal">
+              <ControlRow
+                key={option.value}
+                as="div"
+                className="leading-snug"
+                control={<RadioGroupItem value={option.value} id={id} />}>
+                <Label htmlFor={id} className="max-w-full cursor-pointer font-normal">
                   <span>
                     {option.label}{' '}
                     <a
@@ -114,7 +117,7 @@ const DmxapiSettings: FC<DmxapiSettingsProps> = ({ providerId }) => {
                     </a>
                   </span>
                 </Label>
-              </div>
+              </ControlRow>
             )
           })}
         </RadioGroup>

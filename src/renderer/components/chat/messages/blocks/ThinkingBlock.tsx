@@ -1,6 +1,5 @@
 import { type CSSProperties, memo, useCallback, useEffect, useId, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import BeatLoader from 'react-spinners/BeatLoader'
 
 import { type MarkdownSource, ScrollArea } from '@cherrystudio/ui'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
@@ -11,6 +10,7 @@ import { getDistanceToBottom, getRealBottom } from '../list/scrollGeometry'
 import { VERTICAL_SCROLL_OVERFLOW_TOLERANCE_PX } from '../list/ScrollOwnershipContext'
 import ChatMarkdown from '../markdown/ChatMarkdown'
 import { useMessageRenderConfig } from '../MessageListProvider'
+import { PlaceholderShimmerText } from './PlaceholderShimmerText'
 import ThinkingEffect from './ThinkingEffect'
 import { normalizeThinkingPreview, scanThinkingPreview, type ThinkingPreviewScanState } from './thinkingPreview'
 import { useMinimumDisplayDuration } from './useMinimumDisplayDuration'
@@ -175,21 +175,13 @@ const ThinkingBlock: React.FC<Props> = ({
           isExpanded={isExpanded}
           trailing={
             isThinking ? (
-              <>
+              streamingPreviewText ? (
                 <span
                   aria-hidden="true"
-                  className="flex shrink-0 items-center text-foreground-tertiary"
-                  data-testid="thinking-loading-indicator">
-                  <BeatLoader color="currentColor" size={4} speedMultiplier={0.8} />
+                  className="min-w-0 flex-1 overflow-hidden text-[13px] leading-5 whitespace-nowrap text-muted-foreground">
+                  {streamingPreviewText}
                 </span>
-                {streamingPreviewText && (
-                  <span
-                    aria-hidden="true"
-                    className="min-w-0 flex-1 overflow-hidden text-[13px] leading-5 whitespace-nowrap text-muted-foreground">
-                    {streamingPreviewText}
-                  </span>
-                )}
-              </>
+              ) : null
             ) : showTitlePreview && previewText ? (
               <span
                 aria-hidden="true"
@@ -224,7 +216,13 @@ const ThinkingBlock: React.FC<Props> = ({
 const ThinkingTimeSeconds = memo(({ isThinking }: { isThinking: boolean }) => {
   const { t } = useTranslation()
 
-  if (isThinking) return t('message.tools.placeholder.thinking')
+  if (isThinking) {
+    return (
+      <PlaceholderShimmerText data-testid="thinking-loading-indicator">
+        {t('message.tools.placeholder.thinking')}
+      </PlaceholderShimmerText>
+    )
+  }
   return t('common.reasoning_content')
 })
 

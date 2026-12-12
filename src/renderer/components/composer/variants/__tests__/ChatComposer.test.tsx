@@ -32,7 +32,6 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { IpcChannel } from '@shared/IpcChannel'
 import type * as SharedModelUtils from '@shared/utils/model'
 
 import type * as ComposerSurfaceModule from '../../ComposerSurface'
@@ -104,7 +103,7 @@ const mocks = vi.hoisted(() => ({
   unifiedPanelAvailable: true,
   pinnedToolIds: ['composer:new-conversation', 'web-search'] as string[],
   renderAsMarkdown: false,
-  ipcListeners: new Map<string, (_event: unknown, payload: unknown) => void>(),
+  ipcListeners: new Map<string, (payload: unknown) => void>(),
   ipcOn: vi.fn(),
   chatWrite: undefined as any,
   files: undefined as any[] | undefined,
@@ -189,10 +188,18 @@ const modelB = {
 } satisfies Model
 
 const ipcRequestMock = vi.hoisted(() => vi.fn())
+const fileMocks = vi.hoisted(() => ({ createInternalEntry: vi.fn(), getPhysicalPath: vi.fn() }))
 
 // Send-time attachment metadata (buildFileParts) resolves through IpcApi.
 vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: ipcRequestMock },
+  ipcApi: {
+    request: (route: string, ...args: unknown[]) => {
+      if (route === 'file.create_internal_entry') return fileMocks.createInternalEntry(...args)
+      if (route === 'file.get_physical_path') return fileMocks.getPhysicalPath(...args)
+      return ipcRequestMock(route, ...args)
+    },
+    on: (event: string, listener: (payload: unknown) => void) => mocks.ipcOn(event, listener)
+  },
   useIpcOn: (event: string, callback: (payload: unknown) => void) => {
     useEffect(() => {
       mocks.eventListeners.set(event, callback)
@@ -915,7 +922,7 @@ describe('ChatComposer', () => {
     mocks.modelHookArgs = []
     mocks.providerHookArgs = []
     mocks.speedControlProps = undefined
-    mocks.ipcOn.mockImplementation((channel: string, listener: (_event: unknown, payload: unknown) => void) => {
+    mocks.ipcOn.mockImplementation((channel: string, listener: (payload: unknown) => void) => {
       mocks.ipcListeners.set(channel, listener)
       return () => mocks.ipcListeners.delete(channel)
     })
@@ -936,15 +943,9 @@ describe('ChatComposer', () => {
       if (followup.handled) return followup.result
       return route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 1, mtime: 0 } : {}
     })
-    Object.defineProperty(window, 'api', {
-      configurable: true,
-      value: {
-        file: {
-          createInternalEntry: vi.fn(async () => ({ id: 'fe-1', ext: 'pdf' })),
-          getPhysicalPath: vi.fn(async () => '/p/fe-1.pdf')
-        }
-      }
-    })
+    fileMocks.createInternalEntry.mockReset().mockImplementation(async () => ({ id: 'fe-1', ext: 'pdf' }))
+    fileMocks.getPhysicalPath.mockReset().mockImplementation(async () => '/p/fe-1.pdf')
+    Object.defineProperty(window, 'api', { configurable: true, value: { file: {} } })
   })
 
   afterEach(() => {
@@ -1592,11 +1593,11 @@ describe('ChatComposer', () => {
     render(<ChatComposer topic={topic} onSend={vi.fn()} />)
 
     await waitFor(() => {
-      expect(mocks.ipcOn).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, expect.any(Function))
+      expect(mocks.ipcOn).toHaveBeenCalledWith('window.quote_received', expect.any(Function))
     })
 
     act(() => {
-      mocks.ipcListeners.get(IpcChannel.App_QuoteToMain)?.({}, 'Selected message text')
+      mocks.ipcListeners.get('window.quote_received')?.('Selected message text')
     })
 
     expect(mocks.insertToken).toHaveBeenCalledWith(
@@ -3047,7 +3048,7 @@ describe('ChatComposer', () => {
     // The FileEntry is created at send time: the sent file part carries both file identities,
     // a file:// URL, a real MIME, and the auto-reclaim cleanup policy instead of the raw path /
     // literal extension.
-    expect(window.api.file.createInternalEntry).toHaveBeenCalledWith({
+    expect(fileMocks.createInternalEntry).toHaveBeenCalledWith({
       source: 'path',
       path: '/tmp/doc.pdf',
       cleanupPolicy: 'delete_when_unreferenced'
@@ -5078,7 +5079,7 @@ describe('ChatComposer', () => {
     const forkAndResend = vi.fn().mockResolvedValue(undefined)
     mocks.chatWrite = { pause: vi.fn(), editMessage, resend, forkAndResend }
 
-    vi.mocked(window.api.file.createInternalEntry).mockRejectedValue(new Error('filesystem error'))
+    fileMocks.createInternalEntry.mockRejectedValue(new Error('filesystem error'))
 
     const message = {
       id: 'message-1',
@@ -5967,7 +5968,7 @@ describe('ChatComposer', () => {
       expect(mocks.surfaceProps?.text).toBe('original attachment text')
 
       const prepareAttachment = createDeferred<void>()
-      ;(window.api.file.createInternalEntry as any).mockImplementationOnce(async () => {
+      fileMocks.createInternalEntry.mockImplementationOnce(async () => {
         await prepareAttachment.promise
         return { id: 'fe-1', ext: 'pdf' }
       })
@@ -5978,7 +5979,7 @@ describe('ChatComposer', () => {
           tokens: [fileToken]
         }) as Promise<void>
       })
-      await waitFor(() => expect(window.api.file.createInternalEntry).toHaveBeenCalled())
+      await waitFor(() => expect(fileMocks.createInternalEntry).toHaveBeenCalled())
 
       view.rerender(<ChatComposer topic={topicTwo} onSend={onSend} />)
       await act(async () => {
@@ -6073,7 +6074,7 @@ describe('ChatComposer', () => {
       await waitFor(() => expect(dock().items[0]).toMatchObject({ id: queued.id, editing: true }))
 
       const prepareAttachment = createDeferred<void>()
-      ;(window.api.file.createInternalEntry as any).mockImplementationOnce(async () => {
+      fileMocks.createInternalEntry.mockImplementationOnce(async () => {
         await prepareAttachment.promise
         return { id: 'fe-1', ext: 'pdf' }
       })
@@ -6084,7 +6085,7 @@ describe('ChatComposer', () => {
           tokens: [fileToken]
         }) as Promise<void>
       })
-      await waitFor(() => expect(window.api.file.createInternalEntry).toHaveBeenCalled())
+      await waitFor(() => expect(fileMocks.createInternalEntry).toHaveBeenCalled())
 
       view.rerender(<ChatComposer topic={topicTwo} onSend={onSend} />)
       const topic2Queued = dock().items[0]
@@ -6477,6 +6478,36 @@ describe('ChatComposer', () => {
     } satisfies Provider
     const entryText = en['error.chat.provider_sign_in_required'].replace('{{provider}}', codexProvider.name)
     const actionLabel = en['code.open_provider_settings']
+    const localModel = {
+      ...model,
+      id: 'local::gpt-4o-mini',
+      providerId: 'local',
+      apiModelId: 'gpt-4o-mini',
+      name: 'GPT-4o mini'
+    } satisfies Model
+    const otherLocalModel = { ...localModel, id: 'local::gpt-4o', apiModelId: 'gpt-4o', name: 'GPT-4o' } satisfies Model
+
+    // mock 的「select models 1 and 2」写死了 model/modelB（:485），改用最新的 ModelSelector props 直接选。
+    function chooseModels(models: Model[]) {
+      act(() => {
+        mocks.modelSelectorProps.at(-1).onSelect(models)
+      })
+    }
+    const expectSelectorCount = (count: string) =>
+      waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', count))
+    async function submitHello(user: ReturnType<typeof userEvent.setup>, container: HTMLElement) {
+      await user.click(screen.getByRole('textbox'))
+      const editor = await waitFor(() => {
+        const input = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')
+        expect(input).toBeInTheDocument()
+        return input!
+      })
+      act(() => editor.focus())
+      await user.keyboard('H')
+      expect(editor).toHaveTextContent('H')
+      await user.keyboard('{Enter}')
+      return editor
+    }
 
     beforeEach(async ({ onTestFinished }) => {
       const createRange = document.createRange.bind(document)
@@ -6593,6 +6624,146 @@ describe('ChatComposer', () => {
 
       expect(screen.getByRole('textbox')).toBeVisible()
       expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+    })
+
+    it.each([
+      { authType: 'api-key', showEntry: true },
+      { authType: 'oauth', showEntry: false }
+    ] as const)(
+      'shows the entry before sending when the multi-selection includes Codex with $authType auth',
+      async ({ authType, showEntry }) => {
+        const user = userEvent.setup()
+        const { onSend } = renderDockedComposer(codexModel, [{ ...codexProvider, authType }])
+
+        await user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+        chooseModels([codexModel, localModel])
+        await expectSelectorCount('2')
+
+        if (showEntry) {
+          expect(screen.getByText(entryText)).toBeVisible()
+          await user.click(screen.getByRole('button', { name: actionLabel }))
+          expect(ipcRequestMock).toHaveBeenCalledWith('navigation.open_route_in_main', {
+            path: '/settings/provider?id=openai-codex'
+          })
+        } else {
+          expect(screen.queryByText(entryText)).not.toBeInTheDocument()
+          expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+        }
+        expect(onSend).not.toHaveBeenCalled()
+      }
+    )
+
+    it('sends to every selected model while the Codex sign-in entry is shown', async () => {
+      const user = userEvent.setup()
+      const { container, onSend } = renderDockedComposer(codexModel, [codexProvider])
+      const pendingSend = createDeferred<boolean>()
+      onSend.mockReturnValue(pendingSend.promise)
+
+      await user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+      chooseModels([codexModel, localModel])
+      await expectSelectorCount('2')
+
+      expect(screen.getByText(entryText)).toBeVisible()
+      const editor = await submitHello(user, container)
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+      expect(onSend).toHaveBeenCalledWith(
+        'H',
+        expect.objectContaining({
+          userMessageParts: [{ type: 'text', text: 'H' }],
+          mentionedModels: [codexModel.id, localModel.id]
+        })
+      )
+      expect(screen.getByText(entryText)).toBeVisible()
+
+      await act(async () => pendingSend.resolve(true))
+      await waitFor(() => expect(editor).not.toHaveTextContent(/\S/))
+      expect(onSend).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not show the entry when the multi-selection has no Codex model', async () => {
+      const user = userEvent.setup()
+      const { container, onSend } = renderDockedComposer(codexModel, [codexProvider])
+
+      await user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+      chooseModels([localModel, otherLocalModel])
+      await expectSelectorCount('2')
+
+      expect(screen.queryByText(entryText)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+      await submitHello(user, container)
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+      expect(onSend).toHaveBeenCalledWith(
+        'H',
+        expect.objectContaining({ mentionedModels: [localModel.id, otherLocalModel.id] })
+      )
+      expect(screen.queryByText(entryText)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+    })
+
+    it('keeps the entry in sync with the submitted set across single/multi toggles', async () => {
+      const user = userEvent.setup()
+      renderDockedComposer(codexModel, [codexProvider])
+      const toggleMultiSelect = () => user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+      const expectEntryShown = () => expect(screen.getByText(entryText)).toBeVisible()
+      const expectEntryHidden = () => {
+        expect(screen.queryByText(entryText)).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
+      }
+
+      // Single-select [codex].
+      await expectSelectorCount('1')
+      expectEntryShown()
+      // Enabling multi-select keeps the value.
+      await toggleMultiSelect()
+      await expectSelectorCount('1')
+      expectEntryShown()
+      // [codex, local]
+      chooseModels([codexModel, localModel])
+      await expectSelectorCount('2')
+      expectEntryShown()
+      // Disabling multi-select collapses to [codex].
+      await toggleMultiSelect()
+      await expectSelectorCount('1')
+      expectEntryShown()
+      await toggleMultiSelect()
+      await expectSelectorCount('1')
+      expectEntryShown()
+      // [local]
+      chooseModels([localModel])
+      await expectSelectorCount('1')
+      expectEntryHidden()
+      // [local, codex]
+      chooseModels([localModel, codexModel])
+      await expectSelectorCount('2')
+      expectEntryShown()
+      // Disabling multi-select collapses to [local].
+      await toggleMultiSelect()
+      await expectSelectorCount('1')
+      expectEntryHidden()
+    })
+
+    it('shows the entry when Codex joins a multi-selection owned by a non-Codex model', async () => {
+      const user = userEvent.setup()
+      const { container, onSend } = renderDockedComposer(localModel, [codexProvider])
+
+      await expectSelectorCount('1')
+      expect(screen.queryByText(entryText)).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'toggle model multi select' }))
+      chooseModels([localModel, codexModel])
+      await expectSelectorCount('2')
+
+      expect(screen.getByText(entryText)).toBeVisible()
+      await submitHello(user, container)
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+      expect(onSend).toHaveBeenCalledWith(
+        'H',
+        expect.objectContaining({ mentionedModels: [localModel.id, codexModel.id] })
+      )
+      expect(screen.getByText(entryText)).toBeVisible()
     })
   })
 })

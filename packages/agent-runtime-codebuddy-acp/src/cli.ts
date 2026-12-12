@@ -45,6 +45,8 @@ export const codeBuddyCli = {
     }
   },
   modelEndpoints: ['openai-chat-completions', 'openai-responses'],
+  modelSupport: { endpoints: ['openai-chat-completions', 'openai-responses'] },
+  launchBinding: { kind: 'overlay-home', variable: 'CODEBUDDY_CONFIG_DIR' },
   terminalArgs: [],
   modelConfig: { tool: 'codebuddy-code', target: 'codebuddy-settings', overrides: ['CODEBUDDY_MODEL'] },
   name: 'Codebuddy Code',

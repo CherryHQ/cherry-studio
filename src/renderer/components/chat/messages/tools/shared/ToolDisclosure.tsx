@@ -1,8 +1,8 @@
-import { type ComponentPropsWithoutRef, type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { cn } from '@renderer/utils/style'
 
-import { useScrollAnchor } from '../../blocks/useScrollAnchor'
+import { MessageDisclosure } from '../../blocks/MessageDisclosure'
 
 export interface ToolDisclosureItem {
   key: string
@@ -43,28 +43,21 @@ export function ToolDisclosure({
   const isLight = variant === 'light'
   const [internalActiveKeys, setInternalActiveKeys] = useState<string[]>(defaultActiveKey ?? [])
   const currentActiveKeys = activeKey ?? internalActiveKeys
-  const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
 
   const toggleKey = (key: string) => {
     const isOpening = !currentActiveKeys.includes(key)
     const nextActiveKeys = isOpening
       ? [...currentActiveKeys, key]
-      : currentActiveKeys.filter((activeKey) => activeKey !== key)
+      : currentActiveKeys.filter((active) => active !== key)
 
-    withScrollAnchor(
-      () => {
-        if (activeKey === undefined) {
-          setInternalActiveKeys(nextActiveKeys)
-        }
-        onActiveKeyChange?.(nextActiveKeys)
-      },
-      { enterReadingMode: isOpening }
-    )
+    if (activeKey === undefined) {
+      setInternalActiveKeys(nextActiveKeys)
+    }
+    onActiveKeyChange?.(nextActiveKeys)
   }
 
   return (
     <div
-      ref={anchorRef}
       className={cn(
         // The clip margin keeps the flush header's halo visible.
         'overflow-clip [overflow-clip-margin:3px]',
@@ -76,27 +69,33 @@ export function ToolDisclosure({
         const canExpand = item.children !== undefined && item.children !== null
 
         return (
-          <div key={item.key} className={cn('border-none', itemClassName, item.classNames?.item, item.className)}>
-            <div className="flex w-fit items-center">
-              <button
-                type="button"
-                aria-expanded={canExpand ? isOpen : undefined}
+          <MessageDisclosure.Root
+            key={item.key}
+            expanded={isOpen}
+            onExpandedChange={() => {
+              if (canExpand) toggleKey(item.key)
+            }}
+            className={cn('border-none', itemClassName, item.classNames?.item, item.className)}>
+            <MessageDisclosure.Header className="w-fit gap-0">
+              <MessageDisclosure.Trigger
+                chevron="none"
+                expandable={canExpand}
                 className={cn(
-                  'flex w-fit items-center justify-between rounded-md border-0 bg-transparent text-left transition-colors focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50',
+                  'min-h-0 w-fit justify-between rounded-md border-0 bg-transparent text-left focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50',
                   isLight
                     ? 'min-h-7 justify-start gap-2 py-0.5 text-[13px] leading-5 font-normal text-muted-foreground hover:no-underline'
                     : 'items-center gap-4 px-2.5 py-2 text-sm leading-4 font-semibold text-foreground hover:no-underline',
                   triggerClassName,
                   item.classNames?.header
-                )}
-                onClick={() => canExpand && toggleKey(item.key)}>
+                )}>
                 {item.label}
-              </button>
+              </MessageDisclosure.Trigger>
               {item.extra}
-            </div>
+            </MessageDisclosure.Header>
             {canExpand && (
-              <DeferredDisclosureContent
-                isOpen={isOpen}
+              <MessageDisclosure.Content
+                lazy
+                deferMount
                 data-testid={`collapse-content-${item.key}`}
                 className={cn(
                   isLight
@@ -106,35 +105,11 @@ export function ToolDisclosure({
                   item.classNames?.body
                 )}>
                 {item.children}
-              </DeferredDisclosureContent>
+              </MessageDisclosure.Content>
             )}
-          </div>
+          </MessageDisclosure.Root>
         )
       })}
-    </div>
-  )
-}
-
-function DeferredDisclosureContent({
-  isOpen,
-  children,
-  ...props
-}: ComponentPropsWithoutRef<'div'> & { isOpen: boolean }) {
-  const [shouldRender, setShouldRender] = useState(isOpen)
-
-  useEffect(() => {
-    if (!isOpen) {
-      setShouldRender(false)
-      return
-    }
-
-    const timer = window.setTimeout(() => setShouldRender(true), 0)
-    return () => window.clearTimeout(timer)
-  }, [isOpen])
-
-  return (
-    <div hidden={!isOpen} {...props}>
-      {shouldRender ? children : null}
     </div>
   )
 }
