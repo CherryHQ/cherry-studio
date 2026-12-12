@@ -245,7 +245,7 @@ releaseInfo:
     - [Chat] Queued follow-up messages no longer dispatch out of order or pause unexpectedly when another drain trigger fires during an in-flight send.
     - [Chat] Link preview cards load Open Graph images from sites that send a same-origin Cross-Origin-Resource-Policy, and hide broken previews instead of showing a placeholder.
     - [Mini Apps] cherry.storage now handles keys named like Object.prototype properties (such as constructor, toString, and __proto__) without IPC errors, and saved values persist across reads.
-    - [Agent] Skills that are restricted to manual selection now work when chosen from the composer skill list, not only when typed as /skill:<name>.
+    - [Agent] Skills that are restricted to manual selection now work when chosen from the composer skill list, not only when typed as `/skill:<name>`.
     - [Agent] Pi Durable sessions, including forks, no longer get stuck unable to send, edit, or fork after a failed close.
     - [Agent] Closing a local ACP agent session no longer interrupts approval cancellation.
     - [Agent] Pending tool approvals are re-evaluated immediately when switching permission mode mid-turn.
@@ -302,7 +302,7 @@ releaseInfo:
     - [对话] 当一次发送尚未完成时又触发排空，排队的后续消息不再乱序发送或无故暂停。
     - [对话] 链接预览卡片可加载发送同源 Cross-Origin-Resource-Policy 的站点上的 Open Graph 图片，并隐藏损坏的预览而不是显示占位图。
     - [小程序] cherry.storage 现在可处理与 Object.prototype 属性同名的键（如 constructor、toString 和 __proto__），不再出现 IPC 错误，已保存的值在多次读取间保持有效。
-    - [智能体] 仅限手动选择的技能现在可从输入框技能列表中选择使用，而不只限于输入 /skill:<name>。
+    - [智能体] 仅限手动选择的技能现在可从输入框技能列表中选择使用，而不只限于输入 `/skill:<name>`。
     - [智能体] Pi Durable 会话（包括其分叉）在关闭失败后不再卡住，无法发送、编辑或分叉。
     - [智能体] 关闭本地 ACP 智能体会话不再中断审批取消。
     - [智能体] 在轮次中途切换权限模式时，挂起的工具审批会立即重新评估。
@@ -337,7 +337,7 @@ releaseInfo:
     - [智能体] 沙箱中的 Bash 不再读取 API 密钥或令牌，且只能访问其所需的用户主目录路径；当文件访问被阻止时，模型会提议在沙箱外重跑并请求批准。
     - [设置] 模型同步抽屉在添加全部模型前会请求确认。
     - [设置] 从「关于」页面移除沙箱诊断入口。
-    - [界面] MCP npx 搜索按钮和已答复的智能体问题带有无障碍名称和标签，状态不再仅依赖颜色；Selector 列表支持用方向键、Home 和 End 在选项间移动。
+    - [界面] MCP npx 搜索按钮和已答复的智能体问题带有无障碍名称和标签，状态不再仅依赖颜色；选择器列表支持用方向键、Home 和 End 在选项间移动。
     - [账号] 在帮助或外观子菜单中按 Escape 只关闭该子菜单并将焦点返回其中。
 
     ⚡ 性能优化
