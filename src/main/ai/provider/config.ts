@@ -513,7 +513,7 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
   }
 }
 
-function buildCodexFetch() {
+export function buildCodexFetch() {
   // Token fetch + not-signed-in guard + 401 force-refresh retry live in
   // OAuthRuntimeService.authenticatedFetch; this wrapper only shapes the codex
   // request (headers + body coercion), re-applied with the fresh token on retry.
