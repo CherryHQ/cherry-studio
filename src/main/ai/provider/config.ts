@@ -611,7 +611,13 @@ async function buildCherryAIConfig(ctx: BuilderContext): Promise<ProviderConfig<
         // The built-in free model needs a Cherry AI sign-in for conversations; utility tasks run signed out.
         if (!ctx.utilityTask) {
           const { phase } = await application.get('CherryCloudService').getStatus()
-          if (phase !== 'signed-in') throw new ModelUnavailableError(t('chat.cherryai.sign_in_required'))
+          if (phase !== 'signed-in') {
+            // Same identity as OAuthAuthenticationRequiredError; the renderer routes managed Cherry providers to Account settings.
+            throw Object.assign(new ModelUnavailableError(t('chat.cherryai.sign_in_required')), {
+              i18nKey: 'chat.provider_sign_in_required',
+              providerId: CHERRYAI_PROVIDER_ID
+            })
+          }
         }
         const signature = generateSignature({
           method: 'POST',

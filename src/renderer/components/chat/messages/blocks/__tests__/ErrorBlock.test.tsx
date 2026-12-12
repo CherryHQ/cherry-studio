@@ -11,7 +11,7 @@ import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
+import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { createLocalError } from '@shared/utils/localError'
 
@@ -1121,6 +1121,63 @@ required service tier.`
     expect(screen.getByText('error.diagnosis.auth')).toBeInTheDocument()
     fireEvent.click(screen.getByText(GO_TO_SETTINGS_LABEL))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
+  // #26943: main refuses the built-in Cherry AI model while signed out and attaches the provider
+  // sign-in identity; the card must offer that sign-in (Account settings), not network guidance.
+  const cherryAiSignInRefusal = JSON.parse(
+    JSON.stringify({
+      ...serializeError(
+        Object.assign(new Error('Sign in to Cherry AI to use this model'), {
+          name: 'ModelUnavailableError',
+          i18nKey: 'chat.provider_sign_in_required',
+          providerId: CHERRYAI_PROVIDER_ID
+        })
+      ),
+      streamStage: 'response-stream'
+    })
+  )
+  const cherryAiMessage: MessageListItem = {
+    ...message,
+    status: 'error',
+    model: { id: 'cherryai::qwen', name: 'Qwen', provider: CHERRYAI_PROVIDER_ID }
+  }
+
+  it('routes the built-in Cherry AI sign-in refusal to Account settings without network guidance', () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    const signInText = enUS['chat.input.quota_notice.sign_in_required']
+    mocks.translations.set('chat.input.quota_notice.sign_in_required', signInText)
+    mocks.translations.set('error.diagnosis.stream', enUS['error.diagnosis.stream'])
+
+    render(<ErrorBlock partId="message-1-part-0" error={cherryAiSignInRefusal} message={cherryAiMessage} />)
+
+    expect(screen.getAllByText(signInText)).toHaveLength(1)
+    expect(screen.queryByText(enUS['error.diagnosis.stream'])).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+  })
+
+  it('keeps the stream diagnosis for a sign-in refusal that carries no identity', () => {
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.stream', enUS['error.diagnosis.stream'])
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'ModelUnavailableError',
+          message: 'Sign in to Cherry AI to use this model',
+          stack: null,
+          streamStage: 'response-stream'
+        }}
+        message={cherryAiMessage}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.stream'])).toBeInTheDocument()
+    expect(screen.getByText('Sign in to Cherry AI to use this model')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
 
   it.each([
