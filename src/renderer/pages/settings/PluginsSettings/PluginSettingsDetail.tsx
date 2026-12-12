@@ -199,6 +199,7 @@ export function PluginSettingsDetail({
   const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
   const [showAllSkills, setShowAllSkills] = useState(false)
   const [settingsValues, setSettingsValues] = useState<Record<string, unknown>>({})
+  const [clearRevision, setClearRevision] = useState(0)
 
   const entry = registry.getSettingsPage(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
@@ -365,6 +366,7 @@ export function PluginSettingsDetail({
       await ipcApi.request('plugin.clear_data', { pluginId })
       clearPluginUiPersistCache(pluginId)
       await reloadSettings()
+      setClearRevision((revision) => revision + 1)
       setConfirmClearDataOpen(false)
       toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })
     } catch {
@@ -685,6 +687,7 @@ export function PluginSettingsDetail({
               {entry.contribution.schema.map((field) => (
                 <div key={field.key}>
                   <PluginSchemaFieldRow
+                    key={field.type === 'number' ? clearRevision : undefined}
                     pluginId={pluginId}
                     field={field}
                     value={Object.hasOwn(settingsValues, field.key) ? settingsValues[field.key] : undefined}
