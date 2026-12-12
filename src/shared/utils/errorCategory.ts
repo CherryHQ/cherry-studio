@@ -113,6 +113,15 @@ export function isQuotaErrorMessage(message: string): boolean {
   return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')
 }
 
+// A provider that rejects the image data itself can still headline the error "too many requests".
+// Only a real 429 may carry rate-limit wording; anything else here is a request error. Shared so the
+// category and the diagnosis hints cannot drift apart again (#25923).
+const INVALID_INLINE_IMAGE = /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/
+
+export function isInvalidInlineImageMessage(message: string, status?: number): boolean {
+  return status !== 429 && INVALID_INLINE_IMAGE.test(message.toLowerCase())
+}
+
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
 
@@ -297,7 +306,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   }
 
   // Invalid inline image payloads are request errors; only a real 429 may carry rate-limit wording.
-  if (status !== 429 && /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/.test(msg)) {
+  if (isInvalidInlineImageMessage(msg, status)) {
     return 'bad_request'
   }
 
