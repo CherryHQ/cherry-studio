@@ -15,6 +15,7 @@ import { getShellEnv } from '@main/utils/shellEnv'
 import { assertNoFoldedPathCollisions } from '@main/utils/zipSafety'
 import { isValidGitRef } from '@shared/utils/skillMarketplace'
 
+import { resolveGithubCommit } from '../skills/skillRemoteSource'
 import {
   assertPluginDirectoryWithinLimits,
   extractPluginZip,
@@ -66,6 +67,8 @@ interface ParsedGitHubRepoUrl {
   readonly repo: string
   readonly ref?: string
   readonly subpath?: string
+  /** Segments after `tree/` or `blob/` (blob file name excluded); a branch name may span several. */
+  readonly refAndPath?: readonly string[]
   readonly cloneUrl: string
   readonly canonicalUrl: string
 }
@@ -127,11 +130,13 @@ function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
   const repo = rawSegments[1].replace(/\.git$/i, '')
   let ref: string | undefined
   let subpath: string | undefined
+  let refAndPath: string[] | undefined
 
   if (rawSegments.length > 2) {
     if (rawSegments[2] === 'tree' && rawSegments.length >= 4) {
       ref = rawSegments[3]
       if (!isValidGitRef(ref)) return null
+      refAndPath = rawSegments.slice(3)
       if (rawSegments.length > 4) {
         const subParts = rawSegments.slice(4)
         if (subParts.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('\\'))) return null
@@ -141,6 +146,7 @@ function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
       // Allow pasting a link to plugin.json or SKILL.md inside a repo
       ref = rawSegments[3]
       if (!isValidGitRef(ref)) return null
+      refAndPath = rawSegments.slice(3, -1)
       const dirSegments = rawSegments.slice(4, -1)
       if (dirSegments.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('\\'))) return null
       if (dirSegments.length > 0) {
@@ -156,8 +162,25 @@ function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
     repo,
     ref,
     subpath,
+    refAndPath,
     cloneUrl: `https://github.com/${owner}/${repo}.git`,
     canonicalUrl: trimmed
+  }
+}
+
+/** A branch name may contain `/`, so only the remote's refs say where the ref ends and the subpath starts. */
+async function resolveGitHubRefAndPath(github: ParsedGitHubRepoUrl): Promise<{ ref?: string; subpath?: string }> {
+  if (!github.refAndPath || github.refAndPath.length < 2) return github
+  try {
+    const { ref, target } = await resolveGithubCommit(github.cloneUrl, [...github.refAndPath], null)
+    if (!isValidGitRef(ref)) return github
+    return { ref, subpath: target.kind === 'directory' ? target.path : undefined }
+  } catch (error) {
+    logger.warn('Could not resolve the GitHub ref from the remote; using the first path segment', {
+      url: github.canonicalUrl,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return github
   }
 }
 
@@ -570,10 +593,11 @@ async function fetchRemoteUrl(
   }
 
   if (github) {
+    const { ref, subpath } = await resolveGitHubRefAndPath(github)
     const archiveZipPath = path.join(stagingDir, 'repo.zip')
     const unpackDir = path.join(stagingDir, 'unpacked')
-    const zipUrl = github.ref
-      ? `https://codeload.github.com/${github.owner}/${github.repo}/zip/${github.ref
+    const zipUrl = ref
+      ? `https://codeload.github.com/${github.owner}/${github.repo}/zip/${ref
           .split('/')
           .map(encodeURIComponent)
           .join('/')}`
@@ -600,17 +624,17 @@ async function fetchRemoteUrl(
       if (shaMatch) commitSha = shaMatch[1]
 
       // When a 40-char commit SHA is pinned, require the unpacked archive root to prove exact match.
-      if (github.ref && FULL_COMMIT_SHA_RE.test(github.ref)) {
-        if (!commitSha || commitSha.toLowerCase() !== github.ref.toLowerCase()) {
-          throw new Error(`Pinned commit SHA ${github.ref} could not be verified in repository archive`)
+      if (ref && FULL_COMMIT_SHA_RE.test(ref)) {
+        if (!commitSha || commitSha.toLowerCase() !== ref.toLowerCase()) {
+          throw new Error(`Pinned commit SHA ${ref} could not be verified in repository archive`)
         }
       }
 
       let resolvedTarget = repoRoot
-      if (github.subpath) {
-        const sub = await resolveContainedPath(repoRoot, `./${github.subpath}`)
+      if (subpath) {
+        const sub = await resolveContainedPath(repoRoot, `./${subpath}`)
         if (!sub) {
-          throw new Error(`Subpath "${github.subpath}" was not found inside repository`)
+          throw new Error(`Subpath "${subpath}" was not found inside repository`)
         }
         resolvedTarget = sub
       }
@@ -623,8 +647,8 @@ async function fetchRemoteUrl(
       })
       await fs.promises.rm(unpackDir, { recursive: true, force: true }).catch(() => {})
       const cloneDir = path.join(stagingDir, 'clone')
-      commitSha = await fetchViaGitClone(github.cloneUrl, github.ref, cloneDir, signal, {
-        subpath: github.subpath,
+      commitSha = await fetchViaGitClone(github.cloneUrl, ref, cloneDir, signal, {
+        subpath,
         limits
       })
       packageRoot = cloneDir
@@ -636,7 +660,7 @@ async function fetchRemoteUrl(
       sourceUrl: github.canonicalUrl,
       commitSha,
       packageRoot,
-      fallbackName: github.subpath ? path.basename(github.subpath) : github.repo
+      fallbackName: subpath ? path.basename(subpath) : github.repo
     }
   }
 
