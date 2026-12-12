@@ -1,15 +1,13 @@
 import dayjs from 'dayjs'
 
 import { cacheService } from '@data/CacheService'
-import type { Topic } from '@renderer/types/topic'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type {
   EntitySearchItem,
   EntitySearchResponse,
   EntitySearchType,
-  SessionMessageContentSearchItem,
-  TopicMessageContentSearchItem
+  SessionMessageContentSearchItem
 } from '@shared/data/api/schemas/search'
 import type { GlobalSearchRecentEntry, Tab } from '@shared/data/cache/cacheValueTypes'
 
@@ -19,14 +17,11 @@ export const GLOBAL_MESSAGE_SEARCH_GROUP_COLLAPSED_LIMIT = 3
 export const GLOBAL_SEARCH_ENTITY_GROUP_COLLAPSED_LIMIT = 5
 export const GLOBAL_SEARCH_MESSAGE_PREVIEW_LIMIT = 5
 
-export type GlobalSearchFilter = 'all' | 'topic' | 'session' | 'assistant' | 'agent' | 'knowledge'
-export type GlobalMessageSearchSourceFilter = 'all' | 'topic' | 'session'
-type GlobalTopicMessageSearchResult = TopicMessageContentSearchItem & { sourceType: 'topic' }
-type GlobalSessionMessageSearchResult = SessionMessageContentSearchItem & { sourceType: 'session' }
-export type GlobalMessageSearchResult = GlobalTopicMessageSearchResult | GlobalSessionMessageSearchResult
+export type GlobalSearchFilter = 'all' | 'session' | 'agent' | 'knowledge'
+export type GlobalMessageSearchResult = SessionMessageContentSearchItem & { sourceType: 'session' }
 type GlobalMessageSearchSource = GlobalMessageSearchResult['sourceType']
 
-export type GlobalSearchGroupId = 'recent' | 'topic' | 'session' | 'message' | 'assistant' | 'agent' | 'knowledge-base'
+export type GlobalSearchGroupId = 'recent' | 'session' | 'message' | 'agent' | 'knowledge-base'
 
 export type GlobalMessageSearchPanelItem =
   | {
@@ -92,38 +87,30 @@ export type GlobalSearchPanelGroup = {
 
 const FILTER_TYPES: Record<GlobalSearchFilter, EntitySearchType[]> = {
   all: ['session', 'agent', 'knowledge-base'],
-  topic: ['topic'],
   session: ['session'],
-  assistant: ['assistant'],
   agent: ['agent'],
   knowledge: ['knowledge-base']
 }
 
 const INTERNAL_ROUTE_PREFIXES = ['/app/', '/settings']
-const COARSE_ENTITY_ROUTE_PATHS = new Set(['/app/chat', '/app/agents'])
-const LEGACY_ROUTE_PATHS = new Set(['/app/library'])
+const COARSE_ENTITY_ROUTE_PATHS = new Set(['/app/agents'])
+const LEGACY_ROUTE_PATHS = new Set(['/app/library', '/app/chat'])
+
+type LegacyTopicRecentEntry = {
+  kind: 'topic'
+  topicId: string
+  title: string
+  lastAccessTime: number
+}
 
 export function getGlobalSearchTypes(filter: GlobalSearchFilter): EntitySearchType[] {
   return FILTER_TYPES[filter]
-}
-
-export function getMessageSearchSources(filter: GlobalMessageSearchSourceFilter): GlobalMessageSearchSource[] {
-  switch (filter) {
-    case 'topic':
-      return ['topic']
-    case 'session':
-      return ['session']
-    case 'all':
-      return ['session']
-  }
 }
 
 export function getGlobalSearchRecentEntryId(entry: GlobalSearchRecentEntry): string {
   switch (entry.kind) {
     case 'route':
       return `route:${entry.url}`
-    case 'topic':
-      return `topic:${entry.topicId}`
     case 'session':
       return `session:${entry.sessionId}`
   }
@@ -135,8 +122,6 @@ export function areGlobalSearchRecentEntriesEqual(a: GlobalSearchRecentEntry, b:
   switch (a.kind) {
     case 'route':
       return b.kind === 'route' && a.url === b.url && a.icon === b.icon
-    case 'topic':
-      return b.kind === 'topic' && a.topicId === b.topicId
     case 'session':
       return b.kind === 'session' && a.sessionId === b.sessionId
   }
@@ -150,11 +135,55 @@ function isLegacyRouteRecentEntry(entry: GlobalSearchRecentEntry) {
   return entry.kind === 'route' && LEGACY_ROUTE_PATHS.has(getRoutePathname(entry.url))
 }
 
+function isLegacyTopicRecentEntry(entry: unknown): entry is LegacyTopicRecentEntry {
+  return (
+    typeof entry === 'object' &&
+    entry !== null &&
+    (entry as { kind?: unknown }).kind === 'topic' &&
+    typeof (entry as { topicId?: unknown }).topicId === 'string' &&
+    typeof (entry as { title?: unknown }).title === 'string' &&
+    typeof (entry as { lastAccessTime?: unknown }).lastAccessTime === 'number'
+  )
+}
+
 export function sanitizeGlobalSearchRecentEntries(
-  entries: readonly GlobalSearchRecentEntry[]
+  entries: readonly (GlobalSearchRecentEntry | LegacyTopicRecentEntry)[]
 ): GlobalSearchRecentEntry[] {
-  const next = entries.filter((entry) => !isLegacyRouteRecentEntry(entry))
-  return next.length === entries.length ? (entries as GlobalSearchRecentEntry[]) : next
+  let changed = false
+  const byId = new Map<string, GlobalSearchRecentEntry>()
+
+  for (const raw of entries) {
+    if (isLegacyRouteRecentEntry(raw as GlobalSearchRecentEntry)) {
+      changed = true
+      continue
+    }
+
+    let entry: GlobalSearchRecentEntry
+    if (isLegacyTopicRecentEntry(raw)) {
+      changed = true
+      entry = {
+        kind: 'session',
+        sessionId: raw.topicId,
+        title: raw.title,
+        lastAccessTime: raw.lastAccessTime
+      }
+    } else {
+      entry = raw
+    }
+
+    const id = getGlobalSearchRecentEntryId(entry)
+    const existing = byId.get(id)
+    if (existing) {
+      changed = true
+      if (entry.lastAccessTime > existing.lastAccessTime) {
+        byId.set(id, entry)
+      }
+    } else {
+      byId.set(id, entry)
+    }
+  }
+
+  return changed ? Array.from(byId.values()) : (entries as GlobalSearchRecentEntry[])
 }
 
 export function upsertGlobalSearchRecentEntry(
@@ -231,18 +260,6 @@ export function createRecentRouteEntryFromTab(
   }
 }
 
-export function createRecentTopicEntryFromTopic(
-  topic: Pick<Topic, 'id' | 'name'>,
-  lastAccessTime = Date.now()
-): GlobalSearchRecentEntry {
-  return {
-    kind: 'topic',
-    topicId: topic.id,
-    title: topic.name,
-    lastAccessTime
-  }
-}
-
 export function createRecentSessionEntryFromSession(
   session: Pick<AgentSessionEntity, 'id' | 'name'>,
   lastAccessTime = Date.now()
@@ -256,7 +273,7 @@ export function createRecentSessionEntryFromSession(
 }
 
 function getMessageResultParentId(result: GlobalMessageSearchResult) {
-  return result.sourceType === 'topic' ? `topic:${result.topicId}` : `session:${result.sessionId}`
+  return `session:${result.sessionId}`
 }
 
 function buildGlobalMessagePreviewItems(items: readonly GlobalMessageSearchResult[]): GlobalSearchPanelItem[] {
@@ -329,13 +346,11 @@ export function buildGlobalSearchGroups({
   }
 
   const groups: GlobalSearchPanelGroup[] = []
-  const includeTopic = filter === 'all' || filter === 'topic'
   const includeSession = filter === 'all' || filter === 'session'
-  const includeAssistant = filter === 'all' || filter === 'assistant'
   const includeAgent = filter === 'all' || filter === 'agent'
   const includeKnowledge = filter === 'all' || filter === 'knowledge'
   const shouldCollapseEntityGroup = (groupId: GlobalSearchGroupId) =>
-    filter === 'all' && (groupId === 'topic' || groupId === 'session') && !expandedGroupIds.has(groupId)
+    filter === 'all' && groupId === 'session' && !expandedGroupIds.has(groupId)
   const toPanelGroup = (groupId: GlobalSearchGroupId, items: GlobalSearchPanelItem[]): GlobalSearchPanelGroup => {
     if (!shouldCollapseEntityGroup(groupId) || items.length <= GLOBAL_SEARCH_ENTITY_GROUP_COLLAPSED_LIMIT) {
       return { id: groupId, items, total: items.length }
@@ -351,15 +366,6 @@ export function buildGlobalSearchGroups({
         remainingCount: items.length - GLOBAL_SEARCH_ENTITY_GROUP_COLLAPSED_LIMIT
       }
     }
-  }
-
-  if (includeTopic) {
-    const topicItems = (itemsByType.get('topic') ?? []).map((result) => ({
-      kind: 'result' as const,
-      id: `${result.type}:${result.id}`,
-      result
-    }))
-    if (topicItems.length > 0) groups.push(toPanelGroup('topic', topicItems))
   }
 
   if (includeSession) {
@@ -380,15 +386,6 @@ export function buildGlobalSearchGroups({
         kind: 'open-message-search'
       }
     })
-  }
-
-  if (includeAssistant) {
-    const items = (itemsByType.get('assistant') ?? []).map((result) => ({
-      kind: 'result' as const,
-      id: `${result.type}:${result.id}`,
-      result
-    }))
-    if (items.length > 0) groups.push({ id: 'assistant', items })
   }
 
   if (includeAgent) {
@@ -425,8 +422,8 @@ export function buildGlobalMessageSearchGroups({
   >()
 
   for (const result of items) {
-    const parentId = result.sourceType === 'topic' ? `topic:${result.topicId}` : `session:${result.sessionId}`
-    const title = result.sourceType === 'topic' ? result.topicName : result.sessionName
+    const parentId = `session:${result.sessionId}`
+    const title = result.sessionName
     const group = groupsByParent.get(parentId)
 
     if (group) {

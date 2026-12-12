@@ -1,13 +1,4 @@
-import {
-  ArrowRight,
-  Bot,
-  ChevronDown,
-  Clock3,
-  FileSearch,
-  MessageSquare,
-  MousePointerClick,
-  Sparkles
-} from 'lucide-react'
+import { ArrowRight, Bot, ChevronDown, Clock3, FileSearch, MousePointerClick } from 'lucide-react'
 import { type MouseEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -19,7 +10,7 @@ import { formatRelativeTime } from '@renderer/utils/time'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type { AgentSessionMessageSearchRole } from '@shared/data/types/message'
 
-import { GlobalSearchSessionContext, GlobalSearchTopicContext } from './GlobalSearchEntryContext'
+import { GlobalSearchSessionContext } from './GlobalSearchEntryContext'
 import type {
   GlobalMessageSearchPanelGroup,
   GlobalMessageSearchPanelItem,
@@ -30,34 +21,27 @@ import type {
 } from './globalSearchGroups'
 import { getGlobalSearchOptionDomId } from './useGlobalSearchKeyboard'
 
-const RESULT_ICONS: Record<EntitySearchItem['type'], typeof MessageSquare> = {
-  topic: MessageSquare,
+const RESULT_ICONS: Record<EntitySearchItem['type'], typeof Bot> = {
   session: MousePointerClick,
-  assistant: Sparkles,
   agent: Bot,
   'knowledge-base': FileSearch
 }
 
 const RECENT_ICONS = {
   route: Clock3,
-  topic: MessageSquare,
   session: MousePointerClick
 }
 
 const GROUP_LABEL_KEYS: Record<GlobalSearchGroupId, string> = {
   recent: 'globalSearch.groups.recent',
-  topic: 'globalSearch.groups.topic',
   session: 'globalSearch.groups.session',
   message: 'globalSearch.groups.message',
-  assistant: 'globalSearch.groups.assistant',
   agent: 'globalSearch.groups.agent',
   'knowledge-base': 'globalSearch.groups.knowledge-base'
 }
 
 const RESULT_TYPE_LABEL_KEYS: Record<EntitySearchItem['type'], string> = {
-  topic: 'globalSearch.resultTypes.topic',
   session: 'globalSearch.resultTypes.session',
-  assistant: 'globalSearch.resultTypes.assistant',
   agent: 'globalSearch.resultTypes.agent',
   'knowledge-base': 'common.knowledge_base'
 }
@@ -175,15 +159,8 @@ export function GlobalSearchRow({
     if (sectionTitleKey) title = t('globalSearch.settingsTitle', { section: t(sectionTitleKey) })
   }
   const entryType = isRecent ? item.recent.kind : item.result.type
-  const isConversation = entryType === 'topic' || entryType === 'session'
+  const isConversation = entryType === 'session'
   const subtitle = isRecent || isConversation ? undefined : getResultSubtitle(item.result, t)
-  const topicId = isRecent
-    ? item.recent.kind === 'topic'
-      ? item.recent.topicId
-      : undefined
-    : item.result.type === 'topic'
-      ? item.result.target.topicId
-      : undefined
   const sessionId = isRecent
     ? item.recent.kind === 'session'
       ? item.recent.sessionId
@@ -192,8 +169,7 @@ export function GlobalSearchRow({
       ? item.result.target.sessionId
       : undefined
   const Icon = isRecent ? RECENT_ICONS[item.recent.kind] : RESULT_ICONS[item.result.type]
-  const emoji =
-    !isRecent && ['assistant', 'agent', 'knowledge-base'].includes(item.result.type) ? item.result.emoji : undefined
+  const emoji = !isRecent && ['agent', 'knowledge-base'].includes(item.result.type) ? item.result.emoji : undefined
   const displayTimestamp = isRecent ? undefined : (item.result.lastActivityAt ?? item.result.updatedAt)
   const timestampLabel = displayTimestamp ? formatRelativeTime(displayTimestamp, language) : undefined
 
@@ -226,7 +202,6 @@ export function GlobalSearchRow({
           </span>
         )}
       </span>
-      {topicId && <GlobalSearchTopicContext key={topicId} topicId={topicId} />}
       {sessionId && <GlobalSearchSessionContext key={sessionId} sessionId={sessionId} />}
       {timestampLabel && (
         <span className="text-muted-foreground ml-2 shrink-0 text-xs leading-4" title={displayTimestamp}>
@@ -247,24 +222,19 @@ export function GlobalMessageSearchGroupHeader({
   inset?: GlobalMessageSearchInset
 }) {
   const { t } = useTranslation()
-  const Icon = group.sourceType === 'topic' ? MessageSquare : MousePointerClick
-  const sourceLabelKey =
-    group.sourceType === 'topic'
-      ? 'globalSearch.messageSearch.sources.topic'
-      : 'globalSearch.messageSearch.sources.session'
 
   return (
     <div
       role="presentation"
       className={cn('flex h-8 items-center gap-2 text-sm', inset === 'nested' ? 'px-8' : 'px-5')}>
       <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted/50">
-        <Icon className="size-3.5" />
+        <MousePointerClick className="size-3.5" />
       </span>
       <span className="min-w-0 flex-1 truncate font-semibold text-foreground">
         {group.title || t('common.unnamed')}
       </span>
       <span className="text-muted-foreground ml-2 flex h-5 shrink-0 items-center gap-1 rounded-[6px] bg-muted/40 px-1.5 text-xs font-medium">
-        <span>{t(sourceLabelKey)}</span>
+        <span>{t('globalSearch.messageSearch.sources.session')}</span>
         <span>·</span>
         <span>{group.total}</span>
       </span>

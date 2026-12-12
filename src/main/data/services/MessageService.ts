@@ -19,7 +19,6 @@ import { type MessageRow, messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
-import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { applyApprovalDecisions, type ApprovalDecision, blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
@@ -28,21 +27,18 @@ import type {
   DeleteMessageResponse,
   UpdateMessageDto
 } from '@shared/data/api/schemas/messages'
-import type { TopicMessageContentSearchItem } from '@shared/data/api/schemas/search'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { chatMessageRoles } from '@shared/data/types/file'
 import {
   type BranchMessage,
   type BranchMessagesResponse,
   type CherryMessagePart,
-  coerceSearchRole,
   type Message,
   type MessageData,
   type MessageRuntimeStatsInput,
   type MessageStats,
   type SiblingsGroup,
   toContentRole,
-  TOPIC_MESSAGE_SEARCH_ROLES,
   TREE_OFF_PATH_DEPTH_LIMIT,
   type TreeNode,
   type TreeResponse
@@ -53,7 +49,6 @@ import { hasClearContextPart, isBlankUserTurn, readCherryMeta } from '@shared/da
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { getDataService, registerDataService } from './dataServiceRegistry'
 import { isAssistantActivityTransition, isConversationActivityRole } from './utils/activityTime'
-import { type SearchFetchContext, searchWithCursor } from './utils/ftsSearch'
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 import { timestampToISO } from './utils/rowMappers'
 
@@ -114,10 +109,6 @@ const PREVIEW_LENGTH = 50
  * Default pagination limit
  */
 const DEFAULT_LIMIT = 20
-const MESSAGE_SEARCH_CURSOR_CONFIG = {
-  fieldMessage: 'must be a valid search cursor',
-  errorMessage: 'Invalid message search cursor'
-}
 
 /**
  * Convert database row to Message entity.
@@ -349,26 +340,6 @@ function messageToTreeNode(message: Message, hasChildren: boolean): TreeNode {
     createdAt: message.createdAt,
     hasChildren
   }
-}
-
-type MessageSearchRow = {
-  id: string
-  topicId: string
-  topicName: string
-  topicAssistantId: string | null
-  role: string
-  topicCreatedAt: number
-  topicUpdatedAt: number
-  searchableText: string
-  createdAt: number
-}
-
-type MessageContentSearchInput = {
-  q: string
-  cursor?: string
-  limit?: number
-  createdAtFrom?: string
-  topicId?: string
 }
 
 export class MessageService {
@@ -785,72 +756,6 @@ export class MessageService {
       tx.update(messageTable).set({ compactionSummary: summary }).where(eq(messageTable.id, id)).run()
     })
     logger.info('Set message compactionSummary', { id, length: summary.length })
-  }
-
-  search(query: MessageContentSearchInput) {
-    const db = application.get('DbService').getDb()
-    const topicConditionForMessageAlias = query.topicId ? sql`message.topic_id = ${query.topicId}` : sql`1 = 1`
-
-    return searchWithCursor<MessageSearchRow, TopicMessageContentSearchItem>({
-      q: query.q,
-      limit: query.limit,
-      cursor: query.cursor,
-      createdAtFrom: query.createdAtFrom,
-      cursorConfig: MESSAGE_SEARCH_CURSOR_CONFIG,
-      fetchRows: ({ ftsConditions, cursor, createdAtFromMs, offset, chunkSize }: SearchFetchContext) => {
-        const createdAtConditionForMessageAlias =
-          createdAtFromMs !== undefined ? sql`message.created_at >= ${createdAtFromMs}` : sql`1 = 1`
-
-        return db.all<MessageSearchRow>(sql`
-          SELECT
-            message.id,
-            message.topic_id AS "topicId",
-            t.name AS "topicName",
-            t.assistant_id AS "topicAssistantId",
-            message.role,
-            t.created_at AS "topicCreatedAt",
-            t.updated_at AS "topicUpdatedAt",
-            message.searchable_text AS "searchableText",
-            message.created_at AS "createdAt"
-          FROM message
-          JOIN message_fts fts ON message.fts_rowid = fts.rowid
-          JOIN topic t ON t.id = message.topic_id
-          WHERE message.deleted_at IS NULL
-            AND t.deleted_at IS NULL
-            AND message.searchable_text != ''
-            AND ${topicConditionForMessageAlias}
-            AND ${createdAtConditionForMessageAlias}
-            AND ${sql.join(ftsConditions, sql` AND `)}
-            AND ${
-              cursor
-                ? sql`(message.created_at < ${cursor.createdAt} OR (message.created_at = ${cursor.createdAt} AND message.id < ${cursor.id}))`
-                : sql`1 = 1`
-            }
-          ORDER BY message.created_at DESC, message.id DESC
-          LIMIT ${chunkSize}
-          OFFSET ${offset}
-        `)
-      },
-      getSearchableText: (row) => row.searchableText,
-      buildSnippet: buildSearchSnippet,
-      mapRow: (row, { snippet }) => ({
-        item: {
-          messageId: row.id,
-          topicId: row.topicId,
-          topicName: row.topicName,
-          topicAssistantId: row.topicAssistantId ?? undefined,
-          role: coerceSearchRole(row.role, TOPIC_MESSAGE_SEARCH_ROLES),
-          topicCreatedAt: timestampToISO(Number(row.topicCreatedAt)),
-          topicUpdatedAt: timestampToISO(Number(row.topicUpdatedAt)),
-          snippet,
-          createdAt: timestampToISO(Number(row.createdAt))
-        },
-        sort: {
-          createdAt: Number(row.createdAt),
-          id: row.id
-        }
-      })
-    })
   }
 
   /** Get all children of a message (messages whose parentId = given id). */

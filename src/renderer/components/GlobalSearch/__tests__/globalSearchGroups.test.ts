@@ -7,10 +7,8 @@ import {
   buildGlobalSearchGroups,
   createRecentRouteEntryFromTab,
   createRecentSessionEntryFromSession,
-  createRecentTopicEntryFromTopic,
   getDisplayGlobalSearchRecentEntries,
   getGlobalSearchTypes,
-  getMessageSearchSources,
   GLOBAL_MESSAGE_SEARCH_GROUP_COLLAPSED_LIMIT,
   GLOBAL_SEARCH_DISPLAY_RECENT_LIMIT,
   GLOBAL_SEARCH_ENTITY_GROUP_COLLAPSED_LIMIT,
@@ -23,70 +21,76 @@ import {
 describe('globalSearchGroups', () => {
   it('keeps recent items de-duplicated and capped by latest access', () => {
     const entries = Array.from({ length: GLOBAL_SEARCH_RECENT_ITEM_LIMIT }, (_, index) => ({
-      kind: 'topic' as const,
-      topicId: `topic-${index}`,
-      title: `Topic ${index}`,
+      kind: 'session' as const,
+      sessionId: `session-${index}`,
+      title: `Session ${index}`,
       lastAccessTime: index
     }))
 
     const next = upsertGlobalSearchRecentEntry(entries, {
-      kind: 'topic',
-      topicId: 'topic-10',
-      title: 'Updated topic',
+      kind: 'session',
+      sessionId: 'session-10',
+      title: 'Updated session',
       lastAccessTime: 100
     })
 
     expect(next).toHaveLength(GLOBAL_SEARCH_RECENT_ITEM_LIMIT)
     expect(next[0]).toEqual({
-      kind: 'topic',
-      topicId: 'topic-10',
-      title: 'Updated topic',
+      kind: 'session',
+      sessionId: 'session-10',
+      title: 'Updated session',
       lastAccessTime: 100
     })
-    expect(next.filter((entry) => entry.kind === 'topic' && entry.topicId === 'topic-10')).toHaveLength(1)
+    expect(next.filter((entry) => entry.kind === 'session' && entry.sessionId === 'session-10')).toHaveLength(1)
   })
 
   it('preserves the recent items array reference when an upsert is structurally unchanged', () => {
     const entries = [
       {
-        kind: 'topic' as const,
-        topicId: 'topic-1',
-        title: 'Topic 1',
-        lastAccessTime: 20
-      },
-      {
         kind: 'session' as const,
         sessionId: 'session-1',
         title: 'Session 1',
+        lastAccessTime: 20
+      },
+      {
+        kind: 'route' as const,
+        url: '/app/settings',
+        title: 'Settings',
         lastAccessTime: 10
       }
     ]
 
     const unchanged = upsertGlobalSearchRecentEntry(entries, {
-      kind: 'topic',
-      topicId: 'topic-1',
-      title: 'Topic 1',
+      kind: 'session',
+      sessionId: 'session-1',
+      title: 'Session 1',
       lastAccessTime: 20
     })
     const changed = upsertGlobalSearchRecentEntry(entries, {
-      kind: 'topic',
-      topicId: 'topic-1',
-      title: 'Topic 1',
+      kind: 'session',
+      sessionId: 'session-1',
+      title: 'Session 1',
       lastAccessTime: 30
     })
 
     expect(unchanged).toBe(entries)
     expect(changed).not.toBe(entries)
-    expect(changed[0]).toEqual(expect.objectContaining({ kind: 'topic', topicId: 'topic-1', lastAccessTime: 30 }))
+    expect(changed[0]).toEqual(expect.objectContaining({ kind: 'session', sessionId: 'session-1', lastAccessTime: 30 }))
   })
 
-  it('filters legacy assistant library route recents', () => {
+  it('filters legacy routes and upgrades legacy topic recents into session recents', () => {
     const entries = [
       {
         kind: 'route' as const,
         url: '/app/library?resourceType=assistant',
         title: 'Library',
         lastAccessTime: 30
+      },
+      {
+        kind: 'route' as const,
+        url: '/app/chat',
+        title: 'Chat',
+        lastAccessTime: 25
       },
       {
         kind: 'route' as const,
@@ -104,6 +108,30 @@ describe('globalSearchGroups', () => {
         lastAccessTime: 20
       }
     ])
+
+    const migrated = sanitizeGlobalSearchRecentEntries([
+      {
+        kind: 'topic',
+        topicId: 'session-1',
+        title: 'Legacy Topic',
+        lastAccessTime: 40
+      },
+      {
+        kind: 'session',
+        sessionId: 'session-1',
+        title: 'Newer Session',
+        lastAccessTime: 10
+      }
+    ])
+    expect(migrated).toEqual([
+      {
+        kind: 'session',
+        sessionId: 'session-1',
+        title: 'Legacy Topic',
+        lastAccessTime: 40
+      }
+    ])
+
     expect(
       upsertGlobalSearchRecentEntry(entries, {
         kind: 'route',
@@ -123,9 +151,9 @@ describe('globalSearchGroups', () => {
       getDisplayGlobalSearchRecentEntries([
         ...entries,
         {
-          kind: 'topic',
-          topicId: 'topic-1',
-          title: 'Topic',
+          kind: 'session',
+          sessionId: 'session-1',
+          title: 'Session',
           lastAccessTime: 10
         }
       ])
@@ -137,9 +165,9 @@ describe('globalSearchGroups', () => {
         lastAccessTime: 20
       },
       {
-        kind: 'topic',
-        topicId: 'topic-1',
-        title: 'Topic',
+        kind: 'session',
+        sessionId: 'session-1',
+        title: 'Session',
         lastAccessTime: 10
       }
     ])
@@ -171,13 +199,13 @@ describe('globalSearchGroups', () => {
       query: 'agent',
       groups: [
         {
-          type: 'assistant',
+          type: 'agent',
           items: [
             {
-              type: 'assistant',
-              id: 'assistant-1',
-              title: 'Assistant',
-              target: { assistantId: 'assistant-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Agent',
+              target: { agentId: 'agent-1' }
             }
           ]
         }
@@ -191,7 +219,7 @@ describe('globalSearchGroups', () => {
         recentItems,
         response
       }).map((group) => group.id)
-    ).toEqual(['assistant'])
+    ).toEqual(['agent'])
   })
 
   it('includes knowledge bases in all search and supports knowledge filtering', () => {
@@ -251,21 +279,6 @@ describe('globalSearchGroups', () => {
     ).toBeNull()
 
     expect(
-      createRecentTopicEntryFromTopic(
-        {
-          id: 'topic-1',
-          name: 'Topic title'
-        },
-        20
-      )
-    ).toEqual({
-      kind: 'topic',
-      topicId: 'topic-1',
-      title: 'Topic title',
-      lastAccessTime: 20
-    })
-
-    expect(
       createRecentSessionEntryFromSession(
         {
           id: 'session-1',
@@ -281,18 +294,18 @@ describe('globalSearchGroups', () => {
     })
   })
 
-  it('maps topic and session filters to separate search types and groups', () => {
+  it('maps session filter to session search types and groups', () => {
     const response: EntitySearchResponse = {
       query: 'plan',
       groups: [
         {
-          type: 'topic',
+          type: 'agent',
           items: [
             {
-              type: 'topic',
-              id: 'topic-1',
-              title: 'Topic',
-              target: { topicId: 'topic-1' }
+              type: 'agent',
+              id: 'agent-1',
+              title: 'Agent',
+              target: { agentId: 'agent-1' }
             }
           ]
         },
@@ -310,22 +323,7 @@ describe('globalSearchGroups', () => {
       ]
     }
 
-    expect(getGlobalSearchTypes('topic')).toEqual(['topic'])
     expect(getGlobalSearchTypes('session')).toEqual(['session'])
-    expect(
-      buildGlobalSearchGroups({
-        query: 'plan',
-        filter: 'topic',
-        recentItems: [],
-        response
-      })
-    ).toEqual([
-      expect.objectContaining({
-        id: 'topic',
-        items: [expect.objectContaining({ id: 'topic:topic-1' })]
-      })
-    ])
-
     expect(
       buildGlobalSearchGroups({
         query: 'plan',
@@ -347,22 +345,13 @@ describe('globalSearchGroups', () => {
         recentItems: [],
         response
       }).map((group) => group.id)
-    ).toEqual(['topic', 'session'])
+    ).toEqual(['session', 'agent'])
   })
 
-  it('collapses topic and session groups only in all search', () => {
+  it('collapses session group only in all search', () => {
     const response: EntitySearchResponse = {
       query: 'plan',
       groups: [
-        {
-          type: 'topic',
-          items: Array.from({ length: GLOBAL_SEARCH_ENTITY_GROUP_COLLAPSED_LIMIT + 1 }, (_, index) => ({
-            type: 'topic',
-            id: `topic-${index}`,
-            title: `Topic ${index}`,
-            target: { topicId: `topic-${index}` }
-          }))
-        },
         {
           type: 'session',
           items: Array.from({ length: GLOBAL_SEARCH_ENTITY_GROUP_COLLAPSED_LIMIT + 1 }, (_, index) => ({
@@ -384,17 +373,16 @@ describe('globalSearchGroups', () => {
 
     expect(collapsedGroups[0]).toEqual(
       expect.objectContaining({
-        id: 'topic',
+        id: 'session',
         total: GLOBAL_SEARCH_ENTITY_GROUP_COLLAPSED_LIMIT + 1,
-        items: expect.arrayContaining([expect.objectContaining({ id: 'topic:topic-0' })]),
+        items: expect.arrayContaining([expect.objectContaining({ id: 'session:session-0' })]),
         footer: expect.objectContaining({ kind: 'expand-results', remainingCount: 1 })
       })
     )
     expect(collapsedGroups[0]?.items).toHaveLength(GLOBAL_SEARCH_ENTITY_GROUP_COLLAPSED_LIMIT)
-    expect(collapsedGroups[1]?.items).toHaveLength(GLOBAL_SEARCH_ENTITY_GROUP_COLLAPSED_LIMIT)
 
     const expandedGroups = buildGlobalSearchGroups({
-      expandedGroupIds: new Set(['topic']),
+      expandedGroupIds: new Set(['session']),
       query: 'plan',
       filter: 'all',
       recentItems: [],
@@ -405,7 +393,7 @@ describe('globalSearchGroups', () => {
 
     const filteredGroups = buildGlobalSearchGroups({
       query: 'plan',
-      filter: 'topic',
+      filter: 'session',
       recentItems: [],
       response
     })
@@ -420,12 +408,10 @@ describe('globalSearchGroups', () => {
       recentItems: [],
       response: { query: 'needle', groups: [] },
       messageItems: Array.from({ length: GLOBAL_SEARCH_MESSAGE_PREVIEW_LIMIT + 1 }, (_, index) => ({
-        sourceType: 'topic' as const,
+        sourceType: 'session' as const,
         messageId: `message-${index}`,
-        topicId: 'topic-1',
-        topicName: 'Topic',
-        topicCreatedAt: '2026-01-01T00:00:00.000Z',
-        topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+        sessionId: 'session-1',
+        sessionName: 'Session',
         snippet: `Snippet ${index}`,
         createdAt: `2026-01-01T00:00:0${index}.000Z`
       }))
@@ -438,9 +424,9 @@ describe('globalSearchGroups', () => {
         items: expect.arrayContaining([
           expect.objectContaining({
             kind: 'message-parent',
-            group: expect.objectContaining({ title: 'Topic', total: GLOBAL_SEARCH_MESSAGE_PREVIEW_LIMIT + 1 })
+            group: expect.objectContaining({ title: 'Session', total: GLOBAL_SEARCH_MESSAGE_PREVIEW_LIMIT + 1 })
           }),
-          expect.objectContaining({ id: 'message-preview:topic:topic-1:message-0' })
+          expect.objectContaining({ id: 'message-preview:session:session-1:message-0' })
         ]),
         footer: { kind: 'open-message-search' }
       })
@@ -448,30 +434,24 @@ describe('globalSearchGroups', () => {
     expect(groups[0]?.items.filter((item) => item.kind === 'message')).toHaveLength(GLOBAL_SEARCH_MESSAGE_PREVIEW_LIMIT)
   })
 
-  it('maps message search source filters and groups message results by parent', () => {
-    expect(getMessageSearchSources('all')).toEqual(['session'])
-    expect(getMessageSearchSources('topic')).toEqual(['topic'])
-    expect(getMessageSearchSources('session')).toEqual(['session'])
-
+  it('groups session message results by parent session', () => {
     const groups = buildGlobalMessageSearchGroups({
       expandedParentIds: new Set(),
       items: [
         ...Array.from({ length: GLOBAL_MESSAGE_SEARCH_GROUP_COLLAPSED_LIMIT + 1 }, (_, index) => ({
-          sourceType: 'topic' as const,
+          sourceType: 'session' as const,
           messageId: `message-${index}`,
-          topicId: 'topic-1',
-          topicName: 'Topic',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          sessionId: 'session-1',
+          sessionName: 'Session 1',
           snippet: `Snippet ${index}`,
           createdAt: `2026-01-01T00:00:0${index}.000Z`
         })),
         {
           sourceType: 'session',
-          messageId: 'session-message-1',
-          sessionId: 'session-1',
-          sessionName: 'Session',
-          snippet: 'Session snippet',
+          messageId: 'session-message-2',
+          sessionId: 'session-2',
+          sessionName: 'Session 2',
+          snippet: 'Session 2 snippet',
           createdAt: '2026-01-01T00:00:10.000Z'
         }
       ]
@@ -480,18 +460,18 @@ describe('globalSearchGroups', () => {
     expect(groups).toHaveLength(2)
     expect(groups[0]).toEqual(
       expect.objectContaining({
-        id: 'topic:topic-1',
-        sourceType: 'topic',
-        title: 'Topic',
+        id: 'session:session-1',
+        sourceType: 'session',
+        title: 'Session 1',
         total: GLOBAL_MESSAGE_SEARCH_GROUP_COLLAPSED_LIMIT + 1,
         items: expect.arrayContaining([expect.objectContaining({ kind: 'more', remainingCount: 1 })])
       })
     )
     expect(groups[1]).toEqual(
       expect.objectContaining({
-        id: 'session:session-1',
+        id: 'session:session-2',
         sourceType: 'session',
-        title: 'Session',
+        title: 'Session 2',
         total: 1
       })
     )
@@ -499,35 +479,29 @@ describe('globalSearchGroups', () => {
 
   it('orders messages from oldest to newest within each message search group', () => {
     const groups = buildGlobalMessageSearchGroups({
-      expandedParentIds: new Set(['topic:topic-1']),
+      expandedParentIds: new Set(['session:session-1']),
       items: [
         {
-          sourceType: 'topic',
+          sourceType: 'session',
           messageId: 'message-late',
-          topicId: 'topic-1',
-          topicName: 'Topic',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          sessionId: 'session-1',
+          sessionName: 'Session',
           snippet: 'Late snippet',
           createdAt: '2026-01-01T00:00:30.000Z'
         },
         {
-          sourceType: 'topic',
+          sourceType: 'session',
           messageId: 'message-early',
-          topicId: 'topic-1',
-          topicName: 'Topic',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          sessionId: 'session-1',
+          sessionName: 'Session',
           snippet: 'Early snippet',
           createdAt: '2026-01-01T00:00:10.000Z'
         },
         {
-          sourceType: 'topic',
+          sourceType: 'session',
           messageId: 'message-middle',
-          topicId: 'topic-1',
-          topicName: 'Topic',
-          topicCreatedAt: '2026-01-01T00:00:00.000Z',
-          topicUpdatedAt: '2026-01-01T00:00:00.000Z',
+          sessionId: 'session-1',
+          sessionName: 'Session',
           snippet: 'Middle snippet',
           createdAt: '2026-01-01T00:00:20.000Z'
         }

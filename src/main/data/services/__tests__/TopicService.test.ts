@@ -27,67 +27,6 @@ import type { FileEntryId } from '@shared/data/types/file'
 describe('TopicService', () => {
   const dbh = setupTestDatabase()
 
-  describe('search', () => {
-    it('orders matching topics and exposes timestamps by conversation activity', async () => {
-      const service = new TopicService()
-      await dbh.db.insert(assistantTable).values({
-        id: 'asst-search',
-        name: 'Needle Assistant',
-        emoji: '🌟',
-        settings: DEFAULT_ASSISTANT_SETTINGS,
-        orderKey: 'a0'
-      })
-      await dbh.db.insert(topicTable).values([
-        {
-          id: 'topic-search-old',
-          name: 'Needle Old Topic',
-          assistantId: 'asst-search',
-          orderKey: 'a0',
-          lastActivityAt: 100,
-          updatedAt: 300
-        },
-        {
-          id: 'topic-search-new',
-          name: 'Needle New Topic',
-          assistantId: 'asst-search',
-          orderKey: 'a1',
-          lastActivityAt: 200,
-          updatedAt: 100
-        },
-        {
-          id: 'topic-search-miss',
-          name: 'Other Topic',
-          assistantId: 'asst-search',
-          orderKey: 'a2',
-          lastActivityAt: 300,
-          updatedAt: 300
-        }
-      ])
-
-      const result = service.search({ q: 'Needle', limit: 5 })
-
-      expect(result).toEqual([
-        {
-          type: 'topic',
-          id: 'topic-search-new',
-          title: 'Needle New Topic',
-          subtitle: 'Needle Assistant',
-          lastActivityAt: '1970-01-01T00:00:00.200Z',
-          target: { topicId: 'topic-search-new', assistantId: 'asst-search' }
-        },
-        {
-          type: 'topic',
-          id: 'topic-search-old',
-          title: 'Needle Old Topic',
-          subtitle: 'Needle Assistant',
-          lastActivityAt: '1970-01-01T00:00:00.100Z',
-          target: { topicId: 'topic-search-old', assistantId: 'asst-search' }
-        }
-      ])
-      expect(result[0]).not.toHaveProperty('orderKey')
-    })
-  })
-
   it('keeps audit and activity timestamps unchanged for an older activity signal', async () => {
     await dbh.db.insert(topicTable).values({
       id: 'topic-stale-activity',

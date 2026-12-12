@@ -10,12 +10,10 @@ import {
   buildGlobalMessageSearchGroups,
   buildGlobalSearchGroups,
   getGlobalSearchTypes,
-  getMessageSearchSources,
   GLOBAL_SEARCH_MESSAGE_PREVIEW_LIMIT,
   type GlobalMessageSearchPanelGroup,
   type GlobalMessageSearchPanelItem,
   type GlobalMessageSearchResult,
-  type GlobalMessageSearchSourceFilter,
   type GlobalSearchFilter,
   type GlobalSearchPanelGroup,
   type GlobalSearchPanelGroupFooter,
@@ -58,23 +56,6 @@ function getUpdatedAtFromForTimeFilter(filter: GlobalSearchTimeFilter): string |
   }
 }
 
-function toContentSearchSource(source: 'topic' | 'session'): ContentSearchSourceType {
-  return source === 'topic' ? 'topic-message' : 'session-message'
-}
-
-function getContentSearchSources({
-  shouldSearchSessionMessages,
-  shouldSearchTopicMessages
-}: {
-  shouldSearchSessionMessages: boolean
-  shouldSearchTopicMessages: boolean
-}): ContentSearchSourceType[] {
-  return [
-    ...(shouldSearchTopicMessages ? [toContentSearchSource('topic')] : []),
-    ...(shouldSearchSessionMessages ? [toContentSearchSource('session')] : [])
-  ]
-}
-
 function getContentSearchStateKey({
   deferredQuery,
   messageSearchLimit,
@@ -95,13 +76,6 @@ function getContentSearchStateKey({
 }
 
 function mapContentSearchGroup(group: ContentSearchGroup): GlobalMessageSearchResult[] {
-  if (group.sourceType === 'topic-message') {
-    return group.items.map((item) => ({
-      ...item,
-      sourceType: 'topic' as const
-    }))
-  }
-
   return group.items.map((item) => ({
     ...item,
     sourceType: 'session' as const
@@ -109,9 +83,7 @@ function mapContentSearchGroup(group: ContentSearchGroup): GlobalMessageSearchRe
 }
 
 function getMessageSearchResultId(result: GlobalMessageSearchResult) {
-  return result.sourceType === 'topic'
-    ? `topic:${result.topicId}:${result.messageId}`
-    : `session:${result.sessionId}:${result.messageId}`
+  return `session:${result.sessionId}:${result.messageId}`
 }
 
 function getContentSearchNextCursors(groups: readonly ContentSearchGroup[]): ContentSearchCursorMap {
@@ -135,29 +107,11 @@ function areMessageSearchItemsEqual(a: readonly GlobalMessageSearchResult[], b: 
     a.every((item, index) => {
       const next = b[index]
       if (!next) return false
-      if (
-        item.sourceType !== next.sourceType ||
-        item.messageId !== next.messageId ||
-        item.role !== next.role ||
-        item.snippet !== next.snippet ||
-        item.createdAt !== next.createdAt
-      ) {
-        return false
-      }
-
-      if (item.sourceType === 'topic') {
-        return (
-          next.sourceType === 'topic' &&
-          item.topicId === next.topicId &&
-          item.topicName === next.topicName &&
-          item.topicAssistantId === next.topicAssistantId &&
-          item.topicCreatedAt === next.topicCreatedAt &&
-          item.topicUpdatedAt === next.topicUpdatedAt
-        )
-      }
-
       return (
-        next.sourceType === 'session' &&
+        item.messageId === next.messageId &&
+        item.role === next.role &&
+        item.snippet === next.snippet &&
+        item.createdAt === next.createdAt &&
         item.sessionId === next.sessionId &&
         item.sessionName === next.sessionName &&
         item.agentId === next.agentId &&
@@ -172,7 +126,6 @@ export function useGlobalSearchPanelData({
   expandedMessageParentIds,
   expandedSearchGroupIds,
   filter,
-  messageSourceFilter,
   panelMode,
   recentItems,
   timeFilter
@@ -181,7 +134,6 @@ export function useGlobalSearchPanelData({
   expandedMessageParentIds: ReadonlySet<string>
   expandedSearchGroupIds: ReadonlySet<GlobalSearchPanelGroup['id']>
   filter: GlobalSearchFilter
-  messageSourceFilter: GlobalMessageSearchSourceFilter
   panelMode: GlobalSearchPanelMode
   recentItems: readonly GlobalSearchRecentEntry[] | undefined
   timeFilter: GlobalSearchTimeFilter
@@ -190,24 +142,11 @@ export function useGlobalSearchPanelData({
   const isMessageSearchMode = panelMode === 'message-search'
   const shouldShowGlobalMessagePreview = panelMode === 'search' && filter === 'all'
   const searchTypes = useMemo(() => getGlobalSearchTypes(filter), [filter])
-  const previewMessageSources = useMemo(() => getMessageSearchSources('all'), [])
-  const messageSearchSources = useMemo(() => getMessageSearchSources(messageSourceFilter), [messageSourceFilter])
-  const activeMessageSources = shouldShowGlobalMessagePreview
-    ? previewMessageSources
-    : isMessageSearchMode
-      ? messageSearchSources
-      : []
-  const shouldSearchTopicMessages = activeMessageSources.includes('topic')
-  const shouldSearchSessionMessages = activeMessageSources.includes('session')
   const updatedAtFrom = useMemo(() => getUpdatedAtFromForTimeFilter(timeFilter), [timeFilter])
   const messageSearchLimit = shouldShowGlobalMessagePreview ? GLOBAL_SEARCH_MESSAGE_PREVIEW_LIMIT : 50
-  const contentSearchSources = useMemo(
-    () =>
-      getContentSearchSources({
-        shouldSearchSessionMessages,
-        shouldSearchTopicMessages
-      }),
-    [shouldSearchSessionMessages, shouldSearchTopicMessages]
+  const contentSearchSources = useMemo<ContentSearchSourceType[]>(
+    () => (shouldShowGlobalMessagePreview || isMessageSearchMode ? ['session-message'] : []),
+    [isMessageSearchMode, shouldShowGlobalMessagePreview]
   )
   const contentSearchStateKey = useMemo(
     () =>
@@ -337,7 +276,6 @@ export function useGlobalSearchPanelData({
         const timeA = dayjs(a.createdAt).valueOf() || 0
         const timeB = dayjs(b.createdAt).valueOf() || 0
         if (timeA !== timeB) return timeB - timeA
-        if (a.sourceType !== b.sourceType) return a.sourceType === 'topic' ? -1 : 1
         return b.messageId.localeCompare(a.messageId)
       }),
     [activeContentSearchState.items]
