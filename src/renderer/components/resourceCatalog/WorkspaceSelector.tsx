@@ -133,7 +133,7 @@ export function WorkspaceSelector({
 
     let folderPath: string | null
     try {
-      folderPath = await window.api.file.selectFolder({ properties: ['openDirectory', 'createDirectory'] })
+      folderPath = await ipcApi.request('file.select_folder', { canCreateDirectory: true })
     } catch (error) {
       logger.error('Failed to select workspace folder', error as Error)
       toast.error(t('agent.session.workspace_selector.select_failed'))

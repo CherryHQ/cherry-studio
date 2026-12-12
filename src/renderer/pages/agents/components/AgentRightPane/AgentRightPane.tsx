@@ -17,6 +17,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { AgentSessionPluginProvider, type AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import { ScrollArea } from '@cherrystudio/ui'
 import {
   Badge,
@@ -73,6 +74,7 @@ import { EmptyState } from '@renderer/components/chat/primitives'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
+import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
@@ -300,6 +302,7 @@ interface AgentRightPanelScope {
   developerMode: boolean
   filePreviewSelection: ArtifactPaneFileSelection | null
   hasSystemWorkspaceEntries: boolean
+  isStreaming: boolean
   filesTitle: string
   profileTitle: string
   flowTab: AgentFlowTab | null
@@ -323,6 +326,7 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   onFileNavigationRequestChange?: (request: AgentFileNavigationRequest | null) => void
   userOpenIntentSeq?: number
   revealRequest?: ResourceListRevealRequest
+  isStreaming?: boolean
   streamingLayers?: MessageStreamingLayers
   isMessageHistoryLoading?: boolean
   messages: CherryUIMessage[]
@@ -634,6 +638,7 @@ function AgentRightPaneStateProvider({
   onFileNavigationRequestChange,
   userOpenIntentSeq,
   revealRequest,
+  isStreaming = false,
   streamingLayers,
   isMessageHistoryLoading = false
 }: AgentRightPaneScopeProps) {
@@ -1021,6 +1026,7 @@ function AgentRightPaneStateProvider({
       developerMode: enableDeveloperMode,
       filePreviewSelection: previewFileSelection,
       hasSystemWorkspaceEntries,
+      isStreaming,
       filesTitle: t('agent.right_pane.tabs.files'),
       flowTab,
       previousFlowTab,
@@ -1036,6 +1042,7 @@ function AgentRightPaneStateProvider({
       previousFlowTab,
       goBackFlow,
       hasSystemWorkspaceEntries,
+      isStreaming,
       meta,
       previewFileSelection,
       resourcePane,
@@ -1043,40 +1050,63 @@ function AgentRightPaneStateProvider({
     ]
   )
 
+  const toPluginSessionScope = useCallback((panelScope: AgentRightPanelScope): AgentSessionScope | null => {
+    if (!panelScope.meta.sessionId) return null
+    return {
+      sessionId: panelScope.meta.sessionId,
+      workspaceId: panelScope.meta.workspaceId ?? null,
+      workspacePath: panelScope.meta.workspacePath ?? null,
+      isStreaming: panelScope.isStreaming
+    }
+  }, [])
+  const pluginCapabilities = usePluginRightPanelCapabilities(toPluginSessionScope)
+  const capabilities = useMemo(() => {
+    if (pluginCapabilities.length === 0) return AGENT_RIGHT_PANEL_CAPABILITIES
+    // Keep AgentProfileRightPanel last so it never becomes the default sidebar fallback.
+    return [
+      ...AGENT_RIGHT_PANEL_CAPABILITIES.slice(0, -1),
+      ...pluginCapabilities,
+      AGENT_RIGHT_PANEL_CAPABILITIES[AGENT_RIGHT_PANEL_CAPABILITIES.length - 1]
+    ]
+  }, [pluginCapabilities])
+  const pluginSessionScope = useMemo(() => toPluginSessionScope(scope), [scope, toPluginSessionScope])
+
   return (
     <AgentFileNavigationContext value={requestFileTransition}>
       <AgentRightPaneMetaContext value={meta}>
         <AgentRightPaneFileStateContext value={fileState}>
           <AgentRightPaneRuntimeContext value={runtime}>
-            <RightPanelProvider
-              capabilities={AGENT_RIGHT_PANEL_CAPABILITIES}
-              scope={scope}
-              defaultPanelId={RESOURCE_PANE_TAB}
-              defaultOpen={defaultOpen}
-              onOpenChange={onOpenChange}
-              userOpenIntentSeq={userOpenIntentSeq}
-              present={present}>
-              <ResourcePaneLocateOpener revealRequest={revealRequest} />
-              <AgentRightPaneActionsProvider
-                artifactOpenRequestRef={artifactOpenRequestRef}
-                conversationState={conversationState}
-                sessionId={sessionId}
-                workspacePath={workspacePath}
-                acceptedWorkspacePath={fileWorkspace.path}
-                replaceFlowTab={replaceFlowTab}
-                openBrowserUrl={openBrowserUrl}
-                previewFileSelection={previewFileSelection}
-                requestFileSelection={requestFileSelection}
-                closeInactiveFileTab={closeInactiveFileTab}
-                retainFileTabs={retainFileTabs}
-                selectFile={selectFile}
-                setFileEditMode={requestFileEditMode}
-                setFileTreeExpandedIds={setFileTreeExpandedIds}
-                setFileTreeSearchKeyword={setFileTreeSearchKeyword}
-                workspaceCurrent={fileWorkspace.key === workspaceKey}>
-                <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
-              </AgentRightPaneActionsProvider>
-            </RightPanelProvider>
+            <AgentSessionPluginProvider scope={pluginSessionScope}>
+              <RightPanelProvider
+                capabilities={capabilities}
+                scope={scope}
+                defaultPanelId={RESOURCE_PANE_TAB}
+                defaultOpen={defaultOpen}
+                onOpenChange={onOpenChange}
+                userOpenIntentSeq={userOpenIntentSeq}
+                present={present}>
+                <ResourcePaneLocateOpener revealRequest={revealRequest} />
+                <AgentRightPaneActionsProvider
+                  artifactOpenRequestRef={artifactOpenRequestRef}
+                  conversationState={conversationState}
+                  sessionId={sessionId}
+                  workspacePath={workspacePath}
+                  acceptedWorkspacePath={fileWorkspace.path}
+                  replaceFlowTab={replaceFlowTab}
+                  openBrowserUrl={openBrowserUrl}
+                  previewFileSelection={previewFileSelection}
+                  requestFileSelection={requestFileSelection}
+                  closeInactiveFileTab={closeInactiveFileTab}
+                  retainFileTabs={retainFileTabs}
+                  selectFile={selectFile}
+                  setFileEditMode={requestFileEditMode}
+                  setFileTreeExpandedIds={setFileTreeExpandedIds}
+                  setFileTreeSearchKeyword={setFileTreeSearchKeyword}
+                  workspaceCurrent={fileWorkspace.key === workspaceKey}>
+                  <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
+                </AgentRightPaneActionsProvider>
+              </RightPanelProvider>
+            </AgentSessionPluginProvider>
             <ConfirmDialog
               open={pendingLeave !== null}
               onOpenChange={(open) => {

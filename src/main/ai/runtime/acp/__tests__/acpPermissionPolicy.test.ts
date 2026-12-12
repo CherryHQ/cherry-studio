@@ -381,4 +381,112 @@ describe('acpPermissionPolicy', () => {
       getAcpHostPermissionModeSelection({ id: 'mode', currentValue: 'build', options }, 'bypassPermissions')
     ).toBeUndefined()
   })
+
+  it('fails closed on home-relative, URI-scheme, and whitespace-padded paths instead of auto-approving mutations', async () => {
+    await writeFile(path.join(outside, 'secret.txt'), 'secret')
+    await symlink(outside, path.join(workspace, 'escape-dir'), process.platform === 'win32' ? 'junction' : undefined)
+
+    // Non-filesystem / ambiguous path forms that external ACP CLIs interpret outside cwd
+    expect(isPathWithinWorkspace('~', workspace)).toBe(false)
+    expect(isPathWithinWorkspace('~/.ssh/authorized_keys', workspace)).toBe(false)
+    expect(isPathWithinWorkspace('~\\AppData\\Local\\evil.txt', workspace)).toBe(false)
+    expect(isPathWithinWorkspace('~root/.bashrc', workspace)).toBe(false)
+    expect(isPathWithinWorkspace('file:///etc/passwd', workspace)).toBe(false)
+    expect(isPathWithinWorkspace('FILE:///etc/passwd', workspace)).toBe(false)
+    expect(isPathWithinWorkspace('file:/etc/passwd', workspace)).toBe(false)
+    expect(isPathWithinWorkspace('vscode-remote://ssh-remote+host/etc/passwd', workspace)).toBe(false)
+
+    // Whitespace-padded paths must not turn escapes or symlinks into workspace-relative paths
+    expect(isPathWithinWorkspace('   ', workspace)).toBe(false)
+    expect(isPathWithinWorkspace(' ../outside/secret.txt', workspace)).toBe(false)
+    expect(isPathWithinWorkspace(` ${path.join(outside, 'secret.txt')}`, workspace)).toBe(false)
+    expect(isPathWithinWorkspace(`${path.join(workspace, 'escape-dir')} `, workspace)).toBe(false)
+    expect(isPathWithinWorkspace(' ~/.bashrc', workspace)).toBe(false)
+    expect(isPathWithinWorkspace(' file:///etc/passwd', workspace)).toBe(false)
+
+    // Plain workspace filenames containing internal spaces or non-expanding '~' remain allowed
+    expect(isPathWithinWorkspace('~backup.txt', workspace)).toBe(true)
+    expect(isPathWithinWorkspace(path.join(workspace, 'my folder', 'my file.ts'), workspace)).toBe(true)
+
+    if (process.platform === 'win32') {
+      const drive = path.parse(workspace).root.slice(0, 2)
+      expect(isPathWithinWorkspace(`${drive}relative.txt`, workspace)).toBe(false)
+    }
+
+    const grants = createAcpSessionPermissionGrants()
+    const paddedInWorkspaceTargets = [
+      ' a.ts',
+      'a.ts ',
+      ` ${path.join(workspace, 'a.ts')}`,
+      `${path.join(workspace, 'a.ts')} `
+    ]
+    const outsideTargets = [
+      '~/.bashrc',
+      'file:///etc/passwd',
+      ' ../outside/secret.txt',
+      ` ${path.join(outside, 'secret.txt')}`,
+      `${path.join(workspace, 'escape-dir')} `,
+      ...paddedInWorkspaceTargets
+    ]
+
+    for (const target of outsideTargets) {
+      expect(
+        evaluateAcpPermissionRequest({
+          mode: 'acceptEdits',
+          tool: { kind: 'edit', locations: [{ path: target }] },
+          cwd: workspace,
+          grants
+        })
+      ).toBe('ask')
+
+      expect(
+        evaluateAcpPermissionRequest({
+          mode: 'acceptEdits',
+          tool: { kind: 'edit', content: [{ type: 'diff', path: target }] },
+          cwd: workspace,
+          grants
+        })
+      ).toBe('ask')
+
+      expect(
+        evaluateAcpPermissionRequest({
+          mode: 'acceptEdits',
+          tool: { kind: 'edit', rawInput: { path: target } },
+          cwd: workspace,
+          grants
+        })
+      ).toBe('ask')
+
+      expect(
+        evaluateAcpClientWrite({
+          mode: 'acceptEdits',
+          targetPath: target,
+          cwd: workspace,
+          hasExactApprovedWrite: false,
+          grants
+        })
+      ).toBe('ask')
+    }
+
+    // Session allowWrite grant must enforce the same containment boundary (including rawInput-only paths)
+    recordAcpAlwaysAllowGrant(grants, { kind: 'edit', title: 'Edit a.ts' })
+    for (const target of outsideTargets) {
+      expect(
+        evaluateAcpPermissionRequest({
+          mode: 'default',
+          tool: { kind: 'edit', locations: [{ path: target }] },
+          cwd: workspace,
+          grants
+        })
+      ).toBe('ask')
+      expect(
+        evaluateAcpPermissionRequest({
+          mode: 'default',
+          tool: { kind: 'edit', rawInput: { path: target } },
+          cwd: workspace,
+          grants
+        })
+      ).toBe('ask')
+    }
+  })
 })

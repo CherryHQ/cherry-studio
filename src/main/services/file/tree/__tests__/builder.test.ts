@@ -1,3 +1,4 @@
+import { mkdirSync, renameSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -6,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { TreeMutationEvent } from '@shared/utils/file'
 
+import * as watcherModule from '../../watcher'
+import type { WatcherEvent } from '../../watcher'
 import type { DirectoryTreeBuilder } from '../builder'
 import { tryTestRipgrepPath } from './ripgrepTestUtils'
 import { createObservedDirectoryTree as createDirectoryTree } from './treeTestUtils'
@@ -293,7 +296,7 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
     }
   })
 
-  it('rename() mutates the existing node, emits renamed, and suppresses the chokidar pair', async () => {
+  it('rename() preserves node identity and emits renamed without duplicate membership events', async () => {
     await writeFile(path.join(tmp, 'old.md'), 'x')
     const builder = await createDirectoryTree(tmp, { extensions: ['.md'] })
     try {
@@ -317,22 +320,86 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
       expect(afterNode).toBe(beforeNode)
       expect(builder.getNode(path.join(tmp, 'old.md'))).toBeNull()
 
-      // Do the actual FS rename and wait long enough for chokidar to have
-      // had a chance to fire. Then assert no removed / added events for
-      // these paths landed (dedup window swallowed them).
+      // Give chokidar time to report the disk rename before checking that
+      // its echoes leave tree membership unchanged.
       await rename(path.join(tmp, 'old.md'), path.join(tmp, 'new.md'))
       await new Promise((resolve) => setTimeout(resolve, 350))
 
-      const suppressed = allEvents.filter(
+      const membershipEvents = allEvents.filter(
         (e) =>
           (e.type === 'removed' && e.path.endsWith('/old.md')) ||
           (e.type === 'added' && 'path' in e && e.path.endsWith('/new.md'))
       )
-      expect(suppressed).toEqual([])
+      expect(membershipEvents).toEqual([])
 
       sub.dispose()
     } finally {
       await builder.disposeAsync()
+    }
+  })
+
+  it('adds a directory immediately recreated at the source of an explicit rename', async () => {
+    const oldAbs = path.join(tmp, 'New Folder')
+    const subAbs = path.join(oldAbs, 'Sub')
+    const oldPath = oldAbs.replace(/\\/g, '/')
+    const parentPath = tmp.replace(/\\/g, '/')
+    await mkdir(subAbs, { recursive: true })
+    const rawEvents: WatcherEvent[] = []
+    const createWatcher = watcherModule.createDirectoryWatcher
+    const watcherSpy = vi.spyOn(watcherModule, 'createDirectoryWatcher').mockImplementation((...args) => {
+      const watcher = createWatcher(...args)
+      watcher.onEvent((event) => rawEvents.push(event))
+      return watcher
+    })
+    let builder: DirectoryTreeBuilder | undefined
+    try {
+      builder = await createDirectoryTree(tmp, {
+        extensions: ['.md'],
+        respectGitignore: false,
+        includeHidden: false,
+        withStats: true
+      })
+      const sub = builder.getNode(subAbs)
+      expect(sub?.isTreeDir()).toBe(true)
+
+      for (const name of ['QA Renamed', 'QA Renamed 2']) {
+        const before = builder.getNode(oldAbs)
+        expect(before?.isTreeDir()).toBe(true)
+        const newAbs = path.join(tmp, name)
+
+        const rawStart = rawEvents.length
+        renameSync(oldAbs, newAbs)
+        expect(builder.rename(oldAbs, newAbs)).toBe(true)
+        await vi.waitFor(
+          () =>
+            expect(
+              rawEvents
+                .slice(rawStart)
+                .some((event) => event.kind === 'unlinkDir' && event.path.replace(/\\/g, '/') === oldPath)
+            ).toBe(true),
+          { timeout: 4000 }
+        )
+        const added = waitForEvent(builder, (event) => event.type === 'added' && event.path === oldPath)
+        mkdirSync(oldAbs)
+
+        expect(await added).toMatchObject({ type: 'added', path: oldPath, parentPath, kind: 'directory' })
+        const replacement = builder.getNode(oldAbs)
+        expect(replacement).not.toBe(before)
+        expect(replacement?.isTreeDir() && replacement.children).toEqual({})
+        expect(builder.getNode(newAbs)).toBe(before)
+        expect(builder.getNode(path.join(tmp, 'QA Renamed', 'Sub'))).toBe(sub)
+
+        expect(builder.snapshot()).toMatchObject({
+          children: {
+            'New Folder': { kind: 'directory' },
+            'QA Renamed': { kind: 'directory', children: { Sub: { kind: 'directory' } } }
+          }
+        })
+      }
+      expect(builder.snapshot()).toMatchObject({ children: { 'QA Renamed 2': { kind: 'directory' } } })
+    } finally {
+      watcherSpy.mockRestore()
+      await builder?.disposeAsync()
     }
   })
 

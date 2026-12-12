@@ -70,9 +70,9 @@ beforeEach(async () => {
     return this.classList.contains('dynamic-virtual-list') ? new DOMRect(0, 0, 400, 320) : getRect.call(this)
   })
   updateNativeModel.mockReset()
-  vi.mocked(ipcApi.request).mockImplementation(
-    async () => ({ files: [{ target: 'opencode-config', path: '/test/opencode.json', content: null }] }) as never
-  )
+  vi.mocked(ipcApi.request).mockImplementation(async () => ({
+    files: [{ target: 'opencode-config', path: '/test/opencode.json', content: null }]
+  }))
 })
 
 afterEach(() => vi.restoreAllMocks())
@@ -239,7 +239,7 @@ describe('local agent model persistence', () => {
     vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
       if (route !== 'deepseek_harness.select_gateway_model') throw new Error(`Unexpected route: ${route}`)
       mockPreferenceState.set(key, saved((input as { uniqueModelId: Model['id'] }).uniqueModelId))
-      return undefined as never
+      return undefined
     })
 
     try {

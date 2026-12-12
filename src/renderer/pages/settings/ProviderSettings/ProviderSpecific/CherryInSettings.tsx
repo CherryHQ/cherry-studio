@@ -15,6 +15,7 @@ import { fieldClasses } from '@renderer/pages/settings/ProviderSettings/primitiv
 import { replaceEndpointConfigDomain } from '@renderer/pages/settings/ProviderSettings/utils/providerDisplay'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
+import { getProviderHostTopology } from '@shared/utils/providerTopology'
 
 interface CherryInSettingsProps {
   providerId: string
@@ -39,18 +40,16 @@ const CherryInSettings: FC<CherryInSettingsProps> = ({ providerId }) => {
   const [open, setOpen] = useState(false)
 
   const currentHost = useMemo(() => {
-    if (!provider?.endpointConfigs) return API_HOST_OPTIONS[0].value
-    const firstConfig = Object.values(provider.endpointConfigs)[0]
-    const firstUrl = firstConfig?.baseUrl
-    if (!firstUrl) return API_HOST_OPTIONS[0].value
+    // Use the primary endpoint's host: registry merge order is not stable, and a
+    // non-default endpoint (e.g. anthropic-messages) may list a custom host first.
+    const primaryBaseUrl = getProviderHostTopology(provider).primaryBaseUrl
+    if (!primaryBaseUrl) return API_HOST_OPTIONS[0].value
     try {
-      const hostname = new URL(firstUrl).hostname
-      const matched = API_HOST_OPTIONS.find((option) => hostname.includes(option.value))
-      return matched?.value ?? API_HOST_OPTIONS[0].value
+      return new URL(primaryBaseUrl).hostname
     } catch {
       return API_HOST_OPTIONS[0].value
     }
-  }, [provider?.endpointConfigs])
+  }, [provider])
 
   const handleHostChange = useCallback(
     async (value: string) => {

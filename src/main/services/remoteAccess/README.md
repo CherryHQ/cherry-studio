@@ -45,6 +45,7 @@ listener flushes pending text while the session still exists.
 | `agentHandlers.ts` | Every `agent.*` method, including durable command receipts |
 | `agentPagination.ts` | Page byte budget: projected DTO sizing, offset prefixes and keyset query retries |
 | `agentQueries.ts` | Persisted sessions/messages/parts/interactions projected onto wire DTOs |
+| `localAgentAvatars.ts` | Bundled Local Agent avatar catalog and digest-based reads |
 | `localAgentModels.ts` | Local Agent native catalog probing/caching, gateway eligibility, and creation-time model verification |
 | `agentTaskQueries.ts` | Task and run owner queries projected onto stable Task DTOs, bounded pages and prompt reads |
 | `agentJournal.ts` | Shared per-session journal: stream listener → protocol events, checkpoints, epoch |
@@ -131,7 +132,15 @@ include the actual workspace ID and kind. Legacy mutation forms remain accepted 
 clients and persisted command recovery. See the [protocol package](../../../../packages/remote-protocol/README.md).
 
 Agent catalogs include the configured emoji, falling back to the desktop's robot avatar when it
-is empty or exceeds the wire limit. They never expose desktop avatar file paths.
+is empty or exceeds the wire limit. Local Agent entries also carry SHA-256 descriptors for the
+desktop CLI artwork, with a terminal avatar for custom runtimes. The main bundle emits 96×96
+WebPs and a manifest. Source checkouts without the bundle generate the same catalog on first
+use and cache it in memory. `agent.avatars.read` requires the Agent grant and serves only catalog
+digests. See [Local Agent avatars](../../../../packages/remote-protocol/README.md#local-agent-avatars).
+
+The first `agent.messages.list` page counts persisted user messages using the same active path as
+history pagination. The count excludes the root, staged follow-ups, and other branches, and
+includes turns on later pages of the requested history revision.
 
 Known dispatch target validation failures settle commands as rejected with `TARGET_UNAVAILABLE`
 and a sanitized diagnostic message. They are distinct from interrupted commands with an unknown

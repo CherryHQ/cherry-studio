@@ -1,4 +1,4 @@
-const MAX_IMAGE_EDIT_INPUT_PIXELS = 100_000_000
+export const MAX_IMAGE_EDIT_INPUT_PIXELS = 100_000_000
 
 /** Prepare upload copies without changing stored originals or remote image URLs. */
 export async function normalizeImageEditInputs(

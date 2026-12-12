@@ -4,7 +4,7 @@ import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, ScrollArea } from '@cherrystudio/ui'
+import { Badge, Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import HorizontalScrollContainer from '@renderer/components/HorizontalScrollContainer'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { scrollIntoView } from '@renderer/utils/dom'
@@ -14,6 +14,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
 
 import CompactionAnchorBlock from '../blocks/CompactionAnchorBlock'
+import { extractMessagePreview, IncomingAgentMessage } from '../blocks/IncomingAgentMessage'
 import MessageImageBlock from '../blocks/MessageImageBlock'
 import { MessagePartsScopeProvider, useMessageParts } from '../blocks/MessagePartsContext'
 import { getHoistedAttachments } from '../blocks/MessagePartsRenderer'
@@ -33,7 +34,7 @@ import { getMessageListItemModel } from '../utils/messageListItem'
 import MessageAttachments from './MessageAttachments'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
-import MessageHeader, { AgentSessionDeliveryBadge } from './MessageHeader'
+import MessageHeader from './MessageHeader'
 import MessageMenuBar from './MessageMenuBar'
 import { MessageUserLayout } from './MessageUserLayout'
 
@@ -126,7 +127,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
     !isStreamTarget &&
     !isApprovalAnchor &&
     (!isAssistantMessage || message.isRunBoundary !== false)
-  const isUserBubbleMessage = messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode
+  const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
+  const isUserBubbleMessage =
+    messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage
   const showContextMenu =
     simplified && !isMultiSelectMode && !hideMenuBar && !isEditing && (showMenuBar || isAssistantMessage)
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && !simplified
@@ -321,7 +324,8 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         classNames({
           'message group/message transform-[translateZ(0)] relative flex w-full flex-col rounded-[10px] pt-2.5 pb-0 transition-colors duration-300 will-change-transform [&:hover_.menubar]:opacity-100 [&_.menubar.show]:opacity-100 [&_.menubar]:opacity-0 [&_.menubar]:transition-opacity [&_.menubar]:duration-200 [&_.menubar:focus-within]:opacity-100 no-hover:[&_.menubar]:opacity-100': true,
           'message-assistant': isAssistantMessage,
-          'message-user': isUserMessage,
+          'message-user': isUserMessage && !isDeliveredAgentMessage,
+          'message-delivered': isDeliveredAgentMessage,
           'message-system': message.role === 'system',
           'pt-4 pb-1.5': simplified && isUserBubbleMessage,
           'bg-muted px-3 pb-2 opacity-70 outline-offset-[-1px] [outline:1px_solid_var(--border)]': isEditing,
@@ -333,7 +337,21 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       tabIndex={showContextMenu ? 0 : undefined}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
-      {isUserBubbleMessage ? (
+      {isDeliveredAgentMessage && message.delivery ? (
+        <DeliveredAgentMessage
+          message={message}
+          delivery={message.delivery}
+          isLastMessage={isLastMessage}
+          isGrouped={isGrouped}
+          isProcessing={isProcessing}
+          showFooterActions={showUserFooterActions}
+          messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
+          onStartEditing={canStartEditing ? handleStartEditing : undefined}
+          onSelectContext={onSelectContext}
+          messageFont={messageFont}
+          fontSize={fontSize}
+        />
+      ) : isUserBubbleMessage ? (
         <UserBubbleMessage
           simplified={simplified}
           message={message}
@@ -414,6 +432,147 @@ const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
   )
 }
 
+const DeliveredAgentMessage = ({
+  message,
+  delivery,
+  isLastMessage,
+  isGrouped,
+  isProcessing,
+  showFooterActions,
+  messageContainerRef,
+  onStartEditing,
+  onSelectContext,
+  messageFont,
+  fontSize
+}: {
+  message: MessageListItem
+  delivery: NonNullable<MessageListItem['delivery']>
+  isLastMessage: boolean
+  isGrouped?: boolean
+  isProcessing: boolean
+  showFooterActions: boolean
+  messageContainerRef: React.RefObject<HTMLDivElement>
+  onStartEditing?: (messageId: string) => void
+  onSelectContext?: (msgId: string) => void
+  messageFont: string
+  fontSize: number
+}) => {
+  const { t } = useTranslation()
+  const actions = useMessageListActions()
+  const messageParts = useMessageParts(message.id)
+  const hoistNonImageFiles = !!(actions.previewInputFile || actions.previewFile || actions.openFile)
+  const attachments = getHoistedAttachments(messageParts, message.id, hoistNonImageFiles)
+
+  const senderSessionLabel = delivery.senderSnapshot?.sessionName.trim() || delivery.sender.sessionId
+  const senderAgentLabel = delivery.senderSnapshot?.agentName.trim() || delivery.sender.agentId
+  const senderLabel = t('agent.session_delivery.from', {
+    agent: senderAgentLabel,
+    session: senderSessionLabel
+  })
+  const failed = delivery.status === 'failed' || delivery.outcome === 'failed'
+  const failureLabel = failed ? t('agent.session_delivery.status.failed') : undefined
+  const failureReason = failed ? delivery.error?.message : undefined
+  const label = failureLabel ? `${senderLabel} · ${failureLabel}` : senderLabel
+
+  const firstTextPart = messageParts.find(
+    (part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text'
+  )
+  const previewText = extractMessagePreview(firstTextPart?.text)
+  const messageContentStyle = {
+    fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',
+    fontSize,
+    overflowY: 'visible' as const
+  }
+
+  return (
+    <div className="flex w-full flex-col items-start">
+      <IncomingAgentMessage
+        disclosureKey={`session-delivery:${message.id}`}
+        messageId={message.id}
+        defaultExpanded={failed || Boolean(message.waitingForModel) || message.status === 'paused'}
+        data-testid="delivered-agent-message"
+        title={senderLabel}
+        previewText={previewText}
+        badge={
+          failureLabel ? (
+            <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
+              <Badge
+                variant="outline"
+                className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
+                {failureLabel}
+              </Badge>
+            </Tooltip>
+          ) : undefined
+        }
+        action={
+          actions.navigateToRoute
+            ? {
+                label: t('message.tools.sessionCreate.open'),
+                ariaDescription: failureReason,
+                onClick: () =>
+                  void actions.navigateToRoute?.({
+                    path: '/app/agents',
+                    query: { sessionId: delivery.sender.sessionId }
+                  })
+              }
+            : undefined
+        }
+        footer={
+          <>
+            <UserMessageNotice message={message} />
+            {showFooterActions && (
+              <div className="MessageFooter relative mt-1 flex min-h-6.5 max-w-full shrink-0 items-center text-xs leading-none text-foreground-tertiary">
+                <div className={USER_MESSAGE_FOOTER_ACTIONS_CLASS}>
+                  <span className="shrink-0">
+                    {dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}
+                  </span>
+                  <MessageMenuBar
+                    message={message}
+                    isLastMessage={isLastMessage}
+                    isAssistantMessage={false}
+                    isGrouped={isGrouped}
+                    isProcessing={isProcessing}
+                    messageContainerRef={messageContainerRef}
+                    onStartEditing={onStartEditing}
+                    onSelectContext={onSelectContext}
+                    variant="header"
+                  />
+                  <SiblingNavigator messageId={message.id} />
+                </div>
+              </div>
+            )}
+          </>
+        }>
+        {(attachments.images.length > 0 || attachments.files.length > 0) && (
+          <div className="mb-2 flex max-w-full flex-col items-start">
+            {attachments.images.length > 0 && (
+              <MessageImageBlock sources={attachments.images} thumbnail className="mb-2 justify-start" />
+            )}
+            {attachments.files.map((file) => (
+              <MessageAttachments
+                key={file.key}
+                handle={file.handle}
+                inputFilePreview={file.inputFilePreview}
+                name={file.name}
+                ext={file.ext}
+                createdAt={message.createdAt}
+              />
+            ))}
+          </div>
+        )}
+        <div
+          data-ui="part:message-content"
+          className="message-content-container mt-0 max-w-full"
+          style={messageContentStyle}>
+          <MessageErrorBoundary>
+            <MessageContent message={message} hoistAttachments />
+          </MessageErrorBoundary>
+        </div>
+      </IncomingAgentMessage>
+    </div>
+  )
+}
+
 const UserBubbleMessage = ({
   simplified,
   message,
@@ -447,11 +606,6 @@ const UserBubbleMessage = ({
   return (
     <div className="flex w-full flex-col items-end">
       <MessageUserLayout>
-        {message.delivery && (
-          <div className="mb-1 max-w-full">
-            <AgentSessionDeliveryBadge delivery={message.delivery} />
-          </div>
-        )}
         {(attachments.images.length > 0 || attachments.files.length > 0) && (
           <div className="flex max-w-full flex-col items-end">
             {attachments.images.length > 0 && (
@@ -471,10 +625,9 @@ const UserBubbleMessage = ({
         )}
         <div
           data-ui="part:message-content"
-
           className={cn(
-            'message-content-container mt-0 max-w-full rounded-[10px] bg-muted px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!',
-            simplified && 'message-user-bubble-emphasized rounded-3xl text-foreground dark:bg-(--chat-user)'
+            'message-content-container mt-0 max-w-full self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!',
+            simplified && 'message-user-bubble-emphasized rounded-3xl text-foreground'
           )}
           style={{
             fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',

@@ -404,5 +404,47 @@ describe('localDocumentToMarkdownHandler', () => {
       expect(removeDirMock).toHaveBeenCalledTimes(1)
       expect(removeMock).toHaveBeenCalledTimes(1)
     })
+
+    it('fails with an actionable OCR error when a 15-page scan yields no text instead of empty markdown (#24551)', async () => {
+      getTextMock.mockResolvedValue({
+        total: 15,
+        pages: Array.from({ length: 15 }, (_, index) => ({ num: index + 1, text: '' }))
+      })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockImplementation(async ({ partial }: { partial: number[] }) => ({
+        pages: [{ data: new Uint8Array([partial[0]]) }]
+      }))
+      recognizeMock.mockResolvedValue({ text: '   \n', lines: [] })
+
+      await expect(prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })).rejects.toThrow(
+        /Local OCR produced no readable text for 15 pages \(rendered 15\/15, recognized 0\/15\)/
+      )
+
+      expect(getScreenshotMock).toHaveBeenCalledTimes(15)
+      expect(recognizeMock).toHaveBeenCalledTimes(15)
+      expect(removeDirMock).toHaveBeenCalledTimes(1)
+      // Every per-page image is still cleaned up even though none produced text.
+      expect(removeMock).toHaveBeenCalledTimes(15)
+    })
+
+    it('fails with a render error when no PDF page can be rasterized', async () => {
+      getTextMock.mockResolvedValue({
+        total: 3,
+        pages: [
+          { num: 1, text: '' },
+          { num: 2, text: '' },
+          { num: 3, text: '' }
+        ]
+      })
+      const prepared = await prepareBackground()
+      getScreenshotMock.mockResolvedValue({ pages: [] })
+
+      await expect(prepared.execute({ signal: new AbortController().signal, reportProgress: vi.fn() })).rejects.toThrow(
+        /Local OCR could not render any of 3 PDF pages/
+      )
+
+      expect(recognizeMock).not.toHaveBeenCalled()
+      expect(removeDirMock).toHaveBeenCalledTimes(1)
+    })
   })
 })

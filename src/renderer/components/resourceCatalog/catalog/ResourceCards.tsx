@@ -36,6 +36,7 @@ interface ResourceCardProps {
   onEdit: (resource: ResourceItem) => void
   onExport: (resource: ResourceItem) => void
   onLaunchSkill?: (resource: ResourceItem) => void
+  onManagePlugin?: (pluginId?: string) => void
 }
 
 function hasOverflowActions(resource: ResourceItem) {
@@ -77,12 +78,14 @@ export function ResourceCard({
   onDuplicate,
   onEdit,
   onExport,
-  onLaunchSkill
+  onLaunchSkill,
+  onManagePlugin
 }: ResourceCardProps) {
   const { t } = useTranslation()
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
   const isSkillSettings = isSettings && r.type === 'skill'
+  const isPluginSkill = r.type === 'skill' && (Boolean(r.raw.sourcePluginId) || r.raw.source === 'plugin')
   const showTypeIcon = r.type === 'skill'
   const TypeIcon = cfg.icon
   const showOverflowMenu = hasOverflowActions(r)
@@ -192,6 +195,7 @@ export function ResourceCard({
                   onDuplicate={onDuplicate}
                   onDelete={onDelete}
                   onExport={onExport}
+                  onManagePlugin={onManagePlugin}
                   allGroups={allGroups}
                   triggerClassName="size-8 text-muted-foreground hover:text-foreground"
                 />
@@ -202,10 +206,11 @@ export function ResourceCard({
                 onDuplicate={onDuplicate}
                 onDelete={onDelete}
                 onExport={onExport}
+                onManagePlugin={onManagePlugin}
                 allGroups={allGroups}
                 triggerClassName="text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
               />
-            ) : (
+            ) : !isPluginSkill ? (
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -214,7 +219,7 @@ export function ResourceCard({
                 className="text-muted-foreground hover:bg-error-subtle hover:text-error-subtle-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
                 <Trash2 size={12} className="lucide-custom" />
               </Button>
-            )}
+            ) : null}
           </div>
         </ContentRow>
       </div>

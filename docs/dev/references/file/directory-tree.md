@@ -185,10 +185,12 @@ as authority. Mutation events are sent only to the owning WebContents, not broad
 first, then pass `treeId`, `oldPath`, and a validated `newName`. The manager resolves the new path
 inside the old parent, so cross-parent moves are not expressible.
 
-When the old node still exists, the builder emits one identity-preserving `renamed` mutation and
-suppresses the following chokidar `unlink`/`add` pair for one second. If chokidar won the race and
-already removed the node, the request returns `false`; the ordinary remove/add events keep the
-tree correct but node identity is lost.
+For a successful visible rename, the builder moves the same node to the destination and emits one
+`renamed` mutation. Its path map makes the follow-up chokidar `unlink`/`add` pair leave membership
+unchanged. With `withStats`, the destination add can refresh the node's stats. The builder processes
+subsequent watcher events on either path normally, so an observed add after recreating the source
+adds a new node. If chokidar already removed the source node, the request returns `false` and
+ordinary remove/add events keep the tree correct with a new node at the destination.
 
 ## 5. Builder Sharing
 

@@ -6,6 +6,7 @@ import {
   executeTopicMenuAction,
   resolveTopicMenuActions,
   type TopicActionContext,
+  type TopicCustomGroupTarget,
   type TopicExportMenuOptions,
   type TopicMoveAssistantTarget
 } from '@renderer/components/chat/actions/topicContextMenuActions'
@@ -23,6 +24,7 @@ import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 type TopicMenuHandler = (topic: Topic) => void | Promise<void>
 type TopicDeleteHandler = (topic: Topic) => void | Promise<void>
 type TopicMoveToAssistantHandler = (topic: Topic, assistantId: string) => void | Promise<void>
+type TopicMoveToCustomGroupHandler = (topic: Topic, groupId: string | null) => void | Promise<void>
 
 export interface TopicMenuActionOptions {
   exportMenuOptions: TopicExportMenuOptions
@@ -38,7 +40,10 @@ export interface TopicMenuActionOptions {
   permanentDeleteShortcut?: string
   onExportImage?: TopicMenuHandler
   assistantMoveTargets?: readonly TopicMoveAssistantTarget[]
+  customGroupTargets?: readonly TopicCustomGroupTarget[]
+  onCreateCustomGroup?: TopicMenuHandler
   onMoveToAssistant?: TopicMoveToAssistantHandler
+  onMoveToCustomGroup?: TopicMoveToCustomGroupHandler
   onOpenInNewTab?: TopicMenuHandler
   onOpenInNewWindow?: TopicMenuHandler
   onPinTopic: TopicMenuHandler
@@ -59,13 +64,16 @@ export function createTopicActionContext({
   isRenaming,
   notesPath,
   assistantMoveTargets = [],
+  customGroupTargets,
   onAutoRename,
   onClearMessages,
   onCopyImage,
+  onCreateCustomGroup,
   onDelete,
   onDeletePermanently,
   onExportImage,
   onMoveToAssistant,
+  onMoveToCustomGroup,
   onOpenInNewTab,
   onOpenInNewWindow,
   onPinTopic,
@@ -133,7 +141,10 @@ export function createTopicActionContext({
       void exportMarkdownToYuque(topic.name, markdown)
     },
     assistantMoveTargets: assistantMoveTargets.filter((target) => target.id !== topic.assistantId),
+    customGroupTargets,
+    onCreateCustomGroup,
     onMoveToAssistant,
+    onMoveToCustomGroup,
     onOpenInNewTab,
     onOpenInNewWindow,
     onPinTopic,
@@ -222,13 +233,16 @@ export function useTopicMenuActions(options: TopicMenuActionOptions) {
     isRenaming,
     notesPath,
     assistantMoveTargets,
+    customGroupTargets,
     onAutoRename,
     onClearMessages,
     onCopyImage,
+    onCreateCustomGroup,
     onDelete,
     onDeletePermanently,
     onExportImage,
     onMoveToAssistant,
+    onMoveToCustomGroup,
     onOpenInNewTab,
     onOpenInNewWindow,
     onPinTopic,
@@ -251,13 +265,16 @@ export function useTopicMenuActions(options: TopicMenuActionOptions) {
         isRenaming,
         notesPath,
         assistantMoveTargets,
+        customGroupTargets,
         onAutoRename,
         onClearMessages,
         onCopyImage,
+        onCreateCustomGroup,
         onDelete,
         onDeletePermanently,
         onExportImage,
         onMoveToAssistant,
+        onMoveToCustomGroup,
         onOpenInNewTab,
         onOpenInNewWindow,
         onPinTopic,
@@ -278,13 +295,16 @@ export function useTopicMenuActions(options: TopicMenuActionOptions) {
       isRenaming,
       notesPath,
       assistantMoveTargets,
+      customGroupTargets,
       onAutoRename,
       onClearMessages,
       onCopyImage,
+      onCreateCustomGroup,
       onDelete,
       onDeletePermanently,
       onExportImage,
       onMoveToAssistant,
+      onMoveToCustomGroup,
       onOpenInNewTab,
       onOpenInNewWindow,
       onPinTopic,

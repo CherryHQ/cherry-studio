@@ -1,0 +1,530 @@
+import { ContentBlockSchema } from '@modelcontextprotocol/core'
+import { Bot, FileText, FolderSearch, Globe, ListTodo, Terminal, Wrench } from 'lucide-react'
+import { useEffect, useId, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import type { GenericToolCall, ToolCategory, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
+import { Button, ScrollArea } from '@cherrystudio/ui'
+import { dataUrlToBlob } from '@renderer/utils/image'
+import { tryFileUrlToPath } from '@shared/utils/file'
+import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
+
+import MessageImageBlock from '../../blocks/MessageImageBlock'
+import ChatMarkdown from '../../markdown/ChatMarkdown'
+import Link from '../../markdown/Link'
+import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
+import { ClickableFilePath } from '../shared/ClickableFilePath'
+import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
+import { AgentFileDiffView } from './AgentFileDiffView'
+import { TerminalMetadataBadges, TerminalOutput } from './TerminalOutput'
+
+type GenericToolProps = {
+  tool: GenericToolCall
+  output?: unknown
+  toolCallId?: string
+}
+
+const RAW_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
+
+function extractCommand(args: unknown): { key: string; command: string } | undefined {
+  if (!isPlainRecord(args)) return undefined
+  for (const key of RAW_COMMAND_KEYS) {
+    const command = nonEmptyString(args[key])
+    if (command) return { key, command }
+  }
+  return undefined
+}
+
+const PRIMARY_PREVIEW_ARG_KEYS = [
+  'path',
+  'file_path',
+  'DirectoryPath',
+  'query',
+  'url',
+  'Url',
+  'focus',
+  'name',
+  'title',
+  'description',
+  'prompt',
+  'subject',
+  'action'
+] as const
+
+const HEADER_PREVIEW_MAX_LENGTH = 60
+
+function isEmptyDisplayValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true
+  if (typeof value === 'string') return value.trim() === ''
+  if (Array.isArray(value)) return value.length === 0
+  if (isPlainRecord(value)) return Object.keys(value).length === 0
+  return false
+}
+
+function isSingleLineScalar(value: unknown): value is string | number | boolean | null {
+  if (value === null || typeof value === 'number' || typeof value === 'boolean') return true
+  return typeof value === 'string' && !/[\r\n]/.test(value)
+}
+
+function truncatePreview(value: string, maxLength = HEADER_PREVIEW_MAX_LENGTH): string {
+  const collapsed = value.replace(/\s+/g, ' ').trim()
+  if (collapsed.length <= maxLength) return collapsed
+  return `${collapsed.slice(0, maxLength - 1)}…`
+}
+
+function humanizeToolIdentifier(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed) return 'Tool'
+  const words = trimmed
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (words.length === 0) return 'Tool'
+  return words
+    .map((word, index) => {
+      if (index === 0) return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
+      return /^[A-Z0-9]{2,}$/.test(word) ? word : word.toLowerCase()
+    })
+    .join(' ')
+}
+
+function getHeaderTitle(tool: GenericToolCall): string {
+  const title = tool.title.trim()
+  const name = tool.name?.trim()
+  if (title && title !== name) return title
+  return humanizeToolIdentifier(title || name || 'Tool')
+}
+
+function extractHeaderPreview(tool: GenericToolCall, labelText: string): string | undefined {
+  const normalizedLabel = labelText.toLowerCase()
+  const firstLocation = tool.locations?.[0]?.path?.trim()
+  if (firstLocation) {
+    const baseName = firstLocation.split(/[/\\]/).filter(Boolean).pop() || firstLocation
+    if (baseName && !normalizedLabel.includes(baseName.toLowerCase())) {
+      return truncatePreview(baseName)
+    }
+  }
+  if (!isPlainRecord(tool.args)) return undefined
+  for (const key of PRIMARY_PREVIEW_ARG_KEYS) {
+    const raw = nonEmptyString(tool.args[key])
+    if (!raw) continue
+    const firstLine = raw
+      .split(/\r?\n/)
+      .find((line) => line.trim())
+      ?.trim()
+    if (!firstLine) continue
+    if (!normalizedLabel.includes(firstLine.toLowerCase())) {
+      return truncatePreview(firstLine)
+    }
+  }
+  return undefined
+}
+
+function unwrapTextContentArray(items: unknown[]): string | undefined {
+  if (items.length === 0) return undefined
+  const parts: string[] = []
+  for (const item of items) {
+    if (!isPlainRecord(item) || item.type !== 'text' || typeof item.text !== 'string') return undefined
+    parts.push(item.text)
+  }
+  const joined = parts.join('\n')
+  return joined.trim() ? joined : undefined
+}
+
+function normalizeDisplayOutput(output: unknown): unknown {
+  if (Array.isArray(output)) {
+    return unwrapTextContentArray(output) ?? output
+  }
+  if (
+    isPlainRecord(output) &&
+    Array.isArray(output.content) &&
+    Object.keys(output).every((key) => key === 'content' || key === 'isError')
+  ) {
+    const text = unwrapTextContentArray(output.content)
+    if (text !== undefined) return text
+  }
+  return output
+}
+
+function formatPrettyJson(value: unknown): string {
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value)
+  } catch {
+    return String(value)
+  }
+}
+
+function KeyValueGrid({ entries }: { entries: Array<[string, string | number | boolean | null]> }) {
+  if (entries.length === 0) return null
+  return (
+    <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs leading-5">
+      {entries.map(([key, value]) => (
+        <div key={key} className="contents">
+          <dt className="font-mono font-medium whitespace-nowrap text-muted-foreground">{key}</dt>
+          <dd className="selectable min-w-0 font-mono break-all text-foreground">{formatArgValue(value)}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function StructuredValueSection({ title, value }: { title?: string; value: unknown }) {
+  const normalized = normalizeDisplayOutput(value)
+  if (isEmptyDisplayValue(normalized)) return null
+
+  if (typeof normalized === 'string') {
+    return (
+      <div className="space-y-1.5">
+        {title && <ArgsSectionTitle className="mb-0">{title}</ArgsSectionTitle>}
+        <ScrollArea
+          className="max-h-64 rounded-md border border-border-subtle bg-background-subtle"
+          contentProps={{ className: 'p-2.5' }}>
+          <pre className="selectable whitespace-pre-wrap break-words font-sans text-xs leading-5 text-foreground">
+            {normalized}
+          </pre>
+        </ScrollArea>
+      </div>
+    )
+  }
+
+  if (isPlainRecord(normalized)) {
+    const entries = Object.entries(normalized).filter(([, fieldValue]) => !isEmptyDisplayValue(fieldValue))
+    if (entries.length === 0) return null
+    if (entries.every(([, fieldValue]) => isSingleLineScalar(fieldValue))) {
+      return (
+        <div className="space-y-1.5">
+          {title && <ArgsSectionTitle className="mb-0">{title}</ArgsSectionTitle>}
+          <KeyValueGrid entries={entries as Array<[string, string | number | boolean | null]>} />
+        </div>
+      )
+    }
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {title && <ArgsSectionTitle className="mb-0">{title}</ArgsSectionTitle>}
+      <ScrollArea
+        className="max-h-64 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
+        contentProps={{ className: 'p-2.5' }}>
+        <pre className="selectable whitespace-pre-wrap break-words text-foreground">{formatPrettyJson(normalized)}</pre>
+      </ScrollArea>
+    </div>
+  )
+}
+
+const TRIVIAL_ACK_STRINGS = new Set(['ok', 'done', 'success', 'updated', 'delivered', 'stopped'])
+const TRIVIAL_ACK_KEYS = new Set(['ok', 'success', 'delivered', 'updated', 'stopped', 'status'])
+
+function isTrivialAckOutput(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return TRIVIAL_ACK_STRINGS.has(value.trim().toLowerCase())
+  }
+  if (!isPlainRecord(value)) return false
+  const entries = Object.entries(value)
+  if (entries.length === 0 || entries.length > 2) return false
+  return entries.every(([key, fieldValue]) => {
+    if (!TRIVIAL_ACK_KEYS.has(key.toLowerCase())) return false
+    if (fieldValue === true) return true
+    return typeof fieldValue === 'string' && TRIVIAL_ACK_STRINGS.has(fieldValue.trim().toLowerCase())
+  })
+}
+
+function isFullyPreviewedSingleArg(args: unknown, preview: string | undefined): boolean {
+  if (!preview || !isPlainRecord(args)) return false
+  const entries = Object.entries(args).filter(([, value]) => !isEmptyDisplayValue(value))
+  if (entries.length !== 1) return false
+  const [, rawValue] = entries[0]
+  return typeof rawValue === 'string' && !/[\r\n]/.test(rawValue) && rawValue.trim() === preview
+}
+
+function getFilteredArgEntries(args: unknown, commandKey?: string): Array<[string, unknown]> {
+  if (!isPlainRecord(args)) return []
+  return Object.entries(args).filter(([key, value]) => key !== commandKey && !isEmptyDisplayValue(value))
+}
+
+function GenericOutputView({ output, title }: { output: unknown; title?: string }) {
+  const { t } = useTranslation()
+  return <StructuredValueSection title={title ?? t('message.tools.sections.output')} value={output} />
+}
+
+function GenericArgsView({ args, title }: { args: unknown; title: string }) {
+  if (isEmptyDisplayValue(args)) return null
+  if (!isPlainRecord(args)) {
+    return <StructuredValueSection title={title} value={args} />
+  }
+
+  const entries = Object.entries(args).filter(([, value]) => !isEmptyDisplayValue(value))
+  if (entries.length === 0) return null
+
+  const scalarEntries = entries.filter((entry): entry is [string, string | number | boolean | null] =>
+    isSingleLineScalar(entry[1])
+  )
+  const complexEntries = entries.filter((entry) => !isSingleLineScalar(entry[1]))
+
+  return (
+    <div className="space-y-2">
+      <ArgsSectionTitle className="mb-0">{title}</ArgsSectionTitle>
+      {scalarEntries.length > 0 && <KeyValueGrid entries={scalarEntries} />}
+      {complexEntries.map(([key, value]) => (
+        <div key={key} className="space-y-1">
+          <div className="font-mono text-xs font-medium text-muted-foreground">{key}</div>
+          <ScrollArea
+            className="max-h-48 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
+            contentProps={{ className: 'p-2.5' }}>
+            <pre className="selectable whitespace-pre-wrap break-words text-foreground">
+              {typeof value === 'string' ? value : formatPrettyJson(value)}
+            </pre>
+          </ScrollArea>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ToolAudioBlock({ data, mimeType }: { data: string; mimeType: string }) {
+  const ref = useRef<HTMLAudioElement>(null)
+  useEffect(() => {
+    const url = URL.createObjectURL(dataUrlToBlob(`data:${mimeType};base64,${data}`))
+    if (ref.current) ref.current.src = url
+    return () => URL.revokeObjectURL(url)
+  }, [data, mimeType])
+  return <audio ref={ref} controls preload="none" className="max-w-full" />
+}
+
+function ToolMarkdownBlock({ text }: { text: string }) {
+  const id = useId()
+  return <ChatMarkdown block={{ id, content: text, status: 'success' }} linkifyFilePaths />
+}
+
+function ToolMediaBlock({ content }: { content: unknown }) {
+  const { t } = useTranslation()
+  const parsed = ContentBlockSchema.safeParse(content)
+  if (!parsed.success) return <StructuredValueSection title={t('message.tools.sections.output')} value={content} />
+  const block = parsed.data
+  if (block.type === 'text') return <ToolMarkdownBlock text={block.text} />
+  if (block.type === 'image') {
+    return <MessageImageBlock sources={[{ url: `data:${block.mimeType};base64,${block.data}` }]} isSingle />
+  }
+  if (block.type === 'audio') return <ToolAudioBlock data={block.data} mimeType={block.mimeType} />
+  if (block.type === 'resource_link' || block.type === 'resource') {
+    const resource = block.type === 'resource' ? block.resource : block
+    const name = block.type === 'resource_link' ? (block.title ?? block.name) : resource.uri
+    const path = tryFileUrlToPath(resource.uri)
+    return (
+      <div className="space-y-2 text-sm">
+        {path ? (
+          <ClickableFilePath path={path} displayName={name} />
+        ) : /^https?:\/\//i.test(resource.uri) ? (
+          <Link href={resource.uri}>{name}</Link>
+        ) : (
+          <span className="break-all text-muted-foreground">{name}</span>
+        )}
+        {block.type === 'resource_link' && block.description && (
+          <p className="text-xs text-muted-foreground">{block.description}</p>
+        )}
+        {'text' in resource && typeof resource.text === 'string' && (
+          <ScrollArea className="max-h-64 rounded-md bg-muted" contentProps={{ className: 'p-2' }}>
+            <pre className="whitespace-pre-wrap break-all text-xs">{resource.text}</pre>
+          </ScrollArea>
+        )}
+        {'blob' in resource && typeof resource.blob === 'string' && (
+          <a
+            className="inline-block text-link hover:underline"
+            download={path?.split(/[/\\]/).at(-1) ?? 'resource'}
+            href={`data:application/octet-stream;base64,${resource.blob}`}>
+            {t('common.download')}
+          </a>
+        )}
+      </div>
+    )
+  }
+  return <StructuredValueSection title={t('message.tools.sections.output')} value={content} />
+}
+
+export function genericCategoryIcon(category?: ToolCategory) {
+  switch (category) {
+    case 'file':
+      return FileText
+    case 'shell':
+      return Terminal
+    case 'search':
+      return FolderSearch
+    case 'web':
+      return Globe
+    case 'plan':
+      return ListTodo
+    case 'subagent':
+      return Bot
+    default:
+      return Wrench
+  }
+}
+
+export function getGenericToolDisclosure({ tool, output, toolCallId }: GenericToolProps): ToolDisclosureItem {
+  const command = extractCommand(tool.args)
+  const effectiveOutput = output ?? tool.output
+  const labelText = getHeaderTitle(tool)
+  const preview = extractHeaderPreview(tool, labelText)
+  const Icon = genericCategoryIcon(tool.category)
+
+  const hasLocations = Boolean(tool.locations && tool.locations.length > 0)
+  const filteredEntries = isPlainRecord(tool.args) ? getFilteredArgEntries(tool.args, command?.key) : undefined
+  const filteredArgsRecord = filteredEntries?.length ? Object.fromEntries(filteredEntries) : undefined
+  const hasArgs = filteredEntries ? filteredEntries.length > 0 : !isEmptyDisplayValue(tool.args)
+  const blocks = tool.blocks ?? []
+  const hasBlocks = blocks.length > 0
+  const hasContentBlock = blocks.some((block) => block.type !== 'subagent_link')
+  const normalizedOutput = normalizeDisplayOutput(effectiveOutput)
+  const hasOutput = !hasContentBlock && !isEmptyDisplayValue(normalizedOutput)
+  // Hide pure ack boilerplate when a single-arg status tool (e.g. update_focus) already fits verbatim in the header.
+  const suppressRedundantStatusDetails =
+    hasOutput &&
+    isTrivialAckOutput(normalizedOutput) &&
+    isFullyPreviewedSingleArg(filteredArgsRecord, preview) &&
+    !command &&
+    !hasLocations &&
+    !hasBlocks
+  const hasDetails = Boolean(
+    !suppressRedundantStatusDetails && (command || hasLocations || hasArgs || hasBlocks || hasOutput)
+  )
+
+  return {
+    key: `generic:${tool.name ?? labelText}`,
+    label: (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="truncate font-medium text-foreground">{labelText}</span>
+        {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
+      </span>
+    ),
+    children: hasDetails ? (
+      <GenericToolDetails tool={tool} output={effectiveOutput} command={command} toolCallId={toolCallId} />
+    ) : undefined
+  }
+}
+
+function GenericToolBlockView({
+  block,
+  toolCallId,
+  toolName,
+  headerTitle,
+  openAgentToolFlow
+}: {
+  block: ToolContentBlock
+  toolCallId?: string
+  toolName?: string
+  headerTitle: string
+  openAgentToolFlow?: (input: { toolCallId: string; toolName?: string; title?: string }) => void
+}) {
+  const { t } = useTranslation()
+  switch (block.type) {
+    case 'markdown':
+      return <ToolMarkdownBlock text={block.text} />
+    case 'code':
+      return (
+        <ScrollArea
+          className="max-h-60 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
+          contentProps={{ className: 'p-2.5' }}>
+          <pre className="selectable whitespace-pre-wrap break-words text-foreground">{block.code}</pre>
+        </ScrollArea>
+      )
+    case 'diff':
+      return (
+        <div className="space-y-1.5">
+          <ClickableFilePath path={block.path} />
+          <AgentFileDiffView
+            filePath={block.path}
+            hunks={[{ ...(block.oldText != null && { oldString: block.oldText }), newString: block.newText }]}
+          />
+        </div>
+      )
+    case 'terminal':
+      return (
+        <div className="space-y-1">
+          <TerminalOutput content={block.output ?? block.terminalId} maxHeight="16rem" />
+          <TerminalMetadataBadges exitCode={block.exitCode} signal={block.signal} truncated={block.truncated} />
+        </div>
+      )
+    case 'subagent_link':
+      return toolCallId && openAgentToolFlow ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            openAgentToolFlow({
+              toolCallId,
+              toolName,
+              title: headerTitle
+            })
+          }>
+          {block.title ?? t('agent.session.openSubagent', 'Open Subagent')}
+        </Button>
+      ) : null
+    case 'media': {
+      const value = block.block
+      if (isPlainRecord(value) && value.type === 'text') {
+        const text = nonEmptyString(value.text)
+        if (text) return <StructuredValueSection title={t('message.tools.sections.output')} value={text} />
+      }
+      return <ToolMediaBlock content={value} />
+    }
+  }
+}
+
+function GenericToolDetails({
+  tool,
+  output,
+  command,
+  toolCallId
+}: GenericToolProps & { command?: { key: string; command: string } }) {
+  const { t } = useTranslation()
+  const messageListActions = useOptionalMessageListActions()
+
+  const argsEntries = getFilteredArgEntries(tool.args, command?.key)
+  const filteredArgs =
+    argsEntries.length > 0 ? Object.fromEntries(argsEntries) : isPlainRecord(tool.args) ? undefined : tool.args
+
+  const blocks = tool.blocks ?? []
+  const hasBlocks = blocks.length > 0
+  const hasContentBlock = blocks.some((block) => block.type !== 'subagent_link')
+  const showRawOutput = !hasContentBlock && !isEmptyDisplayValue(normalizeDisplayOutput(output))
+
+  return (
+    <div className="space-y-3 text-xs">
+      {command && (
+        <div>
+          <ArgsSectionTitle className="mb-1.5">{t('message.tools.sections.command')}</ArgsSectionTitle>
+          <TerminalOutput content={command.command} commandMode />
+        </div>
+      )}
+      {tool.locations && tool.locations.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {tool.locations.map((loc, idx) => (
+            <ClickableFilePath key={`${loc.path}:${loc.line ?? ''}:${idx}`} path={loc.path} line={loc.line} />
+          ))}
+        </div>
+      )}
+      {filteredArgs !== undefined && <GenericArgsView args={filteredArgs} title={t('message.tools.sections.input')} />}
+      {hasBlocks && (
+        <div className="space-y-2">
+          {blocks.map((block, index) => (
+            <GenericToolBlockView
+              key={`${block.type}:${index}`}
+              block={block}
+              toolCallId={toolCallId}
+              toolName={tool.name ?? tool.title}
+              headerTitle={getHeaderTitle(tool)}
+              openAgentToolFlow={messageListActions?.openAgentToolFlow}
+            />
+          ))}
+        </div>
+      )}
+      {showRawOutput && <GenericOutputView output={output} />}
+    </div>
+  )
+}

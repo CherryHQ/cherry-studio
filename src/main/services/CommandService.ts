@@ -7,8 +7,8 @@ import { WindowType } from '@main/core/window/types'
 import { openSettingsInMainWindow } from '@main/services/mainWindowNavigation'
 import { showNativePopupMenu } from '@main/services/nativePopupMenu'
 import { handleZoomFactor } from '@main/utils/zoom'
-import { IpcChannel } from '@shared/IpcChannel'
-import type { ContextReader } from '@shared/types/command'
+import type { WindowId } from '@shared/ipc/types'
+import type { ContextReader, NativePopupMenuResult } from '@shared/types/command'
 import { type CommandId, evaluateContextExpr, findCommandDefinition } from '@shared/utils/command'
 
 const logger = loggerService.withContext('CommandService')
@@ -26,16 +26,22 @@ export class CommandService extends BaseService {
 
   protected async onInit() {
     this.registerBuiltInHandlers()
+  }
 
-    this.ipcHandle(IpcChannel.NativeCommandPopupMenu_Show, (event, model: unknown, anchor: unknown) =>
-      showNativePopupMenu(event, model, anchor, (command, window) => {
-        if (!this.canExecute(command)) {
-          return false
-        }
-        this.execute(command, window)
-        return true
-      })
-    )
+  /** Pop up a native command menu on the caller window (command.show_native_popup_menu). */
+  showNativePopupMenu(
+    senderId: WindowId | null,
+    model: unknown,
+    anchor: unknown
+  ): Promise<NativePopupMenuResult<CommandId> | undefined> {
+    const window = senderId ? application.get('WindowManager').getWindow(senderId) : undefined
+    return showNativePopupMenu(window, model, anchor, (command, target) => {
+      if (!this.canExecute(command)) {
+        return false
+      }
+      this.execute(command, target)
+      return true
+    })
   }
 
   protected async onStop() {

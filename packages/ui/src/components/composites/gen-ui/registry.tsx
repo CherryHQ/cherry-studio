@@ -67,21 +67,27 @@ const catalog = defineCatalog(schema, {
 
 /** Converts a protocol view into the json-render spec the desktop registry renders. */
 export function toRenderSpec(view: GenUiView): Spec {
-  const elements: Spec['elements'] = {}
-  for (const element of Object.values(view.elements)) {
-    let props: Record<string, unknown> = element.props
-    if (element.type === 'Tabs') {
-      const labels = element.children.map((id) => {
-        const tab = view.elements[id]
-        return tab?.type === 'Tab' ? tab.props.label : ''
-      })
-      props = { labels }
-    } else if (element.type === 'Table') {
-      const { rows, ...rest } = element.props
-      props = { ...rest, cells: rows.map((row) => rest.columns.map((column) => row[column.key] ?? null)) }
-    }
-    elements[element.id] = { type: element.type, props, children: element.children }
-  }
+  const elements: Spec['elements'] = Object.fromEntries(
+    Object.values(view.elements).map((element) => {
+      let props: Record<string, unknown> = element.props
+      if (element.type === 'Tabs') {
+        const labels = element.children.map((id) => {
+          const tab = Object.hasOwn(view.elements, id) ? view.elements[id] : undefined
+          return tab?.type === 'Tab' ? tab.props.label : ''
+        })
+        props = { labels }
+      } else if (element.type === 'Table') {
+        const { rows, ...rest } = element.props
+        props = {
+          ...rest,
+          cells: rows.map((row) =>
+            rest.columns.map((column) => (Object.hasOwn(row, column.key) ? (row[column.key] ?? null) : null))
+          )
+        }
+      }
+      return [element.id, { type: element.type, props, children: element.children }]
+    })
+  )
   return { root: view.root, elements }
 }
 

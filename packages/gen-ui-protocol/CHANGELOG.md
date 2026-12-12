@@ -1,5 +1,11 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.1.1
+
+### Patch Changes
+
+- [#27182](https://github.com/CherryHQ/cherry-studio/pull/27182) [`08ec9f9`](https://github.com/CherryHQ/cherry-studio/commit/08ec9f918427a0b90f72cfffbfb7d4040f923a40) Thanks [@1lck](https://github.com/1lck)! - Prune dropped non-Tab child subtrees from `buildGenUiView()` so unrendered elements and fields do not remain in `view.elements` or `view.fields`.
+
 ## 0.1.0
 
 ### Minor Changes

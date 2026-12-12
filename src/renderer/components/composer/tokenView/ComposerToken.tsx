@@ -39,7 +39,7 @@ import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { COMPOSER_FILE_KIND, type ComposerFileKind } from '@renderer/types/file'
-import { formatFileSize } from '@renderer/utils/file'
+import { formatFileSize, readTextFile } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { type AbsoluteFilePath, FILE_TYPE, type FileUrlString } from '@shared/types/file'
@@ -384,7 +384,7 @@ function readPastedTextPreview(path: string) {
   }
   if (cached) pastedTextPreviewCache.delete(path)
 
-  const request = window.api.fs.readText(path).catch((error) => {
+  const request = readTextFile(path, { detectEncoding: true }).catch((error) => {
     if (pastedTextPreviewCache.get(path)?.request === request) {
       pastedTextPreviewCache.delete(path)
     }

@@ -37,6 +37,7 @@ import {
 } from '@renderer/hooks/command'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { useTimer } from '@renderer/hooks/useTimer'
+import { useIpcOn } from '@renderer/ipc'
 import { shortcutAnchorId } from '@renderer/pages/settings/shortcut.search'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -232,20 +233,18 @@ const ShortcutSettings: FC = () => {
     })
   }
 
-  useEffect(() => {
-    return window.api.shortcut.onRegistrationConflict(({ key, hasConflict }) => {
-      setSystemConflictKey((currentKey) => {
-        if (hasConflict) {
-          return key
-        }
-        return currentKey === key ? null : currentKey
-      })
-
+  useIpcOn('shortcut.registration_conflict', ({ key, hasConflict }) => {
+    setSystemConflictKey((currentKey) => {
       if (hasConflict) {
-        toast.error(t('settings.shortcuts.occupied_by_other_application'))
+        return key
       }
+      return currentKey === key ? null : currentKey
     })
-  }, [t])
+
+    if (hasConflict) {
+      toast.error(t('settings.shortcuts.occupied_by_other_application'))
+    }
+  })
 
   useEffect(() => {
     if (activeGroup === 'all') {

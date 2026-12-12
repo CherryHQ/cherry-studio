@@ -55,7 +55,7 @@ import { cn } from '@renderer/utils/style'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import { getLocalRuntimeCapabilities } from '@shared/ai/localAgent'
+import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai/localAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
@@ -182,6 +182,7 @@ interface AgentChatLayoutProps {
   centerSurface?: ConversationCenterSlot | null
   className?: string
   conversationState: 'pending' | 'ready' | 'unavailable'
+  isStreaming: boolean
   streamingLayers: MessageStreamingLayers
   isMessageHistoryLoading: boolean
   messages: CherryUIMessage[]
@@ -610,6 +611,7 @@ const AgentChat = ({
       'multi-select-mode': Boolean(!centerSurface && sessionSnapshot && isMultiSelectMode)
     }),
     conversationState,
+    isStreaming: sessionSnapshot ? runtime.isPending : false,
     streamingLayers: runtime.streamingLayers,
     isMessageHistoryLoading: runtimeIsLoading,
     messages: sessionSnapshot ? runtime.uiMessages : EMPTY_MESSAGES,
@@ -741,7 +743,7 @@ const AgentChatSessionCenter = ({
   const workspacePath = session.workspace?.path
   const { sendMessage } = runtime
   const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
-  const usesSessionLease = localRuntime?.enabled === true && localCapabilities?.requiresActiveSessionLease === true
+  const usesSessionLease = localRuntime?.enabled === true && isAcpLocalAgentProtocol(localPresetId)
   const canActivateRuntime =
     (!tabId || isActiveTab) &&
     !onStartNewTaskConversation &&
@@ -902,6 +904,7 @@ function AgentChatLayout({
   centerSurface,
   className,
   conversationState,
+  isStreaming,
   streamingLayers,
   isMessageHistoryLoading,
   messages,
@@ -931,6 +934,7 @@ function AgentChatLayout({
       model={model}
       onModelChange={onModelChange}
       conversationState={conversationState}
+      isStreaming={isStreaming}
       streamingLayers={streamingLayers}
       isMessageHistoryLoading={isMessageHistoryLoading}
       workspaceId={sessionSnapshot?.workspaceId}
