@@ -5,7 +5,6 @@ sources:
   - packages/aiCore/src/core/context
   - src/renderer/components/chat
   - src/renderer/components/composer
-  - src/renderer/pages/home/messages
   - src/renderer/pages/agents/messages
   - src/main/data/services/MessageService.ts
   - scripts/data-classify/data/target-key-definitions.json
@@ -24,8 +23,6 @@ sources:
   - src/main/ai/messages/attachmentBudget.ts
   - src/main/ai/messages/attachmentRouting.ts
   - src/main/data/services/ModelService.ts
-  - src/renderer/pages/home/useChatRuntimeState.ts
-  - src/renderer/pages/home/hooks/useChatWriteActions.ts
   - src/renderer/utils/errorToast.ts
   - src/shared/utils/errorCategory.ts
 ---

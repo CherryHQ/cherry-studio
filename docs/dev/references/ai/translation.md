@@ -8,7 +8,6 @@ sources:
   - src/renderer/utils/translate/translateText.ts
   - src/renderer/components/translate/TranslateSettings.tsx
   - src/renderer/components/translate/useTranslateReasoningEffort.ts
-  - src/renderer/pages/home/messages/homeMessageListAdapter.tsx
 ---
 
 # Text Translation

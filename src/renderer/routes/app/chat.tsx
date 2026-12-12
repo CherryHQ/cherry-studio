@@ -1,7 +1,18 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
-import { parseChatRouteSearch } from '@renderer/pages/home/routeSearch'
 import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
+
+export type ChatRouteSearch = {
+  assistantId?: string
+  topicId?: string
+}
+
+export function parseChatRouteSearch(search: Record<string, unknown>): ChatRouteSearch {
+  const assistantId = typeof search.assistantId === 'string' ? search.assistantId : undefined
+  const topicId = typeof search.topicId === 'string' ? search.topicId : undefined
+
+  return { assistantId, topicId }
+}
 
 export const Route = createFileRoute('/app/chat')({
   validateSearch: (search) => parseChatRouteSearch(search),

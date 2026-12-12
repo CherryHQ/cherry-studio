@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { SidebarIcon } from '@renderer/components/app/sidebarIcons'
 import { type Tab, TabIdContext, TabsContext } from '@renderer/hooks/tab'
-import { HomeTabRuntime } from '@renderer/pages/home/components/HomeTabRuntime'
+import { AgentTabRuntime } from '@renderer/pages/agents/components/AgentTabRuntime'
 
 import { TabIcon } from '../TabIcon'
 
@@ -68,28 +68,29 @@ it('renders CLI Web UI tabs with a local circular icon at the tab size, without 
   expect(container.querySelector('[data-slot="cli-icon"]')).toHaveStyle({ width: '16px', height: '16px' })
 })
 
-// Catches a chat tab showing a broken image instead of the assistant's saved emoji.
-it('shows the saved assistant emoji when the chat tab avatar fails to load', () => {
-  function ChatTab() {
-    const [tabs, setTabs] = useState<Tab[]>([{ id: 'chat', type: 'route', url: '/app/chat', title: 'Chat' }])
+// Catches a conversation tab showing a broken image instead of the agent's saved emoji.
+it('shows the saved agent emoji when the tab avatar fails to load', () => {
+  function AgentTab() {
+    const [tabs, setTabs] = useState<Tab[]>([{ id: 'agents', type: 'route', url: '/app/agents', title: 'Agent' }])
     const updateTab = (id: string, updates: Partial<Tab>) =>
       setTabs((prev) => prev.map((tab) => (tab.id === id ? { ...tab, ...updates } : tab)))
     return (
       <TabsContext value={{ tabs, updateTab } as never}>
-        <TabIdContext value="chat">
-          <HomeTabRuntime
-            title="Topic"
+        <TabIdContext value="agents">
+          <AgentTabRuntime
+            title="Session"
             emoji="🦊"
             icon="file:///missing-avatar.png"
             preserveVisuals={false}
-            activeTopicSource="query"
+            activeSessionSource="query"
+            onToggleSidebar={vi.fn()}
           />
         </TabIdContext>
         <TabIcon tab={tabs[0]} size={16} />
       </TabsContext>
     )
   }
-  render(<ChatTab />)
+  render(<AgentTab />)
   fireEvent.error(screen.getByRole('presentation'))
   expect(screen.queryByRole('presentation')).not.toBeInTheDocument()
   expect(screen.getAllByText('🦊').length).toBeGreaterThan(0)
