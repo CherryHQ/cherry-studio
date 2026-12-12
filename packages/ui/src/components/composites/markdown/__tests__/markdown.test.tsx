@@ -164,7 +164,7 @@ describe('Markdown (static)', () => {
     expect(container.querySelector('p')?.textContent).toContain(prose)
   })
 
-  it.each([
+  it.each<[string, string[], string?, string?]>([
     ['$ x $', ['x']],
     ['$x$5', ['x'], '5'],
     ['$a$1', ['a'], '1'],
