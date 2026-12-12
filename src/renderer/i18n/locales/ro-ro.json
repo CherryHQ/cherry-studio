@@ -606,6 +606,8 @@
   "agent.toolPermission.decisionDenied": "Respins",
   "agent.toolPermission.error.sendFailed": "Nu s-a putut trimite decizia ta. Te rugăm să încerci din nou.",
   "agent.toolPermission.inputPreview": "Previzualizare intrare instrument",
+  "agent.toolPermission.knowledge.destinations": "Dosare de destinație din baza de cunoștințe",
+  "agent.toolPermission.knowledge.root": "Rădăcina bazei de cunoștințe",
   "agent.toolPermission.pendingBadge": "În așteptare",
   "agent.toolPermission.reasonLabel": "Motivul respingerii (opțional)",
   "agent.toolPermission.reasonPlaceholder": "Spune Agentului ce să facă în schimb",

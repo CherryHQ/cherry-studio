@@ -620,6 +620,8 @@
   "agent.toolPermission.decisionDenied": "Отклонено",
   "agent.toolPermission.error.sendFailed": "Не удалось отправить ваше решение. Попробуйте ещё раз.",
   "agent.toolPermission.inputPreview": "Предварительный просмотр ввода инструмента",
+  "agent.toolPermission.knowledge.destinations": "Целевые папки базы знаний",
+  "agent.toolPermission.knowledge.root": "Корневая папка базы знаний",
   "agent.toolPermission.pendingBadge": "Ожидается",
   "agent.toolPermission.reasonLabel": "Причина отклонения (необязательно)",
   "agent.toolPermission.reasonPlaceholder": "Сообщите Агенту, что сделать вместо этого",

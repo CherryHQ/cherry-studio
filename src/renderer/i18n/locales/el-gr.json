@@ -606,6 +606,8 @@
   "agent.toolPermission.decisionDenied": "Απορρίφθηκε",
   "agent.toolPermission.error.sendFailed": "Αποτυχία αποστολής της απόφασής σας. Προσπαθήστε ξανά.",
   "agent.toolPermission.inputPreview": "Προεπισκόπηση εισόδου εργαλείου",
+  "agent.toolPermission.knowledge.destinations": "Φάκελοι προορισμού της βάσης γνώσεων",
+  "agent.toolPermission.knowledge.root": "Ριζικός φάκελος της βάσης γνώσεων",
   "agent.toolPermission.pendingBadge": "Εκκρεμής",
   "agent.toolPermission.reasonLabel": "Λόγος απόρριψης (προαιρετικό)",
   "agent.toolPermission.reasonPlaceholder": "Πείτε στον Agent τι να κάνει αντ’ αυτού",

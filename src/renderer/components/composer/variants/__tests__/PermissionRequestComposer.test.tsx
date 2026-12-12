@@ -3,11 +3,15 @@ import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
 import { describe, expect, it, vi } from 'vitest'
 
+import { dataApiService } from '@data/DataApiService'
+import { buildToolResponseFromPart } from '@renderer/components/chat/messages/tools/toolResponse'
 import { toast } from '@renderer/services/toast'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import PermissionRequestComposer, { type PermissionRequestComposerRequest } from '../PermissionRequestComposer'
+
+vi.unmock('@data/hooks/useDataApi')
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 
@@ -432,6 +436,66 @@ describe('PermissionRequestComposer', () => {
 
     expect(screen.getByText('query')).toBeInTheDocument()
     expect(screen.getByText('composer')).toBeInTheDocument()
+  })
+
+  it.each([
+    { toolName: 'mcp__cherry_tools__kb_manage', batch: true, root: false },
+    { toolName: 'kb_manage', batch: false, root: false },
+    { toolName: 'mcp__cherry-tools__kb_manage', batch: false, root: true }
+  ])('shows the effective destination for a $toolName knowledge write', async ({ toolName, batch, root }) => {
+    const folderA = '019a4000-0000-7000-8000-000000000001'
+    const folderB = '019a4000-0000-7000-8000-000000000002'
+    const baseId = 'knowledge-base'
+    const get = vi.spyOn(dataApiService, 'get')
+    get.mockImplementation(async (path: string) => {
+      if (path === `/knowledge-items/${folderA}`) {
+        return { id: folderA, baseId, type: 'directory', data: { source: '/fixture/Folder A' } }
+      }
+      if (path === `/knowledge-items/${folderB}`) {
+        return {
+          id: folderB,
+          baseId,
+          type: 'directory',
+          data: { source: '/fixture/Folder B', relativePath: 'Shared/Folder B' }
+        }
+      }
+      throw new Error(`Unexpected lookup: ${path}`)
+    })
+    const input = {
+      action: 'add',
+      baseId,
+      ...(!root && { groupId: folderA }),
+      ...(batch
+        ? {
+            items: [
+              { type: 'note', content: 'First note' },
+              { type: 'note', content: 'Second note', groupId: folderB }
+            ]
+          }
+        : { type: 'note', content: 'First note' })
+    }
+    const toolResponse = buildToolResponseFromPart({
+      type: `tool-${toolName}`,
+      toolCallId: 'call-kb',
+      state: 'approval-requested',
+      input,
+      approval: { id: 'approval-kb' }
+    })
+    if (!toolResponse) throw new Error('Expected a pending tool response')
+
+    try {
+      render(<PermissionRequestComposer request={makeRequest({ toolResponse })} onRespond={vi.fn()} />)
+      const destinations = screen.getByRole('list', { name: 'agent.toolPermission.knowledge.destinations' })
+      await waitFor(() => {
+        expect(
+          within(destinations)
+            .getAllByRole('listitem')
+            .map((item) => item.textContent)
+        ).toEqual(batch ? ['Folder A', 'Shared/Folder B'] : [root ? 'agent.toolPermission.knowledge.root' : 'Folder A'])
+      })
+    } finally {
+      get.mockRestore()
+    }
   })
 
   it('renders the ExitPlanMode plan in the approval preview', () => {
