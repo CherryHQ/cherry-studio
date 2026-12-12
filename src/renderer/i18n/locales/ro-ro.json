@@ -1753,6 +1753,7 @@
   "error.diagnosis.dsh": "Runtime-ul agentului nu a pornit. Reîncearcă sau repornește aplicația dacă problema persistă",
   "error.diagnosis.free_model_unavailable": "Diagnosticul AI este temporar indisponibil",
   "error.diagnosis.go_to_settings": "Mergi la setări",
+  "error.diagnosis.image_aspect_ratio": "O imagine atașată este prea lată sau prea înaltă pentru modelul selectat. Identificați imaginea în detaliile erorii, apoi decupați-o sau împărțiți-o înainte de a reîncerca.",
   "error.diagnosis.knowledge": "Vectorizarea bazei de cunoștințe a eșuat",
   "error.diagnosis.local_agent_auth": "Agentul local necesită autentificare sau configurarea accesului. Conectați-vă prin CLI sau verificați setările în Servicii pentru agenți și încercați din nou.",
   "error.diagnosis.local_agent_host_required": "Aplicația gazdă sau CLI necesară pentru agentul local nu este instalată. Instalați-o și încercați din nou.",
