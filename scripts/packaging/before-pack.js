@@ -316,7 +316,10 @@ const getNativeModuleFilters = (platform, arch) => {
     ),
     `!**/node_modules/better-sqlite3/prebuilds/!(${platform}-${arch}.node)`,
     `!**/node_modules/selection-hook/prebuilds/!(${platform}-${arch})/**`,
-    `!**/node_modules/node-pty/prebuilds/!(${platform}-${arch})/**`,
+    // Linux MXC uses its own PTY. Exclude node-pty entirely to avoid shipping the build host's pty.node.
+    platform === 'linux'
+      ? '!**/node_modules/node-pty/**'
+      : `!**/node_modules/node-pty/prebuilds/!(${platform}-${arch})/**`,
     `!**/node_modules/@koromix/koffi-!(${platform}-${arch})/**`,
     ...(platform === 'win32'
       ? [`!**/node_modules/@paymoapp/electron-shutdown-handler/prebuilds/!(win32-${arch})/**`]

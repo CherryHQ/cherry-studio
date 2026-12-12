@@ -279,6 +279,15 @@ describe('packaged dependency contents', () => {
       for (const file of ['registry-js/dist/lib/index.js', '@paymoapp/electron-shutdown-handler/package.json']) {
         expect(includesFile(`${modules}/${file}`, patterns), file).toBe(platform === 'win32')
       }
+      const pty = `${modules}/node-pty`
+      for (const file of ['package.json', 'lib/index.js']) {
+        expect(includesFile(`${pty}/${file}`, patterns), `${pty}/${file}`).toBe(platform !== 'linux')
+      }
+      if (platform === 'linux') {
+        for (const file of ['build/Release/pty.node', 'build/Debug/pty.node']) {
+          expect(includesFile(`${pty}/${file}`, patterns), `${pty}/${file}`).toBe(false)
+        }
+      }
       for (const targetArch of ['arm64', 'x64']) {
         const shutdown = `${modules}/@paymoapp/electron-shutdown-handler/prebuilds/win32-${targetArch}/@paymoapp+electron-shutdown-handler.node`
         expect(includesFile(shutdown, patterns), shutdown).toBe(platform === 'win32' && arch === targetArch)
@@ -286,11 +295,12 @@ describe('packaged dependency contents', () => {
       for (const targetPlatform of ['darwin', 'linux', 'win32']) {
         for (const targetArch of ['arm64', 'x64']) {
           const matchesTarget = targetPlatform === platform && targetArch === arch
+          const ptyPrebuild = `${pty}/prebuilds/${targetPlatform}-${targetArch}/pty.node`
+          expect(includesFile(ptyPrebuild, patterns), ptyPrebuild).toBe(platform !== 'linux' && matchesTarget)
           for (const file of [
             `${modules}/@koromix/koffi-${targetPlatform}-${targetArch}/package.json`,
             `${modules}/@koromix/koffi-${targetPlatform}-${targetArch}/${targetPlatform}_${targetArch}/koffi.node`,
             `${modules}/selection-hook/prebuilds/${targetPlatform}-${targetArch}/selection.node`,
-            `${modules}/node-pty/prebuilds/${targetPlatform}-${targetArch}/pty.node`,
             `${modules}/@earendil-works/pi-tui/native/${targetPlatform}/prebuilds/${targetPlatform}-${targetArch}/pi_tui.node`
           ]) {
             expect(includesFile(file, patterns), file).toBe(matchesTarget)
