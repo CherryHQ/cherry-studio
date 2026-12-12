@@ -844,6 +844,7 @@
   "chat.conversation.new": "Νέα Συνομιλία",
   "chat.default.name": "Βοηθός Cherry",
   "chat.default.topic.name": "Προεπιλεγμένη συνομιλία",
+  "chat.genUi.missingFieldHint": "Από τη φόρμα λείπει ένα πεδίο που χρειάζεται αυτό το κουμπί. Απαντήστε απευθείας στο πεδίο εισαγωγής της συνομιλίας.",
   "chat.home.welcome_title": "Τι θα συζητήσουμε σήμερα;",
   "chat.input.ai_disclaimer": "Περιεχόμενο που δημιουργήθηκε από AI, μόνο για αναφορά",
   "chat.input.cancel_editing": "Ακύρωση επεξεργασίας",

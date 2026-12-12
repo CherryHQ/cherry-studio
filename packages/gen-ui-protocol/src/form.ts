@@ -21,8 +21,8 @@ export function formatGenUiFieldValue(value: unknown): string | undefined {
 }
 
 /**
- * Builds the message a Button sends, or undefined while it cannot send: it has no message this reader
- * understands, or a required field is empty. `valueOf` returns a field's current value, undefined if untouched.
+ * Builds the message a Button sends. Returns undefined for an absent message, an empty required field,
+ * or a reference to a missing field. `valueOf` returns a field's current value, undefined if untouched.
  */
 export function composeGenUiMessage(
   message: string | undefined,
@@ -34,9 +34,15 @@ export function composeGenUiMessage(
   for (const field of fields.values()) {
     if (field.props.required && text(field) === undefined) return undefined
   }
-  // An empty optional field fills in as nothing; only an unknown name keeps its placeholder.
-  return message.replace(PLACEHOLDER, (placeholder, name: string) => {
+  let hasMissingField = false
+  // Empty optional fields fill in as nothing. A missing field blocks the entire message.
+  const filled = message.replace(PLACEHOLDER, (_placeholder, name: string) => {
     const field = fields.get(name)
-    return field ? (text(field) ?? '') : placeholder
+    if (!field) {
+      hasMissingField = true
+      return ''
+    }
+    return text(field) ?? ''
   })
+  return hasMissingField ? undefined : filled
 }

@@ -844,6 +844,7 @@
   "chat.conversation.new": "แชทใหม่",
   "chat.default.name": "ผู้ช่วย Cherry",
   "chat.default.topic.name": "สนทนาเริ่มต้น",
+  "chat.genUi.missingFieldHint": "แบบฟอร์มไม่มีช่องที่ปุ่มนี้ต้องใช้ โปรดตอบกลับโดยตรงในช่องพิมพ์ข้อความแชท",
   "chat.home.welcome_title": "วันนี้เราจะคุยอะไรกันดี?",
   "chat.input.ai_disclaimer": "เนื้อหาที่สร้างโดย AI สำหรับการอ้างอิงเท่านั้น",
   "chat.input.cancel_editing": "ยกเลิกการแก้ไข",

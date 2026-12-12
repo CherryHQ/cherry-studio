@@ -844,6 +844,7 @@
   "chat.conversation.new": "Nový chat",
   "chat.default.name": "Asistent Cherry",
   "chat.default.topic.name": "Výchozí konverzace",
+  "chat.genUi.missingFieldHint": "Ve formuláři chybí pole, které toto tlačítko potřebuje. Odpovězte přímo v textovém poli chatu.",
   "chat.home.welcome_title": "O čem si dnes popovídáme?",
   "chat.input.ai_disclaimer": "Obsah vygenerovaný AI, pouze pro orientaci",
   "chat.input.cancel_editing": "Zrušit úpravy",

@@ -844,6 +844,7 @@
   "chat.conversation.new": "새 채팅",
   "chat.default.name": "Cherry 어시스턴트",
   "chat.default.topic.name": "기본 대화",
+  "chat.genUi.missingFieldHint": "이 버튼에 필요한 항목이 양식에 없습니다. 채팅 입력란에서 직접 답장해 주세요.",
   "chat.home.welcome_title": "오늘은 어떤 이야기를 할까요?",
   "chat.input.ai_disclaimer": "AI가 생성한 콘텐츠로, 참고용입니다",
   "chat.input.cancel_editing": "편집 취소",

@@ -1,4 +1,5 @@
 import { useCallback, useDeferredValue, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { Skeleton } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
@@ -18,6 +19,7 @@ interface Props {
 
 /** A `render_ui` call drawn as part of the reply. */
 export function MessageGenUi({ toolResponse }: Props) {
+  const { t } = useTranslation()
   const deferredResponse = useDeferredValue(toolResponse)
   const input = useMemo(() => readGenUiInput(deferredResponse), [deferredResponse])
   const streaming = toolResponse.status === 'pending' || toolResponse.status === 'streaming'
@@ -50,6 +52,7 @@ export function MessageGenUi({ toolResponse }: Props) {
       className="my-2"
       input={input}
       interactive={toolResponse.status === 'done' && !generating && !sending && sendMessage !== undefined}
+      missingFieldHint={t('chat.genUi.missingFieldHint')}
       onSend={onSend}
       initialValues={initialValues}
       onValuesChange={saveDraft}

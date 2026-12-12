@@ -12,7 +12,7 @@ export {
   type GenUiProps
 } from './catalog'
 export { findGenUiIssues } from './checks'
-export { composeGenUiMessage, formatGenUiFieldValue, type GenUiField, isGenUiField } from './form'
+export { composeGenUiMessage, formatGenUiFieldValue, type GenUiField, genUiPlaceholders, isGenUiField } from './form'
 export { GEN_UI_LUCIDE_ICONS } from './icons'
 export type { GenUiElement } from './read'
 export { genUiElementSchema, type GenUiInput, type GenUiInputElement, genUiInputSchema } from './schema'

@@ -130,6 +130,43 @@ describe('render_ui in a message', () => {
     expect(screen.queryByRole('textbox', { name: 'City' }) !== null).toBe(drawn)
   })
 
+  it('blocks a completed Button that references a field pruned from Tabs', async () => {
+    await i18n.changeLanguage('zh-CN')
+    const user = userEvent.setup()
+    const part = {
+      type: 'tool-render_ui',
+      toolCallId: 'call-pruned-field',
+      state: 'output-available',
+      input: {
+        elements: [
+          { id: 'tabs', type: 'Tabs', props: {}, children: ['card', 'tab'] },
+          { id: 'card', type: 'Card', props: {}, children: ['city'] },
+          { id: 'city', type: 'Input', props: { name: 'city', label: 'City', required: true } },
+          { id: 'tab', type: 'Tab', props: { label: 'Trip' }, children: ['visit', 'continue'] },
+          { id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } },
+          { id: 'continue', type: 'Button', props: { label: 'Continue', message: 'Continue' } }
+        ]
+      },
+      output: 'ok'
+    }
+    const response = buildToolResponseFromPart(part as CherryMessagePart)!
+    render(inMessage(response as NormalToolResponse))
+
+    expect(screen.queryByRole('textbox', { name: 'City' })).not.toBeInTheDocument()
+    const visit = screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' })
+    expect(visit).toBeDisabled()
+    const hint = '此按钮需要的字段未显示在表单中。请直接在聊天输入框中回复。'
+    expect(screen.getByText(hint)).toBeVisible()
+    expect(visit).toHaveAccessibleDescription(hint)
+    visit.click()
+    expect(list.sendMessage).not.toHaveBeenCalled()
+
+    const continueButton = screen.getByRole('button', { name: 'Continue' })
+    expect(continueButton).toBeEnabled()
+    await user.click(continueButton)
+    expect(list.sendMessage).toHaveBeenCalledExactlyOnceWith('Continue')
+  })
+
   it('names a failed Assistant call without an empty server prefix', () => {
     render(<MessageTools toolResponse={genUiCall({ status: 'error', response: 'The UI was not rendered.' })} />)
 
