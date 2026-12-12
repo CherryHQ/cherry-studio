@@ -1874,6 +1874,36 @@ describe('listModels — Rapid-MLX', () => {
   )
 })
 
+describe('listModels — Atlas', () => {
+  it.each(['http://localhost:8888', 'http://localhost:8888/v1'])(
+    'discovers local models without credentials at %s',
+    async (baseUrl) => {
+      getRotatedApiKeyMock.mockReturnValue('')
+      aiSdkGetFromApiMock.mockResolvedValue({
+        value: { data: [{ id: 'qwen4-35b-a3b', object: 'model', owned_by: 'atlas-spark' }] }
+      })
+      const provider = makeProvider({
+        id: 'atlas',
+        apiKeys: [],
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' }
+        }
+      })
+
+      const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+      expect(models).toHaveLength(1)
+      expect(models[0]).toMatchObject({ apiModelId: 'qwen4-35b-a3b', providerId: 'atlas' })
+      const request = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string; headers: HeadersInit }
+      expect(request.url).toBe('http://localhost:8888/v1/models')
+      const headers = new Headers(request.headers)
+      expect(headers.has('authorization')).toBe(false)
+      expect(headers.has('x-api-key')).toBe(false)
+    }
+  )
+})
+
 describe('listModels — oMLX', () => {
   it('lists only chat models, dropping the diffusion and non-chat families', async () => {
     const provider = makeProvider({

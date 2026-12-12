@@ -905,8 +905,8 @@
     }
   ],
   "providers": {
-    "version": "30518558c1636167",
-    "count": 69,
+    "version": "21840f1b09e02dc3",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1027,6 +1027,10 @@
       {
         "id": "rapid-mlx",
         "name": "Rapid-MLX"
+      },
+      {
+        "id": "atlas",
+        "name": "Atlas"
       },
       {
         "id": "openai",
