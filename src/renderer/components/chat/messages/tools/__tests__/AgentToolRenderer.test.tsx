@@ -1,4 +1,3 @@
-import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -920,19 +919,10 @@ describe('AgentExecutionTimeline', () => {
       expect(navigateToRoute).not.toHaveBeenCalled()
     })
 
-    // The chat page renders nothing for a bare `?assistantId=` entry, so the card must land on a topic.
-    it.each([
-      ['an empty topic for a created Assistant without one', null, 'topic-placeholder'],
-      ["a created Assistant's latest topic", { id: 'topic-latest' }, 'topic-latest']
-    ])('opens %s', async (_name, latest, topicId) => {
+    it('routes historical Assistant cards directly to /app/agents without legacy /topics calls', async () => {
       const user = userEvent.setup()
       const navigateToRoute = vi.fn()
       mockMessageListActions.mockReturnValue({ navigateToRoute })
-      MockDataApiUtils.setCustomResponse('/topics/latest', 'GET', { topic: latest })
-      MockDataApiUtils.setCustomResponse('/topics/reusable-placeholder', 'POST', {
-        topic: { id: 'topic-placeholder' },
-        created: true
-      })
       render(
         <MessageTools
           toolResponse={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))}
@@ -941,7 +931,12 @@ describe('AgentExecutionTimeline', () => {
 
       await user.click(screen.getByRole('button', { name: 'Start conversation: Translator' }))
 
-      await waitFor(() => expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/chat', query: { topicId } }))
+      await waitFor(() =>
+        expect(navigateToRoute).toHaveBeenCalledWith({
+          path: '/app/agents',
+          query: { agentId: createdAssistant.assistantId }
+        })
+      )
     })
 
     it('opens the edit dialog for the changed resource without also navigating', async () => {

@@ -272,7 +272,6 @@ const assistantProvider: SidebarShortcutProvider = {
   },
   isActive: (target, navigation) =>
     navigation.agentId === target.locator.resourceId ||
-    navigation.assistantId === target.locator.resourceId ||
     isActiveResourceUrl(navigation.url, '/app/agents', 'agentId', target.locator.resourceId) ||
     isActiveResourceUrl(navigation.url, '/app/chat', 'assistantId', target.locator.resourceId)
 }

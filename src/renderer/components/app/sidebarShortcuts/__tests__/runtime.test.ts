@@ -466,9 +466,19 @@ describe('sidebar conversation navigation', () => {
   })
 
   it('drops the previous conversation owner as soon as the route changes', () => {
-    MockUseDataApiUtils.mockQueryData('/topics/topic-1', {
-      id: 'topic-1',
-      assistantId: 'assistant-1',
+    MockUseDataApiUtils.mockQueryData('/agent-sessions/:sessionId', {
+      id: 'session-1',
+      agentId: 'agent-1',
+      workspaceId: 'ws-1',
+      workspace: {
+        id: 'ws-1',
+        name: 'Workspace',
+        path: '/tmp/ws-1',
+        type: 'user',
+        orderKey: 'a0',
+        createdAt: '2026-09-15T00:00:00Z',
+        updatedAt: '2026-09-15T00:00:00Z'
+      },
       name: 'Conversation',
       isNameManuallyEdited: false,
       orderKey: 'a0',
@@ -476,13 +486,12 @@ describe('sidebar conversation navigation', () => {
       createdAt: '2026-09-15T00:00:00Z',
       updatedAt: '2026-09-15T00:00:00Z'
     })
-    const tabs = tabContext([{ id: 'chat', type: 'route', url: '/app/chat?topicId=topic-1', title: 'Chat' }])
+    const tabs = tabContext([{ id: 'work', type: 'route', url: '/app/agents?sessionId=session-1', title: 'Work' }])
     const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: tabs }, children)
     const { result, rerender } = renderHook(() => useSidebarNavigationSnapshot(), { wrapper })
-    expect(result.current.assistantId).toBe('assistant-1')
+    expect(result.current.agentId).toBe('agent-1')
     tabs.activeTab = { ...tabs.activeTab!, url: '/app/files' }
     rerender()
-    expect(result.current.assistantId).toBeUndefined()
     expect(result.current.agentId).toBeUndefined()
     MockUseDataApiUtils.resetMocks()
   })

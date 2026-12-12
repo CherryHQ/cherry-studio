@@ -238,34 +238,19 @@ export function useResolvedSidebarShortcuts(
 export function useSidebarNavigationSnapshot(): SidebarNavigationSnapshot {
   const { activeTab } = useTabs()
   const url = activeTab?.url ?? '/'
-  const chatApp = getSidebarApp('assistants')!
   const agentApp = getSidebarApp('agents')!
-  const topicId = tabBelongsToApp(chatApp, url) ? chatApp.conversationRoute?.keyFromUrl(url) : undefined
   const sessionId = tabBelongsToApp(agentApp, url) ? agentApp.conversationRoute?.keyFromUrl(url) : undefined
-  const { data: topic, mutate: refreshTopic } = useQuery(`/topics/${topicId}`, {
-    enabled: !!topicId,
-    swrOptions: { keepPreviousData: false }
-  })
   const { data: session, mutate: refreshSession } = useQuery('/agent-sessions/:sessionId', {
     params: { sessionId: sessionId! },
     enabled: !!sessionId,
     swrOptions: { keepPreviousData: false }
   })
-  useDataChange(
-    '/topics/:id',
-    (effects) => {
-      if (topicId && effects.some((effect) => !effect.entityIds || effect.entityIds.includes(topicId)))
-        void refreshTopic()
-    },
-    { routeParams: topicId ? { id: topicId } : undefined }
-  )
   useDataChange('/agent-sessions/:sessionId', (effects) => {
     if (sessionId && effects.some((effect) => !effect.entityIds || effect.entityIds.includes(sessionId)))
       void refreshSession()
   })
-  const assistantId = topic?.id === topicId ? topic?.assistantId : undefined
   const agentId = session?.id === sessionId ? (session?.agentId ?? undefined) : undefined
-  return useMemo(() => ({ url, assistantId, agentId }), [url, assistantId, agentId])
+  return useMemo(() => ({ url, agentId }), [url, agentId])
 }
 
 export function useSidebarActivationGateway(): SidebarActivationGateway {
