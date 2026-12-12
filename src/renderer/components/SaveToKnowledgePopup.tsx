@@ -32,6 +32,7 @@ import { toast } from '@renderer/services/toast'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import type { NotesTreeNode } from '@renderer/types/note'
 import type { Topic } from '@renderer/types/topic'
+import { readTextFile } from '@renderer/utils/file'
 import type { ContentType, MessageContentStats, TopicContentStats } from '@renderer/utils/knowledge'
 import { analyzeMessageContent, CONTENT_TYPES, processMessageContent } from '@renderer/utils/knowledge'
 import {
@@ -337,7 +338,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
 
         let content = ''
         try {
-          content = await window.api.file.readExternal(note.externalPath)
+          content = await readTextFile(note.externalPath)
         } catch (error) {
           logger.error('Failed to read note file:', error as Error)
           toast.error(t('chat.save.knowledge.error.note_read_failed'))

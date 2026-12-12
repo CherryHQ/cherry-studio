@@ -6,10 +6,10 @@ import { type AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import {
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
+  type LocalAgentPreset,
   type LocalAgentProtocol,
   type LocalCliAgentPreset,
-  type LocalRuntimeCapabilities,
-  PROTOCOL_CAPABILITIES
+  type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
 import { ModelSchema, UniqueModelIdSchema } from '@shared/data/types/model'
 
@@ -17,22 +17,25 @@ export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly',
 export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
 
 export {
+  getLocalAgentCliToolId,
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
-  LocalAgentSlashCommandIconSchema,
-  LocalAgentSlashCommandPresentationSchema,
-  LocalAgentSlashCommandUiSchema,
   LocalRuntimeCapabilitiesSchema,
   LocalRuntimeModelPickerCapabilitiesSchema,
-  PROTOCOL_CAPABILITIES,
   type LocalAgentPreset,
   type LocalAgentProtocol,
-  type LocalAgentSlashCommandIcon,
-  type LocalAgentSlashCommandPresentation,
-  type LocalAgentSlashCommandUi,
   type LocalCliAgentPreset,
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
+
+export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
+  return LOCAL_AGENT_PRESETS.find(
+    (preset) =>
+      preset.id === tool ||
+      ('legacyCliId' in preset && preset.legacyCliId === tool) ||
+      preset.modelConfig?.tool === tool
+  )
+}
 
 export function usesPresetAcpLaunch(config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args'>) {
   const preset = getLocalAgentPreset(config.presetId)
@@ -51,25 +54,27 @@ export function getLocalAgentProtocol(presetId: string | undefined): LocalAgentP
   return preset.protocol
 }
 
+export function isAcpLocalAgentProtocol(presetId: string | undefined): boolean {
+  return getLocalAgentProtocol(presetId) === 'acp'
+}
+
 export function getLocalRuntimeCapabilities(presetId: string | undefined): LocalRuntimeCapabilities {
-  const base: LocalRuntimeCapabilities = PROTOCOL_CAPABILITIES[getLocalAgentProtocol(presetId)]
-  const overrides = getLocalAgentPreset(presetId)?.runtimeCapabilities
-  if (!overrides) return base
+  const preset = getLocalAgentPreset(presetId)
+  const protocol = getLocalAgentProtocol(presetId)
+  const acpOrCursor = protocol === 'acp' || protocol === 'cursor'
   return {
-    ...base,
-    ...overrides,
-    ...(base.modelPicker || overrides.modelPicker
-      ? { modelPicker: { ...base.modelPicker, ...overrides.modelPicker } }
-      : {})
+    supportsSessionRestoreCheck: preset?.supportsSessionRestoreCheck ?? acpOrCursor,
+    ...(preset?.requiresActiveModelForSubscriptionUsage !== undefined
+      ? { requiresActiveModelForSubscriptionUsage: preset.requiresActiveModelForSubscriptionUsage }
+      : {}),
+    ...(preset?.modelPicker !== undefined ? { modelPicker: preset.modelPicker } : {})
   }
 }
 
 export function supportsPresetSubscriptionUsage(
   config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args'>
 ): boolean {
-  return getLocalRuntimeCapabilities(config.presetId).requiresPresetLaunchForSubscriptionUsage
-    ? usesPresetAcpLaunch(config)
-    : true
+  return isAcpLocalAgentProtocol(config.presetId) ? usesPresetAcpLaunch(config) : true
 }
 
 export const LocalAgentConfigurationSchema = z.strictObject({
@@ -221,7 +226,8 @@ export type LocalAgentProtocolInfo = z.infer<typeof LocalAgentProtocolInfoSchema
 export const LocalAgentTerminalLoginSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('default') }),
   z.strictObject({ kind: z.literal('provider'), provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) }),
-  z.strictObject({ kind: z.literal('terminal-method'), methodId: z.string().min(1) })
+  z.strictObject({ kind: z.literal('terminal-method'), methodId: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('cli-option'), optionId: z.string().min(1) })
 ])
 export type LocalAgentTerminalLogin = z.infer<typeof LocalAgentTerminalLoginSchema>
 
@@ -325,41 +331,6 @@ export type LocalAgentSessionView = {
       idleLaunchPermission?: LocalAgentSelection
     }
 )
-
-export const LocalApprovalDecisionSchema = z.enum(['accept', 'acceptForSession', 'acceptAlways', 'decline', 'cancel'])
-export type LocalApprovalDecision = z.infer<typeof LocalApprovalDecisionSchema>
-
-export function isLocalAllowDecision(decision: LocalApprovalDecision): boolean {
-  return decision === 'accept' || decision === 'acceptForSession' || decision === 'acceptAlways'
-}
-
-export const LocalPermissionOptionsSchema = z.object({
-  localPermissionOptions: z.array(
-    z.object({
-      optionId: z.string(),
-      decision: LocalApprovalDecisionSchema,
-      label: z
-        .enum([
-          'allow',
-          'allow_once',
-          'allow_session',
-          'allow_always',
-          'allow_always_target',
-          'allow_always_host',
-          'deny',
-          'deny_always',
-          'deny_always_host',
-          'cancel'
-        ])
-        .optional(),
-      labelTarget: z.string().optional(),
-      name: z.string(),
-      persistent: z.literal(true).optional(),
-      warning: z.string().optional()
-    })
-  )
-})
-export type LocalPermissionOption = z.infer<typeof LocalPermissionOptionsSchema>['localPermissionOptions'][number]
 
 export const LocalAgentCheckResultSchema = z.object({
   ok: z.boolean(),

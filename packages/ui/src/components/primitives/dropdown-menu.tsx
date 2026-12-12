@@ -5,6 +5,7 @@ import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 
+import { FLOATING_MOTION_CLASS, FLOATING_SURFACE_CLASS } from './floating-surface'
 import {
   KeyboardLayer,
   KeyboardLayerOpenContext,
@@ -71,7 +72,9 @@ function DropdownMenuContent({
         className={cn(
           // no-drag punches the popup's area out of any titlebar drag region it overlaps,
           // so hover/click reach the items instead of the window-drag hit test (Electron).
-          'data-[side=bottom]:slide-in-from-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 shadow-black/10 ring-border/80 [-webkit-app-region:no-drag] data-[state=closed]:animate-out data-[state=closed]:duration-100 data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:duration-150 data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 motion-reduce:animate-none dark:shadow-2xl dark:shadow-black/50',
+          'z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain p-1 [-webkit-app-region:no-drag]',
+          FLOATING_SURFACE_CLASS,
+          FLOATING_MOTION_CLASS,
           className
         )}
         {...props}>
@@ -252,7 +255,9 @@ function DropdownMenuSubContent({
       ref={ref}
       data-slot="dropdown-menu-sub-content"
       className={cn(
-        'data-[side=bottom]:slide-in-from-top-1.5 data-[side=left]:slide-in-from-right-1.5 data-[side=right]:slide-in-from-left-1.5 data-[side=top]:slide-in-from-bottom-1.5 z-50 min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 shadow-black/10 ring-border/80 [-webkit-app-region:no-drag] data-[state=closed]:animate-out data-[state=closed]:duration-100 data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:duration-150 data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 motion-reduce:animate-none dark:shadow-2xl dark:shadow-black/50',
+        'z-50 min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden p-1 [-webkit-app-region:no-drag]',
+        FLOATING_SURFACE_CLASS,
+        FLOATING_MOTION_CLASS,
         className
       )}
       {...props}>

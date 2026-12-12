@@ -7,7 +7,7 @@ import {
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
 import { t } from '@main/i18n'
-import type { CliAuthCommandSpec } from '@main/services/codeCli'
+import type { CliAuthCommandSpec } from '@main/services/localRuntime'
 import { mergeEnvironment } from '@main/utils/env'
 import {
   getLocalPermissionChoice,

@@ -69,8 +69,8 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
   if (draft.agentId && !stored) throw new Error(`Agent not found: ${draft.agentId}`)
 
   const agent = {
-    type: stored?.type ?? draft.agentType ?? 'pi-durable',
     name: stored?.name ?? '',
+    type: stored?.type ?? draft.agentType ?? 'pi-durable',
     disabledTools: draft.disabledTools,
     knowledgeBaseIds: draft.knowledgeBaseIds,
     instructions: draft.instructions,
@@ -91,6 +91,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     agent,
     agentDataPath,
     effectiveLanguage: getEffectiveAgentLanguage(agent),
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
     instructionsSlot: AGENT_INSTRUCTIONS_SLOT
   }
   if (agent.type === 'claude-code') {

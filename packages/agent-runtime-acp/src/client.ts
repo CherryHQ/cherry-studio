@@ -22,16 +22,23 @@ import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
 
 import type {
   AcpAccountReader,
+  AcpBackgroundTask,
   AcpHarnessAdapter,
   AcpNativeTurn,
   AcpModelCatalogReader,
   AcpSubscriptionUsageReader
 } from './harness'
-import { deadline } from './result'
 import type { AcpClientCallbacks, AcpSessionConfiguration } from './types'
 import { readPromptUsage } from './usage'
 
 type WireMessage = Stream['readable'] extends ReadableStream<infer Message> ? Message : never
+
+function readSessionUpdateKind(params: unknown): string | undefined {
+  if (!params || typeof params !== 'object' || !('update' in params)) return undefined
+  const update = params.update
+  if (!update || typeof update !== 'object' || !('sessionUpdate' in update)) return undefined
+  return typeof update.sessionUpdate === 'string' ? update.sessionUpdate : undefined
+}
 
 const legacyModelsSchema = z.object({
   currentModelId: z.string(),
@@ -57,6 +64,7 @@ export interface AcpClientOptions {
   confirmLoginInBrowser?: RuntimeLoginHost['confirmBrowser']
   update(notification: SessionNotification): void
   nativeTurn?(event: AcpNativeTurn): void
+  backgroundTasks?(sessionId: string, tasks: readonly AcpBackgroundTask[]): void
   harness?: AcpHarnessAdapter
 }
 
@@ -65,18 +73,10 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   const { callbacks, confirmLoginInBrowser, harness, denyMutation } = options
   let authenticating = false
   const orderedNotifications = new Map<string, (params: unknown) => void>()
-  let pendingUpdates = 0
-  let flushedUpdates: PromiseWithResolvers<void> | undefined
+  const orderedSessionUpdates = new Map<string, (params: unknown) => void>()
   const app = client({ name: options.clientInfo.name })
     .onNotification(methods.client.session.update, ({ params }) => {
-      try {
-        options.update(params)
-      } finally {
-        if (orderedNotifications.size && --pendingUpdates === 0) {
-          flushedUpdates?.resolve()
-          flushedUpdates = undefined
-        }
-      }
+      options.update(params)
     })
     .onNotification(methods.client.elicitation.complete, ({ params }) => {
       callbacks.elicitationComplete?.(params)
@@ -132,22 +132,49 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
   })
   const beginPromptUsage = harness?.registerProtocol?.({
     nativeTurn: (event) => options.nativeTurn?.(event),
+    backgroundTasks: (sessionId, tasks) => options.backgroundTasks?.(sessionId, tasks),
+    emitUpdate: (notification) => options.update(notification),
     onNotification: (method, schema, handle) => {
       orderedNotifications.set(method, (params) => handle(schema.parse(params)))
+    },
+    onSessionUpdate: (kind, schema, handle) => {
+      orderedSessionUpdates.set(kind, (params) => handle(schema.parse(params)))
     }
   })
-  const readable = orderedNotifications.size
+  for (const [method, receive] of orderedNotifications) {
+    app.onNotification(
+      method,
+      (params) => params,
+      ({ params }) => receive(params)
+    )
+  }
+  const orderedSessionUpdateMethod =
+    orderedSessionUpdates.size > 0 ? `_cherry/ordered_session_update/${crypto.randomUUID()}` : undefined
+  if (orderedSessionUpdateMethod) {
+    app.onNotification(
+      orderedSessionUpdateMethod,
+      (params) => params,
+      ({ params }) => {
+        const updateKind = readSessionUpdateKind(params)
+        const receive = updateKind !== undefined ? orderedSessionUpdates.get(updateKind) : undefined
+        receive?.(params)
+      }
+    )
+  }
+  const readable = orderedSessionUpdateMethod
     ? stream.readable.pipeThrough(
         new TransformStream<WireMessage, WireMessage>({
-          async transform(message, controller) {
+          transform(message, controller) {
             if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
-              if (message.method === methods.client.session.update) pendingUpdates++
-              const receive = typeof message.method === 'string' && orderedNotifications.get(message.method)
-              if (receive) {
-                // Private turn boundaries share wire order with validated ACP updates.
-                if (pendingUpdates) await deadline((flushedUpdates ??= Promise.withResolvers<void>()).promise)
-                receive('params' in message ? message.params : undefined)
-                return
+              if (message.method === orderedSessionUpdateMethod) return
+              if (message.method === methods.client.session.update) {
+                const updateKind = readSessionUpdateKind('params' in message ? message.params : undefined)
+                if (updateKind !== undefined && orderedSessionUpdates.has(updateKind)) {
+                  // Route non-standard session updates through SDK notification dispatch to preserve
+                  // wire order and isolate schema validation errors without a flush counter.
+                  controller.enqueue({ ...message, method: orderedSessionUpdateMethod })
+                  return
+                }
               }
             }
             controller.enqueue(message)
@@ -214,6 +241,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       function bindSession(
         id: string,
         configuration: LoadSessionResponse,
+        cwd?: string,
         newSessionMetadata?: NewSessionResponse['_meta']
       ) {
         const legacyModelState = 'models' in configuration ? configuration.models : undefined
@@ -251,11 +279,16 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           bindHarness: (currentModel: () => string | undefined) =>
             harness?.bind?.({
               agent,
+              agentInfo: response.agentInfo,
               agentCapabilities: capabilities,
               initializeMetadata: response._meta,
               sessionId: id,
+              cwd,
               newSessionMetadata,
               legacyModelState: configuration.configOptions?.length ? undefined : legacyModelState,
+              emitUpdate: (notification) => options.update(notification),
+              nativeTurn: (event) => options.nativeTurn?.(event),
+              backgroundTasks: (tasks) => options.backgroundTasks?.(id, tasks),
               currentModel
             })
         }
@@ -263,7 +296,7 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       return {
         response,
         readAccount: (read: AcpAccountReader, launch: Parameters<AcpAccountReader>[2]) => read(agent, response, launch),
-        readModelCatalog: (read: AcpModelCatalogReader) => read(agent),
+        readModelCatalog: (read: AcpModelCatalogReader) => read(agent, response),
         readSubscriptionUsage: (read: AcpSubscriptionUsageReader, target: Parameters<AcpSubscriptionUsageReader>[2]) =>
           read(agent, response, target),
         async authenticate(methodId: string, signal?: AbortSignal) {
@@ -284,18 +317,21 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           const configuration = await agent.request(methods.agent.session.new, config, requestOptions(signal))
           if (typeof configuration.sessionId !== 'string' || configuration.sessionId.length === 0)
             throw new Error('Agent returned an empty ACP session ID')
-          return { configuration, session: bindSession(configuration.sessionId, configuration, configuration._meta) }
+          return {
+            configuration,
+            session: bindSession(configuration.sessionId, configuration, config.cwd, configuration._meta)
+          }
         },
         load: capabilities?.loadSession
           ? async (config: LoadSessionRequest, signal?: AbortSignal) => {
               const configuration = await agent.request(methods.agent.session.load, config, requestOptions(signal))
-              return { configuration, session: bindSession(config.sessionId, configuration) }
+              return { configuration, session: bindSession(config.sessionId, configuration, config.cwd) }
             }
           : undefined,
         resume: capabilities?.sessionCapabilities?.resume
           ? async (config: ResumeSessionRequest, signal?: AbortSignal) => {
               const configuration = await agent.request(methods.agent.session.resume, config, requestOptions(signal))
-              return { configuration, session: bindSession(config.sessionId, configuration) }
+              return { configuration, session: bindSession(config.sessionId, configuration, config.cwd) }
             }
           : undefined
       }

@@ -1,13 +1,13 @@
 import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/agent-runtime'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import type { CodeCliService } from '@main/services/cliHost'
 import {
   authenticateViaCli,
   type CliAuthCommandSpec,
-  type CodeCliService,
   readCliAccount,
   resolveCliAuthCommand
-} from '@main/services/codeCli'
+} from '@main/services/localRuntime'
 import { replacePromptVariables } from '@main/utils/prompt'
 import {
   getLocalAgentLaunchMode,

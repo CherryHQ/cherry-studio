@@ -221,6 +221,13 @@ function isLocalAgentAuthenticationMessage(error: SerializedError): boolean {
   return /^(?:(?:IpcError|Error):\s*)*(?:Authentication required|No authentication method selected)\b/i.test(message)
 }
 
+function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
+  return (
+    typeof error.message === 'string' &&
+    /cannot be routed through the internal gateway for pi agents/i.test(error.message)
+  )
+}
+
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
   const authentication = getProviderAuthenticationFailure(error)
   if (authentication) {
@@ -237,7 +244,18 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     navTarget: navTargetFor(category, providerSuffix)
   })
 
-  if (!error || error.errorSource === 'local') return classify('unknown')
+  if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
+
+  if (
+    getErrorHttpStatus(error) === undefined &&
+    error.message?.includes('GitHub Copilot CLI: no platform package found.')
+  ) {
+    return {
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.local_agent_host_required',
+      navTarget: '/settings/local-agents?id=copilot'
+    }
+  }
 
   if (
     /model is not supported when using Codex with a ChatGPT account/i.test(
@@ -325,10 +343,6 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     if (!nestedRecovery && nestedClassification.navTarget) nestedRecovery = nestedClassification
   }
   if (nestedRecovery) return nestedRecovery
-
-  if (category === 'unknown' && error.streamStage === 'response-stream' && !error.i18nKey) {
-    return classify('stream')
-  }
 
   return classify(category)
 }

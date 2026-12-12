@@ -33,7 +33,12 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { useTimer } from '@renderer/hooks/useTimer'
 import useUserTheme from '@renderer/hooks/useUserTheme'
 import { ipcApi } from '@renderer/ipc'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatFieldClassName,
+  settingsFlatGroupClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
@@ -310,14 +315,20 @@ const AppearanceSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme}>
-      <SettingsPageHeader title={t('settings.appearance.title')} description={t('settings.appearance.description')} />
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.theme.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingsPageHeader
+        title={t('settings.appearance.title')}
+        description={t('settings.appearance.description')}
+        className="mb-5"
+      />
+      <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.theme.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <div id="setting-appearance-theme-mode" className="scroll-mt-6">
           <ThemePreviewSelector value={settedTheme} options={themeOptions} onChange={setTheme} />
         </div>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-appearance-theme-color-primary" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.theme.color_primary')}</SettingRowTitle>
           <WideControlRow>
@@ -330,18 +341,21 @@ const AppearanceSettings: FC = () => {
             />
           </WideControlRow>
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
 
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.general.common.sections.display')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.general.common.sections.display')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         {isLinux && (
           <>
             <SettingRow>
               <SettingRowTitle>{t('settings.use_system_title_bar.title')}</SettingRowTitle>
               <Switch checked={useSystemTitleBar} onCheckedChange={handleUseSystemTitleBarChange} />
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
           </>
         )}
         <SettingRow id="setting-appearance-zoom" className="scroll-mt-6">
@@ -354,7 +368,7 @@ const AppearanceSettings: FC = () => {
                   variant="ghost"
                   size="icon"
                   aria-label={t('preview.reset')}
-                  className="text-muted-foreground">
+                  className="size-8 text-muted-foreground">
                   <ResetIcon size="14" />
                 </Button>
               </Tooltip>
@@ -365,7 +379,7 @@ const AppearanceSettings: FC = () => {
                 variant="ghost"
                 size="icon"
                 aria-label={t('preview.zoom_out')}
-                className="text-muted-foreground">
+                className="size-8 text-muted-foreground">
                 <Minus size="14" />
               </Button>
             </Tooltip>
@@ -376,7 +390,7 @@ const AppearanceSettings: FC = () => {
                 variant="ghost"
                 size="icon"
                 aria-label={t('preview.zoom_in')}
-                className="text-muted-foreground">
+                className="size-8 text-muted-foreground">
                 <Plus size="14" />
               </Button>
             </Tooltip>
@@ -384,24 +398,25 @@ const AppearanceSettings: FC = () => {
         </SettingRow>
         {isMac && (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>{t('settings.theme.window.style.transparent')}</SettingRowTitle>
               <Switch checked={windowStyle === 'transparent'} onCheckedChange={handleWindowStyleChange} />
             </SettingRow>
           </>
         )}
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-appearance-menu-presentation-mode" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.general.common.menu.presentation_mode.title')}</SettingRowTitle>
           <SegmentedControl<MenuPresentationMode>
             value={menuPresentationMode}
+            aria-label={t('settings.general.common.menu.presentation_mode.title')}
             onValueChange={handleMenuPresentationModeChange}
             options={menuPresentationModeOptions}
             size="sm"
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-appearance-chat-list-position" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.display.list_position.chat')}</SettingRowTitle>
           <SegmentedControl<TopicTabPosition>
@@ -412,7 +427,7 @@ const AppearanceSettings: FC = () => {
             size="sm"
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-appearance-work-list-position" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.display.list_position.work')}</SettingRowTitle>
           <SegmentedControl<TopicTabPosition>
@@ -423,11 +438,14 @@ const AppearanceSettings: FC = () => {
             size="sm"
           />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
 
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.display.font.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.display.font.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-appearance-font-global" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.display.font.global')}</SettingRowTitle>
           <SelectorRow className="gap-2">
@@ -436,7 +454,7 @@ const AppearanceSettings: FC = () => {
                 onClick={() => handleUserFontChange('')}
                 variant="ghost"
                 size="icon"
-                className="text-muted-foreground">
+                className="size-8 text-muted-foreground">
                 <ResetIcon size="14" />
               </Button>
             )}
@@ -456,7 +474,7 @@ const AppearanceSettings: FC = () => {
             </div>
           </SelectorRow>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-appearance-font-code" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.display.font.code')}</SettingRowTitle>
           <SelectorRow className="gap-2">
@@ -465,7 +483,7 @@ const AppearanceSettings: FC = () => {
                 onClick={() => handleUserCodeFontChange('')}
                 variant="ghost"
                 size="icon"
-                className="text-muted-foreground">
+                className="size-8 text-muted-foreground">
                 <ResetIcon size="14" />
               </Button>
             )}
@@ -485,13 +503,16 @@ const AppearanceSettings: FC = () => {
             </div>
           </SelectorRow>
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
 
       <ChatPreferenceSections />
 
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('chat.settings.code_execution.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('chat.settings.code_execution.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-appearance-code-execution-enabled" className="scroll-mt-6">
           <SettingRowTitle>
             <span>{t('chat.settings.code_execution.title')}</span>
@@ -504,7 +525,7 @@ const AppearanceSettings: FC = () => {
         </SettingRow>
         {codeExecution.enabled && (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>
                 <span>{t('chat.settings.code_execution.timeout_minutes.label')}</span>
@@ -513,7 +534,7 @@ const AppearanceSettings: FC = () => {
               <InputNumber
                 size="small"
                 aria-label={t('chat.settings.code_execution.timeout_minutes.label')}
-                className="w-20 text-sm"
+                className={cn(settingsControlClasses.compact, 'h-8 text-right text-sm')}
                 min={1}
                 max={60}
                 step={1}
@@ -523,7 +544,7 @@ const AppearanceSettings: FC = () => {
             </SettingRow>
           </>
         )}
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-appearance-code-image-tools" className="scroll-mt-6">
           <SettingRowTitle>
             <span>{t('chat.settings.code_image_tools.label')}</span>
@@ -531,16 +552,20 @@ const AppearanceSettings: FC = () => {
           </SettingRowTitle>
           <Switch checked={codeImageTools} onCheckedChange={setCodeImageTools} />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
 
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.display.custom.css.label')}</SettingTitle>
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.display.custom.css.label')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         {hasV1CustomCssMarker(customCss) && (
           <SettingDescription>{t('settings.display.custom.css.migration_notice')}</SettingDescription>
         )}
         <div
           id="setting-appearance-custom-css"
-          className="mt-4 scroll-mt-6 overflow-hidden rounded-lg border border-border-subtle">
+          className="scroll-mt-6 overflow-hidden rounded-lg border border-border-subtle">
           <LazyCodeEditor
             fontSize={fontSize - 1}
             value={customCss}
@@ -558,6 +583,7 @@ const AppearanceSettings: FC = () => {
             }}
           />
         </div>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
     </SettingsContentColumn>
   )
@@ -663,7 +689,7 @@ const ZoomButtonGroup = ({ className, ...props }: React.ComponentPropsWithoutRef
 )
 
 const SelectorRow = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('flex min-w-0 items-center justify-end', settingsControlClasses.field, className)} {...props} />
+  <div className={cn('flex min-w-0 items-center justify-end', settingsFlatFieldClassName, className)} {...props} />
 )
 
 const WideControlRow = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (

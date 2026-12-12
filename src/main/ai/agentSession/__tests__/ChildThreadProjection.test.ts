@@ -13,13 +13,13 @@ import {
 } from '@cherrystudio/agent-runtime'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionPath } from '@data/services/agentSessionMessageTree'
 import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import type { AgentChildUpdate } from '@shared/ai/agentChildProjection'
 
-import { savedChildView } from '../childArchive'
 import { ChildThreadProjection } from '../ChildThreadProjection'
 import { prepareNativeSubmission } from '../nativeSubmission'
 import type { MessageDecorator } from '../ThreadMessageProjection'
@@ -1253,7 +1253,7 @@ it('keeps a child observation newer than its pending context read without writin
   reading.resolve({ status: 'unknown', error: { operation: 'contextUsage', code: 'stale', message: 'Old context' } })
   await attaching
   const key = `agent.session.context_usage.${f.context.sessionId}` as const
-  expect(application.get('CacheService').getShared(key)).toEqual({ result: current })
+  expect(application.get('CacheService').getShared(key)).toEqual({ result: current, sessionId: f.context.sessionId })
   expect(readAgentSessionPath(dbh.db, f.context.sessionId)).toEqual([])
   const revision = f.projection.snapshot().revision
   await f.send({ type: 'context.changed', result: current })
