@@ -205,7 +205,8 @@ image-output rates when the response supplies the applicable token split. A
 generation response that omits the split leaves its cost unset. Raw usage details
 are used for the estimate and are discarded after recording. [CherryIN pricing](https://open.cherryin.ai/api/pricing)
 
-Five CherryIN GPT Image routes use the published text-input, image-input,
+CherryIN's `openai/gpt-image-1` uses the fixed input, cache-read and output
+rates captured for the request. Five GPT Image 2 routes use the published text-input, image-input,
 cached-input and output rates. The estimate applies cached tokens to text input
 first, then to image input. It requires token counts from the generation or edit
 response. [CherryIN pricing](https://open.cherryin.ai/api/pricing)
@@ -570,8 +571,8 @@ global SWR focus/reconnect revalidation is disabled.
 - Rerank is counted but may have null usage and cost.
 - Topic duplication copies content and message-owned timing only. It does not
   duplicate usage/cost/provider-performance facts under new message ids.
-- Image calls remain unpriced unless the provider reports a trusted cost or
-  the runtime model has explicit per-image pricing.
+- An image estimate requires a per-image price or sufficient token details for
+  a supported CherryIN pricing rule. A trusted provider cost takes precedence.
 - Historical serving keys cannot be reconstructed and remain `unknown`.
 - Estimated local cost is not an invoice, and currencies are not converted.
 

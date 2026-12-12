@@ -4,19 +4,17 @@ import { billingTimeMinutes, type BillingResolution, type ProviderBilling } from
 
 import {
   CHERRYIN_GEMINI_MODALITY_VERSION,
-  CHERRYIN_OPENAI_IMAGE_VERSION,
   CHERRYIN_WEEKDAY_BILLING,
   getCherryInGeminiModalityRates,
-  getCherryInPublishedPricing,
-  isCherryInOpenAIImageModel
+  getCherryInOpenAIImageRuleVersion,
+  getCherryInPublishedPricing
 } from './providerBillingDefaults'
 
 function getRuleVersion(billing: ProviderBilling, modelId: string): string {
   if (billing.source === 'deepseek') return '2026-11-14-weekdays'
   if (billing.scheduleEnabled) return '2026-11-26-weekdays'
   if (getCherryInGeminiModalityRates(modelId)) return CHERRYIN_GEMINI_MODALITY_VERSION
-  if (isCherryInOpenAIImageModel(modelId)) return CHERRYIN_OPENAI_IMAGE_VERSION
-  return '2026-11-26-cache-duration'
+  return getCherryInOpenAIImageRuleVersion(modelId) ?? '2026-11-26-cache-duration'
 }
 
 export function resolveProviderBilling(

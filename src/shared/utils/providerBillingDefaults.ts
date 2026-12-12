@@ -57,6 +57,7 @@ export function getCherryInGeminiModalityRates(modelId: string): GeminiModalityR
 }
 
 export const CHERRYIN_OPENAI_IMAGE_VERSION = '2026-11-26-openai-image'
+export const CHERRYIN_FIXED_IMAGE_VERSION = '2026-11-26-fixed-image'
 const cherryInOpenAIImageModels = new Set([
   'openai/gpt-image-2',
   'openai/gpt-image-2.5-flare',
@@ -65,8 +66,9 @@ const cherryInOpenAIImageModels = new Set([
   'openai/gpt-image-2.6-sunburst'
 ])
 
-export function isCherryInOpenAIImageModel(modelId: string): boolean {
-  return cherryInOpenAIImageModels.has(modelId)
+export function getCherryInOpenAIImageRuleVersion(modelId: string) {
+  if (modelId === 'openai/gpt-image-1') return CHERRYIN_FIXED_IMAGE_VERSION
+  return cherryInOpenAIImageModels.has(modelId) ? CHERRYIN_OPENAI_IMAGE_VERSION : undefined
 }
 
 const weekdayBilling: ProviderBilling = {
@@ -130,7 +132,7 @@ export function getDefaultProviderBilling(
     (cherryInPeakRates.has(modelId) ||
       cherryInCacheDurationRates.has(modelId) ||
       cherryInGeminiRates.has(modelId) ||
-      isCherryInOpenAIImageModel(modelId))
+      getCherryInOpenAIImageRuleVersion(modelId) !== undefined)
   if (!isDeepSeek && !isCherryIn) return undefined
   const endpoints: Array<EndpointType | undefined> = [
     model.endpointTypes?.[0],

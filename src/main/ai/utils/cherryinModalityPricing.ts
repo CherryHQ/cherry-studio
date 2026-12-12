@@ -1,6 +1,12 @@
 import { isPlainObject } from 'es-toolkit'
 
-import { getCherryInGeminiModalityRates } from '@shared/utils/providerBillingDefaults'
+import type { AiUsagePricingSnapshot } from '@shared/data/types/aiUsageRecord'
+import {
+  CHERRYIN_FIXED_IMAGE_VERSION,
+  CHERRYIN_OPENAI_IMAGE_VERSION,
+  getCherryInGeminiModalityRates
+} from '@shared/utils/providerBillingDefaults'
+import { computeLanguageCost } from '@shared/utils/usagePricing'
 
 function count(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
@@ -26,26 +32,32 @@ export function readNativeGeminiTokenUsage(raw: unknown) {
   if (!isPlainObject(raw)) return undefined
   const prompt = count(raw.promptTokenCount)
   const tool = count(raw.toolUsePromptTokenCount ?? 0)
-  const candidates = count(raw.candidatesTokenCount ?? 0)
+  const candidates = count(raw.candidatesTokenCount)
   const reasoning = count(raw.thoughtsTokenCount ?? 0)
   const cached = count(raw.cachedContentTokenCount ?? 0)
   if (
     prompt === undefined ||
     tool === undefined ||
-    candidates === undefined ||
+    (raw.candidatesTokenCount != null && candidates === undefined) ||
     reasoning === undefined ||
     cached === undefined
   )
     return undefined
   const input = prompt + tool
-  const output = candidates + reasoning
-  if (cached > input || (raw.totalTokenCount != null && raw.totalTokenCount !== input + output)) return undefined
+  const output = candidates === undefined ? undefined : candidates + reasoning
+  if (cached > input || (raw.totalTokenCount != null && output !== undefined && raw.totalTokenCount !== input + output))
+    return undefined
   return { raw, prompt, tool, candidates, reasoning, cached, input, output }
 }
 
-function readGeminiModalityUsage(raw: unknown, rates: NonNullable<ReturnType<typeof getCherryInGeminiModalityRates>>) {
+function readGeminiModalityUsage(
+  raw: unknown,
+  rates: NonNullable<ReturnType<typeof getCherryInGeminiModalityRates>>,
+  cacheReadTokens?: number
+) {
   const native = readNativeGeminiTokenUsage(raw)
   if (native) {
+    if (native.candidates === undefined || native.output === undefined) return undefined
     const promptAudio = rates.audioInput ? countModality(native.raw.promptTokensDetails, 'AUDIO', native.prompt) : 0
     const toolAudio = rates.audioInput ? countModality(native.raw.toolUsePromptTokensDetails, 'AUDIO', native.tool) : 0
     return {
@@ -65,16 +77,21 @@ function readGeminiModalityUsage(raw: unknown, rates: NonNullable<ReturnType<typ
   return {
     input,
     output,
-    cacheRead: count(prompt?.cached_tokens ?? 0),
+    cacheRead: count(cacheReadTokens ?? prompt?.cached_tokens ?? 0),
     audio: rates.audioInput && input > 0 ? count(prompt?.audio_tokens) : 0,
     images: rates.imageOutput && output > 0 ? count(completion?.image_tokens) : 0
   }
 }
 
-export function computeCherryInGeminiModalityCost(modelId: string, raw: unknown, multiplier: number) {
+export function computeCherryInGeminiModalityCost(
+  modelId: string,
+  raw: unknown,
+  multiplier: number,
+  cacheReadTokens?: number
+) {
   const rates = getCherryInGeminiModalityRates(modelId)
   if (!rates) return undefined
-  const usage = readGeminiModalityUsage(raw, rates)
+  const usage = readGeminiModalityUsage(raw, rates, cacheReadTokens)
   if (!usage || usage.audio === undefined || usage.images === undefined || usage.cacheRead === undefined)
     return undefined
   const cached = rates.cacheRead === undefined ? 0 : usage.cacheRead
@@ -111,15 +128,33 @@ export function readOpenAIImageTokenUsage(raw: unknown) {
   return { input, output, total, images, cached }
 }
 
-export function computeCherryInOpenAIImageCost(raw: unknown, hasInputImages: boolean, multiplier: number) {
-  const usage = readOpenAIImageTokenUsage(raw)
-  if (!usage || (hasInputImages && usage.images === undefined)) return undefined
+export function computeCherryInOpenAIImageCost(
+  usage: NonNullable<ReturnType<typeof readOpenAIImageTokenUsage>>,
+  hasInputImages: boolean,
+  pricing: AiUsagePricingSnapshot | null
+) {
+  if (pricing?.billing?.ruleVersion === CHERRYIN_FIXED_IMAGE_VERSION) {
+    const computed = computeLanguageCost(
+      {
+        inputTokens: usage.input,
+        outputTokens: usage.output,
+        inputTokenDetails: { cacheReadTokens: usage.cached }
+      },
+      pricing
+    )
+    if (!computed) return null
+    const { output, ...input } = computed.breakdown
+    return { amount: computed.cost, breakdown: { ...input, image: output } }
+  }
+  // Leave per-image billing available outside the token rules. Incomplete edits have no safe estimate.
+  if (pricing?.billing?.ruleVersion !== CHERRYIN_OPENAI_IMAGE_VERSION) return undefined
+  if (hasInputImages && usage.images === undefined) return null
   const images = usage.images ?? 0
 
   // The public expression applies cached tokens to text input first.
   const text = usage.input - images
   const cachedImage = Math.max(0, usage.cached - text)
-  const factor = multiplier / 1_000_000
+  const factor = (pricing.billing.multiplier ?? 1) / 1_000_000
   const input = Math.max(0, text * 5 + images * 8 - usage.cached * 3.75 - cachedImage * 2.25) * factor
   const image = usage.output * 30 * factor
   return { amount: input + image, breakdown: { input, image } }

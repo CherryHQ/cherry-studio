@@ -112,7 +112,12 @@ function recordLanguageInvocation(
   const modalityPricing = billing?.ruleVersion === CHERRYIN_GEMINI_MODALITY_VERSION
   const localEstimate =
     modalityPricing && !recordedUsage.cacheWriteTokens
-      ? computeCherryInGeminiModalityCost(context.modelId, usage.raw, billing.multiplier ?? 1)
+      ? computeCherryInGeminiModalityCost(
+          context.modelId,
+          usage.raw,
+          billing.multiplier ?? 1,
+          recordedUsage.cacheReadTokens
+        )
       : undefined
   if (billing?.source === 'cherryin' && recordedUsage.cacheWriteTokens) {
     const billableTokens = cherryInBillableCacheWriteTokens(usage.raw, recordedUsage.cacheWriteTokens, context.modelId)

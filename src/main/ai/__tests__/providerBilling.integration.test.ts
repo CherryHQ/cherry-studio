@@ -798,13 +798,37 @@ describe('provider billing through AiService and the real SDK', () => {
     }
   )
 
+  it('uses the normalized cache-read count for CherryIN Gemini chat pricing', async () => {
+    const uniqueModelId = addCherryInModel(
+      'google/gemini-3.1-flash-lite',
+      'gemini-3-1-flash-lite',
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    )
+    transport.mockResolvedValueOnce(
+      completion({
+        prompt_tokens: 100,
+        completion_tokens: 10,
+        total_tokens: 110,
+        prompt_tokens_details: { audio_tokens: 0, cache_read_tokens: 80 }
+      })
+    )
+    const service = new (AiService as unknown as new () => AiService)()
+    await service.generateText({ ...request, uniqueModelId })
+    expect(dbh.db.select().from(aiUsageRecordTable).get()).toMatchObject({
+      cacheReadTokens: 80,
+      noCacheTokens: 20,
+      cost: expect.closeTo(0.000022, 12)
+    })
+  })
+
   it.each([
-    ['google/gemini-2.5-flash-image', 'gemini-2-5-flash-image', 1, 0.0387024],
-    ['google/gemini-2.5-flash-image', 'gemini-2-5-flash-image', 2, 0.0774048],
-    ['google/gemini-nano-banana-3', 'gemini-nano-banana-3', 1, 0.038712]
+    ['google/gemini-2.5-flash-image', 'gemini-2-5-flash-image', 1, 1290, 0.0387024],
+    ['google/gemini-2.5-flash-image', 'gemini-2-5-flash-image', 2, 1290, 0.0774048],
+    ['google/gemini-2.5-flash-image', 'gemini-2-5-flash-image', 1, undefined, null],
+    ['google/gemini-nano-banana-3', 'gemini-nano-banana-3', 1, 1290, 0.038712]
   ] as const)(
-    'prices image token output on %s (%s) with a %s multiplier',
-    async (apiModelId, presetId, multiplier, cost) => {
+    'prices %s (%s) with a %s multiplier and %s reported image tokens',
+    async (apiModelId, presetId, multiplier, imageTokens, cost) => {
       const uniqueModelId = addCherryInModel(apiModelId, presetId)
       if (multiplier !== 1) {
         providerService.update('cherryin', {
@@ -825,9 +849,10 @@ describe('provider billing through AiService and the real SDK', () => {
           ],
           usageMetadata: {
             promptTokenCount: 8,
-            candidatesTokenCount: 1290,
-            totalTokenCount: 1298,
-            candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 1290 }]
+            candidatesTokenCount: imageTokens,
+            totalTokenCount: imageTokens === undefined ? undefined : 8 + imageTokens,
+            candidatesTokensDetails:
+              imageTokens === undefined ? undefined : [{ modality: 'IMAGE', tokenCount: imageTokens }]
           }
         })
       )
@@ -844,20 +869,21 @@ describe('provider billing through AiService and the real SDK', () => {
         modality: 'image',
         imageCount: 1,
         inputTokens: 8,
-        outputTokens: 1290,
-        cost: expect.closeTo(cost, 12),
-        costBreakdown: { image: expect.closeTo(0.0387 * multiplier, 12) }
+        outputTokens: imageTokens ?? null,
+        cost: cost === null ? null : expect.closeTo(cost, 12),
+        costBreakdown: cost === null ? null : { image: expect.closeTo(0.0387 * multiplier, 12) }
       })
     }
   )
 
   it.each([
+    [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, 'openai/gpt-image-1', 'gpt-image-1', 0, 120, 0.00356, 2],
     [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, 'openai/gpt-image-2', 'gpt-image-2', 0, 0, 0.0019, 1],
     [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', 100, 120, 0.001705, 1],
     [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', 100, 120, 0.00341, 2],
     [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'openai/gpt-image-2.5-flare', 'gpt-image-2-5-flare', null, 0, null, 1]
   ] as const)(
-    'records CherryIN image token settlement through %s',
+    'records CherryIN image token settlement through %s for %s',
     async (endpoint, apiId, presetId, images, cached, cost, multiplier) => {
       const uniqueModelId = addCherryInModel(apiId, presetId, endpoint)
       if (multiplier !== 1) {

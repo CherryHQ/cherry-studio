@@ -76,11 +76,7 @@ import {
   isRerankModel
 } from '@shared/utils/model'
 import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
-import {
-  CHERRYIN_GEMINI_MODALITY_VERSION,
-  CHERRYIN_OPENAI_IMAGE_VERSION,
-  getDefaultProviderBilling
-} from '@shared/utils/providerBillingDefaults'
+import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
@@ -297,7 +293,7 @@ function imageUsageToRecord(
         usage: {
           inputTokens: usage.input,
           outputTokens: usage.output,
-          totalTokens: usage.input + usage.output,
+          totalTokens: usage.output === undefined ? undefined : usage.input + usage.output,
           reasoningTokens: usage.reasoning,
           cacheReadTokens: usage.cached,
           noCacheTokens: usage.input - usage.cached
@@ -305,10 +301,9 @@ function imageUsageToRecord(
         localEstimate: computeCherryInGeminiModalityCost(context.modelId, usage.raw, billing.multiplier ?? 1) ?? null
       }
     }
-  } else if (billing?.ruleVersion === CHERRYIN_OPENAI_IMAGE_VERSION) {
+  } else {
     const metadata: unknown = event.providerMetadata?.openaiCompatible
-    const raw = isPlainObject(metadata) ? metadata.usage : undefined
-    const usage = readOpenAIImageTokenUsage(raw)
+    const usage = isPlainObject(metadata) ? readOpenAIImageTokenUsage(metadata.usage) : undefined
     if (usage) {
       return {
         usage: {
@@ -318,7 +313,7 @@ function imageUsageToRecord(
           cacheReadTokens: usage.cached,
           noCacheTokens: usage.input - usage.cached
         },
-        localEstimate: computeCherryInOpenAIImageCost(raw, hasInputImages, billing.multiplier ?? 1) ?? null
+        localEstimate: computeCherryInOpenAIImageCost(usage, hasInputImages, context.pricingSnapshot)
       }
     }
   }
