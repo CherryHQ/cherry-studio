@@ -2999,7 +2999,28 @@
         }
       },
       "name": "Command Code"
-    }
+    },
+        {
+          "availableInEditions": ["global"],
+          "defaultChatEndpoint": "openai-chat-completions",
+          "description": "Seb AI - AI model provider",
+          "endpointConfigs": {
+            "openai-chat-completions": {
+              "adapterFamily": "openai-compatible",
+              "baseUrl": "https://sebaioffical.lovable.app/api/sebaiapi"
+            }
+          },
+          "id": "seb-ai",
+          "metadata": {
+            "website": {
+              "apiKey": "https://sebaioffical.lovable.app",
+              "docs": "https://sebaioffical.lovable.app/docs",
+              "models": "https://sebaioffical.lovable.app",
+              "official": "https://sebaioffical.lovable.app"
+            }
+          },
+          "name": "Seb AI"
+        }
   ],
   "version": "30518558c1636167"
 }

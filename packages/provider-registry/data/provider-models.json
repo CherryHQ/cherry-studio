@@ -47133,7 +47133,14 @@
       },
       "modelId": "glm-image",
       "providerId": "zhipu"
-    }
+    },
+    { "apiModelId": "seb-ai-s1", "modelId": "seb-ai-s1", "name": "Seb AI S1", "ownedBy": "seb-ai", "providerId": "seb-ai" },
+    { "apiModelId": "seb-ai-s1-pro", "modelId": "seb-ai-s1-pro", "name": "Seb AI S1 Pro", "ownedBy": "seb-ai", "providerId": "seb-ai" },
+    { "apiModelId": "seb-ai-s2", "modelId": "seb-ai-s2", "name": "Seb AI S2", "ownedBy": "seb-ai", "providerId": "seb-ai" },
+    { "apiModelId": "seb-ai-coder", "modelId": "seb-ai-coder", "name": "Seb AI Coder", "ownedBy": "seb-ai", "providerId": "seb-ai" },
+    { "apiModelId": "seb-ai-s3", "modelId": "seb-ai-s3", "name": "Seb AI S3", "ownedBy": "seb-ai", "providerId": "seb-ai" },
+    { "apiModelId": "seb-ai-s4", "modelId": "seb-ai-s4", "name": "Seb AI S4", "ownedBy": "seb-ai", "providerId": "seb-ai" },
+    { "apiModelId": "seb-ai-s4-1", "modelId": "seb-ai-s4-1", "name": "Seb AI S4.1", "ownedBy": "seb-ai", "providerId": "seb-ai" }
   ],
   "version": "db1fbf9f17ad7457"
 }
