@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.10.3
+
+### Patch Changes
+
+- [#27270](https://github.com/CherryHQ/cherry-studio/pull/27270) [`f40d9ba`](https://github.com/CherryHQ/cherry-studio/commit/f40d9ba33ac719d4459b19398466e1a83172971e) Thanks [@ousugo](https://github.com/ousugo)! - Add GPT-6.3 Astra to OpenAI and OpenAI Codex with fixed reasoning efforts and provider-specific context limits. Include standard OpenAI API pricing, OpenAI web search, and Codex Fast mode.
+
 ## 0.10.2
 
 ### Patch Changes

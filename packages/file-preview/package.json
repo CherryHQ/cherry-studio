@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/file-preview",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "description": "Portable read-only document preview for Cherry Studio",
   "license": "MIT",
   "repository": {
