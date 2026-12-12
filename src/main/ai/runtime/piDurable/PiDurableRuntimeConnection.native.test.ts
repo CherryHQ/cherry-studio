@@ -39,7 +39,7 @@ import {
   tempDir,
   toolCallPart
 } from '@test-helpers/piTestSupport'
-import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockApplicationUtils, mockNotificationService } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 // oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
@@ -65,10 +65,12 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { notificationRecordService } from '@data/services/NotificationRecordService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
@@ -91,6 +93,7 @@ import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
+import { NotificationService } from '@main/services/NotificationService'
 import * as commandResolver from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
 // oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
@@ -108,6 +111,7 @@ import type { McpTool } from '@shared/types/mcp'
 import type * as AgentMcpServers from '../agentMcpServers'
 import { prepareClaudeBranch } from '../claudeCode/claudeContext'
 import { listCursorSkillCommands } from '../cursor/cursorSkillCommands'
+import * as localContent from '../localContent'
 import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnection, AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
@@ -4307,6 +4311,392 @@ describe('desktop Pi Durable connection', () => {
     })
     return held
   }
+
+  async function imageAttachment(filename: string, color: string) {
+    const sharp = (await import('sharp')).default
+    const bytes = await sharp({ create: { width: 64, height: 64, channels: 3, background: color } })
+      .png()
+      .toBuffer()
+    const path = join(directory, `stored-${filename}`)
+    writeFileSync(path, bytes)
+    return {
+      path,
+      part: { type: 'file' as const, mediaType: 'image/png', filename, url: pathToFileURL(path).href },
+      block: { type: 'image' as const, mimeType: 'image/png', data: bytes.toString('base64') }
+    }
+  }
+
+  it('sends an attached image with its original name and absolute path in the native user input', async () => {
+    snapshot.model = { ...snapshot.model, capabilities: ['function-call', 'image-recognition'] }
+    const { path, part, block } = await imageAttachment('screenshot.png', 'red')
+    const user = messages.saveMessage({
+      sessionId: input.sessionId,
+      message: { role: 'user', data: { parts: [part] } }
+    })
+    const { connection, events, handle } = await connect()
+    await connection.send({ message: user })
+    await done(events)
+
+    const call = script.calls[0]
+    expect(call.model.input).toContain('image')
+    const native = call.messages.findLast((entry) => entry.role === 'user')
+    expect(JSON.stringify(native?.content)).toContain(part.filename)
+    expect(JSON.stringify(native?.content)).toContain(JSON.stringify(path).slice(1, -1))
+    expect(native?.content).toEqual([expect.objectContaining({ type: 'text' }), block])
+
+    const root = contexts.context(connection.contextId!)
+    await connection.close()
+    const storage = createSession(await openDurableStorage(contexts.durableStore(root.durableStoreId!)))
+    try {
+      const entries = await storage.commit(
+        (tx) => tx.scanEntries({ conversationId: Number(handle.thread.id) as ConversationId }, 30),
+        BACKGROUND_CONTEXT
+      )
+      const saved = entries.items.find(
+        (entry) => entry.kind === 'cherry.user-input' && JSON.stringify(entry.data).includes(user.id)
+      )
+      expect(saved?.model?.[0]).toMatchObject({ role: 'user', content: native?.content })
+    } finally {
+      await storage.close(BACKGROUND_CONTEXT)
+    }
+  })
+
+  it('sends a PNG inline and keeps a BMP as a tool-readable path with a warning', async () => {
+    snapshot.model = { ...snapshot.model, capabilities: ['function-call', 'image-recognition'] }
+    const png = await imageAttachment('screenshot.png', 'red')
+    const bmpPath = join(directory, 'screenshot.bmp')
+    writeFileSync(
+      bmpPath,
+      Buffer.from('Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AA==', 'base64')
+    )
+    const user = messages.saveMessage({
+      sessionId: input.sessionId,
+      message: {
+        role: 'user',
+        data: {
+          parts: [
+            png.part,
+            { type: 'file', mediaType: 'image/bmp', filename: 'screenshot.bmp', url: pathToFileURL(bmpPath).href }
+          ]
+        }
+      }
+    })
+    const { connection, events } = await connect()
+    await connection.send({ message: user })
+    await done(events)
+
+    const content = script.calls[0].messages.findLast((entry) => entry.role === 'user')?.content
+    expect(content).toEqual([
+      expect.objectContaining({ type: 'text', text: expect.stringContaining(bmpPath) }),
+      png.block
+    ])
+    expect(notificationRecordService.list({ category: 'system' }).items).toEqual([
+      expect.objectContaining({ message: 'screenshot.bmp', target: expect.objectContaining({ messageId: user.id }) })
+    ])
+  })
+
+  it.each([true, false])(
+    'records one message-linked warning on a text-only model with system notifications %s',
+    async (enabled) => {
+      const key = 'app.notification.center.system.enabled'
+      const previous = application.get('PreferenceService').get(key)
+      MockMainPreferenceServiceUtils.setPreferenceValue(key, enabled)
+      onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue(key, previous))
+      mocks.binding.mockImplementation(async () =>
+        createTestBinding({ model: { ...MODEL, input: ['text'] }, stream: script.model })
+      )
+      BaseService.resetInstances()
+      const notifications = new NotificationService()
+      vi.spyOn(mockNotificationService, 'publish').mockImplementation((record, options) =>
+        notifications.publish(record as Parameters<NotificationService['publish']>[0], options)
+      )
+      const readImage = vi.spyOn(localContent, 'tryInlineFileContent')
+      const { connection, events } = await connect()
+      const first = await imageAttachment('first.png', 'red')
+      const second = await imageAttachment('second.png', 'blue')
+      const user = messages.saveMessage({
+        sessionId: input.sessionId,
+        message: { role: 'user', data: { parts: [first.part, second.part] } }
+      })
+      await connection.send({ message: user })
+      await done(events)
+
+      expect(readImage).not.toHaveBeenCalled()
+      const call = script.calls[0]
+      expect(call.model.input).toEqual(['text'])
+      const content = call.messages.findLast((entry) => entry.role === 'user')?.content
+      expect(typeof content).toBe('string')
+      expect(content).toContain(first.path)
+      expect(content).toContain(second.path)
+      expect(notificationRecordService.list({ category: 'system' }).items).toEqual([
+        expect.objectContaining({
+          message: 'first.png, second.png',
+          target: {
+            kind: 'conversation',
+            conversationType: 'agent',
+            conversationId: input.sessionId,
+            messageId: user.id
+          }
+        })
+      ])
+    }
+  )
+
+  it.each(['replace', 'remove'] as const)('can %s the image in a staged follow-up', async (edit) => {
+    snapshot.model = { ...snapshot.model, capabilities: ['function-call', 'image-recognition'] }
+    const original = await imageAttachment('original.png', 'red')
+    const replacement = await imageAttachment('replacement.png', 'blue')
+    const held = answerByInput()
+    const { connection, events } = await connect()
+    await connection.send({ message: message('first') })
+    await held.reached
+    const caption = { type: 'text' as const, text: 'second with edits' }
+    const queued = messages.saveMessage({
+      sessionId: input.sessionId,
+      stageFollowup: true,
+      message: { role: 'user', data: { parts: [caption, original.part] } }
+    })
+    try {
+      await expect(submitBusy(connection, 'followUp', queued)).resolves.toMatchObject({ status: 'acknowledged' })
+      const token = uuid()
+      const editor = { id: 'editor', isLive: (id: string) => id === 'editor' }
+      const change = { inputId: queued.id, revision: 0, token }
+      await expect(connection.changeFollowups({ ...change, type: 'begin-edit' }, undefined, editor)).resolves.toBe(true)
+      const parts = edit === 'replace' ? [caption, replacement.part] : [caption]
+      await expect(connection.changeFollowups({ ...change, type: 'edit', parts }, undefined, editor)).resolves.toBe(
+        true
+      )
+    } finally {
+      held.open()
+    }
+    await done(events)
+    const content = script.calls.at(-1)?.messages.findLast((entry) => entry.role === 'user')?.content
+    if (edit === 'replace') {
+      expect(content).toEqual([
+        expect.objectContaining({ type: 'text', text: expect.stringContaining(replacement.path) }),
+        replacement.block
+      ])
+    } else {
+      expect(typeof content).toBe('string')
+    }
+    expect(JSON.stringify(content)).toContain(caption.text)
+    expect(JSON.stringify(content)).not.toContain(original.part.filename)
+  })
+
+  it('reports a missing replacement image as an attachment edit error', async () => {
+    const held = answerByInput()
+    const { connection } = await connect()
+    const { part, path } = await imageAttachment('missing-replacement.png', 'red')
+    unlinkSync(path)
+    await connection.send({ message: message('first') })
+    try {
+      await held.reached
+      const queued = message('second')
+      await expect(submitBusy(connection, 'followUp', queued)).resolves.toMatchObject({ status: 'acknowledged' })
+      const change = { inputId: queued.id, revision: 0, token: uuid() }
+      const editor = { id: 'editor', isLive: (id: string) => id === 'editor' }
+      await expect(connection.changeFollowups({ ...change, type: 'begin-edit' }, undefined, editor)).resolves.toBe(true)
+      const edit = connection.changeFollowups({ ...change, type: 'edit', parts: [part] }, undefined, editor)
+      await expect(edit).rejects.toBeInstanceOf(AgentSessionEditError)
+      await expect(edit).rejects.toMatchObject({ reason: 'attachment_unavailable' })
+    } finally {
+      held.open()
+    }
+  })
+
+  it('sends readable steer images and reports only the image that fell back to a path', async () => {
+    snapshot.model = { ...snapshot.model, capabilities: ['function-call', 'image-recognition'] }
+    const good = await imageAttachment('readable.png', 'red')
+    const broken = await imageAttachment('corrupt.png', 'blue')
+    writeFileSync(broken.path, 'invalid PNG')
+    const held = gate()
+    script = respondingModel((call) =>
+      JSON.stringify(call.messages.findLast((entry) => entry.role === 'user')).includes('corrupt.png')
+        ? assistantReply('updated answer')
+        : held.wait(assistantReply('truncated answer', 'length'))
+    )
+    const { connection, events } = await connect()
+    await connection.send({ message: message('first') })
+    await held.reached
+    const steer = messages.saveMessage({
+      sessionId: input.sessionId,
+      message: { role: 'user', data: { parts: [good.part, broken.part] } }
+    })
+    try {
+      await expect(submitBusy(connection, 'steer', steer)).resolves.toMatchObject({ status: 'acknowledged' })
+    } finally {
+      held.open()
+    }
+    await done(events, 10_000)
+    const content = script.calls.at(-1)?.messages.findLast((entry) => entry.role === 'user')?.content
+    expect(content).toEqual([
+      expect.objectContaining({ type: 'text', text: expect.stringContaining('<system-reminder>') }),
+      good.block
+    ])
+    expect(JSON.stringify(content)).toContain(JSON.stringify(broken.path).slice(1, -1))
+    expect(notificationRecordService.list({ category: 'system' }).items).toEqual([
+      expect.objectContaining({
+        message: 'corrupt.png',
+        target: {
+          kind: 'conversation',
+          conversationType: 'agent',
+          conversationId: input.sessionId,
+          messageId: steer.id
+        }
+      })
+    ])
+  })
+
+  it('does not admit an image turn stopped during image preparation', async () => {
+    snapshot.model = { ...snapshot.model, capabilities: ['function-call', 'image-recognition'] }
+    const { part, block } = await imageAttachment('stopped.png', 'red')
+    const held = gate()
+    vi.spyOn(localContent, 'tryInlineFileContent').mockImplementationOnce(() => held.wait(block))
+    const { connection, nativeInputs } = await connect()
+    const user = messages.saveMessage({
+      sessionId: input.sessionId,
+      message: { role: 'user', data: { parts: [part] } }
+    })
+    const sending = connection.send({ message: user })
+    try {
+      await held.reached
+      await connection.interrupt()
+    } finally {
+      held.open()
+      await sending
+    }
+    expect(nativeInputs.some(({ inputId }) => inputId === user.id)).toBe(false)
+    expect(script.calls).toEqual([])
+  })
+
+  it('admits busy follow-ups in submission order across a pending image read', async () => {
+    snapshot.model = { ...snapshot.model, capabilities: ['function-call', 'image-recognition'] }
+    const { part, block } = await imageAttachment('follow-up.png', 'red')
+    const reading = gate()
+    vi.spyOn(localContent, 'tryInlineFileContent').mockImplementationOnce(() => reading.wait(block))
+    const held = answerByInput()
+    const { connection, nativeInputs } = await connect()
+    await connection.send({ message: message('first') })
+    const image = messages.saveMessage({
+      sessionId: input.sessionId,
+      stageFollowup: true,
+      message: { role: 'user', data: { parts: [part] } }
+    })
+    const text = messages.saveMessage({
+      sessionId: input.sessionId,
+      stageFollowup: true,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'second follow-up' }] } }
+    })
+    try {
+      await held.reached
+      const imageSubmission = submitBusy(connection, 'followUp', image)
+      await reading.reached
+      const textSubmission = submitBusy(connection, 'followUp', text)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      reading.open()
+      await expect(Promise.all([imageSubmission, textSubmission])).resolves.toEqual([
+        expect.objectContaining({ status: 'acknowledged' }),
+        expect.objectContaining({ status: 'acknowledged' })
+      ])
+      await expect
+        .poll(() => [
+          ...new Set(nativeInputs.filter(({ facts }) => facts.includes('queued')).map(({ inputId }) => inputId))
+        ])
+        .toEqual([image.id, text.id])
+    } finally {
+      reading.open()
+      held.open()
+    }
+  })
+
+  it.each(['stop during image preparation', 'missing image'] as const)(
+    'leaves a busy follow-up unsent after %s',
+    async (scenario) => {
+      snapshot.model = { ...snapshot.model, capabilities: ['function-call', 'image-recognition'] }
+      const { part, path, block } = await imageAttachment('second.png', 'red')
+      const stopping = scenario === 'stop during image preparation'
+      if (!stopping) unlinkSync(path)
+      const reading = gate()
+      vi.spyOn(localContent, 'tryInlineFileContent').mockImplementationOnce(() => reading.wait(stopping ? block : null))
+      const held = answerByInput()
+      const first = message('first')
+      const assistant = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: first.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      const startRuntimeTurn = vi.fn()
+      const pauseRuntimeTurn = vi.fn()
+      MockApplicationUtils.setService('AiStreamManager', {
+        startRuntimeTurn,
+        pauseRuntimeTurn,
+        drainRuntimeReply: async () => {},
+        getInteractionWindow: () => undefined
+      })
+      onTestFinished(() => MockApplicationUtils.resetServices())
+      BaseService.resetInstances()
+      const service = new AgentSessionRuntimeService()
+      try {
+        await service._doInit()
+        sharedHosts()
+        const connected = vi.spyOn(driver, 'connect')
+        const run = service.beginTurn({
+          ...input,
+          agentType: 'pi-durable',
+          topicId: `agent-session:${input.sessionId}`,
+          assistantMessageId: assistant.id,
+          userMessage: first
+        })
+        const source = service.openTurnStream({
+          sessionId: input.sessionId,
+          turnId: run.turnId,
+          signal: run.abortController.signal
+        })
+        const settled = pipeMessageStream(
+          source,
+          run.abortController.signal,
+          { id: assistant.id, role: 'assistant' },
+          () => {},
+          () => {},
+          () => {}
+        )
+        await held.reached
+        const queued = messages.saveMessage({
+          sessionId: input.sessionId,
+          stageFollowup: true,
+          message: { role: 'user', data: { parts: [part] } }
+        })
+        expect(queued.status).toBe('success')
+        service.enqueueUserMessage(input.sessionId, queued, { followUp: true })
+        await reading.reached
+        expect(messages.inputBinding(input.sessionId, queued.id)).toBeDefined()
+        if (stopping) {
+          await service.stopSession(input.sessionId, 'user-requested')
+          expect(pauseRuntimeTurn).toHaveBeenCalled()
+          const connection = await connected.mock.results[0].value
+          await connection.send({ message: message('first after Stop') })
+          await expect.poll(() => script.calls.length).toBe(2)
+          const followUp = submitBusy(connection, 'followUp', message('second after Stop'))
+          await expect.poll(() => followUp, { timeout: 1000 }).toMatchObject({ status: 'acknowledged' })
+        }
+        expect(messages.getSessionMessage(input.sessionId, queued.id).status).toBe('success')
+        reading.open()
+        await expect.poll(() => messages.getSessionMessage(input.sessionId, queued.id).status).toBe('paused')
+        expect(messages.inputBinding(input.sessionId, queued.id)).toBeUndefined()
+        expect(service.inspect(input.sessionId)?.pendingMessageCount).toBe(0)
+        if (!stopping) held.open()
+        await settled
+        expect(messages.replyTo(input.sessionId, queued.id)).toBeFalsy()
+        expect(startRuntimeTurn).not.toHaveBeenCalled()
+        expect(script.calls).toHaveLength(stopping ? 2 : 1)
+      } finally {
+        reading.open()
+        held.open()
+        await service._doDestroy()
+      }
+    },
+    20_000
+  )
   function projectionIndex(events: AgentRuntimeEvent[], value: string) {
     return events.findIndex(
       (event) =>

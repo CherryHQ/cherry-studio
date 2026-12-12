@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Загруженное изображение",
   "agent.import.missing_file": "Вложение отсутствует в экспорте: {{name}}",
   "agent.session.attachment.audio_unsupported": "Этот агент не поддерживает аудиоввод. Удалите аудио или выберите другого агента.",
+  "agent.session.attachment.image_path_only": "Для этих изображений переданы только пути к файлам.",
   "agent.session.attachment.image_unsupported": "Этот агент не поддерживает ввод изображений. Удалите изображение или выберите другого агента.",
   "agent.session.attachment.unavailable": "Не удалось прочитать вложение: {{name}}. Прикрепите файл повторно.",
   "agent.session.claude.runtime_unavailable": "Claude Agent ещё не готов. Дождитесь завершения загрузки или повторите попытку.",

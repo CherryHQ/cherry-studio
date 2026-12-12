@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Ảnh đã tải lên",
   "agent.import.missing_file": "Bản xuất không có tệp đính kèm: {{name}}",
   "agent.session.attachment.audio_unsupported": "Tác nhân này không hỗ trợ đầu vào âm thanh. Hãy xóa âm thanh hoặc chọn tác nhân khác.",
+  "agent.session.attachment.image_path_only": "Chỉ đường dẫn tệp được cung cấp cho các ảnh sau.",
   "agent.session.attachment.image_unsupported": "Tác nhân này không hỗ trợ hình ảnh đầu vào. Hãy xóa hình ảnh hoặc chọn tác nhân khác.",
   "agent.session.attachment.unavailable": "Không thể đọc tệp đính kèm: {{name}}. Vui lòng đính kèm lại tệp.",
   "agent.session.claude.runtime_unavailable": "Claude Agent chưa sẵn sàng. Hãy chờ tải xuống hoàn tất hoặc thử lại.",

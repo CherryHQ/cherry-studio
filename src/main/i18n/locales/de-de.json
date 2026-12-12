@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Hochgeladenes Bild",
   "agent.import.missing_file": "Anhang fehlt im Export: {{name}}",
   "agent.session.attachment.audio_unsupported": "Dieser Agent unterstützt keine Audioeingaben. Entfernen Sie die Audiodatei oder wählen Sie einen anderen Agenten.",
+  "agent.session.attachment.image_path_only": "Für diese Bilder wurden nur Dateipfade übermittelt.",
   "agent.session.attachment.image_unsupported": "Dieser Agent unterstützt keine Bildeingabe. Entfernen Sie das Bild oder wählen Sie einen anderen Agenten.",
   "agent.session.attachment.unavailable": "Anhang kann nicht gelesen werden: {{name}}. Bitte hängen Sie die Datei erneut an.",
   "agent.session.claude.runtime_unavailable": "Claude Agent ist noch nicht bereit. Warten Sie auf den Abschluss des Downloads oder versuchen Sie es erneut.",

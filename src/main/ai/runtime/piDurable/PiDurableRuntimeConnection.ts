@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { stat } from 'node:fs/promises'
+import { basename } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-import type { Usage } from '@earendil-works/pi-ai'
+import type { ImageContent, Usage } from '@earendil-works/pi-ai'
 import type { EntryId } from '@earendil-works/pi-durable'
 
 import type { BehaviorEvent } from '@cherrystudio/agent-behavior'
@@ -23,6 +26,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { notificationRecordService } from '@data/services/NotificationRecordService'
 import { loggerService } from '@logger'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import {
@@ -38,12 +42,15 @@ import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { t } from '@main/i18n'
 import type { AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
-import { AsyncEventQueue } from '@shared/utils/async'
+import { AsyncEventQueue, Sequencer } from '@shared/utils/async'
+import { isVisionModel } from '@shared/utils/model'
 
 import { validateEditedInput } from '../../agentSession/editInput'
 import { buildAgentUserContent } from '../agentUserContent'
+import { tryInlineFileContent } from '../localContent'
 import { PROMPT_SUGGESTION_INSTRUCTION } from '../promptSuggestion'
 import type { RuntimeSlashCommand } from '../types'
 import type {
@@ -131,6 +138,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private autonomous = false
   private failure?: unknown
   private stopGeneration = 0
+  private busyInputs = new Sequencer()
   private admission: Promise<unknown> = Promise.resolve()
   private runEnded?: PromiseWithResolvers<void>
   private nextOrigin: AutonomousTurnOrigin = { kind: 'background-work' }
@@ -263,12 +271,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   async send(input: AgentRuntimeCommand): Promise<void> {
-    if (!this.handle || !this.context || this.closing) throw new Error('Durable runtime is unavailable')
+    const handle = this.handle
+    if (!handle || !this.context || this.closing) throw new Error('Durable runtime is unavailable')
     const stopGeneration = this.stopGeneration
     const message = await expandPiSkillPrompt(this.input.sessionId, input.message)
     if (this.stopGeneration !== stopGeneration || this.closing) return
     const text = buildAgentUserContent(message)
     const manual = !input.systemReminder && isCompactCommand(text)
+    const attachments = manual ? undefined : await this.prepareImages(message.data.parts)
+    if (this.stopGeneration !== stopGeneration || this.closing || this.handle !== handle) return
     if (manual && this.sending) throw new Error('Durable cannot compact while native work is running')
     // Compaction is not an input run; the host holds input behind its compaction occupancy.
     if (this.compacting) throw new Error('Durable is compacting')
@@ -337,7 +348,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       return
     }
     try {
-      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text)
+      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text, attachments?.images)
+      this.notifyImageFallback(input.message.id, attachments?.warning)
     } catch (error) {
       if (!running) this.sending = false
       throw error
@@ -363,44 +375,57 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     const followUp = handle.input.followUp
     const submit =
       (kind: 'steer' | 'follow-up'): NonNullable<AgentRuntimeInput['submit']> =>
-      async ({ inputId, message }) => {
-        const native = kind === 'steer' ? handle.input.steer.submit : followUp?.submit
-        const prompt = await expandPiSkillPrompt(this.input.sessionId, message)
-        const text = buildAgentUserContent(prompt)
-        if (
-          !native ||
-          this.closing ||
-          this.compacting ||
-          this.handle !== handle ||
-          (kind === 'steer' ? !this.active : !this.sending) ||
-          isCompactCommand(text)
-        )
-          return {
-            status: 'rejected',
+      ({ inputId, message }) => {
+        const stopGeneration = this.stopGeneration
+        return this.busyInputs.queue(async () => {
+          const reject = (code: string, message: string) => ({
+            status: 'rejected' as const,
             inputId,
-            error: { operation: kind, code: 'unavailable', message: 'Pi Durable cannot admit this input now' }
+            error: { operation: kind, code, message }
+          })
+          const native = kind === 'steer' ? handle.input.steer.submit : followUp?.submit
+          const prompt = await expandPiSkillPrompt(this.input.sessionId, message)
+          const text = buildAgentUserContent(prompt)
+          const canAdmit = () =>
+            this.stopGeneration === stopGeneration &&
+            !this.closing &&
+            !this.compacting &&
+            this.handle === handle &&
+            (kind === 'steer' ? this.active : this.sending)
+          const attachments =
+            native && canAdmit() && !isCompactCommand(text)
+              ? await this.prepareImages(prompt.data.parts).catch((error: unknown) =>
+                  reject('cancelled-before-dispatch', error instanceof Error ? error.message : String(error))
+                )
+              : undefined
+          if (this.stopGeneration !== stopGeneration)
+            return reject('cancelled-before-dispatch', 'Pi Durable stopped before dispatching the input')
+          if (attachments && 'status' in attachments) return attachments
+          if (!native || !attachments || !canAdmit())
+            return reject('unavailable', 'Pi Durable cannot admit this input now')
+          const inputs = kind === 'steer' ? this.steers : this.queued
+          inputs.add(inputId)
+          const draft = { inputId, text: wrapSteerReminder(text), images: attachments.images }
+          const staged = kind === 'follow-up' && messages.isStagedFollowup(this.input.sessionId, inputId)
+          if (staged) this.stagedFollowups.add(inputId)
+          const submission = staged ? handle.durable.submitStagedFollowup(draft) : native(draft)
+          this.admission = submission.catch(() => undefined)
+          const result = await submission.catch((error: unknown) => ({
+            status: 'unknown' as const,
+            inputId,
+            error: {
+              operation: kind,
+              code: 'missing-receipt',
+              message: error instanceof Error ? error.message : String(error)
+            }
+          }))
+          if (result.status === 'rejected' || result.status === 'unsupported') {
+            inputs.delete(inputId)
+            this.stagedFollowups.delete(inputId)
           }
-        const inputs = kind === 'steer' ? this.steers : this.queued
-        inputs.add(inputId)
-        const draft = { inputId, text: wrapSteerReminder(text) }
-        const staged = kind === 'follow-up' && messages.isStagedFollowup(this.input.sessionId, inputId)
-        if (staged) this.stagedFollowups.add(inputId)
-        const submission = staged ? handle.durable.submitStagedFollowup(draft) : native(draft)
-        this.admission = submission.catch(() => undefined)
-        const result = await submission.catch((error: unknown) => ({
-          status: 'unknown' as const,
-          inputId,
-          error: {
-            operation: kind,
-            code: 'missing-receipt',
-            message: error instanceof Error ? error.message : String(error)
-          }
-        }))
-        if (result.status === 'rejected' || result.status === 'unsupported') {
-          inputs.delete(inputId)
-          this.stagedFollowups.delete(inputId)
-        }
-        return result
+          if (result.status === 'acknowledged') this.notifyImageFallback(inputId, attachments.warning)
+          return result
+        })
       }
     return {
       steer: { whenIdle: 'reject', submit: submit('steer') },
@@ -525,14 +550,26 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (before.length !== after.length || before.some((id, index) => after[index] !== id))
       throw new AgentSessionEditError('input_unsupported')
     const handle = this.handle
+    const stopGeneration = this.stopGeneration
     this.editingFollowups.add(inputId)
     try {
-      await validateEditedInput(parts)
       const prompt = await expandPiSkillPrompt(this.input.sessionId, {
         ...message,
         data: { ...message.data, parts }
       })
-      if (this.closing || !messages.protectNativeFollowupFiles(this.input.sessionId, context.id, inputId, parts)) {
+      if (this.closing || this.handle !== handle || this.stopGeneration !== stopGeneration) return false
+      const attachments = await this.prepareImages(prompt.data.parts).catch(() => {
+        throw new AgentSessionEditError('attachment_unavailable')
+      })
+      await validateEditedInput(parts, (part) => part.mediaType.startsWith('image/'))
+      const { piDurableUserContent } = await import('@cherrystudio/agent-runtime-pi-durable')
+      const content = piDurableUserContent(wrapSteerReminder(buildAgentUserContent(prompt)), attachments.images)
+      if (
+        this.closing ||
+        this.handle !== handle ||
+        this.stopGeneration !== stopGeneration ||
+        !messages.protectNativeFollowupFiles(this.input.sessionId, context.id, inputId, parts)
+      ) {
         return false
       }
       const edited = await handle.durable.changeFollowups({
@@ -540,18 +577,65 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         inputId,
         revision,
         hold,
-        content: wrapSteerReminder(buildAgentUserContent(prompt)),
+        content,
         parts: JSON.stringify(parts)
       })
-      if (edited) messages.applyNativeFollowupEdit(this.input.sessionId, context.id, inputId, parts)
-      else messages.releaseNativeFollowupFiles(this.input.sessionId, inputId)
+      if (edited) {
+        messages.applyNativeFollowupEdit(this.input.sessionId, context.id, inputId, parts)
+        this.notifyImageFallback(inputId, attachments.warning)
+      } else messages.releaseNativeFollowupFiles(this.input.sessionId, inputId)
       return edited
     } finally {
       this.editingFollowups.delete(inputId)
     }
   }
 
-  private async submit(input: AgentRuntimeCommand, text: string) {
+  private async prepareImages(parts: CherryMessagePart[] = []) {
+    const images: ImageContent[] = []
+    const pathOnly: string[] = []
+    const supportsImages = isVisionModel(this.desktop!.snapshot.model)
+    for (const part of parts) {
+      if (part.type !== 'file' || !part.mediaType.startsWith('image/')) continue
+      const image = supportsImages ? await tryInlineFileContent(part) : null
+      if (image && /^image\/(?:png|jpeg|webp|gif)$/i.test(image.mimeType)) {
+        images.push({ type: 'image', ...image })
+        continue
+      }
+      const path = part.url.startsWith('file://') ? fileURLToPath(part.url) : undefined
+      const name = part.filename ?? (path ? basename(path) : part.mediaType)
+      if (!path || !(await stat(path).catch(() => undefined))?.isFile())
+        throw new Error(t('agent.session.attachment.unavailable', { name }))
+      pathOnly.push(name)
+    }
+    return {
+      images,
+      warning: pathOnly.length
+        ? {
+            title: t('agent.session.attachment.image_path_only'),
+            message: pathOnly.join(', ')
+          }
+        : undefined
+    }
+  }
+
+  private notifyImageFallback(messageId: string, warning?: { title: string; message: string }) {
+    if (!warning) return
+    const sessionId = this.input.sessionId
+    try {
+      notificationRecordService.create({
+        ...warning,
+        eventKey: `agent-image-path-only:${sessionId}:${messageId}:${randomUUID()}`,
+        category: 'system',
+        kind: 'agent-image-path-only',
+        createdAt: Date.now(),
+        target: { kind: 'conversation', conversationType: 'agent', conversationId: sessionId, messageId }
+      })
+    } catch (error) {
+      logger.warn('Failed to publish attachment warning', { error, messageId })
+    }
+  }
+
+  private async submit(input: AgentRuntimeCommand, text: string, images?: ImageContent[]) {
     const submitted = (async () => {
       const handle = this.handle
       const send = handle?.durable.submitTurn
@@ -564,7 +648,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         text,
         parts: input.message.data.parts
       })
-      return send(draft)
+      return send({ ...draft, images })
     })()
     this.admission = submitted.catch(() => undefined)
     const result = await submitted
@@ -1071,6 +1155,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   async interrupt(): Promise<void> {
     this.stopGeneration++
+    this.busyInputs = new Sequencer()
     // The stop must name the turn of a submission that is still being admitted.
     await this.admission
     const ended = this.sending ? (this.runEnded ??= Promise.withResolvers<void>()).promise : undefined

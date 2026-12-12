@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Imagem carregada",
   "agent.import.missing_file": "Anexo indisponível na exportação: {{name}}",
   "agent.session.attachment.audio_unsupported": "Este agente não suporta entrada de áudio. Remova o áudio ou escolha outro agente.",
+  "agent.session.attachment.image_path_only": "Para estas imagens, só foram enviados os caminhos dos ficheiros.",
   "agent.session.attachment.image_unsupported": "Este agente não suporta imagens. Remova a imagem ou escolha outro agente.",
   "agent.session.attachment.unavailable": "Não é possível ler o anexo: {{name}}. Anexe novamente o ficheiro.",
   "agent.session.claude.runtime_unavailable": "O Claude Agent ainda não está pronto. Aguarde a conclusão da transferência ou tente novamente.",

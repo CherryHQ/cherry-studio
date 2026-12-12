@@ -45,6 +45,7 @@
   "agent.config_tool.value.uploaded_image": "Image importée",
   "agent.import.missing_file": "Pièce jointe absente de l’export : {{name}}",
   "agent.session.attachment.audio_unsupported": "Cet agent ne prend pas en charge les entrées audio. Supprimez le fichier audio ou choisissez un autre agent.",
+  "agent.session.attachment.image_path_only": "Seuls les chemins de fichiers ont été transmis pour ces images.",
   "agent.session.attachment.image_unsupported": "Cet agent ne prend pas en charge les images. Retirez l’image ou choisissez un autre agent.",
   "agent.session.attachment.unavailable": "Impossible de lire la pièce jointe : {{name}}. Veuillez joindre à nouveau le fichier.",
   "agent.session.claude.runtime_unavailable": "Claude Agent n’est pas prêt. Attendez la fin du téléchargement ou réessayez.",

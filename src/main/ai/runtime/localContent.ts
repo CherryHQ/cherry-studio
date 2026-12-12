@@ -135,7 +135,7 @@ async function verifyLocalFile(filePath: string): Promise<string | undefined> {
 // later. Retry the inline briefly before giving up.
 const INLINE_RETRY_DELAYS_MS = [150, 300, 600]
 
-async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: string; data: string } | null> {
+export async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: string; data: string } | null> {
   for (let attempt = 0; ; attempt++) {
     const materialized = await materializeNativeFilePart(part)
     const parsed = materialized?.url ? parseDataUrl(materialized.url) : null
