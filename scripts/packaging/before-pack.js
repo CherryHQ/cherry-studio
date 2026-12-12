@@ -1,7 +1,7 @@
 const { createHash } = require('node:crypto')
 const { Arch } = require('electron-builder')
 const { rebuild } = require('@electron/rebuild')
-const { execSync } = require('child_process')
+const { execFileSync, execSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 const { parse } = require('yaml')
@@ -242,6 +242,22 @@ function prepareSystemSpeechHelper(
 }
 exports.prepareSystemSpeechHelper = prepareSystemSpeechHelper
 
+function stripMacMiseSymbols(projectDir, arch) {
+  const binaryPath = path.join(projectDir, 'resources', 'binaries', `darwin-${arch}`, 'mise')
+  const temporaryDir = fs.mkdtempSync(path.join(projectDir, '.mise-'))
+  const strippedPath = path.join(temporaryDir, 'mise')
+  try {
+    // Replace the bundled path atomically because it can still be a hard link to the dev cache.
+    execFileSync('xcrun', ['strip', '-x', '-o', strippedPath, binaryPath], { stdio: 'inherit' })
+    // Apple silicon requires a valid binary signature even when the app is unsigned.
+    execFileSync('codesign', ['--force', '--sign', '-', strippedPath], { stdio: 'inherit' })
+    fs.renameSync(strippedPath, binaryPath)
+  } finally {
+    fs.rmSync(temporaryDir, { recursive: true, force: true })
+  }
+}
+exports.stripMacMiseSymbols = stripMacMiseSymbols
+
 const CURSOR_SDK_NATIVE_PACKAGES = [
   '@cursor/sdk-darwin-arm64',
   '@cursor/sdk-darwin-x64',
@@ -249,6 +265,14 @@ const CURSOR_SDK_NATIVE_PACKAGES = [
   '@cursor/sdk-linux-x64',
   '@cursor/sdk-win32-x64'
 ]
+
+// Each MXC architecture directory contains binaries for multiple operating systems.
+const MXC_BIN_DIR = '**/node_modules/@microsoft/mxc-sdk/bin'
+const MXC_PLATFORM_BINARIES = {
+  darwin: '{libmxc_ffi.dylib,mxc-exec-mac}',
+  linux: '{libmxc_ffi.so,lxc-exec}',
+  win32: '{*.dll,*.exe,mxc-wslc-gateway.tar}'
+}
 
 const getNativeModuleFilters = (platform, arch) => {
   const keptPackages = keepPackages(platform, arch)
@@ -262,6 +286,11 @@ const getNativeModuleFilters = (platform, arch) => {
     `!**/node_modules/better-sqlite3/prebuilds/!(${platform}-${arch}.node)`,
     `!**/node_modules/selection-hook/prebuilds/!(${platform}-${arch})/**`,
     `!**/node_modules/node-pty/prebuilds/!(${platform}-${arch})/**`,
+    `!${MXC_BIN_DIR}/!(${arch})/**`,
+    ...Object.entries(MXC_PLATFORM_BINARIES)
+      .filter(([target]) => target !== platform)
+      .map(([, binaries]) => `!${MXC_BIN_DIR}/${arch}/${binaries}`),
+    `!${MXC_BIN_DIR}/${arch}/{unix-test-proxy,wxc-test-proxy.exe}`,
     `!**/node_modules/@earendil-works/pi-tui/native/!(${platform})/**`,
     `!**/node_modules/@earendil-works/pi-tui/native/${platform}/prebuilds/!(${platform}-${arch})/**`
   ]
@@ -286,6 +315,7 @@ exports.default = async function (context) {
   })
   // Fail the build rather than ship a half-empty resources/binaries/<platform>.
   require('../download-binaries').verifyBundledBinaries(platform, arch)
+  if (platform === 'darwin') stripMacMiseSymbols(context.packager.projectDir, arch)
 
   const excludePackages = async (packagesToExclude) => {
     // 从项目根目录的 electron-builder.yml 读取 files 配置，避免多次覆盖配置导致出错

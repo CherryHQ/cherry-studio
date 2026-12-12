@@ -216,15 +216,16 @@ const rendererOutDir =
     ? resolve(process.env.CHERRY_BUILD_OUT_DIR)
     : undefined
 
+// Build the windows that share document previews in the same module graph.
 const RENDERER_MAIN_INPUTS = {
   index: resolve(__dirname, 'src/renderer/windows/main/index.html'),
-  subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html')
+  subWindow: resolve(__dirname, 'src/renderer/windows/subWindow/index.html'),
+  quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
+  selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
+  selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html')
 }
 const RENDERER_AUX_INPUTS = {
-  quickAssistant: resolve(__dirname, 'src/renderer/windows/quickAssistant/index.html'),
   selectionToolbar: resolve(__dirname, 'src/renderer/windows/selection/toolbar/index.html'),
-  selectionAction: resolve(__dirname, 'src/renderer/windows/selection/action/index.html'),
-  selectionAgent: resolve(__dirname, 'src/renderer/windows/selection/agent/index.html'),
   selectionCapsule: resolve(__dirname, 'src/renderer/windows/selection/capsule/index.html'),
   databaseUpgrade: resolve(__dirname, 'src/renderer/windows/databaseUpgrade/index.html'),
   legacyUpgrade: resolve(__dirname, 'src/renderer/windows/legacyUpgrade/index.html'),

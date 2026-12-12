@@ -20,6 +20,7 @@ protocols:
 files:
   - "**/*"
   - "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**" # ClaudeCodeBinaryService downloads the native runtime on demand
+  - "!**/node_modules/@cursor/sdk/dist/bundled/**" # Electron uses the Node exports.
   - "!**/{.vscode,.yarn,.yarn-lock,.github,.cursorrules,.prettierrc}"
   - "!electron.vite.config.{js,ts,mjs,cjs}}"
   - "!electron.vite.pi.config.ts"
@@ -36,6 +37,7 @@ files:
   - "!**/{.editorconfig,.jekyll-metadata}"
   - "!src"
   - "!native"
+  - "!migrations/sqlite-drizzle/**" # The packaged migration reader uses extraResources.
   - "!config"
   - "!patches"
   - "!**/node_modules/**/*.cpp"
@@ -113,6 +115,9 @@ extraResources:
     to: "voice-audio/NOTICE.txt"
   - from: "migrations/sqlite-drizzle"
     to: "migrations/sqlite-drizzle"
+    filter:
+      - "*.sql"
+      - "meta/_journal.json"
   - from: "packages/provider-registry/data"
     to: "provider-registry"
   - from: "node_modules/pdfjs-dist/cmaps"

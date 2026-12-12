@@ -11,17 +11,49 @@ const projectRoot = path.resolve(import.meta.dirname, '../..')
 const require = createRequire(import.meta.url)
 const builderRequire = createRequire(require.resolve('electron-builder'))
 const { FileMatcher } = builderRequire('app-builder-lib/out/fileMatcher')
-const config = parse(readFileSync(path.join(projectRoot, 'electron-builder.yml'), 'utf8')) as { files: string[] }
+const config = parse(readFileSync(path.join(projectRoot, 'electron-builder.yml'), 'utf8')) as {
+  files: string[]
+  extraResources: { from: string; to: string; filter?: string[] }[]
+}
 const fileStat = statSync(path.join(projectRoot, 'package.json'))
 
-function includesFile(filename: string, patterns = config.files): boolean {
-  return new FileMatcher(projectRoot, projectRoot, (value: string) => value, patterns).createFilter()(
-    path.join(projectRoot, filename),
+function includesFile(filename: string, patterns = config.files, source = projectRoot): boolean {
+  return new FileMatcher(source, source, (value: string) => value, patterns).createFilter()(
+    path.join(source, filename),
     fileStat
   )
 }
 
 describe('packaged dependency contents', () => {
+  it.each(['node_modules', 'node_modules/consumer/node_modules'])(
+    'excludes the Cursor Bun build under %s while preserving the Node entries',
+    (modules) => {
+      const root = `${modules}/@cursor/sdk`
+      for (const file of ['index.js', 'sqlite.js']) {
+        expect(includesFile(`${root}/dist/bundled/${file}`)).toBe(false)
+        expect(includesFile(`${root}/dist/cjs/${file}`)).toBe(true)
+        expect(includesFile(`${root}/dist/esm/${file}`)).toBe(true)
+      }
+      expect(includesFile(`${root}/package.json`)).toBe(true)
+    }
+  )
+
+  it('ships the complete SQLite migration chain once, without schema snapshots', () => {
+    const migrationPath = 'migrations/sqlite-drizzle'
+    const resource = config.extraResources.find(({ to }) => to === migrationPath)!
+    const source = path.join(projectRoot, resource.from)
+    const journalPath = 'meta/_journal.json'
+    const journal = JSON.parse(readFileSync(path.join(source, journalPath), 'utf8')) as {
+      entries: { tag: string }[]
+    }
+
+    for (const file of [journalPath, ...journal.entries.map(({ tag }) => `${tag}.sql`)]) {
+      expect(includesFile(`${migrationPath}/${file}`), file).toBe(false)
+      expect(includesFile(file, resource.filter ?? ['**/*'], source), file).toBe(true)
+    }
+    expect(includesFile('meta/0000_snapshot.json', resource.filter ?? ['**/*'], source)).toBe(false)
+  })
+
   it.each(['node_modules', 'node_modules/consumer/node_modules'])(
     'excludes on-demand Claude binaries under %s while preserving the SDK',
     (modules) => {
@@ -75,6 +107,48 @@ describe('packaged dependency contents', () => {
                 : matchesTarget
             expect(includesFile(cursorFile, patterns), cursorFile).toBe(expectedCursor)
           }
+        }
+      }
+    }
+  })
+
+  it.each([
+    ['darwin', 'arm64'],
+    ['darwin', 'x64'],
+    ['linux', 'arm64'],
+    ['linux', 'x64'],
+    ['win32', 'arm64'],
+    ['win32', 'x64']
+  ])('filters MXC payloads for %s %s, including nested dependencies', (platform, arch) => {
+    const patterns = [...config.files, ...getNativeModuleFilters(platform, arch)]
+    const nativeFiles = {
+      darwin: ['libmxc_ffi.dylib', 'mxc-exec-mac'],
+      linux: ['libmxc_ffi.so', 'lxc-exec'],
+      win32: [
+        'mxc_ffi.dll',
+        'wxc-exec.exe',
+        'wxc-windows-sandbox-daemon.exe',
+        'wxc-windows-sandbox-guest.exe',
+        'wxc-wslc-daemon.exe',
+        'wslcsdk.dll',
+        'mxc-wslc-gateway.tar'
+      ]
+    }
+    for (const modules of ['node_modules', 'node_modules/consumer/node_modules']) {
+      const root = `${modules}/@microsoft/mxc-sdk`
+      for (const entry of ['package.json', 'dist/v1/index.js', 'dist/bwrap-probe-helper.js']) {
+        expect(includesFile(`${root}/${entry}`, patterns), entry).toBe(true)
+      }
+      for (const targetArch of ['arm64', 'x64']) {
+        for (const [targetPlatform, files] of Object.entries(nativeFiles)) {
+          for (const entry of files) {
+            const file = `${root}/bin/${targetArch}/${entry}`
+            expect(includesFile(file, patterns), file).toBe(targetPlatform === platform && targetArch === arch)
+          }
+        }
+        for (const entry of ['unix-test-proxy', 'wxc-test-proxy.exe']) {
+          const file = `${root}/bin/${targetArch}/${entry}`
+          expect(includesFile(file, patterns), file).toBe(false)
         }
       }
     }
