@@ -318,9 +318,7 @@ export function useTopicMutations() {
   })
   const { trigger: moveTrigger } = useMutation('POST', '/topics/:id/move')
   const { trigger: deleteTrigger, isLoading: isDeleting } = useMutation('DELETE', '/topics/:id')
-  const { trigger: restoreTrigger } = useMutation('POST', '/topics/:id/restore', {
-    refresh: ({ args }) => ['/topics', `/topics/${args!.params.id}`]
-  })
+  const { trigger: restoreTrigger } = useMutation('POST', '/topics/:id/restore')
 
   const refreshTopics = useCallback(() => invalidate('/topics'), [invalidate])
 
@@ -398,10 +396,16 @@ export function useTopicMutations() {
   const restoreTopic = useCallback(
     async (topicId: string): Promise<Topic> => {
       const topic = await restoreTrigger({ params: { id: topicId } })
+      try {
+        await writeCache(`/topics/${topicId}`, topic)
+        await refreshTopics()
+      } catch (error) {
+        logger.warn('Failed to refresh after restoring topic', { id: topicId, error })
+      }
       logger.info('Restored topic', { id: topicId })
       return topic
     },
-    [restoreTrigger]
+    [refreshTopics, restoreTrigger, writeCache]
   )
 
   const deleteTopics = useCallback(
