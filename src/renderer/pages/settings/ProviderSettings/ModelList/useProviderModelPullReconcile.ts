@@ -128,10 +128,10 @@ export function useProviderModelPullReconcile(providerId: string) {
     setHasLoadedCompleteRemoteModels(false)
     setLoadErrorMessage(null)
     try {
-      const { models, skippedModels = [] } = await fetchResolvedProviderModels(providerId)
+      const { models: remoteModels, skippedModels = [] } = await fetchResolvedProviderModels(providerId)
       if (!isLatestLoad()) return null
 
-      const fetched = models.filter((model) => model.name?.trim())
+      const fetched = remoteModels.filter((model) => model.name?.trim())
       if (skippedModels.length > 0) {
         toast.warning({
           title: t('settings.models.manage.models_not_listed', { count: skippedModels.length }),

@@ -9,6 +9,7 @@ import {
   isGenerateAudioModel,
   isGenerateImageModel,
   isGenerateVideoModel,
+  isRealtimeModel,
   isSpeechToTextModel,
   isTextToSpeechModel
 } from '@shared/utils/model'
@@ -164,7 +165,12 @@ export function getModelHealthCheckSkipReason(model: Model): ModelHealthCheckSki
     }
   }
 
-  if (model.supportsChat === false || isTextToSpeechModel(model) || isSpeechToTextModel(model)) {
+  if (
+    model.supportsChat === false ||
+    isTextToSpeechModel(model) ||
+    isSpeechToTextModel(model) ||
+    isRealtimeModel(model)
+  ) {
     return { kind: 'unsupported_probe' }
   }
 

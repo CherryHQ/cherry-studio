@@ -18,6 +18,7 @@ import p_dashscope from './dashscope'
 import p_deepseek from './deepseek'
 import p_dmxapi from './dmxapi'
 import p_doubao from './doubao'
+import p_elevenlabs from './elevenlabs'
 import p_fireworks from './fireworks'
 import p_gateway from './gateway'
 import p_gemini from './gemini'
@@ -64,6 +65,7 @@ import p_tokendance from './tokendance'
 import p_tokenhub from './tokenhub'
 import type { Provider } from './types'
 import p_vertexai from './vertexai'
+import p_volcengine_speech from './volcengine-speech'
 import p_voyageai from './voyageai'
 import p_xirang from './xirang'
 import p_zai from './zai'
@@ -115,6 +117,8 @@ export const PROVIDERS: Provider[] = [
   p_stepfun,
   p_doubao,
   p_minimax,
+  p_elevenlabs,
+  p_volcengine_speech,
   p_groq,
   p_together,
   p_fireworks,

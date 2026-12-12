@@ -17168,6 +17168,42 @@
       "providerId": "doubao"
     },
     {
+      "apiModelId": "eleven_flash_v2_5",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "eleven-flash-v2-5",
+      "name": "Eleven Flash v2.5",
+      "outputModalities": ["audio"],
+      "providerId": "elevenlabs"
+    },
+    {
+      "apiModelId": "eleven_multilingual_v2",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "eleven-multilingual-v2",
+      "name": "Eleven Multilingual v2",
+      "outputModalities": ["audio"],
+      "providerId": "elevenlabs"
+    },
+    {
+      "apiModelId": "eleven_turbo_v2_5",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "eleven-turbo-v2-5",
+      "name": "Eleven Turbo v2.5",
+      "outputModalities": ["audio"],
+      "providerId": "elevenlabs"
+    },
+    {
       "apiModelId": "accounts/fireworks/routers/deepseek-flash-latest",
       "limits": {
         "contextWindow": 1000000,
@@ -27815,6 +27851,54 @@
       }
     },
     {
+      "apiModelId": "speech-2.6-hd",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "speech-2-6-hd",
+      "name": "MiniMax Speech 2.6 HD",
+      "outputModalities": ["audio"],
+      "providerId": "minimax"
+    },
+    {
+      "apiModelId": "speech-2.6-turbo",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "speech-2-6-turbo",
+      "name": "MiniMax Speech 2.6 Turbo",
+      "outputModalities": ["audio"],
+      "providerId": "minimax"
+    },
+    {
+      "apiModelId": "speech-2.8-hd",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "speech-2-8-hd",
+      "name": "MiniMax Speech 2.8 HD",
+      "outputModalities": ["audio"],
+      "providerId": "minimax"
+    },
+    {
+      "apiModelId": "speech-2.8-turbo",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "speech-2-8-turbo",
+      "name": "MiniMax Speech 2.8 Turbo",
+      "outputModalities": ["audio"],
+      "providerId": "minimax"
+    },
+    {
       "imageGeneration": {
         "modes": {
           "edit": {
@@ -28122,6 +28206,54 @@
           }
         }
       }
+    },
+    {
+      "apiModelId": "speech-2.6-hd",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "speech-2-6-hd",
+      "name": "MiniMax Speech 2.6 HD",
+      "outputModalities": ["audio"],
+      "providerId": "minimax-global"
+    },
+    {
+      "apiModelId": "speech-2.6-turbo",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "speech-2-6-turbo",
+      "name": "MiniMax Speech 2.6 Turbo",
+      "outputModalities": ["audio"],
+      "providerId": "minimax-global"
+    },
+    {
+      "apiModelId": "speech-2.8-hd",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "speech-2-8-hd",
+      "name": "MiniMax Speech 2.8 HD",
+      "outputModalities": ["audio"],
+      "providerId": "minimax-global"
+    },
+    {
+      "apiModelId": "speech-2.8-turbo",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "speech-2-8-turbo",
+      "name": "MiniMax Speech 2.8 Turbo",
+      "outputModalities": ["audio"],
+      "providerId": "minimax-global"
     },
     {
       "apiModelId": "ZhipuAI/GLM-4.5",
@@ -58771,6 +58903,40 @@
       "providerId": "vertexai"
     },
     {
+      "capabilities": {
+        "add": ["realtime"]
+      },
+      "inputModalities": ["text", "audio"],
+      "modelId": "doubao-realtime",
+      "name": "Doubao Realtime Voice",
+      "outputModalities": ["text", "audio"],
+      "providerId": "volcengine-speech"
+    },
+    {
+      "apiModelId": "seed-tts-1.1",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "seed-tts-1-1",
+      "name": "Doubao Seed TTS 1.1",
+      "outputModalities": ["audio"],
+      "providerId": "volcengine-speech"
+    },
+    {
+      "apiModelId": "seed-tts-2.0",
+      "capabilities": {
+        "add": ["audio-generation"]
+      },
+      "endpointTypes": ["openai-text-to-speech"],
+      "inputModalities": ["text"],
+      "modelId": "seed-tts-2-0",
+      "name": "Doubao Seed TTS 2.0",
+      "outputModalities": ["audio"],
+      "providerId": "volcengine-speech"
+    },
+    {
       "modelId": "rerank-1",
       "providerId": "voyageai"
     },
@@ -59407,5 +59573,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "02d461283a8596ae"
+  "version": "af81ac6c040e5c8e"
 }

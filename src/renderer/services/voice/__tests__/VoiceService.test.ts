@@ -54,6 +54,19 @@ function emitVoiceEvent(event: any): void {
 }
 
 describe('VoiceService state ownership', () => {
+  it.each(['zh-CN', ''])(
+    'does not coerce cloud auto-detection to a local or interface locale (%s)',
+    async (language) => {
+      const modelId = 'openai::whisper-1'
+      const service = new VoiceService({
+        ipc: { request, on },
+        ownerWindow,
+        readTranscriptionPreferences: async () => ({ modelId, language })
+      })
+      await expect(service.readTranscriptionPreferenceInput()).resolves.toEqual({ modelId })
+    }
+  )
+
   it.each(['off', ' off '])('decodes %s as disabled without resolving Automatic or sending IPC', async (modelId) => {
     const readTranscriptionPreferences = vi.fn(async () => ({ modelId, language: 'en-US' }))
     const service = new VoiceService({ ipc: { request, on }, ownerWindow, readTranscriptionPreferences })
@@ -228,6 +241,49 @@ describe('VoiceService state ownership', () => {
       })
     })
     await expect(service.resolveSpeechPreferences()).rejects.toMatchObject({ reason: 'voice_unavailable' })
+  })
+
+  it('retains explicit cloud voice preferences and uses batch recognition from Main capabilities', async () => {
+    const speechModelId = 'elevenlabs::eleven_flash_v2_5'
+    const transcriptionModelId = 'openai::whisper-1'
+    const service = new VoiceService({
+      ipc: { request, on },
+      ownerWindow,
+      readSpeechPreferences: async () => ({
+        modelId: speechModelId,
+        voice: 'custom-voice',
+        language: 'en-US',
+        speed: 1
+      }),
+      readTranscriptionPreferences: async () => ({ modelId: transcriptionModelId, language: 'en-US' })
+    })
+    request
+      .mockResolvedValueOnce({
+        modelId: speechModelId,
+        voice: 'custom-voice',
+        language: 'en-US',
+        speed: 1,
+        status: { status: 'ready' }
+      })
+      .mockResolvedValueOnce({
+        modelId: transcriptionModelId,
+        capabilities: { transcription: [{ input: 'audio', output: 'final' }] },
+        status: { status: 'ready' }
+      })
+    await expect(service.resolveSpeechPreferences()).resolves.toMatchObject({
+      modelId: speechModelId,
+      voice: 'custom-voice'
+    })
+    await expect(service.resolveTranscriptionPreferences()).resolves.toMatchObject({
+      modelId: transcriptionModelId,
+      streaming: false
+    })
+    expect(request).toHaveBeenCalledWith(
+      'ai.voice.transcription.resolve',
+      expect.objectContaining({
+        modelId: transcriptionModelId
+      })
+    )
   })
 
   it('rejects unknown explicit model identities', async () => {

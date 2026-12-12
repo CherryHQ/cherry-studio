@@ -9,14 +9,27 @@ import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhas
 import { isAppRendererUrl } from '@main/core/security/validateSender'
 import { WindowType } from '@main/core/window/types'
 import { MediaKind } from '@main/services/mediaProtocol'
-import type { LocalTranscriptionModelId, LocalSpeechModelId } from '@shared/ai/localVoice'
-import { type LocalVoiceModelId, type VoiceSessionSource, type VoiceSessionTrigger } from '@shared/ai/localVoice'
+import type { LocalTranscriptionModelId } from '@shared/ai/localVoice'
+import {
+  DEFAULT_SPEECH_SPEED,
+  type LocalVoiceModelId,
+  type VoiceSessionSource,
+  type VoiceSessionTrigger
+} from '@shared/ai/localVoice'
 import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
 import type { FileEntryId, InternalFileEntry } from '@shared/data/types/file'
+import type { Model } from '@shared/data/types/model'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 import type { VoiceSessionCommand, VoiceSessionPhase, VoiceSessionState } from '@shared/ipc/schemas/voice'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
 
+import {
+  getCloudVoiceStatus,
+  isCloudVoiceModelId,
+  listCloudVoices,
+  resolveCloudSpeechConfiguration,
+  resolveCloudTranscriptionConfiguration
+} from './cloudAdapters'
 import { startSpeech, startTranscription } from './execution'
 import type { VoiceExecution } from './executionTypes'
 import {
@@ -28,7 +41,7 @@ import {
   resolveSpeechConfiguration,
   getVoiceAdapterId,
   resolveTranscriptionRequest,
-  resolveSpeechRequest,
+  resolveSpeechRequest as resolveLocalSpeechRequest,
   downloadVoiceModel,
   cancelVoiceModelDownload,
   removeVoiceModel,
@@ -56,6 +69,19 @@ import { VoiceTextInput } from './VoiceTextInput'
 
 const logger = loggerService.withContext('VoiceSessionService')
 const PLAYBACK_CONFIRMATION_TIMEOUT_MS = 15_000
+
+function resolveSpeechRequest(input: InputFor<'ai.voice.speech.resolve'>) {
+  const { modelId, voice, language, speed = DEFAULT_SPEECH_SPEED } = input
+  if (modelId && isCloudVoiceModelId(modelId)) return { modelId, options: { voice, language, speed } }
+  return resolveLocalSpeechRequest(input)
+}
+
+async function resolveSpeechSelection(input: InputFor<'ai.voice.speech.resolve'>, signal: AbortSignal) {
+  if (input.modelId && isCloudVoiceModelId(input.modelId)) {
+    return resolveCloudSpeechConfiguration({ ...input, modelId: input.modelId })
+  }
+  return resolveSpeechConfiguration(input, signal)
+}
 
 type VoiceWebContents = Pick<WebContents, 'id' | 'isDestroyed' | 'on' | 'once' | 'removeListener'>
 
@@ -88,7 +114,7 @@ type Session = {
   execution?: VoiceExecution
   operation?: VoiceOperation
   speechPlan?: ReturnType<typeof resolveSpeechRequest>
-  selectedModel?: LocalVoiceModelId
+  selectedModel?: Model['id']
   resolvedAdapter?: string
   terminalStatus?: 'completed' | 'failed' | 'aborted'
   cleanup?: Promise<void>
@@ -169,11 +195,16 @@ export class VoiceSessionService extends BaseService {
   }
 
   resolveTranscription(owner: VoiceOwner, input: InputFor<'ai.voice.transcription.resolve'>) {
-    return this.inspect(owner, (signal) => resolveTranscriptionConfiguration(input, signal))
+    return this.inspect(owner, async (signal) => {
+      if (input.modelId && isCloudVoiceModelId(input.modelId)) {
+        return resolveCloudTranscriptionConfiguration({ ...input, modelId: input.modelId })
+      }
+      return resolveTranscriptionConfiguration(input, signal)
+    })
   }
 
   resolveSpeech(owner: VoiceOwner, input: InputFor<'ai.voice.speech.resolve'>) {
-    return this.inspect(owner, (signal) => resolveSpeechConfiguration(input, signal))
+    return this.inspect(owner, (signal) => resolveSpeechSelection(input, signal))
   }
 
   describeModel(modelId: string) {
@@ -204,18 +235,23 @@ export class VoiceSessionService extends BaseService {
   }
 
   status(owner: VoiceOwner, input: InputFor<'ai.voice.model.status'>) {
-    return this.inspect(owner, (signal) => getLocalVoiceStatus(input.modelId, input, signal))
+    return this.inspect(owner, async (signal) =>
+      isCloudVoiceModelId(input.modelId)
+        ? getCloudVoiceStatus(input.modelId)
+        : getLocalVoiceStatus(input.modelId, input, signal)
+    )
   }
 
-  voices(owner: VoiceOwner, modelId: LocalSpeechModelId) {
-    return this.inspect(owner, async (signal) =>
-      (await listLocalVoices(modelId, signal)).map(({ id, name, locale, languages }) => ({
+  voices(owner: VoiceOwner, modelId: Model['id']) {
+    return this.inspect(owner, async (signal) => {
+      if (isCloudVoiceModelId(modelId)) return listCloudVoices(modelId, signal)
+      return (await listLocalVoices(modelId, signal)).map(({ id, name, locale, languages }) => ({
         id,
         name,
         language: locale,
         ...(languages && { languages: [...languages] })
       }))
-    )
+    })
   }
 
   async startRecording(owner: VoiceOwner, input: InputFor<'ai.voice.recording.start'>): Promise<VoiceSessionState> {
@@ -279,6 +315,7 @@ export class VoiceSessionService extends BaseService {
     const session = this.requireLeaseSession(owner, input.sessionId)
     if (session.kind !== 'recording' || session.phase !== 'recording' || session.inputStream)
       throw new VoiceRuntimeError('invalid_request')
+    if (isCloudVoiceModelId(input.modelId)) throw new VoiceRuntimeError('unsupported')
     const { modelId, options } = resolveTranscriptionRequest(input)
     try {
       const result = await this.run(
@@ -372,7 +409,13 @@ export class VoiceSessionService extends BaseService {
     const {
       modelId,
       options: { language }
-    } = resolveTranscriptionRequest(input)
+    } =
+      input.modelId && isCloudVoiceModelId(input.modelId)
+        ? {
+            modelId: input.modelId,
+            options: { language: input.language && 'locale' in input.language ? input.language.locale : undefined }
+          }
+        : resolveTranscriptionRequest(input)
     const result = await this.run(
       session,
       input.requestId,
@@ -396,7 +439,11 @@ export class VoiceSessionService extends BaseService {
         const execution = startTranscription(
           {
             modelId,
-            input: { kind: TranscriptionInputKind.Audio, audio: audio.content },
+            input: {
+              kind: TranscriptionInputKind.Audio,
+              audio: audio.content,
+              ...(isCloudVoiceModelId(modelId) && { mimeType: 'audio/webm' })
+            },
             output: TranscriptionOutputKind.Final,
             options: { language }
           },
@@ -486,10 +533,11 @@ export class VoiceSessionService extends BaseService {
       const ready = Promise.withResolvers<OutputFor<'ai.speech.generate'>>()
       const inputKind = input.textStream ? SpeechInputKind.TextStream : SpeechInputKind.Text
       const streaming =
-        (input.preferStream || input.textStream) &&
-        describeVoiceModel(modelId).model?.voiceCapabilities.speech?.some(
-          (operation) => operation.input === inputKind && operation.output === SpeechOutputKind.PcmStream
-        )
+        isCloudVoiceModelId(modelId) ||
+        ((input.preferStream || input.textStream) &&
+          describeVoiceModel(modelId).model?.voiceCapabilities.speech?.some(
+            (operation) => operation.input === inputKind && operation.output === SpeechOutputKind.PcmStream
+          ))
       if (input.textStream && (!streaming || input.remainingText?.length || input.retryAttemptId !== undefined))
         throw new VoiceRuntimeError('unsupported')
       const work = this.run(
@@ -1054,7 +1102,7 @@ export class VoiceSessionService extends BaseService {
   private async run<T>(
     session: Session,
     requestId: string,
-    modelId: LocalVoiceModelId,
+    modelId: Model['id'],
     operation: VoiceOperation,
     work: (signal: AbortSignal) => Promise<T>,
     options: {
@@ -1072,7 +1120,7 @@ export class VoiceSessionService extends BaseService {
     if (this.active || this.inspections.size || session.pending.size) throw new VoiceRuntimeError('busy')
     if (session.requestId === requestId && session.operation !== undefined)
       throw new VoiceRuntimeError('invalid_request')
-    const adapterId = getVoiceAdapterId(modelId)
+    const adapterId = isCloudVoiceModelId(modelId) ? 'cloud' : getVoiceAdapterId(modelId)
     const controller = new AbortController()
     const active: ActiveOperation = { session, requestId, controller }
     this.active = active
@@ -1265,7 +1313,7 @@ export class VoiceSessionService extends BaseService {
     const powerEpoch = this.powerEpoch
     const configuration = this.track(
       session,
-      resolveSpeechConfiguration(
+      resolveSpeechSelection(
         {
           ...(input.modelId && { modelId: input.modelId }),
           ...(input.voice && { voice: input.voice }),

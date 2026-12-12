@@ -18,10 +18,17 @@ import {
   WINDOWS_ASR_MODEL_ID,
   WINDOWS_TTS_MODEL_ID
 } from '@shared/ai/localVoice'
-import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
+import {
+  isCloudVoiceModelId,
+  SpeechInputKind,
+  SpeechOutputKind,
+  TranscriptionInputKind,
+  TranscriptionOutputKind
+} from '@shared/ai/voice'
 import type { SpeechStreamEvent, TranscriptionStreamEvent } from '@shared/ai/voice'
 import { LOCAL_MODEL_DOWNLOAD_RESULTS } from '@shared/data/presets/localModel'
 import { FileEntryIdSchema, InternalEntrySchema } from '@shared/data/types/file'
+import type { UniqueModelId } from '@shared/data/types/model'
 import { voiceErrorCodes } from '@shared/ipc/errors/voice'
 
 import { defineRoute } from '../define'
@@ -62,10 +69,14 @@ const sourceEntityId = z
 const sessionAdmission = request.extend({ sourceEntityId: sourceEntityId.optional() })
 const abort = session.extend({ requestId: z.uuid() })
 const modelId = z.enum(LOCAL_VOICE_MODEL_IDS)
-const asrModelId = z.enum([APPLE_ASR_MODEL_ID, WINDOWS_ASR_MODEL_ID, FUNASR_MODEL_ID, QWEN3_ASR_MODEL_ID])
+const cloudModelId = z.custom<UniqueModelId>((value) => typeof value === 'string' && isCloudVoiceModelId(value))
+const localAsrModelId = z.enum([APPLE_ASR_MODEL_ID, WINDOWS_ASR_MODEL_ID, FUNASR_MODEL_ID, QWEN3_ASR_MODEL_ID])
+const localSpeechModelId = z.enum([APPLE_TTS_MODEL_ID, WINDOWS_TTS_MODEL_ID, QWEN3_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID])
+const asrModelId = z.union([localAsrModelId, cloudModelId])
+const speechModelId = z.union([localSpeechModelId, cloudModelId])
 const speechInput = sessionAdmission
   .extend({
-    modelId: z.enum([APPLE_TTS_MODEL_ID, WINDOWS_TTS_MODEL_ID, QWEN3_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID]).optional(),
+    modelId: speechModelId.optional(),
     text: z.string().trim().min(1).max(10_000),
     preferStream: z.boolean().optional(),
     textStream: z.literal(true).optional(),
@@ -168,7 +179,6 @@ const voiceStatus = z.strictObject({
     .enum(Object.keys(voiceErrorCodes) as [keyof typeof voiceErrorCodes, ...Array<keyof typeof voiceErrorCodes>])
     .optional()
 })
-const speechModelId = z.enum([APPLE_TTS_MODEL_ID, WINDOWS_TTS_MODEL_ID, QWEN3_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID])
 
 export const voiceRequestSchemas = {
   'ai.voice.resources.open_settings': defineRoute({ input: z.void(), output: z.void() }),
@@ -321,8 +331,8 @@ export const voiceRequestSchemas = {
     input: z.void(),
     output: z.object({
       models: z.array(voiceModelDescriptor).readonly(),
-      defaultAsrModelId: asrModelId.optional(),
-      defaultSpeechModelId: speechModelId.optional()
+      defaultAsrModelId: localAsrModelId.optional(),
+      defaultSpeechModelId: localSpeechModelId.optional()
     })
   }),
   'ai.voice.model.describe': defineRoute({
@@ -345,11 +355,15 @@ export const voiceRequestSchemas = {
     output: z.strictObject({ removed: z.boolean() })
   }),
   'ai.transcription.locales.list': defineRoute({
-    input: z.strictObject({ modelId: asrModelId }),
+    input: z.strictObject({ modelId: localAsrModelId }),
     output: z.strictObject({ supported: z.array(localeTag), installed: z.array(localeTag) })
   }),
   'ai.voice.model.status': defineRoute({
-    input: z.strictObject({ modelId, language, voice: z.string().min(1).max(256).optional() }),
+    input: z.strictObject({
+      modelId: z.union([modelId, cloudModelId]),
+      language,
+      voice: z.string().min(1).max(256).optional()
+    }),
     output: z.strictObject({
       status: z.enum(['unsupported', 'not_installed', 'installing', 'ready', 'failed']),
       percent: z.number().min(0).max(100).optional(),
@@ -371,7 +385,7 @@ export const voiceRequestSchemas = {
   }),
   'ai.transcription.asset.install': defineRoute({
     input: request.extend({
-      modelId: asrModelId,
+      modelId: localAsrModelId,
       language: languageTag
     }),
     output: z.void()

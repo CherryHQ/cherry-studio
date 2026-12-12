@@ -74,6 +74,7 @@ import {
   isFunctionCallingModel,
   isGenerateImageModel,
   isNonChatModel,
+  isRealtimeModel,
   isRerankModel
 } from '@shared/utils/model'
 import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
@@ -1862,7 +1863,7 @@ export class AiService extends BaseService {
       // Cherry Cloud has no model-list API; availability is the account's entitlement set.
       supportsModelListing: provider.modelListSource !== 'registry' && !isManagedCherryCloudModel(provider.id),
       isExternalCli: isExternalCliProvider(provider),
-      supportsChat: model.supportsChat !== false && (chatPrimary || !isNonChatModel(model)),
+      supportsChat: model.supportsChat !== false && !isRealtimeModel(model) && (chatPrimary || !isNonChatModel(model)),
       listModels: async (signal: AbortSignal) => {
         const { models } = await listModelsFromProvider(
           { ...provider, defaultChatEndpoint: endpoint.endpointType },
@@ -1889,6 +1890,7 @@ export class AiService extends BaseService {
   ): Promise<{ latency: number }> {
     request.requestOptions?.signal?.throwIfAborted()
     const { provider, model } = this.getProviderAndModel(request)
+    if (isRealtimeModel(model)) throw new Error('Chat health checks do not support Realtime models')
     const start = performance.now()
     const timeout = request.timeout ?? 15000
 
