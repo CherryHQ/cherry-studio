@@ -1923,7 +1923,13 @@ const AgentComposerInner = ({
   useEffect(() => {
     if (!layerActive) return
     return EventEmitter.on(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, (payload) => {
-      const data = payload as { topicId?: string; messageId?: string; parts?: CherryMessagePart[]; send?: boolean }
+      const data = payload as {
+        topicId?: string
+        messageId?: string
+        parts?: CherryMessagePart[]
+        send?: boolean
+        rewind?: boolean
+      }
       if (!data?.messageId || !data.parts?.length || data.topicId !== sessionTopicId) return
       if (data.send) {
         void sendQueuedPayload(
@@ -1933,7 +1939,7 @@ const AgentComposerInner = ({
         )
         return
       }
-      if (actionsRef.current.getDraft().text.trim() || filesRef.current.length > 0) {
+      if (!data.rewind && (actionsRef.current.getDraft().text.trim() || filesRef.current.length > 0)) {
         toast.warning(t('agent.unsent_message.input_not_empty'))
         return
       }

@@ -181,6 +181,7 @@ const AgentSessionMessages = ({
     streamingLayers,
     assistantProfile,
     assistantId: agentId,
+    supportsFileRewind: activeAgent?.type === 'claude-code' || (activeAgent?.type === 'local' && activeAgent.localRuntime?.presetId === 'claude'),
     supportsNativeFork: !!activeAgent && activeAgent.type !== 'local',
     providerErrorSettingsPath:
       activeAgent?.type === 'local'

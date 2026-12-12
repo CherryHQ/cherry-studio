@@ -36,6 +36,7 @@ import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { popup } from '@renderer/services/popup'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessage } from '@renderer/utils/error'
@@ -163,6 +164,7 @@ interface AgentMessageListParams {
   setActiveBranch?: MessageListActions['setActiveBranch']
   deleteMessage?: MessageListActions['deleteMessage']
   startEditing?: (messageId: string) => Promise<void>
+  supportsFileRewind?: boolean
   supportsNativeFork?: boolean
   editBusy?: boolean
   respondToolApproval?: MessageListActions['respondToolApproval']
@@ -238,6 +240,7 @@ export function useAgentMessageListProviderValue({
   setActiveBranch,
   startEditing,
   editBusy,
+  supportsFileRewind,
   respondToolApproval,
   navigateToForkSource,
   imageActionConsumer,
@@ -529,6 +532,115 @@ export function useAgentMessageListProviderValue({
     },
     [navigateToForkSource, notifyError, sessionId, t]
   )
+  const rewindView = useRef(0)
+  useEffect(
+    () => () => {
+      rewindView.current++
+    },
+    [sessionId, runtimeControls?.generation]
+  )
+  const rewindFiles = useCallback(
+    async (messageId: string, editAfter = false) => {
+      if (!sessionId) return
+      if (editAfter && !runtimeControls?.rewindFiles) {
+        leafCapabilities.notifyInfo?.(t('agent.rewind_files.connect'))
+        return
+      }
+      const view = rewindView.current
+      const request = { sessionId, messageId, generation: runtimeControls?.generation ?? '' }
+      try {
+        if (!editAfter) {
+          const parts =
+            messagePartsAt(partsByMessageId, messageId) ?? messages.find((row) => row.id === messageId)?.parts
+          if (!parts) throw new Error(t('agent.rewind_context.missing'))
+          const preview = runtimeControls?.rewindFiles
+            ? await ipcApi.request('ai.agent.session.rewind_files', request).catch(() => undefined)
+            : undefined
+          if (view !== rewindView.current) return
+          let includeFiles = Boolean(preview?.files.length)
+          const confirmed = await popup.confirm({
+            title: t('agent.rewind_context.label'),
+            content: (
+              <div>
+                <p>{t('agent.rewind_context.confirm')}</p>
+                {preview?.files.length ? (
+                  <>
+                    <label>
+                      <input
+                        type="checkbox"
+                        defaultChecked
+                        onChange={(e) => {
+                          includeFiles = e.target.checked
+                        }}
+                      />{' '}
+                      {t('agent.rewind_context.files')}
+                    </label>
+                    <ul style={{ maxHeight: 200, overflow: 'auto' }}>
+                      {preview.files.map((file) => (
+                        <li key={file}>{file}</li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <p>{t(preview ? 'agent.rewind_files.empty' : 'agent.rewind_context.unavailable')}</p>
+                )}
+              </div>
+            ),
+            okText: t('agent.rewind_context.apply'),
+            cancelText: t('common.cancel')
+          })
+          if (!confirmed || view !== rewindView.current) return
+          await ipcApi.request('ai.agent.session.rewind_conversation', {
+            ...request,
+            generation: request.generation || undefined,
+            fileHead: includeFiles ? preview?.head : undefined
+          })
+          await EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
+            topicId: topic.id,
+            messageId,
+            parts,
+            rewind: true
+          })
+          return
+        }
+        const preview = await ipcApi.request('ai.agent.session.rewind_files', request)
+        if (view !== rewindView.current) return
+        if (!preview.files.length) {
+          leafCapabilities.notifyInfo?.(t('agent.rewind_files.empty'))
+          if (editAfter) await startEditing?.(messageId)
+          return
+        }
+        const confirmed = await popup.confirm({
+          title: t(editAfter ? 'agent.rewind_files.edit' : 'agent.rewind_files.label'),
+          content: (
+            <div>
+              <p>{t('agent.rewind_files.confirm')}</p>
+              {editAfter && <p>{t('agent.rewind_files.edit_hint')}</p>}
+              <ul style={{ maxHeight: 240, overflow: 'auto' }}>
+                {preview.files.map((path) => (
+                  <li key={path}>{path}</li>
+                ))}
+              </ul>
+            </div>
+          ),
+          okText: t('agent.rewind_files.apply'),
+          cancelText: t('common.cancel'),
+          okButtonProps: { danger: true }
+        })
+        if (!confirmed || view !== rewindView.current) return
+        const result = await ipcApi.request('ai.agent.session.rewind_files', { ...request, expectedHead: preview.head })
+        if (result.skipped) leafCapabilities.notifyWarning?.(t('agent.rewind_files.skipped', { count: result.skipped }))
+        else {
+          leafCapabilities.notifySuccess?.(t('agent.rewind_files.done'))
+          if (editAfter && view === rewindView.current) await startEditing?.(messageId)
+        }
+      } catch (error) {
+        notifyError(formatErrorMessage(error))
+      }
+    },
+    [leafCapabilities, messages, partsByMessageId, notifyError, runtimeControls, sessionId, startEditing, topic.id, t]
+  )
+
   const forkSession = useCallback(
     async (messageId: string) => {
       if (!sessionId) return
@@ -651,6 +763,10 @@ export function useAgentMessageListProviderValue({
           }
         : undefined,
       openForkSourceSession: normalInteractionsEnabled && navigateToForkSource ? openForkSourceSession : undefined,
+      rewindFiles:
+        normalInteractionsEnabled && (supportsFileRewind || runtimeControls?.rewindFiles) && !editBusy
+          ? rewindFiles
+          : undefined,
       forkSession: normalInteractionsEnabled
         ? {
             label: t('agent_session_fork.label'),
@@ -702,6 +818,9 @@ export function useAgentMessageListProviderValue({
     }),
     [
       forkSession,
+      runtimeControls?.rewindFiles,
+      supportsFileRewind,
+      rewindFiles,
       sourceIds,
       setActiveBranch,
       startEditing,

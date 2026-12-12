@@ -799,6 +799,17 @@ class AgentSessionContextService {
       .get()
   }
 
+  finishClaudeRewind(contextId: string, anchor: string): void {
+    application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()
+      if (row?.runtimeMeta?.resumeSessionAt === anchor)
+        tx.update(contexts)
+          .set({ runtimeMeta: { configDir: row.runtimeMeta.configDir } })
+          .where(eq(contexts.id, contextId))
+          .run()
+    })
+  }
+
   detachBranchTx(tx: DbOrTx, contextId: string): AgentSessionContextRow {
     // Keep row for message.context_id FK & child references while marking storage reclaimable.
     return tx

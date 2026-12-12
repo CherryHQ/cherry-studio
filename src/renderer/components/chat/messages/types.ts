@@ -499,6 +499,7 @@ export interface MessageListActions {
   getMessageDeleteAvailability?: (messageId: string) => MessageDeleteAvailability
   deleteMessage?: (messageId: string, options?: DeleteMessageOptions) => void | Promise<void>
   startMessageBranch?: (messageId: string) => void | Promise<void>
+  rewindFiles?: (messageId: string, editAfter?: boolean) => Promise<void>
   forkSession?: {
     label: string
     availability: (message: MessageListItem) => ActionAvailabilityInput

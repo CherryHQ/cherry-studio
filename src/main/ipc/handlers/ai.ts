@@ -512,6 +512,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }),
 
   // ── Agent session runtime queries & commands. ──
+  'ai.agent.session.rewind_conversation': ({ sessionId, messageId, generation, fileHead }) =>
+    application.get('AgentSessionRuntimeService').rewindConversation(sessionId, messageId, generation, fileHead),
+  'ai.agent.session.rewind_files': ({ sessionId, messageId, generation, expectedHead }) =>
+    application.get('AgentSessionRuntimeService').rewindFiles(sessionId, messageId, generation, expectedHead),
   'ai.agent.session.compact': ({ sessionId, generation, instructions }) =>
     application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions),
   'ai.agent.session.refresh_goal': ({ sessionId }) =>

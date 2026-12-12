@@ -349,6 +349,8 @@ export interface AgentRuntimeConnection {
   readonly usageCapture?: AgentSessionUsageCapture
   send(input: AgentRuntimeCommand): void | Promise<void>
   readonly threadInput?: AgentRuntimeInput
+  readonly rewindConfigDir?: string
+  readonly rewindFiles?: (id: string, dryRun: boolean) => Promise<{ files: string[]; skipped: number }>
   readonly compact?: (
     instructions?: string
   ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string }>>

@@ -198,6 +198,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
         undefined,
         true
       )
+      if (context.runtimeMeta?.resumeSessionAt) return
       warmRequest.options = {
         ...warmRequest.options,
         ...claudeBranchQueryIdentity(context, storedResume)

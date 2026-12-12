@@ -129,6 +129,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
           for (const event of batch.events) await sink(event)
         }),
       claude: {
+        rewindFiles: (id, dryRun) => control('rewindFiles', (query) => query.rewindFiles(id, { dryRun })),
         state: () => ({ active: projection.control.isTurnActive }),
         relation: () =>
           [...owner.projections.values()]

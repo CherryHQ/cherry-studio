@@ -907,6 +907,24 @@ export const aiRequestSchemas = {
         .optional()
     })
   }),
+  'ai.agent.session.rewind_conversation': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      messageId: z.string().min(1),
+      generation: z.string().min(1).optional(),
+      fileHead: z.string().min(1).optional()
+    }),
+    output: z.string().min(1)
+  }),
+  'ai.agent.session.rewind_files': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      messageId: z.string().min(1),
+      generation: z.string().min(1),
+      expectedHead: z.string().min(1).optional()
+    }),
+    output: z.strictObject({ files: z.array(z.string()), skipped: z.number(), head: z.string() })
+  }),
   'ai.agent.session.compact': defineRoute({
     input: z.strictObject({
       sessionId: z.string().min(1),

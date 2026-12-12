@@ -1589,6 +1589,63 @@ export class AgentSessionMessageService {
     return leaf.id
   }
 
+  rewindClaudeConversation(
+    sessionId: string,
+    messageId: string,
+    expectedHead: string,
+    contextId: string,
+    nativeId: string,
+    configDir: string,
+    anchor: string | null,
+    preview = false
+  ): void {
+    const head = application.get('DbService').withWriteTx((tx) => {
+      this.assertActiveSession(tx, sessionId)
+      if (getAgentSessionHead(tx, sessionId) !== expectedHead) throw new AgentSessionEditError('history_changed')
+      const path = readAgentSessionAncestry(tx, sessionId, expectedHead)
+      const selected = path.find((row) => row.id === messageId)
+      const context = tx.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.id, contextId)).get()
+      if (!selected?.parentId || context?.sessionId !== sessionId || context.nativeThreadId !== nativeId)
+        throw new AgentSessionEditError('history_changed')
+      const parent = selected.parentId
+      const retained = agentSessionContextService.resolveBranchContextTx(tx, sessionId, parent).branchContext?.row
+      if (anchor && retained?.id !== context.id) throw new AgentSessionEditError('history_changed')
+      const replaced = and(
+        eq(sessionMessagesTable.sessionId, sessionId),
+        inArray(sessionMessagesTable.id, agentSessionDescendantIds(sessionId, messageId))
+      )
+      const rows = tx.select({ id: sessionMessagesTable.id }).from(sessionMessagesTable).where(replaced).all()
+      const activeTail = new Set(path.slice(path.indexOf(selected)).map((row) => row.id))
+      if (rows.some((row) => !activeTail.has(row.id)))
+        throw new Error('This turn has other branches. Rewind a turn after the branch point.')
+      if (preview) return parent
+      if (anchor) {
+        tx.update(agentSessionContextTable)
+          .set({ runtimeMeta: { ...context.runtimeMeta, configDir, resumeSessionAt: anchor } })
+          .where(eq(agentSessionContextTable.id, contextId))
+          .run()
+      } else {
+        agentSessionContextService.detachBranchTx(tx, contextId)
+      }
+      agentSessionContextService.removeRootMessagesTx(
+        tx,
+        sessionId,
+        rows.map((row) => row.id)
+      )
+      tx.update(sessionTable).set({ activeNodeId: parent }).where(eq(sessionTable.id, sessionId)).run()
+      tx.delete(sessionMessagesTable).where(replaced).run()
+      for (const row of rows) deleteMessageProvenanceTx(tx, sessionId, row.id)
+      refreshImportedHistoryMessageCountTx(tx, sessionId)
+      return parent
+    })
+    if (preview) return
+    this.branchSelected.fire({ sessionId, head })
+    notifyDataApiDataChange([
+      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } }
+    ])
+    agentSessionService.notifySessionUpdated(sessionId)
+  }
+
   selectBranch(sessionId: string, messageId: string): void {
     const head = application.get('DbService').withWriteTx((tx) => {
       this.assertActiveSession(tx, sessionId)
