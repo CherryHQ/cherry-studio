@@ -27,6 +27,7 @@ import { dragDropPasteAttachments } from '../scenarios/dragDropPasteAttachments'
 import { imageAttachments } from '../scenarios/imageAttachments'
 import { manageChatContext } from '../scenarios/manageChatContext'
 import { mcpPromptsAndResources } from '../scenarios/mcpPromptsAndResources'
+import { messageAnchorKeyboard } from '../scenarios/messageAnchorKeyboard'
 import { messageBranches } from '../scenarios/messageBranches'
 import { messageOperations } from '../scenarios/messageOperations'
 import { messageTokenDetails } from '../scenarios/messageTokenDetails'
@@ -886,4 +887,9 @@ test(...caseDefinition('MP-39'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-40'), async ({ app, mainWindow }, testInfo) => {
   await codeBlockToolbar(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-174'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(180_000)
+  await messageAnchorKeyboard(app, mainWindow, testInfo)
 })

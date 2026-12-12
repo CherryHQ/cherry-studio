@@ -417,3 +417,200 @@ test(...caseDefinition('MP-125'), async ({ mainWindow: page }, testInfo) => {
     if (server.listening) await stop()
   }
 })
+
+test(...caseDefinition('MP-175'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(180_000)
+  let page = mainWindow
+  const attachScreenshot = async (name: string) => {
+    const path = testInfo.outputPath(`${name}.png`)
+    await writeFile(path, await captureMaskedScreenshot(page, getSensitiveConfigValues()))
+    await testInfo.attach(name, { path, contentType: 'image/png' })
+  }
+
+  const server = createServer((request, response) => {
+    const pathname = request.url ?? '/'
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+    if (pathname === '/last-page') {
+      response.end('<title>MP-175 Last Page</title><h1>MP-175 last opened content</h1>')
+      return
+    }
+    if (pathname === '/custom-page') {
+      response.end('<title>MP-175 Custom Page</title><h1>MP-175 custom start content</h1>')
+      return
+    }
+    if (pathname === '/explicit-target') {
+      response.end('<title>MP-175 Explicit Target</title><h1>MP-175 explicit target content</h1>')
+      return
+    }
+    response.end('<title>MP-175 Default</title><h1>MP-175 default</h1>')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const addressInfo = server.address()
+  if (!addressInfo || typeof addressInfo === 'string') throw new Error('MP-175 loopback server has no port')
+  const baseUrl = `http://127.0.0.1:${addressInfo.port}`
+  const lastPageUrl = `${baseUrl}/last-page`
+  const customPageUrl = `${baseUrl}/custom-page`
+  const explicitTargetUrl = `${baseUrl}/explicit-target`
+
+  const content = () => page.locator('[data-ui~="app.content"]')
+  const guest = () => content().getByTestId('webview-browser-guest').filter({ visible: true })
+  const address = () => content().getByRole('combobox', { name: 'Web address', exact: true }).filter({ visible: true })
+  const readGuest = () =>
+    guest().evaluate(async (element) => {
+      const webview = element as WebviewTag
+      return {
+        url: webview.getURL(),
+        title: webview.getTitle(),
+        text: await webview.executeJavaScript('document.body.innerText')
+      }
+    })
+  const startPageSelect = () => page.getByRole('combobox', { name: 'Start page', exact: true })
+  const customUrlInput = () => page.getByRole('textbox', { name: 'Custom URL', exact: true })
+
+  const selectStartPageMode = async (optionLabel: 'Blank page' | 'Last opened page' | 'Custom URL') => {
+    await openSettingsSection(page, 'Browser')
+    await expect(startPageSelect()).toBeVisible()
+    await startPageSelect().click()
+    await page.getByRole('option', { name: optionLabel, exact: true }).click()
+    await expect(startPageSelect()).toContainText(optionLabel)
+  }
+
+  const saveCustomStartUrl = async (value: string) => {
+    await openSettingsSection(page, 'Browser')
+    await expect(customUrlInput()).toBeEnabled()
+    await customUrlInput().fill(value)
+    await customUrlInput().press('Enter')
+    await expect(customUrlInput()).toHaveValue(value)
+  }
+
+  const openBrowserTab = async (targetUrl?: string) => {
+    const path = targetUrl ? `/app/browser?url=${encodeURIComponent(targetUrl)}` : '/app/browser'
+    await page.evaluate(
+      (routePath) => window.api.ipcApi.request('navigation.open_route_in_main', { path: routePath }),
+      path
+    )
+    await expect(address()).toBeVisible()
+  }
+
+  const closeActiveTab = async () => {
+    const closeButton = page
+      .locator('[data-tab-id][data-active="true"]')
+      .getByRole('button', { name: 'Close Tab', exact: true })
+    await expect(closeButton).toBeVisible()
+    await closeButton.click()
+  }
+
+  const expectBlankBrowserTab = async () => {
+    await expect(address()).toHaveValue('')
+    await expect.poll(readGuest).toMatchObject({ url: 'about:blank', text: '' })
+  }
+
+  try {
+    await test.step('Browser start page setting lists all three modes and defaults to Blank page', async () => {
+      await openSettingsSection(page, 'Browser')
+      await expect(startPageSelect()).toBeVisible()
+      await expect(startPageSelect()).toContainText('Blank page')
+      await expect(customUrlInput()).toBeDisabled()
+      await startPageSelect().click()
+      await expect(page.getByRole('option', { name: 'Blank page', exact: true })).toBeVisible()
+      await expect(page.getByRole('option', { name: 'Last opened page', exact: true })).toBeVisible()
+      await expect(page.getByRole('option', { name: 'Custom URL', exact: true })).toBeVisible()
+      await attachScreenshot('MP-175 start page options')
+      await page.keyboard.press('Escape')
+    })
+
+    await test.step('Blank page mode opens a new browser tab with an empty address bar and blank content', async () => {
+      await openBrowserTab()
+      await expectBlankBrowserTab()
+      await attachScreenshot('MP-175 blank start page')
+      await closeActiveTab()
+    })
+
+    await test.step('Last opened page mode restores the previously visited URL across new tabs and app restart', async () => {
+      await selectStartPageMode('Last opened page')
+      await openBrowserTab()
+      await address().fill(lastPageUrl)
+      await address().press('Enter')
+      await expect.poll(readGuest).toMatchObject({
+        url: lastPageUrl,
+        title: 'MP-175 Last Page',
+        text: expect.stringContaining('MP-175 last opened content')
+      })
+      await closeActiveTab()
+
+      await openBrowserTab()
+      await expect.poll(readGuest).toMatchObject({
+        url: lastPageUrl,
+        title: 'MP-175 Last Page',
+        text: expect.stringContaining('MP-175 last opened content')
+      })
+      await attachScreenshot('MP-175 last opened page restored in new tab')
+      await closeActiveTab()
+
+      page = await app.restart()
+      await openBrowserTab()
+      await expect.poll(readGuest).toMatchObject({
+        url: lastPageUrl,
+        title: 'MP-175 Last Page',
+        text: expect.stringContaining('MP-175 last opened content')
+      })
+      await attachScreenshot('MP-175 last opened page restored after restart')
+      await closeActiveTab()
+    })
+
+    await test.step('Custom URL mode opens the configured loopback page for new untargeted tabs', async () => {
+      await selectStartPageMode('Custom URL')
+      await saveCustomStartUrl(customPageUrl)
+      await openBrowserTab()
+      await expect.poll(readGuest).toMatchObject({
+        url: customPageUrl,
+        title: 'MP-175 Custom Page',
+        text: expect.stringContaining('MP-175 custom start content')
+      })
+      await attachScreenshot('MP-175 custom URL start page')
+      await closeActiveTab()
+    })
+
+    await test.step('Invalid custom URL inputs fall back to a blank page without crashing', async () => {
+      for (const invalidUrl of ['', 'example.org', 'ftp://127.0.0.1/']) {
+        await saveCustomStartUrl(invalidUrl)
+        await openBrowserTab()
+        await expectBlankBrowserTab()
+        await closeActiveTab()
+      }
+      await attachScreenshot('MP-175 invalid custom URLs fallback to blank')
+    })
+
+    await test.step('Explicit target URL takes precedence over the configured Custom URL start page', async () => {
+      await saveCustomStartUrl(customPageUrl)
+      await openBrowserTab(explicitTargetUrl)
+      await expect.poll(readGuest).toMatchObject({
+        url: explicitTargetUrl,
+        title: 'MP-175 Explicit Target',
+        text: expect.stringContaining('MP-175 explicit target content')
+      })
+      await attachScreenshot('MP-175 explicit target overrides start page')
+      await closeActiveTab()
+    })
+
+    await test.step('Start page mode and custom URL persist across application restart', async () => {
+      page = await app.restart()
+      await openSettingsSection(page, 'Browser')
+      await expect(startPageSelect()).toContainText('Custom URL')
+      await expect(customUrlInput()).toBeEnabled()
+      await expect(customUrlInput()).toHaveValue(customPageUrl)
+      await attachScreenshot('MP-175 start page setting persisted after restart')
+    })
+  } finally {
+    if (!page.isClosed()) {
+      await page
+        .evaluate(async () => {
+          await window.api.preference.set('app.browser.start_page.mode', 'blank')
+          await window.api.preference.set('app.browser.start_page.custom_url', '')
+        })
+        .catch(() => {})
+    }
+    server.closeAllConnections()
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+  }
+})
