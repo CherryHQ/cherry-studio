@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "Vyčištění nepotvrzeno",
   "tray.quit": "Ukončit",
   "tray.show_quick_assistant": "Rychlý asistent",
-  "tray.show_window": "Zobrazit okno"
+  "tray.show_window": "Zobrazit okno",
+  "voice.realtime.interrupted_suffix": " (přerušeno)",
+  "voice.realtime.speaker_assistant": "Asistent",
+  "voice.realtime.speaker_user": "Vy",
+  "voice.realtime.transcript_summary": "Hlasový rozhovor ({{duration}})"
 }

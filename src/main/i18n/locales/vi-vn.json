@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "Chưa xác nhận giải phóng tài nguyên",
   "tray.quit": "Thoát",
   "tray.show_quick_assistant": "Trợ lý nhanh",
-  "tray.show_window": "Hiển thị cửa sổ"
+  "tray.show_window": "Hiển thị cửa sổ",
+  "voice.realtime.interrupted_suffix": " (bị gián đoạn)",
+  "voice.realtime.speaker_assistant": "Trợ lý",
+  "voice.realtime.speaker_user": "Bạn",
+  "voice.realtime.transcript_summary": "Cuộc trò chuyện thoại ({{duration}})"
 }

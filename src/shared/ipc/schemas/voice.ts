@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { extractAgentContextId, extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import {
   APPLE_ASR_MODEL_ID,
   APPLE_TTS_MODEL_ID,
@@ -20,12 +21,14 @@ import {
 } from '@shared/ai/localVoice'
 import {
   isCloudVoiceModelId,
+  REALTIME_END_MAX_TURNS,
+  REALTIME_TURN_MAX_TEXT_LENGTH,
   SpeechInputKind,
   SpeechOutputKind,
   TranscriptionInputKind,
   TranscriptionOutputKind
 } from '@shared/ai/voice'
-import type { SpeechStreamEvent, TranscriptionStreamEvent } from '@shared/ai/voice'
+import type { SpeechStreamEvent, TranscriptionStreamEvent, VoiceRealtimeEvent } from '@shared/ai/voice'
 import { LOCAL_MODEL_DOWNLOAD_RESULTS } from '@shared/data/presets/localModel'
 import { FileEntryIdSchema, InternalEntrySchema } from '@shared/data/types/file'
 import type { UniqueModelId } from '@shared/data/types/model'
@@ -167,6 +170,7 @@ export type VoiceSessionEvent =
     }
 
 export type VoiceEventSchemas = {
+  'ai.voice.realtime_event': { sessionId: string; event: VoiceRealtimeEvent }
   'ai.voice.transcript_event': TranscriptionStreamEvent
   'ai.voice.stream_event': SpeechStreamEvent
   'ai.voice.session_event': VoiceSessionEvent
@@ -180,7 +184,93 @@ const voiceStatus = z.strictObject({
     .optional()
 })
 
+const realtimeTurn = z.strictObject({
+  id: z.string().min(1).max(128),
+  role: z.enum(['user', 'assistant']),
+  text: z.string().min(1).max(REALTIME_TURN_MAX_TEXT_LENGTH),
+  interrupted: z.boolean().optional(),
+  timestamp: z.number().int().nonnegative(),
+  sequence: revision.optional()
+})
+
+const realtimeTopicId = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine(
+    (value) => isAgentSessionTopic(value) && !extractAgentContextId(value) && extractAgentSessionId(value).length > 0,
+    'Invalid realtime topicId'
+  )
+
 export const voiceRequestSchemas = {
+  'ai.voice.realtime.start': defineRoute({
+    input: session.extend({
+      modelId: cloudModelId,
+      voice: z.string().min(1).max(256).optional(),
+      instructions: z.string().max(32_000).optional(),
+      preferWebRtc: z.boolean().optional(),
+      topicId: realtimeTopicId.optional(),
+      reconnect: z.literal(true).optional()
+    }),
+    output: z.discriminatedUnion('transport', [
+      session.extend({
+        transport: z.literal('webrtc'),
+        clientSecret: z.string().min(1),
+        callsUrl: z.url(),
+        supportsWork: z.boolean().optional()
+      }),
+      session.extend({
+        transport: z.literal('ws'),
+        supportsWork: z.boolean().optional()
+      })
+    ])
+  }),
+  'ai.voice.realtime.audio': defineRoute({
+    input: session.extend({
+      pcm16: z
+        .instanceof(Uint8Array)
+        .refine((bytes) => bytes.length > 0 && bytes.length <= 3200 && bytes.length % 2 === 0)
+    }),
+    output: z.void()
+  }),
+  'ai.voice.realtime.text': defineRoute({
+    input: session.extend({ text: z.string().trim().min(1).max(10_000) }),
+    output: z.void()
+  }),
+  'ai.voice.realtime.interrupt': defineRoute({
+    input: session.extend({ audioEndMs: revision.optional(), truncateItemId: z.string().min(1).max(128).optional() }),
+    output: z.void()
+  }),
+  'ai.voice.realtime.work': defineRoute({
+    input: session.extend({
+      action: z.enum(['submit', 'status', 'stop']),
+      instruction: z.string().trim().min(1).max(10_000).optional(),
+      mode: z.enum(['follow-up', 'steer']).optional()
+    }),
+    output: z.strictObject({
+      ok: z.boolean(),
+      status: z.enum(['started', 'queued', 'steered', 'active', 'idle', 'stopped', 'blocked', 'error']),
+      pendingMessageCount: z.number().int().nonnegative().optional(),
+      activeToolCount: z.number().int().nonnegative().optional(),
+      lastTerminalStatus: z.enum(['success', 'paused', 'error']).optional(),
+      summary: z.string().optional(),
+      error: z.string().optional()
+    })
+  }),
+  'ai.voice.realtime.turn': defineRoute({
+    input: session.extend({ turn: realtimeTurn }),
+    output: z.void()
+  }),
+  'ai.voice.realtime.end': defineRoute({
+    input: session.extend({
+      turns: z.array(realtimeTurn).max(REALTIME_END_MAX_TURNS).optional()
+    }),
+    output: z.strictObject({
+      persistedMessageId: z.string().optional(),
+      syncedToNative: z.boolean().optional(),
+      persistFailed: z.boolean().optional()
+    })
+  }),
   'ai.voice.resources.open_settings': defineRoute({ input: z.void(), output: z.void() }),
   'ai.voice.transcription.resolve': defineRoute({
     input: z.strictObject({ modelId: asrModelId.optional(), language: transcriptionLanguage.optional() }),

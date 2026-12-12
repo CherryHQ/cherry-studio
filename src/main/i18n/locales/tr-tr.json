@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "Temizlik doğrulanamadı",
   "tray.quit": "Çıkış",
   "tray.show_quick_assistant": "Hızlı Asistan",
-  "tray.show_window": "Pencereyi Göster"
+  "tray.show_window": "Pencereyi Göster",
+  "voice.realtime.interrupted_suffix": " (kesildi)",
+  "voice.realtime.speaker_assistant": "Asistan",
+  "voice.realtime.speaker_user": "Siz",
+  "voice.realtime.transcript_summary": "Sesli görüşme ({{duration}})"
 }

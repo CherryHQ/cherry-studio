@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "Nettoyage non confirmé",
   "tray.quit": "Quitter",
   "tray.show_quick_assistant": "Assistant Rapide",
-  "tray.show_window": "Afficher la fenêtre"
+  "tray.show_window": "Afficher la fenêtre",
+  "voice.realtime.interrupted_suffix": " (interrompu)",
+  "voice.realtime.speaker_assistant": "Assistant",
+  "voice.realtime.speaker_user": "Vous",
+  "voice.realtime.transcript_summary": "Conversation vocale ({{duration}})"
 }

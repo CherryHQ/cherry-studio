@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "リソース解放を確認できません",
   "tray.quit": "終了",
   "tray.show_quick_assistant": "クイックアシスタント",
-  "tray.show_window": "ウィンドウを表示"
+  "tray.show_window": "ウィンドウを表示",
+  "voice.realtime.interrupted_suffix": "（中断）",
+  "voice.realtime.speaker_assistant": "アシスタント",
+  "voice.realtime.speaker_user": "あなた",
+  "voice.realtime.transcript_summary": "音声会話（{{duration}}）"
 }

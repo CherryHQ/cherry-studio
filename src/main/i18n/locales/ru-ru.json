@@ -385,5 +385,9 @@
   "tray.computer_use.unconfirmed": "Освобождение ресурсов не подтверждено",
   "tray.quit": "Выйти",
   "tray.show_quick_assistant": "Быстрый помощник",
-  "tray.show_window": "Показать окно"
+  "tray.show_window": "Показать окно",
+  "voice.realtime.interrupted_suffix": " (прервано)",
+  "voice.realtime.speaker_assistant": "Ассистент",
+  "voice.realtime.speaker_user": "Вы",
+  "voice.realtime.transcript_summary": "Голосовой разговор ({{duration}})"
 }
