@@ -3459,12 +3459,7 @@ describe('AiService tool approval', () => {
     mockBuildFallbackModels.mockImplementation((options) =>
       buildFallbackModelsActual(options as Parameters<typeof buildFallbackModelsActual>[0])
     )
-    mockCreateRetryableWrap.mockImplementation(
-      (options) =>
-        createRetryableWrapActual(options as Parameters<typeof createRetryableWrapActual>[0]) as
-          | ((model: unknown) => unknown)
-          | undefined
-    )
+    mockCreateRetryableWrap.mockImplementation((options) => createRetryableWrapActual(options))
     mockProviderGetByProviderId.mockImplementation((id: string) =>
       makeProvider({
         id,
