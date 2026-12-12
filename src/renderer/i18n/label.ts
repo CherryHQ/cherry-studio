@@ -33,6 +33,7 @@ const providerKeyMap = {
   cherryin: 'provider.cherryin',
   'claude-code': 'provider.claude-code',
   commandcode: 'provider.commandcode',
+  vuto: 'provider.vuto',
   copilot: 'provider.copilot',
   dashscope: 'provider.dashscope',
   deepseek: 'provider.deepseek',

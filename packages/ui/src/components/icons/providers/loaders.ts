@@ -44,6 +44,7 @@ export const PROVIDER_ICON_LOADERS = {
   cohere: () => import('./cohere').then(({ CohereIcon }) => CohereIcon),
   comfyui: () => import('./comfyui/comfyui').then(({ ComfyuiIcon }) => ComfyuiIcon),
   commandcode: () => import('./commandcode/commandcode').then(({ CommandcodeIcon }) => CommandcodeIcon),
+  vuto: () => import('./vuto/vuto').then(({ VutoIcon }) => VutoIcon),
   composio: () => import('./composio').then(({ ComposioIcon }) => ComposioIcon),
   coze: () => import('./coze').then(({ CozeIcon }) => CozeIcon),
   dangbei: () => import('./dangbei').then(({ DangbeiIcon }) => DangbeiIcon),
