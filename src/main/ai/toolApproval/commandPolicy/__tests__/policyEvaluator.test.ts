@@ -296,6 +296,28 @@ describe('structured command policy', () => {
     expect((await evaluate("pwsh -Command 'Remove-Item file'", 'assistant')).effect).toBe('deny')
   })
 
+  it('parses pwsh heredoc bodies with the powershell dialect', async () => {
+    for (const command of [
+      "pwsh <<'EOF'\nRemove-Item file\nEOF",
+      "pwsh - <<'EOF'\nri -Recurse C:\\temp\nEOF",
+      "cat <<'EOF' | pwsh\nRemove-Item file\nEOF",
+      "pwsh -NoProfile -Command - <<'EOF'\nRemove-Item file\nEOF"
+    ]) {
+      expect((await evaluate(command, 'assistant')).effect).toBe('deny')
+    }
+
+    const decision = await evaluate("pwsh <<'EOF'\nRemove-Item file\nEOF")
+    expect(decision.effect).toBe('ask')
+    expect(decision.hits.map(({ ruleId }) => ruleId)).toContain('permanent-deletion')
+
+    const invocation = await resolveInvocationCommands("pwsh <<'EOF'\nri -Recurse C:\\temp\nEOF", 'bash')
+    expect(invocation.commands.map(({ executable }) => executable)).toContain('remove-item')
+
+    expect((await evaluate("pwsh -Command 'Write-Output ok' <<'EOF'\nRemove-Item file\nEOF", 'assistant')).effect).toBe(
+      'ask'
+    )
+  })
+
   it('keeps a proven denial when another branch exceeds the nesting bound', async () => {
     let nested = 'git status'
     for (let index = 0; index < 10; index++) nested = `bash -c '${nested.replace(/'/g, "'\\''")}'`
@@ -402,5 +424,23 @@ describe('structured command policy', () => {
     expect((await resolveInvocationCommands("bash 2>&1 <<< 'echo ok'", 'bash')).complete).toBe(true)
     expect((await resolveInvocationCommands("sh >/dev/null <<'EOF'\necho ok\nEOF", 'bash')).complete).toBe(true)
     expect((await evaluate("sh -c 'echo ok' <<< 'rm file'", 'assistant')).effect).toBe('ask')
+  })
+
+  it('flags forced-overwrite for PowerShell Move-Item and Copy-Item -Force parameters without breaking non-forced calls', async () => {
+    for (const command of [
+      'Move-Item -Force a b',
+      'mv -Force a b',
+      'Copy-Item -Force a b',
+      'mi -fo a b',
+      'Move-Item -Force:$true a b',
+      'Move-Item -Force:$flag a b'
+    ]) {
+      const decision = await evaluate(command, undefined, 'powershell')
+      expect(decision.effect).toBe('ask')
+      expect(decision.hits.map((hit) => hit.reasonCode)).toContain('forced-overwrite')
+    }
+    expect((await evaluate('Move-Item -Force:$false a b', undefined, 'powershell')).effect).toBe('allow')
+    expect((await evaluate('Move-Item a b', undefined, 'powershell')).effect).toBe('allow')
+    expect((await evaluate('Copy-Item a b', undefined, 'powershell')).effect).toBe('allow')
   })
 })

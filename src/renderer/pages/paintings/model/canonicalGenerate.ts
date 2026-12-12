@@ -1,11 +1,12 @@
 import { buildParamsSchema } from '@cherrystudio/provider-registry'
+import { ipcApi } from '@renderer/ipc'
 import { type FileMetadata } from '@renderer/types/file'
 import { normalizeImageSize } from '@shared/ai/imageSize'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import { isSeedream5xTargetModel, sanitizeSeedreamImageParams } from '@shared/ai/seedreamImageContract'
 import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
-import { getFileTypeByExt } from '@shared/utils/file'
+import { createFileEntryHandle, getFileTypeByExt } from '@shared/utils/file'
 
 import { checkProviderEnabled } from '../utils/checkProviderEnabled'
 import { validateSeedreamPaintingParams } from '../utils/validateSeedreamPaintingParams'
@@ -167,9 +168,11 @@ export async function canonicalGenerate<T extends PaintingData>(
     inputImageFiles.length > 0
       ? await Promise.all(
           inputImageFiles.map(async (entry) => {
-            const onDiskName = `${entry.id}${entry.ext ? `.${entry.ext}` : ''}`
-            const { data, mime } = await window.api.file.binaryImage(onDiskName)
-            return bytesToDataUrl(new Uint8Array(data), mime)
+            const { content, mime } = await ipcApi.request('file.read', {
+              handle: createFileEntryHandle(entry.id),
+              options: { mode: 'full', encoding: 'binary' }
+            })
+            return bytesToDataUrl(content, mime)
           })
         )
       : undefined

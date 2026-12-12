@@ -4,14 +4,19 @@ import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
 
+import {
+  formatShellCommandArgv,
+  isAllowApprovalDecision,
+  type CanonicalToolCall,
+  type ToolApprovalOption
+} from '@cherrystudio/agent-runtime/tools'
 import { ScrollArea } from '@cherrystudio/ui'
 import { Button, Kbd, Textarea } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import {
   getAgentConfigToolKind,
-  getExternalToolDisclosure,
   isValidAgentToolsType,
-  readExternalTool,
+  renderCanonicalTool,
   renderTool,
   TerminalOutput,
   UnknownToolRenderer
@@ -29,10 +34,9 @@ import { cn } from '@renderer/utils/style'
 import type { AgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agentConfigToolOutput'
 import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
-import type { ExternalToolPresentation } from '@shared/ai/externalTool'
-import { isLocalAllowDecision, type LocalPermissionOption, LocalPermissionOptionsSchema } from '@shared/ai/localAgent'
 import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/permissionRisk'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
+import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
 import type { ComposerOverride } from '../ComposerContext'
 import { AgentConfigChangePreview } from './AgentConfigChangePreview'
@@ -69,7 +73,7 @@ const LOCAL_PERMISSION_LABEL_KEYS = {
 
 type TranslateFn = ReturnType<typeof useTranslation>['t']
 
-function resolveLocalPermissionLabel(option: LocalPermissionOption, t: TranslateFn): string {
+function resolveLocalPermissionLabel(option: ToolApprovalOption, t: TranslateFn): string {
   if (!option.label) return option.name
   switch (option.label) {
     case 'allow_always_target':
@@ -99,7 +103,7 @@ function measureLabelColumns(text: string): number {
 }
 
 function shouldStackLocalPermissionOptions(
-  entries: readonly { option: LocalPermissionOption; buttonLabel: string }[],
+  entries: readonly { option: ToolApprovalOption; buttonLabel: string }[],
   {
     keyboardShortcuts,
     primaryAllowOption,
@@ -107,8 +111,8 @@ function shouldStackLocalPermissionOptions(
     containerWidth
   }: {
     keyboardShortcuts: boolean
-    primaryAllowOption: LocalPermissionOption | undefined
-    primaryRejectOption: LocalPermissionOption | undefined
+    primaryAllowOption: ToolApprovalOption | undefined
+    primaryRejectOption: ToolApprovalOption | undefined
     containerWidth: number
   }
 ): boolean {
@@ -119,7 +123,7 @@ function shouldStackLocalPermissionOptions(
   if (entries.some((entry) => measureLabelColumns(entry.buttonLabel) > COMPACT_PERMISSION_LABEL_MAX_COLUMNS)) {
     return true
   }
-  const hasShortcutBadge = (option: LocalPermissionOption) =>
+  const hasShortcutBadge = (option: ToolApprovalOption) =>
     keyboardShortcuts && (option === primaryAllowOption || option === primaryRejectOption)
   const totalColumns = entries.reduce(
     (sum, entry) => sum + measureLabelColumns(entry.buttonLabel) + 4 + (hasShortcutBadge(entry.option) ? 4 : 0),
@@ -144,12 +148,12 @@ function shouldStackLocalPermissionOptions(
 }
 
 function orderLocalPermissionOptions(
-  options: readonly LocalPermissionOption[],
-  primaryAllowOption: LocalPermissionOption | undefined,
-  primaryRejectOption: LocalPermissionOption | undefined,
+  options: readonly ToolApprovalOption[],
+  primaryAllowOption: ToolApprovalOption | undefined,
+  primaryRejectOption: ToolApprovalOption | undefined,
   stacked: boolean
-): LocalPermissionOption[] {
-  const isAllow = (option: LocalPermissionOption) => isLocalAllowDecision(option.decision)
+): ToolApprovalOption[] {
+  const isAllow = (option: ToolApprovalOption) => isAllowApprovalDecision(option.decision)
   const secondaryAllows = options.filter((option) => isAllow(option) && option !== primaryAllowOption)
   const otherRejects = options.filter((option) => !isAllow(option) && option !== primaryRejectOption)
 
@@ -239,24 +243,24 @@ export function createPermissionRequestComposerOverride({
   }
 }
 
-function stripLocalPermissionEnvelope(value: unknown) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !('localPermissionOptions' in value)) {
-    return value
-  }
-  const rest = { ...(value as Record<string, unknown>) }
-  delete rest.localPermissionOptions
-  return rest
-}
-
-function BuiltinPermissionPreview({ toolResponse }: { toolResponse: NormalToolResponse }) {
+function BuiltinPermissionPreview({
+  toolResponse,
+  canonicalTool: canonicalOverride
+}: {
+  toolResponse: NormalToolResponse
+  canonicalTool?: CanonicalToolCall
+}) {
   const toolName = toolResponse.tool.name
-  const rawInput = toolResponse.arguments as Record<string, unknown> | string | undefined
-  const externalTool = readExternalTool(toolName, rawInput)
-  const input = stripLocalPermissionEnvelope(rawInput) as Record<string, unknown> | string | undefined
+  const input = toolResponse.arguments as Record<string, unknown> | string | undefined
+  const canonicalTool = canonicalOverride ?? toolResponse.canonicalTool
   return (
     <BuiltinPermissionToolDisclosure
-      key={externalTool ? 'external' : `tool:${toolName}`}
-      externalTool={externalTool}
+      key={
+        canonicalTool
+          ? `canonical:${canonicalTool.kind}:${canonicalTool.kind === 'custom' ? canonicalTool.customType : ''}`
+          : `tool:${toolName}`
+      }
+      canonicalTool={canonicalTool}
       input={input}
       toolName={toolName}
     />
@@ -266,21 +270,34 @@ function BuiltinPermissionPreview({ toolResponse }: { toolResponse: NormalToolRe
 function BuiltinPermissionToolDisclosure({
   toolName,
   input,
-  externalTool
+  canonicalTool
 }: {
   toolName: string
   input: Record<string, unknown> | string | undefined
-  externalTool: ExternalToolPresentation | undefined
+  canonicalTool: CanonicalToolCall | undefined
 }) {
-  const renderedItem = externalTool
-    ? getExternalToolDisclosure({ tool: externalTool })
+  const renderedItem = canonicalTool
+    ? renderCanonicalTool(canonicalTool, { toolCallId: undefined })
     : isValidAgentToolsType(toolName)
       ? renderTool(toolName, input)
       : UnknownToolRenderer({ toolName, input })
 
+  const hasCustomLabel = canonicalTool?.kind === 'generic' || canonicalTool?.kind === 'custom'
+  const canonicalDescription =
+    canonicalTool && 'filePath' in canonicalTool
+      ? canonicalTool.filePath
+      : canonicalTool && 'title' in canonicalTool
+        ? canonicalTool.title
+        : canonicalTool?.kind === 'custom'
+          ? canonicalTool.fallback.title
+          : undefined
   const item: ToolDisclosureItem = {
     ...renderedItem,
-    label: externalTool ? renderedItem.label : <PermissionPreviewHeader toolName={toolName} />,
+    label: hasCustomLabel ? (
+      renderedItem.label
+    ) : (
+      <PermissionPreviewHeader toolName={toolName} description={canonicalDescription} />
+    ),
     children: renderBuiltinPreviewChildren(toolName, renderedItem.children),
     classNames: {
       ...renderedItem.classNames,
@@ -309,7 +326,7 @@ function McpPermissionPreview({
   configPreview: ConfigPreviewProps | null
 }) {
   const { t } = useTranslation()
-  const args = normalizeArgs(stripLocalPermissionEnvelope(toolResponse.arguments) as ToolResponseLike['arguments'])
+  const args = normalizeArgs(toolResponse.arguments)
   const argsPreview = args ? (
     <ScrollArea
       viewportProps={{ className: 'overflow-x-hidden', 'data-testid': 'permission-mcp-args-scroll' }}
@@ -335,14 +352,35 @@ function McpPermissionPreview({
   )
 }
 
-function getShellCommand(toolResponse: ToolResponseLike): string | undefined {
-  if (isMcpToolResponse(toolResponse) || !['Bash', 'bash', 'pwsh', 'powershell'].includes(toolResponse.tool.name)) {
+function getShellPreview(
+  toolResponse: ToolResponseLike,
+  canonicalTool?: CanonicalToolCall,
+  commandPolicy?: CommandApprovalDetails
+): { command: string; cwd?: string } | undefined {
+  const isShellName = ['Bash', 'bash', 'pwsh', 'powershell'].includes(toolResponse.tool.name)
+  if (isMcpToolResponse(toolResponse) || (!isShellName && canonicalTool?.kind !== 'shell')) {
     return undefined
   }
-  const args = toolResponse.arguments
-  return args && typeof args === 'object' && 'command' in args && typeof args.command === 'string' && args.command
-    ? args.command
-    : undefined
+  const args = isPlainRecord(toolResponse.arguments) ? toolResponse.arguments : undefined
+  const rawCommand = nonEmptyString(args?.command)
+  let command: string | undefined
+  if (rawCommand) {
+    const argv =
+      Array.isArray(args?.args) && args.args.every((item): item is string => typeof item === 'string')
+        ? args.args
+        : undefined
+    command = argv?.length ? formatShellCommandArgv(rawCommand, argv) : rawCommand
+  } else if (canonicalTool?.kind === 'shell') {
+    command = nonEmptyString(canonicalTool.command)
+  }
+  if (!command) return undefined
+
+  const cwd =
+    nonEmptyString(commandPolicy?.cwd) ??
+    (canonicalTool?.kind === 'shell' ? nonEmptyString(canonicalTool.cwd) : undefined) ??
+    nonEmptyString(args?.cwd)
+
+  return { command, ...(cwd && { cwd }) }
 }
 
 function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }) {
@@ -435,16 +473,18 @@ function CommandPolicySummary({
 
 function PermissionPreview({
   toolResponse,
+  canonicalTool,
   configPreview
 }: {
   toolResponse: ToolResponseLike
+  canonicalTool?: CanonicalToolCall
   configPreview: ConfigPreviewProps | null
 }) {
   if (isMcpToolResponse(toolResponse)) {
     return <McpPermissionPreview toolResponse={toolResponse} configPreview={configPreview} />
   }
 
-  return <BuiltinPermissionPreview toolResponse={toolResponse} />
+  return <BuiltinPermissionPreview toolResponse={toolResponse} canonicalTool={canonicalTool} />
 }
 
 function getPermissionRequestSubtitle(request: PermissionRequestComposerRequest): string | null {
@@ -532,8 +572,7 @@ export default function PermissionRequestComposer({
   const rejectionReason = rejectionDraft.approvalId === request.approvalId ? rejectionDraft.value : ''
   // A typed reason means the user is denying — Enter must not approve behind their back.
   const hasRejectionReason = rejectionReason.trim().length > 0
-  const parsedOptions = LocalPermissionOptionsSchema.safeParse(request.toolResponse.arguments)
-  const localOptions = parsedOptions.success ? parsedOptions.data.localPermissionOptions : undefined
+  const localOptions = request.approvalOptions ?? request.toolResponse.approvalPrompt?.options
   const optionWarnings = localOptions
     ? [...new Set(localOptions.flatMap((option) => (option.warning?.trim() ? [option.warning.trim()] : [])))]
     : []
@@ -543,7 +582,7 @@ export default function PermissionRequestComposer({
     : undefined
   const temporaryRejects = localOptions?.filter(
     (option) =>
-      !isLocalAllowDecision(option.decision) &&
+      !isAllowApprovalDecision(option.decision) &&
       !option.persistent &&
       option.label !== 'deny_always' &&
       option.label !== 'deny_always_host'
@@ -578,7 +617,7 @@ export default function PermissionRequestComposer({
   const cannotApprove = isSubmitting || (requiresAgentConfigPreview && !!configKind && !configPreview?.ok)
   // The preview already shows the description, so an Agent config call needs no subtitle.
   const subtitle = configKind ? null : getPermissionRequestSubtitle(request)
-  const shellCommand = getShellCommand(request.toolResponse)
+  const shellPreview = getShellPreview(request.toolResponse, request.canonicalTool, request.commandPolicy)
 
   const respond = useCallback(
     async (input: MessageToolApprovalInput, action: 'approve' | 'deny') => {
@@ -724,22 +763,37 @@ export default function PermissionRequestComposer({
           ) : null}
         </div>
         {request.commandPolicy ? null : (
-          <PermissionRiskSummary toolName={request.toolResponse.tool.name} args={request.toolResponse.arguments} />
+          <PermissionRiskSummary
+            toolName={request.toolResponse.tool.name}
+            args={
+              shellPreview
+                ? {
+                    ...(isPlainRecord(request.toolResponse.arguments) ? request.toolResponse.arguments : {}),
+                    command: shellPreview.command
+                  }
+                : request.toolResponse.arguments
+            }
+          />
         )}
-        {shellCommand ? (
-          <ShellCommandPreview command={shellCommand} cwd={request.commandPolicy?.cwd} />
+        {shellPreview ? (
+          <ShellCommandPreview command={shellPreview.command} cwd={shellPreview.cwd} />
         ) : (
           <div
             className="mt-2 overflow-hidden rounded-[12px] bg-muted dark:bg-muted/30"
             data-testid="permission-preview">
             <PermissionPreview
               toolResponse={request.toolResponse}
+              canonicalTool={request.canonicalTool}
               configPreview={configKind ? { data: configPreview, failed: Boolean(configPreviewError) } : null}
             />
           </div>
         )}
         {request.commandPolicy ? (
-          <CommandPolicySummary policy={request.commandPolicy} command={shellCommand} showCwd={!shellCommand} />
+          <CommandPolicySummary
+            policy={request.commandPolicy}
+            command={shellPreview?.command}
+            showCwd={!shellPreview?.cwd}
+          />
         ) : null}
 
         {!localOptions && (
@@ -804,7 +858,7 @@ export default function PermissionRequestComposer({
             orderedLocalOptions.map(({ option, buttonLabel }) => {
               const isPrimaryAllow = option === primaryAllowOption
               const isPrimaryReject = option === primaryRejectOption
-              const isAllow = isLocalAllowDecision(option.decision)
+              const isAllow = isAllowApprovalDecision(option.decision)
               const buttonTitle = option.warning
                 ? `${buttonLabel}\n${option.warning}`
                 : isStackedLocalLayout

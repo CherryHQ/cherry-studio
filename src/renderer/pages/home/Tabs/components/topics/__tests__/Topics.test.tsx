@@ -4846,6 +4846,7 @@ describe('Topics', () => {
           params: { id: TOPIC_GROUP_A.id }
         })
       )
+      await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('Deleted'))
 
       // Context menu Move to Group on regular topic + Remove from Group on grouped topic + New Group
       fireEvent.contextMenu(getByRowText('Regular topic'))

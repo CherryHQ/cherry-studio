@@ -12,8 +12,6 @@ import {
   type LocalAgentLaunchBinding,
   LOCAL_AGENT_MODEL_CONFIG
 } from '@shared/ai/localAgentModel'
-import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { formatGatewayModelId, GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
 import {
   CliConfigError,
   createCliConfigDraftFiles,
@@ -23,7 +21,9 @@ import {
   createCliGatewayProvider,
   getAdapter,
   validateCliConfigDraftForWrite
-} from '@shared/utils/cliConfig'
+} from '@shared/cliConfig'
+import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { formatGatewayModelId, GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 import { isAgentOnlyProvider } from '@shared/utils/provider'
 

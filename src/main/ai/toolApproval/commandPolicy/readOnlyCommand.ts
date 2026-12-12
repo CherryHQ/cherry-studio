@@ -204,7 +204,13 @@ function isReadOnlyGitCommand(command: CommandSemantics): boolean {
     return false
   }
   const subcommand = command.subcommands[0]
-  if (!subcommand) return command.options.has('--version') || command.options.has('-v')
+  if (!subcommand) {
+    return (
+      !command.gitGlobalOptions.has('--help') &&
+      !command.gitGlobalOptions.has('-h') &&
+      (command.gitGlobalOptions.get('--version') === true || command.gitGlobalOptions.get('-v') === true)
+    )
+  }
   if (subcommand === 'grep' && opensGrepPager(command)) return false
   if (GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) return true
   if (subcommand === 'branch') {
