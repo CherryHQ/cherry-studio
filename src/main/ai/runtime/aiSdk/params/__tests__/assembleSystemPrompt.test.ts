@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Assistant, AssistantReplyLanguage } from '@shared/data/types/assistant'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 
+import type { ToolEntry } from '../../../../tools/adapters/aiSdk/types'
+
 vi.mock('@main/utils/prompt', () => ({
   replacePromptVariables: vi.fn(async (input: string) => input.replace('{{date}}', '2026-04-20'))
 }))
@@ -63,8 +65,6 @@ describe('assembleSystemPrompt', () => {
       tools: { tool_search: {} } as unknown as ToolSet
     })
     expect(out).toContain('base')
-
-    // tool_exec is intentionally NOT advertised to the model (privilege-escalation surface).
   })
 
   // Catches render_ui offered without guidance, which leaves models to use it only when asked.
@@ -76,6 +76,58 @@ describe('assembleSystemPrompt', () => {
     })
     expect(out).toContain('## Inline UI\n`render_ui` draws UI')
     expect(out).toContain('fields and Buttons in a Card')
+  })
+
+  it('advertises tool_exec only when the Code Mode switch exposed it', async () => {
+    const withoutExec = await assembleSystemPrompt({
+      assistant: makeAssistant({ prompt: 'base' }),
+      model,
+      tools: { tool_search: {} } as unknown as ToolSet
+    })
+    expect(withoutExec).not.toContain('tool_exec')
+
+    const withExec = await assembleSystemPrompt({
+      assistant: makeAssistant({ prompt: 'base' }),
+      model,
+      tools: { tool_search: {}, tool_exec: {} } as unknown as ToolSet
+    })
+    expect(withExec).toContain('tool_exec')
+    expect(withExec).toContain('approval')
+    // Code-mode-only (no deferred pool): citable lookups route to direct calls
+    // without naming the uninjected tool_invoke.
+    expect(withExec).toContain('do not produce citations')
+    expect(withExec).toContain('call those directly when you need citations')
+
+    // Deferred pool + Code Mode: tool_invoke is injected, so the emitted prompt
+    // may name it as a citable route.
+    const withDeferredExec = await assembleSystemPrompt({
+      assistant: makeAssistant({ prompt: 'base' }),
+      model,
+      tools: { tool_search: {}, tool_exec: {} } as unknown as ToolSet,
+      deferredEntries: [
+        { name: 'web_search', namespace: 'web', description: 'x', defer: 'auto', tool: {} }
+      ] as unknown as ToolEntry[]
+    })
+    expect(withDeferredExec).toContain('tool_exec')
+    expect(withDeferredExec).toContain('via `tool_invoke` or directly when you need citations')
+  })
+
+  it('teaches only the tool_exec contract when Code Mode is on with no deferred pool', async () => {
+    const out = await assembleSystemPrompt({
+      assistant: makeAssistant({ prompt: 'base' }),
+      model,
+      tools: { tool_exec: {} } as unknown as ToolSet
+    })
+    expect(out).toContain('tool_exec')
+    // search/inspect/invoke are never injected without a deferred pool, so the
+    // prompt must not advertise them — the model would waste calls on missing tools.
+    expect(out).not.toContain('tool_search')
+    expect(out).not.toContain('tool_inspect')
+    expect(out).not.toContain('tool_invoke')
+    // The code-mode-only prompt still routes citable lookups to direct calls
+    // (without naming the uninjected tool_invoke).
+    expect(out).toContain('do not produce citations')
+    expect(out).toContain('call those directly when you need citations')
   })
 
   describe('reply language', () => {
