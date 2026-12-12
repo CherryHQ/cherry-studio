@@ -358,7 +358,8 @@ const McpServersList: FC = () => {
               layout="list"
               horizontal={false}
               listStyle={{ gap: 0 }}
-              itemStyle={{ transition: 'none' }}
+              // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
+              itemStyle={{ transition: 'none', borderRadius: 'var(--radius-md)' }}
               gap={0}
               restrictions={{ scrollableAncestor: true }}
               useDragOverlay
