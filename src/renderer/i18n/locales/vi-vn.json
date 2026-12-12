@@ -1910,6 +1910,7 @@
   "file_preview.text.too_large.description": "Các tệp văn bản lớn hơn {{limit}} MiB không thể được xem trước.",
   "file_preview.text.too_large.title": "Tệp quá lớn",
   "file_preview.unavailable.description": "Tệp có thể đã được di chuyển, xóa hoặc không thể truy cập được.",
+  "file_preview.unavailable.internal_description": "Tập tin lưu trong ứng dụng có thể bị thiếu hoặc bị hỏng. Bạn có thể xóa mục này trong phần “Tập tin”.",
   "file_preview.unavailable.title": "Tệp không khả dụng",
   "file_preview.unsupported.action": "Mở bằng ứng dụng mặc định",
   "file_preview.unsupported.description": "Loại tệp này chưa thể xem trước được.",

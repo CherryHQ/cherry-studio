@@ -1910,6 +1910,7 @@
   "file_preview.text.too_large.description": "{{limit}} MiB boyutundan büyük metin dosyaları önizlenemez.",
   "file_preview.text.too_large.title": "Dosya çok büyük",
   "file_preview.unavailable.description": "Dosya taşınmış, silinmiş veya erişilemez durumda olabilir.",
+  "file_preview.unavailable.internal_description": "Uygulamada saklanan dosya eksik veya bozuk olabilir. Bu kaydı Dosyalar bölümünden silebilirsiniz.",
   "file_preview.unavailable.title": "Dosya kullanılamıyor",
   "file_preview.unsupported.action": "Varsayılan uygulamayla aç",
   "file_preview.unsupported.description": "Bu dosya türü henüz önizlenemiyor.",

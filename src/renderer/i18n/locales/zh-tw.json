@@ -1910,6 +1910,7 @@
   "file_preview.text.too_large.description": "超過 {{limit}} MiB 的文字檔案無法預覽。",
   "file_preview.text.too_large.title": "檔案太大",
   "file_preview.unavailable.description": "檔案可能已被移動、刪除或無法存取。",
+  "file_preview.unavailable.internal_description": "應用程式內的檔案可能遺失或損毀。你可以在「檔案」中刪除此項目。",
   "file_preview.unavailable.title": "檔案無法使用",
   "file_preview.unsupported.action": "使用預設應用程式開啟",
   "file_preview.unsupported.description": "此檔案類型尚無法預覽。",

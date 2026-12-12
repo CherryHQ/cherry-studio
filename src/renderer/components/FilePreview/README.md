@@ -191,7 +191,7 @@ export const filePreviewRegistry = createFilePreviewRegistry({
 
 ## Composition Rules
 
-Keep the public `FilePreview` props minimal: `filePath`, optional `header`, optional `refreshKey`, optional `type`, and
+Keep the public `FilePreview` props minimal: `filePath`, optional `header`, optional `origin`, optional `refreshKey`, optional `type`, and
 optional `onSelectionReference`, `onLineComment`, and `onLoadStateChange`. Follow these boundaries when adding formats or capabilities:
 
 - Express format differences as independent plugins. Do not add booleans such as `isPdf` or `isImage` to `FilePreview`.
@@ -303,7 +303,7 @@ The host acquires [file observation](../../../../docs/dev/references/file/file-o
 | Existing text file with a registered text plugin | Registered plugin after content sniff | Inline preview |
 | Existing text file with no registered extension | Text fallback plugin | Source preview |
 | Existing binary file with no registered plugin | Unsupported | Explanation plus safe default-app action |
-| Missing or inaccessible path | Unavailable | Explanation without an open action |
+| Missing or inaccessible path | Unavailable | Explanation without an open action. With `origin="internal"`, the description says the in-app file may be missing or damaged and points to Files for deletion. |
 | Invalid or non-absolute path | Invalid | Explanation without an open action |
 
 - Markdown previews read the complete document without a fixed file-size rejection limit.

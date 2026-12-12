@@ -1910,6 +1910,7 @@
   "file_preview.text.too_large.description": "无法预览大于 {{limit}} MiB 的文本文件。",
   "file_preview.text.too_large.title": "文件过大",
   "file_preview.unavailable.description": "文件可能已被移动、删除或无法访问。",
+  "file_preview.unavailable.internal_description": "应用内文件可能已丢失或损坏。你可以在文件中删除此条目。",
   "file_preview.unavailable.title": "文件不可用",
   "file_preview.unsupported.action": "用默认应用打开",
   "file_preview.unsupported.description": "此文件类型暂不支持预览。",

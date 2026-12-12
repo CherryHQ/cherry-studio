@@ -1912,6 +1912,7 @@
   "file_preview.text.too_large.description": "Textové soubory větší než {{limit}} MiB nelze zobrazit v náhledu.",
   "file_preview.text.too_large.title": "Soubor je příliš velký",
   "file_preview.unavailable.description": "Soubor mohl být přesunut, smazán nebo není dostupný.",
+  "file_preview.unavailable.internal_description": "Soubor uložený v aplikaci může chybět nebo být poškozený. Tuto položku můžete smazat v sekci Soubory.",
   "file_preview.unavailable.title": "Soubor není dostupný",
   "file_preview.unsupported.action": "Otevřít ve výchozí aplikaci",
   "file_preview.unsupported.description": "Tento typ souboru zatím nelze zobrazit v náhledu.",

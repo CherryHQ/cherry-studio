@@ -1934,6 +1934,7 @@
   "file_preview.text.too_large.description": "Файлы размером более {{limit}} МиБ нельзя предварительно просмотреть.",
   "file_preview.text.too_large.title": "Файл слишком большой",
   "file_preview.unavailable.description": "Файл мог быть перемещён, удалён или к нему нет доступа.",
+  "file_preview.unavailable.internal_description": "Файл, сохранённый в приложении, может отсутствовать или быть повреждён. Эту запись можно удалить в разделе «Файлы».",
   "file_preview.unavailable.title": "Файл недоступен",
   "file_preview.unsupported.action": "Открыть с помощью приложения по умолчанию",
   "file_preview.unsupported.description": "Этот тип файла пока нельзя просмотреть.",

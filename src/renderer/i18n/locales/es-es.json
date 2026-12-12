@@ -1910,6 +1910,7 @@
   "file_preview.text.too_large.description": "Los archivos de texto mayores de {{limit}} MiB no se pueden previsualizar.",
   "file_preview.text.too_large.title": "El archivo es demasiado grande",
   "file_preview.unavailable.description": "El archivo puede haber sido movido, eliminado o no se puede acceder a él.",
+  "file_preview.unavailable.internal_description": "Es posible que falte el archivo guardado en la aplicación o que esté dañado. Puedes eliminar esta entrada en «Archivo».",
   "file_preview.unavailable.title": "Archivo no disponible",
   "file_preview.unsupported.action": "Abrir con la aplicación predeterminada",
   "file_preview.unsupported.description": "Este tipo de archivo aún no se puede previsualizar.",
