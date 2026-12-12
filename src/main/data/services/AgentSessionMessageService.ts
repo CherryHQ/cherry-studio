@@ -3681,6 +3681,7 @@ export class AgentSessionMessageService {
             'conversation',
             Date.now(),
             null,
+            null,
             input.environmentId ?? null
           )
           return this.acceptSessionDeliveryTx(tx, {
