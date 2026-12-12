@@ -34,18 +34,19 @@ describe('buildCodexRequestHeaders', () => {
   it('sets the bearer token, account id and codex markers', () => {
     const headers = buildCodexRequestHeaders(
       { 'content-type': 'application/json' },
-      { accessToken: 'tok', accountId: 'acct-1' }
+      { accessToken: 'tok', accountId: 'acct-1' },
+      '1.2.3'
     )
     expect(headers.get('Authorization')).toBe('Bearer tok')
     expect(headers.get('chatgpt-account-id')).toBe('acct-1')
     expect(headers.get('OpenAI-Beta')).toBe('responses=experimental')
     expect(headers.get('originator')).toBe('cherry-studio')
-    expect(headers.get('version')).toBe('0.177.3')
+    expect(headers.get('version')).toBe('1.2.3')
     expect(headers.get('content-type')).toBe('application/json')
   })
 
   it('omits the account id header when none is known', () => {
-    const headers = buildCodexRequestHeaders(undefined, { accessToken: 'tok', accountId: null })
+    const headers = buildCodexRequestHeaders(undefined, { accessToken: 'tok', accountId: null }, '1.2.3')
     expect(headers.has('chatgpt-account-id')).toBe(false)
   })
 })

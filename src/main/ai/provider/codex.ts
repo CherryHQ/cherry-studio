@@ -7,9 +7,6 @@
 
 const CODEX_REASONING_INCLUDE = 'reasoning.encrypted_content'
 
-/** Codex CLI version reported to the backend, which hides and rejects models that need a newer one. */
-export const CODEX_CLIENT_VERSION = '0.177.3'
-
 export interface CodexCredentials {
   accessToken: string
   accountId: string | null
@@ -47,12 +44,16 @@ export function coerceCodexRequestBody(body: BodyInit | null | undefined): BodyI
  * ChatGPT account id and the codex-specific beta/originator markers, layered
  * over whatever the SDK already set.
  */
-export function buildCodexRequestHeaders(base: HeadersInit | undefined, creds: CodexCredentials): Headers {
+export function buildCodexRequestHeaders(
+  base: HeadersInit | undefined,
+  creds: CodexCredentials,
+  clientVersion: string
+): Headers {
   const headers = new Headers(base)
   headers.set('Authorization', `Bearer ${creds.accessToken}`)
   if (creds.accountId) headers.set('chatgpt-account-id', creds.accountId)
   headers.set('OpenAI-Beta', 'responses=experimental')
   headers.set('originator', 'cherry-studio')
-  headers.set('version', CODEX_CLIENT_VERSION)
+  headers.set('version', clientVersion)
   return headers
 }

@@ -1,3 +1,4 @@
+import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
@@ -71,7 +72,8 @@ describe('listModels for OpenAI Codex', () => {
     ])
   })
 
-  it('asks for the list with the signed-in account and the version its chat requests report', async () => {
+  it('asks for the list with the signed-in account and the latest Codex release, as chat requests then do', async () => {
+    vi.mocked(net.fetch).mockResolvedValue(Response.json({ version: '99.1.0' }))
     customFetchMock.mockResolvedValue(Response.json({ models: [] }))
 
     await listModels(provider, undefined, { throwOnError: true })
@@ -80,8 +82,8 @@ describe('listModels for OpenAI Codex', () => {
     const url = new URL(String(input))
     const headers = new Headers(init?.headers)
     expect(url.origin + url.pathname).toBe('https://chatgpt.com/backend-api/codex/models')
-    expect(url.searchParams.get('client_version')).toBe(headers.get('version'))
-    expect(headers.get('version')).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(url.searchParams.get('client_version')).toBe('99.1.0')
+    expect(headers.get('version')).toBe('99.1.0')
     expect(headers.get('authorization')).toBe('Bearer tok')
     expect(headers.get('chatgpt-account-id')).toBe('acct-1')
   })
