@@ -171,7 +171,9 @@ Idle runtime connections reconcile or rebuild on the next fresh turn.
 owners. It persists bounded usage records in `workspace-usage.json` under the Agent data
 root, outside reclaimable system workspaces. Registration precedes storage use; confirmed
 scope/context cleanup releases it. A restart loads unresolved records before reclaim and
-keeps them protected without restoring processes. Missing PIDs and an unreadable journal
+keeps them protected without restoring processes. Preparation-only records expire on restart
+because their filesystem work ran in the old process. Native launches have separate records.
+Missing PIDs and an unreadable journal
 cannot authorize reclaim. Automatic system-workspace reclaim waits while any profile
 execution/context remains preparing, active or cleanup-unconfirmed, including shells
 that started elsewhere and later entered a managed directory.

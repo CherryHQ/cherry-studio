@@ -53,6 +53,9 @@ export interface UnavailableNativeContext {
   reason: string
 }
 
+// The driver proved no connection was created or its owner completed shutdown.
+export class NativeContextUnavailableError extends Error {}
+
 export function unavailableNativeContext(context: AgentSessionContextRow, reason: string): UnavailableNativeContext {
   return { status: 'native-context-unavailable', context, reason }
 }

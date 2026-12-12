@@ -93,6 +93,8 @@ export class AgentWorkspaceStorageService extends BaseService {
           .parse(JSON.parse(await readFile(file, 'utf8')))
         for (const record of records) {
           if (this.usage.has(record.id)) throw new Error('Duplicate workspace usage record')
+          // Preparation is local filesystem work. Native launches acquire their own independent holds.
+          if (record.owner.kind === 'preparation') continue
           this.usage.set(record.id, record)
           this.recoveredUsage.add(record.id)
         }

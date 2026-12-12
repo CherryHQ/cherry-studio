@@ -56,6 +56,11 @@ describe(`workspace storage protocol (${process.platform})`, () => {
       cwd: workspace.path,
       owner: { kind: 'terminal', resourceId: crypto.randomUUID(), generation: crypto.randomUUID() }
     })
+    await service.acquireUsage({
+      sessionId: workspace.id,
+      cwd: workspace.path,
+      owner: { kind: 'preparation', operationId: 'prepare' }
+    })
     BaseService.resetInstances()
     const restarted = new AgentWorkspaceStorageService()
     const recovered = await restarted.listUnconfirmedUsage(workspace.id)

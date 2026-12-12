@@ -143,6 +143,7 @@ import type {
   AgentSessionUsageCapture,
   FollowupEditOwner
 } from '../runtime/types'
+import { NativeContextUnavailableError } from '../runtime/types'
 import type { AgentMessageStreamSource, AgentPartChange, ExecutionPart, MessageStreamEvent } from '../streamManager'
 import {
   finalizeInterruptedParts,
@@ -2943,8 +2944,9 @@ export class AgentSessionRuntimeService extends BaseService {
       cwd: workspace.path,
       owner: { kind: 'runtime', contextId: attemptId }
     })
-    const connection = await driver.connect(request).catch((error: unknown) => {
-      storage.markUsageUnconfirmed(usageId)
+    const connection = await driver.connect(request).catch(async (error: unknown) => {
+      if (error instanceof NativeContextUnavailableError) await storage.releaseUsage(usageId)
+      else storage.markUsageUnconfirmed(usageId)
       if (error instanceof LocalAgentSessionRestoreError)
         this.publishLocalSessionInfo(entry, null, { restoreUnavailable: true })
       throw error
