@@ -349,6 +349,7 @@
   "agent.right_pane.tabs.details": "Sitzungsdetails",
   "agent.right_pane.tabs.files": "Dateien",
   "agent.runtime_download.downloading": "Laufzeitumgebung wird heruntergeladen…",
+  "agent.runtime_download.errors.cancelled": "Download abgebrochen.",
   "agent.runtime_download.errors.installation": "Installation der Laufzeitumgebung fehlgeschlagen. Bitte erneut versuchen.",
   "agent.runtime_download.errors.integrity": "Download-Prüfung fehlgeschlagen. Bitte erneut versuchen.",
   "agent.runtime_download.errors.network": "Download fehlgeschlagen. Prüfen Sie die Verbindung und versuchen Sie es erneut.",

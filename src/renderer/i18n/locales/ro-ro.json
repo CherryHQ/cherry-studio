@@ -349,6 +349,7 @@
   "agent.right_pane.tabs.details": "Detaliile sesiunii",
   "agent.right_pane.tabs.files": "Fișiere",
   "agent.runtime_download.downloading": "Se descarcă mediul…",
+  "agent.runtime_download.errors.cancelled": "Descărcarea a fost anulată.",
   "agent.runtime_download.errors.installation": "Instalarea mediului a eșuat. Încercați din nou.",
   "agent.runtime_download.errors.integrity": "Verificarea descărcării a eșuat. Încercați din nou.",
   "agent.runtime_download.errors.network": "Descărcarea a eșuat. Verificați conexiunea și încercați din nou.",

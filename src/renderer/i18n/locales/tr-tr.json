@@ -349,6 +349,7 @@
   "agent.right_pane.tabs.details": "Oturum ayrıntıları",
   "agent.right_pane.tabs.files": "Dosyalar",
   "agent.runtime_download.downloading": "Çalışma ortamı indiriliyor…",
+  "agent.runtime_download.errors.cancelled": "İndirme iptal edildi.",
   "agent.runtime_download.errors.installation": "Çalışma ortamı yüklenemedi. Lütfen tekrar deneyin.",
   "agent.runtime_download.errors.integrity": "İndirme doğrulaması başarısız oldu. Lütfen tekrar deneyin.",
   "agent.runtime_download.errors.network": "İndirme başarısız oldu. Bağlantınızı kontrol edip tekrar deneyin.",

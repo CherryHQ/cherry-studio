@@ -13,7 +13,8 @@ const errorKeys = {
   integrity: 'agent.runtime_download.errors.integrity',
   storage: 'agent.runtime_download.errors.storage',
   unsupported: 'agent.runtime_download.errors.unsupported',
-  installation: 'agent.runtime_download.errors.installation'
+  installation: 'agent.runtime_download.errors.installation',
+  cancelled: 'agent.runtime_download.errors.cancelled'
 } as const
 
 /** An installed runtime answers within one IPC round trip; only a slower check is worth showing. */
@@ -21,10 +22,12 @@ const CHECKING_DELAY_MS = 200
 
 export function ClaudeCodeDownloadStatus({
   status,
-  onRetry
+  onRetry,
+  onCancel
 }: {
   status?: ClaudeCodeBinaryStatus
   onRetry: () => void
+  onCancel: () => void
 }) {
   const { t } = useTranslation()
   const runtime = t('library.config.agent.field.runtime.option.claude_code')
@@ -88,6 +91,11 @@ export function ClaudeCodeDownloadStatus({
         {phase === 'error' && status?.error !== 'unsupported' && (
           <Button variant="outline" size="sm" onClick={onRetry}>
             {t('common.retry')}
+          </Button>
+        )}
+        {(phase === 'downloading' || phase === 'installing') && (
+          <Button variant="outline" size="sm" onClick={onCancel}>
+            {t('common.cancel')}
           </Button>
         )}
       </div>

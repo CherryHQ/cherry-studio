@@ -349,6 +349,7 @@
   "agent.right_pane.tabs.details": "Chi tiết phiên",
   "agent.right_pane.tabs.files": "Tệp",
   "agent.runtime_download.downloading": "Đang tải môi trường…",
+  "agent.runtime_download.errors.cancelled": "Đã hủy tải xuống.",
   "agent.runtime_download.errors.installation": "Cài đặt môi trường thất bại. Vui lòng thử lại.",
   "agent.runtime_download.errors.integrity": "Xác minh bản tải xuống thất bại. Vui lòng thử lại.",
   "agent.runtime_download.errors.network": "Tải xuống thất bại. Hãy kiểm tra kết nối và thử lại.",

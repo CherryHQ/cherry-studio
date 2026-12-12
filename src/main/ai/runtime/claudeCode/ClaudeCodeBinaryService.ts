@@ -102,10 +102,15 @@ export class ClaudeCodeBinaryService extends BaseService {
       return this.getStatus()
     }
     this.controller = new AbortController()
+    const signal = this.controller.signal
     this.publish({ phase: 'downloading', receivedBytes: 0 })
-    this.pending = this.install(this.controller.signal)
+    this.pending = this.install(signal)
       .catch((error) => {
         logger.warn('Claude Code binary installation failed', { error })
+        if (signal.aborted) {
+          this.publish({ phase: 'error', receivedBytes: this.status.receivedBytes, error: 'cancelled' })
+          return
+        }
         const code = (error as NodeJS.ErrnoException).code
         this.publish({
           phase: 'error',
@@ -125,6 +130,17 @@ export class ClaudeCodeBinaryService extends BaseService {
         this.pending = undefined
         this.controller = undefined
       })
+    return this.getStatus()
+  }
+
+  /**
+   * Abort an in-flight download/install. The install's catch maps the abort to
+   * `error/cancelled`, which stays sticky until an explicit `ensure(true)` retry, so a
+   * cancelled download never auto-restarts and waiters fail fast instead of hanging:
+   * the shared `pending` settles and `ensureExecutable()` throws `runtime_unavailable`.
+   */
+  cancel(): ClaudeCodeBinaryStatus {
+    this.controller?.abort()
     return this.getStatus()
   }
 

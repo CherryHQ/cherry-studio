@@ -349,6 +349,7 @@
   "agent.right_pane.tabs.details": "セッションの詳細",
   "agent.right_pane.tabs.files": "ファイル",
   "agent.runtime_download.downloading": "実行環境をダウンロードしています…",
+  "agent.runtime_download.errors.cancelled": "ダウンロードがキャンセルされました。",
   "agent.runtime_download.errors.installation": "実行環境のインストールに失敗しました。再試行してください。",
   "agent.runtime_download.errors.integrity": "ダウンロードの検証に失敗しました。再試行してください。",
   "agent.runtime_download.errors.network": "ダウンロードに失敗しました。接続を確認して再試行してください。",

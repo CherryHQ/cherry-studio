@@ -349,6 +349,7 @@
   "agent.right_pane.tabs.details": "会话详情",
   "agent.right_pane.tabs.files": "文件",
   "agent.runtime_download.downloading": "正在下载运行环境…",
+  "agent.runtime_download.errors.cancelled": "下载已取消。",
   "agent.runtime_download.errors.installation": "运行环境安装失败，请重试。",
   "agent.runtime_download.errors.integrity": "下载校验失败，请重试。",
   "agent.runtime_download.errors.network": "下载失败，请检查网络后重试。",

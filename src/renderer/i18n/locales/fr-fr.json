@@ -349,6 +349,7 @@
   "agent.right_pane.tabs.details": "Détails de la session",
   "agent.right_pane.tabs.files": "Fichiers",
   "agent.runtime_download.downloading": "Téléchargement de l’environnement…",
+  "agent.runtime_download.errors.cancelled": "Téléchargement annulé.",
   "agent.runtime_download.errors.installation": "Échec de l’installation de l’environnement. Veuillez réessayer.",
   "agent.runtime_download.errors.integrity": "Échec de la vérification du téléchargement. Veuillez réessayer.",
   "agent.runtime_download.errors.network": "Échec du téléchargement. Vérifiez votre connexion et réessayez.",

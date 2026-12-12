@@ -349,6 +349,7 @@
   "agent.right_pane.tabs.details": "Session details",
   "agent.right_pane.tabs.files": "Files",
   "agent.runtime_download.downloading": "Downloading runtime…",
+  "agent.runtime_download.errors.cancelled": "Download cancelled.",
   "agent.runtime_download.errors.installation": "Runtime installation failed. Please retry.",
   "agent.runtime_download.errors.integrity": "Download verification failed. Please retry.",
   "agent.runtime_download.errors.network": "Download failed. Check your connection and retry.",
