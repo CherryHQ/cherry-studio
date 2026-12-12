@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   reorder: vi.fn(),
   setSidebarWidth: vi.fn(),
+  lastVisibleWidth: 50,
+  setLastVisibleWidth: vi.fn(),
   resolutions: [] as any[],
   sidebarWidth: 170,
   subscribePromptSeen: true,
@@ -46,10 +48,13 @@ vi.mock('@renderer/hooks/useAppEdition', () => ({
 }))
 
 vi.mock('@data/hooks/useCache', () => ({
-  usePersistCache: (key: string) => [
-    key === 'ui.cherry_cloud.subscribe_prompt_seen' ? mocks.subscribePromptSeen : mocks.sidebarWidth,
-    mocks.setSidebarWidth
-  ],
+  usePersistCache: (key: string) =>
+    key === 'ui.sidebar.last_visible_width'
+      ? [mocks.lastVisibleWidth, mocks.setLastVisibleWidth]
+      : [
+          key === 'ui.cherry_cloud.subscribe_prompt_seen' ? mocks.subscribePromptSeen : mocks.sidebarWidth,
+          mocks.setSidebarWidth
+        ],
   useCache: () => [{ available: false, downloaded: false, info: null }, vi.fn()]
 }))
 vi.mock('@data/hooks/usePreference', () => ({ usePreference: () => ['User', vi.fn()] }))
@@ -239,9 +244,10 @@ describe('app Sidebar', () => {
 
   it.each([
     [170, 'sidebar', 'tabs', 0],
-    [0, 'tabs', 'sidebar', 50]
+    [0, 'tabs', 'sidebar', 170]
   ])('switches the navigation mode from an account menu at sidebar width %s', async (width, current, next, target) => {
     mocks.sidebarWidth = width
+    mocks.lastVisibleWidth = 170
     const user = userEvent.setup()
     render(<Sidebar />)
     if (width === 0) fireEvent.mouseEnter(screen.getByTestId('docked-sidebar'))
@@ -255,6 +261,7 @@ describe('app Sidebar', () => {
     await user.click(screen.getByRole('menuitemradio', { name: `sidebar.navigation_mode.${next}` }))
 
     await waitFor(() => expect(mocks.setSidebarWidth).toHaveBeenCalledWith(target))
+    if (next === 'tabs') expect(mocks.setLastVisibleWidth).toHaveBeenCalledWith(width)
     // Let the mode switch hand off focus before the next test mounts its account menu.
     await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
     expect(screen.queryByLabelText('sidebar.account_menu')).not.toBeInTheDocument()

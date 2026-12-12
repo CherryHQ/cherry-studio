@@ -46,7 +46,7 @@
       },
       {
         "id": "code_tools",
-        "path": "/settings/local-agents"
+        "path": "/app/local-agents"
       },
       {
         "id": "notes",
@@ -73,6 +73,7 @@
       "/app/files",
       "/app/knowledge",
       "/app/launchpad",
+      "/app/local-agents",
       "/app/marketplace",
       "/app/notes",
       "/app/release-notes",
@@ -1295,7 +1296,7 @@
       "once"
     ],
     "codeCli": {
-      "route": "/settings/local-agents",
+      "route": "/app/local-agents",
       "tools": [
         "claude-code",
         "openai-codex",

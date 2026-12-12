@@ -14,7 +14,7 @@ import {
 import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 
-import { getSidebarLayout, SIDEBAR_ICON_WIDTH } from '../Sidebar'
+import { getSidebarLayout, normalizeSidebarWidth } from '../Sidebar'
 import { UserAccountPanel } from '../UserAccountPanel'
 import { HelpMenu } from './HelpMenu'
 
@@ -24,6 +24,7 @@ const logger = loggerService.withContext('UserAccountMenu')
 function NavigationModeMenu({ runAfterClose }: { runAfterClose: (action: () => void) => void }) {
   const { t } = useTranslation()
   const [sidebarWidth, setSidebarWidth] = usePersistCache('ui.sidebar.width')
+  const [lastVisibleWidth, setLastVisibleWidth] = usePersistCache('ui.sidebar.last_visible_width')
   const mode = getSidebarLayout(sidebarWidth) === 'hidden' ? 'tabs' : 'sidebar'
   const label = t('sidebar.navigation_mode')
   const [open, setOpen] = useState(false)
@@ -50,7 +51,8 @@ function NavigationModeMenu({ runAfterClose }: { runAfterClose: (action: () => v
           onValueChange={(next) => {
             if (next === mode) return
             runAfterClose(() => {
-              setSidebarWidth(next === 'sidebar' ? SIDEBAR_ICON_WIDTH : 0)
+              if (next === 'tabs') setLastVisibleWidth(normalizeSidebarWidth(sidebarWidth))
+              setSidebarWidth(next === 'sidebar' ? lastVisibleWidth : 0)
               requestAnimationFrame(() => {
                 document.querySelector<HTMLElement>(`[data-navigation-account="${next}"]`)?.focus()
               })

@@ -143,6 +143,18 @@ describe('core sidebar shortcut providers', () => {
     expect(CORE_SIDEBAR_SHORTCUT_PROVIDERS.some((candidate) => candidate.id === providerId)).toBe(false)
   })
 
+  it.each([
+    ['core.code-cli', CodeCli.OPENAI_CODEX, 'tool'],
+    ['core.local-agent', 'cortex-code', 'id']
+  ])('highlights %s only for the matching manager selection on either route', (providerId, resourceId, param) => {
+    const target = createSidebarShortcutTarget(providerId, resourceId)
+    const shortcut = provider(providerId)
+    for (const path of ['/app/local-agents', '/settings/local-agents']) {
+      expect(shortcut.isActive?.(target, { url: `${path}?${param}=${resourceId}` })).toBe(true)
+      expect(shortcut.isActive?.(target, { url: `${path}?${param}=unrelated` })).toBe(false)
+    }
+  })
+
   it('opens an ACP preset manager without requiring installation or a saved Agent', async () => {
     const target = createSidebarShortcutTarget('core.local-agent', 'cortex-code')
     const shortcutProvider = provider('core.local-agent')

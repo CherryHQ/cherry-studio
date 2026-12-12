@@ -89,6 +89,13 @@ function isActiveResourceUrl(url: string, pathname: string, param: string, resou
   return parsed.pathname === pathname && parsed.searchParams.get(param) === resourceId
 }
 
+function isActiveLocalAgentUrl(url: string, param: 'id' | 'tool', resourceId: string): boolean {
+  return (
+    isActiveResourceUrl(url, '/settings/local-agents', param, resourceId) ||
+    isActiveResourceUrl(url, '/app/local-agents', param, resourceId)
+  )
+}
+
 function collectionSubscription(
   endpoint: Parameters<typeof dataApiService.onDataChanged>[0]
 ): NonNullable<SidebarShortcutProvider['subscribe']> {
@@ -424,7 +431,7 @@ const codeCliProvider: SidebarShortcutProvider = {
     if (!this.validate(target)) return
     const tool = CODE_CLI_TOOL_BY_ID.get(target.locator.resourceId)
     if (!tool) return
-    const isActiveToolUrl = (url: string) => isActiveResourceUrl(url, '/settings/local-agents', 'tool', tool.value)
+    const isActiveToolUrl = (url: string) => isActiveLocalAgentUrl(url, 'tool', tool.value)
     gateway.openWorkspace({
       url: `/settings/local-agents?tool=${encodeURIComponent(tool.value)}`,
       newTabUrl: `/app/local-agents?tool=${encodeURIComponent(tool.value)}`,
@@ -433,8 +440,7 @@ const codeCliProvider: SidebarShortcutProvider = {
       matchesTab: isActiveToolUrl
     })
   },
-  isActive: (target, navigation) =>
-    isActiveResourceUrl(navigation.url, '/settings/local-agents', 'tool', target.locator.resourceId)
+  isActive: (target, navigation) => isActiveLocalAgentUrl(navigation.url, 'tool', target.locator.resourceId)
 }
 
 const localAgentProvider: SidebarShortcutProvider = {
@@ -477,7 +483,7 @@ const localAgentProvider: SidebarShortcutProvider = {
     if (!this.validate(target)) return
     const resource = (await this.resolveMany([target])).get(createSidebarShortcutId(target))
     if (!resource) return
-    const matches = (url: string) => isActiveResourceUrl(url, '/settings/local-agents', 'id', target.locator.resourceId)
+    const matches = (url: string) => isActiveLocalAgentUrl(url, 'id', target.locator.resourceId)
     gateway.openWorkspace({
       url: `/settings/local-agents?id=${encodeURIComponent(target.locator.resourceId)}`,
       newTabUrl: `/app/local-agents?id=${encodeURIComponent(target.locator.resourceId)}`,
@@ -486,8 +492,7 @@ const localAgentProvider: SidebarShortcutProvider = {
       matchesTab: matches
     })
   },
-  isActive: (target, navigation) =>
-    isActiveResourceUrl(navigation.url, '/settings/local-agents', 'id', target.locator.resourceId)
+  isActive: (target, navigation) => isActiveLocalAgentUrl(navigation.url, 'id', target.locator.resourceId)
 }
 
 export const CORE_SIDEBAR_SHORTCUT_PROVIDERS: readonly SidebarShortcutProvider[] = [
