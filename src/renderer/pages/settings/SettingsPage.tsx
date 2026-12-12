@@ -5,6 +5,8 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, MenuDivider, MenuList, PageHeader, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { cacheService } from '@data/CacheService'
+import { usePreference } from '@data/hooks/usePreference'
 import { BUILTIN_TOOLS_GROUP_KEY, settingsMenu } from '@renderer/components/settingsMenu'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import SettingsFocusScroll from '@renderer/pages/settings/settingsSearch/SettingsFocusScroll'
@@ -30,6 +32,12 @@ const SettingsPage: FC = () => {
   const { pathname } = location
   const { t } = useTranslation()
   const isMacTransparentWindow = useMacTransparentWindow()
+  const [rememberLastPage] = usePreference('app.settings.remember_last_page')
+  useEffect(() => {
+    if (!rememberLastPage) return
+    const section = settingsMenu.find(({ route }) => pathname === route || pathname.startsWith(`${route}/`))
+    if (section) cacheService.setPersist('settings.last_visited_page', section.route)
+  }, [pathname, rememberLastPage])
   // Anchor-lookup scope for SettingsFocusScroll (this tab's content column)
   const contentRef = useRef<HTMLDivElement>(null)
   // The full-width search field mounts only while a search session is active;

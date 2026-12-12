@@ -5724,6 +5724,7 @@
   "settings.general.emoji_picker": "Wybór emoji",
   "settings.general.image_upload": "Przesyłanie obrazów",
   "settings.general.interface_language": "Język interfejsu",
+  "settings.general.remember_settings_page": "Zapamiętaj ostatnio otwartą stronę ustawień",
   "settings.general.restore.button": "Przywróć",
   "settings.general.retry.enabled": "Włącz ponawianie",
   "settings.general.sections.agent": "Zachowanie agenta",

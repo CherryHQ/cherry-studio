@@ -104,6 +104,7 @@ const GeneralSettings: FC = () => {
   const [disableHardwareAcceleration, setDisableHardwareAcceleration] = usePreference(
     'BootConfig.app.disable_hardware_acceleration'
   )
+  const [rememberLastSettingsPage, setRememberLastSettingsPage] = usePreference('app.settings.remember_last_page')
   const [launchOnBoot, setLaunchOnBoot] = usePreference('app.launch_on_boot')
   const [trayPreferences, setTrayPreferences] = useMultiplePreferences(TRAY_PREFERENCE_KEYS)
   const { enabled: tray, onClose: trayOnClose, onLaunch: launchToTray } = trayPreferences
@@ -429,6 +430,15 @@ const GeneralSettings: FC = () => {
             aria-label={t('settings.launch.onboot')}
             checked={launchOnBoot}
             onCheckedChange={(checked) => void setLaunchOnBoot(checked)}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-general-remember-settings-page" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.general.remember_settings_page')}</SettingRowTitle>
+          <Switch
+            aria-label={t('settings.general.remember_settings_page')}
+            checked={rememberLastSettingsPage}
+            onCheckedChange={(checked) => void setRememberLastSettingsPage(checked)}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />

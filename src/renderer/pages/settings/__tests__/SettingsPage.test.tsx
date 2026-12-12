@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUiModule from '@cherrystudio/ui'
+import { cacheService } from '@data/CacheService'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { ipcApi } from '@renderer/ipc'
 
@@ -111,6 +112,21 @@ describe('SettingsPage', () => {
     navigateMock.mockReset()
     locationMock.pathname = '/settings/provider'
     vi.mocked(ipcApi.request).mockClear()
+  })
+
+  it('remembers the last settings section without saving transient search pages', () => {
+    cacheService.setPersist('settings.last_visited_page', null)
+    const view = render(<SettingsPage />)
+    expect(cacheService.getPersist('settings.last_visited_page')).toBeNull()
+
+    MockUsePreferenceUtils.setPreferenceValue('app.settings.remember_last_page', true)
+    view.rerender(<SettingsPage />)
+    expect(cacheService.getPersist('settings.last_visited_page')).toBe('/settings/provider')
+
+    locationMock.pathname = '/settings/search'
+    view.rerender(<SettingsPage />)
+    expect(cacheService.getPersist('settings.last_visited_page')).toBe('/settings/provider')
+    cacheService.setPersist('settings.last_visited_page', null)
   })
 
   it.each(['click', 'auxclick'])(

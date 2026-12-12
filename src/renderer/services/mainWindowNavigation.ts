@@ -1,6 +1,6 @@
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import { DEFAULT_SETTINGS_PATH, normalizeSettingsPath, type SettingsPath } from '@shared/data/types/settingsPath'
+import { normalizeSettingsPath, type SettingsPath } from '@shared/data/types/settingsPath'
 
 const logger = loggerService.withContext('mainWindowNavigation')
 
@@ -31,6 +31,6 @@ export function openRoute(path: string, query?: Record<string, string>): void {
   }
 }
 
-export function openSettingsTab(path: SettingsPath = DEFAULT_SETTINGS_PATH): void {
+export function openSettingsTab(path: SettingsPath = '/settings'): void {
   openRoute(normalizeSettingsPath(path))
 }

@@ -5634,6 +5634,7 @@
   "settings.general.emoji_picker": "Selettore di emoji",
   "settings.general.image_upload": "Caricamento immagini",
   "settings.general.interface_language": "Lingua dell’interfaccia",
+  "settings.general.remember_settings_page": "Ricorda l’ultima pagina delle impostazioni aperta",
   "settings.general.restore.button": "Ripristina",
   "settings.general.retry.enabled": "Abilita nuovi tentativi",
   "settings.general.sections.agent": "Comportamento dell'agente",
