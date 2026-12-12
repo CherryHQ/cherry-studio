@@ -24,7 +24,6 @@ import type {
 } from '@renderer/components/composer/tools/types'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { useQuickPanel } from '@renderer/components/QuickPanel'
-import type { Assistant } from '@renderer/types/assistant'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { Model } from '@shared/data/types/model'
@@ -61,7 +60,6 @@ export const ComposerToolRuntimeProvider = ({ children, initialState, actions }:
 
 interface ComposerToolRuntimeBootstrapProps {
   scope: ComposerToolScope
-  assistant?: Assistant
   model?: Model
   session?: ToolContext['session']
 }
@@ -85,7 +83,6 @@ const ComposerToolRuntimeEntry = ({
   launcher,
   toolsRegistry,
   scope,
-  assistant,
   model,
   session,
   t
@@ -102,7 +99,6 @@ const ComposerToolRuntimeEntry = ({
 
     return {
       scope,
-      assistant,
       model,
       session,
       state,
@@ -110,7 +106,7 @@ const ComposerToolRuntimeEntry = ({
       launcher,
       t
     } as AnyToolRenderContext
-  }, [assistant, launcher, model, scope, session, t, tool, toolActions, toolState])
+  }, [launcher, model, scope, session, t, tool, toolActions, toolState])
 
   useEffect(() => {
     if (!tool.composer?.menuItems) return
@@ -127,7 +123,6 @@ const MemoizedComposerToolRuntimeEntry = memo(ComposerToolRuntimeEntry, (previou
     previous.launcher !== next.launcher ||
     previous.toolsRegistry !== next.toolsRegistry ||
     previous.scope !== next.scope ||
-    previous.assistant !== next.assistant ||
     previous.model !== next.model ||
     previous.session !== next.session ||
     previous.t !== next.t
@@ -145,7 +140,7 @@ const MemoizedComposerToolRuntimeEntry = memo(ComposerToolRuntimeEntry, (previou
   return true
 })
 
-export const ComposerToolRuntimeHost = ({ scope, assistant, model, session }: ComposerToolRuntimeBootstrapProps) => {
+export const ComposerToolRuntimeHost = ({ scope, model, session }: ComposerToolRuntimeBootstrapProps) => {
   const { t } = useTranslation()
   const toolState = useComposerToolProviderState()
   const { addNewTopic, onTextChange, setFiles, setMentionedModels, setSelectedKnowledgeBases, toolsRegistry } =
@@ -165,10 +160,8 @@ export const ComposerToolRuntimeHost = ({ scope, assistant, model, session }: Co
 
   const availableTools = useMemo(() => {
     const hasRuntimeModel = Boolean(model || session?.agentType === 'local')
-    return getToolsForScope(scope, { assistant, model, session }).filter(
-      (tool) => hasRuntimeModel || tool.availableWithoutModel
-    )
-  }, [assistant, model, scope, session])
+    return getToolsForScope(scope, { model, session }).filter((tool) => hasRuntimeModel || tool.availableWithoutModel)
+  }, [model, scope, session])
 
   const getLauncherApiForTool = useCallback(
     (toolKey: string): ToolRenderContext<any, any>['launcher'] => {
@@ -197,7 +190,6 @@ export const ComposerToolRuntimeHost = ({ scope, assistant, model, session }: Co
           launcher={getLauncherApiForTool(tool.key)}
           toolsRegistry={toolsRegistry}
           scope={scope}
-          assistant={assistant}
           model={model}
           session={session}
           t={t}
@@ -236,7 +228,6 @@ interface ReconcileContextInputs {
   toolState: ComposerToolState
   dispatch: ComposerToolDispatch
   scope: ComposerToolScope
-  assistant?: Assistant
   model?: Model
   session?: ToolContext['session']
   t: ReturnType<typeof useTranslation>['t']
@@ -255,7 +246,6 @@ const buildReconcileContext = (tool: AnyToolDefinition, inputs: ReconcileContext
 
   return {
     scope: inputs.scope,
-    assistant: inputs.assistant,
     model: inputs.model as Model,
     session: inputs.session,
     state,
@@ -267,7 +257,6 @@ const buildReconcileContext = (tool: AnyToolDefinition, inputs: ReconcileContext
 
 interface ComposerTokenReconcileInputs {
   scope: ComposerToolScope
-  assistant?: Assistant
   model?: Model
   session?: ToolContext['session']
 }

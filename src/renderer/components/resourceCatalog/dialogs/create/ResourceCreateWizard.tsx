@@ -745,7 +745,9 @@ export function ResourceCreateWizard({
                 <ResourceCreateResultView
                   kind={kind}
                   created={created}
-                  onAdjust={() => closeThen(() => setEditTarget({ kind, id: created.id }))}
+                  onAdjust={() => {
+                    if (kind === 'agent') closeThen(() => setEditTarget({ kind: 'agent', id: created.id }))
+                  }}
                   onStart={onStartConversation ? () => closeThen(() => onStartConversation(created.id)) : undefined}
                   onClose={() => onOpenChange(false)}
                 />

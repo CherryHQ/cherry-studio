@@ -10,7 +10,6 @@ import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { RESOURCE_TYPE_META } from '@renderer/utils/resourceCatalog'
 import { cn } from '@renderer/utils/style'
-import type { Group } from '@shared/data/types/group'
 
 import { ResourceCardMenu } from './ResourceCardMenu'
 import { SkillSourceBadge } from './SkillSourceBadge'
@@ -30,16 +29,13 @@ function activateCardOnKeyDown(event: KeyboardEvent<HTMLDivElement>, activate: (
 interface ResourceCardProps {
   resource: ResourceItem
   variant?: 'library' | 'settings'
-  allGroups: Group[]
   onDelete: (resource: ResourceItem) => void
-  onDuplicate: (resource: ResourceItem) => void
   onEdit: (resource: ResourceItem) => void
-  onExport: (resource: ResourceItem) => void
   onLaunchSkill?: (resource: ResourceItem) => void
 }
 
 function hasOverflowActions(resource: ResourceItem) {
-  return resource.type === 'assistant' || resource.type === 'agent' || resource.type === 'skill'
+  return resource.type === 'agent' || resource.type === 'skill'
 }
 
 function SkillGlobalToggle({ resource }: { resource: Extract<ResourceItem, { type: 'skill' }> }) {
@@ -69,16 +65,7 @@ function SkillGlobalToggle({ resource }: { resource: Extract<ResourceItem, { typ
   )
 }
 
-export function ResourceCard({
-  resource: r,
-  variant = 'library',
-  allGroups,
-  onDelete,
-  onDuplicate,
-  onEdit,
-  onExport,
-  onLaunchSkill
-}: ResourceCardProps) {
+export function ResourceCard({ resource: r, variant = 'library', onDelete, onEdit, onLaunchSkill }: ResourceCardProps) {
   const { t } = useTranslation()
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
@@ -86,7 +73,6 @@ export function ResourceCard({
   const showTypeIcon = r.type === 'skill'
   const TypeIcon = cfg.icon
   const showOverflowMenu = hasOverflowActions(r)
-  const visibleGroup = r.type === 'assistant' ? r.groupName : undefined
   const skillVersion = r.type === 'skill' ? r.raw.version?.trim() : undefined
   const ContentRow = isSkillSettings ? SettingRow : 'div'
 
@@ -163,15 +149,6 @@ export function ResourceCard({
                 </p>
               </Tooltip>
             )}
-            {visibleGroup && (
-              <div className="mt-1.5 flex min-w-0 items-center gap-1">
-                <Badge
-                  variant="secondary"
-                  className="text-muted-foreground max-w-24 truncate border-0 bg-secondary px-1.5 py-px text-xs">
-                  {visibleGroup}
-                </Badge>
-              </div>
-            )}
           </div>
           <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
             {r.type === 'skill' && isSettings ? (
@@ -189,20 +166,14 @@ export function ResourceCard({
                 <SkillGlobalToggle resource={r} />
                 <ResourceCardMenu
                   resource={r}
-                  onDuplicate={onDuplicate}
                   onDelete={onDelete}
-                  onExport={onExport}
-                  allGroups={allGroups}
                   triggerClassName="size-8 text-muted-foreground hover:text-foreground"
                 />
               </div>
             ) : showOverflowMenu ? (
               <ResourceCardMenu
                 resource={r}
-                onDuplicate={onDuplicate}
                 onDelete={onDelete}
-                onExport={onExport}
-                allGroups={allGroups}
                 triggerClassName="text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
               />
             ) : (

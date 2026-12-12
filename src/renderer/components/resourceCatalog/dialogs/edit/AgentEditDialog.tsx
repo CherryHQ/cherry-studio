@@ -272,7 +272,7 @@ function AgentEditDialogContent({
 }: Omit<AgentEditDialogProps, 'resource'> & { resource: AgentDetail }) {
   const { t } = useTranslation()
   const subPages = useMemo(() => agentSubPages(resource), [resource])
-  const [page, setPage] = useState<EditPage>(() => resolveInitialEditPage('agent', initialTab, subPages))
+  const [page, setPage] = useState<EditPage>(() => resolveInitialEditPage(initialTab, subPages))
   // The System Prompt page opens one block of the prompt as a page of its own.
   const [promptSection, setPromptSection] = useState<string | null>(null)
   const [memoryFile, setMemoryFile] = useState<AgentMemoryFileKey | null>(null)
@@ -342,7 +342,7 @@ function AgentEditDialogContent({
 
     form.reset(defaultValues)
     form.clearErrors()
-    setPage(resolveInitialEditPage('agent', initialTab, subPages))
+    setPage(resolveInitialEditPage(initialTab, subPages))
     setConfirmDiscard(false)
     setPromptSection(null)
     setMemoryFile(null)

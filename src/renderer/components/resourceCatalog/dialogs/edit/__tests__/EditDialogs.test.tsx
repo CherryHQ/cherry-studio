@@ -17,9 +17,7 @@ import type * as UseModelModule from '@renderer/hooks/useModel'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { AgentDetail } from '@renderer/types/resourceCatalog'
-import { checkEntityImageSize, prepareEntityImageBytes } from '@renderer/utils/image'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
-import type { Assistant } from '@shared/data/types/assistant'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 vi.mock('@renderer/utils/image', () => ({ checkEntityImageSize: vi.fn(() => null), prepareEntityImageBytes: vi.fn() }))
@@ -39,7 +37,6 @@ vi.mock('@renderer/components/EmojiPicker', () => ({
 
 const {
   applyReorderedListMock,
-  createGroupMock,
   fetchGenerateMock,
   invalidateCacheMock,
   installedSkillsState,
@@ -51,12 +48,10 @@ const {
   settingsNavigateMock,
   skillCatalogPickerMock,
   updateAgentMock,
-  updateAssistantMock,
   useMutationMock,
   useQueryMock
 } = vi.hoisted(() => ({
   applyReorderedListMock: vi.fn(),
-  createGroupMock: vi.fn(),
   fetchGenerateMock: vi.fn(),
   invalidateCacheMock: vi.fn(),
   installedSkillsState: {
@@ -89,7 +84,6 @@ const {
   settingsNavigateMock: vi.fn(),
   skillCatalogPickerMock: vi.fn(),
   updateAgentMock: vi.fn(),
-  updateAssistantMock: vi.fn(),
   useMutationMock: vi.fn(),
   useQueryMock: vi.fn()
 }))
@@ -251,32 +245,6 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/skill', () => ({
       </div>
     )
   }
-}))
-
-vi.mock('@renderer/hooks/useGroups', () => ({
-  useGroups: () => ({
-    groups: [
-      {
-        id: 'group-work',
-        entityType: 'assistant',
-        name: 'work',
-        orderKey: 'a0',
-        createdAt: '2024-01-01T00:00:00.000Z',
-        updatedAt: '2024-01-01T00:00:00.000Z'
-      },
-      {
-        id: 'group-personal',
-        entityType: 'assistant',
-        name: 'personal',
-        orderKey: 'a1',
-        createdAt: '2024-01-01T00:00:00.000Z',
-        updatedAt: '2024-01-01T00:00:00.000Z'
-      }
-    ]
-  }),
-  useGroupMutations: () => ({
-    createGroup: createGroupMock
-  })
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
@@ -555,37 +523,6 @@ vi.mock('react-i18next', async (importOriginal) => {
 })
 
 import { AgentEditDialog } from '../AgentEditDialog'
-import { AssistantEditDialog } from '../AssistantEditDialog'
-
-const ASSISTANT: Assistant = {
-  id: 'assistant-1',
-  name: 'Alpha Assistant',
-  prompt: 'Original prompt',
-  emoji: '💬',
-  description: 'Original assistant description',
-  settings: {
-    temperature: 1,
-    enableTemperature: false,
-    topP: 1,
-    enableTopP: false,
-    maxTokens: 4096,
-    enableMaxTokens: false,
-    reasoning_effort: 'default',
-    mcpMode: 'auto',
-    maxToolCalls: 20,
-    enableMaxToolCalls: true,
-    enableWebSearch: false,
-    enableGenerateImage: false
-  },
-  modelId: 'provider::old-model',
-  orderKey: 'a0',
-  mcpServerIds: [],
-  knowledgeBaseIds: [],
-  groupId: 'group-work',
-  createdAt: '2024-01-01T00:00:00.000Z',
-  updatedAt: '2024-01-01T00:00:00.000Z',
-  modelName: 'Old Model'
-}
 
 const AGENT: AgentDetail = {
   id: 'agent-1',
@@ -706,26 +643,10 @@ beforeEach(() => {
     return { data: { items: [] }, isLoading: false }
   })
   useMutationMock.mockImplementation((method: string, path: string) => {
-    if (method === 'PATCH' && path.startsWith('/assistants/')) {
-      return {
-        trigger: ({ body }: { body: unknown }) => updateAssistantMock({ body }),
-        isLoading: false,
-        error: undefined
-      }
-    }
     if (method === 'PATCH' && path.startsWith('/agents/')) {
       return { trigger: updateAgentMock, isLoading: false, error: undefined }
     }
     return { trigger: vi.fn(), isLoading: false, error: undefined }
-  })
-  updateAssistantMock.mockResolvedValue({ ...ASSISTANT, name: 'Updated Assistant' })
-  createGroupMock.mockResolvedValue({
-    id: 'group-created',
-    entityType: 'assistant',
-    name: 'created',
-    orderKey: 'a2',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    updatedAt: '2024-01-01T00:00:00.000Z'
   })
   updateAgentMock.mockResolvedValue({ ...AGENT, instructions: 'Updated instructions' })
   fetchGenerateMock.mockResolvedValue('Generated prompt')
@@ -760,26 +681,6 @@ async function openSubPage(user: ReturnType<typeof userEvent.setup>, label: stri
 
 async function back(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: 'Back' }))
-}
-
-async function expectVariablesHelpOnOpen() {
-  const trigger = screen.getByRole('button', { name: 'System variables' })
-  fireEvent.click(trigger)
-  await waitFor(() => {
-    expect(
-      screen.getAllByText(
-        'Insert these system variables into the system prompt; before each assistant reply, they are filled with the current information.'
-      )
-    ).not.toHaveLength(0)
-  })
-  expect(screen.getAllByText('Example: Today is {{date}}, and the current date is used.')).not.toHaveLength(0)
-  await waitFor(() => expect(screen.getAllByText('{{date}}').length).toBeGreaterThan(0))
-}
-
-function openGroupSelect() {
-  const select = screen.getByRole('combobox', { name: 'Group' })
-  fireEvent.pointerDown(select)
-  fireEvent.click(select)
 }
 
 function mockDeferredAnimationFrames() {
@@ -821,80 +722,63 @@ function createDeferred<T>() {
 }
 
 describe('edit dialogs', () => {
-  it.each(['agent', 'assistant'] as const)(
-    'waits for a pending %s save before navigating to settings',
-    async (type) => {
-      const user = userEvent.setup()
-      const save = createDeferred<AgentDetail | Assistant>()
-      const update = type === 'agent' ? updateAgentMock : updateAssistantMock
-      update.mockImplementationOnce(() => save.promise)
-      function Host() {
-        const [open, setOpen] = useState(true)
-        return type === 'agent' ? (
-          <AgentEditDialog open={open} resource={AGENT} onOpenChange={setOpen} />
-        ) : (
-          <AssistantEditDialog open={open} resource={ASSISTANT} onOpenChange={setOpen} />
-        )
-      }
-      render(<Host />)
-      await user.type(screen.getByLabelText('Name'), ' edited')
-      const frames = mockDeferredAnimationFrames()
-      try {
-        await user.click(settingsLink())
-        await waitFor(() => expect(update).toHaveBeenCalled())
-        frames.flushAllFrames()
-        expect(settingsNavigateMock).not.toHaveBeenCalled()
-        expect(screen.getByRole('dialog')).toBeVisible()
-
-        await act(async () => save.resolve(type === 'agent' ? AGENT : ASSISTANT))
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-        frames.flushAllFrames()
-        expect(settingsNavigateMock).toHaveBeenCalled()
-      } finally {
-        frames.restore()
-      }
+  it('waits for a pending agent save before navigating to settings', async () => {
+    const user = userEvent.setup()
+    const save = createDeferred<AgentDetail>()
+    updateAgentMock.mockImplementationOnce(() => save.promise)
+    function Host() {
+      const [open, setOpen] = useState(true)
+      return <AgentEditDialog open={open} resource={AGENT} onOpenChange={setOpen} />
     }
-  )
+    render(<Host />)
+    await user.type(screen.getByLabelText('Name'), ' edited')
+    const frames = mockDeferredAnimationFrames()
+    try {
+      await user.click(settingsLink())
+      await waitFor(() => expect(updateAgentMock).toHaveBeenCalled())
+      frames.flushAllFrames()
+      expect(settingsNavigateMock).not.toHaveBeenCalled()
+      expect(screen.getByRole('dialog')).toBeVisible()
+
+      await act(async () => save.resolve(AGENT))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      frames.flushAllFrames()
+      expect(settingsNavigateMock).toHaveBeenCalled()
+    } finally {
+      frames.restore()
+    }
+  })
 
   it.each([
-    ['agent', 'navigation', 'success'],
-    ['assistant', 'navigation', 'success'],
-    ['agent', 'autosave', 'success'],
-    ['assistant', 'autosave', 'success'],
-    ['agent', 'navigation', 'failure'],
-    ['assistant', 'navigation', 'failure']
+    ['navigation', 'success'],
+    ['autosave', 'success'],
+    ['navigation', 'failure']
   ] as const)(
-    'guards reverted %s edits while %s is pending and the reversion ends in %s',
-    async (type, source, outcome) => {
+    'guards reverted agent edits while %s is pending and the reversion ends in %s',
+    async (source, outcome) => {
       const user = userEvent.setup()
-      const firstSave = createDeferred<AgentDetail | Assistant>()
-      const revertSave = createDeferred<AgentDetail | Assistant>()
-      const update = type === 'agent' ? updateAgentMock : updateAssistantMock
-      const resource = type === 'agent' ? AGENT : ASSISTANT
-      update.mockImplementationOnce(() => firstSave.promise).mockImplementationOnce(() => revertSave.promise)
+      const firstSave = createDeferred<AgentDetail>()
+      const revertSave = createDeferred<AgentDetail>()
+      updateAgentMock.mockImplementationOnce(() => firstSave.promise).mockImplementationOnce(() => revertSave.promise)
       function Host() {
         const [open, setOpen] = useState(true)
-        return type === 'agent' ? (
-          <AgentEditDialog open={open} resource={AGENT} onOpenChange={setOpen} />
-        ) : (
-          <AssistantEditDialog open={open} resource={ASSISTANT} onOpenChange={setOpen} />
-        )
+        return <AgentEditDialog open={open} resource={AGENT} onOpenChange={setOpen} />
       }
       render(<Host />)
       if (source === 'navigation') {
         await user.clear(screen.getByLabelText('Description'))
         await user.type(screen.getByLabelText('Description'), 'Temporary description')
         await user.click(settingsLink())
-        await waitFor(() => expect(update).toHaveBeenCalled())
+        await waitFor(() => expect(updateAgentMock).toHaveBeenCalled())
       } else {
         vi.useFakeTimers()
         fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Temporary description' } })
         await advanceAutosave()
         vi.useRealTimers()
-        expect(update).toHaveBeenCalled()
+        expect(updateAgentMock).toHaveBeenCalled()
       }
       await user.clear(screen.getByLabelText('Description'))
-      if (resource.description) await user.type(screen.getByLabelText('Description'), resource.description)
+      if (AGENT.description) await user.type(screen.getByLabelText('Description'), AGENT.description)
       const frames = mockDeferredAnimationFrames()
       try {
         await user.click(settingsLink())
@@ -902,10 +786,10 @@ describe('edit dialogs', () => {
         expect(screen.getByRole('dialog')).toBeVisible()
         expect(settingsNavigateMock).not.toHaveBeenCalled()
 
-        await act(async () => firstSave.resolve({ ...resource, description: 'Temporary description' }))
+        await act(async () => firstSave.resolve({ ...AGENT, description: 'Temporary description' }))
         await waitFor(() =>
-          expect(update).toHaveBeenLastCalledWith({
-            body: expect.objectContaining({ description: resource.description })
+          expect(updateAgentMock).toHaveBeenLastCalledWith({
+            body: expect.objectContaining({ description: AGENT.description })
           })
         )
         frames.flushAllFrames()
@@ -922,15 +806,15 @@ describe('edit dialogs', () => {
           frames.flushAllFrames()
           expect(screen.getByRole('dialog')).toBeVisible()
           expect(settingsNavigateMock).not.toHaveBeenCalled()
-          expect(screen.getByLabelText('Description')).toHaveValue(resource.description)
+          expect(screen.getByLabelText('Description')).toHaveValue(AGENT.description)
           await user.clear(screen.getByLabelText('Description'))
           await user.type(screen.getByLabelText('Description'), 'Recovered description')
           await user.click(settingsLink())
-          expect(update).toHaveBeenLastCalledWith({
+          expect(updateAgentMock).toHaveBeenLastCalledWith({
             body: expect.objectContaining({ description: 'Recovered description' })
           })
         } else {
-          await act(async () => revertSave.resolve(resource))
+          await act(async () => revertSave.resolve(AGENT))
         }
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
         frames.flushAllFrames()
@@ -941,25 +825,15 @@ describe('edit dialogs', () => {
     }
   )
 
-  it.each([
-    ['agent', ''],
-    ['assistant', ''],
-    ['agent', 'New name'],
-    ['assistant', 'New name']
-  ] as const)(
-    'preserves newer %s edits with name "%s" made while settings navigation awaits a save',
-    async (type, nextName) => {
+  it.each(['', 'New name'] as const)(
+    'preserves newer agent edits with name "%s" made while settings navigation awaits a save',
+    async (nextName) => {
       const user = userEvent.setup()
-      const save = createDeferred<AgentDetail | Assistant>()
-      const update = type === 'agent' ? updateAgentMock : updateAssistantMock
-      update.mockImplementationOnce(() => save.promise)
+      const save = createDeferred<AgentDetail>()
+      updateAgentMock.mockImplementationOnce(() => save.promise)
       function Host() {
         const [open, setOpen] = useState(true)
-        return type === 'agent' ? (
-          <AgentEditDialog open={open} resource={AGENT} onOpenChange={setOpen} />
-        ) : (
-          <AssistantEditDialog open={open} resource={ASSISTANT} onOpenChange={setOpen} />
-        )
+        return <AgentEditDialog open={open} resource={AGENT} onOpenChange={setOpen} />
       }
       render(<Host />)
       await user.clear(screen.getByLabelText('Description'))
@@ -967,14 +841,14 @@ describe('edit dialogs', () => {
       const frames = mockDeferredAnimationFrames()
       try {
         await user.click(settingsLink())
-        await waitFor(() => expect(update).toHaveBeenCalled())
+        await waitFor(() => expect(updateAgentMock).toHaveBeenCalled())
         const nameInput = screen.getByLabelText('Name')
         await user.clear(nameInput)
         if (nextName) await user.type(nameInput, nextName)
         await user.clear(screen.getByLabelText('Description'))
         await user.type(screen.getByLabelText('Description'), 'Newer description')
 
-        await act(async () => save.resolve(type === 'agent' ? AGENT : ASSISTANT))
+        await act(async () => save.resolve(AGENT))
         frames.flushAllFrames()
         expect(screen.getByRole('dialog')).toBeVisible()
         expect(nameInput).toHaveValue(nextName)
@@ -985,7 +859,7 @@ describe('edit dialogs', () => {
         await user.click(settingsLink())
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
         frames.flushAllFrames()
-        expect(update).toHaveBeenLastCalledWith({
+        expect(updateAgentMock).toHaveBeenLastCalledWith({
           body: expect.objectContaining({ name: nextName || 'Corrected name', description: 'Newer description' })
         })
         expect(settingsNavigateMock).toHaveBeenCalled()
@@ -995,253 +869,82 @@ describe('edit dialogs', () => {
     }
   )
 
-  it.each(['agent', 'assistant'] as const)(
-    'preserves failed %s edits across repeated navigation clicks until a corrected edit saves',
-    async (type) => {
-      const user = userEvent.setup()
-      const save = createDeferred<AgentDetail | Assistant>()
-      const update = type === 'agent' ? updateAgentMock : updateAssistantMock
-      update.mockImplementationOnce(() => save.promise)
-      function Host() {
-        const [open, setOpen] = useState(true)
-        return type === 'agent' ? (
-          <AgentEditDialog open={open} resource={AGENT} onOpenChange={setOpen} />
-        ) : (
-          <AssistantEditDialog open={open} resource={ASSISTANT} onOpenChange={setOpen} />
-        )
-      }
-      render(<Host />)
-      await user.type(screen.getByLabelText('Name'), ' edited')
-      const frames = mockDeferredAnimationFrames()
-      try {
+  it('preserves failed agent edits across repeated navigation clicks until a corrected edit saves', async () => {
+    const user = userEvent.setup()
+    const save = createDeferred<AgentDetail>()
+    updateAgentMock.mockImplementationOnce(() => save.promise)
+    function Host() {
+      const [open, setOpen] = useState(true)
+      return <AgentEditDialog open={open} resource={AGENT} onOpenChange={setOpen} />
+    }
+    render(<Host />)
+    await user.type(screen.getByLabelText('Name'), ' edited')
+    const frames = mockDeferredAnimationFrames()
+    try {
+      await user.click(settingsLink())
+      await waitFor(() => expect(updateAgentMock).toHaveBeenCalled())
+      await act(async () => save.reject(new Error('Network down')))
+      expect(await screen.findByText('Save failed')).toBeVisible()
+      frames.flushAllFrames()
+      expect(screen.getByRole('dialog')).toBeVisible()
+      expect(settingsNavigateMock).not.toHaveBeenCalled()
+
+      for (let attempt = 0; attempt < 2; attempt++) {
         await user.click(settingsLink())
-        await waitFor(() => expect(update).toHaveBeenCalled())
-        await act(async () => save.reject(new Error('Network down')))
-        expect(await screen.findByText('Save failed')).toBeVisible()
         frames.flushAllFrames()
         expect(screen.getByRole('dialog')).toBeVisible()
+        expect(screen.getByText('Save failed')).toBeVisible()
         expect(settingsNavigateMock).not.toHaveBeenCalled()
-
-        for (let attempt = 0; attempt < 2; attempt++) {
-          await user.click(settingsLink())
-          frames.flushAllFrames()
-          expect(screen.getByRole('dialog')).toBeVisible()
-          expect(screen.getByText('Save failed')).toBeVisible()
-          expect(settingsNavigateMock).not.toHaveBeenCalled()
-        }
-
-        const nameInput = screen.getByLabelText('Name')
-        expect(nameInput).toHaveValue(`${type === 'agent' ? AGENT.name : ASSISTANT.name} edited`)
-        await user.clear(nameInput)
-        await user.type(nameInput, 'Corrected edit')
-        await user.click(settingsLink())
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-        frames.flushAllFrames()
-        expect(update).toHaveBeenLastCalledWith({ body: expect.objectContaining({ name: 'Corrected edit' }) })
-        expect(settingsNavigateMock).toHaveBeenCalled()
-      } finally {
-        frames.restore()
       }
-    }
-  )
 
-  it.each(['agent', 'assistant'] as const)(
-    'preserves failed %s edits when the required name is cleared before settings navigation',
-    async (type) => {
-      const user = userEvent.setup()
-      const update = type === 'agent' ? updateAgentMock : updateAssistantMock
-      update.mockRejectedValueOnce(new Error('Network down'))
-      function Host() {
-        const [open, setOpen] = useState(true)
-        return type === 'agent' ? (
-          <AgentEditDialog open={open} resource={AGENT} onOpenChange={setOpen} />
-        ) : (
-          <AssistantEditDialog open={open} resource={ASSISTANT} onOpenChange={setOpen} />
-        )
-      }
-      render(<Host />)
-      const descriptionInput = screen.getByLabelText('Description')
-      await user.clear(descriptionInput)
-      await user.type(descriptionInput, 'Unsaved description')
+      const nameInput = screen.getByLabelText('Name')
+      expect(nameInput).toHaveValue(`${AGENT.name} edited`)
+      await user.clear(nameInput)
+      await user.type(nameInput, 'Corrected edit')
       await user.click(settingsLink())
-      expect(await screen.findByText('Save failed')).toBeVisible()
-
-      await user.clear(screen.getByLabelText('Name'))
-      const frames = mockDeferredAnimationFrames()
-      try {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          await user.click(settingsLink())
-          frames.flushAllFrames()
-          expect(screen.getByRole('dialog')).toBeVisible()
-          expect(screen.getByText('Save failed')).toBeVisible()
-          expect(settingsNavigateMock).not.toHaveBeenCalled()
-        }
-
-        expect(screen.getByLabelText('Description')).toHaveValue('Unsaved description')
-        expect(screen.getByLabelText('Name')).toHaveValue('')
-        await user.click(screen.getByRole('button', { name: 'Close' }))
-        await user.click(await screen.findByRole('button', { name: 'Discard changes' }))
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-        expect(settingsNavigateMock).not.toHaveBeenCalled()
-      } finally {
-        frames.restore()
-      }
-    }
-  )
-
-  it('submits assistant name, description, and model changes as a PATCH', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated Assistant' } })
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Updated assistant description' } })
-    const modelTrigger = screen.getByRole('button', { name: 'Model' })
-    expect(modelTrigger).toHaveTextContent('Old Model')
-
-    fireEvent.click(modelTrigger)
-    fireEvent.click(screen.getByRole('button', { name: 'Pick model' }))
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({
-        body: expect.objectContaining({
-          name: 'Updated Assistant',
-          description: 'Updated assistant description',
-          modelId: MODEL.id
-        })
-      })
-    )
-    for (const [payload] of updateAssistantMock.mock.calls) {
-      expect(payload.body).not.toHaveProperty('emoji')
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      frames.flushAllFrames()
+      expect(updateAgentMock).toHaveBeenLastCalledWith({ body: expect.objectContaining({ name: 'Corrected edit' }) })
+      expect(settingsNavigateMock).toHaveBeenCalled()
+    } finally {
+      frames.restore()
     }
   })
 
-  it('saves avatar changes through IPC without a PATCH on immediate close', async () => {
-    const data = new Uint8Array([1, 2, 3])
-    vi.mocked(prepareEntityImageBytes).mockResolvedValue(data)
-    ipcRequestMock.mockResolvedValue(undefined)
+  it('preserves failed agent edits when the required name is cleared before settings navigation', async () => {
     const user = userEvent.setup()
-    const onOpenChange = vi.fn()
-    const { rerender } = render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
+    updateAgentMock.mockRejectedValueOnce(new Error('Network down'))
+    function Host() {
+      const [open, setOpen] = useState(true)
+      return <AgentEditDialog open={open} resource={AGENT} onOpenChange={setOpen} />
+    }
+    render(<Host />)
+    const descriptionInput = screen.getByLabelText('Description')
+    await user.clear(descriptionInput)
+    await user.type(descriptionInput, 'Unsaved description')
+    await user.click(settingsLink())
+    expect(await screen.findByText('Save failed')).toBeVisible()
+
     await user.clear(screen.getByLabelText('Name'))
-    await user.type(screen.getByLabelText('Name'), 'Renamed assistant')
-    await waitFor(() => expect(updateAssistantMock).toHaveBeenCalledTimes(1))
-    expect(updateAssistantMock.mock.calls[0][0].body).not.toHaveProperty('emoji')
-    await user.click(screen.getByRole('button', { name: 'Pick avatar' }))
-    const file = new File(['image'], 'avatar.png', { type: 'image/png' })
-    await user.upload(screen.getByLabelText('Image Upload', { selector: 'input' }), file)
-    await waitFor(() =>
-      expect(ipcRequestMock).toHaveBeenCalledWith('assistant.set_avatar', {
-        assistantId: ASSISTANT.id,
-        avatar: { kind: 'image', data }
-      })
-    )
-    expect(checkEntityImageSize).toHaveBeenCalledWith(file)
-    expect(prepareEntityImageBytes).toHaveBeenCalledWith(file, FRAMED)
-    expect(updateAssistantMock).toHaveBeenCalledTimes(1)
-    await user.click(screen.getByRole('button', { name: 'Close' }))
-    rerender(<AssistantEditDialog open={false} resource={ASSISTANT} onOpenChange={onOpenChange} />)
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(updateAssistantMock).toHaveBeenCalledTimes(1)
-    expect(invalidateCacheMock).toHaveBeenCalledWith([`/assistants/${ASSISTANT.id}`, '/assistants'])
-  })
+    const frames = mockDeferredAnimationFrames()
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await user.click(settingsLink())
+        frames.flushAllFrames()
+        expect(screen.getByRole('dialog')).toBeVisible()
+        expect(screen.getByText('Save failed')).toBeVisible()
+        expect(settingsNavigateMock).not.toHaveBeenCalled()
+      }
 
-  it('keeps a late avatar completion out of a reopened editing session without a PATCH', async () => {
-    const pendingAvatar = createDeferred<void>()
-    ipcRequestMock.mockReturnValueOnce(pendingAvatar.promise)
-    const user = userEvent.setup()
-    const resource = { ...ASSISTANT, avatarSrc: 'file:///saved.webp' }
-    const { rerender } = render(<AssistantEditDialog open resource={resource} onOpenChange={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'Pick avatar' }))
-    await user.click(screen.getByRole('button', { name: 'Remove image' }))
-    expect(ipcRequestMock).toHaveBeenCalledWith('assistant.set_avatar', {
-      assistantId: ASSISTANT.id,
-      avatar: { kind: 'default' }
-    })
-    rerender(<AssistantEditDialog open={false} resource={resource} onOpenChange={vi.fn()} />)
-    rerender(<AssistantEditDialog open resource={resource} onOpenChange={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'Pick avatar' }))
-    await act(async () => pendingAvatar.resolve(undefined))
-    expect(screen.getByRole('button', { name: 'Remove image' })).toBeVisible()
-    expect(updateAssistantMock).not.toHaveBeenCalled()
-  })
-
-  it('shows the clear model affordance beside the chevron and clears the selected model', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    const modelTrigger = screen.getByRole('button', { name: 'Model' })
-    const clearButton = screen.getByRole('button', { name: 'Model Clear' })
-
-    expect(modelTrigger).toBeInTheDocument()
-
-    fireEvent.click(clearButton)
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({
-        body: expect.objectContaining({
-          modelId: null
-        })
-      })
-    )
-  })
-
-  it('submits assistant group changes directly', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    openGroupSelect()
-    fireEvent.click(await screen.findByRole('option', { name: 'personal' }))
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({
-        body: expect.objectContaining({
-          groupId: 'group-personal'
-        })
-      })
-    )
-  })
-
-  it('creates and selects an assistant group from the group field', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    openGroupSelect()
-    fireEvent.click(await screen.findByRole('option', { name: 'New Group' }))
-
-    const createDialog = screen.getByRole('dialog', { name: 'New Group' })
-    fireEvent.change(within(createDialog).getByLabelText('Name'), { target: { value: '  created  ' } })
-    fireEvent.click(within(createDialog).getByRole('button', { name: 'Add' }))
-
-    await waitFor(() => expect(createGroupMock).toHaveBeenCalledWith('created'))
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({
-        body: expect.objectContaining({
-          groupId: 'group-created'
-        })
-      })
-    )
-  })
-
-  it('clears the assistant group from the single-select group field', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    const clearButton = screen.getByRole('button', { name: 'Group Clear' })
-    fireEvent.click(clearButton)
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({
-        body: expect.objectContaining({
-          groupId: null
-        })
-      })
-    )
-  })
-
-  it('closes the group selector without closing the assistant edit dialog when clicking elsewhere inside it', async () => {
-    const onOpenChange = vi.fn()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
-
-    openGroupSelect()
-    await screen.findByRole('option', { name: 'personal' })
-    fireEvent.pointerDown(screen.getByText('Answers'))
-    fireEvent.click(screen.getByText('Answers'))
-
-    await waitFor(() => expect(screen.queryByRole('option', { name: 'personal' })).not.toBeInTheDocument())
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+      expect(screen.getByLabelText('Description')).toHaveValue('Unsaved description')
+      expect(screen.getByLabelText('Name')).toHaveValue('')
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      await user.click(await screen.findByRole('button', { name: 'Discard changes' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(settingsNavigateMock).not.toHaveBeenCalled()
+    } finally {
+      frames.restore()
+    }
   })
 
   it('submits agent instructions and model changes as a PATCH', async () => {
@@ -1525,20 +1228,6 @@ describe('edit dialogs', () => {
     )
   })
 
-  it('saves the Assistant reply language from the Answers card, starting from no constraint', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    const answers = await screen.findByRole('region', { name: 'Answers' })
-    const select = within(answers).getByRole('combobox', { name: 'Reply language' })
-    expect(select).toHaveTextContent('No constraint')
-    fireEvent.click(select)
-    fireEvent.click(await screen.findByRole('option', { name: 'Follow global' }))
-
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({ body: { settings: { replyLanguage: { mode: 'inherit' } } } })
-    )
-  })
-
   it('cancels Full Access on authoritative editor refresh without losing other edits (inv_787184d14a5afca7)', async () => {
     const user = userEvent.setup()
     const agent = { ...AGENT, configuration: { ...AGENT.configuration, permission_mode: 'auto' as const } }
@@ -1743,280 +1432,6 @@ describe('edit dialogs', () => {
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
     expect(screen.getByRole('heading', { name: 'Edit Agent' })).toBeInTheDocument()
-  })
-
-  it('submits assistant knowledge, MCP, and model parameter changes', async () => {
-    const user = userEvent.setup()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    await openSubPage(user, 'Knowledge')
-    await user.click(await screen.findByRole('switch', { name: 'Knowledge One' }))
-    await back(user)
-
-    // The server list only exists for manual mode.
-    expect(screen.queryByRole('button', { name: /^MCP servers:/ })).not.toBeInTheDocument()
-    const mcpModeGroup = screen.getByRole('radiogroup', { name: 'MCP' })
-    expect(within(mcpModeGroup).getByRole('radio', { name: 'Auto' })).toHaveAttribute('aria-checked', 'true')
-    await user.click(within(mcpModeGroup).getByRole('radio', { name: 'Manual' }))
-    await openSubPage(user, 'MCP servers')
-    await user.click(screen.getByRole('switch', { name: 'MCP One' }))
-    await back(user)
-
-    await user.click(screen.getByRole('switch', { name: 'Temperature' }))
-    // Edits across pages may land in more than one debounced save; together they persist all of them.
-    await waitFor(() => {
-      const saved = updateAssistantMock.mock.calls.reduce(
-        (merged, [{ body }]) => ({ ...merged, ...body, settings: { ...merged.settings, ...body.settings } }),
-        { settings: {} }
-      )
-      expect(saved).toMatchObject({
-        knowledgeBaseIds: ['kb-1'],
-        mcpServerIds: ['mcp-1'],
-        settings: { enableTemperature: true, mcpMode: 'manual' }
-      })
-    })
-  })
-
-  it('names the context override for what it does and states what is inherited while off', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    fireEvent.click(screen.getByRole('button', { name: /^Custom context:/ }))
-
-    // The switch overrides the globals — it does not turn context management
-    // off, so it must not be named after the feature.
-    const overrideSwitch = await screen.findByRole('switch', { name: 'Customize context management' })
-    expect(overrideSwitch).not.toBeChecked()
-
-    // Offload/compression fields belong to the override and stay hidden…
-    expect(screen.queryByLabelText('Tool-output truncation threshold')).not.toBeInTheDocument()
-
-    fireEvent.click(overrideSwitch)
-
-    expect(await screen.findByLabelText('Tool-output truncation threshold')).toBeInTheDocument()
-  })
-
-  it('restores the same custom context settings after turning them off and reopening the page', async () => {
-    const user = userEvent.setup()
-    const contextSettings = {
-      truncateThreshold: 8000,
-      compress: { enabled: false, modelId: 'provider::compression', thresholdPercent: 67 }
-    }
-    render(
-      <AssistantEditDialog
-        open
-        resource={{ ...ASSISTANT, settings: { ...ASSISTANT.settings, contextSettings } }}
-        onOpenChange={vi.fn()}
-      />
-    )
-
-    await openSubPage(user, 'Custom context')
-    await user.click(screen.getByRole('switch', { name: 'Customize context management' }))
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({ body: { settings: { contextSettings: null } } })
-    )
-    await back(user)
-    await openSubPage(user, 'Custom context')
-    await user.click(screen.getByRole('switch', { name: 'Customize context management' }))
-
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenLastCalledWith({ body: { settings: { contextSettings } } })
-    )
-  })
-
-  // The compression trigger is a three-state override: empty means inherit, and the
-  // unit is a standing label on the field rather than part of any value.
-  it('offers the compression trigger as an inheritable field carrying its unit', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    fireEvent.click(screen.getByRole('button', { name: /^Custom context:/ }))
-
-    fireEvent.click(await screen.findByRole('switch', { name: 'Customize context management' }))
-    const compress = await screen.findByRole('switch', { name: 'Compress the context when it fills up' })
-    if (compress.getAttribute('aria-checked') !== 'true') fireEvent.click(compress)
-
-    const threshold = await screen.findByRole('spinbutton', { name: 'Compression trigger threshold' })
-    expect(threshold).toHaveValue('')
-    expect(threshold).toHaveAttribute('aria-valuemin', '20')
-    expect(threshold).toHaveAttribute('aria-valuemax', '100')
-    expect(screen.getByText('%')).toBeVisible()
-  })
-
-  it('expresses "no message limit" as an empty named field rather than a second switch', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    fireEvent.click(screen.getByRole('button', { name: /^Custom context:/ }))
-
-    const input = await screen.findByLabelText('Recent messages kept')
-    // No stored override → unlimited, shown as an empty field with a placeholder.
-
-    // The limit is one control, not a switch plus a number.
-
-    fireEvent.focus(input)
-    fireEvent.change(input, { target: { value: '5' } })
-    fireEvent.blur(input)
-    expect(input).toHaveValue('5')
-  })
-
-  it('repairs invalid legacy max tokens when enabling the limit', async () => {
-    render(
-      <AssistantEditDialog
-        open
-        resource={{
-          ...ASSISTANT,
-          settings: { ...ASSISTANT.settings, maxTokens: 0, enableMaxTokens: false }
-        }}
-        onOpenChange={vi.fn()}
-      />
-    )
-
-    fireEvent.click(await screen.findByRole('switch', { name: 'Max tokens' }))
-
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({
-        body: {
-          settings: {
-            maxTokens: 4096,
-            enableMaxTokens: true
-          }
-        }
-      })
-    )
-  })
-
-  it('normalizes unsafe max tokens before auto-save persistence', async () => {
-    render(
-      <AssistantEditDialog
-        open
-        resource={{
-          ...ASSISTANT,
-          settings: { ...ASSISTANT.settings, enableMaxTokens: true }
-        }}
-        onOpenChange={vi.fn()}
-      />
-    )
-
-    const maxTokensInput = await screen.findByRole('spinbutton', { name: 'Max tokens value' })
-
-    vi.useFakeTimers()
-    fireEvent.focus(maxTokensInput)
-    fireEvent.change(maxTokensInput, { target: { value: String(Number.MAX_SAFE_INTEGER + 1) } })
-    fireEvent.blur(maxTokensInput)
-
-    expect(maxTokensInput).toHaveValue(String(Number.MAX_SAFE_INTEGER))
-    await advanceAutosave()
-    expect(updateAssistantMock).toHaveBeenCalledWith({
-      body: { settings: { maxTokens: Number.MAX_SAFE_INTEGER } }
-    })
-  })
-
-  it('shows the default tool-call cap and clamps custom rounds at 1000', async () => {
-    render(
-      <AssistantEditDialog
-        open
-        resource={{
-          ...ASSISTANT,
-          settings: {
-            ...ASSISTANT.settings,
-            enableMaxToolCalls: false
-          }
-        }}
-        onOpenChange={vi.fn()}
-      />
-    )
-
-    const maxToolCallsSwitch = await screen.findByRole('switch', { name: 'Max tool call rounds' })
-
-    expect(maxToolCallsSwitch).not.toBeChecked()
-
-    fireEvent.click(maxToolCallsSwitch)
-    const maxToolCallsInput = await screen.findByDisplayValue('20')
-
-    fireEvent.focus(maxToolCallsInput)
-    fireEvent.change(maxToolCallsInput, { target: { value: '0' } })
-    fireEvent.blur(maxToolCallsInput)
-    expect(maxToolCallsInput).toHaveValue('1')
-
-    fireEvent.focus(maxToolCallsInput)
-    fireEvent.change(maxToolCallsInput, { target: { value: '1001' } })
-    fireEvent.blur(maxToolCallsInput)
-
-    expect(maxToolCallsInput).toHaveValue('1000')
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({
-        body: expect.objectContaining({
-          settings: expect.objectContaining({
-            enableMaxToolCalls: true,
-            maxToolCalls: 1000
-          })
-        })
-      })
-    )
-  })
-
-  it('finishes polishing off-page and restores the Assistant prompt when returning', async () => {
-    const user = userEvent.setup()
-    const generation = Promise.withResolvers<string>()
-    fetchGenerateMock.mockReturnValueOnce(generation.promise)
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} initialTab="prompt" />)
-
-    await expectVariablesHelpOnOpen()
-    const polishButton = screen.getByRole('button', { name: POLISH_PROMPT_BUTTON })
-
-    await user.click(polishButton)
-    await back(user)
-    generation.resolve('Polished assistant prompt')
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({ body: { prompt: 'Polished assistant prompt' } })
-    )
-    await openSubPage(user, 'System Prompt')
-    expect(screen.getByLabelText('Prompt editor')).toHaveValue('Polished assistant prompt')
-    expect(fetchGenerateMock).toHaveBeenCalledWith({
-      prompt: expect.any(String),
-      content: 'Original prompt',
-      model: DEFAULT_PROMPT_MODEL,
-      utilityTask: true,
-      throwOnError: true,
-      signal: expect.any(AbortSignal)
-    })
-
-    const undoButton = screen.getByRole('button', { name: 'Undo' })
-    fireEvent.click(undoButton)
-
-    expect(screen.getByLabelText('Prompt editor')).toHaveValue('Original prompt')
-  })
-
-  it('generates an assistant prompt from its name when the prompt is blank', async () => {
-    render(
-      <AssistantEditDialog open resource={{ ...ASSISTANT, prompt: '' }} onOpenChange={vi.fn()} initialTab="prompt" />
-    )
-
-    const generateButton = screen.getByRole('button', { name: GENERATE_PROMPT_BUTTON })
-    fireEvent.click(generateButton)
-
-    await waitFor(() => expect(screen.getByLabelText('Prompt editor')).toHaveValue('Generated prompt'))
-    expect(fetchGenerateMock).toHaveBeenCalledWith({
-      prompt: expect.any(String),
-      content: 'Alpha Assistant',
-      model: DEFAULT_PROMPT_MODEL,
-      utilityTask: true,
-      throwOnError: true,
-      signal: expect.any(AbortSignal)
-    })
-
-    expect(screen.getByRole('button', { name: POLISH_PROMPT_BUTTON })).toBeInTheDocument()
-  })
-
-  it('allows closing and page navigation while an assistant prompt action is in flight', async () => {
-    fetchGenerateMock.mockReturnValueOnce(new Promise<string>(() => undefined))
-    const onOpenChange = vi.fn()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} initialTab="prompt" />)
-
-    fireEvent.click(screen.getByRole('button', { name: POLISH_PROMPT_BUTTON }))
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
-    expect(screen.getByRole('heading', { name: 'Edit Assistant' })).toBeInTheDocument()
   })
 
   it('submits agent permission defaults and advanced changes', async () => {
@@ -2445,100 +1860,6 @@ describe('edit dialogs', () => {
     )
   })
 
-  // AC1: one settings page carries the identity block above the cards, with nothing to go back to.
-  it('opens the assistant on its settings page with avatar, name, description, model, and cards', () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    expect(screen.getByRole('heading', { name: 'Edit Assistant' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Pick avatar' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Name')).toHaveValue(ASSISTANT.name)
-    expect(screen.getByLabelText('Description')).toHaveValue(ASSISTANT.description)
-    expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('Old Model')
-    for (const section of ['Capabilities', 'Answers', 'Advanced']) {
-      expect(screen.getByRole('region', { name: section })).toBeInTheDocument()
-    }
-  })
-
-  // AC2: a sub-page's back returns to the settings page inside the dialog and keeps unsaved edits.
-  it('returns from a sub-page to the settings page without closing or losing edits', async () => {
-    const user = userEvent.setup()
-    const onOpenChange = vi.fn()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
-
-    await user.clear(screen.getByLabelText('Name'))
-    await user.type(screen.getByLabelText('Name'), 'Draft name')
-    await user.type(screen.getByLabelText('Description'), ' draft')
-    await openSubPage(user, 'System Prompt')
-    expect(screen.getByRole('heading', { name: 'System Prompt' })).toBeInTheDocument()
-    await back(user)
-
-    expect(screen.getByRole('heading', { name: 'Edit Assistant' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Name')).toHaveValue('Draft name')
-    expect(screen.getByLabelText('Description')).toHaveValue(`${ASSISTANT.description} draft`)
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-  })
-
-  // AC3: knowledge counts only bases that still exist; MCP leaves out the browser server.
-  it('summarizes linked knowledge bases and enabled MCP servers on the assistant rows', () => {
-    knowledgeBasesState.current = [
-      { id: 'kb-1', name: 'Knowledge One', itemCount: 3 },
-      { id: 'kb-2', name: 'Knowledge Two', itemCount: 1 }
-    ]
-    const baseQuery = useQueryMock.getMockImplementation()!
-    useQueryMock.mockImplementation((path: string, ...rest: unknown[]) =>
-      path === '/mcp-servers'
-        ? {
-            data: {
-              items: [
-                { id: 'mcp-1', name: 'MCP One', description: 'MCP description', isActive: true },
-                { id: 'browser', name: BuiltinMcpServerNames.browser, type: 'inMemory', isActive: true }
-              ]
-            },
-            isLoading: false
-          }
-        : baseQuery(path, ...rest)
-    )
-    const resource = {
-      ...ASSISTANT,
-      knowledgeBaseIds: ['kb-1', 'kb-deleted'],
-      mcpServerIds: ['mcp-1', 'browser'],
-      settings: { ...ASSISTANT.settings, mcpMode: 'manual' as const }
-    }
-    render(<AssistantEditDialog open resource={resource} onOpenChange={vi.fn()} />)
-
-    expect(screen.getByRole('button', { name: 'Knowledge: Linked 1 / 2' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'MCP servers: Enabled 1 / 1' })).toBeInTheDocument()
-  })
-
-  // AC4: an emptied name says it is required and is never sent.
-  it('never saves an empty assistant name and marks it required', async () => {
-    vi.useFakeTimers()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '' } })
-
-    await advanceAutosave()
-    expect(screen.getByText('Required')).toBeVisible()
-    expect(updateAssistantMock).not.toHaveBeenCalled()
-  })
-
-  // AC10: each existing deep-link ID still opens the page the Spec maps it to.
-  it.each([
-    [undefined, 'Edit Assistant'],
-    ['basic', 'Edit Assistant'],
-    ['prompt', 'System Prompt'],
-    ['tools.builtin', 'Edit Assistant'],
-    ['tools.knowledge', 'Knowledge'],
-    ['tools.mcp', 'Edit Assistant'],
-    ['advanced', 'Edit Assistant'],
-    ['memory', 'Edit Assistant']
-  ])('opens the assistant deep link %s on the %s page', (initialTab, title) => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} initialTab={initialTab} />)
-
-    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument()
-  })
-
   it('auto-saves agent skill toggles after a debounce', async () => {
     vi.useFakeTimers()
     render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} initialTab="tools.skills" />)
@@ -2555,13 +1876,7 @@ describe('edit dialogs', () => {
     })
   })
 
-  it('binds an MCP server from the shared list in assistant and agent editing', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'MCP' })).getByRole('radio', { name: 'Manual' }))
-    fireEvent.click(screen.getByRole('button', { name: /^MCP servers:/ }))
-    expect(screen.getByRole('switch', { name: 'MCP One' })).not.toBeChecked()
-
-    cleanup()
+  it('binds an MCP server from the shared list in agent editing', async () => {
     render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /^MCP servers:/ }))
     fireEvent.click(screen.getByRole('switch', { name: 'MCP One' }))
@@ -2569,37 +1884,6 @@ describe('edit dialogs', () => {
     await waitFor(() =>
       expect(updateAgentMock).toHaveBeenCalledWith({ body: expect.objectContaining({ mcps: ['mcp-1'] }) })
     )
-  })
-
-  it('closes the assistant edit dialog before running model settings navigation on the next frame', async () => {
-    function Host() {
-      const [open, setOpen] = useState(true)
-      const [target, setTarget] = useState<Assistant | null>(ASSISTANT)
-
-      const handleOpenChange = (nextOpen: boolean) => {
-        setOpen(nextOpen)
-        if (!nextOpen) setTarget(null)
-      }
-
-      return <AssistantEditDialog open={open} resource={target} onOpenChange={handleOpenChange} />
-    }
-
-    render(<Host />)
-    const frames = mockDeferredAnimationFrames()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open model settings' }))
-
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(settingsNavigateMock).not.toHaveBeenCalled()
-
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(frames.pendingCount()).toBeGreaterThan(0)
-    frames.flushAllFrames()
-
-    expect(settingsNavigateMock).toHaveBeenCalledTimes(1)
-    frames.restore()
   })
 
   it('closes the agent edit dialog before running model settings navigation on the next frame', async () => {
@@ -2646,15 +1930,6 @@ describe('edit dialogs', () => {
     expect(screen.getByRole('button', { name: 'Image Upload' })).toBeVisible()
   })
 
-  it('keeps popover content inside the dialog container', async () => {
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    const dialog = screen.getByRole('dialog')
-    fireEvent.click(screen.getByLabelText('Pick avatar'))
-
-    expect(dialog).toContainElement(screen.getByRole('button', { name: 'Graduation cap' }))
-  })
-
   it('keeps edited agent values while moving between pages before save', async () => {
     const user = userEvent.setup()
     render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
@@ -2664,200 +1939,6 @@ describe('edit dialogs', () => {
     await back(user)
 
     expect(screen.getByLabelText('Name')).toHaveValue('Draft Agent')
-  })
-
-  it('lets the user explicitly discard after a background auto-save fails', async () => {
-    updateAssistantMock.mockRejectedValueOnce(new Error('Network down'))
-    const onOpenChange = vi.fn()
-    const user = userEvent.setup()
-    vi.useFakeTimers()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
-
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Broken Assistant' } })
-    await advanceAutosave()
-    vi.useRealTimers()
-    expect(screen.getByText('Save failed')).toBeInTheDocument()
-    expect(toast.error).toHaveBeenCalledWith('Save failed')
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-
-    await user.click(screen.getByRole('button', { name: 'Close' }))
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-    await user.click(await screen.findByRole('button', { name: 'Discard changes' }))
-
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-
-  it('keeps the dialog open after a successful auto-save', async () => {
-    vi.useFakeTimers()
-    const onOpenChange = vi.fn()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
-
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Saved Assistant' } })
-    await advanceAutosave()
-    expect(updateAssistantMock).toHaveBeenCalledWith({
-      body: expect.objectContaining({ name: 'Saved Assistant' })
-    })
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-    expect(screen.queryByText('Save failed')).not.toBeInTheDocument()
-  })
-
-  it('flushes a pending change and closes when the dialog is closed', async () => {
-    const onOpenChange = vi.fn()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
-
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated Assistant' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-
-    await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({
-        body: expect.objectContaining({ name: 'Updated Assistant' })
-      })
-    )
-    // The close now awaits the flush and only closes once it settles.
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
-  })
-
-  it('persists the latest edit made while an earlier save is still in flight', async () => {
-    vi.useFakeTimers()
-    let resolveFirstSave: (() => void) | undefined
-    updateAssistantMock.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveFirstSave = () => resolve({ ...ASSISTANT, name: 'First Edit' })
-        })
-    )
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-
-    const nameInput = screen.getByLabelText('Name')
-    fireEvent.change(nameInput, { target: { value: 'First Edit' } })
-    await advanceAutosave()
-    expect(updateAssistantMock).toHaveBeenCalledTimes(1)
-    expect(updateAssistantMock).toHaveBeenNthCalledWith(1, {
-      body: expect.objectContaining({ name: 'First Edit' })
-    })
-
-    // Keep editing while the first PATCH is still in flight.
-    fireEvent.change(nameInput, { target: { value: 'Second Edit' } })
-    // Let the debounce fire; the in-flight guard must queue — not drop — this edit.
-    await advanceAutosave()
-    expect(updateAssistantMock).toHaveBeenCalledTimes(1)
-
-    await act(async () => resolveFirstSave?.())
-    expect(updateAssistantMock).toHaveBeenCalledTimes(2)
-    expect(updateAssistantMock).toHaveBeenNthCalledWith(2, {
-      body: expect.objectContaining({ name: 'Second Edit' })
-    })
-  })
-
-  it('allows discarding an unchanged failed assistant save without retrying it', async () => {
-    updateAssistantMock.mockRejectedValueOnce(new Error('Network down'))
-    const onOpenChange = vi.fn()
-    const user = userEvent.setup()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
-
-    const nameInput = screen.getByLabelText('Name')
-    await user.clear(nameInput)
-    await user.type(nameInput, 'Closing Edit')
-    await user.click(screen.getByRole('button', { name: 'Close' }))
-
-    expect(await screen.findByText('Save failed')).toBeInTheDocument()
-    expect(toast.error).toHaveBeenCalledWith('Save failed')
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-    const saveAttemptsAfterFailure = updateAssistantMock.mock.calls.length
-
-    await user.keyboard('{Escape}')
-    expect(screen.queryByRole('dialog', { name: 'Discard unsaved changes?' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Close' }))
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-    await user.click(await screen.findByRole('button', { name: 'Discard changes' }))
-
-    expect(toast.error).toHaveBeenCalledTimes(2)
-    expect(updateAssistantMock).toHaveBeenCalledTimes(saveAttemptsAfterFailure)
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-
-  it('retries saving when the form changes after a failed close', async () => {
-    updateAssistantMock.mockRejectedValueOnce(new Error('Network down'))
-    const onOpenChange = vi.fn()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
-
-    const nameInput = screen.getByLabelText('Name')
-    fireEvent.change(nameInput, { target: { value: 'First Closing Edit' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-
-    await screen.findByText('Save failed', undefined, { timeout: 5000 })
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-    const saveAttemptsAfterFailure = updateAssistantMock.mock.calls.length
-
-    fireEvent.change(nameInput, { target: { value: 'Retry Closing Edit' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-
-    await waitFor(() => expect(updateAssistantMock.mock.calls.length).toBeGreaterThan(saveAttemptsAfterFailure))
-    expect(updateAssistantMock).toHaveBeenLastCalledWith({
-      body: expect.objectContaining({ name: 'Retry Closing Edit' })
-    })
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
-  })
-
-  it('clears the failed assistant save snapshot when reopened within the exit-animation window', async () => {
-    // The host (useResourceCatalogController) keeps this dialog instance mounted for
-    // DIALOG_EXIT_ANIMATION_MS after `open` goes false, so a reopen within that window
-    // reuses the SAME component instance instead of remounting — simulate that with
-    // `rerender` rather than a fresh `render`.
-    updateAssistantMock.mockRejectedValueOnce(new Error('Network down'))
-    const onOpenChange = vi.fn()
-    const { rerender } = render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
-
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Repro Edit' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-
-    await screen.findByText('Save failed', undefined, { timeout: 5000 })
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-
-    // Simulate an external close, then reopen on the same instance before it unmounts.
-    rerender(<AssistantEditDialog open={false} resource={ASSISTANT} onOpenChange={onOpenChange} />)
-    rerender(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
-    const saveAttemptsBeforeRetry = updateAssistantMock.mock.calls.length
-
-    // Make the exact same edit again. The new editing session must not mistake it
-    // for the prior session's failed snapshot and block the save.
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Repro Edit' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-    expect(updateAssistantMock.mock.calls.length).toBeGreaterThan(saveAttemptsBeforeRetry)
-    expect(updateAssistantMock).toHaveBeenLastCalledWith({
-      body: expect.objectContaining({ name: 'Repro Edit' })
-    })
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
-  })
-
-  it('reuses the in-flight save when closing mid-save instead of racing a second one', async () => {
-    let resolveSave: (() => void) | undefined
-    updateAssistantMock.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveSave = () => resolve({ ...ASSISTANT, name: 'Mid Save' })
-        })
-    )
-    const onOpenChange = vi.fn()
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={onOpenChange} />)
-
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Mid Save' } })
-    await waitFor(() => expect(updateAssistantMock).toHaveBeenCalledTimes(1))
-
-    // Close while that save is still in flight: no second concurrent save, and the
-    // dialog must not close until the in-flight save settles.
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-    expect(updateAssistantMock).toHaveBeenCalledTimes(1)
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-
-    resolveSave?.()
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
-    expect(updateAssistantMock).toHaveBeenCalledTimes(1)
   })
 
   it('allows discarding an unchanged failed agent save without retrying it', async () => {

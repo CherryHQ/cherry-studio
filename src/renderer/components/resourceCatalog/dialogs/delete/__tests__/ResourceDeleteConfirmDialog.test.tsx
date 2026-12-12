@@ -7,24 +7,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type * as RecycleBinFeedback from '@renderer/services/recycleBinFeedback'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
-import { trashErrorCodes } from '@shared/ipc/errors/trash'
 
 import { ResourceDeleteConfirmDialog } from '../ResourceDeleteConfirmDialog'
 
 const mocks = vi.hoisted(() => ({
-  deleteAssistant: vi.fn(),
   getActiveResource: vi.fn(),
   deletePrompt: vi.fn(),
   closeConversationTabs: vi.fn(),
   invalidate: vi.fn(),
   ipcRequest: vi.fn(),
   restoreAgent: vi.fn(),
-  restoreAssistant: vi.fn(),
   restoreSession: vi.fn(),
-  restoreTopic: vi.fn(),
   showRecycleBinUndo: vi.fn(),
   toastError: vi.fn(),
   toastInfo: vi.fn(),
@@ -53,7 +48,6 @@ vi.mock('react-i18next', () => ({
           'recycle_bin.move.confirm_action': 'Archive',
           'recycle_bin.move.confirm_title': 'Archive',
           'conversation_owner.archive.related_sessions': 'Also archive related sessions',
-          'conversation_owner.archive.related_topics': 'Also archive related topics',
           'settings.prompts.delete': 'Delete prompt',
           'settings.prompts.deleteConfirm': 'Delete prompt content'
         }) satisfies Record<string, string>
@@ -62,16 +56,12 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('@renderer/hooks/resourceCatalog', () => ({
-  useAssistantMutationsById: () => ({ deleteAssistant: mocks.deleteAssistant }),
   usePromptMutationsById: () => ({ deletePrompt: mocks.deletePrompt }),
   useSkillMutationsById: () => ({ uninstallSkill: mocks.uninstallSkill })
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
-  useInvalidateCache: () => mocks.invalidate,
-  useMutation: (method: string, path: string) => ({
-    trigger: method === 'POST' && path === '/topics/:id/restore' ? mocks.restoreTopic : mocks.restoreAssistant
-  })
+  useInvalidateCache: () => mocks.invalidate
 }))
 
 vi.mock('@renderer/data/DataApiService', () => ({
@@ -123,16 +113,12 @@ describe('ResourceDeleteConfirmDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     MockUsePreferenceUtils.resetMocks()
-    MockUsePreferenceUtils.setPreferenceValue('assistant.archive.related_topics', false)
-    mocks.deleteAssistant.mockResolvedValue({ deleted: true, deletedTopicIds: ['topic-1'] })
     mocks.getActiveResource.mockResolvedValue({ id: 'active-resource' })
     mocks.deletePrompt.mockResolvedValue(undefined)
     mocks.invalidate.mockResolvedValue(undefined)
     mocks.ipcRequest.mockResolvedValue({ deleted: true, deletedSessionIds: ['session-1'] })
     mocks.restoreAgent.mockResolvedValue(undefined)
-    mocks.restoreAssistant.mockResolvedValue(undefined)
     mocks.restoreSession.mockResolvedValue(undefined)
-    mocks.restoreTopic.mockResolvedValue(undefined)
     mocks.uninstallSkill.mockResolvedValue(undefined)
   })
 
@@ -255,101 +241,6 @@ describe('ResourceDeleteConfirmDialog', () => {
     expect(mocks.getActiveResource).toHaveBeenCalledWith('/agents/agent-1')
   })
 
-  it('moves an Assistant without its Topics by default and offers a refreshing Undo', async () => {
-    const user = userEvent.setup()
-    mocks.deleteAssistant.mockResolvedValueOnce({ deleted: true, deletedTopicIds: [] })
-
-    const resource = createResource('assistant')
-    const onClose = vi.fn()
-    const { rerender } = render(<ResourceDeleteConfirmDialog resource={resource} onClose={onClose} />)
-    expect(screen.getByLabelText('Also archive related topics')).not.toBeChecked()
-    await user.click(screen.getByLabelText('Also archive related topics'))
-    rerender(<ResourceDeleteConfirmDialog resource={resource} onClose={onClose} />)
-    await user.click(screen.getByLabelText('Also archive related topics'))
-    rerender(<ResourceDeleteConfirmDialog resource={resource} onClose={onClose} />)
-    await user.click(screen.getByRole('button', { name: 'Archive' }))
-
-    await waitFor(() => expect(mocks.deleteAssistant).toHaveBeenCalledWith({ deleteTopics: false }))
-    expect(mocks.closeConversationTabs).not.toHaveBeenCalled()
-    expect(mocks.showRecycleBinUndo).toHaveBeenCalledWith({
-      itemName: 'assistant name',
-      onUndo: expect.any(Function)
-    })
-
-    await mocks.showRecycleBinUndo.mock.calls.at(-1)?.[0].onUndo()
-
-    expect(mocks.restoreAssistant).toHaveBeenCalledWith({ params: { id: 'assistant-1' } })
-    expect(mocks.invalidate).toHaveBeenCalledWith('/assistants')
-    expect(mocks.invalidate).toHaveBeenCalledWith('/topics')
-  })
-
-  it('moves only the returned Assistant Topics when cascade is selected', async () => {
-    const user = userEvent.setup()
-
-    const resource = createResource('assistant')
-    const onClose = vi.fn()
-    const { rerender } = render(<ResourceDeleteConfirmDialog resource={resource} onClose={onClose} />)
-
-    await user.click(screen.getByLabelText('Also archive related topics'))
-    rerender(<ResourceDeleteConfirmDialog resource={resource} onClose={onClose} />)
-    await user.click(screen.getByRole('button', { name: 'Archive' }))
-
-    await waitFor(() => expect(mocks.deleteAssistant).toHaveBeenCalledWith({ deleteTopics: true }))
-    expect(mocks.closeConversationTabs).toHaveBeenCalledWith('assistants', ['topic-1'])
-
-    await mocks.showRecycleBinUndo.mock.calls.at(-1)?.[0].onUndo()
-
-    expect(mocks.restoreAssistant).toHaveBeenCalledWith({ params: { id: 'assistant-1' } })
-    expect(mocks.restoreTopic).toHaveBeenCalledExactlyOnceWith({ params: { id: 'topic-1' } })
-  })
-
-  it('keeps the owner dialog open after a failed delete and allows retry', async () => {
-    const user = userEvent.setup()
-    mocks.deleteAssistant.mockRejectedValueOnce(new Error('delete failed')).mockResolvedValueOnce({
-      deleted: true,
-      deletedTopicIds: []
-    })
-    const onClose = vi.fn()
-
-    render(<ResourceDeleteConfirmDialog resource={createResource('assistant')} onClose={onClose} />)
-    await user.click(screen.getByRole('button', { name: 'Archive' }))
-
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled())
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(onClose).not.toHaveBeenCalled()
-
-    await user.click(screen.getByRole('button', { name: 'Archive' }))
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-  })
-
-  it('treats an Assistant restore NOT_FOUND as complete only when refresh confirms it is active', async () => {
-    const user = userEvent.setup()
-    mocks.restoreAssistant.mockRejectedValueOnce(DataApiErrorFactory.notFound('Assistant', 'assistant-1'))
-
-    render(<ResourceDeleteConfirmDialog resource={createResource('assistant')} onClose={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'Archive' }))
-    await waitFor(() => expect(mocks.showRecycleBinUndo).toHaveBeenCalled())
-    mocks.invalidate.mockClear()
-
-    await expect(mocks.showRecycleBinUndo.mock.calls.at(-1)?.[0].onUndo()).resolves.toBeUndefined()
-
-    expect(mocks.invalidate).toHaveBeenCalledWith('/assistants')
-    expect(mocks.getActiveResource).toHaveBeenCalledWith('/assistants/assistant-1')
-  })
-
-  it('keeps an Assistant restore NOT_FOUND failed when refresh cannot find an active row', async () => {
-    const user = userEvent.setup()
-    const restoreError = DataApiErrorFactory.notFound('Assistant', 'assistant-1')
-    mocks.restoreAssistant.mockRejectedValueOnce(restoreError)
-    mocks.getActiveResource.mockRejectedValueOnce(DataApiErrorFactory.notFound('Assistant', 'assistant-1'))
-
-    render(<ResourceDeleteConfirmDialog resource={createResource('assistant')} onClose={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'Archive' }))
-    await waitFor(() => expect(mocks.showRecycleBinUndo).toHaveBeenCalled())
-
-    await expect(mocks.showRecycleBinUndo.mock.calls.at(-1)?.[0].onUndo()).rejects.toBe(restoreError)
-  })
-
   it('refreshes a stale Agent result without offering Undo', async () => {
     const user = userEvent.setup()
     mocks.ipcRequest.mockResolvedValueOnce({ deleted: false, deletedSessionIds: [] })
@@ -361,43 +252,6 @@ describe('ResourceDeleteConfirmDialog', () => {
     expect(mocks.showRecycleBinUndo).not.toHaveBeenCalled()
     expect(mocks.invalidate).toHaveBeenCalledWith('/agents')
     expect(mocks.invalidate).toHaveBeenCalledWith('/agent-sessions')
-  })
-
-  it('refreshes a stale Assistant error without offering Undo', async () => {
-    const user = userEvent.setup()
-    mocks.deleteAssistant.mockRejectedValueOnce(
-      new IpcError(trashErrorCodes.TRASH_TARGET_NOT_FOUND, 'Assistant already archived')
-    )
-
-    render(<ResourceDeleteConfirmDialog resource={createResource('assistant')} onClose={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: 'Archive' }))
-
-    await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledWith('Already in Recycle Bin'))
-    expect(mocks.showRecycleBinUndo).not.toHaveBeenCalled()
-    expect(mocks.invalidate).toHaveBeenCalledWith('/assistants')
-    expect(mocks.invalidate).toHaveBeenCalledWith('/topics')
-  })
-
-  it('keeps the Assistant dialog open when a related Topic is still generating', async () => {
-    const user = userEvent.setup()
-    const onClose = vi.fn()
-    mocks.deleteAssistant.mockRejectedValueOnce(
-      new IpcError(trashErrorCodes.TRASH_TOPIC_BUSY, 'Topic is busy', { topicIds: ['topic-1'] })
-    )
-
-    render(<ResourceDeleteConfirmDialog resource={createResource('assistant')} onClose={onClose} />)
-    await user.click(screen.getByLabelText('Also archive related topics'))
-    await user.click(screen.getByRole('button', { name: 'Archive' }))
-
-    await waitFor(() =>
-      expect(mocks.toastInfo).toHaveBeenCalledWith(
-        'Stop generation before moving this conversation to the Recycle Bin.'
-      )
-    )
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(onClose).not.toHaveBeenCalled()
-    expect(mocks.toastError).not.toHaveBeenCalled()
-    expect(mocks.showRecycleBinUndo).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -419,7 +273,7 @@ describe('ResourceDeleteConfirmDialog', () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
 
-    render(<ResourceDeleteConfirmDialog resource={createResource('assistant')} onClose={onClose} />)
+    render(<ResourceDeleteConfirmDialog resource={createResource('agent')} onClose={onClose} />)
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
 
     expect(onClose).toHaveBeenCalledTimes(1)

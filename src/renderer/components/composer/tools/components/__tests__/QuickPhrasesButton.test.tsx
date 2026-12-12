@@ -132,7 +132,7 @@ function getRegisteredFooterActions(launcher: ToolLauncherApi) {
 }
 import { installSyncRafMock } from '../../../../../../../tests/__mocks__/requestAnimationFrame'
 
-const ASSISTANT_ID = '550e8400-e29b-41d4-a716-446655440001'
+const AGENT_ID = '550e8400-e29b-41d4-a716-446655440002'
 
 let restoreRequestAnimationFrame: (() => void) | undefined
 describe('QuickPhrasesToolRuntime', () => {
@@ -158,9 +158,9 @@ describe('QuickPhrasesToolRuntime', () => {
   // AC9: prompts are managed globally; the composer no longer opens a per-target binding view.
   it('offers only global prompt management next to adding a prompt', async () => {
     const launcher = createLauncherApi()
-    const assistantId = ASSISTANT_ID
+    const agentId = AGENT_ID
 
-    render(<QuickPhrasesToolRuntime launcher={launcher} setInputValue={vi.fn()} assistantId={assistantId} />)
+    render(<QuickPhrasesToolRuntime launcher={launcher} setInputValue={vi.fn()} agentId={agentId} />)
 
     await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
 
@@ -202,11 +202,11 @@ describe('QuickPhrasesToolRuntime', () => {
     expect(screen.queryByTestId('prompt-edit-dialog')).not.toBeInTheDocument()
   })
 
-  it('lists global and linked Assistant prompts and defaults new prompts to restricted', async () => {
+  it('lists global and linked Agent prompts and defaults new prompts to restricted', async () => {
     const launcher = createLauncherApi()
-    const assistantId = ASSISTANT_ID
+    const agentId = AGENT_ID
 
-    render(<QuickPhrasesToolRuntime launcher={launcher} setInputValue={vi.fn()} assistantId={assistantId} />)
+    render(<QuickPhrasesToolRuntime launcher={launcher} setInputValue={vi.fn()} agentId={agentId} />)
 
     await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
 
@@ -234,7 +234,7 @@ describe('QuickPhrasesToolRuntime', () => {
           title: 'New prompt',
           content: 'New content',
           visibility: 'restricted',
-          bindingTarget: { type: 'assistant', id: assistantId }
+          bindingTarget: { type: 'agent', id: agentId }
         }
       })
     )

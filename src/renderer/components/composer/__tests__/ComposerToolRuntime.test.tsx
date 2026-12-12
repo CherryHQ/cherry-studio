@@ -63,14 +63,6 @@ import {
 } from '../ComposerToolRuntime'
 import { TopicType } from '../tools/types'
 
-const assistant = {
-  id: 'assistant-1',
-  name: 'Assistant',
-  settings: {},
-  mcpServerIds: [],
-  knowledgeBaseIds: []
-} as any
-
 const model = {
   id: 'provider-1::model-1',
   providerId: 'provider-1',
@@ -189,7 +181,7 @@ const renderRuntime = (tools: any[], node: ReactNode) => {
         addNewTopic: vi.fn(),
         onTextChange: vi.fn()
       }}>
-      <ComposerToolRuntimeHost scope={TopicType.Chat} assistant={assistant} model={model} />
+      <ComposerToolRuntimeHost scope={TopicType.Session} model={model} />
       {node}
     </ComposerToolRuntimeProvider>
   )
@@ -213,7 +205,7 @@ describe('ComposerToolRuntimeHost', () => {
 
     render(
       <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
-        <ComposerToolRuntimeHost scope={TopicType.Chat} />
+        <ComposerToolRuntimeHost scope={TopicType.Session} />
       </ComposerToolRuntimeProvider>
     )
 

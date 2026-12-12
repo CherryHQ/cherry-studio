@@ -1,6 +1,4 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -30,8 +28,7 @@ vi.mock('react-i18next', () => ({
       (
         ({
           'common.error': 'Error',
-          'common.retry': 'Retry',
-          'assistants.presets.export.title': 'Export Assistants'
+          'common.retry': 'Retry'
         }) satisfies Record<string, string>
       )[key] ?? key
   })
@@ -71,19 +68,11 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/create', () => {
 vi.mock('@renderer/components/resourceCatalog/dialogs/delete', () => ({
   ResourceDeleteConfirmDialog: () => null
 }))
-vi.mock('@renderer/components/resourceCatalog/dialogs/detail', () => {
-  dialogImplementationsLoadedMock('detail')
-  return {}
-})
 vi.mock('@renderer/components/resourceCatalog/dialogs/edit', () => {
   dialogImplementationsLoadedMock('edit')
   return {
     ResourceEditDialogHost: () => null
   }
-})
-vi.mock('@renderer/components/resourceCatalog/dialogs/import', () => {
-  dialogImplementationsLoadedMock('import')
-  return { ImportAssistantDialog: () => null }
 })
 vi.mock('@renderer/components/resourceCatalog/dialogs/skill', () => {
   dialogImplementationsLoadedMock('skill')
@@ -105,23 +94,11 @@ vi.mock('@renderer/hooks/resourceCatalog/useResourceCatalogController', () => ({
   useResourceCatalogController: resourceCatalogControllerMock
 }))
 
-vi.mock('../AssistantLibraryDialog', () => {
-  dialogImplementationsLoadedMock('assistant-library')
-  return { AssistantLibraryDialog: () => null }
-})
-
 vi.mock('../ResourceGrid', () => ({
-  ResourceGrid: (props: { toolbarLeading?: ReactNode; onExportAssistants?: () => void }) => {
+  ResourceGrid: (props: { toolbarLeading?: ReactNode }) => {
     resourceGridMock(props)
 
-    return (
-      <div data-testid="resource-grid">
-        {props.toolbarLeading}
-        <button type="button" onClick={props.onExportAssistants}>
-          Export
-        </button>
-      </div>
-    )
+    return <div data-testid="resource-grid">{props.toolbarLeading}</div>
   }
 }))
 
@@ -130,45 +107,24 @@ function createController(resourceError?: Error, resources: ResourceItem[] = [])
     resourceError,
     refetch: refetchMock,
     gridProps: {
-      activeResourceType: 'assistant',
-      activeGroupId: null,
-      allGroups: [],
-      groups: [],
+      activeResourceType: 'agent',
       isLoading: false,
-      onAddGroup: vi.fn(),
       onCreate: vi.fn(),
       onDelete: vi.fn(),
-      onDuplicate: vi.fn(),
       onEdit: vi.fn(),
-      onExport: vi.fn(),
-      onImportAssistant: vi.fn(),
-      onExportAssistants: vi.fn(),
-      onOpenAssistantLibrary: vi.fn(),
       onOpenSkillMarketplace: vi.fn(),
       onOpenSystemSkills: vi.fn(),
       onSearchChange: vi.fn(),
-      onGroupFilter: vi.fn(),
       resources,
       search: ''
     },
     dialogs: {
-      assistantImportOpen: false,
-      assistantExportOpen: false,
-      exportAssistants: [],
-      assistantExportLoading: false,
-      assistantExporting: false,
-      handleAssistantExportOpenChange: vi.fn(),
-      handleExportAssistants: vi.fn(),
-      assistantLibraryOpen: false,
-      createDialogKind: null,
       createDialogOpen: false,
       creatingResource: false,
       deleteConfirm: null,
       editDialogTarget: null,
       handleCreateDialogOpenChange: vi.fn(),
       handleSubmitCreateResource: vi.fn(),
-      setAssistantImportOpen: vi.fn(),
-      setAssistantLibraryOpen: vi.fn(),
       setDeleteConfirm: vi.fn(),
       setEditDialogTarget: vi.fn(),
       setSkillImportOpen: vi.fn(),
@@ -195,7 +151,7 @@ describe('ResourceCatalogView', () => {
   it('loads dialog implementations only after activation and keeps the dialog host mounted', async () => {
     const inactiveController = createController()
     resourceCatalogControllerMock.mockReturnValue(inactiveController)
-    const { rerender } = render(<ResourceCatalogView resourceType="assistant" />)
+    const { rerender } = render(<ResourceCatalogView resourceType="agent" />)
 
     expect(dialogImplementationsLoadedMock).not.toHaveBeenCalled()
 
@@ -203,44 +159,32 @@ describe('ResourceCatalogView', () => {
       ...inactiveController,
       dialogs: {
         ...inactiveController.dialogs,
-        createDialogKind: 'assistant',
         createDialogOpen: true
       }
     })
-    rerender(<ResourceCatalogView resourceType="assistant" />)
+    rerender(<ResourceCatalogView resourceType="agent" />)
 
-    expect(await screen.findByTestId('resource-create-wizard')).toHaveAttribute('data-kind', 'assistant')
+    expect(await screen.findByTestId('resource-create-wizard')).toHaveAttribute('data-kind', 'agent')
 
     resourceCatalogControllerMock.mockReturnValue(inactiveController)
-    rerender(<ResourceCatalogView resourceType="assistant" />)
+    rerender(<ResourceCatalogView resourceType="agent" />)
 
     expect(screen.queryByTestId('resource-create-wizard')).not.toBeInTheDocument()
   })
 
-  it.each(['assistant', 'agent'] as const)(
-    'opens a conversation with the new %s through the matching chat callback',
-    async (kind) => {
-      const controller = createController()
-      resourceCatalogControllerMock.mockReturnValue({
-        ...controller,
-        dialogs: { ...controller.dialogs, createDialogKind: kind, createDialogOpen: true }
-      })
-      const onOpenAssistantChat = vi.fn()
-      const onOpenAgentChat = vi.fn()
-      render(
-        <ResourceCatalogView
-          resourceType={kind}
-          onOpenAssistantChat={onOpenAssistantChat}
-          onOpenAgentChat={onOpenAgentChat}
-        />
-      )
+  it('opens a conversation with the new agent through onOpenAgentChat', async () => {
+    const controller = createController()
+    resourceCatalogControllerMock.mockReturnValue({
+      ...controller,
+      dialogs: { ...controller.dialogs, createDialogOpen: true }
+    })
+    const onOpenAgentChat = vi.fn()
+    render(<ResourceCatalogView resourceType="agent" onOpenAgentChat={onOpenAgentChat} />)
 
-      fireEvent.click(await screen.findByRole('button', { name: 'start conversation' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'start conversation' }))
 
-      expect(kind === 'agent' ? onOpenAgentChat : onOpenAssistantChat).toHaveBeenCalledExactlyOnceWith('created-id')
-      expect(kind === 'agent' ? onOpenAssistantChat : onOpenAgentChat).not.toHaveBeenCalled()
-    }
-  )
+    expect(onOpenAgentChat).toHaveBeenCalledExactlyOnceWith('created-id')
+  })
 
   it('filters controller resources before rendering the grid', () => {
     const enabledSkill = { id: 'enabled', type: 'skill', raw: { isGlobalEnabled: true } } as ResourceItem
@@ -276,9 +220,7 @@ describe('ResourceCatalogView', () => {
   it('keeps toolbar leading available when the catalog enters the error state', () => {
     resourceCatalogControllerMock.mockReturnValue(createController(new Error('catalog failed')))
 
-    render(
-      <ResourceCatalogView resourceType="assistant" toolbarLeading={<button type="button">Toggle sidebar</button>} />
-    )
+    render(<ResourceCatalogView resourceType="agent" toolbarLeading={<button type="button">Toggle sidebar</button>} />)
 
     expect(screen.queryByTestId('resource-grid')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Toggle sidebar' })).toBeInTheDocument()
@@ -287,22 +229,5 @@ describe('ResourceCatalogView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(refetchMock).toHaveBeenCalledOnce()
-  })
-
-  it('opens the batch export dialog on the first toolbar click through the lazy host', async () => {
-    const user = userEvent.setup()
-    resourceCatalogControllerMock.mockImplementation(function useExportController() {
-      const [open, setOpen] = useState(false)
-      const controller = createController()
-      return {
-        ...controller,
-        gridProps: { ...controller.gridProps, onExportAssistants: () => setOpen(true) },
-        dialogs: { ...controller.dialogs, assistantExportOpen: open, handleAssistantExportOpenChange: setOpen }
-      }
-    })
-    render(<ResourceCatalogView resourceType="assistant" />)
-    expect(screen.queryByRole('dialog', { name: 'Export Assistants' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Export' }))
-    expect(await screen.findByRole('dialog', { name: 'Export Assistants' })).toBeInTheDocument()
   })
 })
