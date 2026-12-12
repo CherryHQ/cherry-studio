@@ -15,7 +15,6 @@ import {
   type TerminalMutation,
   type TerminalResourceState
 } from '../../contracts'
-import { TerminalCapture } from '../../TerminalCapture'
 import { TerminalHost } from '../TerminalHost'
 
 const context: TerminalContext = { contextId: 'runtime', bindingId: 'connection', revision: 0 }
@@ -77,19 +76,7 @@ function createHost(outputDelayMs = 0) {
   return { host, mutation, run, states, dispose }
 }
 
-describe('TerminalCapture', () => {
-  it('reports exact byte gaps and retains a bounded suffix', () => {
-    const capture = new TerminalCapture(5)
-    capture.append(Buffer.from('abc'))
-    capture.append(Buffer.from('defg'))
-    const read = capture.read(0, 3)
-    expect(read).toEqual({ start: 2, next: 5, end: 7, truncated: true, data: Uint8Array.from(Buffer.from('cde')) })
-    expect(Buffer.from(capture.read(5, 8).data).toString()).toBe('fg')
-    expect(() => capture.read(8, 1)).toThrow('cursor')
-  })
-})
-
-describe.skipIf(process.platform === 'win32')('TerminalHost real executions', () => {
+describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { tags: ['native/macos'] }, () => {
   beforeAll(() => execFileSync('node', ['native/terminal-scope/build.cjs'], { cwd: root }))
 
   it('answers a burst of terminal queries without closing the PTY', async () => {

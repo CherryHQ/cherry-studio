@@ -188,3 +188,18 @@ export type TerminalHostContract = {
   }
   streams: { observe: UtilityProcessStreamMethod<TerminalHostIdentity, never, UtilityProcessStreamFrame, void> }
 }
+
+export function snapshotTerminalControl(control: TerminalControl): TerminalControl {
+  return control.kind === 'agent' ? { ...control, context: { ...control.context } } : { ...control }
+}
+
+export function snapshotTerminalResource(state: TerminalResourceState): TerminalResourceState {
+  return {
+    ...state,
+    host: { ...state.host },
+    context: { ...state.context },
+    process: { ...state.process },
+    retention: { ...state.retention },
+    control: snapshotTerminalControl(state.control)
+  }
+}

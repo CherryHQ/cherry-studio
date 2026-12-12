@@ -47,7 +47,7 @@ function resource(spec: TerminalLaunch) {
   }
 }
 
-describe.skipIf(process.platform === 'win32')('ManagedProcess real POSIX scopes', () => {
+describe.skipIf(process.platform === 'win32')('ManagedProcess real POSIX scopes', { tags: ['native/macos'] }, () => {
   beforeAll(() => execFileSync('node', ['native/terminal-scope/build.cjs'], { cwd: root }))
 
   it('captures both pipes, supplies EOF, and preserves a nonzero root status', async () => {

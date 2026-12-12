@@ -18,6 +18,8 @@ import {
   type TerminalOperationId,
   type TerminalReceipt,
   type TerminalResourceId,
+  snapshotTerminalResource,
+  snapshotTerminalControl,
   type TerminalResourceState,
   type TerminalStopReason
 } from '../contracts'
@@ -77,7 +79,7 @@ export class TerminalHost {
   }
 
   private result(resource: Resource): TerminalReceipt {
-    return { kind: 'resource', resource: structuredClone(resource.state) }
+    return { kind: 'resource', resource: snapshotTerminalResource(resource.state) }
   }
   private current(context: TerminalContext): boolean {
     const active = this.contexts.get(context.contextId)
@@ -143,7 +145,7 @@ export class TerminalHost {
       const previous = this.contexts.get(command.context.contextId)
       if (previous && command.context.revision <= previous.revision && !sameContext(previous, command.context))
         return rejected('stale_context')
-      this.contexts.set(command.context.contextId, structuredClone(command.context))
+      this.contexts.set(command.context.contextId, { ...command.context })
       if (previous && !sameContext(previous, command.context)) {
         await Promise.all(
           [...this.resources.values()].map(async (resource) => {
@@ -218,7 +220,7 @@ export class TerminalHost {
     if (command.kind === 'control') {
       if (resource.writes) return rejected('busy')
       if (command.target.kind === 'agent' && !this.current(command.target.context)) return rejected('stale_context')
-      resource.state.control = structuredClone(command.target)
+      resource.state.control = snapshotTerminalControl(command.target)
       resource.state.controlRevision++
       this.changed(resource)
       return this.result(resource)
@@ -443,7 +445,7 @@ export class TerminalHost {
     this.sealed = true
     this.admissionRevision = Math.max(this.admissionRevision, admissionRevision)
     await Promise.all([...this.resources.values()].map((resource) => this.stop(resource, 'conversation_closed')))
-    return [...this.resources.values()].map((resource) => structuredClone(resource.state))
+    return [...this.resources.values()].map((resource) => snapshotTerminalResource(resource.state))
   }
 
   async observe(
@@ -473,7 +475,7 @@ export class TerminalHost {
           previous.cursor = output.next
         }
         backlog ||= previous.cursor < resource.capture.cursor
-        const snapshot = structuredClone(resource.state)
+        const snapshot = snapshotTerminalResource(resource.state)
         if (previous.cursor === resource.capture.cursor && previous.revision !== snapshot.revision) {
           await context.write({
             metadata: { kind: 'state', id: snapshot.id },
