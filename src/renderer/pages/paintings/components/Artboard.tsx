@@ -48,6 +48,14 @@ import PaintingImageSkeleton from './PaintingImageSkeleton'
 
 const logger = loggerService.withContext('paintings/Artboard')
 
+/**
+ * Estimated page-counter footer height (pt-2 8px + pill py-1/text-xs ~24px)
+ * used before the footer mounts to measure itself. Keeps the reveal skeleton
+ * and the final viewer reserving the same space so a height-limited image does
+ * not shrink on handoff (#25249).
+ */
+export const ARTBOARD_FOOTER_FALLBACK_PX = 32
+
 const DEFAULT_IMAGE_OFFSET = { x: 0, y: 0 }
 const PROMPT_POPOVER_CLOSE_DELAY = 150
 /** Pointer travel above this cancels click-to-open preview so drag-pan stays primary. */
@@ -265,6 +273,10 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
   const [displayedNaturalSize, setDisplayedNaturalSize] = useState<{ width: number; height: number } | null>(null)
   const [promptBarHeight, setPromptBarHeight] = useState(0)
   const [indicatorHeight, setIndicatorHeight] = useState(0)
+  // The footer only mounts in the idle branch, so its measured height is 0
+  // during loading/reveal. Keep the last non-zero measurement so the reveal
+  // skeleton can reserve the same space as the final viewer.
+  const lastIndicatorHeightRef = useRef(0)
   const imageDragRef = useRef<ImageDragState | null>(null)
   const imageDragMovedRef = useRef(false)
   const awaitingRevealRef = useRef(false)
@@ -466,12 +478,29 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
       setIndicatorHeight(0)
       return
     }
-    const measure = () => setIndicatorHeight(el.clientHeight)
+    const measure = () => {
+      const height = el.clientHeight
+      setIndicatorHeight(height)
+      if (height > 0) {
+        lastIndicatorHeightRef.current = height
+      }
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     indicatorResizeObserverRef.current = observer
   }, [])
+
+  // Footer space shared by the reveal skeleton and the final viewer so a
+  // height-limited image keeps the same bounds across the handoff.
+  const footerReserve =
+    painting.files.length > 0 && currentImageUrl
+      ? indicatorHeight > 0
+        ? indicatorHeight
+        : lastIndicatorHeightRef.current > 0
+          ? lastIndicatorHeightRef.current
+          : ARTBOARD_FOOTER_FALLBACK_PX
+      : 0
 
   useEffect(() => {
     setDisplayedNaturalSize(null)
@@ -481,7 +510,7 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
     if (!displayedNaturalSize || !viewerContainer || viewerContainer.width <= 0) {
       return null
     }
-    const indicatorReserve = painting.files.length > 0 && currentImageUrl ? indicatorHeight : 0
+    const indicatorReserve = footerReserve
     const availableHeight = Math.max(0, viewerContainer.height - promptBarHeight - indicatorReserve)
     if (availableHeight <= 0) {
       return null
@@ -622,6 +651,7 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
             onRevealReady={activeReveal?.status === 'ready' ? finishReveal : undefined}
             painting={painting}
             topBar={promptBar}
+            footerReserve={footerReserve}
           />
         ) : painting.files.length > 0 && currentImageUrl ? (
           <div
