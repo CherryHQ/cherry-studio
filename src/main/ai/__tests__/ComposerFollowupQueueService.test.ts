@@ -99,6 +99,30 @@ describe('ComposerFollowupQueueService', () => {
     )
   }
 
+  function failTurn() {
+    cacheService.setShared(`topic.stream.statuses.${topicId}`, {
+      status: 'error',
+      turnId: 'turn-1',
+      activeExecutions: [],
+      awaitingApprovalAnchors: []
+    })
+    statusListeners.get(`topic.stream.statuses.${topicId}`)?.(
+      cacheService.getShared(`topic.stream.statuses.${topicId}`)
+    )
+  }
+
+  function abortTurn() {
+    cacheService.setShared(`topic.stream.statuses.${topicId}`, {
+      status: 'aborted',
+      turnId: 'turn-1',
+      activeExecutions: [],
+      awaitingApprovalAnchors: []
+    })
+    statusListeners.get(`topic.stream.statuses.${topicId}`)?.(
+      cacheService.getShared(`topic.stream.statuses.${topicId}`)
+    )
+  }
+
   async function flush() {
     await vi.waitFor(() => expect(dispatch).toHaveBeenCalled())
   }
@@ -120,6 +144,29 @@ describe('ComposerFollowupQueueService', () => {
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
     expect(service.hasQueuedItems(topicId)).toBe(false)
     expect(item.id).toBeTruthy()
+  })
+
+  it('drains the queued head when the live turn errors (e.g. 429) instead of starving it', async () => {
+    service.enqueue({ topicId, draft, payload: payload() })
+
+    failTurn()
+    await flush()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(dispatch.mock.calls[0]?.[1]).toMatchObject({ trigger: 'submit-message', topicId })
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
+    expect(service.hasQueuedItems(topicId)).toBe(false)
+  })
+
+  it('does not auto-drain queued items when the turn is aborted (user Stop stays resendable)', async () => {
+    service.enqueue({ topicId, draft, payload: payload() })
+
+    abortTurn()
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(topicId)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toHaveLength(1)
   })
 
   it('resolves concurrent cross-window edit and remove operations in main memory', () => {
