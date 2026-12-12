@@ -3,21 +3,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactModule from 'react'
 import type { ComponentProps, ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUiModule from '@cherrystudio/ui'
-import { AssistantPresetPreviewDialog } from '@renderer/components/resourceCatalog/dialogs/detail/AssistantPresetPreviewDialog'
-import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 
 import { ResourceCardMenu } from '../ResourceCardMenu'
 import { ResourceCard } from '../ResourceCards'
 import { ResourceGrid } from '../ResourceGrid'
 
-const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobalEnabledMock } = vi.hoisted(() => ({
-  deleteGroupMock: vi.fn(),
-  updateGroupMock: vi.fn(),
-  updateAssistantMock: vi.fn(),
+const { updateSkillGlobalEnabledMock } = vi.hoisted(() => ({
   updateSkillGlobalEnabledMock: vi.fn()
 }))
 
@@ -26,31 +21,15 @@ vi.mock('react-i18next', () => ({
     t: (key: string) =>
       (
         ({
-          'assistants.groups.delete': '删除分组',
-          'assistants.groups.deleteConfirm': '确定要删除这个分组吗？',
           'common.delete': '删除',
-          'common.group.create': '新建分组',
-          'common.group.create_failed': '创建分组失败',
-          'common.group.name_placeholder': '请输入分组名称...',
-          'common.group.name_required': '请输入分组名称',
           'common.name': '名称',
-          'common.rename': '重命名',
-          'common.save': '保存',
-          'chat.add.assistant.title': '添加助手',
-          'assistants.presets.import.action': '导入助手',
-          'assistants.presets.export.action': '导出',
-          'library.assistant_catalog.add': '添加',
-          'library.assistant_catalog.title': '助手库',
-          'library.assistant_catalog.go_to_chat': '去对话',
           'library.create_menu.create': '新建助手',
           'library.skill_add.add': '添加技能',
           'library.skill_add.create_with_agent': '通过 Agent 创建',
           'library.skill_add.local_import': '本地导入',
           'library.skill_add.online_search': '在线搜索',
           'library.skill_add.system_search': '系统搜索',
-          'library.toolbar.all_groups': '全部分组',
-          'library.toolbar.group_button': '分组',
-          'library.type.assistant': '助手',
+          'library.type.agent': 'Agent',
           'library.type.skill': '技能',
           'settings.skills.globalEnabled': '全局启用',
           'settings.skills.globalToggle': '全局启用技能',
@@ -354,66 +333,13 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 })
 
 vi.mock('@renderer/hooks/resourceCatalog', () => ({
-  useAssistantMutationsById: () => ({
-    updateAssistant: updateAssistantMock
-  }),
   useSkillMutationsById: () => ({
     updateGlobalEnabled: updateSkillGlobalEnabledMock,
     isUpdating: false
   })
 }))
 
-vi.mock('@renderer/hooks/useGroups', () => ({
-  useGroupMutations: () => ({
-    deleteGroup: deleteGroupMock,
-    updateGroup: updateGroupMock
-  })
-}))
-
-function createDeferred<T>() {
-  let resolve!: (value: T) => void
-  let reject!: (reason?: unknown) => void
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise
-    reject = rejectPromise
-  })
-  return { promise, resolve, reject }
-}
-
-const assistantGroups = [
-  {
-    id: 'group-alpha',
-    entityType: 'assistant' as const,
-    name: 'alpha',
-    orderKey: 'a0',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    updatedAt: '2024-01-01T00:00:00.000Z'
-  },
-  {
-    id: 'group-beta',
-    entityType: 'assistant' as const,
-    name: 'beta',
-    orderKey: 'a1',
-    createdAt: '2024-01-01T00:00:00.000Z',
-    updatedAt: '2024-01-01T00:00:00.000Z'
-  }
-]
-
-function createAssistantResource(overrides: Partial<Extract<ResourceItem, { type: 'assistant' }>> = {}): ResourceItem {
-  return {
-    id: 'assistant-1',
-    type: 'assistant',
-    name: 'Assistant',
-    description: '',
-    avatar: 'A',
-    createdAt: '2026-05-06T00:00:00.000Z',
-    updatedAt: '2026-05-06T00:00:00.000Z',
-    raw: {} as Extract<ResourceItem, { type: 'assistant' }>['raw'],
-    ...overrides
-  }
-}
-
-function createAgentResource(): ResourceItem {
+function createAgentResource(overrides: Partial<Extract<ResourceItem, { type: 'agent' }>> = {}): ResourceItem {
   return {
     id: 'agent-1',
     type: 'agent',
@@ -422,23 +348,24 @@ function createAgentResource(): ResourceItem {
     avatar: 'A',
     createdAt: '2026-05-06T00:00:00.000Z',
     updatedAt: '2026-05-06T00:00:00.000Z',
-    raw: {} as Extract<ResourceItem, { type: 'agent' }>['raw']
+    raw: {} as Extract<ResourceItem, { type: 'agent' }>['raw'],
+    ...overrides
   }
 }
 
-it('renders assistant card images with an emoji fallback for missing or broken images', () => {
+it('renders agent card images with an emoji fallback for missing or broken images', () => {
   const { rerender } = render(
     <ResourceCard
-      resource={createAssistantResource({ avatar: '🎓', avatarSrc: 'file:///avatar.webp' })}
+      resource={createAgentResource({ avatar: '🎓', avatarSrc: 'file:///avatar.webp' })}
       {...getResourceCardProps()}
     />
   )
-  const image = screen.getByRole('img', { name: 'Assistant' })
+  const image = screen.getByRole('img', { name: 'Agent' })
   expect(image).toHaveAttribute('src', 'file:///avatar.webp')
   fireEvent.error(image)
   expect(screen.getByText('🎓')).toBeVisible()
   expect(screen.queryByRole('img')).not.toBeInTheDocument()
-  rerender(<ResourceCard resource={createAssistantResource({ avatar: '🤖' })} {...getResourceCardProps()} />)
+  rerender(<ResourceCard resource={createAgentResource({ avatar: '🤖' })} {...getResourceCardProps()} />)
   expect(screen.getByText('🤖')).toBeVisible()
 })
 
@@ -473,22 +400,13 @@ function renderResourceGrid(props: Partial<ComponentProps<typeof ResourceGrid>> 
     <ResourceGrid
       resources={[]}
       isLoading={false}
-      activeResourceType="assistant"
+      activeResourceType="agent"
       search=""
       onSearchChange={vi.fn()}
       onEdit={vi.fn()}
-      onDuplicate={vi.fn()}
       onDelete={vi.fn()}
-      onExport={vi.fn()}
       onCreate={vi.fn()}
-      onImportAssistant={vi.fn()}
-      onExportAssistants={vi.fn()}
       onOpenSkillMarketplace={vi.fn()}
-      groups={[]}
-      activeGroupId={null}
-      onGroupFilter={vi.fn()}
-      onAddGroup={vi.fn()}
-      allGroups={[]}
       {...props}
     />
   )
@@ -496,11 +414,8 @@ function renderResourceGrid(props: Partial<ComponentProps<typeof ResourceGrid>> 
 
 function getResourceCardProps(overrides: Partial<ComponentProps<typeof ResourceCard>> = {}) {
   return {
-    allGroups: [],
     onDelete: vi.fn(),
-    onDuplicate: vi.fn(),
     onEdit: vi.fn(),
-    onExport: vi.fn(),
     ...overrides
   }
 }
@@ -574,55 +489,6 @@ describe('ResourceGrid empty state copy', () => {
   })
 })
 
-describe('ResourceGrid assistant add actions', () => {
-  it('offers batch Export only for assistants and keeps it distinct from per-card export', async () => {
-    const user = userEvent.setup()
-    const onExportAssistants = vi.fn()
-    const onExport = vi.fn()
-    const view = renderResourceGrid({ onExportAssistants, onExport })
-    await user.click(screen.getByRole('button', { name: '导出' }))
-    expect(onExportAssistants).toHaveBeenCalledExactlyOnceWith(expect.anything())
-    expect(onExport).not.toHaveBeenCalled()
-    view.unmount()
-    const agent = renderResourceGrid({ activeResourceType: 'agent' })
-    expect(screen.queryByRole('button', { name: '导出' })).not.toBeInTheDocument()
-    agent.unmount()
-    renderResourceGrid({ activeResourceType: 'skill' })
-    expect(screen.queryByRole('button', { name: '导出' })).not.toBeInTheDocument()
-  })
-
-  it('renders assistant actions inline and dispatches the selected action', async () => {
-    const user = userEvent.setup()
-    const onCreate = vi.fn()
-    const onImportAssistant = vi.fn()
-    const onOpenAssistantLibrary = vi.fn()
-
-    renderResourceGrid({
-      onCreate,
-      onImportAssistant,
-      onOpenAssistantLibrary
-    })
-
-    expect(screen.getByRole('button', { name: '新建助手' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '助手库' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '导入助手' })).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '助手库' }))
-
-    expect(onOpenAssistantLibrary).toHaveBeenCalledTimes(1)
-    expect(onCreate).not.toHaveBeenCalled()
-    expect(onImportAssistant).not.toHaveBeenCalled()
-  })
-
-  it('hides the assistant library action when the handler is unavailable', () => {
-    renderResourceGrid()
-
-    expect(screen.getByRole('button', { name: '新建助手' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '助手库' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '导入助手' })).toBeInTheDocument()
-  })
-})
-
 describe('ResourceGrid skill add actions', () => {
   it('renders skill actions inline and dispatches online, system, or local actions', async () => {
     const user = userEvent.setup()
@@ -679,125 +545,6 @@ describe('ResourceGrid skill add actions', () => {
   })
 })
 
-describe('ResourceGrid group toolbar management', () => {
-  beforeEach(() => {
-    deleteGroupMock.mockReset()
-    updateGroupMock.mockReset()
-  })
-
-  it('renames a group from the right-click menu', async () => {
-    const user = userEvent.setup()
-    const onGroupFilter = vi.fn()
-    updateGroupMock.mockResolvedValueOnce({
-      id: 'group-alpha',
-      entityType: 'assistant',
-      name: 'renamed',
-      orderKey: 'a0',
-      createdAt: '2024-01-01T00:00:00.000Z',
-      updatedAt: '2024-01-01T00:00:00.000Z'
-    })
-
-    renderResourceGrid({
-      activeGroupId: 'group-alpha',
-      onGroupFilter,
-      groups: [{ id: 'group-alpha', name: 'alpha', count: 1 }]
-    })
-
-    fireEvent.contextMenu(screen.getByRole('button', { name: /alpha/ }), { clientX: 20, clientY: 30 })
-    await user.click(screen.getByRole('button', { name: '重命名' }))
-    fireEvent.change(screen.getByLabelText('重命名'), { target: { value: 'renamed' } })
-    await user.click(screen.getByRole('button', { name: '保存' }))
-
-    await waitFor(() => expect(updateGroupMock).toHaveBeenCalledWith('group-alpha', { name: 'renamed' }))
-    expect(onGroupFilter).not.toHaveBeenCalled()
-  })
-
-  it('confirms before deleting a group from the right-click menu', async () => {
-    const user = userEvent.setup()
-    const onGroupFilter = vi.fn()
-
-    renderResourceGrid({
-      activeGroupId: 'group-alpha',
-      onGroupFilter,
-      groups: [{ id: 'group-alpha', name: 'alpha', count: 1 }]
-    })
-
-    fireEvent.contextMenu(screen.getByRole('button', { name: /alpha/ }), { clientX: 20, clientY: 30 })
-    await user.click(screen.getByRole('button', { name: '删除分组' }))
-
-    expect(screen.getByRole('dialog')).toHaveTextContent('确定要删除这个分组吗？')
-    expect(deleteGroupMock).not.toHaveBeenCalled()
-
-    await user.click(screen.getByRole('button', { name: '删除' }))
-
-    await waitFor(() => expect(deleteGroupMock).toHaveBeenCalledWith('group-alpha'))
-    expect(onGroupFilter).toHaveBeenCalledWith(null)
-  })
-
-  it('keeps the shared create-group dialog open when creation fails', async () => {
-    const user = userEvent.setup()
-    const onAddGroup = vi.fn().mockRejectedValueOnce(new Error('create failed'))
-
-    renderResourceGrid({ onAddGroup })
-
-    await user.click(screen.getByRole('button', { name: '分组' }))
-    const input = screen.getByPlaceholderText('请输入分组名称...')
-    await user.type(input, 'work')
-    await user.click(screen.getByRole('button', { name: 'common.add' }))
-
-    expect(await screen.findByText('创建分组失败: create failed')).toBeInTheDocument()
-    expect(input).toBeInTheDocument()
-    expect(input).toHaveValue('work')
-    await waitFor(() => expect(input).not.toBeDisabled())
-  })
-
-  it('keeps the rename dialog open and clears pending state when rename fails', async () => {
-    const user = userEvent.setup()
-    updateGroupMock.mockRejectedValueOnce(new Error('rename failed'))
-
-    renderResourceGrid({ groups: [{ id: 'group-alpha', name: 'alpha', count: 1 }] })
-
-    fireEvent.contextMenu(screen.getByRole('button', { name: /alpha/ }), { clientX: 20, clientY: 30 })
-    await user.click(screen.getByRole('button', { name: '重命名' }))
-    const input = screen.getByLabelText('重命名')
-    await user.clear(input)
-    await user.type(input, 'renamed')
-    await user.click(screen.getByRole('button', { name: '保存' }))
-
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('rename failed'))
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(input).toHaveValue('renamed')
-    await waitFor(() => expect(input).not.toBeDisabled())
-    await waitFor(() => expect(screen.getByRole('button', { name: 'common.cancel' })).not.toBeDisabled())
-  })
-
-  it('keeps the delete dialog and active filter when deletion fails, then allows retry', async () => {
-    const user = userEvent.setup()
-    const onGroupFilter = vi.fn()
-    deleteGroupMock.mockRejectedValueOnce(new Error('delete failed')).mockResolvedValueOnce(undefined)
-
-    renderResourceGrid({
-      activeGroupId: 'group-alpha',
-      onGroupFilter,
-      groups: [{ id: 'group-alpha', name: 'alpha', count: 1 }]
-    })
-
-    fireEvent.contextMenu(screen.getByRole('button', { name: /alpha/ }), { clientX: 20, clientY: 30 })
-    await user.click(screen.getByRole('button', { name: '删除分组' }))
-    await user.click(screen.getByRole('button', { name: '删除' }))
-
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('delete failed'))
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(onGroupFilter).not.toHaveBeenCalled()
-
-    const confirmButton = screen.getByRole('button', { name: '删除' })
-    await waitFor(() => expect(confirmButton).not.toBeDisabled())
-    await user.click(confirmButton)
-    await waitFor(() => expect(deleteGroupMock).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(onGroupFilter).toHaveBeenCalledWith(null))
-  })
-})
-
 describe('ResourceGrid card actions', () => {
   it('toggles a Skill globally from its settings card without opening the card', async () => {
     const user = userEvent.setup()
@@ -846,22 +593,19 @@ describe('ResourceGrid card actions', () => {
     expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
   })
 
-  it.each([createAssistantResource, createAgentResource])(
-    'offers only archiving for owner cards',
-    async (createResource) => {
-      const user = userEvent.setup()
-      const resource = createResource()
-      const onDelete = vi.fn()
-      render(<ResourceCard resource={resource} {...getResourceCardProps({ onDelete })} />)
+  it('offers only archiving for agent cards', async () => {
+    const user = userEvent.setup()
+    const resource = createAgentResource()
+    const onDelete = vi.fn()
+    render(<ResourceCard resource={resource} {...getResourceCardProps({ onDelete })} />)
 
-      await user.click(screen.getByRole('button', { name: /common.more/ }))
-      expect(screen.getByRole('menuitem', { name: 'common.archive' })).toBeInTheDocument()
-      expect(screen.queryByRole('menuitem', { name: 'common.delete_permanently' })).not.toBeInTheDocument()
-      await user.click(screen.getByRole('menuitem', { name: 'common.archive' }))
-      await waitFor(() => expect(onDelete).toHaveBeenCalledExactlyOnceWith(resource))
-      expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
-    }
-  )
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.getByRole('menuitem', { name: 'common.archive' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'common.delete_permanently' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'common.archive' }))
+    await waitFor(() => expect(onDelete).toHaveBeenCalledExactlyOnceWith(resource))
+    expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
+  })
 
   it('shows a direct delete action when delete is the only card action', async () => {
     const user = userEvent.setup()
@@ -877,213 +621,25 @@ describe('ResourceGrid card actions', () => {
   })
 })
 
-describe('Assistant preset preview dialog actions', () => {
-  const preset = {
-    id: '550e8400-e29b-41d4-a716-446655440000',
-    name: 'Catalog Assistant',
-    prompt: 'Prompt',
-    group: ['Tools']
-  }
-
-  it('adds a preset from the preview dialog', async () => {
-    const user = userEvent.setup()
-    const onAdd = vi.fn()
-    const onOpenChange = vi.fn()
-
-    render(
-      <AssistantPresetPreviewDialog
-        preset={preset}
-        open
-        onOpenChange={onOpenChange}
-        onAdd={onAdd}
-        onOpenChat={vi.fn()}
-      />
-    )
-
-    await user.click(screen.getByRole('button', { name: '添加' }))
-    expect(onAdd).toHaveBeenCalled()
-    expect(onOpenChange).not.toHaveBeenCalled()
-  })
-
-  it('opens chat for an added preset from the preview dialog', async () => {
-    const user = userEvent.setup()
-    const onAdd = vi.fn()
-    const onOpenChat = vi.fn()
-    const onOpenChange = vi.fn()
-
-    render(
-      <AssistantPresetPreviewDialog
-        preset={preset}
-        open
-        addedAssistantId="assistant-created"
-        onOpenChange={onOpenChange}
-        onAdd={onAdd}
-        onOpenChat={onOpenChat}
-      />
-    )
-
-    await user.click(screen.getByRole('button', { name: '去对话' }))
-    expect(onOpenChat).toHaveBeenCalledWith('assistant-created')
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-    expect(onAdd).not.toHaveBeenCalled()
-  })
-})
-
-describe('ResourceCardMenu group binding', () => {
-  beforeEach(() => {
-    updateAssistantMock.mockReset()
-  })
-
-  it('blocks a second group write while the first one is still pending', async () => {
-    const user = userEvent.setup()
-    const pendingUpdate = createDeferred<unknown>()
-    updateAssistantMock.mockReturnValueOnce(pendingUpdate.promise)
-
-    render(
-      <ResourceCardMenu
-        resource={createAssistantResource()}
-        onClose={vi.fn()}
-        onDuplicate={vi.fn()}
-        onDelete={vi.fn()}
-        onExport={vi.fn()}
-        allGroups={assistantGroups}
-      />
-    )
-
-    await user.click(screen.getByRole('button', { name: /common.more/ }))
-    await user.click(screen.getByRole('button', { name: /library.action.manage_groups/ }))
-    await user.click(screen.getByRole('menuitem', { name: 'alpha' }))
-
-    await user.click(screen.getByRole('button', { name: /common.more/ }))
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /library.action.manage_groups/ })).toHaveAttribute(
-        'aria-disabled',
-        'true'
-      )
-    )
-    expect(updateAssistantMock).toHaveBeenCalledTimes(1)
-
-    pendingUpdate.resolve({})
-
-    await waitFor(() => {
-      expect(updateAssistantMock).toHaveBeenCalledWith({ groupId: 'group-alpha' })
-    })
-    expect(updateAssistantMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('disables the current assistant group in the command submenu', async () => {
-    const user = userEvent.setup()
-
-    render(
-      <ResourceCardMenu
-        resource={createAssistantResource({ groupId: 'group-alpha', groupName: 'alpha' })}
-        onClose={vi.fn()}
-        onDuplicate={vi.fn()}
-        onDelete={vi.fn()}
-        onExport={vi.fn()}
-        allGroups={assistantGroups}
-      />
-    )
-
-    await user.click(screen.getByRole('button', { name: /common.more/ }))
-    await user.click(screen.getByRole('button', { name: /library.action.manage_groups/ }))
-
-    expect(screen.getByRole('menuitem', { name: 'alpha' })).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByRole('menuitem', { name: 'beta' })).not.toHaveAttribute('aria-disabled')
-  })
-
-  it('refreshes the disabled assistant group when the resource group changes', async () => {
-    const user = userEvent.setup()
-    const menuProps = {
-      onClose: vi.fn(),
-      onDuplicate: vi.fn(),
-      onDelete: vi.fn(),
-      onExport: vi.fn(),
-      allGroups: assistantGroups
-    }
-
-    const { rerender } = render(
-      <ResourceCardMenu
-        resource={createAssistantResource({ groupId: 'group-alpha', groupName: 'alpha' })}
-        {...menuProps}
-      />
-    )
-
-    rerender(
-      <ResourceCardMenu
-        resource={createAssistantResource({ groupId: 'group-beta', groupName: 'beta' })}
-        {...menuProps}
-      />
-    )
-
-    await user.click(screen.getByRole('button', { name: /common.more/ }))
-    await user.click(screen.getByRole('button', { name: /library.action.manage_groups/ }))
-
-    expect(screen.getByRole('menuitem', { name: 'alpha' })).not.toHaveAttribute('aria-disabled')
-    expect(screen.getByRole('menuitem', { name: 'beta' })).toHaveAttribute('aria-disabled', 'true')
-  })
-
-  it('replaces the current assistant group when a different group is selected', async () => {
-    const user = userEvent.setup()
-    updateAssistantMock.mockResolvedValue({})
-
-    render(
-      <ResourceCardMenu
-        resource={createAssistantResource({ groupId: 'group-alpha', groupName: 'alpha' })}
-        onClose={vi.fn()}
-        onDuplicate={vi.fn()}
-        onDelete={vi.fn()}
-        onExport={vi.fn()}
-        allGroups={assistantGroups}
-      />
-    )
-
-    await user.click(screen.getByRole('button', { name: /common.more/ }))
-    await user.click(screen.getByRole('button', { name: /library.action.manage_groups/ }))
-    await user.click(screen.getByRole('menuitem', { name: 'beta' }))
-
-    await waitFor(() => {
-      expect(updateAssistantMock).toHaveBeenCalledWith({ groupId: 'group-beta' })
-    })
-  })
-
+describe('ResourceCardMenu actions', () => {
   it('keeps uninstall available for skill resources without extra menu actions', async () => {
     const user = userEvent.setup()
 
-    render(
-      <ResourceCardMenu
-        resource={createSkillResource()}
-        onClose={vi.fn()}
-        onDuplicate={vi.fn()}
-        onDelete={vi.fn()}
-        onExport={vi.fn()}
-        allGroups={[]}
-      />
-    )
+    render(<ResourceCardMenu resource={createSkillResource()} onClose={vi.fn()} onDelete={vi.fn()} />)
 
     await user.click(screen.getByRole('button', { name: /common.more/ }))
     expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
   })
 
-  it('offers archive without permanent deletion for assistant resources', async () => {
+  it('offers archive without permanent deletion for agent resources', async () => {
     const user = userEvent.setup()
-    const resource = createAssistantResource()
+    const resource = createAgentResource()
     const onDelete = vi.fn()
 
-    render(
-      <ResourceCardMenu
-        resource={resource}
-        onClose={vi.fn()}
-        onDuplicate={vi.fn()}
-        onDelete={onDelete}
-        onExport={vi.fn()}
-        allGroups={[]}
-      />
-    )
+    render(<ResourceCardMenu resource={resource} onClose={vi.fn()} onDelete={onDelete} />)
 
     await user.click(screen.getByRole('button', { name: /common.more/ }))
     expect(screen.queryByRole('button', { name: /common.edit/ })).not.toBeInTheDocument()
-    expect(screen.getByTestId('menu-divider')).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'common.delete_permanently' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('menuitem', { name: 'common.archive' }))
     await waitFor(() => expect(onDelete).toHaveBeenLastCalledWith(resource))

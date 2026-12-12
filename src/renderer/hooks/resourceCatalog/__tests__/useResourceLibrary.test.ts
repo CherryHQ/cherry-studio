@@ -4,17 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useResourceLibrary } from '../useResourceLibrary'
 
 const mocks = vi.hoisted(() => ({
-  useAssistantList: vi.fn(),
   useAgentList: vi.fn(),
   useSkillList: vi.fn(),
-  usePromptList: vi.fn(),
-  useGroups: vi.fn()
-}))
-
-vi.mock('@renderer/hooks/resourceCatalog/assistantAdapter', () => ({
-  assistantAdapter: {
-    useList: mocks.useAssistantList
-  }
+  usePromptList: vi.fn()
 }))
 
 vi.mock('@renderer/hooks/resourceCatalog/agentAdapter', () => ({
@@ -33,10 +25,6 @@ vi.mock('@renderer/hooks/resourceCatalog/promptAdapter', () => ({
   promptAdapter: {
     useList: mocks.usePromptList
   }
-}))
-
-vi.mock('@renderer/hooks/useGroups', () => ({
-  useGroups: mocks.useGroups
 }))
 
 vi.mock('react-i18next', () => ({
@@ -58,24 +46,12 @@ function listResult(data: unknown[]) {
 function renderResourceLibrary(options: Partial<Parameters<typeof useResourceLibrary>[0]> = {}) {
   return renderHook(() =>
     useResourceLibrary({
-      resourceType: 'assistant',
-      activeGroupId: null,
+      resourceType: 'agent',
       search: '',
       sort: 'updatedAt',
       ...options
     })
   )
-}
-
-const assistantListItem = {
-  id: 'assistant-1',
-  name: 'Assistant',
-  description: '',
-  emoji: '💬',
-  modelName: null,
-  groupId: null,
-  createdAt: '2026-04-27T00:00:00.000Z',
-  updatedAt: '2026-04-27T00:00:00.000Z'
 }
 
 const agentListItem = {
@@ -108,47 +84,9 @@ const skillListItem = {
 describe('useResourceLibrary', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.useAssistantList.mockReturnValue(listResult([]))
     mocks.useAgentList.mockReturnValue(listResult([]))
     mocks.useSkillList.mockReturnValue(listResult([]))
     mocks.usePromptList.mockReturnValue(listResult([]))
-    mocks.useGroups.mockReturnValue({
-      groups: [],
-      isLoading: false,
-      error: undefined,
-      refetch: vi.fn()
-    })
-  })
-
-  it('uses backend-resolved model names for assistant resource cards', () => {
-    mocks.useAssistantList.mockReturnValue(listResult([{ ...assistantListItem, modelName: 'GPT-4o' }]))
-
-    const { result } = renderResourceLibrary()
-
-    expect(result.current.allResources).toMatchObject([{ id: 'assistant-1', type: 'assistant', model: 'GPT-4o' }])
-  })
-
-  it('maps assistant group ids to group names', () => {
-    mocks.useGroups.mockReturnValue({
-      groups: [
-        {
-          id: 'group-work',
-          entityType: 'assistant',
-          name: 'Work',
-          orderKey: 'a0',
-          createdAt: '2026-04-27T00:00:00.000Z',
-          updatedAt: '2026-04-27T00:00:00.000Z'
-        }
-      ],
-      isLoading: false,
-      error: undefined,
-      refetch: vi.fn()
-    })
-    mocks.useAssistantList.mockReturnValue(listResult([{ ...assistantListItem, groupId: 'group-work' }]))
-
-    const { result } = renderResourceLibrary()
-
-    expect(result.current.allResources).toMatchObject([{ id: 'assistant-1', groupId: 'group-work', groupName: 'Work' }])
   })
 
   it('uses backend-resolved model names for agent resource cards', () => {
@@ -199,7 +137,7 @@ describe('useResourceLibrary', () => {
     expect(result.current.allResources[0]?.model).toBeUndefined()
   })
 
-  it('passes skill search to the backend and ignores activeGroupId', () => {
+  it('passes skill search to the backend', () => {
     mocks.useSkillList.mockReturnValue(
       listResult([
         {
@@ -214,7 +152,6 @@ describe('useResourceLibrary', () => {
 
     const { result } = renderResourceLibrary({
       resourceType: 'skill',
-      activeGroupId: '11111111-1111-4111-8111-111111111111',
       search: ' summary '
     })
     expect(result.current.resources.map((resource) => resource.id)).toEqual(['skill-filtered'])
@@ -237,7 +174,6 @@ describe('useResourceLibrary', () => {
 
     const { result } = renderResourceLibrary({
       resourceType: 'prompt',
-      activeGroupId: '11111111-1111-4111-8111-111111111111',
       search: ' 日报 '
     })
     expect(result.current.resources).toMatchObject([

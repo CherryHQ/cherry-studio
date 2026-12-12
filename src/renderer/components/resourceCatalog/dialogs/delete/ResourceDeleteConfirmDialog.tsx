@@ -6,12 +6,8 @@ import { ConfirmDialog } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { DeleteConversationOwnerConfirmDialog } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { dataApiService } from '@renderer/data/DataApiService'
-import { useInvalidateCache, useMutation } from '@renderer/data/hooks/useDataApi'
-import {
-  useAssistantMutationsById,
-  usePromptMutationsById,
-  useSkillMutationsById
-} from '@renderer/hooks/resourceCatalog'
+import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
+import { usePromptMutationsById, useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { ipcApi } from '@renderer/ipc'
@@ -19,7 +15,7 @@ import { restoreRecycleBinUndoGroup, showRecycleBinUndo } from '@renderer/servic
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { isAgentNotFoundError, isAgentSessionNotFoundError } from '@shared/ipc/errors/ai'
-import { isTrashTargetNotFoundError, isTrashTopicBusyError } from '@shared/ipc/errors/trash'
+import { isTrashTopicBusyError } from '@shared/ipc/errors/trash'
 
 const logger = loggerService.withContext('ResourceDeleteConfirmDialog')
 
@@ -51,83 +47,9 @@ const DeleteDialogBody: FC<{ resource: ResourceItem; open: boolean; onClose: () 
   open,
   onClose
 }) => {
-  if (resource.type === 'assistant') return <AssistantDeleteDialog resource={resource} open={open} onClose={onClose} />
   if (resource.type === 'agent') return <AgentDeleteDialog resource={resource} open={open} onClose={onClose} />
   if (resource.type === 'skill') return <SkillDeleteDialog resource={resource} open={open} onClose={onClose} />
   return <PromptDeleteDialog resource={resource} open={open} onClose={onClose} />
-}
-
-const AssistantDeleteDialog: FC<{
-  resource: Extract<ResourceItem, { type: 'assistant' }>
-  open: boolean
-  onClose: () => void
-}> = ({ resource, open, onClose }) => {
-  const { t } = useTranslation()
-  const { deleteAssistant } = useAssistantMutationsById(resource.id)
-  const invalidate = useInvalidateCache()
-  const closeConversationTabs = useCloseConversationTabs()
-  const { trigger: restoreAssistant } = useMutation('POST', '/assistants/:id/restore', {
-    refresh: ['/assistants', '/assistants/*']
-  })
-  const { trigger: restoreTopic } = useMutation('POST', '/topics/:id/restore', { refresh: ['/topics'] })
-  const refreshAffected = useCallback(async () => {
-    const outcomes = await Promise.allSettled(['/assistants', '/assistants/*', '/topics'].map((key) => invalidate(key)))
-    for (const outcome of outcomes) {
-      if (outcome.status === 'rejected') {
-        logger.warn('Failed to refresh Assistant resources after catalog deletion', { err: outcome.reason })
-      }
-    }
-  }, [invalidate])
-  const onDelete = useCallback(
-    async (deleteTopics: boolean) => {
-      let deletedTopicIds: string[] = []
-      try {
-        const result = await deleteAssistant({ deleteTopics })
-        await refreshAffected()
-        if (!result.deleted) {
-          toast.info(t('recycle_bin.already_moved'))
-          return
-        }
-        deletedTopicIds = result.deletedTopicIds ?? []
-        if (deletedTopicIds.length > 0) closeConversationTabs('assistants', deletedTopicIds)
-      } catch (error) {
-        if (!isTrashTargetNotFoundError(error)) throw error
-        await refreshAffected()
-        toast.info(t('recycle_bin.already_moved'))
-        return
-      }
-
-      showRecycleBinUndo({
-        itemName: resource.name,
-        onUndo: () =>
-          restoreRecycleBinUndoGroup({
-            primary: {
-              id: resource.id,
-              restore: (id) => restoreAssistant({ params: { id } }),
-              getActive: (id) => dataApiService.get(`/assistants/${id}`)
-            },
-            related: {
-              ids: deletedTopicIds,
-              restore: (id) => restoreTopic({ params: { id } }),
-              getActive: (id) => dataApiService.get(`/topics/${id}`)
-            },
-            refresh: refreshAffected
-          })
-      })
-    },
-    [
-      closeConversationTabs,
-      deleteAssistant,
-      refreshAffected,
-      resource.id,
-      resource.name,
-      restoreAssistant,
-      restoreTopic,
-      t
-    ]
-  )
-
-  return <ConversationOwnerDeleteDialogContent resource={resource} open={open} onClose={onClose} onDelete={onDelete} />
 }
 
 const AgentDeleteDialog: FC<{
@@ -254,7 +176,7 @@ const DeleteDialogContent: FC<{
 }
 
 const ConversationOwnerDeleteDialogContent: FC<{
-  resource: Extract<ResourceItem, { type: 'agent' | 'assistant' }>
+  resource: Extract<ResourceItem, { type: 'agent' }>
   onClose: () => void
   onDelete: (deleteChildren: boolean) => Promise<void>
   open: boolean

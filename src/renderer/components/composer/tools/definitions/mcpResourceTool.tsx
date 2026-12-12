@@ -11,9 +11,7 @@ import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useScopedMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { isSupportedToolUse } from '@renderer/utils/assistant'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
-import { DEFAULT_MCP_MODE } from '@shared/data/types/assistant'
 import type { McpResource } from '@shared/types/mcp'
 
 import { mcpResourceToComposerToken } from '../../variants/shared/composerTokens'
@@ -39,7 +37,7 @@ export function isTextLikeMcpResource(mimeType?: string): boolean {
 }
 
 export const McpResourceComposerRuntime = ({ context }: { context: McpResourceToolContext }) => {
-  const { actions, assistant, launcher, model, scope, session, t } = context
+  const { actions, launcher, scope, session, t } = context
   const { isVisible, symbol, updateList } = useQuickPanel()
   const rootPanelVisible = isVisible && symbol === ComposerPanelSymbol.Root
   const [dataRequested, setDataRequested] = useState(false)
@@ -64,22 +62,15 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
 
   /**
    * Which reader a deferred (reference) pick can rely on. Agent sessions read resources through the
-   * MCP bridge their runtime already speaks; chat reads them with the `mcp_resource_read` builtin,
-   * which only exists for a model that can call function tools. Neither is available otherwise, and
-   * a reference promising a reader that is not there is worse than refusing the pick.
+   * MCP bridge their runtime already speaks.
    */
-  const resourceReader = useMemo<'runtime' | 'mcp_resource_read' | null>(() => {
-    if (scope === TopicType.Session) return 'runtime'
-    return isSupportedToolUse(model) ? 'mcp_resource_read' : null
-  }, [model, scope])
+  const resourceReader = scope === TopicType.Session ? 'runtime' : null
 
   const { agent } = useAgent(dataRequested && scope === TopicType.Session ? (session?.agentId ?? null) : null)
   const boundServerIds = useMemo<readonly string[] | 'all' | null>(() => {
-    if (scope === TopicType.Session) return agent?.type === 'local' && !agent.mcps?.length ? 'all' : (agent?.mcps ?? [])
-    const mode = assistant ? (assistant.settings?.mcpMode ?? DEFAULT_MCP_MODE) : 'disabled'
-    if (mode === 'disabled') return null
-    return mode === 'auto' ? 'all' : (assistant?.mcpServerIds ?? [])
-  }, [agent?.mcps, agent?.type, assistant, scope])
+    if (scope !== TopicType.Session) return null
+    return agent?.type === 'local' && !agent.mcps?.length ? 'all' : (agent?.mcps ?? [])
+  }, [agent?.mcps, agent?.type, scope])
   const { servers } = useScopedMcpServers(boundServerIds, { enabled: dataRequested })
 
   useEffect(() => {

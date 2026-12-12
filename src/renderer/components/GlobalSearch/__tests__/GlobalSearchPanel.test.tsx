@@ -1696,7 +1696,7 @@ describe('GlobalSearchPanel', () => {
     await screen.findByRole('option', { name: /Writing Assistant/ })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
     expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-1')
     expect(mocks.openTab).not.toHaveBeenCalledWith(
       '/app/library?resourceType=assistant&action=edit&id=assistant-1',
@@ -1783,7 +1783,7 @@ describe('GlobalSearchPanel', () => {
     })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
     expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-1')
   })
 
@@ -1850,7 +1850,7 @@ describe('GlobalSearchPanel', () => {
     })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
     expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-1')
   })
 
@@ -1906,7 +1906,7 @@ describe('GlobalSearchPanel', () => {
     })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
     expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-1')
   })
 
@@ -1977,7 +1977,7 @@ describe('GlobalSearchPanel', () => {
     await screen.findByRole('option', { name: /Refined Assistant/ })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
     expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-2')
   })
 
@@ -2048,7 +2048,7 @@ describe('GlobalSearchPanel', () => {
     await screen.findByRole('option', { name: /Refined Assistant/ })
     await user.keyboard('{Enter}')
 
-    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'assistant')
+    expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-kind', 'agent')
     expect(screen.getByTestId('resource-edit-dialog-host')).toHaveAttribute('data-id', 'assistant-2')
   })
 

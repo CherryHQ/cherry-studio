@@ -15,11 +15,10 @@ const ResourceCatalogDialogs = lazy(() =>
   import('./ResourceCatalogDialogs').then((module) => ({ default: module.ResourceCatalogDialogs }))
 )
 
-type ResourceCatalogViewType = Extract<ResourceType, 'assistant' | 'agent' | 'skill'>
+type ResourceCatalogViewType = Extract<ResourceType, 'agent' | 'skill'>
 
 export type ResourceCatalogViewProps = {
   className?: string
-  onOpenAssistantChat?: (assistantId: string) => void
   onOpenAgentChat?: (agentId: string) => void
   onOpenSkill?: (skill: InstalledSkill) => void
   onLaunchSkill?: (skill: InstalledSkill) => Promise<void>
@@ -36,7 +35,6 @@ export type ResourceCatalogViewProps = {
 
 export function ResourceCatalogView({
   className,
-  onOpenAssistantChat,
   onOpenAgentChat,
   onOpenSkill,
   onLaunchSkill,
@@ -56,14 +54,10 @@ export function ResourceCatalogView({
     onConfirmArchiveAgentSessions: (agentName, action) => archiveAgentSessionsPopup.show({ agentName, t, action })
   })
   const hasActiveDialog = Boolean(
-    dialogs.assistantImportOpen ||
-    (resourceType === 'assistant' && dialogs.assistantExportOpen) ||
-    (resourceType === 'assistant' && dialogs.assistantLibraryOpen) ||
     dialogs.skillImportOpen ||
     dialogs.skillMarketplaceOpen ||
     (resourceType === 'skill' && dialogs.systemSkillOpen) ||
     dialogs.createDialogOpen ||
-    dialogs.createDialogKind ||
     dialogs.editDialogTarget
   )
   const [dialogsActivated, setDialogsActivated] = useState(hasActiveDialog)
@@ -128,9 +122,7 @@ export function ResourceCatalogView({
         <Suspense fallback={null}>
           <ResourceCatalogDialogs
             dialogs={dialogs}
-            onOpenAssistantChat={onOpenAssistantChat}
             onOpenAgentChat={onOpenAgentChat}
-            onRefetch={refetch}
             resourceType={resourceType}
             settingsLayout={variant === 'settings'}
           />

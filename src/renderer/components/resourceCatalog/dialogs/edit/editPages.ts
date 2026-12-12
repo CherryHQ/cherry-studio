@@ -27,25 +27,15 @@ const AGENT_INITIAL_PAGES: Record<string, EditPage> = {
   tasks: 'tasks'
 }
 
-const ASSISTANT_INITIAL_PAGES: Record<string, EditPage> = {
-  basic: 'settings',
-  prompt: 'prompt',
-  'tools.builtin': 'settings',
-  'tools.knowledge': 'knowledge',
-  'tools.mcp': 'settings',
-  advanced: 'settings'
-}
-
 /**
- * The page a deep link (`initialTab`) opens. Unknown IDs, and a sub-page the resource does not
+ * The page a deep link (`initialTab`) opens. Unknown IDs, and a sub-page the agent does not
  * offer (its runtime has no MCP, say), open the settings page.
  */
 export function resolveInitialEditPage(
-  kind: 'agent' | 'assistant',
   initialTab: string | undefined,
   availableSubPages: ReadonlySet<EditSubPage>
 ): EditPage {
-  const page = (kind === 'agent' ? AGENT_INITIAL_PAGES : ASSISTANT_INITIAL_PAGES)[initialTab ?? ''] ?? 'settings'
+  const page = AGENT_INITIAL_PAGES[initialTab ?? ''] ?? 'settings'
   return page === 'settings' || availableSubPages.has(page) ? page : 'settings'
 }
 

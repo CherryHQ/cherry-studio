@@ -3,17 +3,13 @@ import { useTranslation } from 'react-i18next'
 
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
 import { loggerService } from '@logger'
-import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
-import { useAssistantApiById } from '@renderer/hooks/useAssistant'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
-import { isNonChatModel } from '@shared/utils/model'
 
 import { AgentEditDialog } from './AgentEditDialog'
-import { AssistantEditDialog } from './AssistantEditDialog'
 
 type ResourceEditDialogHostProps = {
   target: ResourceEditDialogTarget | null
@@ -70,10 +66,6 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
     [clearCloseTimer, onOpenChange]
   )
 
-  if (target?.kind === 'assistant') {
-    return <AssistantEditDialogHost target={target} open={open} onOpenChange={handleOpenChange} />
-  }
-
   if (target?.kind === 'agent') {
     return (
       <AgentEditDialogHost
@@ -86,36 +78,6 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
   }
 
   return null
-}
-
-function AssistantEditDialogHost({
-  target,
-  open,
-  onOpenChange
-}: ResourceEditDialogHostProps & {
-  target: Extract<ResourceEditDialogTarget, { kind: 'assistant' }>
-  open: boolean
-}) {
-  const { t } = useTranslation()
-  const { assistant, error } = useAssistantApiById(target.id)
-  const assistantModelFilter = useCallback<ModelSelectorFilter>((model) => !isNonChatModel(model), [])
-
-  useEffect(() => {
-    if (!error) return
-
-    logger.error('Failed to load assistant for edit dialog', error, { id: target.id })
-    toast.error(t('common.error'))
-  }, [error, t, target.id])
-
-  return (
-    <AssistantEditDialog
-      open={open}
-      resource={assistant ?? null}
-      onOpenChange={onOpenChange}
-      modelFilter={assistantModelFilter}
-      initialTab={target.initialTab}
-    />
-  )
 }
 
 function AgentEditDialogHost({

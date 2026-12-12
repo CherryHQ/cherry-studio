@@ -30,14 +30,13 @@ import type { Prompt, PromptBindingTarget, PromptVisibility } from '@shared/data
 interface Props {
   launcher: ToolLauncherApi
   setInputValue: Dispatch<SetStateAction<string>>
-  assistantId?: string
   agentId?: string
 }
 
 const logger = loggerService.withContext('QuickPhrasesButton')
 const PROMPT_QUERY_SWR_OPTIONS = { keepPreviousData: false } as const
 
-const useQuickPhrasesToolController = ({ agentId, assistantId, launcher, setInputValue }: Props) => {
+const useQuickPhrasesToolController = ({ agentId, launcher, setInputValue }: Props) => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [promptsEnabled, setPromptsEnabled] = useState(false)
   const restoreInputFocusRef = useRef<(() => void) | null>(null)
@@ -50,14 +49,12 @@ const useQuickPhrasesToolController = ({ agentId, assistantId, launcher, setInpu
   } = useQuickPanel()
   const { setTimeoutTimer } = useTimer()
   const bindingTarget = useMemo<PromptBindingTarget | undefined>(
-    () => (agentId ? { type: 'agent', id: agentId } : assistantId ? { type: 'assistant', id: assistantId } : undefined),
-    [agentId, assistantId]
+    () => (agentId ? { type: 'agent', id: agentId } : undefined),
+    [agentId]
   )
   const promptQuery = useMemo<ListPromptsQueryParams | undefined>(() => {
     if (!bindingTarget) return { visibility: 'global' }
-    return bindingTarget.type === 'assistant'
-      ? { targetType: 'assistant', targetId: bindingTarget.id, includeGlobal: true }
-      : { targetType: 'agent', targetId: bindingTarget.id, includeGlobal: true }
+    return { targetType: 'agent', targetId: bindingTarget.id, includeGlobal: true }
   }, [bindingTarget])
 
   const {

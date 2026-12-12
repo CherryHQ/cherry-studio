@@ -1,61 +1,28 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import {
-  Bot,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  FolderSearch,
-  Import,
-  Library,
-  Pencil,
-  Plus,
-  Search,
-  Tag,
-  Trash2
-} from 'lucide-react'
+import { Bot, ChevronDown, FolderSearch, Import, Plus, Search } from 'lucide-react'
 import type { FC, ReactNode, RefObject } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Button,
-  ConfirmDialog,
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuItemContent,
-  ContextMenuTrigger,
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   EmptyState,
-  Input,
   ScrollArea,
   Skeleton
 } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
-import { CreateGroupDialog } from '@renderer/components/CreateGroupDialog'
 import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
 import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
-import { useGroupMutations } from '@renderer/hooks/useGroups'
-import { toast } from '@renderer/services/toast'
-import type { GroupItem, ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
+import type { ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
 import { RESOURCE_TYPE_META } from '@renderer/utils/resourceCatalog'
 import { cn } from '@renderer/utils/style'
-import type { Group } from '@shared/data/types/group'
 
 import { ResourceCatalogSearchInput } from '../ResourceCatalogSearchInput'
 import { ResourceCard } from './ResourceCards'
-
-const logger = loggerService.withContext('ResourceGrid')
 
 const GRID_GAP_PX = 12
 const RESOURCE_CARD_ROW_ESTIMATE_PX = 92
@@ -70,24 +37,12 @@ interface Props {
   search: string
   onSearchChange: (v: string) => void
   onEdit: (r: ResourceItem) => void
-  onDuplicate: (r: ResourceItem) => void
   onDelete: (r: ResourceItem) => void
-  onExport: (r: ResourceItem) => void
   onCreate: (type: ResourceType) => void
-  onImportAssistant: () => void
-  onExportAssistants: () => void
-  /** Open the community assistant library dialog. When omitted the add menu hides the library item. */
-  onOpenAssistantLibrary?: () => void
   onOpenSkillMarketplace: () => void
   onOpenSystemSkills?: () => void
   onCreateSkillWithAgent?: () => void
   onLaunchSkill?: (resource: ResourceItem) => void
-  groups: GroupItem[]
-  activeGroupId: string | null
-  onGroupFilter: (groupId: string | null) => void
-  /** Create a new assistant group. Does not assign it to an assistant. */
-  onAddGroup: (groupName: string) => Promise<void> | void
-  allGroups: Group[]
   toolbarLeading?: ReactNode
   variant?: 'library' | 'settings'
   /** Page heading for the settings layout. */
@@ -130,43 +85,6 @@ function useGridColumnCount(scrollRef: RefObject<HTMLDivElement | null>) {
   }, [scrollRef])
 
   return gridState.columnCount
-}
-
-interface AssistantAddActionsProps {
-  onNew: () => void
-  onImport: () => void
-  onExportAssistants: () => void
-  onOpenLibrary?: () => void
-}
-
-/**
- * Assistant creation actions are intentionally flat so each entry point stays visible in the toolbar.
- */
-function AssistantAddActions({ onNew, onImport, onExportAssistants, onOpenLibrary }: AssistantAddActionsProps) {
-  const { t } = useTranslation()
-
-  return (
-    <>
-      <Button variant="default" size="sm" onClick={onNew} className="shrink-0">
-        <Plus size={12} className="lucide-custom" />
-        <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META.assistant.labelKey) })}</span>
-      </Button>
-      {onOpenLibrary ? (
-        <Button variant="outline" size="sm" onClick={onOpenLibrary} className="shrink-0">
-          <Library size={12} />
-          <span>{t('library.assistant_catalog.title')}</span>
-        </Button>
-      ) : null}
-      <Button variant="outline" size="sm" onClick={onImport} className="shrink-0">
-        <Import size={12} />
-        <span>{t('assistants.presets.import.action')}</span>
-      </Button>
-      <Button variant="outline" size="sm" onClick={onExportAssistants} className="shrink-0">
-        <Download size={12} />
-        <span>{t('assistants.presets.export.action')}</span>
-      </Button>
-    </>
-  )
 }
 
 interface SkillAddActionsProps {
@@ -229,22 +147,12 @@ export const ResourceGrid: FC<Props> = ({
   search,
   onSearchChange,
   onEdit,
-  onDuplicate,
   onDelete,
-  onExport,
   onCreate,
-  onImportAssistant,
-  onExportAssistants,
-  onOpenAssistantLibrary,
   onOpenSkillMarketplace,
   onOpenSystemSkills,
   onCreateSkillWithAgent,
   onLaunchSkill,
-  groups,
-  activeGroupId,
-  onGroupFilter,
-  onAddGroup,
-  allGroups,
   toolbarLeading,
   variant = 'library',
   title,
@@ -255,114 +163,13 @@ export const ResourceGrid: FC<Props> = ({
   const { t } = useTranslation()
   const hasNoMatches = Boolean(search) || hasHiddenResources
   const isSettings = variant === 'settings'
-  const { updateGroup, deleteGroup } = useGroupMutations('assistant', {
-    refreshOnDelete: ['/assistants', '/assistants/*']
-  })
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const responsiveColumnCount = useGridColumnCount(contentRef)
   const columnCount = isSettings ? 1 : responsiveColumnCount
-  const [showAllGroups, setShowAllGroups] = useState(false)
-  const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
-  const [renamingGroup, setRenamingGroup] = useState<GroupItem | null>(null)
-  const [renameValue, setRenameValue] = useState('')
-  const [renaming, setRenaming] = useState(false)
-  const [deletingGroup, setDeletingGroup] = useState<GroupItem | null>(null)
-  const [deleting, setDeleting] = useState(false)
-  const showGroupToolbar = activeResourceType === 'assistant'
-  const unusedGroups = useMemo(() => {
-    const usedIds = new Set(groups.map((group) => group.id))
-    return allGroups
-      .filter((group) => !usedIds.has(group.id))
-      .map((group) => ({ id: group.id, name: group.name, count: 0 }))
-  }, [allGroups, groups])
-  const visibleGroups = useMemo(() => {
-    if (!showAllGroups) return groups
-
-    const countById = new Map(groups.map((group) => [group.id, group.count] as const))
-    return allGroups.map((group) => ({
-      id: group.id,
-      name: group.name,
-      count: countById.get(group.id) ?? 0
-    }))
-  }, [allGroups, groups, showAllGroups])
-
-  const handleAddGroup = useCallback(
-    async (name: string) => {
-      try {
-        await onAddGroup(name)
-      } catch (error) {
-        logger.error('Failed to create assistant group', error instanceof Error ? error : new Error(String(error)), {
-          name
-        })
-        throw error
-      }
-    },
-    [onAddGroup]
-  )
-
-  const handleOpenRenameGroup = useCallback((group: GroupItem) => {
-    setRenamingGroup(group)
-    setRenameValue(group.name)
-  }, [])
-
-  const handleRenameGroup = useCallback(async () => {
-    const group = renamingGroup
-    const nextName = renameValue.trim()
-    if (!group || renaming || !nextName) return
-
-    if (nextName === group.name) {
-      setRenamingGroup(null)
-      return
-    }
-
-    setRenaming(true)
-    try {
-      await updateGroup(group.id, { name: nextName })
-      setRenamingGroup(null)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : t('library.group_sync_failed')
-      toast.error(message)
-      logger.error('Failed to rename assistant group', error instanceof Error ? error : new Error(String(error)), {
-        id: group.id,
-        name: group.name,
-        nextName
-      })
-    } finally {
-      setRenaming(false)
-    }
-  }, [renameValue, renaming, renamingGroup, t, updateGroup])
-
-  const handleConfirmDeleteGroup = useCallback(async () => {
-    const group = deletingGroup
-    if (!group || deleting) return
-
-    setDeleting(true)
-    try {
-      await deleteGroup(group.id)
-      if (activeGroupId === group.id) onGroupFilter(null)
-      setDeletingGroup(null)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : t('library.group_sync_failed')
-      toast.error(message)
-      logger.error('Failed to delete assistant group', error instanceof Error ? error : new Error(String(error)), {
-        id: group.id,
-        name: group.name
-      })
-    } finally {
-      setDeleting(false)
-    }
-  }, [activeGroupId, deleteGroup, deleting, deletingGroup, onGroupFilter, t])
 
   const addActions =
-    activeResourceType === 'assistant' ? (
-      <AssistantAddActions
-        onNew={() => onCreate('assistant')}
-        onImport={onImportAssistant}
-        onExportAssistants={onExportAssistants}
-        onOpenLibrary={onOpenAssistantLibrary}
-      />
-    ) : activeResourceType === 'skill' ? (
+    activeResourceType === 'skill' ? (
       <SkillAddActions
         onCreateWithAgent={onCreateSkillWithAgent}
         onSearchMarketplace={onOpenSkillMarketplace}
@@ -445,125 +252,6 @@ export const ResourceGrid: FC<Props> = ({
             ) : null}
           </>
         )}
-        {showGroupToolbar && (
-          <div
-            className={cn(
-              'flex items-center overflow-x-auto pt-1 pb-2 [&::-webkit-scrollbar]:h-0',
-              !isSettings && toolbarLeading ? 'px-5' : 'px-2'
-            )}>
-            <div
-              className={
-                toolbarLeading
-                  ? 'flex size-[30px] shrink-0 items-center justify-center'
-                  : 'flex size-3 shrink-0 items-center'
-              }>
-              <Tag size={14} className="text-foreground-tertiary" />
-            </div>
-            <div className="ml-2 flex shrink-0 items-center gap-1.5">
-              {visibleGroups.map((group) => (
-                <ContextMenu key={group.id}>
-                  <ContextMenuTrigger asChild>
-                    <Button
-                      variant={activeGroupId === group.id ? 'secondary' : 'ghost'}
-                      onClick={() => onGroupFilter(activeGroupId === group.id ? null : group.id)}
-                      className={`flex h-6 min-h-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs shadow-none ${
-                        activeGroupId === group.id
-                          ? 'border-border-selected bg-secondary text-secondary-foreground hover:text-secondary-foreground'
-                          : 'border-border-subtle text-muted-foreground hover:border-border-strong hover:bg-accent hover:text-foreground'
-                      }`}>
-                      <span>{group.name}</span>
-                      <span className="text-xs text-foreground-tertiary tabular-nums">{group.count}</span>
-                    </Button>
-                  </ContextMenuTrigger>
-                  <ContextMenuContent className="min-w-32">
-                    <ContextMenuItem onSelect={() => handleOpenRenameGroup(group)}>
-                      <ContextMenuItemContent icon={<Pencil size={12} />}>{t('common.rename')}</ContextMenuItemContent>
-                    </ContextMenuItem>
-                    <ContextMenuItem variant="destructive" onSelect={() => setDeletingGroup(group)}>
-                      <ContextMenuItemContent icon={<Trash2 size={12} />}>
-                        {t('assistants.groups.delete')}
-                      </ContextMenuItemContent>
-                    </ContextMenuItem>
-                  </ContextMenuContent>
-                </ContextMenu>
-              ))}
-
-              {unusedGroups.length > 0 && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t('library.toolbar.all_groups')}
-                  title={t('library.toolbar.all_groups')}
-                  onClick={() => setShowAllGroups((value) => !value)}
-                  className="size-6 shrink-0 rounded-full text-muted-foreground hover:bg-accent hover:text-foreground">
-                  {showAllGroups ? <ChevronLeft size={13} /> : <ChevronRight size={13} />}
-                </Button>
-              )}
-
-              <Button
-                variant="ghost"
-                onClick={() => setCreateGroupDialogOpen(true)}
-                className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-full border border-dashed border-border-subtle px-2 text-xs text-muted-foreground shadow-none hover:border-border-strong hover:bg-accent hover:text-foreground">
-                <Plus size={11} /> {t('library.toolbar.group_button')}
-              </Button>
-            </div>
-          </div>
-        )}
-        <CreateGroupDialog
-          open={createGroupDialogOpen}
-          onCreate={handleAddGroup}
-          onOpenChange={setCreateGroupDialogOpen}
-        />
-        <Dialog
-          open={Boolean(renamingGroup)}
-          onOpenChange={(open) => {
-            if (!open && !renaming) setRenamingGroup(null)
-          }}>
-          <DialogContent closeOnOverlayClick={false} size="sm">
-            <DialogHeader>
-              <DialogTitle>{t('common.rename')}</DialogTitle>
-            </DialogHeader>
-            <Input
-              autoFocus
-              maxLength={64}
-              aria-label={t('common.rename')}
-              value={renameValue}
-              onChange={(event) => setRenameValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') void handleRenameGroup()
-                if (event.key === 'Escape' && !renaming) setRenamingGroup(null)
-              }}
-              disabled={renaming}
-              className="h-9 rounded-md border-input bg-background"
-            />
-            <DialogFooter>
-              <Button variant="outline" size="sm" disabled={renaming} onClick={() => setRenamingGroup(null)}>
-                {t('common.cancel')}
-              </Button>
-              <Button
-                size="sm"
-                loading={renaming}
-                disabled={!renameValue.trim()}
-                onClick={() => void handleRenameGroup()}>
-                {t('common.save')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <ConfirmDialog
-          open={Boolean(deletingGroup)}
-          onOpenChange={(open) => {
-            if (!open && !deleting) setDeletingGroup(null)
-          }}
-          title={t('assistants.groups.delete')}
-          description={t('assistants.groups.deleteConfirm')}
-          confirmText={t('common.delete')}
-          cancelText={t('common.cancel')}
-          destructive
-          confirmLoading={deleting}
-          onConfirm={handleConfirmDeleteGroup}
-        />
       </div>
 
       <ScrollArea
@@ -587,11 +275,8 @@ export const ResourceGrid: FC<Props> = ({
               columnCount={columnCount}
               resources={resources}
               variant={variant}
-              allGroups={allGroups}
               onDelete={onDelete}
-              onDuplicate={onDuplicate}
               onEdit={onEdit}
-              onExport={onExport}
               onLaunchSkill={onLaunchSkill}
             />
           )}
@@ -646,11 +331,8 @@ interface VirtualizedResourceGridProps {
   columnCount: number
   resources: ResourceItem[]
   variant: 'library' | 'settings'
-  allGroups: Group[]
   onDelete: (r: ResourceItem) => void
-  onDuplicate: (r: ResourceItem) => void
   onEdit: (r: ResourceItem) => void
-  onExport: (r: ResourceItem) => void
   onLaunchSkill?: (r: ResourceItem) => void
 }
 
@@ -659,11 +341,8 @@ function VirtualizedResourceGrid({
   columnCount,
   resources,
   variant,
-  allGroups,
   onDelete,
-  onDuplicate,
   onEdit,
-  onExport,
   onLaunchSkill
 }: VirtualizedResourceGridProps) {
   const isSkillList = variant === 'settings' && columnCount === 1 && resources[0]?.type === 'skill'
@@ -705,11 +384,8 @@ function VirtualizedResourceGrid({
                 key={resource.id}
                 resource={resource}
                 variant={variant}
-                allGroups={allGroups}
                 onDelete={onDelete}
-                onDuplicate={onDuplicate}
                 onEdit={onEdit}
-                onExport={onExport}
                 onLaunchSkill={onLaunchSkill}
               />
             ))}

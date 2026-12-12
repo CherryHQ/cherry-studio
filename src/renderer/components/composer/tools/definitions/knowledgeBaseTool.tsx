@@ -1,7 +1,6 @@
 import { useCallback } from 'react'
 
 import { defineTool, type ToolRenderContext } from '@renderer/components/composer/tools/types'
-import { isSupportedToolUse } from '@renderer/utils/assistant'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 
@@ -31,12 +30,12 @@ const KnowledgeBaseComposerRuntime = ({ context }: { context: KnowledgeBaseToolC
   // Sessions skip the model tool-use probe: an Agent session reaches its knowledge bases through the
   // runtime's own kb_* MCP tools, not through the model's function-calling support, so the composer
   // model here (which may be a sub-model) says nothing about whether the picker is usable.
-  const isToolUseAvailable = context.session ? true : !!context.assistant && isSupportedToolUse(context.model)
+  const isToolUseAvailable = Boolean(context.session)
 
   return (
     <KnowledgeBaseToolRuntime
       launcher={launcher}
-      configuredKnowledgeBaseIds={context.assistant?.knowledgeBaseIds ?? context.session?.knowledgeBaseIds ?? []}
+      configuredKnowledgeBaseIds={context.session?.knowledgeBaseIds ?? []}
       selectedBases={state.selectedKnowledgeBases}
       onSelect={handleSelect}
       disabled={!isToolUseAvailable || (Array.isArray(state.files) && state.files.length > 0)}

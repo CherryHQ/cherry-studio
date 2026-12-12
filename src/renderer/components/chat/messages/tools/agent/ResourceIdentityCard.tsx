@@ -105,7 +105,7 @@ export function ResourceIdentityCard({ result }: { result: ResourceIdentityResul
             variant="ghost"
             size="icon-sm"
             aria-label={`${adjustLabel}: ${result.name}`}
-            onClick={() => openResourceEditDialog({ kind: result.kind, id: result.id })}
+            onClick={() => openResourceEditDialog({ kind: 'agent', id: result.id })}
             className="size-8 rounded-lg text-muted-foreground">
             <Settings2 className="size-4" />
           </Button>

@@ -24,7 +24,7 @@ vi.mock('@renderer/components/QuickPanel', () => ({
 }))
 
 vi.mock('@renderer/hooks/agent/useAgent', () => ({
-  useAgent: () => ({ agent: undefined })
+  useAgent: () => ({ agent: { type: 'pi-durable', mcps: ['s1'] } })
 }))
 
 vi.mock('@renderer/hooks/useMcpServer', () => ({
@@ -37,10 +37,6 @@ vi.mock('@renderer/ipc', () => ({
 
 vi.mock('@renderer/services/toast', () => ({
   toast: { error: vi.fn() }
-}))
-
-vi.mock('@renderer/utils/assistant', () => ({
-  isSupportedToolUse: () => true
 }))
 
 import { mcpResourceToComposerToken } from '../../../variants/shared/composerTokens'
@@ -63,10 +59,10 @@ function renderRuntime() {
       context={
         {
           actions: { onTextChange: vi.fn() },
-          assistant: { id: 'assistant-1', settings: { mcpMode: 'auto' } },
           launcher: { registerLaunchers: mocks.registerLaunchers },
           model: {},
-          scope: TopicType.Chat,
+          scope: TopicType.Session,
+          session: { agentId: 'agent-1', sessionId: 'session-1' },
           t
         } as any
       }
@@ -157,7 +153,7 @@ describe('McpResourceComposerRuntime', () => {
     expect(mocks.insertToken).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'mcp-resource:s1:file:///report.pdf',
-        promptText: expect.stringContaining('mcp_resource_read')
+        promptText: expect.stringContaining('file:///report.pdf')
       })
     )
     expect(mocks.focus).toHaveBeenCalled()

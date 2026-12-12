@@ -776,7 +776,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
           case 'assistant': {
             const assistantId = getAssistantTargetId(result.target)
             if (!assistantId) return
-            setEditDialogTarget({ kind: 'assistant', id: assistantId })
+            setEditDialogTarget({ kind: 'agent', id: assistantId })
             return
           }
           case 'agent': {
