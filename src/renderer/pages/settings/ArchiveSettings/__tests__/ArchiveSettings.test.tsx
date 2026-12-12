@@ -83,10 +83,8 @@ vi.mock('../ArchiveDomainSections', async () => {
   const SessionSection = buildSelectionSection(session)
   const EmptySection = buildSelectionSection(null)
   return {
-    TopicArchiveSection: EmptySection,
     AgentArchiveSection: AgentSection,
     SessionArchiveSection: SessionSection,
-    AssistantArchiveSection: EmptySection,
     PaintingArchiveSection: EmptySection,
     FileArchiveSection: FileSection
   }

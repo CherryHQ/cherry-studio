@@ -68,14 +68,8 @@ vi.mock('@renderer/services/mainWindowNavigation', () => ({
   openRoute: (...args: unknown[]) => mocks.openRoute(...args)
 }))
 
-const {
-  AgentArchiveSection,
-  AssistantArchiveSection,
-  FileArchiveSection,
-  PaintingArchiveSection,
-  SessionArchiveSection,
-  TopicArchiveSection
-} = await import('../ArchiveDomainSections')
+const { AgentArchiveSection, FileArchiveSection, PaintingArchiveSection, SessionArchiveSection } =
+  await import('../ArchiveDomainSections')
 
 function deletedTopic(id: string, name: string) {
   return { id, name, deletedAt: '2026-08-01T00:00:00.000Z' }
@@ -113,22 +107,6 @@ interface DataDomainCase {
 }
 
 const dataDomainCases: DataDomainCase[] = [
-  {
-    label: 'Topic',
-    Component: TopicArchiveSection,
-    listPath: '/archives',
-    deletePath: '/topics/:id',
-    paginated: false,
-    makeRecord: (id, name) => archivedEntry('topics', id, name)
-  },
-  {
-    label: 'Assistant',
-    Component: AssistantArchiveSection,
-    listPath: '/assistants',
-    deletePath: '/assistants/:id',
-    paginated: true,
-    makeRecord: deletedTopic
-  },
   {
     label: 'Painting',
     Component: PaintingArchiveSection,
@@ -179,12 +157,6 @@ beforeEach(async () => {
 
 describe('Archive domain batch adapters', () => {
   it.each([
-    {
-      path: '/assistants',
-      Component: AssistantArchiveSection,
-      preference: 'assistant.icon_type',
-      fields: { emoji: '🔭' }
-    },
     {
       path: '/agents',
       Component: AgentArchiveSection,
@@ -447,22 +419,22 @@ describe('Archive domain batch adapters', () => {
     }
   )
 
-  it('reports an all-stale Topic batch in one user-visible summary', async () => {
+  it('reports an all-stale Painting batch in one user-visible summary', async () => {
     const user = userEvent.setup()
-    mocks.pagesByPath.set('/archives', [
+    mocks.pagesByPath.set('/paintings', [
       {
         items: [
-          archivedEntry('topics', 'topic-stale-1', 'Stale one'),
-          archivedEntry('topics', 'topic-stale-2', 'Stale two')
+          { id: 'painting-stale-1', prompt: 'Stale one', deletedAt: '2026-08-01T00:00:00.000Z', files: { output: [] } },
+          { id: 'painting-stale-2', prompt: 'Stale two', deletedAt: '2026-08-01T00:00:00.000Z', files: { output: [] } }
         ]
       }
     ])
     mocks.mutate.mockImplementation(async (_method, _path, args) => {
-      throw DataApiErrorFactory.notFound('Topic', args.params.id)
+      throw DataApiErrorFactory.notFound('Painting', args.params.id)
     })
     let pending: PendingPermanentDelete | undefined
     render(
-      <TopicArchiveSection
+      <PaintingArchiveSection
         retentionDays={30}
         isBatchMode
         isPermanentDeleting={false}
@@ -661,65 +633,6 @@ describe('Archive domain batch adapters', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('treats restore NOT_FOUND as complete after refresh confirms the Topic is active', async () => {
-    const user = userEvent.setup()
-    mocks.pagesByPath.set('/archives', [{ items: [archivedEntry('topics', 'topic-1', 'First topic')] }])
-    mocks.mutate.mockImplementation(async (method) => {
-      if (method === 'POST') throw DataApiErrorFactory.notFound('Topic', 'topic-1')
-    })
-    vi.mocked(dataApiService.get).mockResolvedValueOnce(deletedTopic('topic-1', 'First topic'))
-    render(<TopicArchiveSection retentionDays={30} isBatchMode isPermanentDeleting={false} onRequestDelete={vi.fn()} />)
-
-    await user.click(screen.getByRole('button', { name: 'Restore' }))
-
-    await waitFor(() => expect(dataApiService.get).toHaveBeenCalledWith('/topics/topic-1'))
-    expect(mocks.refresh).toHaveBeenCalled()
-    // A concurrent restore that already landed is a success, so the link must work here too.
-    const config = vi.mocked(toast.info).mock.calls.at(-1)?.[0]
-    if (!config || typeof config === 'string' || !config.action) {
-      throw new Error('expected the already-active toast to carry the conversation link')
-    }
-    expect(config.title).toBe('Restored')
-    await config.action.onClick()
-    expect(mocks.openRoute).toHaveBeenCalledWith('/app/chat', { topicId: 'topic-1' })
-    expect(toast.error).not.toHaveBeenCalled()
-  })
-
-  it('offers a way into the conversation it just restored', async () => {
-    // Restoring only puts the topic back in the list; the reason to restore is usually to
-    // keep reading it, so the toast must reach the chat route for that exact topic. Two rows
-    // pin the id to the restored one — a link hard-wired to the first topic would pass with one.
-    const user = userEvent.setup()
-    mocks.pagesByPath.set('/archives', [
-      { items: [archivedEntry('topics', 'topic-1', 'First topic'), archivedEntry('topics', 'topic-2', 'Second topic')] }
-    ])
-    render(
-      <TopicArchiveSection
-        retentionDays={30}
-        isBatchMode={false}
-        isPermanentDeleting={false}
-        onRequestDelete={vi.fn()}
-      />
-    )
-
-    await user.click(screen.getAllByRole('button', { name: 'Restore' })[1])
-
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'Restored', action: expect.objectContaining({ label: 'Go to conversation' }) })
-      )
-    )
-
-    const config = vi.mocked(toast.success).mock.calls.at(-1)?.[0]
-    if (!config || typeof config === 'string' || !config.action) {
-      throw new Error('expected a restore toast carrying the conversation link')
-    }
-
-    await config.action.onClick()
-
-    expect(mocks.openRoute).toHaveBeenCalledWith('/app/chat', { topicId: 'topic-2' })
-  })
-
   it.each([
     {
       label: 'Painting',
@@ -733,15 +646,6 @@ describe('Archive domain batch adapters', () => {
           }
         ]),
       mock: () => mocks.ipcRequest.mockResolvedValue(undefined)
-    },
-    {
-      label: 'Assistant',
-      Component: AssistantArchiveSection,
-      seed: () =>
-        mocks.paginatedItemsByPath.set('/assistants', [
-          { id: 'assistant-1', name: 'Assistant one', deletedAt: '2026-08-01T00:00:00.000Z' }
-        ]),
-      mock: () => {}
     },
     {
       label: 'File',
