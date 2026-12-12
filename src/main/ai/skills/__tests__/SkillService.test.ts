@@ -614,12 +614,87 @@ describe('SkillService', () => {
         await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
         const installed = await service.installFromZip({ zipFilePath: zipPath })
         expect(installed.name).toBe(name)
+        expect(installed.folderName).toBe(name)
+        expect(path.basename(service.getInstalledSkillDirectory(installed))).toBe(name)
         expect(dbh.db.select().from(agentGlobalSkillTable).all()).toEqual([
-          expect.objectContaining({ id: installed.id, name })
+          expect.objectContaining({ id: installed.id, name, folderName: name })
         ])
         expect(fs.existsSync(path.join(service.getInstalledSkillDirectory(installed), 'SKILL.md'))).toBe(true)
       }
     )
+
+    it('round-trips an exported root-level skill ZIP under a stable folder and updates in place on re-import', async () => {
+      const sourceDir = path.join(root, 'Exported Helper')
+      await fs.promises.mkdir(sourceDir)
+      await fs.promises.writeFile(
+        path.join(sourceDir, 'SKILL.md'),
+        '---\nname: Exported Helper\ndescription: v1\n---\n# Helper'
+      )
+      const original = await service.installFromDirectory({ directoryPath: sourceDir })
+      const archiveBytes = await service.exportArchive(original.id)
+      const zipPath = path.join(root, 'round-trip.zip')
+      await fs.promises.writeFile(zipPath, archiveBytes)
+      await service.uninstall(original.id)
+
+      const installed = await service.installFromZip({ zipFilePath: zipPath })
+      expect(installed.folderName).toBe('Exported_Helper')
+      expect(installed.name).toBe('Exported Helper')
+      expect(fs.existsSync(path.join(root, 'library', 'Exported_Helper', 'SKILL.md'))).toBe(true)
+      expect(fs.existsSync(path.join(root, 'mirror', 'Exported_Helper', 'SKILL.md'))).toBe(true)
+
+      const updatedZip = new JSZip()
+      updatedZip.file('SKILL.md', Buffer.from('---\nname: Exported Helper\ndescription: v2\n---\n# Helper v2'))
+      await fs.promises.writeFile(zipPath, await updatedZip.generateAsync({ type: 'nodebuffer' }))
+
+      const reimported = await service.installFromZip({ zipFilePath: zipPath })
+      expect(reimported.id).toBe(installed.id)
+      expect(reimported.folderName).toBe('Exported_Helper')
+      expect(reimported.description).toBe('v2')
+      expect(dbh.db.select().from(agentGlobalSkillTable).all()).toHaveLength(1)
+    })
+
+    it('derives the folder and display name from the ZIP filename when a root-level SKILL.md omits frontmatter name', async () => {
+      const zipPath = path.join(root, 'custom-notes.zip')
+      const zip = new JSZip()
+      zip.file('SKILL.md', Buffer.from('# Custom Notes\nInstructions'))
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+      const installed = await service.installFromZip({ zipFilePath: zipPath })
+      expect(installed.folderName).toBe('custom-notes')
+      expect(installed.name).toBe('custom-notes')
+      expect(fs.existsSync(path.join(root, 'library', 'custom-notes', 'SKILL.md'))).toBe(true)
+
+      const updatedZip = new JSZip()
+      updatedZip.file('SKILL.md', Buffer.from('# Custom Notes\nUpdated instructions'))
+      await fs.promises.writeFile(zipPath, await updatedZip.generateAsync({ type: 'nodebuffer' }))
+
+      const reimported = await service.installFromZip({ zipFilePath: zipPath })
+      expect(reimported.id).toBe(installed.id)
+      expect(reimported.folderName).toBe('custom-notes')
+      expect(dbh.db.select().from(agentGlobalSkillTable).all()).toHaveLength(1)
+    })
+
+    it('enforces cross-source folder name collisions for root-level skill ZIPs', async () => {
+      const localDir = path.join(root, 'shared-tool')
+      await fs.promises.mkdir(localDir)
+      await fs.promises.writeFile(
+        path.join(localDir, 'SKILL.md'),
+        '---\nname: shared-tool\ndescription: Local tool\n---\n# Local'
+      )
+      await service.installFromDirectory({ directoryPath: localDir })
+
+      const zipPath = path.join(root, 'imported-copy.zip')
+      const zip = new JSZip()
+      zip.file('SKILL.md', Buffer.from('---\nname: shared-tool\ndescription: ZIP tool\n---\n# ZIP'))
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+      await expect(service.installFromZip({ zipFilePath: zipPath })).rejects.toThrow(
+        'Folder name "shared-tool" is already used by a local skill'
+      )
+      expect(dbh.db.select().from(agentGlobalSkillTable).all()).toEqual([
+        expect.objectContaining({ folderName: 'shared-tool', source: 'local' })
+      ])
+    })
 
     it.each(['empty', 'parent-only'])(
       'rejects a %s directory without recursively discovering a descriptor',

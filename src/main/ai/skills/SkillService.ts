@@ -660,6 +660,11 @@ export class SkillService {
       await extractZip(canonicalZipPath, tempDir)
       const skillDir = await resolveSkillDirectory(tempDir, null, null)
       await assertSkillDirectoryWithinLimits(skillDir)
+      const realTempDir = await fs.promises.realpath(tempDir).catch(() => path.resolve(tempDir))
+      if (path.relative(realTempDir, skillDir) === '') {
+        const rootFallbackName = path.basename(canonicalZipPath, path.extname(canonicalZipPath))
+        return await this.installSkillDir(skillDir, 'zip', sourceUrl, { rootFallbackName })
+      }
       return await this.installSkillDir(skillDir, 'zip', sourceUrl)
     } finally {
       await safeRemoveDirectory(tempDir)
@@ -902,7 +907,7 @@ export class SkillService {
     skillDir: string,
     source: string,
     sourceUrl: string | null,
-    provenance: { namespace?: string | null } = {}
+    provenance: { namespace?: string | null; rootFallbackName?: string } = {}
   ): Promise<InstalledSkill> {
     // Serialize against reconcile / uninstall / builtin sync so a concurrent reconcile can't see
     // this install's transient `.bak` / half-copied state and then prune or mis-adopt the row.
@@ -913,7 +918,7 @@ export class SkillService {
     skillDir: string,
     source: string,
     sourceUrl: string | null,
-    provenance: { namespace?: string | null } = {}
+    provenance: { namespace?: string | null; rootFallbackName?: string } = {}
   ): Promise<InstalledSkill> {
     const metadata = await parseSkillMetadata(skillDir, path.basename(skillDir), 'skills')
 
@@ -927,7 +932,16 @@ export class SkillService {
           })
         : skillsRoot
     const isInPlace = sourceParent === resolvedSkillsRoot
-    const folderName = isInPlace ? path.basename(skillDir) : sanitizeFolderName(metadata.filename)
+    const hasRootFallback = provenance.rootFallbackName !== undefined
+    const hasExplicitName = metadata.name !== metadata.filename
+    const folderName = isInPlace
+      ? path.basename(skillDir)
+      : hasRootFallback
+        ? sanitizeFolderName(hasExplicitName ? metadata.name : provenance.rootFallbackName!) ||
+          sanitizeFolderName(provenance.rootFallbackName!) ||
+          'skill'
+        : sanitizeFolderName(metadata.filename)
+    const displayName = hasRootFallback && !hasExplicitName ? folderName : metadata.name
 
     const existing = this.findCatalogSkillCaseInsensitive(folderName)
     const reimportingLocal =
@@ -974,7 +988,7 @@ export class SkillService {
       // Update metadata in-place to preserve the skill ID and its agent_skills rows.
       application.get('DbService').withWriteTx((tx) => {
         agentGlobalSkillService.updateTx(tx, existing.id, {
-          name: metadata.name,
+          name: displayName,
           description: metadata.description ?? null,
           author: metadata.author ?? null,
           version: metadata.version ?? null,
@@ -986,7 +1000,7 @@ export class SkillService {
       })
       await this.linkMirror(destFolderName, { throwOnError: true })
       const updated = agentGlobalSkillService.getById(existing.id)!
-      logger.info('Skill updated', { id: existing.id, name: metadata.name, folderName: destFolderName, source })
+      logger.info('Skill updated', { id: existing.id, name: displayName, folderName: destFolderName, source })
       return updated
     }
 
@@ -996,7 +1010,7 @@ export class SkillService {
     try {
       application.get('DbService').withWriteTx((tx) => {
         const insertedRow = agentGlobalSkillService.insertTx(tx, {
-          name: metadata.name,
+          name: displayName,
           description: metadata.description ?? null,
           folderName: destFolderName,
           source,
@@ -1023,7 +1037,7 @@ export class SkillService {
     }
     if (!inserted) {
       await this.installer.uninstall(destPath)
-      throw new Error(`Failed to insert skill: ${metadata.name}`)
+      throw new Error(`Failed to insert skill: ${displayName}`)
     }
 
     await this.linkMirror(destFolderName, { throwOnError: true })
@@ -1031,7 +1045,7 @@ export class SkillService {
       this.enableForAllAgents(inserted.id)
     }
 
-    logger.info('Skill installed', { id: inserted.id, name: metadata.name, folderName: destFolderName, source })
+    logger.info('Skill installed', { id: inserted.id, name: displayName, folderName: destFolderName, source })
     return inserted
   }
 
