@@ -169,53 +169,67 @@ describe('prepareChatMessages — routing', () => {
     expect(ocrMock).not.toHaveBeenCalled()
   })
 
-  it('omits an image with no readable text instead of blocking the turn', async () => {
+  it.each(['', '   ', new Error('OCR provider rejected the request')])(
+    'keeps the current prompt when OCR produces no text or fails (%s)',
+    async (result) => {
+      getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+      if (result instanceof Error) ocrMock.mockRejectedValueOnce(result)
+      else ocrMock.mockResolvedValueOnce(result)
+
+      const [out] = await run(
+        [{ type: 'text', text: 'Describe this' }, fileWithEntry('e1', 'a.png', 'image/png')],
+        NONE
+      )
+
+      expect(out.parts).toEqual([
+        { type: 'text', text: 'Describe this' },
+        { type: 'text', text: '[image attachment "a.png" omitted: this model does not accept image input]' }
+      ])
+      expect(resolveMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it('propagates OCR cancellation instead of sending a fallback note', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'png' })
-    ocrMock.mockResolvedValueOnce('   ')
+    const cancellation = new DOMException('Cancelled', 'AbortError')
+    ocrMock.mockRejectedValueOnce(cancellation)
 
-    // A picture with no text is a normal outcome, not a failure. It must not
-    // make the conversation unsendable (#24989), especially when the image is
-    // historical and the current message has no attachment at all.
-    const [out] = await run([fileWithEntry('e1', 'a.png', 'image/png')], NONE)
-    expect(textOf(out.parts)).toEqual(['[image attachment "a.png" omitted: this model does not accept image input]'])
-
-    expect(resolveMock).not.toHaveBeenCalled()
+    await expect(run([fileWithEntry('e1', 'a.png', 'image/png')], NONE)).rejects.toBe(cancellation)
   })
 
-  it('does not let a historical no-text image block a later text-only turn', async () => {
+  it('keeps a later text turn sendable without running OCR on earlier images', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'png' })
-    ocrMock.mockResolvedValueOnce('')
-
-    const past = userMessage([
-      composerText('look at this', 'source-1'),
-      fileWithEntry('e1', 'old.png', 'image/png', 'source-1')
-    ])
-    const current = userMessage([{ type: 'text', text: 'now answer without images' }])
-    const messages = [past, current] as UIMessage[]
-
+    const history = userMessage([fileWithEntry('e1', 'earlier.png', 'image/png')])
+    const prompt = { ...userMessage([{ type: 'text', text: 'New question' }]), id: 'm2' }
+    const messages = [history, prompt] as UIMessage[]
     const out = await prepareChatMessages(messages, {
       attachments: collectFileAttachments(messages),
       nativeSupport: NONE,
+      isToolCapable: false
+    })
+
+    expect(out[0].parts).toEqual([
+      { type: 'text', text: 'Attached image "earlier.png": [this model does not accept image input].' }
+    ])
+    expect(out[1]).toEqual(prompt)
+    expect(ocrMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps earlier images inline when the model supports vision', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+    resolveMock.mockImplementation(async (part) => part)
+    const image = fileWithEntry('e1', 'earlier.png', 'image/png')
+    const messages = [userMessage([image]), { ...userMessage([{ type: 'text', text: 'New question' }]), id: 'm2' }]
+
+    const out = await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: ALL,
       isToolCapable: true
     })
 
-    expect(out).toHaveLength(2)
-    expect(textOf(out[1].parts)).toEqual(['now answer without images'])
-    expect(ocrMock).toHaveBeenCalledOnce()
-  })
-
-  it('rejects before native materialization when OCR is unconfigured or fails', async () => {
-    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
-    ocrMock.mockRejectedValueOnce(new Error('Default file processor for image_to_text is not configured'))
-
-    await expect(run([fileWithEntry('e1', 'a.png', 'image/png')], NONE)).rejects.toMatchObject({
-      name: 'NonVisionImageOcrError',
-      i18nKey: 'image_unreadable_for_non_vision_model',
-      detailI18nKey: 'ocr_detail_failed',
-      detailI18nValues: { reason: 'Default file processor for image_to_text is not configured' }
-    })
-
-    expect(resolveMock).not.toHaveBeenCalled()
+    expect(out[0].parts).toEqual([image])
+    expect(out[1]).toEqual(messages[1])
+    expect(ocrMock).not.toHaveBeenCalled()
   })
 
   it('inlines extracted text for office docs', async () => {
