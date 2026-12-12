@@ -1,4 +1,3 @@
-import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import * as htmlToImage from 'html-to-image'
 import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
@@ -15,7 +14,6 @@ import type { Message, MessageBlock } from '@renderer/types/newMessage'
 import { AssistantMessageStatus, MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage'
 import { IMAGE_CAPTURE_ATTRIBUTE } from '@renderer/utils/image'
 import type * as MessageFind from '@renderer/utils/message/find'
-import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 
 // --- Mocks Setup ---
 
@@ -146,31 +144,17 @@ vi.mock('@renderer/utils/message/find', async (importOriginal) => ({
   })
 }))
 
-// Mock getTopicMessages for dynamic import
-vi.mock('@renderer/utils/message/getTopicMessages', () => ({
-  getTopicMessages: vi.fn()
-}))
-
 vi.mock('@renderer/services/NotesService', () => ({
   addNote: vi.fn()
 }))
 
 // PreferenceService is now mocked globally in tests/renderer.setup.ts
 
-vi.mock('@renderer/utils/markdown', async (importOriginal) => {
-  const actual = await importOriginal()
-  return {
-    ...(actual as any),
-    markdownToPlainText: vi.fn((str: string) => str) // Simple pass-through for testing export logic
-  }
-})
-
 // Import the functions to test AFTER setting up mocks
-import { type Topic, TopicType } from '@renderer/types/topic'
-import { markdownToPlainText } from '@renderer/utils/markdown'
 import { withPriorCitationParts } from '@renderer/utils/message/exportView'
 
 import {
+  exportContentToNotes,
   exportMarkdownContentAsFile,
   exportMarkdownToObsidian,
   exportMessagesToNotion,
@@ -178,14 +162,10 @@ import {
   exportNote,
   ExportService,
   exportService,
-  exportContentToNotes,
-  exportTopicToNotes,
   messagesToMarkdown,
   messageToMarkdown,
   messageToMarkdownWithReasoning,
-  rewriteAlertQuotesToCallouts,
-  topicToPlainText,
-  topicToMarkdown
+  rewriteAlertQuotesToCallouts
 } from '../ExportService'
 
 describe('Markdown export filenames', () => {
@@ -310,20 +290,6 @@ function createExportView(parts: any[], role: 'user' | 'assistant' | 'system' = 
     createdAt: '2024-01-01T00:00:00Z',
     status: 'success',
     parts: parts as MessageExportView['parts']
-  }
-}
-
-function createTopic(partial: Partial<Topic> = {}): Topic {
-  return {
-    id: 'topic_default',
-    name: 'Test Topic',
-    assistantId: 'asst_default',
-    messages: [],
-    lastActivityAt: '',
-    createdAt: '',
-    updatedAt: '',
-    type: TopicType.Chat,
-    ...partial
   }
 }
 
@@ -999,19 +965,13 @@ describe('ExportService', () => {
       'resolves each answer to its own source with exportReasoning=%s',
       async (exportReasoning) => {
         const messages = createRegionalAnswers()
-        vi.mocked(getTopicMessages).mockResolvedValueOnce(messages)
+        const markdown = await messagesToMarkdown(messages, exportReasoning)
 
-        const exports = [
-          await messagesToMarkdown(messages, exportReasoning),
-          await topicToMarkdown(createTopic(), exportReasoning)
-        ]
-        for (const markdown of exports) {
-          expect(markdown.includes('Checking North')).toBe(exportReasoning)
-          expectFootnoteSources(markdown, {
-            North: ['https://example.org/north', 'https://example.org/north'],
-            South: ['https://example.org/south']
-          })
-        }
+        expect(markdown.includes('Checking North')).toBe(exportReasoning)
+        expectFootnoteSources(markdown, {
+          North: ['https://example.org/north', 'https://example.org/north'],
+          South: ['https://example.org/south']
+        })
       }
     )
 
@@ -1054,7 +1014,7 @@ describe('ExportService', () => {
     })
   })
 
-  describe('exportTopicToNotes', () => {
+  describe('exportContentToNotes', () => {
     beforeEach(() => {
       vi.clearAllMocks()
       vi.mocked(addNote).mockResolvedValue({ path: '/notes/Topic (1).md', name: 'Topic (1)' })
@@ -1088,24 +1048,6 @@ describe('ExportService', () => {
       await expect(exportContentToNotes('Topic', 'Synthetic content', '/notes')).rejects.toThrow('Write failed')
       expect(toast.success).not.toHaveBeenCalled()
       expect(toast.error).toHaveBeenCalledWith('message.error.notes.export')
-    })
-
-    it('logs and toasts when topic markdown generation fails', async () => {
-      const exportError = new Error('markdown failed')
-      const loggerErrorSpy = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})
-      const testTopic = createTopic({
-        id: 'topic_markdown_failure',
-        name: 'Topic Markdown Failure',
-        assistantId: 'asst_test'
-      })
-      ;(getTopicMessages as any).mockRejectedValue(exportError)
-
-      await expect(exportTopicToNotes(testTopic, '/notes')).rejects.toThrow(exportError)
-
-      expect(addNote).not.toHaveBeenCalled()
-      expect(toast.error).toHaveBeenCalledWith('message.error.notes.export')
-
-      loggerErrorSpy.mockRestore()
     })
   })
 
@@ -1149,51 +1091,6 @@ describe('ExportService', () => {
       expect(toast.success).toHaveBeenCalledWith('chat.topics.export.obsidian_export_success')
 
       openSpy.mockRestore()
-    })
-  })
-
-  describe('topicToPlainText', () => {
-    beforeEach(() => {
-      vi.clearAllMocks() // Clear mocks before each test in this suite
-    })
-
-    it('should return plain text for a topic with messages', async () => {
-      const msg1 = createMessage({ role: 'user', id: 'tp_u1' }, [
-        { type: MessageBlockType.MAIN_TEXT, content: '**Hello**' }
-      ])
-      const msg2 = createMessage({ role: 'assistant', id: 'tp_a1' }, [
-        { type: MessageBlockType.MAIN_TEXT, content: '_World_' }
-      ])
-      const testTopic = createTopic({
-        id: 'topic1_plain',
-        name: '# Topic One',
-        assistantId: 'asst_test',
-        messages: [msg1, msg2]
-      })
-      // Mock getTopicMessages to return the expected messages
-      ;(getTopicMessages as any).mockResolvedValue([msg1, msg2])
-      ;(markdownToPlainText as any).mockImplementation((str: string) => str.replace(/[#*_]/g, ''))
-
-      const result = await topicToPlainText(testTopic)
-      expect(markdownToPlainText).toHaveBeenCalledWith('# Topic One')
-      expect(markdownToPlainText).toHaveBeenCalledWith('**Hello**')
-      expect(markdownToPlainText).toHaveBeenCalledWith('_World_')
-      expect(result).toBe('Topic One\n\nUser:\nHello\n\nAssistant:\nWorld')
-    })
-
-    it('should return only topic name if topic has no messages', async () => {
-      const testTopic = createTopic({
-        id: 'topic_empty_plain',
-        name: '## Empty Topic',
-        assistantId: 'asst_test'
-      })
-      // Mock getTopicMessages to return empty array
-      ;(getTopicMessages as any).mockResolvedValue([])
-      ;(markdownToPlainText as any).mockImplementation((str: string) => str.replace(/[#*_]/g, ''))
-
-      const result = await topicToPlainText(testTopic)
-      expect(result).toBe('Empty Topic')
-      expect(markdownToPlainText).toHaveBeenCalledWith('## Empty Topic')
     })
   })
 })
@@ -1877,16 +1774,16 @@ describe('Obsidian-only model attribution', () => {
     expect(await messageToMarkdown(reply, undefined, undefined, true)).toContain('No model reply')
   })
 
-  it('passes attribution through message-list and topic exporters and keeps raw overrides', async () => {
+  it('passes attribution and reasoning through messagesToMarkdown and keeps raw overrides', async () => {
     const reply = frozenReply()
     const overrides = new Map([[reply.id, 'Overridden reply']])
     const list = await messagesToMarkdown([reply], false, undefined, overrides, true)
     expect(list).toContain('**Frozen Model**')
     expect(list).toContain('Overridden reply')
     expect(list).not.toContain('Frozen reply text')
-    const topic = await topicToMarkdown(createTopic(), true, undefined, undefined, [reply], true)
-    expect(topic).toContain('# Test Topic')
-    expect(topic).toContain('**Frozen Model**')
-    expect(topic).toContain('Frozen reasoning')
+    const withReasoning = await messagesToMarkdown([reply], true, undefined, undefined, true)
+    expect(withReasoning).toContain('**Frozen Model**')
+    expect(withReasoning).toContain('Frozen reasoning')
+    expect(withReasoning).toContain('Frozen reply text')
   })
 })

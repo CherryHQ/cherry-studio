@@ -21,17 +21,11 @@ import CustomTag from '@renderer/components/tags/CustomTag'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useAddKnowledgeItems } from '@renderer/hooks/useKnowledgeItems'
 import { getMessageTitle } from '@renderer/services/ExportService'
-import {
-  analyzeMessagesContent,
-  analyzeTopicContent,
-  processMessagesContent,
-  processTopicContent
-} from '@renderer/services/knowledgeContent'
+import { analyzeMessagesContent, processMessagesContent } from '@renderer/services/knowledgeContent'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import type { NotesTreeNode } from '@renderer/types/note'
-import type { Topic } from '@renderer/types/topic'
 import { readTextFile } from '@renderer/utils/file'
 import type { ContentType, MessageContentStats, TopicContentStats } from '@renderer/utils/knowledge'
 import { analyzeMessageContent, CONTENT_TYPES, processMessageContent } from '@renderer/utils/knowledge'
@@ -100,7 +94,6 @@ interface ContentTypeOption {
 type ContentSource =
   | { type: 'message'; data: ExportableMessage }
   | { type: 'messages'; data: { title: string; messages: ExportableMessage[] } }
-  | { type: 'topic'; data: Topic }
   | { type: 'note'; data: NotesTreeNode }
 
 interface ShowParams {
@@ -127,10 +120,6 @@ const getNoteSource = async (source: ContentSource, fallbackConversationTitle: s
     return source.data.name.trim() || source.data.id
   }
 
-  if (source.type === 'topic') {
-    return source.data.name.trim() || source.data.id
-  }
-
   if (source.type === 'messages') {
     return source.data.title.trim() || fallbackConversationTitle
   }
@@ -151,9 +140,8 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
   const { submit: submitKnowledgeItems } = useAddKnowledgeItems(selectedBaseId || '')
   const { t } = useTranslation()
 
-  const isTopicMode = source?.type === 'topic'
   const isMessagesMode = source?.type === 'messages'
-  const isConversationMode = isTopicMode || isMessagesMode
+  const isConversationMode = isMessagesMode
   const isNoteMode = source?.type === 'note'
 
   // 异步分析内容统计
@@ -167,11 +155,9 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
       setAnalysisLoading(true)
       setContentStats(null)
       try {
-        const stats = isTopicMode
-          ? await analyzeTopicContent(source?.data)
-          : isMessagesMode
-            ? analyzeMessagesContent(source?.data.messages)
-            : analyzeMessageContent(source?.data)
+        const stats = isMessagesMode
+          ? analyzeMessagesContent(source?.data.messages)
+          : analyzeMessageContent(source?.data)
         setContentStats(stats)
       } catch (error) {
         logger.error('analyze content failed:', error as Error)
@@ -192,7 +178,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
       }
     }
     void analyze()
-  }, [source, isTopicMode, isMessagesMode, isConversationMode, isNoteMode])
+  }, [source, isMessagesMode, isConversationMode, isNoteMode])
 
   // 生成内容类型选项
   const contentTypeOptions: ContentTypeOption[] = useMemo(() => {
@@ -363,11 +349,9 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
         savedCount = 1
       } else {
         // 原有的消息或主题处理逻辑
-        const result = isTopicMode
-          ? await processTopicContent(source?.data, selectedTypes)
-          : isMessagesMode
-            ? processMessagesContent(source.data.title, source.data.messages, selectedTypes)
-            : processMessageContent(source?.data, selectedTypes)
+        const result = isMessagesMode
+          ? processMessagesContent(source.data.title, source.data.messages, selectedTypes)
+          : processMessageContent(source?.data, selectedTypes)
 
         logger.debug('Processed content:', result)
         if (result.text.trim() && selectedTypes.some((type) => type !== CONTENT_TYPES.FILE)) {
@@ -563,8 +547,6 @@ const SaveToKnowledgePopup = {
     popup.show({ dialogTitle: title, source: { type: 'message', data: message }, sourceTitle: title }),
   showForMessages: (messages: ExportableMessage[], title: string): Promise<SaveResult | null> =>
     popup.show({ source: { type: 'messages', data: { title, messages } }, sourceTitle: title }),
-  showForTopic: (topic: Topic, title?: string): Promise<SaveResult | null> =>
-    popup.show({ dialogTitle: title, source: { type: 'topic', data: topic }, sourceTitle: title }),
   showForNote: (note: NotesTreeNode, title?: string): Promise<SaveResult | null> =>
     popup.show({ dialogTitle: title, source: { type: 'note', data: note }, sourceTitle: title })
 }

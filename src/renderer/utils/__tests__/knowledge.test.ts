@@ -1,12 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import type { ExportableMessage } from '@renderer/types/messageExport'
 
 import { CONTENT_TYPES, processMessageContent } from '../knowledge'
-
-vi.mock('@renderer/utils/message/getTopicMessages', () => ({
-  getTopicMessages: vi.fn()
-}))
 
 const message = (parts: unknown[]): ExportableMessage =>
   ({

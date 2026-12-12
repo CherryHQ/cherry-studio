@@ -22,15 +22,14 @@ import type {
   MessageExportTarget,
   MessageExportView
 } from '@renderer/types/messageExport'
-import type { Topic } from '@renderer/types/topic'
 import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
-import { getTitleFromString, messagesToPlainText, processCitations } from '@renderer/utils/export'
+import { getTitleFromString, processCitations } from '@renderer/utils/export'
 import { readTextFile, removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import {
   captureScrollableAsBlob as captureScrollableAsBlobUtil,
   captureScrollableAsDataUrl as captureScrollableAsDataUrlUtil
 } from '@renderer/utils/image'
-import { convertLatexMathToDollars, markdownToPlainText } from '@renderer/utils/markdown'
+import { convertLatexMathToDollars } from '@renderer/utils/markdown'
 import { stripCitationMarkers } from '@renderer/utils/message/citations'
 import { getComposerTextFromMessage } from '@renderer/utils/message/composerTokens'
 import {
@@ -40,7 +39,6 @@ import {
   getThinkingContent,
   getToolCitationExport
 } from '@renderer/utils/message/find'
-import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
@@ -450,43 +448,6 @@ export const messagesToMarkdown = async (
   return markdowns.join('\n---\n')
 }
 
-export const topicToMarkdown = async (
-  topic: Topic,
-  exportReasoning?: boolean,
-  excludeCitations?: boolean,
-  rawContentOverrides?: Map<string, string>,
-  messagesOverride?: ExportableMessage[],
-  attributeModel?: boolean
-): Promise<string> => {
-  const topicName = `# ${topic.name}`
-
-  // Callers that already read the topic (image export collects refs from a snapshot)
-  // pass it back so collection and rendering can never diverge mid-export.
-  const messages = messagesOverride ?? (await getTopicMessages(topic.id))
-
-  if (messages && messages.length > 0) {
-    return (
-      topicName +
-      '\n\n' +
-      (await messagesToMarkdown(messages, exportReasoning, excludeCitations, rawContentOverrides, attributeModel))
-    )
-  }
-
-  return topicName
-}
-
-export const topicToPlainText = async (topic: Topic): Promise<string> => {
-  const topicName = markdownToPlainText(topic.name).trim()
-
-  const topicMessages = await getTopicMessages(topic.id)
-
-  if (topicMessages && topicMessages.length > 0) {
-    return topicName + '\n\n' + (await messagesToPlainText(topicMessages))
-  }
-
-  return topicName
-}
-
 function getMarkdownExportFilename(title: string, timestamp?: string): string {
   const suffix = timestamp ? ` ${timestamp}.md` : '.md'
   const stem = removeSpecialCharactersForFileName(title)
@@ -661,65 +622,6 @@ const exportImageAssets = async (
     logger.warn('Skipped the dangling-link repair: the exported .md no longer holds this export', { mdPath })
   }
   toast.warning(i18n.t('chat.topics.export.image_mode.write_failed', { count: failed.length }))
-}
-
-export const exportTopicAsMarkdown = async (
-  topic: Topic,
-  exportReasoning?: boolean,
-  excludeCitations?: boolean,
-  chooseImageMode?: ImageModeChooser
-): Promise<void> => {
-  if (getExportState()) {
-    toast.warning(i18n.t('message.warn.export.exporting'))
-    return
-  }
-
-  setExportingState(true)
-
-  const markdownExportPath = await preferenceService.get('data.export.markdown.path')
-  if (!markdownExportPath) {
-    try {
-      const fileName = getMarkdownExportFilename(topic.name)
-      const messages = await getTopicMessages(topic.id)
-      const built = await buildMarkdownWithImages(
-        messages ?? [],
-        (overrides) => topicToMarkdown(topic, exportReasoning, excludeCitations, overrides, messages ?? []),
-        chooseImageMode
-      )
-      if (!built) return
-      const result = await window.api.file.save(fileName, built.markdown)
-      if (result) {
-        await exportImageAssets(result, built.markdown, built.pendingWrites)
-        toast.success(i18n.t('message.success.markdown.export.specified'))
-      }
-    } catch (error: any) {
-      toast.error(i18n.t('message.error.markdown.export.specified'))
-      logger.error('Failed to export topic as markdown:', error)
-    } finally {
-      setExportingState(false)
-    }
-  } else {
-    try {
-      const timestamp = dayjs().format('YYYY-MM-DD-HH-mm-ss')
-      const fileName = getMarkdownExportFilename(topic.name, timestamp)
-      const messages = await getTopicMessages(topic.id)
-      const built = await buildMarkdownWithImages(
-        messages ?? [],
-        (overrides) => topicToMarkdown(topic, exportReasoning, excludeCitations, overrides, messages ?? []),
-        chooseImageMode
-      )
-      if (!built) return
-      const mdPath = markdownExportPath + '/' + fileName
-      await window.api.file.write(mdPath, built.markdown)
-      await exportImageAssets(mdPath, built.markdown, built.pendingWrites)
-      toast.success(i18n.t('message.success.markdown.export.preconf'))
-    } catch (error: any) {
-      toast.error(i18n.t('message.error.markdown.export.preconf'))
-      logger.error('Failed to export topic as markdown:', error)
-    } finally {
-      setExportingState(false)
-    }
-  }
 }
 
 export const exportMessageAsMarkdown = async (
@@ -1138,12 +1040,6 @@ export const exportMessagesToNotion = async (title: string, messages: Exportable
     return [...titleBlocks, ...messageBlocksList.flat()]
   })
 
-export const exportTopicToNotion = async (topic: Topic): Promise<boolean> => {
-  const topicMessages = await getTopicMessages(topic.id)
-
-  return exportMessagesToNotion(topic.name, topicMessages)
-}
-
 export const exportMarkdownToYuque = async (title: string, content: string): Promise<any | null> => {
   const { yuqueToken, yuqueRepoId } = await preferenceService.getMultiple({
     yuqueToken: 'data.integration.yuque.token',
@@ -1545,21 +1441,6 @@ export const exportContentToNotes = async (title: string, content: string, folde
 export const exportMessageToNotes = async (title: string, content: string, folderPath: string): Promise<void> => {
   const cleanedContent = content.replace(/^## 🤖 Assistant(\n|$)/m, '')
   await exportContentToNotes(title, cleanedContent, folderPath)
-}
-
-/**
- * 导出话题到笔记工作区
- * @param topic 要导出的话题
- * @param folderPath
- */
-export const exportTopicToNotes = async (topic: Topic, folderPath: string): Promise<void> => {
-  try {
-    const content = await topicToMarkdown(topic)
-    await saveContentToNotes(topic.name, content, folderPath)
-  } catch (error) {
-    handleNotesExportError(error)
-    throw error
-  }
 }
 
 // NOTE (domain-axis follow-up, deferred per the cycle-break refactor plan):

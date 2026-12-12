@@ -31,12 +31,10 @@ import {
   exportMarkdownToObsidian,
   messagesToMarkdown,
   messageToMarkdown,
-  messageToMarkdownWithReasoning,
-  topicToMarkdown
+  messageToMarkdownWithReasoning
 } from '@renderer/services/ExportService'
 import { toast } from '@renderer/services/toast'
 import type { ExportableMessage } from '@renderer/types/messageExport'
-import type { Topic } from '@renderer/types/topic'
 import {
   findPreferredObsidianVault,
   getObsidianVaultOptions,
@@ -88,7 +86,6 @@ interface PopupContainerProps {
   resolve: (success: boolean) => void
   message?: ExportableMessage
   messages?: ExportableMessage[]
-  topic?: Topic
   rawContent?: string
 }
 
@@ -204,7 +201,6 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
   resolve,
   message,
   messages,
-  topic,
   rawContent
 }) => {
   const [defaultObsidianVault] = usePreference('data.integration.obsidian.default_vault')
@@ -268,8 +264,6 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
       let markdown = ''
       if (rawContent) {
         markdown = rawContent
-      } else if (topic) {
-        markdown = await topicToMarkdown(topic, exportReasoning, undefined, undefined, undefined, true)
       } else if (messages && messages.length > 0) {
         markdown = await messagesToMarkdown(messages, exportReasoning, undefined, undefined, true)
       } else if (message) {

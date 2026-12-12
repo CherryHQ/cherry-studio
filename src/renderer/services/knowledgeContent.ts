@@ -1,7 +1,6 @@
 import i18n from '@renderer/i18n/resolver'
 import type { FileMetadata } from '@renderer/types/file'
 import type { ExportableMessage } from '@renderer/types/messageExport'
-import type { Topic } from '@renderer/types/topic'
 import {
   analyzeMessageContent,
   CONTENT_TYPES,
@@ -10,18 +9,6 @@ import {
   type TopicContentStats,
   type TopicPreprocessResult
 } from '@renderer/utils/knowledge'
-import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
-
-/**
- * 分析话题内容，统计各类型内容数量
- * @param topic 话题对象
- * @returns 话题内容统计
- */
-export async function analyzeTopicContent(topic: Topic): Promise<TopicContentStats> {
-  const messages = await getTopicMessages(topic.id)
-
-  return analyzeMessagesContent(messages)
-}
 
 export function analyzeMessagesContent(messages: ExportableMessage[]): TopicContentStats {
   const stats: TopicContentStats = {
@@ -88,17 +75,4 @@ export function processMessagesContent(
     text: [heading, body].filter(Boolean).join('\n\n'),
     files
   }
-}
-
-/**
- * 根据选择的内容类型，处理话题内容
- * 将选中的文本类型合并为字符串，提取文件列表
- * @param topic 话题对象
- * @param selectedTypes 选择的内容类型
- * @returns 话题预处理结果
- */
-export async function processTopicContent(topic: Topic, selectedTypes: ContentType[]): Promise<TopicPreprocessResult> {
-  const messages = await getTopicMessages(topic.id)
-
-  return processMessagesContent(topic.name, messages, selectedTypes)
 }
