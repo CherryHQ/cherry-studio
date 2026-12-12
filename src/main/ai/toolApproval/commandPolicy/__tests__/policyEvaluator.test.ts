@@ -425,4 +425,22 @@ describe('structured command policy', () => {
     expect((await resolveInvocationCommands("sh >/dev/null <<'EOF'\necho ok\nEOF", 'bash')).complete).toBe(true)
     expect((await evaluate("sh -c 'echo ok' <<< 'rm file'", 'assistant')).effect).toBe('ask')
   })
+
+  it('flags forced-overwrite for PowerShell Move-Item and Copy-Item -Force parameters without breaking non-forced calls', async () => {
+    for (const command of [
+      'Move-Item -Force a b',
+      'mv -Force a b',
+      'Copy-Item -Force a b',
+      'mi -fo a b',
+      'Move-Item -Force:$true a b',
+      'Move-Item -Force:$flag a b'
+    ]) {
+      const decision = await evaluate(command, undefined, 'powershell')
+      expect(decision.effect).toBe('ask')
+      expect(decision.hits.map((hit) => hit.reasonCode)).toContain('forced-overwrite')
+    }
+    expect((await evaluate('Move-Item -Force:$false a b', undefined, 'powershell')).effect).toBe('allow')
+    expect((await evaluate('Move-Item a b', undefined, 'powershell')).effect).toBe('allow')
+    expect((await evaluate('Copy-Item a b', undefined, 'powershell')).effect).toBe('allow')
+  })
 })
