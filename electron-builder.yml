@@ -23,6 +23,8 @@ files:
   - "!**/{.vscode,.yarn,.yarn-lock,.github,.cursorrules,.prettierrc}"
   - "!electron.vite.config.{js,ts,mjs,cjs}}"
   - "!electron.vite.pi.config.ts"
+  - "!electron.vite.sandboxPlugin.config.ts"
+  - "!out/sandbox-plugin/**"
   - "!vite.ui-icons.config.ts"
   - "!electron-builder.*.config.cjs"
   - "!release-bundle.json"
@@ -107,6 +109,8 @@ asarUnpack:
 extraResources:
   - from: "out/pi-acp"
     to: "pi-acp"
+  - from: "out/sandbox-plugin"
+    to: "sandbox-plugin"
   - from: "packages/ui/licenses"
     to: "licenses/ui"
   - from: "src/main/ai/voice/localAdapters/NOTICE.txt"

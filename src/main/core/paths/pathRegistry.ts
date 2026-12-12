@@ -96,6 +96,9 @@ export function buildPathRegistry() {
     'app.pi_acp.file': app.isPackaged
       ? path.join(appExtraResources, 'pi-acp', 'index.mjs')
       : path.join(app.getAppPath(), 'out', 'pi-acp', 'index.mjs'),
+    'app.sandbox_plugin.dir': app.isPackaged
+      ? path.join(appExtraResources, 'sandbox-plugin')
+      : path.join(app.getAppPath(), 'out', 'sandbox-plugin'),
     'app.extra_resources': appExtraResources, // electron-builder extraResources output root
     'app.temp': appTemp, // Cherry-specific temp under sys.temp
     'app.userdata': appUserData, // Electron per-app data dir (Cherry-owned)
@@ -319,6 +322,10 @@ export function buildPathRegistry() {
     // Per-app activity logs, one `<appId>/activity.<day>.log` tree each — under the logs
     // directory, NOT the app's data: "clear data" must not erase what the app did
     'feature.mini_app.logs': path.join(LOGS_DIR, 'mini-apps'),
+
+    // Plugins
+    'feature.plugins.root': path.join(appUserDataData, 'Plugins', 'packages'),
+    'feature.plugins.storage': path.join(appUserDataData, 'Plugins', 'storage'),
 
     // OCR
     'feature.ocr.tesseract': path.join(appUserData, 'tesseract'),
@@ -555,6 +562,7 @@ const NO_ENSURE = [
   'app.root.resources.binaries',
   'feature.selection.native_panel_file',
   'app.utility_process',
+  'app.sandbox_plugin.dir',
   'app.session.webview',
   'feature.backup.restore.session',
   'app.database.migrations',
