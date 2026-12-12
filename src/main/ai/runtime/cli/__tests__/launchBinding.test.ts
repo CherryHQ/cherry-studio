@@ -19,13 +19,28 @@ import { openLocalAgentTerminal } from '@main/services/localRuntime/localAgentCl
 import { LocalAgentOverlayService } from '@main/services/localRuntime/LocalAgentOverlayService'
 import { mergeEnvironment } from '@main/utils/env'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
-import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { createUniqueModelId } from '@shared/data/types/model'
 
 import { bindLaunchModel } from '../launchBinding'
 vi.mock('@main/utils/shellEnv', () => ({ getRawShellEnv: vi.fn(async () => ({})) }))
 
 const ADDRESS = 'port:wire-model'
+const CLAUDE_ROLE_ENV_KEYS = [
+  'ANTHROPIC_MODEL',
+  'ANTHROPIC_DEFAULT_FABLE_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'CLAUDE_CODE_SUBAGENT_MODEL',
+  'CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL',
+  'CLAUDE_CODE_AUTO_MODE_MODEL'
+]
+const SONNET = 'claude-sonnet-4-6'
+const registryModels = [
+  ['302ai', SONNET, 1_000_000],
+  ['deepseek', 'deepseek-flash', 1_048_576]
+] as const
 const extendedLimits = { contextWindow: 1_048_576, maxOutputTokens: 393_216 }
 const extendedBudgetEnv = {
   CLAUDE_CODE_MAX_CONTEXT_TOKENS: '1048576',
@@ -114,6 +129,33 @@ describe('launch model binding', () => {
       .set({ contextWindow, maxOutputTokens })
       .where(eq(userModelTable.id, 'port::wire-model'))
       .run()
+  }
+
+  function insertPresetModel(providerId: string, modelId: string, endpointTypes?: EndpointType[]) {
+    return dbh.db
+      .insert(userModelTable)
+      .values({
+        id: `${providerId}::${modelId}`,
+        providerId,
+        modelId,
+        presetModelId: modelId,
+        orderKey: 'a1',
+        isEnabled: true,
+        contextWindow: null,
+        maxOutputTokens: null,
+        endpointTypes
+      })
+      .returning()
+      .get()
+  }
+
+  function registryConfig(providerId: string, modelId: string) {
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId, presetProviderId: providerId, name: providerId, orderKey: 'a1', isEnabled: true })
+      .run()
+    insertPresetModel(providerId, modelId)
+    return config('claude', { sourceModelId: createUniqueModelId(providerId, modelId) })
   }
 
   it('serves Pi a launch home with the scoped credential while the user files stay untouched', async () => {
@@ -289,7 +331,7 @@ describe('launch model binding', () => {
     const signal = new AbortController().signal
     const launch = await resolveClaudeLaunch(config('claude'), root, signal, purpose, 'extended-session')
     expect(launch.modelBinding).toMatchObject({
-      settingsEnv: { ANTHROPIC_MODEL: ADDRESS, ...extendedBudgetEnv },
+      settingsEnv: { ANTHROPIC_MODEL: `${ADDRESS}[1m]`, ...extendedBudgetEnv },
       autoCompactWindow: 902_164
     })
     await launch.modelBinding?.dispose()
@@ -302,7 +344,7 @@ describe('launch model binding', () => {
     const [flag, file] = args
     expect(flag).toBe('--settings')
     expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
-      env: { ANTHROPIC_MODEL: ADDRESS, ...extendedBudgetEnv },
+      env: { ANTHROPIC_MODEL: `${ADDRESS}[1m]`, ...extendedBudgetEnv },
       autoCompactWindow: 902_164
     })
   })
@@ -318,36 +360,155 @@ describe('launch model binding', () => {
         isEnabled: true
       })
       .run()
-    const row = dbh.db
-      .insert(userModelTable)
-      .values({
-        id: 'deepseek::deepseek-flash',
-        providerId: 'deepseek',
-        modelId: 'deepseek-flash',
-        presetModelId: 'deepseek-flash',
-        orderKey: 'a1',
-        isEnabled: true,
-        contextWindow: null,
-        maxOutputTokens: null
-      })
-      .returning()
-      .get()
+    const row = insertPresetModel('deepseek', 'deepseek-flash')
     expect(row).toMatchObject({ contextWindow: null, maxOutputTokens: null })
     expect(modelService.getByKey('deepseek', 'deepseek-flash')).toMatchObject(extendedLimits)
 
     const deepseek = config('claude', { sourceModelId: createUniqueModelId('deepseek', 'deepseek-flash') })
     const binding = await bindLaunchModel(deepseek, {}, { terminal: false })
     expect(binding).toMatchObject({
-      settingsEnv: { ANTHROPIC_MODEL: 'deepseek:deepseek-flash', ...extendedBudgetEnv },
+      settingsEnv: { ANTHROPIC_MODEL: 'deepseek:deepseek-flash[1m]', ...extendedBudgetEnv },
       autoCompactWindow: 902_164
     })
   })
+
+  it.each(registryModels)(
+    'binds the Claude chat model and all roles for %s:%s',
+    async (providerId, modelId, tokens) => {
+      const address = `${providerId}:${modelId}`
+      const cliModel = `${address}[1m]`
+      const launch = await resolveClaudeLaunch(
+        registryConfig(providerId, modelId),
+        root,
+        new AbortController().signal,
+        'chat',
+        'extended-session'
+      )
+      expect(createScopedCredential).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ model: address, agentSessionId: 'extended-session' })
+      )
+      expect(launch.modelBinding?.model).toBe(cliModel)
+      for (const key of CLAUDE_ROLE_ENV_KEYS) expect(launch.modelBinding?.settingsEnv?.[key], key).toBe(cliModel)
+      expect(launch.contextWindow).toEqual({ model: cliModel, tokens })
+      await launch.modelBinding?.dispose()
+    }
+  )
+
+  it.each(registryModels)('writes all Claude terminal model roles for %s:%s', async (providerId, modelId, tokens) => {
+    const address = `${providerId}:${modelId}`
+    await openLocalAgentTerminal(registryConfig(providerId, modelId))
+    expect(createScopedCredential).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: address }))
+    const [[{ args }]] = openTerminal.mock.calls as unknown as [[{ args: string[] }]]
+    const settingsIndex = args.indexOf('--settings')
+    expect(settingsIndex).toBeGreaterThanOrEqual(0)
+    const { env } = JSON.parse(await readFile(args[settingsIndex + 1], 'utf8'))
+    for (const key of CLAUDE_ROLE_ENV_KEYS) expect(env[key], key).toBe(`${address}[1m]`)
+    expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe(String(tokens))
+  })
+
+  it.each([
+    [999_999, ADDRESS],
+    [1_000_000, `${ADDRESS}[1m]`]
+  ] as const)('binds the Claude budget and expected model at %s tokens', async (contextWindow, model) => {
+    setModelLimits(contextWindow, extendedLimits.maxOutputTokens)
+    const binding = await bindLaunchModel(config('claude'), {}, { terminal: false })
+    expect(binding).toMatchObject({
+      model,
+      settingsEnv: {
+        ...extendedBudgetEnv,
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(contextWindow),
+        ANTHROPIC_MODEL: model
+      }
+    })
+  })
+
+  it.each(['1m', '1M'])('preserves an existing [%s] suffix with an explicit Claude context budget', async (suffix) => {
+    setModelLimits(1_000_000)
+    const modelId = `wire-model[${suffix}]`
+    const address = `port:${modelId}`
+    dbh.db
+      .update(userModelTable)
+      .set({ id: `port::${modelId}`, modelId })
+      .where(eq(userModelTable.id, 'port::wire-model'))
+      .run()
+    const env = { CLAUDE_CODE_MAX_CONTEXT_TOKENS: '500000' }
+    const claude = config('claude', { sourceModelId: createUniqueModelId('port', modelId), env })
+    const binding = await bindLaunchModel(claude, env, { terminal: false })
+    expect(binding).toMatchObject({ model: address, settingsEnv: { ANTHROPIC_MODEL: address } })
+    expect(createScopedCredential).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: address }))
+  })
+
+  it('preserves an existing [1M] suffix without an explicit Claude context budget', async () => {
+    setModelLimits(1_000_000)
+    const modelId = 'wire-model[1M]'
+    const address = `port:${modelId}`
+    dbh.db
+      .update(userModelTable)
+      .set({ id: `port::${modelId}`, modelId })
+      .where(eq(userModelTable.id, 'port::wire-model'))
+      .run()
+
+    const claude = config('claude', { sourceModelId: createUniqueModelId('port', modelId) })
+    const binding = await bindLaunchModel(claude, {}, { terminal: false })
+    await binding?.dispose()
+
+    expect(binding).toMatchObject({
+      model: address,
+      contextWindow: 1_000_000,
+      settingsEnv: {
+        ...Object.fromEntries(CLAUDE_ROLE_ENV_KEYS.map((key) => [key, address])),
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: '1000000',
+        CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000',
+        CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '80'
+      },
+      autoCompactWindow: 948_640
+    })
+    expect(createScopedCredential).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: address }))
+  })
+
+  it.each([
+    ['official Messages', 'https://api.anthropic.com/v1/', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, `anthropic:${SONNET}`],
+    ['proxied Messages', 'https://proxy.test/anthropic', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, `anthropic:${SONNET}[1m]`],
+    [
+      'proxied Chat Completions',
+      'https://api.anthropic.com',
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      `anthropic:${SONNET}[1m]`
+    ]
+  ] as const)(
+    'uses the effective upstream for %s with the Anthropic preset',
+    async (_, messagesUrl, endpoint, model) => {
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId: 'anthropic',
+          presetProviderId: 'anthropic',
+          name: 'Anthropic',
+          orderKey: 'a1',
+          isEnabled: true,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: messagesUrl },
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://proxy.test/v1' }
+          }
+        })
+        .run()
+      insertPresetModel('anthropic', SONNET, [endpoint])
+      const anthropic = config('claude', { sourceModelId: createUniqueModelId('anthropic', SONNET) })
+      const binding = await bindLaunchModel(anthropic, {}, { terminal: false })
+      expect(binding).toMatchObject({
+        model,
+        settingsEnv: { ANTHROPIC_MODEL: model, CLAUDE_CODE_MAX_CONTEXT_TOKENS: '1000000' }
+      })
+    }
+  )
 
   it('binds the Claude budget at the first integer above 200K', async () => {
     setModelLimits(200_001)
     const binding = await bindLaunchModel(config('claude'), {}, { terminal: false })
     expect(binding).toMatchObject({
+      model: ADDRESS,
       settingsEnv: {
+        ANTHROPIC_MODEL: ADDRESS,
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: '200001',
         CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000',
         CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '80'
@@ -356,7 +517,7 @@ describe('launch model binding', () => {
     })
   })
 
-  it.each([200_000, 163_840, 128_000, 100_000, 32_000, null, 200_000.5, Infinity])(
+  it.each([200_000, 163_840, 128_000, 100_000, 32_000, null, 200_000.5, 1_000_000.5, Infinity])(
     'keeps Claude routing without adding budget settings for context window %s',
     async (contextWindow) => {
       setModelLimits(contextWindow)
@@ -373,29 +534,39 @@ describe('launch model binding', () => {
   )
 
   it.each([
-    ['CLAUDE_CODE_MAX_OUTPUT_TOKENS', '65536', 963_379],
-    ['CLAUDE_CODE_MAX_OUTPUT_TOKENS', '', 902_164],
-    ['CLAUDE_CODE_MAX_CONTEXT_TOKENS', '500000', 902_164],
-    ['CLAUDE_CODE_MAX_CONTEXT_TOKENS', '', 902_164],
-    ['CLAUDE_AUTOCOMPACT_PCT_OVERRIDE', '60', 902_164],
-    ['CLAUDE_AUTOCOMPACT_PCT_OVERRIDE', '', 902_164]
-  ] as const)('preserves the explicit Claude budget override %s=%j', async (key, value, autoCompactWindow) => {
-    setModelLimits(extendedLimits.contextWindow, extendedLimits.maxOutputTokens)
-    const expectedBudgetEnv = Object.fromEntries(Object.entries(extendedBudgetEnv).filter(([name]) => name !== key))
-    const launch = await resolveClaudeLaunch(
-      config('claude', { env: { [key]: value } }),
-      root,
-      new AbortController().signal,
-      'chat'
-    )
-    expect(launch.env[key]).toBe(value)
-    expect(launch.modelBinding).toMatchObject({
-      settingsEnv: { ANTHROPIC_MODEL: ADDRESS, ...expectedBudgetEnv },
-      autoCompactWindow
-    })
-    expect(launch.modelBinding?.settingsEnv).not.toHaveProperty(key)
-    await launch.modelBinding?.dispose()
-  })
+    ['CLAUDE_CODE_MAX_OUTPUT_TOKENS', '65536', 963_379, `${ADDRESS}[1m]`],
+    ['CLAUDE_CODE_MAX_OUTPUT_TOKENS', '', 902_164, `${ADDRESS}[1m]`],
+    ['CLAUDE_CODE_MAX_CONTEXT_TOKENS', '500000', 902_164, ADDRESS],
+    ['CLAUDE_CODE_MAX_CONTEXT_TOKENS', '', 902_164, ADDRESS],
+    ['CLAUDE_AUTOCOMPACT_PCT_OVERRIDE', '60', 902_164, `${ADDRESS}[1m]`],
+    ['CLAUDE_AUTOCOMPACT_PCT_OVERRIDE', '', 902_164, `${ADDRESS}[1m]`]
+  ] as const)(
+    'preserves the explicit Claude budget override %s=%j in SDK and terminal launches',
+    async (key, value, autoCompactWindow, model) => {
+      setModelLimits(extendedLimits.contextWindow, extendedLimits.maxOutputTokens)
+      const expectedSettingsEnv = {
+        ...Object.fromEntries(Object.entries(extendedBudgetEnv).filter(([name]) => name !== key)),
+        ...Object.fromEntries(CLAUDE_ROLE_ENV_KEYS.map((name) => [name, model]))
+      }
+      const claude = config('claude', { env: { [key]: value } })
+      const launch = await resolveClaudeLaunch(claude, root, new AbortController().signal, 'chat')
+      expect(launch.env[key]).toBe(value)
+      const binding = launch.modelBinding
+      await launch.modelBinding?.dispose()
+
+      await openLocalAgentTerminal(claude)
+      const [[terminal]] = openTerminal.mock.calls as unknown as [[{ args: string[]; env: Record<string, string> }]]
+      expect(terminal.env[key]).toBe(value)
+      const settingsIndex = terminal.args.indexOf('--settings')
+      expect(settingsIndex).toBeGreaterThanOrEqual(0)
+      const settings = JSON.parse(await readFile(terminal.args[settingsIndex + 1], 'utf8'))
+      expect.soft(settings).toMatchObject({ env: expectedSettingsEnv, autoCompactWindow })
+      expect(settings.env).not.toHaveProperty(key)
+
+      expect(binding).toMatchObject({ model, settingsEnv: expectedSettingsEnv, autoCompactWindow })
+      expect(binding?.settingsEnv).not.toHaveProperty(key)
+    }
+  )
 
   it('uses the lower-case override normalized by the Windows environment merge', async () => {
     vi.spyOn(platform, 'isWin', 'get').mockReturnValue(true)

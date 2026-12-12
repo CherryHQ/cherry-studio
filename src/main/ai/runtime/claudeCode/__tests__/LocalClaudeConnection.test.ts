@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import type { ModelInfo, SDKAssistantMessage, SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -60,7 +61,8 @@ afterEach(async () => {
 async function startLocalClaude(
   nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
   headless = false,
-  modelBinding?: Awaited<ReturnType<typeof resolveClaudeLaunch>>['modelBinding']
+  modelBinding?: Awaited<ReturnType<typeof resolveClaudeLaunch>>['modelBinding'],
+  supportedModels: ModelInfo[] = [{ value: nativeModel, displayName: nativeModel, description: '' }]
 ) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
@@ -83,6 +85,7 @@ async function startLocalClaude(
 
   let observationSink: ClaudeObservationSink | undefined
   let createdConfig: any
+  const setEffort = vi.fn(async () => ({ status: 'confirmed', value: undefined }))
   const submitFollowUp = vi.fn(
     async ({ inputId }: { inputId: unknown; content: unknown }): Promise<any> => ({
       status: 'acknowledged',
@@ -106,9 +109,9 @@ async function startLocalClaude(
       }),
       supportedModels: async () => ({
         status: 'confirmed',
-        value: [{ value: nativeModel, displayName: nativeModel, description: '' }]
+        value: supportedModels
       }),
-      setEffort: async () => ({ status: 'confirmed', value: undefined }),
+      setEffort,
       setPermissionMode: async () => ({ status: 'confirmed', value: undefined }),
       archive: async () => ({
         status: 'confirmed',
@@ -182,11 +185,23 @@ async function startLocalClaude(
 
   await connection.start(cwd)
 
+  const emitModelMessage = (message: SDKAssistantMessage | SDKSystemMessage) =>
+    observationSink!({ events: [], native: [{ source: 'live', message }], retracted: [] })
+
   return {
     connection,
     sessionId,
     events,
     createdConfig,
+    setEffort,
+    emitInit: (model: string, effort: SDKSystemMessage['effort']) =>
+      emitModelMessage({ type: 'system', subtype: 'init', model, effort } as SDKSystemMessage),
+    emitAssistant: (model: string) =>
+      emitModelMessage({
+        type: 'assistant',
+        parent_tool_use_id: null,
+        message: { model }
+      } as SDKAssistantMessage),
     submitFollowUp,
     emitObservation: (obs: Partial<ClaudeObservation>) =>
       observationSink!({
@@ -199,11 +214,94 @@ async function startLocalClaude(
 }
 
 describe('LocalClaudeConnection', () => {
+  describe('session effort', () => {
+    const modelInfo = (
+      value: string,
+      supportedEffortLevels: NonNullable<ModelInfo['supportedEffortLevels']> = ['high'],
+      supportsEffort = true
+    ): ModelInfo => ({ value, displayName: value, description: '', supportsEffort, supportedEffortLevels })
+
+    it.each<{ model: string; levels: NonNullable<ModelInfo['supportedEffortLevels']>; selection: string }>([
+      { model: '302ai:claude-sonnet-4-6', levels: ['low', 'medium', 'high', 'max'], selection: 'high' },
+      { model: 'deepseek:deepseek-flash', levels: ['low', 'medium', 'high', 'xhigh', 'max'], selection: 'xhigh' }
+    ])(
+      'keeps effort selectable after the CLI reports the unmarked model $model',
+      async ({ model, levels, selection }) => {
+        const launchModel = `${model}[1m]`
+        const supportedModels = ['default', 'opus', 'fable', 'sonnet', 'haiku', launchModel].map((value) => ({
+          ...modelInfo(value, levels),
+          resolvedModel: launchModel
+        }))
+        const { connection, emitInit, emitAssistant, setEffort } = await startLocalClaude(
+          launchModel,
+          false,
+          undefined,
+          supportedModels
+        )
+
+        await emitInit(launchModel, 'medium')
+        expect(connection.localSessionInfo.thoughtLevel).toMatchObject({ modelId: launchModel, currentValue: 'medium' })
+
+        await emitAssistant(model)
+        expect(connection.localSessionInfo.activeModel?.id).toBe(model)
+        expect(connection.localSessionInfo.thoughtLevel).toMatchObject({ modelId: model, currentValue: 'medium' })
+        expect(connection.localSessionInfo.thoughtLevel?.options.map(({ value }) => value)).toEqual([
+          'default',
+          ...levels
+        ])
+
+        await connection.setThoughtLevel('claude-effort', selection)
+        expect(setEffort).toHaveBeenCalledExactlyOnceWith(selection)
+        expect(connection.localSessionInfo.thoughtLevel?.currentValue).toBe(selection)
+      }
+    )
+
+    it.each([true, false])(
+      'uses exact variant capabilities when bare foo supports effort = %s',
+      async (supportsEffort) => {
+        const { connection, emitInit, emitAssistant } = await startLocalClaude('foo[1m]', false, undefined, [
+          modelInfo('foo[1m]', ['medium', 'max']),
+          modelInfo('foo', ['low'], supportsEffort)
+        ])
+
+        await emitInit('foo[1m]', 'medium')
+        expect(connection.localSessionInfo.thoughtLevel?.options.map(({ value }) => value)).toEqual([
+          'default',
+          'medium',
+          'max'
+        ])
+
+        await emitAssistant('foo')
+        expect(connection.localSessionInfo.thoughtLevel?.options.map(({ value }) => value)).toEqual(
+          supportsEffort ? ['default', 'low'] : undefined
+        )
+      }
+    )
+
+    it.each([
+      { model: 'foo', value: 'foo[1M]', expected: ['default', 'high'] },
+      { model: 'foo', value: 'foo[1M]', other: 'foo[1m]', expected: undefined },
+      { model: 'Foo', value: 'foo[1M]', expected: undefined },
+      { model: 'foo[1m]', value: 'foo[1m][1M]', expected: undefined }
+    ])(
+      'limits effort fallback from $value to $model with second candidate $other',
+      async ({ model, value, other, expected }) => {
+        const supportedModels = [modelInfo(value), ...(other ? [modelInfo(other)] : [])]
+        const { connection, emitAssistant } = await startLocalClaude(value, false, undefined, supportedModels)
+
+        await emitAssistant(model)
+        expect(connection.localSessionInfo.activeModel?.id).toBe(model)
+        expect(connection.localSessionInfo.thoughtLevel?.options.map(({ value }) => value)).toEqual(expected)
+      }
+    )
+  })
+
   it.each([902_164, undefined])('passes through Claude flag settings with autoCompactWindow %s', async (window) => {
-    const settingsEnv = { ANTHROPIC_MODEL: 'port:wire-model' }
+    const model = '302ai:claude-sonnet-4-6[1m]'
+    const settingsEnv = { ANTHROPIC_MODEL: model }
     const budget = window === undefined ? {} : { autoCompactWindow: window }
     const { createdConfig } = await startLocalClaude(undefined, false, {
-      model: 'port:wire-model',
+      model,
       env: {},
       args: [],
       files: {},
@@ -211,6 +309,7 @@ describe('LocalClaudeConnection', () => {
       ...budget,
       dispose: async () => {}
     })
+    expect(createdConfig.model).toBe(model)
     expect(createdConfig.settings).toStrictEqual({ env: settingsEnv, ...budget })
   })
 

@@ -5,7 +5,8 @@ import { parse as parseJsonc } from 'jsonc-parser'
 import { application } from '@application'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
-import { resolveClaudeContextBudget } from '@main/ai/runtime/claudeCode'
+import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
+import { isAnthropicOfficialHost, resolveClaudeContextBudget, with1mSuffix } from '@main/ai/runtime/claudeCode'
 import { t } from '@main/i18n'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import {
@@ -23,7 +24,7 @@ import {
   getAdapter,
   validateCliConfigDraftForWrite
 } from '@shared/cliConfig'
-import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { formatGatewayModelId, GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 import { isAgentOnlyProvider } from '@shared/utils/provider'
@@ -74,7 +75,7 @@ export function resolveGatewayModel(sourceModelId: UniqueModelId) {
   const provider = providerService.getByProviderId(providerId)
   if (!model.isEnabled || !provider.isEnabled || isAgentOnlyProvider(provider) || !isGatewayRoutableModel(model))
     throw new Error(t('code_cli.model.model_config_missing'))
-  return { model, address: formatGatewayModelId(providerId, model.apiModelId ?? modelId) }
+  return { model, provider, address: formatGatewayModelId(providerId, model.apiModelId ?? modelId) }
 }
 
 function localized(error: unknown): unknown {
@@ -291,7 +292,17 @@ export async function bindLaunchModel(
   if (!config.sourceModelViaGateway || !sourceModelId) return undefined
   const binding = getLocalAgentLaunchBinding(config.presetId)
   if (!binding || config.executableOverride) throw new Error(t('code_cli.model.cherry_model_unsupported'))
-  const { model, address } = resolveGatewayModel(sourceModelId)
+  const { model, provider, address } = resolveGatewayModel(sourceModelId)
+  let cliModel = address
+  if (
+    binding.kind === 'claude-settings' &&
+    env.CLAUDE_CODE_MAX_CONTEXT_TOKENS === undefined &&
+    Number.isInteger(model.contextWindow)
+  ) {
+    const { baseUrl } = resolveEffectiveEndpoint(provider, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const firstParty = Boolean(baseUrl) && isAnthropicOfficialHost(baseUrl)
+    cliModel = with1mSuffix(address, model.contextWindow, firstParty)
+  }
   const lease = await application.get('ApiGatewayService').createScopedCredential({
     paths: config.presetId === 'grok-build' ? [...GATEWAY_PATHS, GROK_SUMMARY_PATH] : GATEWAY_PATHS,
     model: address,
@@ -302,7 +313,7 @@ export async function bindLaunchModel(
       config,
       sourceModelId,
       credential: lease,
-      address,
+      address: cliModel,
       model,
       env,
       terminal: options.terminal,
@@ -310,7 +321,7 @@ export async function bindLaunchModel(
     })
     return {
       ...applied,
-      model: address,
+      model: cliModel,
       ...(model.contextWindow && { contextWindow: model.contextWindow }),
       async dispose() {
         lease.dispose()
