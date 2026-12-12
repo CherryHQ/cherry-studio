@@ -531,7 +531,6 @@ describe('structured command policy', () => {
       expect.arrayContaining(['privilege-escalation', 'inline-interpreter'])
     )
   })
-
   it('consumes shell option operands, handles -s before -c, and recognizes zsh --emulate', async () => {
     expect((await evaluate("bash -o errexit <<'EOF'\nrm file\nEOF", 'assistant')).effect).toBe('deny')
     expect((await evaluate("bash --rcfile /dev/null <<'EOF'\nrm file\nEOF", 'assistant')).effect).toBe('deny')
@@ -612,5 +611,74 @@ describe('structured command policy', () => {
       const resolved = await resolveInvocationCommands(command, 'bash')
       expect(resolved.commands.some((cmd) => Boolean(cmd.inline))).toBe(false)
     }
+  })
+
+  it('inspects non-shell interpreter herestrings while isolating non-stdin descriptors and producer redirections', async () => {
+    for (const command of [
+      "python3 <<< 'print(1)'",
+      "node <<< 'console.log(1)'",
+      "ruby <<< 'puts 1'",
+      "perl <<< 'print 1'"
+    ]) {
+      const decision = await evaluate(command, 'assistant')
+      expect(decision.effect).toBe('ask')
+      expect(decision.hits.map((hit) => hit.ruleId)).toContain('inline-interpreter')
+    }
+    expect((await evaluate("pwsh <<< 'rm file'", 'assistant')).effect).toBe('deny')
+    const pwshEcho = await resolveInvocationCommands("pwsh <<< 'echo ok'", 'bash')
+    expect(pwshEcho.commands.map((cmd) => cmd.executable)).toContain('echo')
+
+    const nonzeroFdCmd = "echo 'print(1)' | python3 3<<< 'import os; os.remove(\"victim\")'"
+    expect((await evaluate(nonzeroFdCmd, 'assistant')).effect).toBe('ask')
+    expect((await resolveInvocationCommands(nonzeroFdCmd, 'bash')).complete).toBe(false)
+
+    const crossStageCmd = 'echo ignored <<< \'import os; os.remove("victim")\' | python3'
+    expect((await evaluate(crossStageCmd, 'assistant')).effect).toBe('ask')
+    expect((await resolveInvocationCommands(crossStageCmd, 'bash')).complete).toBe(false)
+
+    const bashErrexit = await resolveInvocationCommands("bash -o errexit <<< 'echo ok'", 'bash')
+    expect(bashErrexit.complete).toBe(true)
+    expect(bashErrexit.commands.map((cmd) => cmd.executable)).toContain('echo')
+    expect((await evaluate("node --eval=1 <<< 'fs.unlinkSync'", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("python3 --version <<< 'print(1)'", 'assistant')).hits.map((h) => h.ruleId)).not.toContain(
+      'inline-interpreter'
+    )
+  })
+
+  it('resolves ordered descriptor duplications onto fd 0 without executing misordered or nonzero-fd heredocs', async () => {
+    for (const command of [
+      "bash 3<<'EOF' 0<&3\nrm file\nEOF",
+      "bash 3<<'EOF' <&3\nrm file\nEOF",
+      "bash 3<<'EOF' 4<&3 0<&4\nrm file\nEOF",
+      "bash 3<<'EOF' 0<&3-\nrm file\nEOF",
+      "bash 3<<< 'rm file' 0<&3",
+      "cat 3<<'EOF' 0<&3 | bash\nrm file\nEOF"
+    ]) {
+      expect((await evaluate(command, 'assistant')).effect).toBe('deny')
+      expect((await resolveInvocationCommands(command, 'bash')).complete).toBe(true)
+    }
+
+    for (const command of [
+      "bash 0<&3 3<<'EOF'\nrm file\nEOF",
+      "cat 3<<'EOF' | bash\nrm file\nEOF",
+      "cat 3<<< 'fs.unlinkSync' <&3 >/dev/null | node"
+    ]) {
+      expect((await evaluate(command, 'assistant')).effect).toBe('ask')
+      expect((await resolveInvocationCommands(command, 'bash')).complete).toBe(false)
+    }
+    const inertFd3 = await resolveInvocationCommands("bash -s label 3<<'EOF'\nrm file\nEOF", 'bash')
+    expect(inertFd3.commands.some((cmd) => Boolean(cmd.inline))).toBe(false)
+    expect(inertFd3.commands.map((c) => c.executable)).not.toContain('rm')
+    expect((await evaluate("bash -s label 3<<'EOF'\nrm file\nEOF", 'assistant')).effect).toBe('allow')
+    expect((await evaluate("node 3<<< 'fs.unlinkSync' <&3 <<< '1'", 'assistant')).effect).toBe('ask')
+
+    const restoredStdout = await resolveInvocationCommands("cat <<< 'echo ok' 3>&1 >/dev/null >&3 | bash", 'bash')
+    expect(restoredStdout.complete).toBe(true)
+    expect(restoredStdout.commands.map((c) => c.executable)).toContain('echo')
+    expect((await evaluate("cat <<< 'rm file' 3>&1 >/dev/null >&3 | bash", 'assistant')).effect).toBe('deny')
+
+    const unrecoveredStdout = await resolveInvocationCommands("cat <<< 'echo ok' >/dev/null 3>&1 >&3 | bash", 'bash')
+    expect(unrecoveredStdout.complete).toBe(false)
+    expect(unrecoveredStdout.commands.map((c) => c.executable)).not.toContain('echo')
   })
 })

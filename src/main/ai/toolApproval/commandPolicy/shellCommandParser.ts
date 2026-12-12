@@ -1,10 +1,5 @@
-import { parseCommandSyntax } from './commandParser'
-import {
-  findHeredocConsumer,
-  interpretCommand,
-  redirectionTargetsCommand,
-  resolveCommandWords
-} from './commandSemantics'
+import { type CommandHeredoc, parseCommandSyntax } from './commandParser'
+import { interpretCommand, resolveCommandStdin, resolveCommandWords } from './commandSemantics'
 
 export interface ShellCommand {
   /** Basename without `.exe`, lowercased (`C:\Tools\sc.exe` → `sc`). */
@@ -13,6 +8,8 @@ export interface ShellCommand {
   args: string[]
   /** Parsed argument values (`undefined` for dynamic expansions such as `"$@"`). */
   argValues?: readonly (string | undefined)[]
+  /** Standard-input strings from here-string (`<<<`) redirections resolved onto fd 0. */
+  stdin?: string[]
   /** Command substitutions found inside the command's words. */
   substitutions: string[]
 }
@@ -49,39 +46,46 @@ export function resolveCommand(
 export function parseShellCommand(command: string, powershell = false): ParsedShellCommand {
   const parsed = parseCommandSyntax(command, 'bash')
   const pipelines = new Map<string, ShellCommand[]>()
+  const heredocConsumers = new Map<CommandHeredoc, ShellCommand>()
   for (const node of parsed.commands) {
-    const stdin = parsed.redirections
-      .filter((redirect) => redirect.operator === '<<<' && redirectionTargetsCommand(parsed, redirect, node))
-      .flatMap((redirect) => (redirect.target ? [redirect.target.value ?? redirect.target.raw] : []))
-    const resolved = resolveCommand([...node.words.map((word) => word.value ?? word.raw), ...stdin], powershell)
+    const resolvedStdin = resolveCommandStdin(parsed, node)
+    const stdin = resolvedStdin.inlineSources.flatMap((entry) =>
+      entry.kind === 'herestring' && entry.redirect.target
+        ? [entry.redirect.target.value ?? entry.redirect.target.raw]
+        : []
+    )
+    const resolved = resolveCommand(
+      node.words.map((word) => word.value ?? word.raw),
+      powershell
+    )
     if (!resolved) continue
     const interpreted = interpretCommand(node)
     const argValues =
-      interpreted &&
-      interpreted.executable === resolved.command &&
-      interpreted.args.length + stdin.length === resolved.args.length
-        ? [...interpreted.args.map(({ value }) => value), ...stdin]
+      interpreted && interpreted.executable === resolved.command && interpreted.args.length === resolved.args.length
+        ? interpreted.args.map(({ value }) => value)
         : undefined
+    const shellCommand: ShellCommand = {
+      ...resolved,
+      ...(argValues ? { argValues } : {}),
+      ...(stdin.length ? { stdin } : {}),
+      substitutions: node.substitutions
+    }
     const commands = pipelines.get(node.pipeline) ?? []
-    commands.push({ ...resolved, ...(argValues ? { argValues } : {}), substitutions: node.substitutions })
+    commands.push(shellCommand)
     pipelines.set(node.pipeline, commands)
+    for (const entry of resolvedStdin.inlineSources) {
+      if (entry.kind === 'heredoc') {
+        heredocConsumers.set(entry.heredoc, shellCommand)
+      }
+    }
   }
   return {
     pipelines: [...pipelines.values()].map((commands) => ({ commands })),
     heredocs: parsed.heredocs.map((heredoc) => {
-      const resolved = findHeredocConsumer(parsed, heredoc)
+      const consumer = heredocConsumers.get(heredoc)
       return {
         ...heredoc,
-        ...(resolved
-          ? {
-              consumer: {
-                command: resolved.executable,
-                args: resolved.args.map(({ value, raw }) => value ?? raw),
-                argValues: resolved.args.map(({ value }) => value),
-                substitutions: []
-              }
-            }
-          : {})
+        ...(consumer ? { consumer } : {})
       }
     })
   }

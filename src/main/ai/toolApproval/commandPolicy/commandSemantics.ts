@@ -1006,10 +1006,6 @@ function commandPipelines(node: { pipeline: string; pipelines?: readonly string[
   return node.pipelines?.length ? node.pipelines : [node.pipeline]
 }
 
-function inPipeline(node: ExecutableCommand, pipelineId: string): boolean {
-  return commandPipelines(node).includes(pipelineId)
-}
-
 function sharedPipeline(
   a: { pipeline: string; pipelines?: readonly string[]; range: CommandRange },
   b: { pipeline: string; pipelines?: readonly string[]; range: CommandRange }
@@ -1027,8 +1023,79 @@ function withinRange(inner: CommandRange, outer: CommandRange): boolean {
   return inner.source === outer.source && inner.start >= outer.start && inner.end <= outer.end
 }
 
+interface AnalysisStdinIndex {
+  cmdCount: number
+  heredocCount: number
+  redirectCount: number
+  commandsByPipeline: Map<string, ExecutableCommand[]>
+  directHeredocsByOwner: Map<string, CommandHeredoc[]>
+  directRedirectionsByOwner: Map<string, CommandRedirection[]>
+  indirectRedirectionsByPipeline: Map<string, CommandRedirection[]>
+  heredocsByConsumer: Map<ExecutableCommand, CommandHeredoc[]>
+}
+
+const analysisStdinIndexCache = new WeakMap<CommandAnalysis, AnalysisStdinIndex>()
+
+function pushToMapArray<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key)
+  if (list) list.push(value)
+  else map.set(key, [value])
+}
+
+function getAnalysisIndex(analysis: CommandAnalysis): AnalysisStdinIndex {
+  const cached = analysisStdinIndexCache.get(analysis)
+  if (
+    cached &&
+    cached.cmdCount === analysis.commands.length &&
+    cached.heredocCount === analysis.heredocs.length &&
+    cached.redirectCount === analysis.redirections.length
+  ) {
+    return cached
+  }
+  const commandsByPipeline = new Map<string, ExecutableCommand[]>()
+  for (const node of analysis.commands) {
+    for (const pid of commandPipelines(node)) {
+      pushToMapArray(commandsByPipeline, `${node.range.source}\0${pid}`, node)
+    }
+  }
+  const directHeredocsByOwner = new Map<string, CommandHeredoc[]>()
+  for (const heredoc of analysis.heredocs) {
+    if (heredoc.owner !== undefined) {
+      pushToMapArray(directHeredocsByOwner, `${heredoc.range.source}:${heredoc.owner}`, heredoc)
+    }
+  }
+  const directRedirectionsByOwner = new Map<string, CommandRedirection[]>()
+  const indirectRedirectionsByPipeline = new Map<string, CommandRedirection[]>()
+  for (const redirect of analysis.redirections) {
+    if (redirect.owner !== undefined) {
+      pushToMapArray(directRedirectionsByOwner, `${redirect.range.source}:${redirect.owner}`, redirect)
+    }
+    if (!OUTPUT_FD_OPS.has(redirect.operator)) {
+      for (const pid of commandPipelines(redirect)) {
+        pushToMapArray(indirectRedirectionsByPipeline, `${redirect.range.source}\0${pid}`, redirect)
+      }
+    }
+  }
+  const index: AnalysisStdinIndex = {
+    cmdCount: analysis.commands.length,
+    heredocCount: analysis.heredocs.length,
+    redirectCount: analysis.redirections.length,
+    commandsByPipeline,
+    directHeredocsByOwner,
+    directRedirectionsByOwner,
+    indirectRedirectionsByPipeline,
+    heredocsByConsumer: new Map()
+  }
+  analysisStdinIndexCache.set(analysis, index)
+  for (const heredoc of analysis.heredocs) {
+    const consumer = findHeredocConsumer(analysis, heredoc)
+    if (consumer) pushToMapArray(index.heredocsByConsumer, consumer.node, heredoc)
+  }
+  return index
+}
+
 function pipelineCommands(analysis: CommandAnalysis, pipelineId: string, source: number): ExecutableCommand[] {
-  return analysis.commands.filter((node) => node.range.source === source && inPipeline(node, pipelineId))
+  return getAnalysisIndex(analysis).commandsByPipeline.get(`${source}\0${pipelineId}`) ?? []
 }
 
 function isStatementPipeline(pipelineId: string): boolean {
@@ -1067,12 +1134,49 @@ export function isStdinForwardingCat(command: CommandSemantics | undefined): boo
   return true
 }
 
-function followCatForwarding(pipeline: readonly ExecutableCommand[], startIndex: number): CommandSemantics | undefined {
+function redirectsStdout(analysis: CommandAnalysis, node: ExecutableCommand): boolean {
+  const direct = getAnalysisIndex(analysis).directRedirectionsByOwner.get(`${node.range.source}:${node.range.start}`)
+  if (!direct?.length) return false
+  const ordered = direct.length > 1 ? [...direct].sort((a, b) => a.range.start - b.range.start) : direct
+  // Track which file descriptors still write to the downstream pipe across left-to-right redirections.
+  const pipeFds = new Set<number>([1])
+  for (const redirect of ordered) {
+    if (redirect.operator === '&>' || redirect.operator === '&>>') {
+      pipeFds.delete(1)
+      pipeFds.delete(2)
+      continue
+    }
+    if (!OUTPUT_FD_OPS.has(redirect.operator)) continue
+    const fd = fdOf(redirect)
+    if (redirect.operator === '>&') {
+      const targetVal = redirect.target?.value
+      if (targetVal === '-') {
+        pipeFds.delete(fd)
+      } else {
+        const dup = targetVal?.match(/^(\d+)(-?)$/)
+        const src = dup ? Number.parseInt(dup[1], 10) : undefined
+        if (src !== undefined && pipeFds.has(src)) pipeFds.add(fd)
+        else pipeFds.delete(fd)
+        if (dup?.[2] === '-' && src !== undefined) pipeFds.delete(src)
+      }
+      continue
+    }
+    pipeFds.delete(fd)
+  }
+  return !pipeFds.has(1)
+}
+
+function followCatForwarding(
+  analysis: CommandAnalysis,
+  pipeline: readonly ExecutableCommand[],
+  startIndex: number
+): CommandSemantics | undefined {
   let index = startIndex
   while (index < pipeline.length) {
-    const command = interpretCommand(pipeline[index++])
+    const node = pipeline[index++]
+    const command = interpretCommand(node)
     if (!command) return undefined
-    if (!isStdinForwardingCat(command) || index === pipeline.length) return command
+    if (!isStdinForwardingCat(command) || index === pipeline.length || redirectsStdout(analysis, node)) return command
   }
   return undefined
 }
@@ -1086,16 +1190,16 @@ export function findHeredocConsumer(
   const pipeline = pipelineCommands(analysis, pipelineId, heredoc.range.source)
   if (heredoc.owner !== undefined) {
     const index = pipeline.findIndex((node) => node.range.start === heredoc.owner)
-    return index < 0 ? undefined : followCatForwarding(pipeline, index)
+    return index < 0 ? undefined : followCatForwarding(analysis, pipeline, index)
   }
   if (heredoc.ownerRange) {
     const owned = pipeline.filter((node) => withinRange(node.range, heredoc.ownerRange!))
     if (owned.length === 0) return undefined
-    if (!owned.every((node) => isStdinForwardingCat(interpretCommand(node)))) {
-      return followCatForwarding(owned, 0)
+    if (!owned.every((node) => !redirectsStdout(analysis, node) && isStdinForwardingCat(interpretCommand(node)))) {
+      return followCatForwarding(analysis, owned, 0)
     }
     const nextIndex = pipeline.indexOf(owned.at(-1)!) + 1
-    return nextIndex < pipeline.length ? followCatForwarding(pipeline, nextIndex) : undefined
+    return nextIndex < pipeline.length ? followCatForwarding(analysis, pipeline, nextIndex) : undefined
   }
   return undefined
 }
@@ -1116,9 +1220,116 @@ export function redirectionTargetsCommand(
     }
     const pipeline = pipelineCommands(analysis, pipelineId, redirect.range.source)
     const owned = pipeline.filter((node) => withinRange(node.range, redirect.ownerRange!))
-    if (owned.length === 0 || !owned.every((node) => isStdinForwardingCat(interpretCommand(node)))) return false
+    if (
+      owned.length === 0 ||
+      !owned.every((node) => !redirectsStdout(analysis, node) && isStdinForwardingCat(interpretCommand(node)))
+    )
+      return false
     const nextIndex = pipeline.indexOf(owned.at(-1)!) + 1
-    return nextIndex < pipeline.length && followCatForwarding(pipeline, nextIndex)?.node === target
+    return nextIndex < pipeline.length && followCatForwarding(analysis, pipeline, nextIndex)?.node === target
   }
   return true
+}
+
+type StdinSource =
+  | { kind: 'heredoc'; heredoc: CommandHeredoc }
+  | { kind: 'herestring'; redirect: CommandRedirection }
+  | { kind: 'other'; redirect: CommandRedirection }
+
+const OUTPUT_FD_OPS = new Set(['>', '>>', '>|', '&>', '&>>', '>&'])
+const fdOf = (e: { descriptor?: number; operator?: string; raw: string }) =>
+  e.descriptor ?? Number(/^\s*(\d+)[<>]/.exec(e.raw)?.[1] ?? (e.operator && OUTPUT_FD_OPS.has(e.operator) ? 1 : 0))
+const isDirect = (e: { owner?: number; range: CommandRange }, t: ExecutableCommand) =>
+  e.range.source === t.range.source && e.owner !== undefined && e.owner === t.range.start
+
+/** Replay redirections and heredocs in left-to-right shell order to resolve fd 0 for `target`. */
+export function resolveCommandStdin(
+  analysis: CommandAnalysis,
+  target: ExecutableCommand,
+  visited = new Set<ExecutableCommand>()
+) {
+  visited.add(target)
+  const index = getAnalysisIndex(analysis)
+  const ownerKey = `${target.range.source}:${target.range.start}`
+  const events: Array<{ start: number; heredoc?: CommandHeredoc; redirect?: CommandRedirection }> = []
+  for (const h of index.directHeredocsByOwner.get(ownerKey) ?? []) events.push({ start: h.range.start, heredoc: h })
+  for (const r of index.directRedirectionsByOwner.get(ownerKey) ?? [])
+    events.push({ start: r.range.start, redirect: r })
+  events.sort((a, b) => a.start - b.start)
+
+  const fds = new Map<number, StdinSource>()
+  const inlineSources: Extract<StdinSource, { kind: 'heredoc' | 'herestring' }>[] = []
+  let hasUnresolved = false
+  let hasDirectFd0 = false
+  const record = (fd: number, source: StdinSource) => {
+    fds.set(fd, source)
+    if (fd !== 0) return
+    hasDirectFd0 = true
+    if (source.kind === 'other' || (source.kind === 'herestring' && source.redirect.target?.value === undefined))
+      hasUnresolved = true
+  }
+
+  for (const event of events) {
+    if (event.heredoc) {
+      record(event.heredoc.descriptor ?? 0, { kind: 'heredoc', heredoc: event.heredoc })
+      continue
+    }
+    const r = event.redirect!
+    const fd = fdOf(r)
+    if (OUTPUT_FD_OPS.has(r.operator) && fd !== 0) continue
+    if (r.operator === '<<<') record(fd, { kind: 'herestring', redirect: r })
+    else if (r.operator === '<&') {
+      const targetVal = r.target?.value
+      if (targetVal === '-') {
+        if (fd === 0) hasDirectFd0 = true
+        fds.delete(fd)
+      } else {
+        const dup = targetVal?.match(/^(\d+)(-?)$/)
+        const src = dup ? Number.parseInt(dup[1], 10) : undefined
+        record(fd, (src !== undefined ? fds.get(src) : undefined) ?? { kind: 'other', redirect: r })
+        if (dup?.[2] === '-' && src !== undefined) fds.delete(src)
+      }
+    } else record(fd, { kind: 'other', redirect: r })
+  }
+  if (hasDirectFd0) {
+    const finalFd0 = fds.get(0)
+    if (finalFd0 && finalFd0.kind !== 'other') inlineSources.push(finalFd0)
+    return { inlineSources, hasUnresolved, direct: true }
+  }
+
+  const forward = (e: { owner?: number; range: CommandRange }, pid: string | undefined, unowned: () => void) => {
+    const pipeline = pid ? pipelineCommands(analysis, pid, e.range.source) : []
+    const producer = e.owner !== undefined ? pipeline.find((n) => n.range.start === e.owner) : undefined
+    if (producer && producer !== target) {
+      if (!redirectsStdout(analysis, producer) && !visited.has(producer)) {
+        const sub = resolveCommandStdin(analysis, producer, visited)
+        inlineSources.push(...sub.inlineSources)
+        if (sub.hasUnresolved) hasUnresolved = true
+      }
+    } else unowned()
+  }
+  for (const h of index.heredocsByConsumer.get(target) ?? []) {
+    if (!isDirect(h, target)) {
+      forward(h, h.pipelines?.find((id) => !isStatementPipeline(id)) ?? h.pipeline, () => {
+        if ((h.descriptor ?? 0) === 0) inlineSources.push({ kind: 'heredoc', heredoc: h })
+      })
+    }
+  }
+  const seenRedirections = new Set<CommandRedirection>()
+  for (const pid of commandPipelines(target)) {
+    for (const r of index.indirectRedirectionsByPipeline.get(`${target.range.source}\0${pid}`) ?? []) {
+      if (seenRedirections.has(r)) continue
+      seenRedirections.add(r)
+      if (!isDirect(r, target) && redirectionTargetsCommand(analysis, r, target)) {
+        forward(r, sharedPipeline(r, target), () => {
+          if (fdOf(r) !== 0) return
+          if (r.operator === '<<<') {
+            inlineSources.push({ kind: 'herestring', redirect: r })
+            if (r.target?.value === undefined) hasUnresolved = true
+          } else hasUnresolved = true
+        })
+      }
+    }
+  }
+  return { inlineSources, hasUnresolved, direct: false }
 }

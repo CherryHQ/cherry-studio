@@ -554,12 +554,26 @@ function reasonForCommand(command: ShellCommand, depth: number): string | undefi
   if (isInfrastructureDeletion(name, args)) return 'destructive infrastructure operation'
   if (isSystemDestruction(name, args)) return 'system shutdown or service destruction'
   if (isHistoryErasure(name, args)) return 'security-log or shell-history erasure'
+  for (const input of command.stdin ?? []) {
+    const reason = reasonForStandardInput(command, input, depth)
+    if (reason) return reason
+  }
   return undefined
 }
 
 /** Whether an interpreter with these arguments executes its standard input as code. */
 function readsStandardInput(name: string, args: readonly (string | undefined)[]): boolean {
   return classifyInterpreterExecution(name, args)?.kind === 'stdin'
+}
+
+function reasonForStandardInput(command: ShellCommand, body: string, depth: number): string | undefined {
+  if (DATABASES.has(command.command) && SQL_DESTRUCTIVE.test(body)) return 'destructive database operation'
+  if (!readsStandardInput(command.command, command.argValues ?? command.args)) return undefined
+  if (SHELLS.has(command.command)) return analyzeNested(body, depth)
+  if (PYTHON.has(command.command)) return detectPythonDeletion(body)
+  if (NODE.has(command.command)) return detectNodeDeletion(body)
+  if (POWERSHELL.has(command.command)) return analyzeNested(body, depth, true)
+  return undefined
 }
 
 /**
@@ -633,13 +647,8 @@ function reasonForHeredoc(heredoc: ShellHeredoc, depth: number): string | undefi
   if (depth >= MAX_ANALYSIS_DEPTH) return undefined
   const command = heredoc.consumer
   if (command) {
-    if (DATABASES.has(command.command) && SQL_DESTRUCTIVE.test(heredoc.body)) return 'destructive database operation'
-    if (readsStandardInput(command.command, command.argValues ?? command.args)) {
-      if (SHELLS.has(command.command)) return analyze(heredoc.body, depth + 1)
-      if (PYTHON.has(command.command)) return detectPythonDeletion(heredoc.body)
-      if (NODE.has(command.command)) return detectNodeDeletion(heredoc.body)
-      if (POWERSHELL.has(command.command)) return analyze(heredoc.body, depth + 1, true)
-    }
+    const reason = reasonForStandardInput(command, heredoc.body, depth)
+    if (reason) return reason
   }
   // An unquoted delimiter (`<<EOF`) still evaluates expansions while `cat` ships the prose body.
   if (!heredoc.quoted) {
