@@ -109,6 +109,7 @@ function isReasoningRejection(errorText: string): boolean {
  * field, returning the stripped serialization and the removed keys when it
  * does. Returns null when the body is absent, not a string, not JSON, or has
  * no reasoning field.
+ * The stripped body also drops `reasoning.encrypted_content` from `include`.
  */
 function stripReasoningFields(body: BodyInit | null | undefined): { body: string; stripped: string[] } | null {
   if (typeof body !== 'string') return null
@@ -126,6 +127,13 @@ function stripReasoningFields(body: BodyInit | null | undefined): { body: string
   if (present.length === 0) return null
 
   for (const key of present) delete record[key]
+  if (Array.isArray(record.include)) {
+    const remaining = record.include.filter((entry) => entry !== 'reasoning.encrypted_content')
+    if (remaining.length !== record.include.length) {
+      if (remaining.length > 0) record.include = remaining
+      else delete record.include
+    }
+  }
   return { body: JSON.stringify(record), stripped: present }
 }
 
