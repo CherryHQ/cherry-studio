@@ -1,10 +1,7 @@
 import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
 import { useProvider, useProviderMutations, useProviderPreset } from '@renderer/hooks/useProvider'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
-import { matchesPreset } from '@shared/utils/provider'
 import { getProviderHostTopology } from '@shared/utils/providerTopology'
 
 import { useProviderEndpointActions } from '../hooks/providerSetting/useProviderEndpointActions'
@@ -22,7 +19,6 @@ interface ApiHostProps {
 }
 
 export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHostProps) {
-  const { t } = useTranslation()
   const { provider } = useProvider(providerId)
   const { updateProvider } = useProviderMutations(providerId)
   const [customHeaderOpen, setCustomHeaderOpen] = useState(false)
@@ -93,55 +89,38 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     ) : null
   }
 
-  const connectionFields = (
-    <>
-      {!isAnthropicPrimaryEndpoint ? (
-        <ApiHostField
-          providerIdForSettings={provider.id}
-          apiHost={apiHost}
-          isCherryIN={meta.isCherryIN}
-          isChineseUser={meta.isChineseUser}
-          isVertexAI={provider.id === 'vertexai'}
-          isApiHostResettable={hostPreview.isApiHostResettable}
-          onApiHostChange={handleApiHostChange}
-          onApiHostCommit={() => void handleApiHostCommit()}
-          onResetApiHost={endpointActions.resetApiHost}
-          onOpenRequestConfig={() => setCustomHeaderOpen(true)}
-        />
-      ) : (
-        <AnthropicApiHostField
-          anthropicApiHost={anthropicApiHost}
-          anthropicHostPreview={hostPreview.anthropicHostPreview}
-          onAnthropicApiHostChange={handleAnthropicApiHostChange}
-          onAnthropicApiHostCommit={() => void handleAnthropicApiHostCommit()}
-          onOpenRequestConfig={() => setCustomHeaderOpen(true)}
-        />
-      )}
-      {meta.isAzureOpenAI && (
-        <AzureApiVersionField
-          className="mt-4"
-          apiVersion={apiVersion}
-          onApiVersionChange={setApiVersion}
-          onApiVersionCommit={endpointActions.commitApiVersion}
-        />
-      )}
-    </>
-  )
-
   return (
     <>
       <ApiHostSection id="setting-provider-api-host">
-        {matchesPreset(provider, 'acedatacloud') ? (
-          <Accordion key={providerId} type="single" collapsible>
-            <AccordionItem value="connection" className="border-0">
-              <AccordionTrigger className="min-h-10 cursor-pointer py-0 text-xs font-normal text-muted-foreground hover:text-foreground">
-                {t('common.advanced_settings')}
-              </AccordionTrigger>
-              <AccordionContent className="pt-3 pb-0">{connectionFields}</AccordionContent>
-            </AccordionItem>
-          </Accordion>
+        {!isAnthropicPrimaryEndpoint ? (
+          <ApiHostField
+            providerIdForSettings={provider.id}
+            apiHost={apiHost}
+            isCherryIN={meta.isCherryIN}
+            isChineseUser={meta.isChineseUser}
+            isVertexAI={provider.id === 'vertexai'}
+            isApiHostResettable={hostPreview.isApiHostResettable}
+            onApiHostChange={handleApiHostChange}
+            onApiHostCommit={() => void handleApiHostCommit()}
+            onResetApiHost={endpointActions.resetApiHost}
+            onOpenRequestConfig={() => setCustomHeaderOpen(true)}
+          />
         ) : (
-          connectionFields
+          <AnthropicApiHostField
+            anthropicApiHost={anthropicApiHost}
+            anthropicHostPreview={hostPreview.anthropicHostPreview}
+            onAnthropicApiHostChange={handleAnthropicApiHostChange}
+            onAnthropicApiHostCommit={() => void handleAnthropicApiHostCommit()}
+            onOpenRequestConfig={() => setCustomHeaderOpen(true)}
+          />
+        )}
+        {meta.isAzureOpenAI && (
+          <AzureApiVersionField
+            className="mt-4"
+            apiVersion={apiVersion}
+            onApiVersionChange={setApiVersion}
+            onApiVersionCommit={endpointActions.commitApiVersion}
+          />
         )}
       </ApiHostSection>
       <ProviderCustomHeaderDrawer

@@ -130,16 +130,6 @@ export function matchesPreset(provider: Pick<Provider, 'id' | 'presetProviderId'
   return provider.id === presetId || provider.presetProviderId === presetId
 }
 
-export function usesAceDataCloudBearerAuth(
-  provider: Pick<Provider, 'id' | 'presetProviderId'>,
-  baseUrl: string
-): boolean {
-  return (
-    matchesPreset(provider, 'acedatacloud') &&
-    (baseUrl === 'https://api.acedata.cloud' || baseUrl.startsWith('https://api.acedata.cloud/'))
-  )
-}
-
 /**
  * Canonical preset providers are seeded built-ins whose runtime ID equals the
  * linked preset ID. Preset-derived user providers remain user-manageable.
