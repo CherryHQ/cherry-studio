@@ -963,7 +963,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
           }}>
           <PageHeader
             title={activeFilterLabel}
-            className="relative mb-0 h-9 pb-1 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b after:border-border after:content-['']"
+            className="relative mb-0 h-9 pb-1 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b-[0.5px] after:border-border after:content-['']"
             action={
               <div className="flex shrink-0 items-center gap-2">
                 {!isImageGrid && selectedIds.size > 0 && (

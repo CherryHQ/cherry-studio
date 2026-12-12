@@ -909,7 +909,7 @@ const TranslatePage: FC = () => {
       <Navbar />
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center gap-3 border-border-subtle border-b p-3">
+        <div className="flex shrink-0 items-center gap-3 border-border border-b-[0.5px] p-3">
           <TranslateLanguageBar
             className="px-0 py-0 lg:px-0"
             sourceLanguage={sourceLanguage}
@@ -1091,7 +1091,7 @@ const TranslatePage: FC = () => {
                 selecting={selecting}
               />
             </section>
-            <section className="flex min-h-0 min-w-0 flex-col border-border-subtle border-l">
+            <section className="flex min-h-0 min-w-0 flex-col border-border border-l-[0.5px]">
               <TranslateOutputPane
                 key={outputRevision}
                 ref={outputTextRef}

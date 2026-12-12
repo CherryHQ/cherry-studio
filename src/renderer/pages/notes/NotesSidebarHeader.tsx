@@ -76,7 +76,7 @@ const NotesSidebarHeader: FC<NotesSidebarHeaderProps> = ({
 
   return (
     <div
-      className={`flex h-(--navbar-height) border-b border-border px-3 py-2 ${
+      className={`flex h-(--navbar-height) border-b-[0.5px] border-border px-3 py-2 ${
         isShowStarred || isShowSearch ? 'justify-start' : 'justify-center'
       }`}>
       <div className="flex items-center gap-1">

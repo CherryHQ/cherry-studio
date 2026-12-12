@@ -1494,7 +1494,7 @@ function AgentFlowRightPanel({ active, panelId, scope }: RightPanelComponentProp
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-4 py-3">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b-[0.5px] border-border px-4 py-3">
         <div className="flex min-w-0 items-center gap-2.5 text-sm text-muted-foreground">
           <span className="flex size-5 shrink-0 items-center justify-center">
             <Bot size={16} aria-hidden="true" />
@@ -1521,7 +1521,7 @@ function AgentFlowRightPanel({ active, panelId, scope }: RightPanelComponentProp
           usage={contextUsage.usage}
           percentage={contextUsage.percentage}
           showCategories={false}
-          className="shrink-0 border-b border-border-subtle px-4 py-2"
+          className="shrink-0 border-b-[0.5px] border-border px-4 py-2"
         />
       )}
       <div className="min-h-0 flex-1">

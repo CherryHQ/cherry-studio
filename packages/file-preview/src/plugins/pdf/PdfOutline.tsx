@@ -76,10 +76,10 @@ export function PdfOutline({ className, items, onNavigate, status }: PdfOutlineP
     <nav
       aria-label={t('file_preview.pdf.outline.title')}
       className={cn(
-        'flex h-full w-64 shrink-0 flex-col border-border-subtle border-r bg-sidebar text-sidebar-foreground',
+        'flex h-full w-64 shrink-0 flex-col border-border border-r-[0.5px] bg-sidebar text-sidebar-foreground',
         className
       )}>
-      <h2 className="flex h-10 shrink-0 items-center border-border-subtle border-b px-3 font-medium text-sm">
+      <h2 className="flex h-10 shrink-0 items-center border-border border-b-[0.5px] px-3 font-medium text-sm">
         {t('file_preview.pdf.outline.title')}
       </h2>
       <ScrollArea

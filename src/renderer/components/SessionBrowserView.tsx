@@ -170,7 +170,7 @@ export function SessionBrowserView({
   const executing = pages.find((page) => page.executing)
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
-      <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-2 border-border-subtle border-b bg-card px-2">
+      <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-card px-2">
         <RightPaneTabs
           tabs={pages.map((page) => ({
             key: page.pageId,
@@ -225,7 +225,7 @@ export function SessionBrowserView({
       {executing && (
         <div
           role="status"
-          className="flex shrink-0 items-center gap-2 border-border-subtle border-b px-3 py-1 text-muted-foreground text-xs">
+          className="flex shrink-0 items-center gap-2 border-border border-b-[0.5px] px-3 py-1 text-muted-foreground text-xs">
           <span className="min-w-0 flex-1 truncate">{t('webview.tabs.agent_active', { title: title(executing) })}</span>
           {executing.pageId !== active?.pageId && (
             <Button
