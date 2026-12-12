@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-05-phone-screen-view.md
+2026-12-05-phone-screen-view.md: b9e3140e749e89c6a4bdbc722ca0426a57e6f920
+2026-12-05-phone-screen-view.zh.md: 630343687079d580ab5d31cd1d541fbfdb8a371e
