@@ -70,9 +70,9 @@ const BasicDataSettings: React.FC = () => {
       return
     }
 
-    const newAppDataPath = await window.api.file.selectFolder({
+    const newAppDataPath = await ipcApi.request('file.select_folder', {
       title: t('settings.data.app_data.select_title'),
-      properties: ['openDirectory', 'createDirectory']
+      canCreateDirectory: true
     })
 
     if (!newAppDataPath) {

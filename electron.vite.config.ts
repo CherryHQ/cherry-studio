@@ -161,6 +161,10 @@ export const mainResolveAlias = {
   '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
   '@cherrystudio/web-search/tools/content': resolve('packages/web-search/src/tools/content.ts'),
   '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
+  '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
+  '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+  '@cherrystudio/plugin-sdk/server': resolve('packages/plugin-sdk/src/server/index.ts'),
+  '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
   '@test-mocks': resolve('tests/__mocks__'),
   '@test-helpers': resolve('tests/helpers')
 }
@@ -411,6 +415,12 @@ const allConfigs: UserConfig = {
         '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
         '@cherrystudio/file-preview/core': resolve('packages/file-preview/src/core.ts'),
         '@cherrystudio/file-preview/react': resolve('packages/file-preview/src/react.ts'),
+        '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
+        '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
+        '@cherrystudio/protocol/ui/right-panel': resolve('packages/protocol/src/ui/rightPanel.ts'),
+        '@cherrystudio/plugin-sdk/ui/agent': resolve('packages/plugin-sdk/src/ui/agent/index.ts'),
+        '@cherrystudio/plugin-sdk/ui': resolve('packages/plugin-sdk/src/ui/index.ts'),
+        '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),
         '@cherrystudio/ui/icons': resolve('packages/ui/src/components/icons'),
         '@cherrystudio/ui': resolve('packages/ui/src'),
