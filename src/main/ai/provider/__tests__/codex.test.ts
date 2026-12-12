@@ -40,7 +40,7 @@ describe('buildCodexRequestHeaders', () => {
     expect(headers.get('chatgpt-account-id')).toBe('acct-1')
     expect(headers.get('OpenAI-Beta')).toBe('responses=experimental')
     expect(headers.get('originator')).toBe('cherry-studio')
-    expect(headers.get('version')).toBe('0.172.0')
+    expect(headers.get('version')).toBe('0.177.3')
     expect(headers.get('content-type')).toBe('application/json')
   })
 
