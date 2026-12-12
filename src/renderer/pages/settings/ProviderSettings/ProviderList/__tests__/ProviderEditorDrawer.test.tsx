@@ -152,7 +152,13 @@ vi.mock('@cherrystudio/ui', async () => {
 vi.mock('@renderer/components/ProviderAvatar', () => ({
   ProviderAvatarPrimitive: (props: any) => {
     mocks.providerAvatarPrimitive(props)
-    return <div data-testid="provider-avatar-preview" data-logo={props.logo ?? ''} />
+    return (
+      <div
+        data-testid="provider-avatar-preview"
+        data-logo={props.logo ?? ''}
+        data-provider-id={props.providerId ?? ''}
+      />
+    )
   }
 }))
 
@@ -339,6 +345,71 @@ describe('ProviderEditorDrawer', () => {
           logo: { kind: 'default' }
         })
       )
+    })
+  })
+
+  it('previews initials (not the preset brand) after resetting an unlinked colliding custom row', async () => {
+    render(
+      <ProviderEditorDrawer
+        open
+        mode={{
+          kind: 'edit',
+          provider: {
+            id: 'modelrush',
+            name: 'My Rush',
+            defaultChatEndpoint: 'openai-chat-completions'
+          } as any
+        }}
+        initialLogo="file://saved-logo.png"
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    )
+
+    // Saved logo renders before reset.
+    await waitFor(() =>
+      expect(screen.getByTestId('provider-avatar-preview')).toHaveAttribute('data-logo', 'file://saved-logo.png')
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.general.avatar.reset' }))
+
+    await waitFor(() => {
+      const preview = screen.getByTestId('provider-avatar-preview')
+      expect(preview).toHaveAttribute('data-logo', '')
+      // Same sentinel the Settings list uses for unlinked rows without a logo.
+      expect(preview).toHaveAttribute('data-provider-id', 'custom:modelrush')
+    })
+  })
+
+  it('previews the bundled icon after resetting a linked preset row', async () => {
+    render(
+      <ProviderEditorDrawer
+        open
+        mode={{
+          kind: 'edit',
+          provider: {
+            id: 'modelrush',
+            name: 'ModelRush',
+            presetProviderId: 'modelrush',
+            defaultChatEndpoint: 'openai-chat-completions'
+          } as any
+        }}
+        initialLogo="file://saved-logo.png"
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('provider-avatar-preview')).toHaveAttribute('data-logo', 'file://saved-logo.png')
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.general.avatar.reset' }))
+
+    await waitFor(() => {
+      const preview = screen.getByTestId('provider-avatar-preview')
+      expect(preview).toHaveAttribute('data-logo', '')
+      expect(preview).toHaveAttribute('data-provider-id', 'modelrush')
     })
   })
 
