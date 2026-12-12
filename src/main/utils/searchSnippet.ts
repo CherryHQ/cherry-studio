@@ -1,3 +1,7 @@
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
+import { visit } from 'unist-util-visit'
+
 import { buildKeywordRegexes, type KeywordMatchMode } from '@shared/utils/keywordSearch'
 
 const SEARCH_SNIPPET_CONTEXT_LINES = 1
@@ -6,8 +10,28 @@ const SEARCH_SNIPPET_MAX_LINE_LENGTH = 160
 const SEARCH_SNIPPET_LINE_FRAGMENT_RADIUS = 40
 const SEARCH_SNIPPET_MAX_LINE_FRAGMENTS = 3
 
+const markdownParser = unified().use(remarkParse)
+
+function stripHtmlComments(text: string): string {
+  if (!text.includes('<!--')) return text
+
+  let result = ''
+  let offset = 0
+  visit(markdownParser.parse(text), 'html', (node) => {
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (start === undefined || end === undefined) return
+    const raw = text.slice(start, end)
+    const visible = raw.replace(/<!--[\s\S]*?-->/g, '')
+    if (visible === raw) return
+    result += text.slice(offset, start) + visible
+    offset = end
+  })
+  return result + text.slice(offset)
+}
+
 export function stripMarkdownFormatting(text: string) {
-  return text
+  return stripHtmlComments(text)
     .replace(/```(?:[^\n]*\n)?([\s\S]*?)```/g, '$1')
     .replace(/!\[(.*?)\]\((.*?)\)/g, '$1')
     .replace(/\[(.*?)\]\((.*?)\)/g, '$1')

@@ -1253,6 +1253,21 @@ describe('MessageService', () => {
       expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
     })
 
+    it('does not return a topic message for text that appears only in an HTML comment', async () => {
+      const topicId = 'topic-html-comment'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'assistant',
+        data: partsText('<!-- progress > 0 and score < 100 and hiddenTerm > 10 -->\n\nPublic status is ready.'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'hiddenTerm' }).items).toEqual([])
+      const [publicMatch] = messageService.search({ q: 'Public status' }).items
+      expect(publicMatch).toMatchObject({ messageId: message.id, snippet: expect.stringContaining('Public status') })
+      expect(publicMatch.snippet).not.toContain('hiddenTerm')
+    })
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(
