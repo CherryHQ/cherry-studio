@@ -39,6 +39,7 @@ import {
 import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
+import { assertReindexDirectorySafe } from '../tasks/utils/directoryRebuildSafety'
 import {
   type KnowledgeBaseId,
   knowledgeCopySourcesIdempotencyKey,
@@ -284,10 +285,19 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     // Re-check statuses under the base lock: a backfill may have activated these items during the
     // source check, and it looks for this reindex's jobs under the same lock.
     await this.knowledgeLockManager.runExclusive(baseId, () => {
-      this.assertSubtreesSettled(knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true }))
+      const subtreeItems = knowledgeItemService.getSubtreeItems(baseId, rootItemIds, { includeRoots: true })
+      this.assertSubtreesSettled(subtreeItems)
+      const roots = new Set(rootItemIds)
+      for (const item of subtreeItems) {
+        if (item.type === 'directory' && roots.has(item.id)) {
+          assertReindexDirectorySafe(item, knowledgeItemService.getSubtreeItems(baseId, [item.id]))
+        }
+      }
       // One job per root: a delete or replace cancels every job touching its subtree, so roots
       // sharing a job would all be interrupted with it.
+      const cacheService = application.get('CacheService')
       for (const rootItemId of toKnowledgeItemIds(rootItemIds)) {
+        cacheService.deleteShared(`knowledge.item.reindex_blocked.${rootItemId}`)
         jobManager.enqueue(
           'knowledge.reindex-subtree',
           { baseId, rootItemIds: [rootItemId] },

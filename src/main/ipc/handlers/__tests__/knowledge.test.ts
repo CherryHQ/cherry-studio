@@ -1,6 +1,7 @@
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DirectoryRebuildBlockedError } from '@main/features/knowledge'
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import {
   KnowledgeAddItemInputSchema,
@@ -12,7 +13,7 @@ import { knowledgeErrorCodes } from '@shared/ipc/errors/knowledge'
 
 import { knowledgeHandlers } from '../knowledge'
 
-const knowledgeService = { addItems: vi.fn(), getFilePath: vi.fn() }
+const knowledgeService = { addItems: vi.fn(), getFilePath: vi.fn(), reindexItems: vi.fn() }
 const ctx = { senderId: 'w1' }
 
 beforeEach(() => {
@@ -58,6 +59,19 @@ describe('knowledgeHandlers', () => {
     expect(UrlItemDataSchema.parse(data)).toEqual(data)
     expect(KnowledgeRestoreUrlItemInputSchema.parse({ type: 'url', data })).toEqual({ type: 'url', data })
     expect(KnowledgeAddItemInputSchema.safeParse({ type: 'url', data }).success).toBe(false)
+  })
+
+  it('reports a protected directory rebuild with recovery guidance and without exposing its id', async () => {
+    knowledgeService.reindexItems.mockRejectedValueOnce(new DirectoryRebuildBlockedError('private-item-id'))
+
+    const error = await knowledgeHandlers['knowledge.reindex_items'](
+      { baseId: 'base-1', itemIds: ['private-item-id'] },
+      ctx
+    ).catch((cause) => cause)
+
+    expect(error).toMatchObject({ code: knowledgeErrorCodes.DIRECTORY_REBUILD_BLOCKED })
+    expect(error.message).toContain('before reindexing')
+    expect(error.message).not.toContain('private-item-id')
   })
 
   it('get_file_path maps data-layer failures to a stable domain error without leaking the item id', async () => {

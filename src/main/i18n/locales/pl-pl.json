@@ -273,6 +273,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU nie ukończył przetwarzania dokumentu (status: {{status}}). Sprawdź serwer i spróbuj ponownie.",
   "file_processing.errors.open_mineru_unreachable": "Nie udało się połączyć z Open MinerU. Sprawdź, czy serwer działa i czy adres jest poprawny.",
   "file_processing.errors.pdf_page_limit_exceeded": "Ten plik PDF przekracza limit {{maxPages}} stron dla bieżącej usługi analizy dokumentów. Podziel plik PDF ręcznie, a następnie dodaj go ponownie.",
+  "knowledge.reindex.directory_blocked": "Ten folder zawiera dokumenty dodane pojedynczo. Przed ponownym indeksowaniem przenieś je do katalogu głównego bazy wiedzy. Dokumenty pozostały na swoim miejscu.",
   "knowledge.source.invalid_url": "Wprowadź prawidłowy adres URL rozpoczynający się od http:// lub https://.",
   "local_agent.configuration_required": "Skonfiguruj model i klucz API w terminalu agenta, a następnie spróbuj ponownie.",
   "local_agent.host_required": "{{agent}} wymaga zainstalowania {{host}} i dostępności w PATH.",
