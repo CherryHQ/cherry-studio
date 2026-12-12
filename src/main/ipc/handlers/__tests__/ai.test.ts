@@ -99,7 +99,15 @@ const toolPart = (toolCallId: string, output: unknown) => ({
 const fileManager = { read: vi.fn(), readChunk: vi.fn() }
 
 const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
-const agentSessionRuntimeService = { listSessionCommands: vi.fn(), forkSession: vi.fn() }
+const agentSessionRuntimeService = {
+  listSessionCommands: vi.fn(),
+  forkSession: vi.fn(),
+  startMultiModelForkRun: vi.fn(),
+  getMultiModelForkRun: vi.fn(),
+  listMultiModelForkRuns: vi.fn(),
+  cancelMultiModelForkBranch: vi.fn(),
+  cancelMultiModelForkRun: vi.fn()
+}
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
   deleteActiveSessionsPermanently: vi.fn(),
@@ -209,6 +217,69 @@ describe('aiHandlers', () => {
       code: aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED,
       data: { reason }
     })
+  })
+
+  it('starts a multi-model fork run, streams events to alive caller windows, and delegates query/cancel routes', async () => {
+    const snapshot = {
+      runId: 'run-1',
+      sourceSessionId: 'source',
+      anchorMessageId: null,
+      status: 'running' as const,
+      branches: [],
+      createdAt: 100
+    }
+    agentSessionRuntimeService.startMultiModelForkRun.mockImplementation(
+      async (input: { onEvent?: (event: unknown) => void }) => {
+        input.onEvent?.({ type: 'run-started', runId: 'run-1', snapshot })
+        return { snapshot: () => snapshot }
+      }
+    )
+
+    await expect(
+      aiHandlers['ai.agent.session.multi_fork.start'](
+        {
+          sourceSessionId: 'source',
+          models: ['openai::gpt-4o'],
+          userParts: [{ type: 'text', text: 'hi' }]
+        },
+        ctx
+      )
+    ).resolves.toEqual(snapshot)
+    expect(ipcApiService.send).toHaveBeenCalledWith('w1', 'ai.agent.session.multi_fork.event', {
+      type: 'run-started',
+      runId: 'run-1',
+      snapshot
+    })
+
+    // Skips event forwarding when caller window is destroyed.
+    ipcApiService.send.mockClear()
+    windowManager.getWindow.mockReturnValueOnce({ webContents: { ...fakeWebContents, isDestroyed: () => true } })
+    await aiHandlers['ai.agent.session.multi_fork.start'](
+      {
+        sourceSessionId: 'source',
+        models: ['openai::gpt-4o'],
+        userParts: [{ type: 'text', text: 'hi' }]
+      },
+      ctx
+    )
+    expect(ipcApiService.send).not.toHaveBeenCalled()
+
+    agentSessionRuntimeService.getMultiModelForkRun.mockReturnValue(undefined)
+    await expect(aiHandlers['ai.agent.session.multi_fork.get']({ runId: 'missing' }, ctx)).resolves.toBeNull()
+
+    agentSessionRuntimeService.listMultiModelForkRuns.mockReturnValue([snapshot])
+    await expect(aiHandlers['ai.agent.session.multi_fork.list']({ sourceSessionId: 'source' }, ctx)).resolves.toEqual([
+      snapshot
+    ])
+    expect(agentSessionRuntimeService.listMultiModelForkRuns).toHaveBeenCalledWith('source')
+
+    agentSessionRuntimeService.cancelMultiModelForkBranch.mockResolvedValue(true)
+    await expect(
+      aiHandlers['ai.agent.session.multi_fork.cancel_branch']({ runId: 'run-1', target: { index: 0 } }, ctx)
+    ).resolves.toBe(true)
+
+    agentSessionRuntimeService.cancelMultiModelForkRun.mockResolvedValue(true)
+    await expect(aiHandlers['ai.agent.session.multi_fork.cancel']({ runId: 'run-1' }, ctx)).resolves.toBe(true)
   })
 
   it('delegates mixed-effect Session deletion to the delivery owner', async () => {

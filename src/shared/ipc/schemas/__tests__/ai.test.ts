@@ -179,6 +179,41 @@ describe('ai.agent.session.fork IPC schema', () => {
   })
 })
 
+describe('ai.agent.session.multi_fork.* IPC schemas', () => {
+  it('validates multi-fork start bounds, strict keys, and cancel_branch target union', () => {
+    const startInput = aiRequestSchemas['ai.agent.session.multi_fork.start'].input
+    const validStart = {
+      sourceSessionId: '11111111-1111-4111-8111-111111111111',
+      anchorMessageId: '22222222-2222-4222-8222-222222222222',
+      models: ['openai::gpt-4o'],
+      userParts: [{ type: 'text', text: 'hello' }],
+      maxConcurrency: 4,
+      reasoningEffort: 'medium',
+      serviceTier: 'fast',
+      fastMode: true
+    }
+
+    expect(startInput.parse(validStart)).toEqual(validStart)
+    expect(startInput.safeParse({ ...validStart, anchorMessageId: null }).success).toBe(true)
+    expect(startInput.safeParse({ ...validStart, models: [] }).success).toBe(false)
+    expect(startInput.safeParse({ ...validStart, userParts: [] }).success).toBe(false)
+    expect(startInput.safeParse({ ...validStart, maxConcurrency: 0 }).success).toBe(false)
+    expect(startInput.safeParse({ ...validStart, maxConcurrency: 17 }).success).toBe(false)
+    expect(startInput.safeParse({ ...validStart, extra: true }).success).toBe(false)
+
+    const cancelBranchInput = aiRequestSchemas['ai.agent.session.multi_fork.cancel_branch'].input
+    expect(cancelBranchInput.safeParse({ runId: 'run-1', target: { index: 0 } }).success).toBe(true)
+    expect(
+      cancelBranchInput.safeParse({
+        runId: 'run-1',
+        target: { sessionId: '33333333-3333-4333-8333-333333333333' }
+      }).success
+    ).toBe(true)
+    expect(cancelBranchInput.safeParse({ runId: 'run-1', target: { index: -1 } }).success).toBe(false)
+    expect(cancelBranchInput.safeParse({ runId: 'run-1', target: {} }).success).toBe(false)
+  })
+})
+
 describe('ai.agent.session.delete IPC schema', () => {
   const deleteSessions = aiRequestSchemas['ai.agent.session.delete'].input
 

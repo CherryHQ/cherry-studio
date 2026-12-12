@@ -4,6 +4,8 @@ import { AppBridge } from '@modelcontextprotocol/ext-apps/app-bridge'
 import { app, nativeTheme, session, webContents, type WebContents, type WebPreferences } from 'electron'
 
 import { application } from '@application'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { topicService } from '@data/services/TopicService'
@@ -47,14 +49,36 @@ export class McpAppViewService extends BaseService {
     this.registerDisposable(
       assistantDataService.onChanged((ids) => {
         for (const [id, view] of this.views) {
-          if (ids.includes(view.payload.assistantId)) this.canUseView(id, view)
+          if (view.payload.sourceKind === 'topic' && ids.includes(view.payload.assistantId)) {
+            this.canUseView(id, view)
+          }
         }
       })
     )
     this.registerDisposable(
       topicService.onChanged((ids) => {
         for (const [id, view] of this.views) {
-          if (ids.includes(view.payload.topicId)) this.canUseView(id, view)
+          if (view.payload.sourceKind === 'topic' && ids.includes(view.payload.topicId)) {
+            this.canUseView(id, view)
+          }
+        }
+      })
+    )
+    this.registerDisposable(
+      agentService.onAgentUpdated(({ agent }) => {
+        for (const [id, view] of this.views) {
+          if (view.payload.sourceKind === 'agent-session' && view.payload.agentId === agent.id) {
+            this.canUseView(id, view)
+          }
+        }
+      })
+    )
+    this.registerDisposable(
+      agentSessionService.onSessionUpdated(({ sessionId }) => {
+        for (const [id, view] of this.views) {
+          if (view.payload.sourceKind === 'agent-session' && view.payload.sessionId === sessionId) {
+            this.canUseView(id, view)
+          }
         }
       })
     )

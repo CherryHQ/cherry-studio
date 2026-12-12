@@ -1190,6 +1190,9 @@ describe('NotificationService', () => {
     mocks.topicGetById.mockImplementation(() => {
       throw new Error('Missing topic')
     })
+    mocks.agentSessionGetById.mockImplementation(() => {
+      throw new Error('Missing session')
+    })
     await expect(activateNotification(record.id)).rejects.toThrow('notification.center.target_unavailable')
     expect(notificationRecordService.unreadCount()).toBe(0)
     expect(mocks.focusOrOpen).not.toHaveBeenCalled()

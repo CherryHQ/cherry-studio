@@ -25,6 +25,7 @@ import {
   type LocalAgentDetection
 } from '@shared/ai/localAgent'
 import type { ProjectionNotification, MessageProjectionView, ProjectionTarget } from '@shared/ai/messageProjection'
+import type { MultiModelForkRunEvent, MultiModelForkRunSnapshot } from '@shared/ai/multiModelFork'
 import { ProfileStarterModeSchema, ProfileStartersSchema } from '@shared/ai/profileStarters'
 import type {
   AiStreamOpenResponse,
@@ -798,6 +799,38 @@ export const aiRequestSchemas = {
     }),
     output: z.strictObject({ sessionId: z.uuid() })
   }),
+  'ai.agent.session.multi_fork.start': defineRoute({
+    input: z.strictObject({
+      sourceSessionId: z.uuid(),
+      anchorMessageId: z.uuid().nullable().optional(),
+      models: z.array(UniqueModelIdSchema).min(1),
+      userParts: z.array(z.custom<CherryMessagePart>()).min(1),
+      maxConcurrency: z.int().min(1).max(16).optional(),
+      reasoningEffort: ReasoningEffortOptionSchema.optional(),
+      serviceTier: ServiceTierSelectionSchema.optional(),
+      fastMode: z.boolean().optional()
+    }),
+    output: z.custom<MultiModelForkRunSnapshot>()
+  }),
+  'ai.agent.session.multi_fork.get': defineRoute({
+    input: z.strictObject({ runId: z.string().min(1) }),
+    output: z.custom<MultiModelForkRunSnapshot>().nullable()
+  }),
+  'ai.agent.session.multi_fork.list': defineRoute({
+    input: z.strictObject({ sourceSessionId: z.uuid().optional() }),
+    output: z.array(z.custom<MultiModelForkRunSnapshot>())
+  }),
+  'ai.agent.session.multi_fork.cancel_branch': defineRoute({
+    input: z.strictObject({
+      runId: z.string().min(1),
+      target: z.union([z.strictObject({ index: z.int().nonnegative() }), z.strictObject({ sessionId: z.uuid() })])
+    }),
+    output: z.boolean()
+  }),
+  'ai.agent.session.multi_fork.cancel': defineRoute({
+    input: z.strictObject({ runId: z.string().min(1) }),
+    output: z.boolean()
+  }),
   'ai.agent.session.edit_target': defineRoute({
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),
     output: z.strictObject({ messageId: z.uuid(), version: z.string(), parts: z.array(z.custom<CherryMessagePart>()) })
@@ -1004,6 +1037,7 @@ export type AiEventSchemas = {
   // window showing it should invalidate its cache.
   'ai.topic.auto_renamed': { topicId: string }
   'ai.agent.session.auto_renamed': { sessionId: string }
+  'ai.agent.session.multi_fork.event': MultiModelForkRunEvent
   // Auto-rename failure (broadcastToType Main): a background naming job's summarization call
   // failed (e.g. the naming model returned an auth error). Delivered to the main window only
   // — the job has no origin window — which surfaces it as a toast so the failure isn't silent.
