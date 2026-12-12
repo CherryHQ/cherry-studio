@@ -10404,6 +10404,753 @@
       "providerId": "dmxapi"
     },
     {
+      "capabilities": {
+        "add": ["function-call", "reasoning"],
+        "remove": ["structured-output", "image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["anthropic-messages"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "claude-fable-5-1",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.320835
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 16.041668
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 12.833334
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 64.166669
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "capabilities": {
+        "add": ["function-call", "reasoning"],
+        "remove": ["structured-output", "image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["anthropic-messages"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "claude-fable-5-2",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.256669
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 12.833334
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 10.26667
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 51.333336
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "capabilities": {
+        "add": ["function-call", "reasoning"],
+        "remove": ["structured-output", "image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["anthropic-messages"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "claude-haiku-5-5",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.012835
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.160418
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.128336
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.06417
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 0.802084
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 0.641667
+            },
+            "minInputTokens": 100001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 3.208334
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.641667
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "capabilities": {
+        "add": ["function-call", "reasoning"],
+        "remove": ["structured-output", "image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["anthropic-messages"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "claude-opus-5-5",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.256669
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 6.416669
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 5.133335
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 25.666668
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "capabilities": {
+        "add": ["function-call", "reasoning"],
+        "remove": ["structured-output", "image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["anthropic-messages"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "claude-sonnet-5-5",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.128336
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 3.208334
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.566667
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 12.833334
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216
+      },
+      "modelId": "deepseek-flash",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.007702
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.385001
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.540002
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216
+      },
+      "modelId": "deepseek-v4-pro",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.056468
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.694001
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 5.082003
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "apiModelId": "gemini-3.5-flash-lite",
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "gemini-3-5-flash-lite",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0385
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.385001
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.208334
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "apiModelId": "gemini-3.8-flash",
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "gemini-3-8-flash",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.096251
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.962502
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.812503
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "apiModelId": "gpt-6.1-sol",
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-responses", "openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "gpt-6-1-sol",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.128336
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 3.208334
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.566667
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.256669
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 6.416669
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 5.133335
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 19.250003
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 12.833334
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "apiModelId": "gpt-6.1-terra",
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-responses"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "gpt-6-1-terra",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.06417
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.604169
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.283334
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.128336
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 3.208334
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 2.566667
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 9.625003
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 6.416669
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "apiModelId": "gpt-6.2-astra",
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-responses", "openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "gpt-6-2-astra",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.513334
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 12.833334
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 10.26667
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 1.026668
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 25.666668
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 20.533336
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 77
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 51.333336
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "apiModelId": "gpt-6.2-sol",
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-responses", "openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "gpt-6-2-sol",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.128336
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 3.208334
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.566667
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.256669
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 6.416669
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 5.133335
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 19.250003
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 12.833334
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-responses", "openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "gpt-6-astra",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 1.283334
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 16.041668
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 12.833334
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 2.566667
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 32.083336
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 25.666668
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 96.250003
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 64.166669
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-responses", "openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "gpt-6-luna",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.012835
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.160418
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.128336
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.025669
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 0.320835
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 0.256669
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 0.962502
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.641667
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "apiModelId": "kimi-k2.6",
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "kimi-k2-6",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.205334
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.219167
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 5.133335
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "apiModelId": "kimi-k2.7-code",
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "kimi-k2-7-code",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.243834
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.219167
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 5.133335
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "kimi-k3",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.385001
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 3.850001
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 19.250003
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
+      "apiModelId": "kimi-k3.1-pro",
+      "capabilities": {
+        "add": ["function-call", "reasoning", "structured-output"],
+        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+      },
+      "endpointTypes": ["openai-chat-completions"],
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "kimi-k3-1-pro",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.256669
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.566667
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 12.833334
+        }
+      },
+      "providerId": "dothoosh"
+    },
+    {
       "endpointTypes": ["openai-chat-completions"],
       "modelId": "deepseek-r1",
       "providerId": "doubao"
@@ -47135,5 +47882,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "db1fbf9f17ad7457"
+  "version": "1d322f0f4b0f894e"
 }

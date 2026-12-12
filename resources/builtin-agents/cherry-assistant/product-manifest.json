@@ -905,8 +905,8 @@
     }
   ],
   "providers": {
-    "version": "30518558c1636167",
-    "count": 69,
+    "version": "9ff8d3e7b0a65b77",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -987,6 +987,10 @@
       {
         "id": "radeon-cloud",
         "name": "AMD GPU Cloud"
+      },
+      {
+        "id": "dothoosh",
+        "name": "DotHoosh"
       },
       {
         "id": "tokendance",
