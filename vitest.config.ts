@@ -242,6 +242,7 @@ export default defineConfig({
         ['agent-runtime-cursor', 'tests'],
         ['agent-runtime-claude-code', 'tests'],
         ['ai-sdk-provider', 'src'],
+        ['voice-runtime', 'src'],
         ['remote-protocol', 'tests'],
         ['remote-transport', 'tests'],
         ['gen-ui-protocol', 'tests'],
