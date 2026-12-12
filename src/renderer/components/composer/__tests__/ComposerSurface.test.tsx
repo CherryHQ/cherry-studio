@@ -33,6 +33,7 @@ import ComposerSurface, { type ComposerSurfaceActions, type ComposerSurfaceProps
 import type * as PasteHandling from '../paste/pasteHandling'
 import type * as PasteHandler from '../paste/usePasteHandler'
 import { COMPOSER_SUPPRESS_SUGGESTION_META } from '../quickPanel/suggestionExtension'
+import type { ComposerSerializedDraft } from '../tokens'
 
 const mocks = vi.hoisted(() => ({
   handleMarkdownCodeKey: vi.fn(() => false),
@@ -610,6 +611,37 @@ describe('ComposerSurface', () => {
       tokens: []
     })
     view.unmount()
+  })
+
+  it('restores a quote after typing before it while the native composer is visible', async () => {
+    const promptText = '<blockquote>\n\nA quoted sentence\n</blockquote>'
+    const token = { id: 'quote', kind: 'quote' as const, label: 'Quote', promptText, index: 0, textOffset: 7 }
+
+    function DeferredHarness() {
+      const [draft, setDraft] = useState<ComposerSerializedDraft>({
+        text: `Before ${promptText} After`,
+        tokens: [token]
+      })
+      return (
+        <DeferredComposerSurface
+          {...baseProps}
+          text={draft.text}
+          draftTokens={draft.tokens}
+          onTextChange={(text, tokens) => setDraft({ text, tokens: tokens ?? [] })}
+        />
+      )
+    }
+
+    render(<DeferredHarness />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+      target: { value: `Typed Before ${promptText} After` }
+    })
+
+    await screen.findByTestId('composer-editor')
+    const draft = serializeComposerDocument(mocks.editorOptions.content)
+    expect(draft.tokens).toEqual([expect.objectContaining({ id: 'quote', textOffset: 13 })])
+    expect(draft.text).toContain('Typed Before')
+    expect(draft.text).toContain('After')
   })
 
   it('makes the keyboard-focused rich composer toolbar the current voice target', async () => {

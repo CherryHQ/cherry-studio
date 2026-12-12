@@ -58,6 +58,31 @@ function loadRuntime() {
   return runtimePromise
 }
 
+function rebaseFallbackDraftTokens(
+  previousText: string,
+  nextText: string,
+  tokens: readonly ComposerSerializedToken[] | undefined
+): ComposerSerializedToken[] | undefined {
+  if (!tokens) return undefined
+  if (!tokens.length || previousText === nextText) return [...tokens]
+
+  const lengthDelta = nextText.length - previousText.length
+  let start = 0
+  while (start < Math.min(previousText.length, nextText.length) && previousText[start] === nextText[start]) start++
+
+  let end = previousText.length
+  while (end > start && end + lengthDelta > start && previousText[end - 1] === nextText[end + lengthDelta - 1]) end--
+
+  const rebased: ComposerSerializedToken[] = []
+  for (const token of tokens) {
+    let textOffset = token.textOffset
+    if (textOffset >= end) textOffset += lengthDelta
+    else if (textOffset + (token.promptText?.length ?? 0) > start) continue
+    rebased.push({ ...token, index: rebased.length, textOffset })
+  }
+  return rebased
+}
+
 /** Clipboard/drag payloads are only readable during their own event, so keep an owned copy. */
 function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
   if (!source) return undefined
@@ -184,8 +209,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     [props.draftTokens, props.text, props.tokens]
   )
 
-  // The fallback cannot rebase token offsets, render the editing header, grow beyond its fixed
-  // two-line box, or represent structural variants, so hand those states to the runtime instead.
+  // Structured drafts need the rich editor to render their tokens and editing controls.
   const needsRuntime =
     Boolean(props.editingState) ||
     Boolean(props.draftTokens?.length) ||
@@ -298,7 +322,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const insertFallbackNewline = (input: HTMLTextAreaElement) => {
     input.setRangeText('\n', input.selectionStart, input.selectionEnd, 'end')
     selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
-    props.onTextChange(input.value, props.draftTokens ? [...props.draftTokens] : undefined)
+    props.onTextChange(input.value, rebaseFallbackDraftTokens(props.text, input.value, props.draftTokens))
   }
 
   const captureTransfer = (kind: 'paste' | 'drop', data: DataTransfer | null) => {
@@ -397,7 +421,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
             }}
             onChange={(event) => {
               updateSelection()
-              props.onTextChange(event.currentTarget.value, props.draftTokens ? [...props.draftTokens] : undefined)
+              const { value } = event.currentTarget
+              props.onTextChange(value, rebaseFallbackDraftTokens(props.text, value, props.draftTokens))
               requestRuntime()
             }}
             onFocus={() => {
@@ -425,7 +450,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               const input = event.currentTarget
               selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
               if (props.editable !== false && input.value !== props.text)
-                props.onTextChange(input.value, props.draftTokens ? [...props.draftTokens] : undefined)
+                props.onTextChange(input.value, rebaseFallbackDraftTokens(props.text, input.value, props.draftTokens))
               setIsComposing(false)
             }}
             onKeyDown={(event) => {
