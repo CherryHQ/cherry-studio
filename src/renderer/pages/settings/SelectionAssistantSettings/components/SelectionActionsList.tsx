@@ -94,9 +94,7 @@ const SelectionActionsList: FC<SelectionActionsListProps> = ({ actionItems, setA
           </div>
         )}
         <ReorderableList
-          className={
-            '[&>[data-index]:focus-visible]:inset-ring-2 [&>[data-index]:focus-visible]:inset-ring-ring'
-          }
+          className={'[&>[data-index]:focus-visible]:inset-ring-2 [&>[data-index]:focus-visible]:inset-ring-ring'}
           items={actionRows}
           getId={getActionRowId}
           onReorder={handleReorderRows}

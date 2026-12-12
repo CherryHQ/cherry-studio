@@ -348,9 +348,7 @@ const McpServersList: FC = () => {
         <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
           {filteredMcpServers.length > 0 ? (
             <Sortable
-              className={
-                '[&>[data-index]:focus-visible]:inset-ring-2 [&>[data-index]:focus-visible]:inset-ring-ring'
-              }
+              className={'[&>[data-index]:focus-visible]:inset-ring-2 [&>[data-index]:focus-visible]:inset-ring-ring'}
               items={filteredMcpServers}
               itemKey="id"
               onSortEnd={onSortEnd}
