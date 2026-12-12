@@ -69,9 +69,10 @@ function statsToFields(s: { mtimeMs: number; birthtimeMs: number }): TreeNodeSta
   return { mtime: s.mtimeMs, birthtime: birth }
 }
 
-async function statQuiet(absPath: string): Promise<TreeNodeStats | undefined> {
+async function statQuiet(absPath: string, excludeDirectories = false): Promise<TreeNodeStats | undefined> {
   try {
     const s = await nodeStat(absPath)
+    if (excludeDirectories && s.isDirectory()) return undefined
     return statsToFields(s)
   } catch {
     return undefined
@@ -365,7 +366,16 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
 
     if (ev.kind === 'change') {
       const existing = this.map.get(evPath)
-      if (!existing) return
+      if (!existing) {
+        if (!passesExtensionFilter(evPath, this.options)) return
+        const pending = Symbol()
+        this.pendingAdds.set(evPath, pending)
+        const stats = await statQuiet(evPath, /* excludeDirectories */ true)
+        if (this.pendingAdds.get(evPath) !== pending) return
+        this.pendingAdds.delete(evPath)
+        if (stats) this.insertNode(evPath, 'file', stats, /* emit */ true)
+        return
+      }
       if (this.options.withStats) {
         const stats = await statQuiet(evPath)
         if (stats) {
