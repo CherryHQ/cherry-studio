@@ -3452,6 +3452,7 @@
   "miniApp.detail.update_unchanged": "Permissions are unchanged.",
   "miniApp.detail.updates_title": "Updates",
   "miniApp.detail.usage": "{{count}} / {{limit}} items · {{bytes}} / {{bytesLimit}}",
+  "miniApp.drag.instructions": "Drag a mini app to reorder it.",
   "miniApp.error.load_failed": "Failed to load app",
   "miniApp.error.not_found": "App not found",
   "miniApp.error.prepare_failed": "Could not prepare this mini app. Close it and try again.",

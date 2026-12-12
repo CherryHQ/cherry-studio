@@ -3452,6 +3452,7 @@
   "miniApp.detail.update_unchanged": "권한이 변경되지 않습니다.",
   "miniApp.detail.updates_title": "업데이트",
   "miniApp.detail.usage": "항목 {{count}} / {{limit}}개 · {{bytes}} / {{bytesLimit}}",
+  "miniApp.drag.instructions": "미니 앱을 드래그하여 순서를 변경하세요.",
   "miniApp.error.load_failed": "앱을 불러오지 못했습니다",
   "miniApp.error.not_found": "앱을 찾지 못했습니다",
   "miniApp.error.prepare_failed": "이 미니 앱을 준비하지 못했습니다. 닫은 후 다시 시도하세요.",

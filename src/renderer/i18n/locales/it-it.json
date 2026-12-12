@@ -3452,6 +3452,7 @@
   "miniApp.detail.update_unchanged": "Le autorizzazioni restano invariate.",
   "miniApp.detail.updates_title": "Aggiornamenti",
   "miniApp.detail.usage": "{{count}} / {{limit}} elementi · {{bytes}} / {{bytesLimit}}",
+  "miniApp.drag.instructions": "Trascina una mini app per cambiarne la posizione.",
   "miniApp.error.load_failed": "Impossibile caricare l'app",
   "miniApp.error.not_found": "App non trovata",
   "miniApp.error.prepare_failed": "Impossibile preparare questa mini app. Chiudila e riprova.",

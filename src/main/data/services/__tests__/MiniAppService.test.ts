@@ -404,6 +404,99 @@ describe('MiniAppService', () => {
       expect(moved.orderKey > anchor.orderKey).toBe(true)
     })
 
+    it.each([
+      {
+        pinnedId: 'pinned-1',
+        enabledId: 'enabled-1',
+        anchor: { position: 'first' } as const,
+        expectedOrder: ['pinned-1', 'enabled-1']
+      },
+      {
+        pinnedId: 'pinned-2',
+        enabledId: 'enabled-2',
+        anchor: { after: 'before-1' } as const,
+        expectedOrder: ['before-1', 'pinned-2', 'enabled-2', 'after-1']
+      }
+    ])(
+      'separates equal orderKeys across enabled and pinned rows so the swapped order survives reload ($pinnedId)',
+      async ({ pinnedId, enabledId, anchor, expectedOrder }) => {
+        if ('after' in anchor) {
+          await seedCustom({ appId: 'before-1', status: 'enabled', orderKey: 'Z0' })
+          await seedCustom({ appId: 'after-1', status: 'enabled', orderKey: 'a1' })
+        }
+        await seedCustom({ appId: enabledId, status: 'enabled', orderKey: 'a0' })
+        await seedCustom({ appId: pinnedId, status: 'pinned', orderKey: 'a0' })
+
+        miniAppService.reorder([{ id: pinnedId, anchor }])
+
+        const apps = miniAppService.list()
+        const enabled = apps.filter((app) => app.status === 'enabled')
+        const pinned = apps.filter((app) => app.status === 'pinned')
+        const pinnedRow = pinned.find((app) => app.appId === pinnedId)!
+        const enabledRow = enabled.find((app) => app.appId === enabledId)!
+        expect(pinnedRow.orderKey < enabledRow.orderKey).toBe(true)
+        if ('after' in anchor) {
+          const beforeRow = enabled.find((app) => app.appId === 'before-1')!
+          expect(beforeRow.orderKey < pinnedRow.orderKey).toBe(true)
+        }
+
+        const visible = [...enabled, ...pinned].sort((a, b) =>
+          a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0
+        )
+        expect(visible.map((app) => app.appId)).toEqual(expectedOrder)
+      }
+    )
+
+    it('persists a batch that splits an equal-key tie between enabled and pinned rows through a fresh read', async () => {
+      function readVisibleOrder() {
+        const apps = miniAppService.list()
+        const enabled = apps.filter((app) => app.status === 'enabled')
+        const pinned = apps.filter((app) => app.status === 'pinned')
+        return [...enabled, ...pinned].sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0))
+      }
+
+      await seedCustom({ appId: 'enabled-1', status: 'enabled', orderKey: 'a3' })
+      await seedCustom({ appId: 'pinned-1', status: 'pinned', orderKey: 'a3' })
+      await seedCustom({ appId: 'extra-1', status: 'enabled', orderKey: 'a4' })
+
+      miniAppService.reorder([
+        { id: 'extra-1', anchor: { after: 'enabled-1' } },
+        { id: 'pinned-1', anchor: { after: 'extra-1' } }
+      ])
+
+      const firstRead = readVisibleOrder()
+      const firstEnabled = firstRead.find((app) => app.appId === 'enabled-1')!
+      const firstExtra = firstRead.find((app) => app.appId === 'extra-1')!
+      const firstPinned = firstRead.find((app) => app.appId === 'pinned-1')!
+      expect(firstEnabled.orderKey < firstExtra.orderKey).toBe(true)
+      expect(firstExtra.orderKey < firstPinned.orderKey).toBe(true)
+      expect(firstRead.map((app) => app.appId)).toEqual(['enabled-1', 'extra-1', 'pinned-1'])
+
+      await dbh.db.delete(miniAppTable)
+      await seedCustom({ appId: 'a-1', status: 'enabled', orderKey: 'a1' })
+      await seedCustom({ appId: 'extra-2', status: 'enabled', orderKey: 'a2' })
+      await seedCustom({ appId: 'y-1', status: 'enabled', orderKey: 'a2V' })
+      await seedCustom({ appId: 'enabled-2', status: 'enabled', orderKey: 'a3' })
+      await seedCustom({ appId: 'pinned-2', status: 'pinned', orderKey: 'a3' })
+
+      miniAppService.reorder([
+        { id: 'extra-2', anchor: { after: 'enabled-2' } },
+        { id: 'pinned-2', anchor: { after: 'extra-2' } }
+      ])
+
+      const secondRead = readVisibleOrder()
+      const aRow = secondRead.find((app) => app.appId === 'a-1')!
+      const yRow = secondRead.find((app) => app.appId === 'y-1')!
+      const enabledRow = secondRead.find((app) => app.appId === 'enabled-2')!
+      const extraRow = secondRead.find((app) => app.appId === 'extra-2')!
+      const pinnedRow = secondRead.find((app) => app.appId === 'pinned-2')!
+      expect(aRow.orderKey < yRow.orderKey).toBe(true)
+      expect(yRow.orderKey < enabledRow.orderKey).toBe(true)
+      expect(enabledRow.orderKey < extraRow.orderKey).toBe(true)
+      expect(extraRow.orderKey < pinnedRow.orderKey).toBe(true)
+      expect(secondRead.map((app) => app.appId)).toEqual(['a-1', 'y-1', 'enabled-2', 'extra-2', 'pinned-2'])
+    })
+
     it('should throw NOT_FOUND for non-existent app IDs', async () => {
       let err: unknown
       try {
