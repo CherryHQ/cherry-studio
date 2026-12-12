@@ -135,4 +135,78 @@ describe('locked conversation workspace', () => {
     await userEvent.click(avatar)
     expect(openProfile).toHaveBeenCalledOnce()
   })
+
+  it('renders SelectedModelsTrigger and handles restore when multi-fork handlers are wired', async () => {
+    const user = userEvent.setup()
+    const onMultiForkModelsChange = vi.fn()
+    const onMultiForkSelectModeChange = vi.fn()
+    const onMultiForkRestore = vi.fn()
+    const baseModel = {
+      id: 'openai::gpt-5' as const,
+      providerId: 'openai',
+      apiModelId: 'gpt-5',
+      name: 'GPT-5',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    const extraModel = {
+      ...baseModel,
+      id: 'anthropic::claude-sonnet' as const,
+      providerId: 'anthropic',
+      apiModelId: 'claude-sonnet',
+      name: 'Claude Sonnet'
+    }
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AgentConversationControls
+          agent={{
+            id: 'agent-1',
+            name: 'Researcher',
+            type: 'pi-durable',
+            model: baseModel.id,
+            modelName: baseModel.name,
+            orderKey: 'a0',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z'
+          }}
+          model={baseModel}
+          providers={[]}
+          multiForkModels={[baseModel, extraModel]}
+          multiForkSelectMode
+          workspace={workspace}
+          workspaceId={workspace.id}
+          selectAgentLabel="Select agent"
+          selectModelLabel="Select model"
+          selectWorkspaceLabel="Select workspace"
+          shouldAutoSelectCreatedAgent={false}
+          side="bottom"
+          agentTriggerMode="edit"
+          canChangeModel
+          onAgentChange={vi.fn()}
+          onModelSelect={vi.fn()}
+          onMultiForkModelsChange={onMultiForkModelsChange}
+          onMultiForkSelectModeChange={onMultiForkSelectModeChange}
+          onMultiForkRestore={onMultiForkRestore}
+        />
+      </SWRConfig>
+    )
+
+    const trigger = screen.getByRole('button', { name: /Selected models/i })
+    expect(screen.getByTestId('selected-models-trigger-icons')).toBeInTheDocument()
+
+    await user.hover(trigger)
+    expect(await screen.findByTestId('selected-model-row-openai::gpt-5')).toHaveTextContent('GPT-5')
+    expect(screen.getByTestId('selected-model-row-anthropic::claude-sonnet')).toHaveTextContent('Claude Sonnet')
+
+    const restoreButton = await screen.findByRole('button', {
+      name: new RegExp(i18n.t('models.selection.restore_default'))
+    })
+    await user.click(restoreButton)
+
+    expect(onMultiForkSelectModeChange).toHaveBeenCalledWith(false)
+    expect(onMultiForkRestore).toHaveBeenCalledOnce()
+  })
 })

@@ -38,12 +38,15 @@ import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalo
 import { useCache, useSharedCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
+import { useAgentSessionMultiForkRuns } from '@renderer/hooks/agent/useAgentSessionMultiForkRuns'
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
 import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
+import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import type { Citation } from '@renderer/types/message'
@@ -57,6 +60,7 @@ import { getLocalRuntimeCapabilities } from '@shared/ai/localAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 import AgentChatMain from './AgentChatMain'
 import AgentComposerSlot from './AgentComposerSlot'
@@ -69,6 +73,7 @@ import {
   useAgentRightPaneActions
 } from './components/AgentRightPane'
 import { ConversationModeSwitch } from './components/ConversationModeSwitch'
+import { MultiModelForkPanel } from './components/MultiModelForkPanel'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
 import type { AgentConversationMode } from './routeSearch'
 import type { CreateAgentSessionDefaults } from './types'
@@ -77,6 +82,7 @@ import type { AgentConversationBootstrap } from './useAgentConversationBootstrap
 
 const EMPTY_MESSAGES: CherryUIMessage[] = []
 const EMPTY_PARTS: Record<string, CherryMessagePart[]> = {}
+const EMPTY_PROVIDERS: Provider[] = []
 const logger = loggerService.withContext('AgentChat')
 
 function AgentPermissionRequestComposer(props: PermissionRequestComposerProps) {
@@ -169,6 +175,7 @@ interface AgentChatProps {
   composerLaunchOptions?: AgentComposerLaunchOptions
   conversationMode?: AgentConversationMode
   onConversationModeChange?: (mode: AgentConversationMode) => void
+  onOpenForkedSession?: (sessionId: string, sourceSessionId: string) => void
 }
 
 interface AgentChatLayoutProps {
@@ -240,7 +247,8 @@ const AgentChat = ({
   sessionPaneUserOpenIntentSeq,
   composerLaunchOptions,
   conversationMode,
-  onConversationModeChange
+  onConversationModeChange,
+  onOpenForkedSession
 }: AgentChatProps) => {
   const { t } = useTranslation()
   const [messageStyle] = usePreference('chat.message.style')
@@ -255,6 +263,8 @@ const AgentChat = ({
   const [modelSwitchConfirmOpen, setModelSwitchConfirmOpen] = useState(false)
   const [skipModelSwitchConfirmation, setSkipModelSwitchConfirmation] = useState(false)
   const [sessionAgentChanging, setSessionAgentChanging] = useState(false)
+  const [multiForkModels, setMultiForkModels] = useState<Model[]>([])
+  const [multiForkSelectMode, setMultiForkSelectMode] = useState(false)
 
   const sessionSnapshot = conversationBootstrap.session
   const visibleAgentId = sessionSnapshot?.agentId ?? null
@@ -283,6 +293,8 @@ const AgentChat = ({
   const isActiveAgentLoading = conversationBootstrap.resources.agentLoading
   const activeModel = conversationBootstrap.resources.model
   const isActiveModelLoading = conversationBootstrap.resources.modelLoading
+  const { providers: rawProviders } = useProviders()
+  const providers = Array.isArray(rawProviders) ? rawProviders : EMPTY_PROVIDERS
   const { updateSession } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
   const agentModelFilter = useAgentModelFilter(activeAgent?.type)
@@ -300,6 +312,15 @@ const AgentChat = ({
   useEffect(() => {
     setCitationPanelState(null)
   }, [currentSessionId])
+
+  const clearMultiForkModels = useCallback(() => {
+    setMultiForkModels([])
+    setMultiForkSelectMode(false)
+  }, [])
+
+  useEffect(() => {
+    clearMultiForkModels()
+  }, [activeAgent?.id, activeAgent?.type, clearMultiForkModels, currentSessionId])
 
   const handleOpenCitationsPanel = useCallback(
     ({ citations }: { citations: Citation[] }) => {
@@ -563,6 +584,12 @@ const AgentChat = ({
               onModelSelect={(model) => handleAgentModelChange(model, true)}
               onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
               modelFilter={agentModelFilter}
+              providers={providers}
+              multiForkModels={activeAgent.type !== 'local' ? multiForkModels : undefined}
+              multiForkSelectMode={activeAgent.type !== 'local' ? multiForkSelectMode : false}
+              onMultiForkModelsChange={activeAgent.type !== 'local' ? setMultiForkModels : undefined}
+              onMultiForkSelectModeChange={activeAgent.type !== 'local' ? setMultiForkSelectMode : undefined}
+              onMultiForkRestore={activeAgent.type !== 'local' ? clearMultiForkModels : undefined}
               onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
             />
           ) : undefined
@@ -604,6 +631,9 @@ const AgentChat = ({
         onStartNewTaskConversation={onStartNewTaskConversation}
         composerLaunchOptions={composerLaunchOptions}
         openDiagnosticReport={canReviewDiagnosticReport ? openDiagnosticReport : undefined}
+        multiForkModels={multiForkModels}
+        onClearMultiForkModels={clearMultiForkModels}
+        onOpenForkedSession={onOpenForkedSession}
       />
     )
   }
@@ -712,6 +742,9 @@ interface AgentChatSessionCenterProps {
   onStartNewTaskConversation?: (agentId: string) => void
   composerLaunchOptions?: AgentComposerLaunchOptions
   openDiagnosticReport?: (description?: string) => void
+  multiForkModels: readonly Model[]
+  onClearMultiForkModels: () => void
+  onOpenForkedSession?: (sessionId: string, sourceSessionId: string) => void
 }
 
 const AgentChatSessionCenter = ({
@@ -733,7 +766,10 @@ const AgentChatSessionCenter = ({
   onCreateEmptySession,
   onStartNewTaskConversation,
   composerLaunchOptions,
-  openDiagnosticReport
+  openDiagnosticReport,
+  multiForkModels,
+  onClearMultiForkModels,
+  onOpenForkedSession
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
@@ -747,6 +783,38 @@ const AgentChatSessionCenter = ({
   const sessionId = session.id
   const workspacePath = session.workspace?.path
   const { sendMessage } = runtime
+  const supportsMultiFork = activeAgent?.type !== 'local' && !historyOnly
+  const {
+    runs: multiForkRuns,
+    startRun,
+    cancelBranch,
+    cancelRun,
+    dismissRun
+  } = useAgentSessionMultiForkRuns(sessionId, { enabled: supportsMultiFork })
+  const handleSendMessage = useCallback<AgentChatRuntimeState['sendMessage']>(
+    async (message, options) => {
+      const body = options?.body
+      const userParts = body?.userMessageParts
+      if (supportsMultiFork && multiForkModels.length >= 2 && !runtime.editing && body && userParts?.length) {
+        try {
+          await startRun({
+            models: multiForkModels.map((model) => model.id),
+            userParts,
+            reasoningEffort: body.reasoningEffort,
+            serviceTier: body.serviceTier,
+            ...(body.fastMode ? { fastMode: true } : {})
+          })
+          onClearMultiForkModels()
+          return true
+        } catch (error) {
+          toast.errorFromException(error)
+          return false
+        }
+      }
+      return sendMessage(message, options)
+    },
+    [multiForkModels, onClearMultiForkModels, runtime.editing, sendMessage, startRun, supportsMultiFork]
+  )
   const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   const usesSessionLease = localRuntime?.enabled === true && localCapabilities?.requiresActiveSessionLease === true
   const canActivateRuntime =
@@ -779,6 +847,15 @@ const AgentChatSessionCenter = ({
   const composer = (
     <div className="flex w-full flex-col">
       {!isMultiSelectMode && <AgentTaskProgressCapsule />}
+      {!isMultiSelectMode && supportsMultiFork && multiForkRuns.length > 0 && (
+        <MultiModelForkPanel
+          runs={multiForkRuns}
+          onCancelBranch={cancelBranch}
+          onCancelRun={cancelRun}
+          onDismissRun={dismissRun}
+          onOpenSession={onOpenForkedSession}
+        />
+      )}
       {checkingRestore ? (
         <p className="px-4 py-3 text-center text-sm text-muted-foreground" role="status">
           {t('common.loading')}
@@ -806,7 +883,7 @@ const AgentChatSessionCenter = ({
           isMultiSelectMode={isMultiSelectMode}
           session={session}
           sessionId={runtime.sessionId}
-          sendMessage={runtime.sendMessage}
+          sendMessage={handleSendMessage}
           stop={runtime.stop}
           isStreaming={runtime.isPending}
           messages={runtime.uiMessages}

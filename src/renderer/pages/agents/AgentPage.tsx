@@ -1239,6 +1239,12 @@ const AgentPage = () => {
         )
       }
     : null
+  const handleOpenForkedSession = useCallback(
+    (sessionId: string, sourceSessionId: string) => {
+      void navigate({ to: '/app/agents', search: { sessionId, forkReturnSessionId: sourceSessionId } })
+    },
+    [navigate]
+  )
   const centerSurface = historyRecordsCenter ?? resourceCenter
 
   return (
@@ -1288,6 +1294,7 @@ const AgentPage = () => {
             composerLaunchOptions={composerLaunchOptions}
             conversationMode={conversationMode}
             onConversationModeChange={handleConversationModeChange}
+            onOpenForkedSession={handleOpenForkedSession}
           />
         </div>
         <AgentCreateDialog
