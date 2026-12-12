@@ -3845,6 +3845,51 @@ describe('AgentSessionMessageService', () => {
     expect(result.items[0].snippet).toContain('unique needle')
   })
 
+  describe('session message search with HTML comments', () => {
+    function seedAssistantMessageWithComment(text: string) {
+      insertAgentSessionMessages(dbh.db, {
+        parentId: seedSessionRoot(dbh.db, SESSION_ID),
+        id: ASSISTANT_MESSAGE_ID,
+        sessionId: SESSION_ID,
+        role: 'assistant',
+        data: { parts: [{ type: 'text', text }] },
+        status: 'success',
+        createdAt: 300,
+        updatedAt: 300
+      })
+    }
+
+    it('excludes terms inside session message HTML comments', () => {
+      seedAssistantMessageWithComment(
+        '<!-- progress > 0 and score < 100 and hiddenTerm > 10 -->\n\nPublic status is ready.'
+      )
+
+      expect(agentSessionMessageService.search({ q: 'hiddenTerm' }).items).toEqual([])
+    })
+
+    it('excludes accented comment terms and omits the comment from adjacent session snippets', () => {
+      seedAssistantMessageWithComment('<!-- progress > 0 and Équipe > 10 -->\nPublic session ready.')
+
+      expect.soft(agentSessionMessageService.search({ q: 'Équipe' }).items).toEqual([])
+      const { items } = agentSessionMessageService.search({ q: 'session ready' })
+      expect(items.map((item) => item.messageId)).toEqual([ASSISTANT_MESSAGE_ID])
+      expect(items[0].snippet).toContain('Public session ready.')
+      expect.soft(items[0].snippet).not.toContain('-->')
+      expect.soft(items[0].snippet).not.toContain('Équipe')
+    })
+
+    it('finds visible session prose after an inline code opener and excludes the later HTML comment', () => {
+      seedAssistantMessageWithComment(
+        'Write `<!--` when x > 0. Public session inline ready. <!-- progress > 0 and hiddenSessionInline > 10 -->'
+      )
+
+      const { items } = agentSessionMessageService.search({ q: 'session inline ready' })
+      expect(items.map((item) => item.messageId)).toEqual([ASSISTANT_MESSAGE_ID])
+      expect.soft(items[0].snippet).not.toContain('-->')
+      expect.soft(agentSessionMessageService.search({ q: 'hiddenSessionInline' }).items).toEqual([])
+    })
+  })
+
   it.each(['équipe', 'é', 'İstanbul', 'ΟΣ', 'თბილისი'])('finds Unicode text in a session message for %s', (q) => {
     const text = 'Équipe produit · İstanbul · ΚΟΣΜΟΣ · ᲗᲑᲘᲚᲘᲡᲘ'
     agentSessionMessageService.saveMessage({
