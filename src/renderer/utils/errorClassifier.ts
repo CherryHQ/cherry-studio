@@ -2,7 +2,12 @@ import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
-import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+import {
+  classifyErrorCategory,
+  type ErrorCategory,
+  extractProviderRequestStatus,
+  isErrorCategory
+} from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
 
@@ -102,6 +107,13 @@ function readStructuredStatus(value: unknown): number | undefined {
   const status = record.statusCode ?? record.status
   const parsed = typeof status === 'number' ? status : typeof status === 'string' ? parseInt(status, 10) : undefined
   return typeof parsed === 'number' && !Number.isNaN(parsed) ? parsed : undefined
+}
+
+// A completed provider HTTP 400 rejection can quote a downstream connection reset (#27372).
+function isProviderBadRequest(error: SerializedError): boolean {
+  const status = readStructuredStatus(error)
+  if (status !== undefined) return status === 400
+  return typeof error.message === 'string' && extractProviderRequestStatus(error.message) === 400
 }
 
 /**
@@ -290,9 +302,12 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
 
+  const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory =>
+    category === 'stream' && isProviderBadRequest(source) ? 'bad_request' : category
+
   const errorBag = error as Record<string, unknown>
   if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
-    return classify(errorBag.providerErrorCategory)
+    return classify(resolveProviderCategory(errorBag.providerErrorCategory))
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
@@ -313,11 +328,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
-  const category = classifyErrorCategory({
-    text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
-    status: numStatus,
-    finishReason: String(errorBag.finishReason ?? '')
-  })
+  const category = resolveProviderCategory(
+    classifyErrorCategory({
+      text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
+      status: numStatus,
+      finishReason: String(errorBag.finishReason ?? '')
+    })
+  )
   if (
     isSerializedAiSdkRetryError(error) &&
     readStructuredStatus(error) === undefined &&
@@ -329,7 +346,8 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         ? terminal.providerErrorCategory
         : undefined
     // A retry wrapper's copied prose cannot override its terminal attempt's normalized identity.
-    if (isErrorCategory(terminalCategory) && terminalCategory !== 'unknown') return classify(terminalCategory)
+    if (isErrorCategory(terminalCategory) && terminalCategory !== 'unknown')
+      return classify(resolveProviderCategory(terminalCategory, terminal as SerializedError))
   }
   if (category !== 'unknown' && category !== 'bad_request') return classify(category)
 

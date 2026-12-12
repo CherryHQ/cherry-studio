@@ -1233,6 +1233,80 @@ required service tier.`
     }
   )
 
+  describe('image-fetch provider failures (#27372)', () => {
+    const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'
+    const streamDetail = `400: ${imageDetail}`
+    const streamError = { name: null, message: streamDetail, stack: null, streamStage: 'response-stream' } as const
+    const badRequestTitle = enUS['error.diagnosis.bad_request']
+    const streamTitle = enUS['error.diagnosis.stream']
+
+    beforeEach(() => {
+      for (const key of [
+        'error.diagnosis.bad_request',
+        'error.diagnosis.stream',
+        'error.diagnosis.auth',
+        'error.diagnosis.rate_limit'
+      ] as const) {
+        mocks.translations.set(key, enUS[key])
+      }
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    })
+
+    it.each([
+      ['status-less mid-stream throw', streamError, false],
+      [
+        'serialized HTTP 400',
+        serializeError(
+          new APICallError({
+            message: 'Bad Request',
+            statusCode: 400,
+            responseBody: JSON.stringify({ error: { message: imageDetail } }),
+            url: 'https://gateway.example.com/v1/chat/completions',
+            requestBodyValues: {}
+          })
+        ),
+        true
+      ]
+    ] as const)('shows provider request failure for a %s', async (_label, error, serialized) => {
+      const openErrorDetail = vi.fn<NonNullable<MessageListActions['openErrorDetail']>>()
+      mocks.actions = { openErrorDetail }
+      if (serialized) expect(error).toMatchObject({ providerErrorCategory: 'stream' })
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      const title = screen.getByText((text) => text === badRequestTitle || text === streamTitle)
+      expect(title.textContent).toBe(badRequestTitle)
+      expect(title).toBeVisible()
+      expect(screen.queryByText(streamTitle)).not.toBeInTheDocument()
+      expect(screen.getByText(imageDetail, { exact: false })).toBeVisible()
+
+      if (!serialized) {
+        await userEvent.setup().click(title)
+        const openedError = openErrorDetail.mock.calls[0]?.[0].error
+        expect(openedError).toBe(error)
+        expect(openedError?.message).toBe(streamDetail)
+      }
+    })
+
+    it.each([
+      [
+        'nested HTTP 401',
+        { ...streamError, message: '400: Could not download supplied image: returned HTTP 401 Unauthorized' },
+        enUS['error.diagnosis.auth']
+      ],
+      [
+        'nested HTTP 429',
+        { ...streamError, message: '400: The supplied image URL returned HTTP 429 Too Many Requests' },
+        enUS['error.diagnosis.rate_limit']
+      ],
+      ['transport reset', { ...streamError, message: 'Upstream streaming connection reset by peer' }, streamTitle],
+      ['structured HTTP 200', { ...streamError, name: 'StreamError', statusCode: 200 }, streamTitle]
+    ] as const)('keeps the diagnosis for %s', (_label, error, title) => {
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+      expect(screen.getByText(title)).toBeVisible()
+    })
+  })
+
   describe.each([
     ['en-US', enUS],
     ['zh-CN', zhCN]

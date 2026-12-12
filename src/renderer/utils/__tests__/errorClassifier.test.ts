@@ -56,6 +56,83 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  describe('image-fetch provider failures (#27372)', () => {
+    const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'
+    const streamDetail = `400: ${imageDetail}`
+    const streamError = makeError({ name: null, message: streamDetail, streamStage: 'response-stream' })
+    const apiError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: imageDetail } }),
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+
+    it.each([
+      ['status-less mid-stream throw', streamError, undefined],
+      ['serialized HTTP 400', apiError, apiError],
+      ['retry wrapping HTTP 400', makeCopiedRetry(imageDetail, [apiError]), apiError]
+    ] as const)('classifies %s as a provider request failure', (_label, error, attempt) => {
+      if (attempt) expect(attempt).toMatchObject({ providerErrorCategory: 'stream' })
+
+      expect(classifyError(error, 'openai')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.bad_request',
+        navTarget: '/settings/provider?id=openai'
+      })
+    })
+
+    it.each([
+      [
+        'nested HTTP 401',
+        { ...streamError, message: '400: Could not download supplied image: returned HTTP 401 Unauthorized' },
+        'auth'
+      ],
+      [
+        'nested HTTP 429',
+        { ...streamError, message: '400: The supplied image URL returned HTTP 429 Too Many Requests' },
+        'rate_limit'
+      ],
+      ['structured HTTP 401', { ...streamError, statusCode: 401 }, 'auth'],
+      ['structured HTTP 429', { ...streamError, statusCode: 429 }, 'rate_limit']
+    ] as const)('keeps the diagnosis for %s', (_label, error, category) => {
+      expect(classifyError(error, 'openai')).toEqual({
+        category,
+        i18nKey: `error.diagnosis.${category}`,
+        navTarget: '/settings/provider?id=openai'
+      })
+    })
+
+    it.each([
+      ['transport reset', { ...streamError, message: 'Upstream streaming connection reset by peer' }],
+      ['structured HTTP 200', { ...streamError, name: 'StreamError', statusCode: 200 }],
+      ['unanchored error code', { ...streamError, message: 'read ECONNRESET while logging invalid_request_error' }],
+      [
+        'status-less API call with a body-only 400 marker',
+        makeApiCallAttempt({
+          message: 'Cannot connect to API: ECONNRESET',
+          responseBody: '{"error":{"message":"400: nested"}}'
+        })
+      ],
+      [
+        'Claude Code process exit',
+        makeError({
+          name: 'ClaudeCodeProcessExitError',
+          message: '400: connection reset',
+          claudeCodeExitCategory: 'stream'
+        })
+      ]
+    ] as const)('keeps the stream diagnosis for %s', (_label, error) => {
+      expect(classifyError(error, 'openai')).toEqual({
+        category: 'stream',
+        i18nKey: 'error.diagnosis.stream',
+        navTarget: null
+      })
+    })
+  })
+
   it.each([
     'Response: content-type json, empty body, 0 bytes, request-id absent, server nginx.',
     'Response: content-type json, body is JSON but not a Message, 107 bytes, request-id absent.'
