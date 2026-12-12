@@ -606,6 +606,8 @@
   "agent.toolPermission.decisionDenied": "Rechazado",
   "agent.toolPermission.error.sendFailed": "No se pudo enviar tu decisión. Por favor, inténtalo de nuevo.",
   "agent.toolPermission.inputPreview": "Vista previa de entrada de herramienta",
+  "agent.toolPermission.knowledge.destinations": "Carpetas de destino de la base de conocimientos",
+  "agent.toolPermission.knowledge.root": "Raíz de la base de conocimientos",
   "agent.toolPermission.pendingBadge": "Pendiente",
   "agent.toolPermission.reasonLabel": "Motivo del rechazo (opcional)",
   "agent.toolPermission.reasonPlaceholder": "Indica al Agente qué debe hacer en su lugar",

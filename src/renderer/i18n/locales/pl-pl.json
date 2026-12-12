@@ -620,6 +620,8 @@
   "agent.toolPermission.decisionDenied": "Odrzucono",
   "agent.toolPermission.error.sendFailed": "Nie udało się przesłać Twojej decyzji. Spróbuj ponownie.",
   "agent.toolPermission.inputPreview": "Podgląd danych wejściowych narzędzia",
+  "agent.toolPermission.knowledge.destinations": "Foldery docelowe bazy wiedzy",
+  "agent.toolPermission.knowledge.root": "Katalog główny bazy wiedzy",
   "agent.toolPermission.pendingBadge": "Oczekuje",
   "agent.toolPermission.reasonLabel": "Powód odrzucenia (opcjonalnie)",
   "agent.toolPermission.reasonPlaceholder": "Poinformuj agenta, co ma zrobić zamiast tego",

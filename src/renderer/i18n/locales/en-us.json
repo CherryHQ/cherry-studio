@@ -606,6 +606,8 @@
   "agent.toolPermission.decisionDenied": "Denied",
   "agent.toolPermission.error.sendFailed": "Failed to send your decision. Please try again.",
   "agent.toolPermission.inputPreview": "Tool input preview",
+  "agent.toolPermission.knowledge.destinations": "Knowledge base destinations",
+  "agent.toolPermission.knowledge.root": "Knowledge base root",
   "agent.toolPermission.pendingBadge": "Pending",
   "agent.toolPermission.reasonLabel": "Reason for rejection (optional)",
   "agent.toolPermission.reasonPlaceholder": "Tell the Agent what to do instead",

@@ -606,6 +606,8 @@
   "agent.toolPermission.decisionDenied": "Abgelehnt",
   "agent.toolPermission.error.sendFailed": "Ihre Entscheidung konnte nicht gesendet werden. Bitte versuchen Sie es erneut.",
   "agent.toolPermission.inputPreview": "Vorschau der Werkzeugeingabe",
+  "agent.toolPermission.knowledge.destinations": "Zielordner der Wissensdatenbank",
+  "agent.toolPermission.knowledge.root": "Stammordner der Wissensdatenbank",
   "agent.toolPermission.pendingBadge": "Ausstehend",
   "agent.toolPermission.reasonLabel": "Grund für die Ablehnung (optional)",
   "agent.toolPermission.reasonPlaceholder": "Teilen Sie dem Agent mit, was er stattdessen tun soll",

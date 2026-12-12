@@ -606,6 +606,8 @@
   "agent.toolPermission.decisionDenied": "Zamítnuto",
   "agent.toolPermission.error.sendFailed": "Rozhodnutí se nepodařilo odeslat. Zkuste to prosím znovu.",
   "agent.toolPermission.inputPreview": "Náhled vstupu nástroje",
+  "agent.toolPermission.knowledge.destinations": "Cílové složky znalostní báze",
+  "agent.toolPermission.knowledge.root": "Kořen znalostní báze",
   "agent.toolPermission.pendingBadge": "Čeká",
   "agent.toolPermission.reasonLabel": "Důvod zamítnutí (volitelné)",
   "agent.toolPermission.reasonPlaceholder": "Řekněte agentovi, co má místo toho udělat",

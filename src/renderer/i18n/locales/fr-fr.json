@@ -606,6 +606,8 @@
   "agent.toolPermission.decisionDenied": "Refusé",
   "agent.toolPermission.error.sendFailed": "Échec de l'envoi de votre décision. Veuillez réessayer.",
   "agent.toolPermission.inputPreview": "Aperçu de l'entrée de l'outil",
+  "agent.toolPermission.knowledge.destinations": "Dossiers de destination de la base de connaissances",
+  "agent.toolPermission.knowledge.root": "Racine de la base de connaissances",
   "agent.toolPermission.pendingBadge": "En attente",
   "agent.toolPermission.reasonLabel": "Motif du refus (facultatif)",
   "agent.toolPermission.reasonPlaceholder": "Indiquez à l’Agent quoi faire à la place",
