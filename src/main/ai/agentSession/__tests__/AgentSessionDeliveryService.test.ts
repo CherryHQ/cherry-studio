@@ -171,6 +171,7 @@ const runtime = {
   isSessionBusy: mocks.runtimeBusy,
   isSessionBusyForHeadless: mocks.runtimeBusy,
   isSessionBusyForArchive: mocks.runtimeBusy,
+  stopBackgroundWork: async () => {},
   closeSession: mocks.closeSession,
   closeSessionForArchive: mocks.closeSession,
   prepareBranch: mocks.prepareBranch,

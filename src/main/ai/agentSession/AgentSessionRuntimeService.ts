@@ -651,7 +651,9 @@ export class AgentSessionRuntimeService extends BaseService {
         !this.isWriteQuiesced &&
         !this.blockedRecovery.has(sessionId) &&
         (!scope?.deliveryInputId ||
-          (!this.isSessionBusyForArchive(sessionId) &&
+          (!Iterator.from(this.allEntries()).some(
+            (entry) => entry.sessionId === sessionId && this.entryCanWrite(entry)
+          ) &&
             !application.get('AiStreamManager').hasUnsettledTopicWork(buildAgentSessionTopicId(sessionId)))) &&
         !this.forks.edits.has(sessionId) &&
         !this.entryForTurn(sessionId, (turn) => turn.runId === runId),
@@ -2146,18 +2148,39 @@ export class AgentSessionRuntimeService extends BaseService {
     return !!this.entries.get(sessionId)?.slashCommandRequestId
   }
 
+  /** Background work alone does not hold the session: deleting or archiving stops it first. */
   isSessionBusyForArchive(sessionId: string): boolean {
     if (this.forks.edits.has(sessionId)) return true
-    return Iterator.from(this.allEntries()).some((entry) => entry.sessionId === sessionId && this.entryCanWrite(entry))
+    return Iterator.from(this.allEntries()).some((entry) => entry.sessionId === sessionId && this.entryIsBusy(entry))
+  }
+
+  /**
+   * Stop the session's background tasks, then close its connections and wait for the close. Stopping
+   * first lets the runtime end each task as stopped instead of losing it with the process.
+   */
+  async stopBackgroundWork(sessionId: string): Promise<void> {
+    const entries = [...this.allEntries()].filter(
+      (entry) => entry.sessionId === sessionId && hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
+    )
+    if (entries.length === 0) return
+    const tasks = application.get('CacheService').getShared(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(sessionId)) ?? []
+    for (const entry of entries) {
+      const connection = this.currentConnection(entry)
+      for (const task of connection?.stopTask ? tasks : []) {
+        await connection!.stopTask!(task.id).catch((error) =>
+          logger.warn('Failed to stop a background task before closing', { sessionId, taskId: task.id, error })
+        )
+      }
+    }
+    await this.closeSessionForArchive(sessionId)
+  }
+
+  private entryIsBusy(entry: AgentSessionRuntimeEntry): boolean {
+    return !!entry.closing || !!entry.slashCommandRequestId || isAgentSessionRuntimeBusy(entry.runtimeState)
   }
 
   private entryCanWrite(entry: AgentSessionRuntimeEntry): boolean {
-    return (
-      !!entry.closing ||
-      !!entry.slashCommandRequestId ||
-      isAgentSessionRuntimeBusy(entry.runtimeState) ||
-      hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
-    )
+    return this.entryIsBusy(entry) || hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
   }
 
   /** Turn-local notification authority. Undefined lets the resolver use the linked source channel. */

@@ -146,7 +146,8 @@ export const defaultServiceInstances = {
     closeIdleSessions: vi.fn(async () => true),
     listClaimedResumeTokens: vi.fn(() => new Set<string>()),
     assertSessionEditable: vi.fn(),
-    closeSessionForArchive: vi.fn(async () => {})
+    closeSessionForArchive: vi.fn(async () => {}),
+    stopBackgroundWork: vi.fn(async () => {})
   },
   ComposerFollowupQueueService: { hasQueuedItemsForSession: vi.fn(() => false) },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },

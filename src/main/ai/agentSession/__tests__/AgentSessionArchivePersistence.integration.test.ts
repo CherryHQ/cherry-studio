@@ -28,6 +28,7 @@ vi.mock('@application', async () => {
       recoverSessionForks: vi.fn().mockResolvedValue(undefined),
       isSessionBusy: mocks.isSessionBusy,
       isSessionBusyForArchive: mocks.isSessionBusy,
+      stopBackgroundWork: async () => {},
       closeSession: mocks.closeSession
     }
   } as Parameters<typeof mockApplicationFactory>[0])

@@ -3592,7 +3592,8 @@ describe('AgentSessionRuntimeService', () => {
 
       ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
       expect(service.isSessionBusy('session-1')).toBe(false)
-      expect(service.isSessionBusyForArchive('session-1')).toBe(true)
+      // Background work alone does not hold the session: deleting or archiving stops it first.
+      expect(service.isSessionBusyForArchive('session-1')).toBe(false)
       expect(service.inspect('session-1')).toBeDefined()
       expect(entry.runtimeState.execution.kind).not.toBe('autonomous-turn')
 
@@ -3602,7 +3603,6 @@ describe('AgentSessionRuntimeService', () => {
 
       ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: false })
       expect(service.isSessionBusy('session-1')).toBe(false)
-      expect(service.isSessionBusyForArchive('session-1')).toBe(false)
       expect(entry.runtimeState.execution.kind).not.toBe('autonomous-turn')
       void service.closeSession('session-1')
       expect(service.inspect('session-1')).toBeUndefined()

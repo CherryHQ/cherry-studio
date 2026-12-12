@@ -3,6 +3,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 
+import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -28,6 +29,7 @@ import type { MessageSnapshot } from '@shared/data/types/message'
 import { IpcChannel } from '@shared/IpcChannel'
 import { AsyncEventQueue } from '@shared/utils/async'
 
+import { AgentLifecycleService } from '../../agents/AgentLifecycleService'
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
 
 const dbh = setupTestDatabase()
@@ -83,6 +85,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
   const starts: StartRuntimeTurnInput[] = []
   const failures: unknown[] = []
   const sent: string[] = []
+  const teardown: string[] = []
   const closeGate = Promise.withResolvers<void>()
   let blockClose = false
   let blockTrace = false
@@ -141,7 +144,12 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
           await traceGate.promise
         }
       },
+      stopTask: async (taskId) => {
+        teardown.push(`stop ${taskId}`)
+        return true
+      },
       close: async () => {
+        teardown.push('close')
         if (blockClose) await closeGate.promise
         queue.close()
       },
@@ -286,6 +294,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
     starts,
     failures,
     sent,
+    teardown,
     open,
     openB,
     closeGate,
@@ -748,6 +757,34 @@ it('starts a message sent after a model switch at once on the connection backgro
     messageSnapshot: { model: snapshot.model }
   })
   expect(f.failures).toEqual([])
+})
+
+it('archives a session with a running background task by stopping the task before closing', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a'])
+  await f.emit({ type: 'background-tasks', tasks: [{ id: 'task-a', type: 'agent', description: 'Review' }] })
+  await f.emit({ type: 'background-work-state', active: true })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', f.service)
+  MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: () => {} })
+  MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
+  const streams = application.get('AiStreamManager')
+  MockApplicationUtils.setService('AiStreamManager', {
+    ...streams,
+    withDispatchLock: (_topicId: string, operation: () => Promise<unknown>) => operation(),
+    hasUnsettledTopicWork: () => false
+  })
+
+  await expect(new AgentLifecycleService().archiveSessions(['root'])).resolves.toEqual({ deletedIds: ['root'] })
+
+  expect(f.teardown).toEqual(['stop task-a', 'close'])
+  expect(f.service.inspect('root')).toBeUndefined()
+  expect(
+    dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'root')).get()?.deletedAt
+  ).not.toBeNull()
 })
 
 it('keeps a background task running after its launching row is deleted and opens its result at the bottom', async () => {

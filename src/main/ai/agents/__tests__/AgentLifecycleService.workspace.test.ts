@@ -53,6 +53,7 @@ vi.mock('@application', async () => {
       recoverSessionForks: async () => {},
       isSessionBusy: () => false,
       isSessionBusyForArchive: mocks.busyForArchive,
+      stopBackgroundWork: async () => {},
       closeSession: mocks.closeSession,
       closeSessionForArchive: mocks.closeSessionForArchive
     },

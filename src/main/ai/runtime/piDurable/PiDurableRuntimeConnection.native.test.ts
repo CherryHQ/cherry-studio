@@ -4993,6 +4993,91 @@ Instructions.
     }
   }, 30_000)
 
+  it('stops a background child and closes the connection, saving the task as stopped', async () => {
+    const { sessionId } = input
+    const childGate = gate()
+    let childSession = ''
+    script = respondingModel((call) => {
+      const all = JSON.stringify(call.messages)
+      if (call.sessionId === childSession || (!childSession && all.includes('You are a subagent'))) {
+        childSession = call.sessionId!
+        return childGate.wait(assistantReply('child result'))
+      }
+      if (JSON.stringify(call.messages.at(-1)).includes('delegate'))
+        return assistantReply(
+          [toolCallPart('spawn', 'subagent', { description: 'scan', prompt: 'task', background: true })],
+          'toolUse'
+        )
+      if (lastUser(call).includes('Background subagent update')) return assistantReply('parent summary')
+      return assistantReply('Parent waiting')
+    })
+    const connect = driver.connect.bind(driver)
+    vi.spyOn(driver, 'connect').mockImplementation(async (next) => {
+      const connection = await connect(next)
+      connections.push(connection)
+      return connection
+    })
+    BaseService.resetInstances()
+    const service = new AgentSessionRuntimeService()
+    const started: string[] = []
+    function persist(id: string, turnId: string, signal: AbortSignal, listeners: StartRuntimeTurnInput['listeners']) {
+      started.push(id)
+      const source = service.openTurnStream({ sessionId, turnId, signal })
+      return pipeMessageStream(
+        source,
+        signal,
+        { id, role: 'assistant' },
+        () => {},
+        () => {},
+        () => {}
+      ).then(async ({ finalMessage }) => {
+        for (const listener of listeners) await listener.onDone({ status: 'success', finalMessage })
+      })
+    }
+    MockApplicationUtils.setService('AiStreamManager', {
+      getInteractionWindow: () => undefined,
+      retireToolApproval: () => false,
+      startRuntimeTurn: ({ request, abortController, listeners }: StartRuntimeTurnInput) =>
+        persist(request.messageId!, request.runtime!.turnId, abortController!.signal, listeners),
+      drainRuntimeReply: async () => {},
+      pauseRuntimeTurn: () => {}
+    })
+    MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
+    try {
+      await service._doInit()
+      sharedHosts()
+      const user = message('delegate')
+      const assistant = messages.saveMessage({
+        sessionId,
+        parentId: user.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      const run = service.beginTurn({
+        ...input,
+        agentType: 'pi-durable',
+        topicId: `agent-session:${sessionId}`,
+        assistantMessageId: assistant.id,
+        userMessage: user
+      })
+      await persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
+      await childGate.reached
+
+      await service.stopBackgroundWork(sessionId)
+
+      expect(service.inspect(sessionId)).toBeUndefined()
+      const cards = messages
+        .getSessionMessage(sessionId, assistant.id)
+        .data.parts?.filter((part) => part.type === 'data-agent-task-event')
+      expect(cards?.map((card) => card.data.status)).toEqual(['stopped'])
+      expect(started).toEqual([assistant.id])
+      expect(script.calls.some((call) => lastUser(call).includes('Background subagent update'))).toBe(false)
+    } finally {
+      childGate.open()
+      await service._doDestroy()
+      MockApplicationUtils.resetServices()
+    }
+  }, 30_000)
+
   it('saves a truncated Skill reply and completes its queued follow-up independently', async () => {
     const { sessionId } = input
     const skillDir = join(directory, '.agents', 'skills', 'review')

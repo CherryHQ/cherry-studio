@@ -1353,6 +1353,65 @@ it('runs a turn on the process a background subagent holds after a rebuild-requi
   expect(ports.spawn).toHaveBeenCalledTimes(2)
 }, 30000)
 
+it('stops a background subagent and closes the process without opening a result row', async () => {
+  const test = await desktop()
+  const { agentId, modelId, service } = setupBackgroundReply(test)
+  const wakes = openWakeRows(service, test.sessionId)
+  const user = test.input('Run a background review').message
+  const reply = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const handle = service.beginTurn({
+    sessionId: test.sessionId,
+    topicId: `agent-session:${test.sessionId}`,
+    agentId,
+    agentType: 'claude-code',
+    modelId,
+    assistantMessageId: reply.id,
+    userMessage: user
+  })
+  const source = service.openTurnStream({
+    sessionId: test.sessionId,
+    turnId: handle.turnId,
+    signal: handle.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const reading = pipeMessageStream(
+    source,
+    handle.abortController.signal,
+    { id: reply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  const root = await test.request()
+  root.reply.block(spawnChild('toolu_background', true))
+  root.reply.finish('tool_use')
+  const launched = [await test.request(), await test.request()]
+  const parent = launched.find((value) => JSON.stringify(value.body.messages).includes('tool_result'))!
+  const background = launched.find((value) => value !== parent)!
+  parent.reply.block({ type: 'text', text: 'Review started' })
+  parent.reply.finish()
+  const settled = await reading
+  for (const listener of handle.listeners)
+    await listener.onDone({ status: 'success', finalMessage: settled.finalMessage })
+  await expect.poll(() => service.heldConnectionModel(test.sessionId)).toBeDefined()
+  MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { consume: ports.consume, close: async () => {} })
+
+  await service.stopBackgroundWork(test.sessionId)
+
+  await background.reply.closed
+  expect(service.inspect(test.sessionId)).toBeUndefined()
+  expect(test.children.every((child) => child.exitCode !== null || child.signalCode !== null)).toBe(true)
+  expect(wakes).toHaveLength(0)
+  expect(assistantRows(test.sessionId).map((row) => row.id)).toEqual([reply.id])
+  const cards = messages
+    .getSessionMessage(test.sessionId, reply.id)
+    .data.parts?.filter((part) => part.type === 'data-agent-task-event')
+  expect(cards?.map((card) => card.data.status)).toEqual(['stopped'])
+}, 30000)
+
 it('shows a steer the model never read as not sent after Stop', async () => {
   const test = await desktop()
   const { agentId, modelId, service, unexpected } = setupBackgroundReply(test)
