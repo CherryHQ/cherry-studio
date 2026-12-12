@@ -6119,6 +6119,8 @@
   "settings.plugins.clearDataConfirmDescription": "Tímto odstraníte uložená nastavení, soukromá data pluginu a soubory mezipaměti pro {{name}}. Vaše vlastní soubory a pracovní prostory zůstanou nedotčeny.",
   "settings.plugins.clearDataConfirmTitle": "Vymazat data pro {{name}}?",
   "settings.plugins.clearDataFailed": "Nepodařilo se vymazat data pro {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Soukromé soubory byly odstraněny a uložená nastavení zůstala zachována. Část dat může zůstat v mezipaměti.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Uložená nastavení zůstala zachována. Soukromou složku s daty se nepodařilo úplně odstranit. Některé soubory už mohly být smazány.",
   "settings.plugins.clearDataSuccess": "Data pro {{name}} byla vymazána",
   "settings.plugins.configure": "Nastavit",
   "settings.plugins.confirmInstall": "Nainstalovat",

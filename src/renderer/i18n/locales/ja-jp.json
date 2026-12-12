@@ -6115,6 +6115,8 @@
   "settings.plugins.clearDataConfirmDescription": "{{name}} の保存済み設定、プラグイン専用データ、キャッシュファイルを削除します。ユーザー自身のファイルやワークスペースには影響しません。",
   "settings.plugins.clearDataConfirmTitle": "{{name}} のデータを消去しますか？",
   "settings.plugins.clearDataFailed": "{{name}} のデータの消去に失敗しました",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "プライベートファイルは削除され、保存済みの設定は保持されました。キャッシュにデータが残っている可能性があります。",
+  "settings.plugins.clearDataFailedPrivateRemoval": "保存済みの設定は保持されました。プライベートデータフォルダーを完全に削除できませんでした。一部のファイルはすでに削除されている可能性があります。",
   "settings.plugins.clearDataSuccess": "{{name}} のデータを消去しました",
   "settings.plugins.configure": "設定",
   "settings.plugins.confirmInstall": "インストール",

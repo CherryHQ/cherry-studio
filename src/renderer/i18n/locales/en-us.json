@@ -6115,6 +6115,8 @@
   "settings.plugins.clearDataConfirmDescription": "This removes saved settings, private plugin data, and cached files for {{name}}. Your own files and workspaces are not affected.",
   "settings.plugins.clearDataConfirmTitle": "Clear data for {{name}}?",
   "settings.plugins.clearDataFailed": "Failed to clear data for {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Private files were cleared and saved settings were kept. Cached data may remain.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Saved settings were kept. The private data folder could not be fully removed. Some files may already have been deleted.",
   "settings.plugins.clearDataSuccess": "Cleared data for {{name}}",
   "settings.plugins.configure": "Configure",
   "settings.plugins.confirmInstall": "Install",

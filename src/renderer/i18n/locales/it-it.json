@@ -6115,6 +6115,8 @@
   "settings.plugins.clearDataConfirmDescription": "Rimuove le impostazioni salvate, i dati privati del plugin e i file nella cache per {{name}}. I tuoi file e spazi di lavoro non vengono toccati.",
   "settings.plugins.clearDataConfirmTitle": "Cancellare i dati di {{name}}?",
   "settings.plugins.clearDataFailed": "Impossibile cancellare i dati di {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "I file privati sono stati eliminati e le impostazioni salvate sono state conservate. Nella cache potrebbero essere ancora presenti dei dati.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Le impostazioni salvate sono state conservate. Non è stato possibile rimuovere completamente la cartella dei dati privati. Alcuni file potrebbero essere già stati eliminati.",
   "settings.plugins.clearDataSuccess": "Dati di {{name}} cancellati",
   "settings.plugins.configure": "Configura",
   "settings.plugins.confirmInstall": "Installa",

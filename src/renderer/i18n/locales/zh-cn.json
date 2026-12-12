@@ -6115,6 +6115,8 @@
   "settings.plugins.clearDataConfirmDescription": "将删除 {{name}} 已保存的设置、插件私有数据和缓存文件。你自己的文件和工作区不会受到影响。",
   "settings.plugins.clearDataConfirmTitle": "清除 {{name}} 的数据？",
   "settings.plugins.clearDataFailed": "清除 {{name}} 的数据失败",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "私有文件已清除，已保存的设置已保留。缓存中可能仍有数据。",
+  "settings.plugins.clearDataFailedPrivateRemoval": "已保存的设置已保留。未能完全删除私有数据文件夹，部分文件可能已被删除。",
   "settings.plugins.clearDataSuccess": "已清除 {{name}} 的数据",
   "settings.plugins.configure": "配置",
   "settings.plugins.confirmInstall": "安装",

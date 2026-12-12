@@ -6115,6 +6115,8 @@
   "settings.plugins.clearDataConfirmDescription": "Αυτό καταργεί αποθηκευμένες ρυθμίσεις, ιδιωτικά δεδομένα πρόσθετου και αρχεία προσωρινής μνήμης για {{name}}. Τα δικά σας αρχεία και οι χώροι εργασίας δεν επηρεάζονται.",
   "settings.plugins.clearDataConfirmTitle": "Εκκαθάριση δεδομένων για {{name}};",
   "settings.plugins.clearDataFailed": "Αποτυχία εκκαθάρισης δεδομένων για {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Τα ιδιωτικά αρχεία διαγράφηκαν και οι αποθηκευμένες ρυθμίσεις διατηρήθηκαν. Ενδέχεται να παραμένουν δεδομένα στην προσωρινή μνήμη.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Οι αποθηκευμένες ρυθμίσεις διατηρήθηκαν. Δεν ήταν δυνατή η πλήρης κατάργηση του φακέλου ιδιωτικών δεδομένων. Ορισμένα αρχεία ενδέχεται να έχουν ήδη διαγραφεί.",
   "settings.plugins.clearDataSuccess": "Τα δεδομένα για {{name}} εκκαθαρίστηκαν",
   "settings.plugins.configure": "Ρύθμιση",
   "settings.plugins.confirmInstall": "Εγκατάσταση",

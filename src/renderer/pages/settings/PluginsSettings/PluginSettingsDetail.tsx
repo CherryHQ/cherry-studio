@@ -47,6 +47,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
 const INITIAL_VISIBLE_SKILLS = 6
@@ -367,9 +368,16 @@ export function PluginSettingsDetail({
       await reloadSettings()
       setConfirmClearDataOpen(false)
       toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })
-    } catch {
+    } catch (error) {
       await reloadSettings()
-      toast.error({ title: t('settings.plugins.clearDataFailed', { name: title }) })
+      const stage = error instanceof IpcError && error.code === IpcErrorCode.INTERNAL ? error.data : undefined
+      if (stage === 'plugin.clear_data.private_removal') {
+        toast.error({ title: t('settings.plugins.clearDataFailedPrivateRemoval') })
+      } else if (stage === 'plugin.clear_data.after_private_removal') {
+        toast.error({ title: t('settings.plugins.clearDataFailedAfterPrivateRemoval') })
+      } else {
+        toast.error({ title: t('settings.plugins.clearDataFailed', { name: title }) })
+      }
     } finally {
       setClearingData(false)
     }

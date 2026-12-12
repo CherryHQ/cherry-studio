@@ -495,6 +495,97 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(agentGlobalSkillService.listBySourcePluginId('acme-tools')).toHaveLength(0)
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires POSIX mode bits and a non-root user.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'keeps saved settings when private directory removal fails and clears them on retry',
+    async () => {
+      const pluginId = 'acme-tools'
+      const source = path.join(tempRoot, 'source-acme')
+      createSamplePackage(source)
+      writeFile(
+        source,
+        'mcp.json',
+        JSON.stringify({
+          mcpServers: { runner: { command: './bin/mcp.js', cwd: '${PLUGIN_DATA}/work' } }
+        })
+      )
+      const preview = await manager.previewInstall({ kind: 'local_dir', target: source }, 'win-1')
+      await manager.confirmInstall(preview.previewId, 'win-1')
+      const cwd = path.join(tempRoot, 'plugin-data', pluginId, 'work')
+      const nestedDir = path.join(cwd, 'nested')
+      const privateFile = path.join(nestedDir, 'state.json')
+      writeFile(nestedDir, 'state.json', '{}')
+      registry.setPluginSetting(pluginId, 'customPath', '/saved/path')
+
+      fs.chmodSync(nestedDir, 0o500)
+      try {
+        const clearData = manager.clearData(pluginId)
+        await expect(clearData).rejects.toThrow()
+        expect(registry.getPluginSettings(pluginId)).toEqual({ customPath: '/saved/path' })
+        expect(fs.existsSync(privateFile)).toBe(true)
+        expect(broadcastSpy).not.toHaveBeenCalledWith('plugin.storage_cleared', expect.anything())
+        await expect(clearData).rejects.toMatchObject({ data: 'plugin.clear_data.private_removal' })
+      } finally {
+        fs.chmodSync(nestedDir, 0o700)
+      }
+
+      await manager.clearData(pluginId)
+      expect(registry.getPluginSettings(pluginId)).toEqual({})
+      expect(fs.existsSync(privateFile)).toBe(false)
+      expect(fs.readdirSync(cwd)).toEqual([])
+      expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', { pluginId, scope: 'data' })
+    }
+  )
+
+  it('reports a late clear data failure after private files are removed while settings are kept', async () => {
+    const pluginId = 'acme-tools'
+    const source = path.join(tempRoot, 'source-acme')
+    createSamplePackage(source)
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: source }, 'win-1')
+    await manager.confirmInstall(preview.previewId, 'win-1')
+    const privateDir = path.join(tempRoot, 'plugin-data', pluginId)
+    writeFile(privateDir, 'state.json', '{}')
+    registry.setPluginSetting(pluginId, 'customPath', '/saved/path')
+    vi.spyOn(pluginStorageService, 'purgeForPlugin').mockImplementationOnce(() => {
+      throw new Error('SQLite purge failed')
+    })
+
+    const failure = await manager.clearData(pluginId).catch((error: unknown) => error)
+    expect(fs.existsSync(path.join(privateDir, 'state.json'))).toBe(false)
+    expect(registry.getPluginSettings(pluginId)).toEqual({ customPath: '/saved/path' })
+    expect(broadcastSpy).not.toHaveBeenCalledWith('plugin.storage_cleared', expect.anything())
+    expect(failure).toMatchObject({ data: 'plugin.clear_data.after_private_removal' })
+  })
+
+  it('reports a clear data failure when recreating the stdio working directory fails', async () => {
+    const pluginId = 'acme-tools'
+    const source = path.join(tempRoot, 'source-acme')
+    createSamplePackage(source)
+    writeFile(
+      source,
+      'mcp.json',
+      JSON.stringify({
+        mcpServers: { runner: { command: './bin/mcp.js', cwd: '${PLUGIN_DATA}/work' } }
+      })
+    )
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: source }, 'win-1')
+    await manager.confirmInstall(preview.previewId, 'win-1')
+    registry.setPluginSetting(pluginId, 'customPath', '/saved/path')
+    const cwd = path.join(tempRoot, 'plugin-data', pluginId, 'work')
+    writeFile(cwd, 'state.json', '{}')
+    vi.spyOn(
+      manager as unknown as { ensurePluginStdioWorkingDirs: () => Promise<void> },
+      'ensurePluginStdioWorkingDirs'
+    ).mockRejectedValueOnce(new Error('Failed to recreate stdio working directory'))
+
+    const clearData = manager.clearData(pluginId)
+    await expect(clearData).rejects.toThrow('Failed to recreate stdio working directory')
+    expect(fs.existsSync(path.join(cwd, 'state.json'))).toBe(false)
+    expect(registry.getPluginSettings(pluginId)).toEqual({ customPath: '/saved/path' })
+    expect(broadcastSpy).not.toHaveBeenCalledWith('plugin.storage_cleared', expect.anything())
+    await expect(clearData).rejects.toMatchObject({ data: 'plugin.clear_data.after_private_removal' })
+  })
+
   it('clears removed headers on remote MCP server upgrade while preserving server id and clears custom stdio cwd subdirs', async () => {
     const v1Dir = path.join(tempRoot, 'source-remote-v1')
     createSamplePackage(v1Dir, { version: '1.0.0' })

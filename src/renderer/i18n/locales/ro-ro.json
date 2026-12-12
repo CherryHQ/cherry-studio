@@ -6119,6 +6119,8 @@
   "settings.plugins.clearDataConfirmDescription": "Aceasta elimină setările salvate, datele private ale pluginului și fișierele cache pentru {{name}}. Fișierele și spațiile tale de lucru nu sunt afectate.",
   "settings.plugins.clearDataConfirmTitle": "Ștergi datele pentru {{name}}?",
   "settings.plugins.clearDataFailed": "Nu s-au putut șterge datele pentru {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Fișierele private au fost șterse, iar setările salvate au fost păstrate. Este posibil să mai existe date în memoria cache.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Setările salvate au fost păstrate. Dosarul de date private nu a putut fi eliminat complet. Este posibil ca unele fișiere să fi fost deja șterse.",
   "settings.plugins.clearDataSuccess": "Datele pentru {{name}} au fost șterse",
   "settings.plugins.configure": "Configurează",
   "settings.plugins.confirmInstall": "Instalează",

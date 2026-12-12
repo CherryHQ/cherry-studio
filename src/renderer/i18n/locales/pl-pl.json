@@ -6213,6 +6213,8 @@
   "settings.plugins.clearDataConfirmDescription": "Spowoduje to usunięcie zapisanych ustawień, prywatnych danych wtyczki i plików pamięci podręcznej dla {{name}}. Twoje własne pliki i przestrzenie robocze pozostaną nienaruszone.",
   "settings.plugins.clearDataConfirmTitle": "Wyczyścić dane dla {{name}}?",
   "settings.plugins.clearDataFailed": "Nie udało się wyczyścić danych dla {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Pliki prywatne zostały usunięte, a zapisane ustawienia zachowane. W pamięci podręcznej mogą nadal znajdować się dane.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "Zapisane ustawienia zostały zachowane. Nie udało się całkowicie usunąć folderu danych prywatnych. Niektóre pliki mogły już zostać usunięte.",
   "settings.plugins.clearDataSuccess": "Wyczyszczono dane dla {{name}}",
   "settings.plugins.configure": "Konfiguruj",
   "settings.plugins.confirmInstall": "Zainstaluj",

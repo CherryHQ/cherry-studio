@@ -580,15 +580,28 @@ export class PluginManagerService extends BaseService {
         await Promise.allSettled(stdioServers.map((server) => runtime.stopServer(server.id)))
       }
 
-      this.clearPersistedCacheEntries(pluginId)
-      pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
-      this.purgePluginDir('feature.plugins.cache', pluginId)
-      this.purgePluginDir('feature.plugins.data', pluginId)
+      try {
+        this.purgePluginDir('feature.plugins.data', pluginId)
+      } catch (error) {
+        throw new IpcError(IpcErrorCode.INTERNAL, IpcError.from(error).message, 'plugin.clear_data.private_removal')
+      }
 
-      if (stdioServers.length > 0) {
-        await this.ensurePluginStdioWorkingDirs(
-          pluginId,
-          stdioServers.map((server) => server.cwd)
+      try {
+        if (stdioServers.length > 0) {
+          await this.ensurePluginStdioWorkingDirs(
+            pluginId,
+            stdioServers.map((server) => server.cwd)
+          )
+        }
+
+        this.clearPersistedCacheEntries(pluginId)
+        this.purgePluginDir('feature.plugins.cache', pluginId)
+        pluginStorageService.purgeForPlugin(pluginId, { includeSecrets: options?.includeSecrets === true })
+      } catch (error) {
+        throw new IpcError(
+          IpcErrorCode.INTERNAL,
+          IpcError.from(error).message,
+          'plugin.clear_data.after_private_removal'
         )
       }
 

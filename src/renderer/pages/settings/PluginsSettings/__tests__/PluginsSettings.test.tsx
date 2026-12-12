@@ -12,6 +12,8 @@ import {
   clearPluginUiPersistCache,
   uiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { toast } from '@renderer/services/toast'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
 import { PluginsSettings } from '../PluginsSettings'
@@ -401,9 +403,71 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await waitFor(() => {
       expect(screen.getByRole('textbox')).toHaveValue('')
     })
+    expect(toast.success).toHaveBeenCalledWith({ title: 'Cleared data for fixture.detail' })
     expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
       'fixture.other': { filter: 'closed' }
     })
+  })
+
+  it.each([
+    {
+      stage: 'plugin.clear_data.private_removal',
+      message:
+        'Saved settings were kept. The private data folder could not be fully removed. Some files may already have been deleted.'
+    },
+    {
+      stage: 'plugin.clear_data.after_private_removal',
+      message: 'Private files were cleared and saved settings were kept. Cached data may remain.'
+    }
+  ])('reloads settings and shows the installed-plugin failure for $stage', async ({ stage, message }) => {
+    const pluginId = 'fixture.installed'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Installed',
+          schema: [{ key: 'customPath', type: 'string', labelKey: 'Custom Path', defaultValue: '' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') {
+        return [
+          {
+            id: pluginId,
+            version: '1.0.0',
+            builtin: false,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1,
+            source: 'local',
+            display: { displayName: 'Fixture Installed' },
+            skills: [],
+            mcpServers: []
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') return { customPath: '/saved/path' }
+      if (route === 'plugin.clear_data') {
+        throw new IpcError(IpcErrorCode.INTERNAL, 'Clear data failed', stage)
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    expect(await screen.findByDisplayValue('/saved/path')).toBeInTheDocument()
+    vi.mocked(ipcApi.request).mockClear()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Data' }))
+    const confirmButtons = screen.getAllByRole('button', { name: 'Clear Data' })
+    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith({ title: message }))
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.get', { pluginId })
   })
 
   it('reloads settings and clears UI persist cache on partial clear_data failure after DB purge commits', async () => {

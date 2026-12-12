@@ -6115,6 +6115,8 @@
   "settings.plugins.clearDataConfirmDescription": "Isto remove as definições guardadas, os dados privados do plugin e os ficheiros em cache de {{name}}. Os seus próprios ficheiros e espaços de trabalho não são afetados.",
   "settings.plugins.clearDataConfirmTitle": "Limpar dados de {{name}}?",
   "settings.plugins.clearDataFailed": "Falha ao limpar os dados de {{name}}",
+  "settings.plugins.clearDataFailedAfterPrivateRemoval": "Os ficheiros privados foram eliminados e as definições guardadas foram mantidas. Poderão ainda existir dados na cache.",
+  "settings.plugins.clearDataFailedPrivateRemoval": "As definições guardadas foram mantidas. Não foi possível remover completamente a pasta de dados privados. Alguns ficheiros podem já ter sido eliminados.",
   "settings.plugins.clearDataSuccess": "Dados de {{name}} limpos",
   "settings.plugins.configure": "Configurar",
   "settings.plugins.confirmInstall": "Instalar",
