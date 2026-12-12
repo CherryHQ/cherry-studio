@@ -101,7 +101,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let cleanupRemovedServerSpy: ReturnType<typeof vi.fn>
   let restartServerSpy: ReturnType<typeof vi.fn>
   let refreshToolsSpy: ReturnType<typeof vi.fn>
-  let listToolsWithContextSpy: ReturnType<typeof vi.fn>
+  let listToolsSpy: ReturnType<typeof vi.fn>
   let setServerStatusSpy: ReturnType<typeof vi.fn>
   let catalogServiceOverride: McpCatalogService | null
   let sharedCache: Map<string, unknown>
@@ -123,7 +123,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     cleanupRemovedServerSpy = vi.fn().mockResolvedValue(undefined)
     restartServerSpy = vi.fn().mockResolvedValue(undefined)
     refreshToolsSpy = vi.fn().mockResolvedValue(undefined)
-    listToolsWithContextSpy = vi.fn().mockResolvedValue([])
+    listToolsSpy = vi.fn().mockResolvedValue([])
     setServerStatusSpy = vi.fn((serverId: string, state: string, error?: unknown) => {
       sharedCache.set(`mcp.status.${serverId}`, {
         state,
@@ -146,7 +146,7 @@ describe('PluginManagerService (SQLite integration)', () => {
           restartServer: restartServerSpy,
           removeServer: removeServerSpy,
           cleanupRemovedServer: cleanupRemovedServerSpy,
-          listToolsWithContext: listToolsWithContextSpy,
+          listTools: listToolsSpy,
           setServerStatus: setServerStatusSpy
         }
       }
@@ -806,7 +806,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(pluginComponentService.listByPluginAndKind('sample-dxt-tool', 'mcp')).toEqual([
       expect.objectContaining({ componentKey: 'default', targetId: projectedMcp.id, relativePath: '.' })
     ])
-    expect(refreshToolsSpy).toHaveBeenCalledWith(projectedMcp.id, 'win-1')
+    expect(refreshToolsSpy).toHaveBeenCalledWith(projectedMcp.id)
 
     const catalog = await manager.listCatalog()
     const dxtCatalogEntry = catalog.find((entry) => entry.id === 'sample-dxt-tool')
@@ -959,7 +959,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const rawZip = await zip.generateAsync({ type: 'nodebuffer' })
     const arrayBuffer = Uint8Array.from(rawZip).buffer
 
-    listToolsWithContextSpy.mockResolvedValueOnce([{ name: 'ping', inputSchema: { type: 'object', properties: {} } }])
+    listToolsSpy.mockResolvedValueOnce([{ name: 'ping', inputSchema: { type: 'object', properties: {} } }])
     const p1 = await manager.previewInstallArchiveBuffer(arrayBuffer, 'auto-connect.dxt', 'win-1')
     const installed1 = await manager.confirmInstall(p1.previewId, 'win-1')
     const serverId1 = installed1.mcpServers[0]?.installedServerId
@@ -981,7 +981,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     zipV2.file('server.js', 'console.log("v2")')
     const arrayBufferV2 = Uint8Array.from(await zipV2.generateAsync({ type: 'nodebuffer' })).buffer
 
-    listToolsWithContextSpy.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    listToolsSpy.mockRejectedValueOnce(new Error('ECONNREFUSED'))
     const p2 = await manager.previewInstallArchiveBuffer(arrayBufferV2, 'auto-connect-failing.dxt', 'win-1')
     const installed2 = await manager.confirmInstall(p2.previewId, 'win-1')
     const serverId2 = installed2.mcpServers[0]?.installedServerId

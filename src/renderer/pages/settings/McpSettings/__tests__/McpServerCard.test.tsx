@@ -10,7 +10,12 @@ import McpServerCard from '../McpServerCard'
 
 const mocks = vi.hoisted(() => ({
   invalidate: vi.fn(),
-  request: vi.fn()
+  request: vi.fn(),
+  runtimeStatus: { state: 'disabled', lastError: undefined } as {
+    state: 'disabled' | 'connecting' | 'connected' | 'error'
+    lastError?: string
+    authRequired?: boolean
+  }
 }))
 
 vi.mock('@renderer/ipc', () => ({
@@ -23,7 +28,7 @@ vi.mock('@renderer/data/hooks/useDataApi', async (importOriginal) => {
 })
 
 vi.mock('@renderer/hooks/useMcpRuntimeStatus', () => ({
-  useMcpRuntimeStatus: () => ({ state: 'disabled', lastError: undefined })
+  useMcpRuntimeStatus: () => mocks.runtimeStatus
 }))
 
 vi.mock('react-i18next', async (importOriginal) => {
@@ -36,6 +41,7 @@ vi.mock('react-i18next', async (importOriginal) => {
 
 describe('McpServerCard', () => {
   it('reads an active server version without asking the runtime to connect', async () => {
+    mocks.runtimeStatus = { state: 'disabled', lastError: undefined }
     mocks.request.mockReset().mockResolvedValue('1.2.3')
     const server: McpServer = { id: 'oauth-server', name: 'OAuth', type: 'streamableHttp', isActive: true }
 
@@ -43,6 +49,25 @@ describe('McpServerCard', () => {
 
     expect(await screen.findByText('1.2.3')).toBeInTheDocument()
     expect(mocks.request).toHaveBeenCalledWith('mcp.server.get_version', { serverId: 'oauth-server', connect: false })
+  })
+
+  it('renders an explicit Sign in button when authRequired is set without triggering row navigation', async () => {
+    mocks.runtimeStatus = { state: 'error', lastError: 'OAuth required', authRequired: true }
+    mocks.request.mockReset().mockResolvedValue(undefined)
+    const onEdit = vi.fn()
+    const server: McpServer = { id: 'oauth-server', name: 'OAuth', type: 'streamableHttp', isActive: true }
+    const user = userEvent.setup()
+
+    render(<McpServerCard server={server} onEdit={onEdit} />)
+
+    const signInButton = await screen.findByRole('button', { name: 'settings.mcp.oauth.signIn' })
+    await user.click(signInButton)
+
+    expect(onEdit).not.toHaveBeenCalled()
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.authorize', { serverId: 'oauth-server' })
+    )
+    mocks.runtimeStatus = { state: 'disabled', lastError: undefined }
   })
 
   it('does not expose a sidebar shortcut action', () => {

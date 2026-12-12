@@ -22,6 +22,11 @@ const mocks = vi.hoisted(() => ({
     vi.fn()
   ),
   request: vi.fn(),
+  runtimeStatus: { state: 'disabled', lastError: undefined } as {
+    state: 'disabled' | 'connecting' | 'connected' | 'error'
+    lastError?: string
+    authRequired?: boolean
+  },
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   updateMcpServer: vi.fn()
@@ -69,7 +74,7 @@ vi.mock('@renderer/services/toast', () => ({
   }
 }))
 vi.mock('@renderer/hooks/useMcpRuntimeStatus', () => ({
-  useMcpRuntimeStatus: () => ({ state: 'disabled', lastError: undefined })
+  useMcpRuntimeStatus: () => mocks.runtimeStatus
 }))
 vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }) }))
 
@@ -140,6 +145,7 @@ describe('McpSettings', () => {
     mocks.confirm.mockResolvedValue(false)
     mocks.invalidate.mockResolvedValue(undefined)
     mocks.updateMcpServer.mockResolvedValue(undefined)
+    mocks.runtimeStatus = { state: 'disabled', lastError: undefined }
     mockUseMcpServer.mockImplementation(() => ({
       server: currentServer,
       isLoading: false,
@@ -283,7 +289,10 @@ describe('McpSettings', () => {
     render(<McpSettings />)
 
     await waitFor(() =>
-      expect(mocks.request).toHaveBeenCalledWith('mcp.server.get_version', { serverId: currentServer.id })
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.get_version', {
+        serverId: currentServer.id,
+        connect: false
+      })
     )
     expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.refresh_tools', expect.anything())
     expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.list_prompts', expect.anything())
@@ -492,5 +501,33 @@ describe('McpSettings', () => {
       to: '/app/marketplace/plugins/$pluginId',
       params: { pluginId: 'acme-tools' }
     })
+  })
+
+  it('shows Sign in required badge and explicit Sign in trigger invoking mcp.server.authorize when authRequired is set', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'oauth-server',
+      name: 'OAuth MCP',
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.example.com',
+      isActive: true
+    }
+    mocks.runtimeStatus = { state: 'error', lastError: 'Sign in required', authRequired: true }
+    mocks.request.mockResolvedValue(null)
+
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    expect(await screen.findByText('settings.mcp.runtimeStatus.authRequired')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+    expect(mocks.request).toHaveBeenCalledWith('mcp.server.get_version', {
+      serverId: 'oauth-server',
+      connect: false
+    })
+
+    await user.click(screen.getByRole('button', { name: 'settings.mcp.oauth.signIn' }))
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.authorize', { serverId: 'oauth-server' })
+    )
   })
 })

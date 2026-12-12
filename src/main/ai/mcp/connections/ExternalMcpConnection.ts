@@ -148,9 +148,14 @@ export async function createExternalMcpConnection({
   authProvider.beginAuthorization = async () => {
     if (connecting) authorizationAttempted = true
     const operation = authOperations.getStore() ?? initialAuthorization
-    const windowId = connecting ? authorizationWindowId : activeConnection?.getInteractionContext()?.windowId
+    const interactionContext = connecting ? undefined : activeConnection?.getInteractionContext()
+    const windowId = connecting ? authorizationWindowId : interactionContext?.windowId
     const window = windowId ? application.get('WindowManager').getWindow(windowId) : undefined
-    if (connecting ? !interactiveAuthAvailable || (Boolean(windowId) && !window) : !window)
+    if (
+      connecting
+        ? !interactiveAuthAvailable || (Boolean(windowId) && !window)
+        : !interactionContext?.allowInteractiveAuthorization || !window
+    )
       throw new UnauthorizedError(t('settings.mcp.oauth.required'))
     const windowClosed = new AbortController()
     const close = () => windowClosed.abort(new Error('MCP authorization window closed'))

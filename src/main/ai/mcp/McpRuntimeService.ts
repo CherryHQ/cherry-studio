@@ -141,7 +141,14 @@ interface ConnectFailure {
 }
 
 function canAuthorizeInteractively(requestContext?: McpInteractionContext | null): boolean {
-  return requestContext === undefined || Boolean(requestContext?.windowId)
+  return Boolean(requestContext?.allowInteractiveAuthorization)
+}
+
+function isAuthorizationRequiredError(error: unknown): boolean {
+  for (let cause = error, depth = 0; cause && depth < 5; cause = (cause as Error).cause, depth++) {
+    if (UnauthorizedError.isInstance(cause)) return true
+  }
+  return false
 }
 
 /** Delay before the next automatic connect; Infinity waits for restart or a config change. */
@@ -319,17 +326,25 @@ export class McpRuntimeService extends BaseService {
 
     const lastError =
       state === 'error' ? (error instanceof Error ? error.message : String(error ?? 'Unknown error')) : undefined
+    const authRequired = state === 'error' && isAuthorizationRequiredError(error) ? true : undefined
     const cacheService = application.get('CacheService')
     const key = mcpStatusCacheKey(serverId)
     const current = cacheService.getShared(key) as McpRuntimeStatus | undefined
-    if (current && current.state === state && current.lastError === lastError && current.authorizing === authorizing)
+    if (
+      current &&
+      current.state === state &&
+      current.lastError === lastError &&
+      current.authorizing === authorizing &&
+      current.authRequired === authRequired
+    )
       return
 
     cacheService.setShared(key, {
       state,
       lastCheckedAt: Date.now(),
       ...(lastError !== undefined ? { lastError } : {}),
-      ...(authorizing ? { authorizing } : {})
+      ...(authorizing ? { authorizing } : {}),
+      ...(authRequired ? { authRequired } : {})
     } satisfies McpRuntimeStatus)
   }
 
@@ -1181,6 +1196,22 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
+  /** Starts an interactive OAuth sign-in flow only when explicitly requested by the user. */
+  public async authorizeServer(serverId: string, windowId?: string): Promise<void> {
+    const server = this.getServerById(serverId)
+    if (!server.isActive) {
+      this.setServerStatus(server.id, 'disabled')
+      throw new McpConfigurationError(`MCP server ${server.name} is disabled`)
+    }
+    await this.closeConnectionsForServer(server.id)
+    this.connectFailures.delete(this.getServerKey(server))
+    await this.getOrCreateConnection(server, {
+      ...(windowId ? { windowId } : {}),
+      allowInteractiveAuthorization: true
+    })
+    await application.get('McpCatalogService').refreshTools(server.id)
+  }
+
   /** Abandons a pending browser authorization; the server stays in error until an explicit retry. */
   public cancelAuthorization(serverId: string): void {
     const reason = new UnauthorizedError(t('settings.mcp.oauth.cancelled'))
@@ -1193,7 +1224,7 @@ export class McpRuntimeService extends BaseService {
     try {
       const server = this.getServerById(serverId)
       if (!connect) return this.connections.get(this.getServerKey(server))?.serverVersion ?? null
-      return (await this.getOrCreateConnection(server)).serverVersion
+      return (await this.getOrCreateConnection(server, null)).serverVersion
     } catch (error) {
       logger.warn('Failed to read MCP server version', { serverId, error })
       return null
@@ -1471,7 +1502,7 @@ export class McpRuntimeService extends BaseService {
     // A stop, disable or config change that closed the server while the old process exited supersedes this restart.
     if (this.serverCloseGenerations.get(server.id) !== closeGeneration) return
     try {
-      await this.getOrCreateConnection(server, requestContext)
+      await this.getOrCreateConnection(server, requestContext ?? null)
       await catalog.refreshTools(server.id)
     } catch (error) {
       this.logFailure(server, 'mcp.restart', error)

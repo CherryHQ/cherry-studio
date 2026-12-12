@@ -34,12 +34,14 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
   'mcp.server.stop': async ({ serverId }) => {
     await application.get('McpRuntimeService').stopServer(serverId)
   },
+  'mcp.server.authorize': async ({ serverId }, { senderId }) => {
+    await application.get('McpRuntimeService').authorizeServer(serverId, senderId ?? undefined)
+  },
   'mcp.server.cancel_authorization': async ({ serverId }) => {
     application.get('McpRuntimeService').cancelAuthorization(serverId)
   },
-  'mcp.server.refresh_tools': async ({ serverId }, { senderId }) => {
-    // The caller's window lets an OAuth-only server (QVeris) open the sign-in browser.
-    await application.get('McpCatalogService').refreshTools(serverId, senderId)
+  'mcp.server.refresh_tools': async ({ serverId }) => {
+    await application.get('McpCatalogService').refreshTools(serverId)
   },
   'mcp.server.list_skills': async ({ serverId, requestId, includeDisabled }, { senderId }) => {
     if (!senderId) throw new Error('MCP skill discovery requires a managed window')

@@ -1070,7 +1070,7 @@ describe('McpRuntimeService connect retry gate', () => {
     expect(create).toHaveBeenCalledTimes(3)
   })
 
-  it('shows browser authorization and stops reconnecting after the user cancels it', async () => {
+  it('shows browser authorization on explicit authorizeServer and marks authRequired after cancel', async () => {
     const service = new McpRuntimeService()
     connectionFactoryMocks.createExternal.mockImplementation(
       ({ onAuthorizationStarted, signal }: { onAuthorizationStarted: () => void; signal: AbortSignal }) => {
@@ -1079,19 +1079,19 @@ describe('McpRuntimeService connect retry gate', () => {
       }
     )
 
-    const pending = service.listTools(server.id)
+    const pending = service.authorizeServer(server.id, 'window-1')
     const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)
     await vi.waitFor(() => expect(status()).toMatchObject({ state: 'connecting', authorizing: true }))
 
     service.cancelAuthorization(server.id)
     await expect(pending).rejects.toBeInstanceOf(UnauthorizedError)
-    expect(status()).toMatchObject({ state: 'error' })
+    expect(status()).toMatchObject({ state: 'error', authRequired: true })
     expect(status()).not.toHaveProperty('authorizing')
     await expect(service.listTools(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
     expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(1)
   })
 
-  it('lets a caller that can open the browser sign in after a background attempt needed authorization', async () => {
+  it('never starts interactive OAuth from passive paths and only authorizes on explicit authorizeServer', async () => {
     const service = new McpRuntimeService()
     const connection = { era: 'modern', serverVersion: '1.0.0', close: async () => {} }
     connectionFactoryMocks.createExternal.mockImplementation(
@@ -1103,10 +1103,33 @@ describe('McpRuntimeService connect retry gate', () => {
 
     await expect(service.listTools(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
     await expect(service.listTools(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
-    expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(1)
-
-    await expect(service.getServerVersion(server.id)).resolves.toBe('1.0.0')
+    await expect(service.getServerVersion(server.id)).resolves.toBeNull()
+    await expect(service.restartServer(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
+    // `restartServer` clears connectFailures and tries once more, still non-interactively.
     expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(2)
+    expect(connectionFactoryMocks.createExternal).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ allowInteractiveAuthorization: false })
+    )
+    expect(connectionFactoryMocks.createExternal).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ allowInteractiveAuthorization: false })
+    )
+
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)
+    expect(status()).toMatchObject({ state: 'error', authRequired: true })
+
+    await expect(service.authorizeServer(server.id, 'window-1')).resolves.toBeUndefined()
+    expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(3)
+    expect(connectionFactoryMocks.createExternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        allowInteractiveAuthorization: true,
+        authorizationWindowId: 'window-1'
+      })
+    )
+    expect(status()).toMatchObject({ state: 'connected' })
+    expect(status()).not.toHaveProperty('authRequired')
+    expect(mcpCatalogMock.refreshTools).toHaveBeenCalledWith(server.id)
   })
 
   it('restarts a server that needs sign-in without opening the browser unless the caller can sign in', async () => {

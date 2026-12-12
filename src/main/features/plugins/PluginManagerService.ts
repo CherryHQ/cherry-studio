@@ -694,7 +694,7 @@ export class PluginManagerService extends BaseService {
       await preparedSkills.commit().catch((err) => {
         logger.warn('Failed to finalize plugin skill projection after install', { pluginId, error: err })
       })
-      await finalizePluginMcpProjection(pluginId, stagedMcp, enabled, params.senderId).catch((err) => {
+      await finalizePluginMcpProjection(pluginId, stagedMcp, enabled).catch((err) => {
         logger.warn('Failed to finalize plugin MCP projection after install', { pluginId, error: err })
       })
 

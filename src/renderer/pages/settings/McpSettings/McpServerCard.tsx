@@ -38,6 +38,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
   const [loading, setLoading] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
   const runtimeStatus = useMcpRuntimeStatus(server.id, server.isActive)
+  const authRequired = server.isActive && runtimeStatus.state === 'error' && Boolean(runtimeStatus.authRequired)
 
   const updateServerBody = useCallback((body: UpdateMcpServerDto) => updateMcpServer({ body }), [updateMcpServer])
 
@@ -79,7 +80,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         if (active) {
           await updateMcpServer({ body: { isActive: true } })
           try {
-            await fetchServerVersion({ ...serverForUpdate, isActive: true }, true)
+            await fetchServerVersion({ ...serverForUpdate, isActive: true }, false)
             await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
           } catch (error: any) {
             toast.errorFromException(error, { category: 'mcp', mcpServer: server })
@@ -152,6 +153,22 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
       void handleDelete()
     },
     [handleDelete]
+  )
+
+  const handleAuthorize = useCallback(
+    async (event: React.MouseEvent) => {
+      event.stopPropagation()
+      setLoading(true)
+      try {
+        await ipcApi.request('mcp.server.authorize', { serverId: server.id })
+        await fetchServerVersion(server, false)
+      } catch (error: any) {
+        toast.errorFromException(error, { category: 'mcp', mcpServer: server })
+      } finally {
+        setLoading(false)
+      }
+    },
+    [fetchServerVersion, server]
   )
 
   const isLoading = loading
@@ -227,7 +244,12 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
               </MetaBadge>
             )}
             {runtimeStatus.state === 'error' && server.isActive ? (
-              <Tooltip content={runtimeStatus.lastError || t('settings.mcp.runtimeStatus.error', 'Error')}>
+              <Tooltip
+                content={
+                  authRequired
+                    ? t('settings.mcp.runtimeStatus.authRequired')
+                    : runtimeStatus.lastError || t('settings.mcp.runtimeStatus.error', 'Error')
+                }>
                 <ActiveDot $state="error" />
               </Tooltip>
             ) : (
@@ -254,6 +276,17 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
           </SourceCell>
 
           <ToolbarWrapper onClick={handleToolbarClick}>
+            {authRequired && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                disabled={isLoading}
+                onClick={handleAuthorize}>
+                {t('settings.mcp.oauth.signIn')}
+              </Button>
+            )}
             <Switch
               aria-label={server.name}
               checked={server.isActive}

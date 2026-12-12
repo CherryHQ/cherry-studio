@@ -186,15 +186,28 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     }
   }
 
-  const fetchServerVersion = async () => {
+  const fetchServerVersion = async (connect = false) => {
     if (server?.isActive) {
       try {
-        const version = await ipcApi.request('mcp.server.get_version', { serverId: server.id })
+        const version = await ipcApi.request('mcp.server.get_version', { serverId: server.id, connect })
         setServerVersion(version)
       } catch (error) {
         logger.error('Failed to get MCP server version', error as Error)
         setServerVersion(null)
       }
+    }
+  }
+
+  const authorizeServer = async () => {
+    setLoadingServer(server.id)
+    try {
+      await ipcApi.request('mcp.server.authorize', { serverId: server.id })
+      await fetchServerVersion(false)
+    } catch (error) {
+      logger.warn('MCP server authorization failed', { error })
+      toast.errorFromException(error, { category: 'mcp', mcpServer: server })
+    } finally {
+      setLoadingServer(null)
     }
   }
 
@@ -366,7 +379,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
             ipcApi.request('mcp.server.list_prompts', { serverId }),
             ipcApi.request('mcp.server.list_resources', { serverId }),
             ipcApi.request('mcp.server.list_resource_templates', { serverId }),
-            ipcApi.request('mcp.server.get_version', { serverId })
+            ipcApi.request('mcp.server.get_version', { serverId, connect: false })
           ])
           setPrompts(localPrompts)
           setResources(localResources)
@@ -470,6 +483,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     [server, updateMcpServer]
   )
 
+  const authRequired = server.isActive && runtimeStatus.state === 'error' && Boolean(runtimeStatus.authRequired)
   const runtimeError = server.isActive && runtimeStatus.state === 'error' ? runtimeStatus.lastError : undefined
   const authorizing = server.isActive && runtimeStatus.state === 'connecting' && runtimeStatus.authorizing
   const runtimeStatusLabel = {
@@ -478,7 +492,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       ? t('settings.mcp.runtimeStatus.authorizing')
       : t('settings.mcp.runtimeStatus.connecting', 'Connecting'),
     connected: t('settings.mcp.runtimeStatus.connected', 'Connected'),
-    error: t('settings.mcp.runtimeStatus.error', 'Error')
+    error: authRequired ? t('settings.mcp.runtimeStatus.authRequired') : t('settings.mcp.runtimeStatus.error', 'Error')
   }[server.isActive ? runtimeStatus.state : 'disabled']
 
   const fieldsProps = {
@@ -661,7 +675,17 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                         {t('common.cancel')}
                       </Button>
                     )}
-                    {runtimeError && (
+                    {authRequired && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={loadingServer === server.id}
+                        onClick={() => void authorizeServer()}>
+                        {t('settings.mcp.oauth.signIn')}
+                      </Button>
+                    )}
+                    {runtimeError && !authRequired && (
                       <Button
                         type="button"
                         variant="ghost"
