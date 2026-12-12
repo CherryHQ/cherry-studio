@@ -383,7 +383,7 @@ async function fetchFromClawhub(
  * so `blob/feature/foo/skills/demo/SKILL.md` is only unambiguous once the repo's refs are known.
  * A commit permalink needs no ref and is the one identity that cannot drift.
  */
-async function resolveGithubCommit(
+export async function resolveGithubCommit(
   repoUrl: string,
   refAndPath: string[],
   refNamespace: 'heads' | 'tags' | null

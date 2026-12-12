@@ -14,6 +14,14 @@ import * as remoteFetch from '@main/utils/remoteFetch'
 import { computeDirectoryDigest } from '../package/containment'
 import { parsePluginPackage } from '../package/parser'
 import { fetchPluginSource, fetchViaGitClone } from '../package/sourceFetcher'
+import { resolveGithubCommit } from '../skills/skillRemoteSource'
+
+// Ref resolution lists the remote's refs over the network; unresolved calls keep the first-segment ref.
+vi.mock('../skills/skillRemoteSource', () => ({
+  resolveGithubCommit: vi.fn(async () => {
+    throw new Error('ls-remote unavailable in tests')
+  })
+}))
 
 const execFileAsync = promisify(execFile)
 
@@ -366,5 +374,39 @@ describe('sourceFetcher hardening', () => {
     )
     expect(blobFetched.fallbackName).toBe('demo')
     expect((await parsePluginPackage(blobFetched.packageRoot)).id).toBe('demo-sub')
+  })
+
+  it('downloads a GitHub tree URL whose branch name contains a slash', async () => {
+    vi.mocked(resolveGithubCommit).mockResolvedValueOnce({
+      ref: 'release/1.0',
+      namespace: 'heads',
+      oid: 'a'.repeat(40),
+      target: { kind: 'directory', path: 'plugins/demo' }
+    })
+    const branchZipUrl = 'https://codeload.github.com/acme/toolkit/zip/release%2F1.0'
+    // Abort on any other URL so a wrong ref cannot reach the network through the git fallback.
+    const controller = new AbortController()
+    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      if (url !== branchZipUrl) {
+        controller.abort()
+        throw new Error(`Unexpected fetchRemoteFile URL: ${url}`)
+      }
+      await writeZipArchive(destination, {
+        'acme-toolkit-1234567/plugins/demo/plugin.json': JSON.stringify({ name: 'demo-branch', version: '1.0.0' })
+      })
+    })
+
+    const fetched = await fetchPluginSource(
+      { kind: 'url', target: 'https://github.com/acme/toolkit/tree/release/1.0/plugins/demo' },
+      path.join(tempRoot, 'staging-slash-branch'),
+      controller.signal
+    )
+    expect(resolveGithubCommit).toHaveBeenCalledWith(
+      'https://github.com/acme/toolkit.git',
+      ['release', '1.0', 'plugins', 'demo'],
+      null
+    )
+    expect(fetched.fallbackName).toBe('demo')
+    expect((await parsePluginPackage(fetched.packageRoot)).id).toBe('demo-branch')
   })
 })

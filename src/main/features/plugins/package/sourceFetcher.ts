@@ -14,6 +14,7 @@ import { fetchRemoteFile } from '@main/utils/remoteFetch'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { assertNoFoldedPathCollisions } from '@main/utils/zipSafety'
 
+import { resolveGithubCommit } from '../skills/skillRemoteSource'
 import {
   assertPluginDirectoryWithinLimits,
   extractPluginZip,
@@ -53,6 +54,8 @@ interface ParsedGitHubRepoUrl {
   readonly repo: string
   readonly ref?: string
   readonly subpath?: string
+  /** Segments after `tree/` or `blob/` (blob file name excluded); a branch name may span several. */
+  readonly refAndPath?: readonly string[]
   readonly cloneUrl: string
   readonly canonicalUrl: string
 }
@@ -107,16 +110,19 @@ function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
   const repo = segments[1].replace(/\.git$/i, '')
   let ref: string | undefined
   let subpath: string | undefined
+  let refAndPath: string[] | undefined
 
   if (segments.length > 2) {
     if (segments[2] === 'tree' && segments.length >= 4) {
       ref = segments[3]
+      refAndPath = segments.slice(3)
       if (segments.length > 4) {
         subpath = segments.slice(4).join('/')
       }
     } else if (segments[2] === 'blob' && segments.length >= 5) {
       // Allow pasting a link to plugin.json or SKILL.md inside a repo
       ref = segments[3]
+      refAndPath = segments.slice(3, -1)
       const dirSegments = segments.slice(4, -1)
       if (dirSegments.length > 0) {
         subpath = dirSegments.join('/')
@@ -131,8 +137,24 @@ function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
     repo,
     ref,
     subpath,
+    refAndPath,
     cloneUrl: `https://github.com/${owner}/${repo}.git`,
     canonicalUrl: trimmed
+  }
+}
+
+/** A branch name may contain `/`, so only the remote's refs say where the ref ends and the subpath starts. */
+async function resolveGitHubRefAndPath(github: ParsedGitHubRepoUrl): Promise<{ ref?: string; subpath?: string }> {
+  if (!github.refAndPath || github.refAndPath.length < 2) return github
+  try {
+    const { ref, target } = await resolveGithubCommit(github.cloneUrl, [...github.refAndPath], null)
+    return { ref, subpath: target.kind === 'directory' ? target.path : undefined }
+  } catch (error) {
+    logger.warn('Could not resolve the GitHub ref from the remote; using the first path segment', {
+      url: github.canonicalUrl,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return github
   }
 }
 
@@ -526,10 +548,11 @@ async function fetchRemoteUrl(
   }
 
   if (github) {
+    const { ref, subpath } = await resolveGitHubRefAndPath(github)
     const archiveZipPath = path.join(stagingDir, 'repo.zip')
     const unpackDir = path.join(stagingDir, 'unpacked')
-    const zipUrl = github.ref
-      ? `https://codeload.github.com/${github.owner}/${github.repo}/zip/${encodeURIComponent(github.ref)}`
+    const zipUrl = ref
+      ? `https://codeload.github.com/${github.owner}/${github.repo}/zip/${encodeURIComponent(ref)}`
       : `https://api.github.com/repos/${github.owner}/${github.repo}/zipball`
 
     let packageRoot: string | null = null
@@ -553,10 +576,10 @@ async function fetchRemoteUrl(
       if (shaMatch) commitSha = shaMatch[1]
 
       let resolvedTarget = repoRoot
-      if (github.subpath) {
-        const sub = await resolveContainedPath(repoRoot, `./${github.subpath}`)
+      if (subpath) {
+        const sub = await resolveContainedPath(repoRoot, `./${subpath}`)
         if (!sub) {
-          throw new Error(`Subpath "${github.subpath}" was not found inside repository`)
+          throw new Error(`Subpath "${subpath}" was not found inside repository`)
         }
         resolvedTarget = sub
       }
@@ -569,8 +592,8 @@ async function fetchRemoteUrl(
       })
       await fs.promises.rm(unpackDir, { recursive: true, force: true }).catch(() => {})
       const cloneDir = path.join(stagingDir, 'clone')
-      commitSha = await fetchViaGitClone(github.cloneUrl, github.ref, cloneDir, signal, {
-        subpath: github.subpath,
+      commitSha = await fetchViaGitClone(github.cloneUrl, ref, cloneDir, signal, {
+        subpath,
         limits
       })
       packageRoot = cloneDir
@@ -582,7 +605,7 @@ async function fetchRemoteUrl(
       sourceUrl: github.canonicalUrl,
       commitSha,
       packageRoot,
-      fallbackName: github.subpath ? path.basename(github.subpath) : github.repo
+      fallbackName: subpath ? path.basename(subpath) : github.repo
     }
   }
 
