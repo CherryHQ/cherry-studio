@@ -133,6 +133,15 @@ export function useCherryCloudModelSelectorOffers(
     { shouldRetryOnError: false }
   )
   const paidPlan = activePaid ?? upcomingPaid
+  // An entitlement may omit its model list; the matching catalog plan carries the same one.
+  const activePlanModelIds = useMemo(() => {
+    if (!activePaid) return new Set<string>()
+    const planModels =
+      activePaid.plan.models ??
+      plansQuery.data?.available_plans.find((plan) => plan.id === activePaid.plan.id)?.models ??
+      []
+    return new Set(planModels.map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id)))
+  }, [activePaid, plansQuery.data])
   const canOfferSubscription = showOffers && (signedOut || (isPlansReady && !paidPlan))
   const offers = useMemo(() => {
     const publicModels = (free: boolean) =>
@@ -180,5 +189,5 @@ export function useCherryCloudModelSelectorOffers(
     includeAgentOnlyModels,
     offerFilter
   ])
-  return { offers, paidPlan, canOfferSubscription, signedOut }
+  return { offers, paidPlan, activePaid, activePlanModelIds, canOfferSubscription, signedOut }
 }

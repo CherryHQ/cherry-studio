@@ -23,12 +23,15 @@ vi.mock('@renderer/components/VirtualList', () => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => (key === 'settings.subscription.go_to_subscribe' ? 'Subscribe' : key) })
 }))
-const plans = vi.hoisted(() => ({ phase: 'signed-out' as 'signed-out' | 'signed-in' }))
+const plans = vi.hoisted(() => ({
+  phase: 'signed-out' as 'signed-out' | 'signed-in',
+  activePaid: undefined as unknown
+}))
 vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({
   useCherryCloudPlans: () => ({
     session: { status: { phase: plans.phase } },
     plansQuery: {},
-    activePaid: undefined,
+    activePaid: plans.activePaid,
     upcomingPaid: undefined,
     isPlansReady: plans.phase === 'signed-in'
   })
@@ -57,6 +60,7 @@ const request = vi.mocked(window.api.ipcApi.request)
 beforeEach(() => {
   vi.clearAllMocks()
   plans.phase = 'signed-out'
+  plans.activePaid = undefined
   mockUseQuery.mockReturnValue({
     data: [],
     isLoading: false,
@@ -306,5 +310,69 @@ describe('Built-in CherryAI models', () => {
     await userEvent.click(row)
     expect(onSelect).toHaveBeenCalledWith(qwen)
     expect(request).not.toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
+  })
+})
+
+describe('Subscribed plan models', () => {
+  const model = (providerId: string, modelId: string) => ({
+    id: `${providerId}::${modelId}`,
+    providerId,
+    name: modelId,
+    capabilities: [],
+    isEnabled: true,
+    isHidden: false
+  })
+  const provider = (id: string, name: string) => ({
+    id,
+    name,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    isEnabled: true
+  })
+
+  afterEach(() => {
+    availability.hidesEveryModel = true
+  })
+
+  // The plan name replaces the locked Subscription tag, so subscribers see which models their plan covers.
+  it('labels models the active plan includes with the plan name, and only those', () => {
+    plans.phase = 'signed-in'
+    plans.activePaid = {
+      state: 'active',
+      plan: {
+        id: 'b6a3c1f0-6a0e-4c43-9d5e-2f7f3c1d2a10',
+        display_name: 'Flash',
+        is_free: false,
+        models: [{ id: 'claude', display_name: 'Claude', available_features: ['chat', 'translate'] }]
+      }
+    }
+    availability.hidesEveryModel = false
+    const providers = [provider('cherryai-subscription', 'CherryAI'), provider('openai', 'OpenAI')]
+    const models = [
+      model('cherryai-subscription', 'claude'),
+      model('cherryai-subscription', 'extra'),
+      model('openai', 'gpt-4')
+    ]
+    mockUseQuery.mockImplementation((path: string) => ({
+      data: path === '/models' ? models : path === '/providers' ? providers : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(async () => undefined),
+      mutate: vi.fn(async () => undefined)
+    }))
+    render(
+      <CherryCloudModelSelector
+        multiple={false}
+        open
+        onSelect={vi.fn()}
+        trigger={<button type="button">Models</button>}
+      />
+    )
+    const row = (id: string) => screen.getByTestId(`model-selector-item-${id}`)
+    expect(within(row('cherryai-subscription::claude')).getByText('Flash')).toBeInTheDocument()
+    expect(within(row('cherryai-subscription::extra')).queryByText('Flash')).not.toBeInTheDocument()
+    expect(within(row('openai::gpt-4')).queryByText('Flash')).not.toBeInTheDocument()
+    expect(screen.queryByText('models.type.subscription')).not.toBeInTheDocument()
   })
 })

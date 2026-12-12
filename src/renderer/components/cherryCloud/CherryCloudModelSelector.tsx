@@ -87,12 +87,8 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     filter: filter,
     prioritizedProviderIds: props.prioritizedProviderIds
   })
-  const { offers, paidPlan, canOfferSubscription, signedOut } = useCherryCloudModelSelectorOffers(
-    enabled,
-    includeAgentOnlyModels ?? false,
-    offerFilter,
-    showSubscriptionOffers
-  )
+  const { offers, paidPlan, activePaid, activePlanModelIds, canOfferSubscription, signedOut } =
+    useCherryCloudModelSelectorOffers(enabled, includeAgentOnlyModels ?? false, offerFilter, showSubscriptionOffers)
   const { isAvailabilityReady, isModelHidden } = availability
   const amdStatus = useCherryCloudAmdStatus(enabled && offers.some(({ kind }) => kind === 'amd'))
   const { providers } = useProviders({ enabled: true }, { enabled })
@@ -128,19 +124,28 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
   }
   const selectAfterSignInRef = useRef(selectAfterSignIn)
   selectAfterSignInRef.current = selectAfterSignIn
-  // Main refuses conversations on the built-in CherryAI models while signed out, so they act like the sign-in rows.
   const presentModel = useCallback(
     (model: Model, modelProvider: Provider) => {
       const presentation = getModelPresentation(model, modelProvider)
-      if (!signedOut || forUtilityTask || !isManagedCherryAiProviderId(model.providerId)) return presentation
-      return {
-        ...presentation,
-        badge: <SubscriptionTag size={9} label={t('settings.subscription.sign_in')} className="h-full" />,
-        description: t('chat.input.quota_notice.sign_in_required'),
-        onAction: () => void signInFromPicker().then((signedIn) => signedIn && selectAfterSignInRef.current(model))
+      // Main refuses conversations on the built-in CherryAI models while signed out, so they act like the sign-in rows.
+      if (signedOut && !forUtilityTask && isManagedCherryAiProviderId(model.providerId)) {
+        return {
+          ...presentation,
+          badge: <SubscriptionTag size={9} label={t('settings.subscription.sign_in')} className="h-full" />,
+          description: t('chat.input.quota_notice.sign_in_required'),
+          onAction: () => void signInFromPicker().then((signedIn) => signedIn && selectAfterSignInRef.current(model))
+        }
       }
+      // A subscribed plan model trades its locked Subscription tag for the plan's name.
+      if (activePaid && activePlanModelIds.has(model.id) && !presentation.tags.includes('free')) {
+        return {
+          ...presentation,
+          badge: <SubscriptionTag size={9} locked={false} label={activePaid.plan.display_name} className="h-full" />
+        }
+      }
+      return presentation
     },
-    [forUtilityTask, getModelPresentation, signedOut, t]
+    [activePaid, activePlanModelIds, forUtilityTask, getModelPresentation, signedOut, t]
   )
   const actions = useMemo<ModelSelectorActionItem[]>(() => {
     const lockedRows = {
@@ -246,9 +251,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
           </Tooltip>
         ),
         trailing: paidPlan ? (
-          <span className="truncate rounded-full border border-border px-1.5 font-medium text-[10px] text-foreground leading-4">
-            {paidPlan.plan.display_name}
-          </span>
+          <SubscriptionTag size={10} locked={false} label={paidPlan.plan.display_name} />
         ) : signedOut ? null : (
           subscribeEntry
         )
