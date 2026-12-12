@@ -4603,7 +4603,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "O servidor recusou esta comunicação do problema. Use o feedback manual e anexe o ficheiro de diagnóstico guardado, se necessário.",
   "settings.about.diagnostics.report.feedback_id": "ID de feedback",
   "settings.about.diagnostics.report.history_save_failed": "O relatório foi enviado, mas não pôde ser guardado no histórico deste dispositivo. Guarde o ID de feedback ou a ligação de estado.",
-  "settings.about.diagnostics.report.include_chat_history": "Incluir o histórico desta conversa (últimas 24 horas) para nos ajudar a diagnosticar e corrigir o problema.",
+  "settings.about.diagnostics.report.include_incident_context": "Anexar o histórico desta conversa e, se estiverem disponíveis, os pedidos e as respostas do modelo do turno que falhou.",
   "settings.about.diagnostics.report.open_failed": "Não foi possível abrir a página de estado do diagnóstico.",
   "settings.about.diagnostics.report.open_location": "Abrir localização",
   "settings.about.diagnostics.report.open_manual_form": "Feedback manual",

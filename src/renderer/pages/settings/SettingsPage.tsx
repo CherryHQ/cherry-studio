@@ -88,8 +88,9 @@ const SettingsPage: FC = () => {
                 />
               )}
             </div>
-            <ScrollArea className="min-h-0 flex-1 select-none">
-              <MenuList className={cn(settingsSubmenuListClassName, 'pt-0')}>
+            {/* The top padding keeps the first item's focus halo inside the scroll clip; the margin cancels it. */}
+            <ScrollArea className="-mt-[3px] min-h-0 flex-1 select-none">
+              <MenuList className={cn(settingsSubmenuListClassName, 'pt-[3px]')}>
                 {settingsMenu.map((item, index) => {
                   if (item.groupKey === BUILTIN_TOOLS_GROUP_KEY) {
                     if (item !== builtinTools[0]) return null

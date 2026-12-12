@@ -194,7 +194,8 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         </div>
 
         <TabsContent value={componentFilter} className="flex min-h-0 flex-1 flex-col">
-          <ScrollArea className="min-h-0 flex-1">
+          {/* The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
+          <ScrollArea className="-mt-[3px] min-h-0 flex-1" contentProps={{ className: 'pt-[3px]' }}>
             <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
               {filteredCatalog.length === 0 ? (
                 <EmptyState
@@ -238,7 +239,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
                           aria-label={title}
                           onClick={openPluginDetail}
                           onKeyDown={(event) => activateRowOnKeyDown(event, openPluginDetail)}
-                          className="cursor-pointer bg-transparent py-1 focus-visible:shadow-[inset_0_0_0_1px_var(--ring)] focus-visible:outline-none">
+                          className="cursor-pointer bg-transparent py-1">
                           <SettingRow className="flex-nowrap gap-4">
                             <div className="flex min-w-0 flex-1 items-center gap-3">
                               {logoDataUrl && (

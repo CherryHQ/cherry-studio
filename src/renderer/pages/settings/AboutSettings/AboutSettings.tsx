@@ -381,7 +381,7 @@ function AboutLinkRow({
     <>
       <Button
         variant="ghost"
-        className="min-h-8 w-full cursor-pointer justify-between gap-3 px-0 text-start whitespace-normal hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset"
+        className="min-h-8 w-full cursor-pointer justify-between gap-3 px-0 text-start whitespace-normal hover:bg-transparent focus-visible:bg-transparent"
         onClick={() => void onAction()}>
         <span className="flex min-w-0 items-center gap-2.5 text-[13.5px] leading-5">
           <Icon aria-hidden="true" className="lucide-custom size-4 text-muted-foreground" />

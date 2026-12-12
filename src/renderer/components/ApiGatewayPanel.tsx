@@ -204,12 +204,17 @@ function GatewayModels({ theme, settingsLayout }: { theme?: ThemeMode; settingsL
     data?.filter(({ id, name, owned_by }) => `${name} ${id} ${owned_by}`.toLowerCase().includes(query)) ?? []
   const showScrollbar = settingsLayout && models.length > MODEL_LIST_MAX_ROWS
 
+  // The card layout clips the focusable model list, so the card draws the list's focus border and halo.
   return (
     <SettingGroup
       theme={theme}
       variant={settingsLayout ? 'plain' : undefined}
       aria-label={t('common.models')}
-      className={settingsLayout ? settingsFlatGroupClassName : 'overflow-hidden p-0'}>
+      className={
+        settingsLayout
+          ? settingsFlatGroupClassName
+          : 'overflow-hidden p-0 has-[[data-slot=scroll-area-viewport]:focus-visible]:border-ring has-[[data-slot=scroll-area-viewport]:focus-visible]:outline-3'
+      }>
       <SettingTitle className="flex-wrap gap-2">
         <span role={settingsLayout ? 'heading' : undefined} aria-level={settingsLayout ? 2 : undefined}>
           {t('common.models')}
@@ -220,7 +225,7 @@ function GatewayModels({ theme, settingsLayout }: { theme?: ThemeMode; settingsL
         <InputGroup
           size="sm"
           className={cn(
-            'w-52 max-w-full bg-background-subtle font-normal select-text has-[[data-slot=input-group-control]:focus-visible]:border-border-strong',
+            'w-52 max-w-full bg-background-subtle font-normal select-text',
             settingsLayout && settingsFlatFieldClassName,
             settingsLayout && settingsInputGroupClassName
           )}>
@@ -251,6 +256,7 @@ function GatewayModels({ theme, settingsLayout }: { theme?: ThemeMode; settingsL
             ref={listRef}
             list={models}
             role="list"
+            className={settingsLayout ? undefined : 'focus-visible:outline-none'}
             autoHideScrollbar={!settingsLayout}
             scrollAreaClassName={showScrollbar ? '-me-3' : undefined}
             contentProps={showScrollbar ? { className: 'pe-3' } : undefined}

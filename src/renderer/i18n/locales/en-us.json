@@ -4603,7 +4603,7 @@
   "settings.about.diagnostics.report.failure_reasons.submission_rejected": "The server declined this problem report. Use manual feedback and attach the saved diagnostic file if needed.",
   "settings.about.diagnostics.report.feedback_id": "Feedback ID",
   "settings.about.diagnostics.report.history_save_failed": "The report was submitted, but could not be saved to this device's history. Keep the feedback ID or status link.",
-  "settings.about.diagnostics.report.include_chat_history": "Include chat history from this conversation (last 24 hours) to help us diagnose and fix the issue.",
+  "settings.about.diagnostics.report.include_incident_context": "Include this conversation’s history and the failed turn’s model requests and responses, if available.",
   "settings.about.diagnostics.report.open_failed": "Could not open the diagnostic status page.",
   "settings.about.diagnostics.report.open_location": "Open location",
   "settings.about.diagnostics.report.open_manual_form": "Manual feedback",

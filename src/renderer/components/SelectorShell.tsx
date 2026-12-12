@@ -482,7 +482,7 @@ export function SelectorShell({
               aria-controls={search.ariaControls}
               className={cn(
                 'h-7 rounded-none border-0 bg-transparent! py-0 pr-6 pl-5 text-xs leading-7 shadow-none transition-none md:text-xs dark:bg-transparent!',
-                'focus-visible:border-transparent focus-visible:ring-0',
+                'focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none',
                 'placeholder:text-muted-foreground'
               )}
               data-testid={search.dataTestId}
