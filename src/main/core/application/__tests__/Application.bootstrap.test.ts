@@ -206,3 +206,31 @@ it('presents the upgrade window even when app.tray.on_launch is enabled', async 
   application.dismissStartupPanel()
   expect(destroyed).toBe(true)
 })
+
+it('releases the SQLite connection when the migration resources are missing', async ({ onTestFinished }) => {
+  const folder = mkdtempSync(join(tmpdir(), 'missing-migration-resources-'))
+  const file = join(folder, 'user.sqlite')
+  await fixture.sqlite.backup(file)
+  const application = Application.getInstance()
+  const migrations = join(folder, 'migrations')
+  application.__setPathMapForTesting(
+    Object.create(buildPathRegistry(), {
+      'app.database.file': { value: file },
+      'app.database.migrations': { value: migrations }
+    })
+  )
+  application.registerAll([DbService])
+  const service = application.get('DbService')
+  const sqlite = service['sqlite']
+  onTestFinished(() => {
+    if (sqlite.open) sqlite.close()
+    LifecycleManager.reset()
+    ServiceContainer.reset()
+    BaseService.resetInstances()
+    Reflect.set(Application, 'instance', null)
+    rmSync(folder, { recursive: true, force: true })
+  })
+
+  await expect(service._doInit()).rejects.toThrow(/_journal\.json/)
+  expect(sqlite.open).toBe(false)
+})
