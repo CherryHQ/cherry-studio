@@ -172,6 +172,76 @@ describe('MessageMcpTool', () => {
     })
   })
 
+  it('keeps all 200 Dify knowledge bases readable in one expansion', async () => {
+    const user = userEvent.setup()
+    const ids = Array.from({ length: 200 }, (_, index) => `KB-${String(index + 1).padStart(3, '0')}`)
+    const description =
+      'This knowledge base contains onboarding guides, product documentation, and troubleshooting notes for the support team. ' +
+      'It includes procedures for account setup, answers to common customer questions, and examples from resolved support requests. ' +
+      'The team reviews these materials regularly and links each procedure to its source documents.'
+    const entries = ids.map((id) => `- **Knowledge Base ${id.slice(3)}** (ID: ${id})\n  ${description}`)
+    const text = `### Available Knowledge Bases:\n\n${entries.join('\n')}`
+    const toolResponse = createMcpToolResponse({
+      status: 'done',
+      response: { content: [{ type: 'text', text }] }
+    })
+    const { container } = render(
+      <MessageMcpTool
+        toolResponse={{
+          ...toolResponse,
+          tool: { ...toolResponse.tool, serverName: '@cherry/dify-knowledge', name: 'list_knowledges' }
+        }}
+      />
+    )
+    const trigger = screen.getByRole('button', { name: /@cherry\/dify-knowledge : list_knowledges/ })
+
+    await user.click(trigger)
+
+    expect(await screen.findByText('message.tools.sections.response')).toBeVisible()
+    expect(container.textContent?.match(/KB-\d{3}/g)).toEqual(ids)
+    expect(screen.queryByText(/message\.tools\.truncated/)).toBeNull()
+    expect(mockHighlightCode).not.toHaveBeenCalled()
+
+    await user.click(trigger)
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(/KB-200/)).not.toBeInTheDocument()
+  })
+
+  it('renders the full 50,001-character inline result without syntax highlighting', async () => {
+    const user = userEvent.setup()
+    const text = 'a'.repeat(49_992) + 'END_50001'
+    const { container } = render(
+      <MessageMcpTool
+        toolResponse={createMcpToolResponse({ status: 'done', response: { content: [{ type: 'text', text }] } })}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
+
+    expect(await screen.findByText('message.tools.sections.response')).toBeVisible()
+    expect(container.textContent?.endsWith('END_50001')).toBe(true)
+    expect(container.textContent?.includes(text)).toBe(true)
+    expect(screen.queryByText(/message\.tools\.truncated/)).toBeNull()
+    expect(mockHighlightCode).not.toHaveBeenCalled()
+  })
+
+  it('keeps syntax highlighting for a 50,000-character inline result', async () => {
+    const user = userEvent.setup()
+    const text = 'b'.repeat(49_991) + 'END_50000'
+    render(
+      <MessageMcpTool
+        toolResponse={createMcpToolResponse({ status: 'done', response: { content: [{ type: 'text', text }] } })}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
+
+    expect(await screen.findByText(/END_50000/)).toBeVisible()
+    expect(screen.queryByText(/message\.tools\.truncated/)).toBeNull()
+    expect(mockHighlightCode).toHaveBeenCalledWith(text, 'json')
+  })
+
   it('shows an image and its summary from a completed Agent MCP part without result metadata', async () => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jT9sAAAAASUVORK5CYII='
     const toolResponse = buildToolResponseFromPart({
