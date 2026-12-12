@@ -106,8 +106,7 @@ function getWindowDays(windowKey: WindowKey): number {
 export function getWindowRange(windowKey: WindowKey, endingAt: number): BoundedTimeRange {
   const days = getWindowDays(windowKey)
   const endDay = startOfLocalDay(new Date(endingAt))
-  const from = new Date(endDay)
-  from.setDate(endDay.getDate() - days + 1)
+  const from = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() - days + 1)
 
   return {
     from: from.getTime(),
@@ -159,8 +158,15 @@ export function getCacheUsageMetrics(
 
 export function getBucketKey(bucket: AiUsageRecordGroupIdentity & { isOther?: true }): string {
   if (bucket.isOther) return 'other'
-  const apiKeyIdentity = [bucket.apiKeyId ?? '', bucket.apiKeyAttribution ?? '', bucket.authMethod ?? ''].join(':')
-  return `${bucket.providerId ?? ''}-${bucket.sourceType ?? ''}-${bucket.sourceId ?? ''}-${apiKeyIdentity}-${bucket.modelId ?? ''}`
+  return JSON.stringify([
+    bucket.providerId,
+    bucket.sourceType,
+    bucket.sourceId,
+    bucket.apiKeyId,
+    bucket.apiKeyAttribution,
+    bucket.authMethod,
+    bucket.modelId
+  ])
 }
 
 export function getMetricValue(

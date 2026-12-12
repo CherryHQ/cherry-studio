@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react'
 import { type MouseEvent, useCallback, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
 import { Button } from '@cherrystudio/ui'
 import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -13,8 +14,8 @@ import { ipcApi } from '@renderer/ipc'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
-import { extractLocalAcpRawInputPaths, LocalAcpToolSchema } from '@shared/ai/localAgent'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
@@ -45,7 +46,6 @@ export function isReportArtifactsToolResponse(toolResponse: ReportArtifactsToolR
   return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
 }
 
-const LOCAL_ACP_WRITE_KINDS = new Set(['edit', 'create', 'write'])
 const LOCAL_CLAUDE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -86,24 +86,9 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
     const input = (part as { input?: unknown }).input
     const output = (part as { output?: unknown }).output
 
-    if (isRecord(input) && 'localAcpTool' in input) {
-      const acp = LocalAcpToolSchema.safeParse(input.localAcpTool)
-      if (acp.success && acp.data.status !== 'failed') {
-        for (const path of acp.data.diffPaths ?? []) addPath(path)
-        for (const item of acp.data.content ?? []) {
-          if (isRecord(item) && item.type === 'diff') addPath(item.path)
-        }
-        const kind = acp.data.kind?.trim().toLowerCase()
-        if (kind && LOCAL_ACP_WRITE_KINDS.has(kind)) {
-          for (const location of acp.data.locations ?? []) addPath(location.path)
-          for (const rawPath of extractLocalAcpRawInputPaths(acp.data.rawInput)) addPath(rawPath)
-        }
-      }
-      continue
-    }
-
-    if (toolName === 'ACP: Write' && isRecord(input)) {
-      addPath(input.path)
+    const canonical = readCherryCallMeta(part)?.canonicalTool
+    if (canonical) {
+      for (const written of extractCanonicalWrittenPaths(canonical)) addPath(written)
       continue
     }
 

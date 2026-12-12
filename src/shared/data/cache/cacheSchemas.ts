@@ -1,3 +1,4 @@
+import type { RelayEndpoint } from '@cherrystudio/remote-protocol'
 import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups'
 import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
@@ -21,6 +22,13 @@ import type { StorageHealth } from '@shared/types/storageMonitor'
 
 import type { TopicStatusSnapshotEntry } from '../../ai/transport'
 import type * as CacheValueTypes from './cacheValueTypes'
+
+export type RemoteRelayState =
+  | { status: 'connected'; endpoint: RelayEndpoint }
+  | {
+      status: 'disabled' | 'connecting' | 'unavailable' | 'sign_in_required' | 'entitlement_required'
+      endpoint?: never
+    }
 
 /**
  * Cache Schema Definitions
@@ -141,6 +149,8 @@ export type UseCacheSchema = {
   'chat.web_search.searching': boolean
   // Per-topic composer draft. Renderer memory only; app restart discards it.
   'chat.composer_draft.${topicId}': CacheValueTypes.CacheChatComposerDraft
+  // Unsent field values of a render_ui call, keyed by message and tool call. Renderer memory only; restart discards them.
+  'chat.gen_ui.draft.${messageId}.${toolCallId}': Record<string, unknown> | null
   // Message-list scroll position memory, keyed per topic / agent session.
   // `null` = follow the latest message (at bottom or never scrolled).
   'chat.scroll_anchor.${topicId}': CacheValueTypes.ChatScrollAnchor | null
@@ -246,6 +256,7 @@ export const DefaultUseCache: UseCacheSchema = {
     mentionedModelIds: [],
     modelMultiSelectMode: false
   },
+  'chat.gen_ui.draft.${messageId}.${toolCallId}': null,
   'chat.scroll_anchor.${topicId}': null,
   'ui.window.chat.sidebar.width': 275,
   'ui.window.chat.artifact_pane.width': 460,
@@ -354,6 +365,7 @@ export type SharedCacheSchema = {
   'feature.api_gateway.running': boolean
   'feature.api_gateway.endpoint': { host: string; port: number } | null
   'feature.remote_access.discovery_status': 'inactive' | 'starting' | 'available' | 'unavailable'
+  'feature.remote_access.relay_status': RemoteRelayState
   'feature.api_gateway.lan_running': boolean
   // Main-owned, session-only local model status and download progress.
   'local_model.statuses': LocalModelStatusSnapshots
@@ -448,6 +460,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.api_gateway.running': false,
   'feature.api_gateway.endpoint': null,
   'feature.remote_access.discovery_status': 'inactive',
+  'feature.remote_access.relay_status': { status: 'disabled' },
   'feature.api_gateway.lan_running': false,
   'local_model.statuses': {},
   'selection.agent_capsules.${displayId}': [],
@@ -565,6 +578,8 @@ export type RendererPersistCacheSchema = {
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
   'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
+  // Disposable plugin UI persist cache partitioned by pluginId -> key.
+  'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
 
 export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
@@ -629,7 +644,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.screenshot.annotation_stroke_width': 4,
   'ui.screenshot.annotation_font_size': 20,
   'ui.cherry_cloud.subscribe_prompt_seen': false,
-  'ui.cherry_cloud.plan_models': []
+  'ui.cherry_cloud.plan_models': [],
+  'plugin.ui_persist_cache': {}
 }
 
 /**
@@ -650,6 +666,8 @@ export type MainPersistCacheSchema = {
   // Last processed Cherry Cloud notification position per account id; losing one only rebuilds that baseline.
   'cherry_cloud.notification_cursors': Record<string, string>
   'cherryin.models.last_attempt_at': number | null
+  // Latest Codex CLI release on npm; losing it falls back to the built-in version until the next lookup.
+  'codex.client_version': { version: string | null; checkedAt: number | null }
   // Persist-layer self-test key: exercises the typed persist API and round-trip
   // tests for the generic mechanism, independent of any real consumer.
   'internal.persist_probe': number
@@ -659,6 +677,10 @@ export type MainPersistCacheSchema = {
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
+  // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
+  'local_agent.subscription_usage.prewarm_agents': Record<string, number>
+  // Disposable main-process plugin persist cache partitioned by pluginId.
+  'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
@@ -668,9 +690,12 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'backup.auto_sync.last_attempt_times': { webdav: null, s3: null, local: null, nutstore: null },
   'cherry_cloud.notification_cursors': {},
   'cherryin.models.last_attempt_at': null,
+  'codex.client_version': { version: null, checkedAt: null },
   'internal.persist_probe': 0,
   'window.bounds': {},
-  'local_agent.session_overrides': {}
+  'local_agent.session_overrides': {},
+  'local_agent.subscription_usage.prewarm_agents': {},
+  'plugin.persist_cache': {}
 }
 
 // ============================================================================

@@ -135,24 +135,71 @@ const GIT_READ_ONLY_SUBCOMMANDS = new Set([
   'version'
 ])
 
-const GIT_BRANCH_WRITE_OPTIONS = new Set([
-  '-d',
-  '-D',
-  '-m',
-  '-M',
-  '-c',
-  '-C',
-  '-f',
-  '--force',
+const GIT_BRANCH_READ_ONLY_SHORT_OPTIONS = new Set(['-a', '-r', '-v', '-q', '-i'])
+
+const GIT_BRANCH_READ_ONLY_LONG_OPTIONS = [
+  '--all',
+  '--remotes',
+  '--verbose',
+  '--no-verbose',
+  '--quiet',
+  '--no-quiet',
+  '--ignore-case',
+  '--no-ignore-case',
+  '--list',
+  '--no-list',
+  '--show-current',
+  '--no-show-current',
+  '--abbrev',
+  '--no-abbrev',
+  '--color',
+  '--no-color',
+  '--column',
+  '--no-column',
+  '--merged',
+  '--no-merged',
+  '--contains',
+  '--no-contains',
+  '--points-at',
+  '--no-points-at',
+  '--sort',
+  '--no-sort',
+  '--format',
+  '--no-format',
+  '--omit-empty',
+  '--no-omit-empty',
+  '--recurse-submodules',
+  '--no-recurse-submodules'
+] as const
+
+const GIT_BRANCH_READ_ONLY_LONG_OPTION_SET = new Set<string>(GIT_BRANCH_READ_ONLY_LONG_OPTIONS)
+
+const GIT_BRANCH_NON_READ_ONLY_LONG_OPTIONS = [
   '--delete',
+  '--no-delete',
   '--move',
+  '--no-move',
   '--copy',
-  '--edit-description',
+  '--no-copy',
+  '--force',
+  '--no-force',
+  '--track',
+  '--no-track',
+  '--set-upstream',
   '--set-upstream-to',
-  '-u',
+  '--no-set-upstream-to',
   '--unset-upstream',
-  '--create-reflog'
-])
+  '--no-unset-upstream',
+  '--create-reflog',
+  '--no-create-reflog',
+  '--edit-description',
+  '--no-edit-description'
+] as const
+
+const GIT_GREP_PAGER_OPTION = '--open-files-in-pager'
+
+// rg runs `--pre` on every searched file and `--hostname-bin` once at startup, even with no match.
+const RG_EXEC_OPTIONS = ['--pre', '--hostname-bin']
 
 const SAFE_FD_DUP = /^[012]?>&[012]-?$/
 const OUTPUT_TO_NULL_OPERATOR = /^(?:[012]?>>?\|?|&>>?)$/
@@ -181,6 +228,41 @@ function isReadOnlyRedirection(redirection: CommandRedirection, dialect: Command
   return dialect === 'powershell' && redirection.target?.raw.toLowerCase() === '$null'
 }
 
+// git accepts any unambiguous long-option prefix, so `--op=sh` still runs `sh` on the matched files.
+function opensGrepPager(command: CommandSemantics): boolean {
+  return [...command.options.keys()].some(
+    (option) => option === '-O' || (option.length >= 4 && GIT_GREP_PAGER_OPTION.startsWith(option))
+  )
+}
+
+// Match Git parse-options: exact read-only options or prefixes unambiguous across all branch options.
+function isReadOnlyGitBranchOption(option: string): boolean {
+  if (GIT_BRANCH_READ_ONLY_SHORT_OPTIONS.has(option)) return true
+  if (!option.startsWith('--') || option.length <= 2) return false
+  if (GIT_BRANCH_READ_ONLY_LONG_OPTION_SET.has(option)) return true
+  if (GIT_BRANCH_NON_READ_ONLY_LONG_OPTIONS.some((candidate) => candidate.startsWith(option))) return false
+  let matches = 0
+  for (const candidate of GIT_BRANCH_READ_ONLY_LONG_OPTIONS) {
+    if (candidate.startsWith(option)) matches++
+  }
+  return matches === 1
+}
+
+// Fail closed on dynamic/expanding arguments, unknown options, or attached `=` on short options.
+function isReadOnlyGitBranchCommand(command: CommandSemantics): boolean {
+  if (command.operands.length !== 0) return false
+  if (
+    !command.args.every(
+      (arg) =>
+        arg.value !== undefined &&
+        !(arg.value.startsWith('-') && !arg.value.startsWith('--') && arg.value.includes('='))
+    )
+  ) {
+    return false
+  }
+  return [...command.options.keys()].every(isReadOnlyGitBranchOption)
+}
+
 function isReadOnlyGitCommand(command: CommandSemantics): boolean {
   if (
     command.gitGlobalOptions.has('--exec-path') ||
@@ -192,13 +274,16 @@ function isReadOnlyGitCommand(command: CommandSemantics): boolean {
     return false
   }
   const subcommand = command.subcommands[0]
-  if (!subcommand) return command.options.has('--version') || command.options.has('-v')
-  if (GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) return true
-  if (subcommand === 'branch') {
+  if (!subcommand) {
     return (
-      command.operands.length === 0 && !rawArgs(command).some((arg) => GIT_BRANCH_WRITE_OPTIONS.has(arg.split('=')[0]))
+      !command.gitGlobalOptions.has('--help') &&
+      !command.gitGlobalOptions.has('-h') &&
+      (command.gitGlobalOptions.get('--version') === true || command.gitGlobalOptions.get('-v') === true)
     )
   }
+  if (subcommand === 'grep' && opensGrepPager(command)) return false
+  if (GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) return true
+  if (subcommand === 'branch') return isReadOnlyGitBranchCommand(command)
   if (subcommand === 'remote') {
     return command.operands.length === 0 || ['show', 'get-url'].includes(command.subcommands[1] ?? '')
   }
@@ -237,7 +322,9 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
 
   const args = rawArgs(command)
   if (name === 'git') return isReadOnlyGitCommand(command)
-  if (name === 'rg') return !args.some((arg) => arg === '--pre' || arg.startsWith('--pre='))
+  if (name === 'rg') {
+    return !args.some((arg) => RG_EXEC_OPTIONS.some((option) => arg === option || arg.startsWith(`${option}=`)))
+  }
   if (name === 'date') return args.length === 0
   if (name === 'uniq') return args.length <= 1 && args.every((arg) => SIMPLE_INPUT_PATH.test(arg))
   if (name === 'sort') return args.every((arg) => SIMPLE_INPUT_PATH.test(arg))

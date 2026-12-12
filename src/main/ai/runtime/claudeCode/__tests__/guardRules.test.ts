@@ -2,6 +2,7 @@ import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -104,8 +105,39 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'git checkout -b temp'],
       ['Bash', 'git branch temp'],
       ['Bash', 'git branch -D temp'],
+      ['Bash', 'git --help --version'],
+      ['Bash', 'git -c core.pager=sh --version'],
+      ['Bash', 'git branch -uorigin/main'],
+      ['Bash', 'git branch -quorigin/main'],
+      ['Bash', 'git branch --edit-desc'],
+      ['Bash', 'git branch --e'],
+      ['Bash', 'git branch --unset-up'],
+      ['Bash', 'git branch --u'],
+      ['Bash', 'git branch --set-upstream-t=origin/main'],
+      ['Bash', 'git branch "$NEW_BRANCH"'],
+      ['Bash', 'git branch -u"$UPSTREAM"'],
+      ['Bash', 'git -C repo branch --{unset-upstream,list}'],
+      ['Bash', 'git -C repo branch -{u,a}'],
+      ['Bash', "git -C 'repo'{,checkout} branch"],
+      ['Bash', "git -C ''{repo,checkout} branch --show-current"],
+      ['Bash', 'git -C "repo"{,-D} branch'],
+      ['Bash', "git -C'repo'{,checkout} branch"],
+      ['Bash', 'git branch --format={foo,bar}'],
+      ['Bash', "git branch --format='x'{foo,bar}"],
+      ['Bash', 'git -C repo branch -uorigin/main'],
+      ['Bash', 'git -C repo branch --unset-up'],
+      ['Bash', 'git branch --for=foo'],
+      ['Bash', 'git branch --unknown-flag'],
+      ['Bash', 'git branch -a=foo'],
       ['Bash', 'GIT_EXTERNAL_DIFF="sh -c touch" git diff'],
+      ['Bash', 'git grep -Osh foo'],
+      ['Bash', 'git grep -iOsh foo'],
+      ['Bash', 'git grep --open-files-in-pager=sh foo'],
+      ['Bash', 'git grep --op=sh foo'],
       ['Bash', 'rg --pre=sh foo .'],
+      ['Bash', 'rg --pre sh foo .'],
+      ['Bash', 'rg --hostname-bin=./deploy.sh foo .'],
+      ['Bash', 'rg -n --hostname-bin ./deploy.sh foo src/'],
       ['Bash', 'fd --exec=rm'],
       ['Bash', 'fd --exec-batch=rm'],
       ['Bash', 'fd -X ls'],
@@ -131,13 +163,29 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'ls -la'],
       ['Bash', 'cat ./README.md | grep -n plan'],
       ['Bash', 'git -C repo status'],
+      ['Bash', 'git --version'],
+      ['Bash', 'git -v'],
+      ['Bash', 'git branch -a'],
+      ['Bash', 'git branch --show-current'],
+      ['Bash', 'git branch --show-cur'],
+      ['Bash', 'git branch --no-verbose'],
+      ['Bash', "git branch -vv --format='%(refname:short)'"],
+      ['Bash', "git branch --format='{foo,bar}'"],
+      ['Bash', 'git branch --format="%(refname:short) {ok}"'],
+      ['Bash', 'git -C repo branch --show-current'],
+      ['Bash', 'git -C repo branch -a'],
       ['Bash', 'git diff --stat HEAD~1'],
+      ['Bash', 'git grep -n foo -- src'],
+      ['Bash', 'git grep -eOops -A1 -- src'],
+      ['Bash', 'git grep -e -Osh -- src'],
       ['Bash', 'find . -maxdepth 2 -name "*.ts"'],
       ['Bash', 'fd -e ts'],
       ['Bash', 'fd --exclude dist'],
       ['Bash', 'find . -xdev -name "*.ts"'],
       ['Bash', 'sed -n "1,20p" ./README.md 2>&1'],
       ['Bash', 'rg -n "foo" src/ >/dev/null'],
+      ['Bash', 'rg -n hostname-bin src/'],
+      ['Bash', "rg --pre-glob '*.gz' foo src/"],
       ['Bash', 'rtk ls -la'],
       ['Bash', 'sort input.txt | uniq'],
       ['Bash', "sed -n -e '1p' --expression=3p README.md"],
@@ -158,6 +206,23 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
         ).resolves.toBeUndefined()
       }
     )
+  })
+
+  // Catches a subagent drawing UI that only the user's conversation shows and its parent never reads.
+  describe('gen-ui-subagent', () => {
+    const toolName = 'mcp__cherry-tools__render_ui'
+
+    it.each(['default', 'bypassPermissions'] as const)('denies render_ui from a subagent under %s', async (mode) => {
+      expect(await evaluate(makeCtx({ toolName, permissionMode: mode, fromSubagent: true }))).toMatchObject({
+        effect: 'deny',
+        ruleId: 'gen-ui-subagent'
+      })
+    })
+
+    it('leaves render_ui on the main thread and other subagent tools alone', async () => {
+      expect(await evaluate(makeCtx({ toolName }))).toBeUndefined()
+      expect(await evaluate(makeCtx({ toolName: 'mcp__cherry-tools__kb_search', fromSubagent: true }))).toBeUndefined()
+    })
   })
 
   describe('disabled-tool', () => {
@@ -556,6 +621,84 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       )
       expect(decision?.ruleId).toBe('support-bash')
       expect(decision?.effect).toBe('deny')
+    })
+
+    describe('with a verified sandbox', () => {
+      const sandboxed = { ...supportCtx, sandboxed: true } as const
+      const escape = (command: string, flag: unknown = true) => ({ command, dangerouslyDisableSandbox: flag })
+
+      it.each(['default', 'acceptEdits'] as const)('runs local Bash without a card in %s mode (AC1)', async (mode) => {
+        await expect(
+          evaluate(makeCtx({ ...sandboxed, permissionMode: mode, input: { command: 'ls -la' } }))
+        ).resolves.toBeUndefined()
+      })
+
+      it.each([true, 'true', 1])(
+        'asks before a Bash call leaves the sandbox, saying so (AC3, flag %s)',
+        async (flag) => {
+          const decision = await evaluate(makeCtx({ ...sandboxed, input: escape('gh issue create', flag) }))
+          expect(decision).toMatchObject({ effect: 'ask', ruleId: 'sandbox-escape' })
+          expect(decision?.reason).toContain('outside the sandbox')
+        }
+      )
+
+      it('words the escape card in the current app language', async () => {
+        const ctx = makeCtx({ ...sandboxed, input: escape('gh issue create') })
+
+        MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+        expect((await evaluate(ctx))?.reason).toContain('沙箱外运行')
+        MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+        expect((await evaluate(ctx))?.reason).toContain('outside the sandbox')
+      })
+
+      it('keeps asking in plan mode, where sandboxed writes would still change the workspace', async () => {
+        const decision = await evaluate(makeCtx({ ...sandboxed, permissionMode: 'plan', input: { command: 'ls' } }))
+        expect(decision).toMatchObject({ effect: 'ask', ruleId: 'support-bash' })
+      })
+
+      it('still asks for PowerShell, which the sandbox does not cover', async () => {
+        const decision = await evaluate(
+          makeCtx({ ...sandboxed, toolName: 'PowerShell', input: { command: 'Get-ChildItem' } })
+        )
+        expect(decision).toMatchObject({ effect: 'ask', ruleId: 'support-bash' })
+      })
+
+      it('lets Full Access leave the sandbox without a card (AC5)', async () => {
+        await expect(
+          evaluate(makeCtx({ ...sandboxed, permissionMode: 'bypassPermissions', input: escape('gh issue create') }))
+        ).resolves.toBeUndefined()
+      })
+
+      it.each([
+        ['sandboxed Bash', { command: 'ls' }],
+        ['an escape', escape('gh issue create')]
+      ])('denies %s on headless turns even under bypass (AC5)', async (_label, input) => {
+        for (const interaction of [HEADLESS, { currentTurn: 'interactive', userResponse: 'unavailable' } as const]) {
+          const decision = await evaluate(
+            makeCtx({ ...sandboxed, permissionMode: 'bypassPermissions', input, interaction })
+          )
+          expect(decision?.effect).toBe('deny')
+        }
+      })
+    })
+
+    it('denies an unattended escape for any sandboxed Agent unless Full Access lifts it', async () => {
+      const escape = { sandboxed: true, input: { command: 'gh api /zen', dangerouslyDisableSandbox: true } } as const
+
+      await expect(evaluate(makeCtx({ ...escape, interaction: HEADLESS }))).resolves.toMatchObject({
+        effect: 'deny',
+        ruleId: 'sandbox-escape'
+      })
+      await expect(
+        evaluate(makeCtx({ ...escape, interaction: HEADLESS, permissionMode: 'bypassPermissions' }))
+      ).resolves.toBeUndefined()
+    })
+
+    it('never treats an escape flag as a sandbox when the connection has none (AC6)', async () => {
+      const decision = await evaluate(
+        makeCtx({ ...supportCtx, input: { command: 'ls', dangerouslyDisableSandbox: false } })
+      )
+      expect(decision).toMatchObject({ effect: 'ask', ruleId: 'support-bash' })
     })
   })
 

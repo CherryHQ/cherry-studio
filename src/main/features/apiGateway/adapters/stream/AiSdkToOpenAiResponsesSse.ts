@@ -325,7 +325,8 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
           toolName: chunk.toolName,
-          args: chunk.input
+          args: chunk.input,
+          allowRawString: chunk.type === 'tool-input-error'
         })
         break
 
@@ -604,18 +605,8 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     })
   }
 
-  private handleToolCall({
-    toolCallId,
-    toolName,
-    args
-  }: {
-    toolCallId: string
-    toolName: string
-    args: unknown
-  }): void {
-    const call = this.startToolCall(toolCallId, toolName)
+  private closeToolCall(call: ToolCallState, status: 'completed' | 'incomplete'): void {
     if (call.completed) return
-    this.appendToolArguments(toolCallId, remainingToolArguments(call.arguments, args))
     call.completed = true
     this.emit({
       type: 'response.function_call_arguments.done',
@@ -625,7 +616,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       arguments: call.arguments,
       sequence_number: this.nextSequence()
     })
-    const item = this.toolItem(call, 'completed')
+    const item = this.toolItem(call, status)
     this.outputItems.set(call.outputIndex, item)
     this.emit({
       type: 'response.output_item.done',
@@ -633,6 +624,23 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
       item,
       sequence_number: this.nextSequence()
     })
+  }
+
+  private handleToolCall({
+    toolCallId,
+    toolName,
+    args,
+    allowRawString
+  }: {
+    toolCallId: string
+    toolName: string
+    args: unknown
+    allowRawString: boolean
+  }): void {
+    const call = this.startToolCall(toolCallId, toolName)
+    if (call.completed) return
+    this.appendToolArguments(toolCallId, remainingToolArguments(call.arguments, args, allowRawString))
+    this.closeToolCall(call, 'completed')
     this.finishReason = 'tool_calls'
   }
 
@@ -671,6 +679,9 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     this.closeReasoningItem()
     const status = this.terminalStatus()
     for (const [id, item] of this.textItems) this.closeTextItem(id, item, status)
+    for (const call of this.toolCalls.values()) {
+      if (!call.completed) this.closeToolCall(call, 'incomplete')
+    }
 
     const terminalEvent: ResponseStreamEvent = {
       type: status === 'incomplete' ? 'response.incomplete' : 'response.completed',

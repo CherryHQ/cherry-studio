@@ -1,12 +1,19 @@
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import type * as LifecycleModule from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { cherryCloudHandlers } from '@main/ipc/handlers/cherryCloud'
 import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
+
+import type { CherryAccountCredentials } from '../CherryAccountCredentialStore'
+import { CherryCloudNotificationService } from '../CherryCloudNotificationService'
+import { CherryCloudService } from '../CherryCloudService'
+import { CLOUD_API_ORIGINS } from '../cloudOrigin'
+import { createDeviceKeyPair } from '../crypto'
 
 const edition = { current: 'cn' as 'cn' | 'global' }
 
@@ -16,19 +23,25 @@ const { publish } = vi.hoisted(() => ({
 const announced = () => publish.mock.calls.filter(([, options]) => !options?.recordOnly).map(([record]) => record)
 const recorded = () => publish.mock.calls.filter(([, options]) => options?.recordOnly).map(([record]) => record)
 
-vi.mock('@main/core/lifecycle', async (importOriginal) => {
-  const actual = await importOriginal<typeof LifecycleModule>()
-  class MockBaseService {
-    protected readonly _disposables: Array<{ dispose: () => void } | (() => void)> = []
-    protected registerDisposable<T extends { dispose: () => void } | (() => void)>(disposable: T): T {
-      this._disposables.push(disposable)
-      return disposable
-    }
-  }
-  return { ...actual, BaseService: MockBaseService }
-})
+let startupCredentials: CherryAccountCredentials | null = null
 
-const { CherryCloudNotificationService } = await import('../CherryCloudNotificationService')
+vi.mock('@main/services/DesktopRegionService', () => ({
+  desktopRegionService: {
+    getEdition: () => edition.current,
+    takeStartupCredentials: () => startupCredentials,
+    resetToSystemEdition: vi.fn()
+  }
+}))
+
+vi.mock('../CherryAccountCredentialStore', () => ({
+  cherryAccountCredentialStore: { replace: vi.fn(), clearSession: vi.fn() }
+}))
+
+vi.mock('systeminformation', () => ({
+  uuid: async () => ({ os: 'abcdef12123456789abc1234567890ab' })
+}))
+
+vi.mock('@data/services/ModelService', () => ({ modelService: { list: () => [] } }))
 
 type Reply = Response | (() => Response)
 
@@ -74,6 +87,7 @@ const notification = (id: string, cursor: string, refresh: string[] = ['account'
 
 let status: CherryCloudStatus
 let statusListener: ((status: CherryCloudStatus) => void) | null
+let notifications: CherryCloudNotificationService | undefined
 let routes: Map<string, Reply[]>
 const authenticatedFetch = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(async (path) => {
   const reply = routes.get(path.split('?')[0])?.shift()
@@ -92,12 +106,13 @@ function reply(path: string, ...replies: Reply[]) {
 }
 
 async function start() {
-  const service = new CherryCloudNotificationService()
-  await (service as unknown as { onInit: () => Promise<void> }).onInit()
-  return service
+  notifications = new CherryCloudNotificationService()
+  await notifications._doInit()
+  return notifications
 }
 
 beforeEach(() => {
+  CherryCloudNotificationService.resetInstances()
   MockMainCacheServiceUtils.resetMocks()
   vi.clearAllMocks()
   edition.current = 'cn'
@@ -110,15 +125,17 @@ beforeEach(() => {
       statusListener = listener
       return { dispose: () => (statusListener = null) }
     },
+    getAccessTokenRefreshAt: () => null,
+    onCredentialsRefreshed: () => ({ dispose: () => undefined }),
     authenticatedFetch,
     refreshAccount
   })
-  MockApplicationUtils.setService('DesktopRegionService', { getEdition: () => edition.current })
   MockApplicationUtils.setService('NotificationService', { publish })
 })
 
-afterEach(() => {
-  statusListener?.(signedOut)
+afterEach(async () => {
+  await notifications?._doStop()
+  notifications = undefined
   MockApplicationUtils.resetServices()
 })
 
@@ -612,5 +629,326 @@ describe('CherryCloudNotificationService', () => {
       jitter.mockRestore()
       vi.useRealTimers()
     }
+  })
+})
+
+describe('Cherry Cloud notification credential rotation', () => {
+  const streamPath = '/api/v1/notifications/stream'
+  const pagePath = '/api/v1/notifications'
+  const refreshPath = '/api/v1/product-sessions/refresh'
+  const signedPath = '/v1/messages'
+  const logoutPath = '/api/v1/product-sessions/current'
+  const accountPath = '/api/v1/account'
+  const sessionExpiresAt = '2030-02-01T03:04:05Z'
+  const accountId = '00000000-0000-4000-8000-000000000020'
+  const sessionId = '00000000-0000-4000-8000-000000000010'
+  const deviceId = '00000000-0000-4000-8000-000000000030'
+  const token = (character: string) => character.repeat(42) + 'A'
+  const json = (body: unknown) => Response.json(body)
+  const account = () =>
+    json({
+      account: { id: accountId },
+      session: { id: sessionId, expires_at: sessionExpiresAt },
+      device: { id: deviceId }
+    })
+  const credentials = (character: string, expiresIn = 600) =>
+    json({
+      token_set: {
+        token_type: 'Bearer',
+        access_token: token(character),
+        expires_in: expiresIn,
+        refresh_token: token('R'),
+        session_id: sessionId,
+        session_expires_at: sessionExpiresAt
+      }
+    })
+
+  const fetch = vi.mocked(net.fetch)
+  type NetworkReply = Response | ((init: RequestInit) => Response | Promise<Response>)
+  const replies = new Map<string, NetworkReply[]>()
+  const networkReply = (path: string, ...responses: NetworkReply[]) => replies.set(path, responses)
+  const pathOf = (input: Parameters<typeof net.fetch>[0]) => {
+    const url = new URL(String(input))
+    return url.pathname + url.search
+  }
+  const callsFor = (path: string) => fetch.mock.calls.filter(([input]) => pathOf(input).split('?')[0] === path)
+  const notificationPaths = () =>
+    fetch.mock.calls.map(([input]) => pathOf(input)).filter((path) => path.startsWith(pagePath))
+  const authorizationOf = (init: RequestInit | undefined) => new Headers(init?.headers).get('Authorization')
+  const cursor = () => storedCursors()[accountId] ?? null
+  const flush = () => vi.advanceTimersByTimeAsync(0)
+
+  let cloud: CherryCloudService
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2030-01-02T03:00:00Z') })
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    vi.stubEnv('MAIN_VITE_CHERRY_CLOUD_API_ORIGIN', CLOUD_API_ORIGINS.cn)
+    const device = createDeviceKeyPair()
+    startupCredentials = {
+      version: 1,
+      devicePublicKey: device.publicKey,
+      devicePrivateKey: device.privateKey,
+      session: {
+        apiOrigin: CLOUD_API_ORIGINS.cn,
+        accountId,
+        deviceId,
+        sessionId,
+        displayName: null,
+        refreshToken: token('S'),
+        sessionExpiresAt: Date.parse(sessionExpiresAt)
+      }
+    }
+    cloud = new CherryCloudService()
+    MockApplicationUtils.setService('CherryCloudService', cloud)
+    replies.clear()
+    fetch.mockReset().mockImplementation(async (input, init = {}) => {
+      const path = pathOf(input)
+      const response = replies.get(path)?.shift()
+      if (response) return typeof response === 'function' ? response(init) : response
+      if (path === accountPath) return account()
+      if (path === '/v1/models?limit=1000&catalog=full') return json({ data: [] })
+      if (path === '/api/v1/account/plans') {
+        return json({ measured_at: '2030-01-02T03:00:00Z', entitlements: [], available_plans: [] })
+      }
+      throw new Error(`Unexpected Cloud request: ${path}`)
+    })
+  })
+
+  afterEach(async () => {
+    await notifications?._doStop()
+    notifications = undefined
+    await cloud._doStop()
+    await cloud._doDestroy()
+    await flush()
+    startupCredentials = null
+    fetch.mockReset()
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    vi.useRealTimers()
+  })
+
+  async function connect(stream: ReturnType<typeof eventStream>, ...tokens: Response[]) {
+    networkReply(refreshPath, ...tokens)
+    networkReply(streamPath, stream.response)
+    await cloud._doInit()
+    await cloud.syncEntitledModelsIfStale()
+    const service = await start()
+    await flush()
+    expect(notificationPaths()).toEqual([streamPath])
+    expect(authorizationOf(callsFor(streamPath)[0][1])).toBe(`Bearer ${token('T')}`)
+    return service
+  }
+
+  async function ready(stream: ReturnType<typeof eventStream>, service: CherryCloudNotificationService, at: string) {
+    stream.send('ready', { cursor: at })
+    await flush()
+    expect(service.isActive()).toBe(true)
+    expect(cursor()).toBe(at)
+  }
+
+  async function rotateWithSignedRequest() {
+    const refused = jsonError(401, 'AUTH_REQUIRED')
+    refused.headers.set('Cherry-Error-Code', 'AUTH_REQUIRED')
+    networkReply(signedPath, refused, json({}))
+    networkReply(refreshPath, credentials('U'))
+    await expect(cloud.authenticatedFetch(signedPath, { method: 'POST' })).resolves.toHaveProperty('status', 200)
+    await flush()
+  }
+
+  function expectStreamWarning(reason: string) {
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith('Cherry Cloud notification stream interrupted', { reason })
+  }
+
+  it('catches up immediately from the committed cursor and reconnects with the rotated token', async () => {
+    const first = eventStream()
+    const replacement = eventStream()
+    const service = await connect(first, credentials('T'))
+    await ready(first, service, 'c0')
+    first.send('notification', notification('repeat', 'c1', []))
+    await flush()
+    expect(cursor()).toBe('c1')
+    expect(announced()).toHaveLength(1)
+
+    const afterC1 = `${pagePath}?after=c1&limit=50`
+    const afterC2 = `${streamPath}?after=c2`
+    networkReply(afterC1, () => {
+      expect(service.isActive()).toBe(true)
+      expect(callsFor(streamPath)[0][1]?.signal?.aborted).toBe(true)
+      return page([notification('repeat', 'c1', []), notification('missed', 'c2')], 'c2')
+    })
+    networkReply(afterC2, replacement.response)
+
+    const rotatedAt = Date.now()
+    await rotateWithSignedRequest()
+    expect(Date.now()).toBe(rotatedAt)
+    expect(notificationPaths()).toEqual([streamPath, afterC1, afterC2])
+    expect(authorizationOf(callsFor(streamPath)[1][1])).toBe(`Bearer ${token('U')}`)
+    expect(service.isActive()).toBe(true)
+    expect(recorded()).toEqual([expect.objectContaining({ eventKey: 'cherry-cloud:missed' })])
+    expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+
+    await ready(replacement, service, 'c2')
+    replacement.send('notification', notification('repeat', 'c3', []))
+    await flush()
+    expect(announced()).toEqual([expect.objectContaining({ eventKey: 'cherry-cloud:repeat' })])
+    expect(cursor()).toBe('c3')
+  })
+
+  it('reopens an idle stream at 540 seconds and keeps the handshake that refreshed its token', async () => {
+    const first = eventStream()
+    const replacement = eventStream()
+    const service = await connect(first, credentials('T'), credentials('U'))
+    networkReply(streamPath, replacement.response)
+
+    for (let elapsed = 0; elapsed < 525_000; elapsed += 15_000) {
+      first.heartbeat()
+      await vi.advanceTimersByTimeAsync(15_000)
+    }
+    first.heartbeat()
+    await vi.advanceTimersByTimeAsync(14_999)
+    expect(notificationPaths()).toEqual([streamPath])
+    expect(callsFor(refreshPath)).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(notificationPaths()).toEqual([streamPath, streamPath])
+    expect(callsFor(refreshPath)).toHaveLength(2)
+    expect(callsFor(streamPath)[0][1]?.signal?.aborted).toBe(true)
+    expect(authorizationOf(callsFor(streamPath)[1][1])).toBe(`Bearer ${token('U')}`)
+    await ready(replacement, service, 'c1')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(notificationPaths()).toEqual([streamPath, streamPath])
+    expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+  })
+
+  it('keeps a successful ready connection when rotation still leaves the token inside the skew', async () => {
+    const stream = eventStream()
+    const service = await connect(stream, credentials('A', 30), credentials('T', 30), credentials('U', 30))
+    await ready(stream, service, 'c1')
+    expect(callsFor(refreshPath)).toHaveLength(3)
+    expect(authorizationOf(callsFor(accountPath).at(-1)?.[1])).toBe(`Bearer ${token('U')}`)
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(notificationPaths()).toEqual([streamPath])
+    expect(callsFor(streamPath)[0][1]?.signal?.aborted).toBe(false)
+    expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+  })
+
+  it.each(['success', 'failure', 'sign-out'])('handles a live notification during rotation (%s)', async (outcome) => {
+    const stream = eventStream()
+    const replacement = eventStream()
+    const service = await connect(stream, credentials('T'))
+    await ready(stream, service, 'c1')
+
+    const pending = Promise.withResolvers<Response>()
+    const refresh = vi.spyOn(cloud, 'refreshAccount')
+    networkReply(accountPath, () => pending.promise)
+    stream.send('notification', notification('live', 'c2'))
+    await flush()
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(callsFor(accountPath)).toHaveLength(3)
+    const accountSignal = refresh.mock.calls[0][0].signal
+    expect(accountSignal).toBe(callsFor(streamPath)[0][1]?.signal)
+
+    await rotateWithSignedRequest()
+    expect(accountSignal?.aborted).toBe(false)
+    expect(notificationPaths()).toEqual([streamPath])
+    expect(cursor()).toBe('c1')
+    expect(publish).not.toHaveBeenCalled()
+
+    if (outcome === 'sign-out') {
+      networkReply(logoutPath, new Response(null, { status: 204 }))
+      await expect(cloud.revokeCurrentSession()).resolves.toHaveProperty('phase', 'signed-out')
+      expect(accountSignal?.aborted).toBe(true)
+      pending.resolve(account())
+      await flush()
+      expect(notificationPaths()).toEqual([streamPath])
+      expect(cursor()).toBe('c1')
+      expect(publish).not.toHaveBeenCalled()
+      expect(service.isActive()).toBe(false)
+      return
+    }
+
+    const after = outcome === 'success' ? 'c2' : 'c1'
+    const catchUp = `${pagePath}?after=${after}&limit=50`
+    const replacementPath = `${streamPath}?after=${after}`
+    networkReply(catchUp, () => {
+      expect(cursor()).toBe(after)
+      expect(announced()).toHaveLength(outcome === 'success' ? 1 : 0)
+      return page([], after)
+    })
+    networkReply(replacementPath, replacement.response)
+    pending.resolve(outcome === 'success' ? account() : jsonError(503, 'SERVICE_UNAVAILABLE'))
+    await flush()
+
+    if (outcome === 'failure') {
+      expectStreamWarning('Cherry Cloud notification refresh failed')
+      expect(cursor()).toBe('c1')
+      expect(publish).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(999)
+      expect(notificationPaths()).toEqual([streamPath])
+      await vi.advanceTimersByTimeAsync(1)
+    } else {
+      expect(announced()).toEqual([expect.objectContaining({ eventKey: 'cherry-cloud:live' })])
+      expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
+    }
+    expect(notificationPaths()).toEqual([streamPath, catchUp, replacementPath])
+    expect(accountSignal?.aborted).toBe(true)
+  })
+
+  it.each([
+    ['AUTH_REQUIRED', false],
+    ['AUTH_REQUIRED', true],
+    ['REAUTH_REQUIRED', true],
+    ['SESSION_EXPIRED', true],
+    ['ACCOUNT_DISABLED', true],
+    ['UNRECOGNIZED', true]
+  ])('warns and backs off for %s frames (ready: %s) until an authoritative HTTP refusal', async (code, live) => {
+    const first = eventStream()
+    const replacement = eventStream()
+    const service = await connect(first, credentials('T'))
+    if (live) await ready(first, service, 'c1')
+    const previous = cursor()
+    const nextStream = live ? `${streamPath}?after=c1` : streamPath
+    if (live) networkReply(`${pagePath}?after=c1&limit=50`, page([], 'c1'))
+    networkReply(nextStream, replacement.response)
+
+    first.send('error', { code, cursor: 'rejected' })
+    await flush()
+    expectStreamWarning(`Cherry Cloud notification stream error (${code})`)
+    expect(cursor()).toBe(previous)
+    expect(await cloud.getStatus()).toHaveProperty('phase', 'signed-in')
+    expect(publish).not.toHaveBeenCalled()
+
+    if (code === 'AUTH_REQUIRED' && live) await rotateWithSignedRequest()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(notificationPaths()).toEqual([streamPath])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(callsFor(streamPath)).toHaveLength(2)
+
+    if (code === 'AUTH_REQUIRED' && live) {
+      expect(authorizationOf(callsFor(streamPath)[1][1])).toBe(`Bearer ${token('U')}`)
+      replacement.send('error', { code, cursor: 'rejected-again' })
+      await flush()
+      expect(mockMainLoggerService.warn).toHaveBeenCalledTimes(2)
+      expectStreamWarning('Cherry Cloud notification stream error (AUTH_REQUIRED)')
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(callsFor(streamPath)).toHaveLength(2)
+      expect(cursor()).toBe(previous)
+      expect(await cloud.getStatus()).toHaveProperty('phase', 'signed-in')
+      expect(publish).not.toHaveBeenCalled()
+    }
+
+    const refused = jsonError(401, 'AUTH_REQUIRED')
+    refused.headers.set('Cherry-Error-Code', 'AUTH_REQUIRED')
+    networkReply(signedPath, refused)
+    networkReply(refreshPath, refused.clone())
+    await expect(cloud.authenticatedFetch(signedPath, { method: 'POST' })).resolves.toHaveProperty('status', 401)
+    expect(await cloud.getStatus()).toHaveProperty('phase', 'signed-out')
+    expect(service.isActive()).toBe(false)
+    expect(cursor()).toBe(previous)
+    expect(announced()).toEqual([
+      expect.objectContaining({ eventKey: expect.stringContaining('cherry-cloud:sign-out:') })
+    ])
   })
 })

@@ -34,9 +34,13 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import {
   contentOf,
+  decodeInlineDataUrl,
+  formatRemoteExternalToolInput,
+  formatRemoteExternalToolName,
   projectMessagePart,
   type ProjectedPart,
   getSession,
@@ -46,7 +50,8 @@ import {
   sha256,
   toSessionSummary,
   toMessageModel,
-  utf8
+  utf8,
+  wireToolName
 } from './agentQueries'
 import { toMessageUsage } from './agentUsage'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
@@ -77,21 +82,40 @@ interface LiveExecution {
   approvals: Map<string, { toolCallId: string; status: 'pending' | 'approved' | 'denied' }>
   toolInputs: Map<
     string,
-    { toolName: string; input: unknown; commandPolicy?: ReturnType<typeof interactionCommandPolicy> }
+    {
+      toolName: string
+      input: unknown
+      commandPolicy?: ReturnType<typeof interactionCommandPolicy>
+      providerMetadata?: unknown
+    }
   >
 }
 
-interface PendingDelta {
-  type: 'text-delta' | 'reasoning-delta' | 'tool-input-delta'
-  identifier: string
-  anchorMessageId: string | undefined
-  text: string
-}
+type PendingDelta =
+  | {
+      source: 'chunk'
+      type: 'text-delta' | 'reasoning-delta' | 'tool-input-delta'
+      identifier: string
+      anchorMessageId: string | undefined
+      text: string
+    }
+  | {
+      source: 'part'
+      partId: string
+      text: string
+    }
 
 export interface Checkpoint {
   descriptor: AgentCheckpointDescriptor
   pages: AgentCheckpointPage[]
   content: Map<string, Uint8Array>
+}
+
+function hasUnsettledTopicWork(
+  manager: ReturnType<typeof application.get<'AiStreamManager'>>,
+  topicId: string
+): boolean {
+  return manager.hasUnsettledTopicWork?.(topicId) ?? manager.hasLiveStream(topicId)
 }
 
 function textOf(part: AgentPart | undefined): string | undefined {
@@ -121,6 +145,10 @@ export class SessionJournal {
   projection: AgentProjection
   private writeEvent: ReturnType<typeof createAgentJournalWriter>
   readonly pins = new Map<string, Uint8Array>()
+  private readonly liveFiles = new Map<
+    string,
+    { fileEntryId: string; remoteAttachment?: { byteLength: number; sha256: string } }
+  >()
   lastUsedAt = Date.now()
   private starting = 0
   private seq = 0
@@ -129,11 +157,13 @@ export class SessionJournal {
   private retainedBytes = 0
   private listener?: RemoteAgentListener
   private execution?: LiveExecution
+  private pendingSettlement = false
   private readonly interactionDetails = new Map<
     string,
     {
       messageId: string
       input: unknown
+      providerMetadata?: unknown
       description: ReturnType<typeof describeInteraction>
     }
   >()
@@ -162,7 +192,7 @@ export class SessionJournal {
       !this.starting &&
       !this.execution &&
       !this.observers.size &&
-      !application.get('AiStreamManager').hasLiveStream(this.topicId) &&
+      !application.get('AiStreamManager').hasUnsettledTopicWork(this.topicId) &&
       !application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
     )
   }
@@ -262,15 +292,99 @@ export class SessionJournal {
     return { descriptor, pages, content }
   }
 
+  readPin(contentId: string, revision: string): Uint8Array | undefined {
+    const pinned = this.pins.get(`${contentId}:${revision}`)
+    if (pinned) return pinned
+    const part = this.projection.parts[contentId]
+    if (!part || part.revision !== revision) return undefined
+    const text = textOf(part)
+    return text !== undefined ? utf8(text) : undefined
+  }
+
+  liveFile(
+    contentId: string,
+    revision: string
+  ): { fileEntryId: string; remoteAttachment?: { byteLength: number; sha256: string } } | undefined {
+    const part = this.projection.parts[contentId]
+    if (!part || part.kind !== 'file' || part.ref.revision !== revision) return undefined
+    return this.liveFiles.get(`${contentId}:${revision}`)
+  }
+
   /** Attach to a locally started execution; replay from the owner's buffer fills the projection. */
   poll(): void {
     const manager = application.get('AiStreamManager')
     this.evict()
-    if (this.listener?.current || !manager.hasLiveStream(this.topicId)) return
+    if (this.starting) return
+    if (!manager.hasLiveStream(this.topicId)) {
+      if (!(this.execution && this.listener) && !this.pendingSettlement) return
+      const settled =
+        !hasUnsettledTopicWork(manager, this.topicId) &&
+        !application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
+      if (this.execution && this.listener && settled) {
+        this.listener.dispose()
+        this.abandonExecution(this.execution.executionId, new Error('Live stream ended without terminal event'))
+      } else if (this.pendingSettlement && settled) {
+        this.pendingSettlement = false
+        this.publishSession(true)
+      }
+      return
+    }
+    if (this.listener?.current) return
     const listener = new RemoteAgentListener(this, randomUUID())
     this.listener = listener
-    this.ensureExecution(listener.executionId)
-    if (!manager.addListener(this.topicId, listener)) listener.current = false
+    let attached = false
+    try {
+      attached = manager.addListener(this.topicId, listener)
+    } catch (error) {
+      listener.dispose()
+      if (this.listener === listener) this.listener = undefined
+      this.abandonExecution(listener.executionId, error)
+      logger.error('Failed to attach remote journal listener', error as Error)
+      return
+    }
+    if (!attached) {
+      listener.dispose()
+      if (this.listener === listener) this.listener = undefined
+      return
+    }
+    if (listener.current) this.ensureExecution(listener.executionId)
+  }
+
+  abandonExecution(executionId: string, error: unknown): void {
+    if (this.listener?.executionId === executionId) this.listener = undefined
+    const execution = this.execution
+    if (!execution || execution.executionId !== executionId) return
+    this.execution = undefined
+    const unsettled =
+      hasUnsettledTopicWork(application.get('AiStreamManager'), this.topicId) ||
+      application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
+    this.pendingSettlement = unsettled
+    const message = error instanceof Error ? error.message : String(error)
+    const persistenceFailure = toExecutionFailure(
+      { name: error instanceof Error ? error.name : 'Error', message, stack: null },
+      undefined,
+      'host'
+    )
+    try {
+      this.append({
+        kind: 'execution.updated',
+        payload: {
+          executionId: execution.executionId,
+          status: 'interrupted',
+          messageId: execution.messageId ?? randomUUID(),
+          durable: false,
+          persistenceFailure,
+          error: { reason: 'INTERNAL', message: safeSlice(message || 'Execution interrupted', 512) }
+        }
+      })
+      for (const [approvalId, approval] of execution.approvals) {
+        if (approval.status === 'pending') this.setInteractionStatus(approvalId, 'expired')
+      }
+      if (!unsettled) this.publishSession(true)
+    } catch (cleanupError) {
+      logger.error('Remote journal execution cleanup failed; resetting epoch', cleanupError as Error)
+      this.reset()
+    }
   }
 
   async startRun(
@@ -311,6 +425,7 @@ export class SessionJournal {
   }
 
   ensureExecution(executionId: string): LiveExecution {
+    this.pendingSettlement = false
     if (this.execution?.executionId === executionId) return this.execution
     this.execution = {
       executionId,
@@ -345,10 +460,24 @@ export class SessionJournal {
   }
 
   markInteraction(interactionId: string, status: 'approved' | 'denied'): void {
-    const approval = this.execution?.approvals.get(interactionId)
-    if (!approval || approval.status !== 'pending') return
+    const execution = this.execution
+    const approval = execution?.approvals.get(interactionId)
+    if (!execution || !approval || approval.status !== 'pending') return
     approval.status = status
     this.setInteractionStatus(interactionId, status)
+    this.settleApprovals(execution)
+  }
+
+  onApprovalResolved(listener: RemoteAgentListener, approvalId: string, toolCallId: string, approved: boolean): void {
+    if (!this.execution || this.execution.executionId !== listener.executionId) return
+    const status = approved ? 'approved' : 'denied'
+    if (this.execution.approvals.has(approvalId)) {
+      this.markInteraction(approvalId, status)
+      return
+    }
+    for (const [id, approval] of this.execution.approvals) {
+      if (approval.toolCallId === toolCallId) this.markInteraction(id, status)
+    }
   }
 
   private setInteractionStatus(interactionId: string, status: 'approved' | 'denied' | 'expired'): void {
@@ -358,7 +487,9 @@ export class SessionJournal {
     details.description = describeInteraction(
       { ...current, revision: this.next(), status },
       current.toolName,
-      details.input
+      details.input,
+      undefined,
+      details.providerMetadata
     )
     this.append({ kind: 'interaction.updated', payload: details.description.summary })
   }
@@ -375,6 +506,10 @@ export class SessionJournal {
     const keys = new Set(parts.flatMap(({ values }) => values.map(({ part }) => part.partId)))
     for (const key of listener.projectedPartIds.keys())
       if (key.startsWith(`${messageId}:`) && !keys.has(key)) listener.projectedPartIds.delete(key)
+    for (const key of listener.slotProjectedKeys.keys())
+      if (key.startsWith(`${messageId}:`)) listener.slotProjectedKeys.delete(key)
+    for (const key of listener.placementAnchors.keys())
+      if (key.startsWith(`${messageId}:`)) listener.placementAnchors.delete(key)
     for (const key of keys)
       if (!listener.projectedPartIds.has(key)) listener.projectedPartIds.set(key, `${messageId}:view:${randomUUID()}`)
     const selected = new Set([...keys].map((key) => listener.projectedPartIds.get(key)!))
@@ -394,12 +529,18 @@ export class SessionJournal {
     }
     let after: string | null = null
     for (const { source, key, values } of parts) {
+      const slotKeys = values.map(({ part }) => part.partId)
       for (const value of values) {
         const id = listener.projectedPartIds.get(value.part.partId)!
         this.publishProjectedPart(messageId, id, value, source, after)
         after = id
       }
-      if (!values.length && after) listener.projectedPartIds.set(key, after)
+      if (slotKeys.length > 0) {
+        listener.slotProjectedKeys.set(key, new Set(slotKeys))
+      } else {
+        listener.slotProjectedKeys.delete(key)
+        if (after) listener.placementAnchors.set(key, after)
+      }
       this.observeTool(execution, source)
     }
     this.settleApprovals(execution)
@@ -423,6 +564,8 @@ export class SessionJournal {
         if (id) return
         const partId = `${messageId}:view:${randomUUID()}`
         ids.set(key, partId)
+        listener.slotProjectedKeys.set(key, new Set([key]))
+        listener.placementAnchors.delete(key)
         this.createPart(messageId, {
           partId,
           revision: this.next(),
@@ -441,13 +584,42 @@ export class SessionJournal {
       case 'part-correct':
       case 'part-add':
       case 'part-put': {
-        let after = ids.get(`${key}:in`)
-        for (const value of projectMessagePart(change.part, key, this.next())) {
+        const nextValues = projectMessagePart(change.part, key, this.next())
+        const nextKeys = new Set(nextValues.map(({ part }) => part.partId))
+        const anchor = ids.get(`${key}:in`) ?? listener.placementAnchors.get(key)
+        let after = anchor && this.projection.parts[anchor] ? anchor : undefined
+        const prevKeys = listener.slotProjectedKeys.get(key)
+        if (prevKeys) {
+          for (const mappedKey of prevKeys) {
+            if (nextKeys.has(mappedKey)) continue
+            const mappedPartId = ids.get(mappedKey)
+            ids.delete(mappedKey)
+            if (!mappedPartId || !this.projection.parts[mappedPartId]) continue
+            this.append({
+              kind: 'part.removed',
+              payload: {
+                messageId,
+                partId: mappedPartId,
+                baseRevision: this.projection.parts[mappedPartId].revision,
+                revision: this.next(),
+                messageBaseRevision: this.projection.messages[messageId].revision,
+                messageRevision: this.next()
+              }
+            })
+          }
+        }
+        for (const value of nextValues) {
           const partKey = value.part.partId
           const partId = ids.get(partKey) ?? `${messageId}:view:${randomUUID()}`
           ids.set(partKey, partId)
           this.publishProjectedPart(messageId, partId, value, change.part, after)
           after = partId
+        }
+        if (nextKeys.size > 0) {
+          listener.slotProjectedKeys.set(key, nextKeys)
+          listener.placementAnchors.delete(key)
+        } else {
+          listener.slotProjectedKeys.delete(key)
         }
         this.observeTool(execution, change.part)
         this.settleApprovals(execution)
@@ -466,8 +638,11 @@ export class SessionJournal {
     after?: string | null
   ): void {
     projected.partId = partId
-    if (projected.kind !== 'file' && 'ref' in projected.content)
+    if (projected.kind === 'file') {
+      projected.ref = { ...projected.ref, contentId: partId }
+    } else if ('ref' in projected.content) {
       projected.content = { ref: { ...projected.content.ref, contentId: partId } }
+    }
     const part: AgentPart =
       projected.kind === 'text' || projected.kind === 'reasoning'
         ? {
@@ -487,6 +662,18 @@ export class SessionJournal {
     ) {
       return
     }
+    if (part.kind === 'file' && source.type === 'file') {
+      const meta = readCherryMeta(source)
+      if (meta?.fileEntryId) {
+        this.liveFiles.set(`${part.partId}:${part.ref.revision}`, {
+          fileEntryId: meta.fileEntryId,
+          remoteAttachment: meta.remoteAttachment
+        })
+      } else {
+        const inlineBytes = decodeInlineDataUrl(source.url)
+        if (inlineBytes) this.pins.set(`${part.partId}:${part.ref.revision}`, inlineBytes)
+      }
+    }
     if (text.length > INLINE_TEXT_LIMIT) this.pins.set(`${part.partId}:${part.revision}`, utf8(text))
     if (previous) this.append({ kind: 'part.replaced', payload: { messageId, baseRevision: previous.revision, part } })
     else this.createPart(messageId, part, after)
@@ -497,9 +684,21 @@ export class SessionJournal {
     execution.toolInputs.set(part.toolCallId, {
       toolName: getToolName(part),
       input: part.input,
-      commandPolicy: interactionCommandPolicy(part)
+      commandPolicy: interactionCommandPolicy(part),
+      providerMetadata: part.callProviderMetadata
     })
-    if (part.state !== 'output-available' && part.state !== 'output-error' && part.state !== 'output-denied') return
+    if (typeof part.approval?.approved === 'boolean') {
+      const status = part.approval.approved ? 'approved' : 'denied'
+      if (part.approval.id && execution.approvals.has(part.approval.id)) {
+        this.markInteraction(part.approval.id, status)
+      } else {
+        for (const [id, approval] of execution.approvals) {
+          if (approval.toolCallId === part.toolCallId) this.markInteraction(id, status)
+        }
+      }
+      return
+    }
+    if (part.state !== 'output-available' && part.state !== 'output-denied') return
     for (const [id, approval] of execution.approvals)
       if (approval.toolCallId === part.toolCallId)
         this.markInteraction(id, part.state === 'output-denied' ? 'denied' : 'approved')
@@ -558,7 +757,7 @@ export class SessionJournal {
           executionId: execution.executionId,
           toolCallId: chunk.toolCallId,
           kind: 'tool-input',
-          toolName: chunk.toolName,
+          toolName: wireToolName(chunk.toolName),
           content: { text: '' },
           state: 'streaming'
         })
@@ -568,25 +767,33 @@ export class SessionJournal {
         return
       case 'tool-input-available':
       case 'tool-input-error': {
+        const chunkProviderMetadata = 'providerMetadata' in chunk ? chunk.providerMetadata : undefined
         execution.toolInputs.set(chunk.toolCallId, {
           toolName: chunk.toolName,
           input: chunk.input,
-          commandPolicy: interactionCommandPolicy(chunk)
+          commandPolicy: interactionCommandPolicy(chunk),
+          providerMetadata: chunkProviderMetadata
         })
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:in`,
-          chunk.toolName,
+          formatRemoteExternalToolName(chunk.toolName, chunk.input, chunkProviderMetadata),
           chunk.toolCallId,
           'tool-input',
-          JSON.stringify(chunk.input ?? null),
+          JSON.stringify(formatRemoteExternalToolInput(chunk.input, chunkProviderMetadata)),
           'completed'
         )
+        if (chunk.type === 'tool-input-available') {
+          for (const [approvalId, approval] of execution.approvals) {
+            if (approval.toolCallId === chunk.toolCallId && approval.status === 'pending')
+              this.markInteraction(approvalId, 'approved')
+          }
+        }
         if (chunk.type === 'tool-input-error')
           this.replaceTool(
             messageId,
             `${messageId}:tool:${chunk.toolCallId}:out`,
-            chunk.toolName,
+            formatRemoteExternalToolName(chunk.toolName, chunk.input, chunkProviderMetadata),
             chunk.toolCallId,
             'tool-output',
             JSON.stringify(chunk.errorText),
@@ -609,21 +816,19 @@ export class SessionJournal {
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:out`,
-          input?.toolName ?? 'tool',
+          input ? formatRemoteExternalToolName(input.toolName, input.input, input.providerMetadata) : 'tool',
           chunk.toolCallId,
           'tool-output',
           text,
           failed ? 'failed' : 'completed'
         )
-        for (const [approvalId, approval] of execution.approvals) {
-          if (approval.toolCallId === chunk.toolCallId)
-            this.markInteraction(approvalId, chunk.type === 'tool-output-denied' ? 'denied' : 'approved')
+        if (chunk.type === 'tool-output-available' || chunk.type === 'tool-output-denied') {
+          for (const [approvalId, approval] of execution.approvals) {
+            if (approval.toolCallId === chunk.toolCallId)
+              this.markInteraction(approvalId, chunk.type === 'tool-output-denied' ? 'denied' : 'approved')
+          }
         }
-        if (
-          execution.status === 'awaiting-approval' &&
-          ![...execution.approvals.values()].some((approval) => approval.status === 'pending')
-        )
-          this.setStatus(execution, 'running')
+        this.settleApprovals(execution)
         return
       }
       case 'tool-approval-request': {
@@ -641,9 +846,15 @@ export class SessionJournal {
           },
           registered?.toolName ?? tool?.toolName,
           input,
-          tool?.commandPolicy
+          tool?.commandPolicy,
+          tool?.providerMetadata
         )
-        this.interactionDetails.set(chunk.approvalId, { messageId, input, description })
+        this.interactionDetails.set(chunk.approvalId, {
+          messageId,
+          input,
+          providerMetadata: tool?.providerMetadata,
+          description
+        })
         execution.approvals.set(chunk.approvalId, { toolCallId: chunk.toolCallId, status: 'pending' })
         this.append({ kind: 'interaction.updated', payload: description.summary })
         this.setStatus(execution, 'awaiting-approval')
@@ -791,7 +1002,19 @@ export class SessionJournal {
     }
   }
 
-  publishSession(): void {
+  publishSession(messagesChanged = false): void {
+    const manager = application.get('AiStreamManager')
+    const unsettled =
+      hasUnsettledTopicWork(manager, this.topicId) ||
+      application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
+    if (this.pendingSettlement) {
+      if (unsettled) return
+      this.pendingSettlement = false
+      messagesChanged = true
+    }
+    if (messagesChanged && !this.execution && !this.starting && !manager.hasLiveStream(this.topicId) && !unsettled) {
+      this.commitHistory()
+    }
     const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId)
     if (session)
       this.append({
@@ -806,9 +1029,7 @@ export class SessionJournal {
     const previous = Number(this.projection.session.historyRevision)
     const historyRevision = revisionOf(session.updatedAt)
     if (Number(historyRevision) <= previous) return new Set()
-    const messages = agentSessionMessageService
-      .listSessionMessages(this.sessionId, { limit: 50 })
-      .items.filter((message) => Date.parse(message.updatedAt) > previous)
+    const messages = agentSessionMessageService.listUpdatedMessageRevisions(this.sessionId, previous)
     this.append({
       kind: 'history.committed',
       payload: {
@@ -915,10 +1136,11 @@ export class SessionJournal {
     if (text.length > INLINE_TEXT_LIMIT) this.pins.set(`${partId}:${revision}`, utf8(text))
     const content = contentOf(partId, revision, text)
     const executionId = this.execution?.executionId
+    const wireName = wireToolName(toolName)
     const part: AgentPart =
       kind === 'tool-input'
-        ? { partId, revision, executionId, toolCallId, kind, toolName, content, state: 'completed' }
-        : { partId, revision, executionId, toolCallId, kind, toolName, content, state }
+        ? { partId, revision, executionId, toolCallId, kind, toolName: wireName, content, state: 'completed' }
+        : { partId, revision, executionId, toolCallId, kind, toolName: wireName, content, state }
     const existing = this.projection.parts[partId]
     if (existing) this.append({ kind: 'part.replaced', payload: { messageId, baseRevision: existing.revision, part } })
     else this.createPart(messageId, part)
@@ -928,9 +1150,9 @@ export class SessionJournal {
     const event: AgentEvent = { ...pending, seq: String(this.seq + 1) }
     const part = pending.kind === 'part.created' || pending.kind === 'part.replaced' ? pending.payload.part : undefined
     const ref = part && part.kind !== 'file' && 'ref' in part.content ? part.content.ref : undefined
-    const key = ref && `${ref.contentId}:${ref.revision}`
+    const key = ref ? `${ref.contentId}:${ref.revision}` : undefined
     const bytes = key ? this.pins.get(key) : undefined
-    const reason = this.writeEvent(event, key && bytes ? { [key]: bytes } : {})
+    const reason = this.writeEvent(event, ref && key && bytes ? { [key]: bytes } : {})
     if (reason) {
       logger.error('Remote journal rejected its own event; starting a new epoch', {
         sessionId: this.sessionId,
@@ -943,6 +1165,17 @@ export class SessionJournal {
     // The owner retains current values independently of replay pins, including completed tool output.
     if (part && bytes) {
       this.projection.parts[part.partId] = { ...part, content: { text: new TextDecoder().decode(bytes) } }
+    }
+    if (
+      this.liveFiles.size &&
+      (pending.kind === 'message.removed' || pending.kind === 'part.removed' || pending.kind === 'part.replaced')
+    ) {
+      for (const liveKey of this.liveFiles.keys()) {
+        const split = liveKey.lastIndexOf(':')
+        const livePart = this.projection.parts[liveKey.slice(0, split)]
+        if (!livePart || livePart.kind !== 'file' || livePart.ref.revision !== liveKey.slice(split + 1))
+          this.liveFiles.delete(liveKey)
+      }
     }
     this.seq += 1
     const eventBytes = utf8(JSON.stringify(event)).length
@@ -960,7 +1193,9 @@ export class SessionJournal {
     this.entries = []
     this.retainedBytes = 0
     this.pins.clear()
+    this.liveFiles.clear()
     this.interactionDetails.clear()
+    this.pendingSettlement = false
     this.projection = this.emptyProjection()
     this.writeEvent = createAgentJournalWriter(this.projection, integrity)
     if (this.execution) {
@@ -992,6 +1227,8 @@ class RemoteAgentListener implements StreamListener {
   readonly terminalPhase = 'cleanup' as const
   current = true
   readonly projectedPartIds = new Map<string, string>()
+  readonly slotProjectedKeys = new Map<string, Set<string>>()
+  readonly placementAnchors = new Map<string, string>()
   private projected = false
   private pending?: PendingDelta
   private pendingStartedAt = 0
@@ -1017,10 +1254,25 @@ class RemoteAgentListener implements StreamListener {
       if (!this.current) return
       this.projected = true
       this.guard(() => {
-        this.flushPending()
-        this.journal.onPart(this, change)
+        if (change.type !== 'part-append') {
+          this.flushPending()
+          this.journal.onPart(this, change)
+          return
+        }
+        this.queueDelta(
+          { source: 'part', partId: change.partId, text: change.text },
+          (pending) => pending.source === 'part' && pending.partId === change.partId
+        )
       })
     }
+  }
+
+  onApprovalResolved(approvalId: string, toolCallId: string, approved: boolean): void {
+    if (!this.current) return
+    this.guard(() => {
+      this.flushPending()
+      this.journal.onApprovalResolved(this, approvalId, toolCallId, approved)
+    })
   }
 
   onChunk(chunk: UIMessageChunk, _sourceModelId?: unknown, anchorMessageId?: string): void {
@@ -1034,24 +1286,28 @@ class RemoteAgentListener implements StreamListener {
       }
       const identifier = chunk.type === 'tool-input-delta' ? chunk.toolCallId : chunk.id
       const text = chunk.type === 'tool-input-delta' ? chunk.inputTextDelta : chunk.delta
-      if (
-        this.pending &&
-        (this.pending.type !== chunk.type ||
-          this.pending.identifier !== identifier ||
-          this.pending.anchorMessageId !== anchorMessageId ||
-          this.pending.text.length + text.length > APPEND_CHARS)
+      this.queueDelta(
+        { source: 'chunk', type: chunk.type, identifier, anchorMessageId, text },
+        (pending) =>
+          pending.source === 'chunk' &&
+          pending.type === chunk.type &&
+          pending.identifier === identifier &&
+          pending.anchorMessageId === anchorMessageId
       )
-        this.flushPending()
-      if (this.pending) this.pending.text += text
-      else {
-        this.pending = { type: chunk.type, identifier, anchorMessageId, text }
-        this.pendingStartedAt = performance.now()
-        this.flushTimer = setTimeout(() => this.guard(() => this.flushPending()), COALESCE_WINDOW_MS)
-        this.flushTimer.unref()
-      }
-      if (this.pending.text.length >= APPEND_CHARS || performance.now() - this.pendingStartedAt >= COALESCE_WINDOW_MS)
-        this.flushPending()
     })
+  }
+  private queueDelta(next: PendingDelta, sameTarget: (pending: PendingDelta) => boolean): void {
+    if (this.pending && (!sameTarget(this.pending) || this.pending.text.length + next.text.length > APPEND_CHARS))
+      this.flushPending()
+    if (this.pending) this.pending.text += next.text
+    else {
+      this.pending = next
+      this.pendingStartedAt = performance.now()
+      this.flushTimer = setTimeout(() => this.guard(() => this.flushPending()), COALESCE_WINDOW_MS)
+      this.flushTimer.unref()
+    }
+    if (this.pending.text.length >= APPEND_CHARS || performance.now() - this.pendingStartedAt >= COALESCE_WINDOW_MS)
+      this.flushPending()
   }
   onDone(result: StreamDoneResult): void {
     this.onTerminal(result)
@@ -1081,6 +1337,10 @@ class RemoteAgentListener implements StreamListener {
     const pending = this.pending
     this.pending = undefined
     if (!pending || !this.current) return
+    if (pending.source === 'part') {
+      this.journal.onPart(this, { type: 'part-append', partId: pending.partId, text: pending.text })
+      return
+    }
     const chunk: UIMessageChunk =
       pending.type === 'tool-input-delta'
         ? { type: pending.type, toolCallId: pending.identifier, inputTextDelta: pending.text }
@@ -1092,6 +1352,7 @@ class RemoteAgentListener implements StreamListener {
       fn()
     } catch (error) {
       this.dispose()
+      this.journal.abandonExecution(this.executionId, error)
       logger.error('Remote journal projection failed', error as Error)
     }
   }
@@ -1105,8 +1366,8 @@ export class RemoteAgentHub {
   readonly uploads = new RemoteUploads()
   private readonly journals = new Map<string, SessionJournal>()
 
-  publishSession(sessionId: string): void {
-    this.journals.get(sessionId)?.publishSession()
+  publishSession(sessionId: string, messagesChanged = false): void {
+    this.journals.get(sessionId)?.publishSession(messagesChanged)
   }
 
   journal(sessionId: string): SessionJournal {
