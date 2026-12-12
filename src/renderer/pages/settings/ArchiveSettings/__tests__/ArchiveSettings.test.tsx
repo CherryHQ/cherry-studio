@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../ArchiveDomainSections', async () => {
   const React = await import('react')
   const { default: ArchiveSection } = await import('../ArchiveSection')
-  const topic = { id: 'topic-1', name: 'Deleted topic', deletedAt: 1_750_000_000_000 }
+  const agent = { id: 'agent-1', name: 'Deleted agent', deletedAt: 1_750_000_000_000 }
   const session = { id: 'session-1', name: 'Deleted session', deletedAt: 1_750_000_000_000 }
 
   const buildSelectionSection = (item: ArchiveItem | null) =>
@@ -79,12 +79,12 @@ vi.mock('../ArchiveDomainSections', async () => {
     )
   }
 
-  const TopicSection = buildSelectionSection(topic)
+  const AgentSection = buildSelectionSection(agent)
   const SessionSection = buildSelectionSection(session)
   const EmptySection = buildSelectionSection(null)
   return {
-    TopicArchiveSection: TopicSection,
-    AgentArchiveSection: EmptySection,
+    TopicArchiveSection: EmptySection,
+    AgentArchiveSection: AgentSection,
     SessionArchiveSection: SessionSection,
     AssistantArchiveSection: EmptySection,
     PaintingArchiveSection: EmptySection,
@@ -93,13 +93,13 @@ vi.mock('../ArchiveDomainSections', async () => {
 })
 vi.mock('../AllArchiveSection', async () => {
   const React = await import('react')
-  const { TopicArchiveSection, SessionArchiveSection } = await import('../ArchiveDomainSections')
+  const { AgentArchiveSection, SessionArchiveSection } = await import('../ArchiveDomainSections')
   return {
-    default: (props: React.ComponentProps<typeof TopicArchiveSection>) =>
+    default: (props: React.ComponentProps<typeof AgentArchiveSection>) =>
       React.createElement(
         React.Fragment,
         null,
-        React.createElement(TopicArchiveSection, props),
+        React.createElement(AgentArchiveSection, props),
         React.createElement(SessionArchiveSection, props),
         mocks.allItems.length > 0 &&
           React.createElement(
@@ -194,8 +194,8 @@ beforeEach(async () => {
   MockUsePreferenceUtils.resetMocks()
   vi.mocked(dataApiService.get).mockReset()
   mocks.ipcRequest.mockReset()
-  mocks.deleteItem.mockReset().mockResolvedValue({ succeeded: ['topic-1'], failed: [] })
-  mocks.deleteItems.mockReset().mockResolvedValue({ succeeded: ['topic-1'], failed: [] })
+  mocks.deleteItem.mockReset().mockResolvedValue({ succeeded: ['session-1'], failed: [] })
+  mocks.deleteItems.mockReset().mockResolvedValue({ succeeded: ['session-1'], failed: [] })
   mocks.runDelete.mockReset().mockResolvedValue({ succeeded: [], failed: [] })
   mocks.fileItems = fileItems(1)
   mocks.allItems = []
@@ -208,14 +208,14 @@ describe('ArchiveSettings', () => {
     const user = userEvent.setup()
     render(<ArchiveSettings />)
     expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByText('Deleted topic')).toBeVisible()
+    expect(screen.getByText('Deleted agent')).toBeVisible()
     expect(screen.getByText('Deleted session')).toBeVisible()
-    await chooseCategory(user, 'Topics')
-    expect(screen.getByRole('radio', { name: 'Topics' })).toHaveAttribute('aria-checked', 'true')
+    await chooseCategory(user, 'Agents')
+    expect(screen.getByRole('radio', { name: 'Agents' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByText('Deleted session')).not.toBeInTheDocument()
     await chooseCategory(user, 'All')
     expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByText('Deleted topic')).toBeVisible()
+    expect(screen.getByText('Deleted agent')).toBeVisible()
     expect(screen.getByText('Deleted session')).toBeVisible()
   })
 
@@ -224,7 +224,7 @@ describe('ArchiveSettings', () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('data.trash.retention_days', 30)
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+    await chooseCategory(user, i18n.language === 'zh-CN' ? '任务' : 'Tasks')
 
     const retention = screen.getByRole('group', { name: 'Auto-cleanup interval' })
     const trigger = within(retention).getByRole('combobox', { name: 'Auto-cleanup interval' })
@@ -234,7 +234,7 @@ describe('ArchiveSettings', () => {
     await user.click(screen.getByRole('option', { name: 'Forever' }))
 
     expect(MockUsePreferenceUtils.getPreferenceValue('data.trash.retention_days')).toBe(0)
-    expect(screen.getByText('Deleted topic')).toBeInTheDocument()
+    expect(screen.getByText('Deleted session')).toBeInTheDocument()
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
     expect(mocks.deleteItem).not.toHaveBeenCalled()
     expect(mocks.deleteItems).not.toHaveBeenCalled()
@@ -246,20 +246,22 @@ describe('ArchiveSettings', () => {
     render(<ArchiveSettings />)
 
     const filterGroup = screen.getByRole('radiogroup', { name: '按类型筛选' })
-    for (const name of ['全部', '助手', '智能体', '话题', '任务', '绘图', '文件']) {
+    for (const name of ['全部', '智能体', '任务', '绘图', '文件']) {
       expect(within(filterGroup).getByRole('radio', { name })).toBeVisible()
     }
-    await user.click(within(filterGroup).getByRole('radio', { name: '话题' }))
-    expect(screen.getByRole('region', { name: '话题' })).toHaveTextContent('Deleted topic')
+    expect(within(filterGroup).queryByRole('radio', { name: '助手' })).not.toBeInTheDocument()
+    expect(within(filterGroup).queryByRole('radio', { name: '话题' })).not.toBeInTheDocument()
+    await user.click(within(filterGroup).getByRole('radio', { name: '智能体' }))
+    expect(screen.getByRole('region', { name: '智能体' })).toHaveTextContent('Deleted agent')
 
     await chooseCategory(user, '任务')
     expect(screen.getByRole('region', { name: '任务' })).toHaveTextContent('Deleted session')
-    expect(screen.queryByText('Deleted topic')).not.toBeInTheDocument()
+    expect(screen.queryByText('Deleted agent')).not.toBeInTheDocument()
 
     const tasksPill = within(filterGroup).getByRole('radio', { name: '任务' })
     expect(tasksPill).toHaveAttribute('aria-checked', 'true')
     await user.keyboard('{ArrowLeft}{Enter}')
-    expect(screen.getByRole('region', { name: '话题' })).toHaveTextContent('Deleted topic')
+    expect(screen.getByRole('region', { name: '智能体' })).toHaveTextContent('Deleted agent')
     expect(screen.queryByText('Deleted session')).not.toBeInTheDocument()
   })
 
@@ -267,7 +269,7 @@ describe('ArchiveSettings', () => {
     const user = userEvent.setup()
     mocks.isLoading = true
     const { rerender } = render(<ArchiveSettings />)
-    await chooseCategory(user, 'Topics')
+    await chooseCategory(user, 'Tasks')
     const manage = screen.getByRole('button', { name: 'Batch manage' })
     expect(manage).toBeDisabled()
 
@@ -281,9 +283,9 @@ describe('ArchiveSettings', () => {
     mocks.hideItems = false
     rerender(<ArchiveSettings />)
     expect(manage).toBeEnabled()
-    await chooseCategory(user, 'Assistants')
+    await chooseCategory(user, 'Paintings')
     expect(manage).toBeDisabled()
-    await chooseCategory(user, 'Topics')
+    await chooseCategory(user, 'Tasks')
     expect(manage).toBeEnabled()
 
     await user.click(manage)
@@ -304,7 +306,7 @@ describe('ArchiveSettings', () => {
       retainedReferencedFileCount: 2
     })
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+    await chooseCategory(user, i18n.language === 'zh-CN' ? '任务' : 'Tasks')
 
     await user.click(screen.getByRole('button', { name: 'Empty Archive' }))
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
@@ -325,14 +327,14 @@ describe('ArchiveSettings', () => {
 
 describe('ArchiveSettings permanent-delete confirmation', () => {
   it.each(['single', 'batch'] as const)(
-    'requires confirmation before %s topic deletion and leaves cancellation harmless',
+    'requires confirmation before %s session deletion and leaves cancellation harmless',
     async (mode) => {
       const user = userEvent.setup()
       render(<ArchiveSettings />)
-      await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+      await chooseCategory(user, i18n.language === 'zh-CN' ? '任务' : 'Tasks')
       if (mode === 'batch') {
         await user.click(screen.getByRole('button', { name: 'Batch manage' }))
-        await user.click(screen.getByRole('checkbox', { name: 'Select Deleted topic' }))
+        await user.click(screen.getByRole('checkbox', { name: 'Select Deleted session' }))
       }
       const deleteLabel = mode === 'batch' ? 'Delete Permanently 1' : 'Delete Permanently'
       await user.click(screen.getByRole('button', { name: deleteLabel }))
@@ -341,18 +343,18 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
       expect(mocks.deleteItems).not.toHaveBeenCalled()
 
       await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
-      expect(screen.getByText('Deleted topic')).toBeInTheDocument()
+      expect(screen.getByText('Deleted session')).toBeInTheDocument()
       expect(mocks.deleteItem).not.toHaveBeenCalled()
       expect(mocks.deleteItems).not.toHaveBeenCalled()
 
       await user.click(screen.getByRole('button', { name: deleteLabel }))
       await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete Permanently' }))
-      const topic = { id: 'topic-1', name: 'Deleted topic', deletedAt: 1_750_000_000_000 }
+      const session = { id: 'session-1', name: 'Deleted session', deletedAt: 1_750_000_000_000 }
       if (mode === 'batch') {
-        expect(mocks.deleteItems).toHaveBeenCalledExactlyOnceWith([topic])
+        expect(mocks.deleteItems).toHaveBeenCalledExactlyOnceWith([session])
         expect(mocks.deleteItem).not.toHaveBeenCalled()
       } else {
-        expect(mocks.deleteItem).toHaveBeenCalledExactlyOnceWith(topic)
+        expect(mocks.deleteItem).toHaveBeenCalledExactlyOnceWith(session)
         expect(mocks.deleteItems).not.toHaveBeenCalled()
       }
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -362,9 +364,9 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
   it('replaces category navigation with batch controls until batch mode ends', async () => {
     const user = userEvent.setup()
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+    await chooseCategory(user, i18n.language === 'zh-CN' ? '智能体' : 'Agents')
 
-    expect(screen.queryByRole('checkbox', { name: 'Select Deleted topic' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Select Deleted agent' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Batch manage' }))
     expect(screen.getByRole('button', { name: 'Done' })).toHaveAttribute('aria-pressed', 'true')
@@ -373,16 +375,16 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
     expect(screen.getByRole('button', { name: 'Delete Permanently 0' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Clear selection' })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('checkbox', { name: 'Select Deleted topic' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Select Deleted agent' }))
     expect(screen.getByRole('button', { name: 'Restore 1' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Delete Permanently 1' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Clear selection' })).toBeEnabled()
 
     expect(screen.queryByRole('radiogroup', { name: 'Filter by type' })).not.toBeInTheDocument()
-    const region = screen.getByRole('region', { name: 'Topics' })
+    const region = screen.getByRole('region', { name: 'Agents' })
     expect(region).not.toContainElement(screen.getByRole('button', { name: 'Restore 1' }))
     await user.click(screen.getByRole('button', { name: 'Done' }))
-    expect(screen.getByRole('radio', { name: 'Topics' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Agents' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByRole('button', { name: 'Restore 1' })).not.toBeInTheDocument()
     await chooseCategory(user, 'Tasks')
     await user.click(screen.getByRole('button', { name: 'Batch manage' }))
@@ -415,7 +417,7 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
       }) as never
     )
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+    await chooseCategory(user, i18n.language === 'zh-CN' ? '任务' : 'Tasks')
 
     await openFileDelete(user)
 
@@ -443,7 +445,7 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
       return (options?.query?.entryIds ?? []).map((entryId) => ({ entryId, refCount: 0 }))
     })
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+    await chooseCategory(user, i18n.language === 'zh-CN' ? '任务' : 'Tasks')
 
     await openFileDelete(user)
 
@@ -465,7 +467,7 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
       .mockResolvedValueOnce(mocks.fileItems.slice(0, 500).map(({ id }) => ({ entryId: id, refCount: 0 })))
       .mockRejectedValueOnce(new Error('second chunk unavailable'))
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+    await chooseCategory(user, i18n.language === 'zh-CN' ? '任务' : 'Tasks')
 
     await openFileDelete(user)
 
@@ -507,7 +509,7 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
       }
     })
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+    await chooseCategory(user, i18n.language === 'zh-CN' ? '任务' : 'Tasks')
 
     await openFileDelete(user)
 
@@ -522,7 +524,7 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
       .mockRejectedValueOnce(new Error('ref counts unavailable'))
       .mockResolvedValueOnce([{ entryId: FILE_ID, refCount: 0 }])
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+    await chooseCategory(user, i18n.language === 'zh-CN' ? '任务' : 'Tasks')
 
     await openFileDelete(user)
 
@@ -539,7 +541,7 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
     let preview = 0
     mockReferenceReads({ counts: async () => [{ entryId: FILE_ID, refCount: preview++ === 0 ? 0 : 1 }] })
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+    await chooseCategory(user, i18n.language === 'zh-CN' ? '任务' : 'Tasks')
     await openFileDelete(user)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Permanently' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -563,10 +565,10 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
           : [{ entryId: FILE_ID, refCount: 3 }]
     })
     render(<ArchiveSettings />)
-    await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
+    await chooseCategory(user, i18n.language === 'zh-CN' ? '任务' : 'Tasks')
     await openFileDelete(user)
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    await chooseCategory(user, 'Topics')
+    await chooseCategory(user, 'Tasks')
     await chooseCategory(user, 'Files')
     await user.click(screen.getByRole('button', { name: 'Open file permanent delete' }))
     expect(await screen.findByText(/1 file is still used by 3 records/)).toBeInTheDocument()
