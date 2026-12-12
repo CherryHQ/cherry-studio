@@ -331,7 +331,7 @@ describe('ThinkingBlock', () => {
       expect(getContentContainer()).not.toHaveAttribute('hidden')
     })
 
-    it('should keep manually expanded thinking open when it finishes', () => {
+    it('should auto-collapse manually expanded thinking when it finishes with auto-collapse on', () => {
       mockRenderConfig.thoughtAutoCollapse = true
       const block = createThinkingBlock({ status: 'streaming' })
       const { rerender } = renderThinkingBlock(block)
@@ -342,8 +342,23 @@ describe('ThinkingBlock', () => {
 
       rerender(<ThinkingBlock id={block.id} content={block.content} isStreaming={false} />)
 
+      expect(getToggleButton()).toHaveAttribute('aria-expanded', 'false')
+      expect(getContentContainer()).toHaveAttribute('hidden')
+    })
+
+    it('should keep manually collapsed thinking closed when it finishes with auto-collapse off', () => {
+      mockRenderConfig.thoughtAutoCollapse = false
+      const block = createThinkingBlock({ status: 'streaming' })
+      const { rerender } = renderThinkingBlock(block)
+
       expect(getToggleButton()).toHaveAttribute('aria-expanded', 'true')
-      expect(getContentContainer()).not.toHaveAttribute('hidden')
+      fireEvent.click(getToggleButton())
+      expect(getToggleButton()).toHaveAttribute('aria-expanded', 'false')
+
+      rerender(<ThinkingBlock id={block.id} content={block.content} isStreaming={false} />)
+
+      expect(getToggleButton()).toHaveAttribute('aria-expanded', 'false')
+      expect(getContentContainer()).toHaveAttribute('hidden')
     })
   })
 
