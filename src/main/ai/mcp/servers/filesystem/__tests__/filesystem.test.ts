@@ -553,29 +553,79 @@ describe('filesystem MCP glob path globs and exclusions', () => {
     expect(subMatches).toEqual([srcNested])
   })
 
-  it.skipIf(!rgPath)('excludes default ignored directories such as node_modules, .git, and dist', async () => {
+  async function createGlobExclusionFixture() {
     vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
     const root = await createExternalTempDir('glob-default-excludes-')
-    await Promise.all([
-      fs.mkdir(path.join(root, 'src'), { recursive: true }),
-      fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true }),
-      fs.mkdir(path.join(root, '.git'), { recursive: true }),
-      fs.mkdir(path.join(root, 'dist'), { recursive: true }),
-      fs.mkdir(path.join(root, 'build'), { recursive: true }),
-      fs.mkdir(path.join(root, '__pycache__'), { recursive: true })
-    ])
-    const kept = path.join(root, 'src', 'a.js')
-    await Promise.all([
-      fs.writeFile(kept, ''),
-      fs.writeFile(path.join(root, 'node_modules', 'top.js'), ''),
-      fs.writeFile(path.join(root, 'node_modules', 'pkg', 'deep.js'), ''),
-      fs.writeFile(path.join(root, '.git', 'config.js'), ''),
-      fs.writeFile(path.join(root, 'dist', 'bundle.js'), ''),
-      fs.writeFile(path.join(root, 'build', 'out.js'), ''),
-      fs.writeFile(path.join(root, '__pycache__', 'mod.js'), '')
-    ])
+    const kept = [
+      path.join(root, 'ok.ts'),
+      path.join(root, 'src', 'ok.ts'),
+      path.join(root, 'src', 'plain', 'build.ts')
+    ]
+    const buildFile = path.join(root, 'src', 'build')
+    const packageDir = path.join(root, 'src', 'node_modules', 'pkg')
+    const excluded = [
+      ...[root, path.join(root, 'src', 'nested')].flatMap((parent) =>
+        ['.git', 'node_modules', 'dist', 'build', '__pycache__'].map((name) => path.join(parent, name, 'ignored.ts'))
+      ),
+      path.join(root, 'node_modules', 'pkg', 'deep.ts'),
+      path.join(root, 'src', 'plain', 'build', 'keep.ts'),
+      path.join(packageDir, 'keep.ts'),
+      path.join(packageDir, 'build', 'leak.ts')
+    ]
+    for (const filePath of [...kept, buildFile, ...excluded]) {
+      await fs.mkdir(path.dirname(filePath), { recursive: true })
+      await fs.writeFile(filePath, '')
+    }
+    return { root, kept, buildFile, packageDir }
+  }
 
-    const matches = toolText(await globTool({ pattern: '*.js' }, root)).split('\n')
-    expect(matches).toEqual([kept])
+  it.skipIf(!rgPath).each(['*.ts', '**'])('excludes default directories at any depth with glob %s', async (pattern) => {
+    const { root, kept, buildFile } = await createGlobExclusionFixture()
+    const matches = toolText(await globTool({ pattern, path: root }, root)).split('\n')
+
+    const expected = pattern === '**' ? [...kept, buildFile] : kept
+    expect(matches.sort()).toEqual(expected.sort())
   })
+
+  it.skipIf(!rgPath)(
+    'excludes default directories at any depth when glob starts in a normal subdirectory',
+    async () => {
+      const { root } = await createGlobExclusionFixture()
+      const src = path.join(root, 'src')
+      const matches = toolText(await globTool({ pattern: 'ok.ts', path: src }, root)).split('\n')
+
+      expect(matches).toEqual([path.join(src, 'ok.ts')])
+    }
+  )
+
+  it.skipIf(!rgPath).each(['node_modules', 'pkg'])(
+    'excludes default directories at any depth below the explicit glob root %s',
+    async (directory) => {
+      const { root, packageDir } = await createGlobExclusionFixture()
+      const searchRoot = directory === 'pkg' ? packageDir : path.dirname(packageDir)
+      const matches = toolText(await globTool({ pattern: '*.ts', path: searchRoot }, root)).split('\n')
+
+      expect(matches).toEqual([path.join(packageDir, 'keep.ts')])
+    }
+  )
+
+  it.skipIf(!rgPath)(
+    'excludes default directories at any depth and reports glob truncation at the file limit',
+    async () => {
+      const { root, kept, buildFile } = await createGlobExclusionFixture()
+      const expected = [...kept, buildFile]
+      for (let index = expected.length; index < 101; index++) {
+        const file = path.join(root, `ordinary-${index}.ts`)
+        await fs.writeFile(file, '')
+        expected.push(file)
+      }
+
+      const lines = toolText(await globTool({ pattern: '**', path: root }, root)).split('\n')
+      const matches = lines.slice(0, -2)
+
+      expect(matches).toHaveLength(100)
+      expect(expected).toEqual(expect.arrayContaining(matches))
+      expect(lines.at(-1)).toContain('Results truncated to 100 files')
+    }
+  )
 })

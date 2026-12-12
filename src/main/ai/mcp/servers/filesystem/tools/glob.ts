@@ -55,11 +55,11 @@ export async function handleGlobTool(args: z.infer<typeof GlobToolSchema>, baseD
     '--follow',
     '--hidden',
     `--glob=${pattern}`,
-    '--glob=!.git/*',
-    '--glob=!node_modules/*',
-    '--glob=!dist/*',
-    '--glob=!build/*',
-    '--glob=!__pycache__/*',
+    '--glob=!**/.git/',
+    '--glob=!**/node_modules/',
+    '--glob=!**/dist/',
+    '--glob=!**/build/',
+    '--glob=!**/__pycache__/',
     '.'
   ]
 
