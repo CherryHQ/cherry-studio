@@ -165,6 +165,7 @@
   "command_approval.truncation": "Obcięcie pliku",
   "common.agent_compaction_empty": "W tej sesji nie ma wiadomości do skompaktowania.",
   "common.agent_compaction_unchanged": "Podsumowanie nie zostało zatwierdzone; rozmowa pozostała bez zmian.",
+  "common.channel_attachment_dropped": "⚠️ Nie udało się dostarczyć niektórych załączników. Wyślij je ponownie.",
   "common.channel_available_commands": "Dostępne polecenia:",
   "common.channel_command_processing_error": "⚠️ Wystąpił błąd podczas przetwarzania polecenia. Spróbuj ponownie później.",
   "common.channel_error": "Błąd: {{error}}",

@@ -165,6 +165,7 @@
   "command_approval.truncation": "Усечение файла",
   "common.agent_compaction_empty": "В этом сеансе нет сообщений для сжатия.",
   "common.agent_compaction_unchanged": "Сводка не сохранена; разговор остался без изменений.",
+  "common.channel_attachment_dropped": "⚠️ Не удалось доставить некоторые вложения. Отправьте их ещё раз.",
   "common.channel_available_commands": "Доступные команды:",
   "common.channel_command_processing_error": "⚠️ При обработке команды произошла ошибка. Повторите попытку позже.",
   "common.channel_error": "Ошибка: {{error}}",

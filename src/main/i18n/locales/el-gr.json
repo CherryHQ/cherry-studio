@@ -165,6 +165,7 @@
   "command_approval.truncation": "Περικοπή αρχείου",
   "common.agent_compaction_empty": "Δεν υπάρχουν μηνύματα προς συμπύκνωση σε αυτήν τη συνεδρία.",
   "common.agent_compaction_unchanged": "Δεν καταχωρίστηκε σύνοψη· η συνομιλία παραμένει αμετάβλητη.",
+  "common.channel_attachment_dropped": "⚠️ Δεν ήταν δυνατή η παράδοση ορισμένων συνημμένων. Στείλτε τα ξανά.",
   "common.channel_available_commands": "Διαθέσιμες εντολές:",
   "common.channel_command_processing_error": "⚠️ Παρουσιάστηκε σφάλμα κατά την επεξεργασία της εντολής. Δοκιμάστε ξανά αργότερα.",
   "common.channel_error": "Σφάλμα: {{error}}",

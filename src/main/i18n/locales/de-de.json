@@ -165,6 +165,7 @@
   "command_approval.truncation": "Dateiinhalt abschneiden",
   "common.agent_compaction_empty": "Diese Sitzung enthält keine Nachrichten zum Komprimieren.",
   "common.agent_compaction_unchanged": "Es wurde keine Zusammenfassung übernommen; die Unterhaltung bleibt unverändert.",
+  "common.channel_attachment_dropped": "⚠️ Einige Anhänge konnten nicht zugestellt werden. Bitte senden Sie sie erneut.",
   "common.channel_available_commands": "Verfügbare Befehle:",
   "common.channel_command_processing_error": "⚠️ Beim Verarbeiten des Befehls ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
   "common.channel_error": "Fehler: {{error}}",

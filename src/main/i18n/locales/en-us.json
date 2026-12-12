@@ -165,6 +165,7 @@
   "command_approval.truncation": "File truncation",
   "common.agent_compaction_empty": "This session has no messages to compact.",
   "common.agent_compaction_unchanged": "No summary was committed; the conversation is unchanged.",
+  "common.channel_attachment_dropped": "⚠️ Some attachments could not be delivered. Please send them again.",
   "common.channel_available_commands": "Available commands:",
   "common.channel_command_processing_error": "⚠️ An error occurred while processing the command. Please try again later.",
   "common.channel_error": "Error: {{error}}",

@@ -165,6 +165,7 @@
   "command_approval.truncation": "Cắt ngắn nội dung tệp",
   "common.agent_compaction_empty": "Phiên này không có tin nhắn để nén.",
   "common.agent_compaction_unchanged": "Không có bản tóm tắt nào được lưu; cuộc trò chuyện không thay đổi.",
+  "common.channel_attachment_dropped": "⚠️ Không thể gửi một số tệp đính kèm. Vui lòng gửi lại.",
   "common.channel_available_commands": "Các lệnh có sẵn:",
   "common.channel_command_processing_error": "⚠️ Đã xảy ra lỗi khi xử lý lệnh. Vui lòng thử lại sau.",
   "common.channel_error": "Lỗi: {{error}}",

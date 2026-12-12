@@ -165,6 +165,7 @@
   "command_approval.truncation": "Troncature de fichier",
   "common.agent_compaction_empty": "Cette session ne contient aucun message à compacter.",
   "common.agent_compaction_unchanged": "Aucun résumé n’a été enregistré ; la conversation reste inchangée.",
+  "common.channel_attachment_dropped": "⚠️ Certaines pièces jointes n’ont pas pu être transmises. Veuillez les renvoyer.",
   "common.channel_available_commands": "Commandes disponibles :",
   "common.channel_command_processing_error": "⚠️ Une erreur s’est produite lors du traitement de la commande. Veuillez réessayer plus tard.",
   "common.channel_error": "Erreur : {{error}}",

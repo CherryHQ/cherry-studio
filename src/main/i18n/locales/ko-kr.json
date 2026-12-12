@@ -165,6 +165,7 @@
   "command_approval.truncation": "파일 내용 잘라내기",
   "common.agent_compaction_empty": "이 세션에는 압축할 메시지가 없습니다.",
   "common.agent_compaction_unchanged": "요약이 저장되지 않아 대화가 변경되지 않았습니다.",
+  "common.channel_attachment_dropped": "⚠️ 일부 첨부 파일을 전달하지 못했습니다. 다시 보내 주세요.",
   "common.channel_available_commands": "사용 가능한 명령:",
   "common.channel_command_processing_error": "⚠️ 명령을 처리하는 중 오류가 발생했습니다. 나중에 다시 시도하세요.",
   "common.channel_error": "오류: {{error}}",

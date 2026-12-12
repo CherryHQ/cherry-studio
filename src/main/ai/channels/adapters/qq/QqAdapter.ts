@@ -2,6 +2,7 @@ import { net } from 'electron'
 import { fileTypeFromBuffer } from 'file-type'
 import WebSocket from 'ws'
 
+import { t } from '@main/i18n'
 import {
   type FileAttachment,
   type ImageAttachment,
@@ -525,8 +526,17 @@ class QqAdapter extends ChannelAdapter {
       return
     }
 
-    const { images, files } = await this.downloadAttachments(msg.attachments)
-    if (!text && !images && !files) return
+    const { images, files, hasDroppedAttachments } = await this.downloadAttachments(msg.attachments)
+    const hasContent = !!(text || images || files)
+    if (hasDroppedAttachments) {
+      const notice = hasContent ? t('common.channel_attachment_dropped') : t('common.channel_message_dropped')
+      try {
+        await this.sendMessage(chatId, notice, { replyToMessageId: msg.id })
+      } catch (error) {
+        this.log.warn('Failed to send QQ attachment notice', { chatId, messageId: msg.id, error: String(error) })
+      }
+    }
+    if (!hasContent) return
 
     this.emit('message', {
       chatId,
@@ -555,7 +565,7 @@ class QqAdapter extends ChannelAdapter {
    */
   private async downloadAttachments(
     attachments?: QqAttachment[]
-  ): Promise<{ images?: ImageAttachment[]; files?: FileAttachment[] }> {
+  ): Promise<{ images?: ImageAttachment[]; files?: FileAttachment[]; hasDroppedAttachments?: boolean }> {
     if (!attachments || attachments.length === 0) return {}
 
     const images: ImageAttachment[] = []
@@ -589,7 +599,8 @@ class QqAdapter extends ChannelAdapter {
 
     return {
       ...(images.length > 0 ? { images } : {}),
-      ...(files.length > 0 ? { files } : {})
+      ...(files.length > 0 ? { files } : {}),
+      hasDroppedAttachments: images.length + files.length < attachments.length
     }
   }
 

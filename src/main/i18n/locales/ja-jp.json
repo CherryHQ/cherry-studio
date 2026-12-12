@@ -165,6 +165,7 @@
   "command_approval.truncation": "ファイル内容の切り詰め",
   "common.agent_compaction_empty": "このセッションには圧縮できるメッセージがありません。",
   "common.agent_compaction_unchanged": "要約は保存されませんでした。会話は変更されていません。",
+  "common.channel_attachment_dropped": "⚠️ 一部の添付ファイルを配信できませんでした。もう一度送信してください。",
   "common.channel_available_commands": "利用可能なコマンド：",
   "common.channel_command_processing_error": "⚠️ コマンドの処理中にエラーが発生しました。しばらくしてからもう一度お試しください。",
   "common.channel_error": "エラー: {{error}}",

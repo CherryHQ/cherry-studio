@@ -165,6 +165,7 @@
   "command_approval.truncation": "Dosya içeriğini kısaltma",
   "common.agent_compaction_empty": "Bu oturumda sıkıştırılacak mesaj yok.",
   "common.agent_compaction_unchanged": "Özet kaydedilmedi; konuşma değişmedi.",
+  "common.channel_attachment_dropped": "⚠️ Bazı ekler iletilemedi. Lütfen tekrar gönderin.",
   "common.channel_available_commands": "Kullanılabilir komutlar:",
   "common.channel_command_processing_error": "⚠️ Komut işlenirken bir hata oluştu. Lütfen daha sonra tekrar deneyin.",
   "common.channel_error": "Hata: {{error}}",
