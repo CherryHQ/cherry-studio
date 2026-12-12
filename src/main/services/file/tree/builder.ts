@@ -1,6 +1,6 @@
 /** Directory membership projection maintained from a leased filesystem observation. */
 
-import { stat as nodeStat } from 'node:fs/promises'
+import { readdir, stat as nodeStat } from 'node:fs/promises'
 import path from 'node:path'
 
 import { loggerService } from '@logger'
@@ -346,6 +346,23 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       this.pendingAdds.set(evPath, pending)
       const stats = this.options.withStats ? await statQuiet(evPath) : undefined
       if (this.pendingAdds.get(evPath) !== pending) return
+      if (isDir && evPath !== this.rootPath) {
+        const existing = this.map.get(evPath)
+        if (existing?.isTreeDir()) {
+          try {
+            if (stats && this.options.withStats) existing.stats = stats
+            if (existing.childCount > 0) {
+              await this.pruneMissingChildren(
+                existing,
+                () => !this.disposed && this.pendingAdds.get(evPath) === pending
+              )
+            }
+          } finally {
+            if (this.pendingAdds.get(evPath) === pending) this.pendingAdds.delete(evPath)
+          }
+          return
+        }
+      }
       this.pendingAdds.delete(evPath)
       this.insertNode(evPath, isDir ? 'directory' : 'file', stats, /* emit */ true)
       return
@@ -373,6 +390,33 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
           this.emitter.fire({ type: 'updated', path: evPath, stats })
         }
       }
+    }
+  }
+
+  private async pruneMissingChildren(dir: TreeDir, isActive: () => boolean): Promise<void> {
+    const dirPath = dir.path
+    const candidates = Object.values(dir.children).map((child) => ({
+      child,
+      path: child.path,
+      basename: child.basename
+    }))
+    if (dirPath === this.rootPath || candidates.length === 0) return
+
+    let entries: string[]
+    try {
+      entries = await readdir(dirPath)
+    } catch {
+      return
+    }
+    if (!isActive() || dir.path !== dirPath || this.map.get(dirPath) !== dir) return
+
+    const present = new Set(entries)
+    for (const candidate of candidates) {
+      if (!isActive()) return
+      if (present.has(candidate.basename)) continue
+      if (candidate.child.path !== candidate.path || this.map.get(candidate.path) !== candidate.child) continue
+      if (this.pendingAdds.has(candidate.path)) continue
+      this.removeNode(candidate.path, /* emit */ true)
     }
   }
 

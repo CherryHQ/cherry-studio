@@ -1,11 +1,11 @@
-import { mkdirSync, renameSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { access, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { TreeMutationEvent } from '@shared/utils/file'
+import type { SerializedTreeNode, TreeMutationEvent } from '@shared/utils/file'
 
 import * as watcherModule from '../../watcher'
 import type { WatcherEvent } from '../../watcher'
@@ -397,6 +397,82 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
         })
       }
       expect(builder.snapshot()).toMatchObject({ children: { 'QA Renamed 2': { kind: 'directory' } } })
+    } finally {
+      watcherSpy.mockRestore()
+      await builder?.disposeAsync()
+    }
+  })
+
+  it('removes stale notes when an explicit rename destination is immediately replaced', async () => {
+    const srcDir = path.join(tmp, 'SrcDir')
+    const destDir = path.join(tmp, 'DestDir')
+    const archiveDir = path.join(tmp, 'ArchiveDir')
+    const oldNote = path.join(srcDir, 'old.md')
+    const staleNote = path.join(destDir, 'old.md')
+    const newNote = path.join(destDir, 'new.md')
+    const archivedNote = path.join(archiveDir, 'old.md')
+    const normalize = (filePath: string) => filePath.replace(/\\/g, '/')
+    await mkdir(srcDir)
+    await writeFile(oldNote, 'old body')
+
+    const trace: string[] = []
+    const mutations: TreeMutationEvent[] = []
+    const createWatcher = watcherModule.createDirectoryWatcher
+    const watcherSpy = vi.spyOn(watcherModule, 'createDirectoryWatcher').mockImplementation((...args) => {
+      const watcher = createWatcher(...args)
+      watcher.onEvent((event) => trace.push(`watcher ${JSON.stringify(event)}`))
+      return watcher
+    })
+    let builder: DirectoryTreeBuilder | undefined
+    try {
+      const tree = await createDirectoryTree(tmp, { extensions: ['.md'], respectGitignore: false, withStats: true })
+      builder = tree
+      tree.onMutation((event) => {
+        mutations.push(event)
+        trace.push(`mutation ${JSON.stringify(event)}`)
+      })
+      expect(tree.getNode(oldNote)).not.toBeNull()
+
+      renameSync(srcDir, destDir)
+      expect(tree.rename(srcDir, destDir)).toBe(true)
+      renameSync(destDir, archiveDir)
+      mkdirSync(destDir)
+      writeFileSync(newNote, 'new body')
+
+      await vi.waitFor(
+        () => {
+          const membership = {
+            'ArchiveDir/old.md': tree.getNode(archivedNote) !== null,
+            'DestDir/new.md': tree.getNode(newNote) !== null,
+            'DestDir/old.md': tree.getNode(staleNote) !== null
+          }
+          expect(membership, trace.join('\n')).toEqual({
+            'ArchiveDir/old.md': true,
+            'DestDir/new.md': true,
+            'DestDir/old.md': false
+          })
+        },
+        { timeout: 4000 }
+      )
+
+      const snapshot = tree.snapshot()
+      expect(Object.keys(snapshot.children ?? {}).sort()).toEqual(['ArchiveDir', 'DestDir'])
+      expect(Object.keys(snapshot.children?.DestDir.children ?? {})).toEqual(['new.md'])
+      expect(Object.keys(snapshot.children?.ArchiveDir.children ?? {})).toEqual(['old.md'])
+      expect(await readFile(newNote, 'utf8')).toBe('new body')
+      expect(await readFile(archivedNote, 'utf8')).toBe('old body')
+      expect(tree.getNode(newNote)?.stats?.mtime).toBeTypeOf('number')
+      expect(tree.getNode(archivedNote)?.stats?.mtime).toBeTypeOf('number')
+      const checkPaths = async (node: SerializedTreeNode): Promise<void> => {
+        await access(node.path)
+        await Promise.all(Object.values(node.children ?? {}).map(checkPaths))
+      }
+      await checkPaths(snapshot)
+      expect(
+        mutations.some(
+          (event) => event.type === 'removed' && [normalize(staleNote), normalize(destDir)].includes(event.path)
+        )
+      ).toBe(true)
     } finally {
       watcherSpy.mockRestore()
       await builder?.disposeAsync()
