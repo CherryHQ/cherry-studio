@@ -1874,6 +1874,44 @@ describe('listModels — Rapid-MLX', () => {
   )
 })
 
+describe('listModels — Hostlinku', () => {
+  it('lists the full Hostlinku catalog with one API key', async () => {
+    getRotatedApiKeyMock.mockReturnValue('sk-hostlinku-test')
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        object: 'list',
+        service_mode: 'dedicated',
+        data: [
+          { id: 'deepseek-v4-1-flash', object: 'model', owned_by: 'hostlinku', service_mode: 'dedicated' },
+          { id: 'gpt-6-3-astra', object: 'model', owned_by: 'hostlinku', service_mode: 'performance' }
+        ]
+      }
+    })
+    const provider = makeProvider({
+      id: 'hostlinku',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.hostlinku.com',
+          adapterFamily: 'openai-compatible'
+        }
+      }
+    })
+
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(models).toMatchObject([
+      { apiModelId: 'deepseek-v4-1-flash', providerId: 'hostlinku' },
+      { apiModelId: 'gpt-6-3-astra', providerId: 'hostlinku' }
+    ])
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
+    const request = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string; headers: HeadersInit }
+    expect(request.url).toBe('https://api.hostlinku.com/v1/models')
+    const headers = new Headers(request.headers)
+    expect(headers.get('authorization')).toBe('Bearer sk-hostlinku-test')
+  })
+})
+
 describe('listModels — oMLX', () => {
   it('lists only chat models, dropping the diffusion and non-chat families', async () => {
     const provider = makeProvider({
