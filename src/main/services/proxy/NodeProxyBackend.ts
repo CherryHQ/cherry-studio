@@ -1,11 +1,20 @@
 import http from 'node:http'
 import https from 'node:https'
+import type { LookupFunction } from 'node:net'
 import { urlToHttpOptions } from 'node:url'
 
 import axios from 'axios'
 import { socksDispatcher } from 'fetch-socks'
-import { Dispatcher, EnvHttpProxyAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici'
+import {
+  Agent,
+  type buildConnector,
+  Dispatcher,
+  EnvHttpProxyAgent,
+  getGlobalDispatcher,
+  setGlobalDispatcher
+} from 'undici'
 
+import type { TlsTrustPolicy } from '../plugins/runtime/pure/certValidation'
 import { type NodeProxyLogger, ProxyBypassRuleMatcher } from './bypassRules'
 import type { ProxyEndpoint } from './proxyRouting'
 
@@ -17,12 +26,22 @@ interface HttpProxyAgents {
   https: http.Agent
 }
 
-class SelectiveDispatcher extends Dispatcher {
+export interface ScopedDispatcherOptions {
+  readonly lookup?: LookupFunction
+  readonly tlsPolicy?: TlsTrustPolicy
+}
+
+interface SelectiveDispatcherOptions {
+  readonly ownsDirectDispatcher?: boolean
+}
+
+export class SelectiveDispatcher extends Dispatcher {
   constructor(
     private proxyDispatcher: Dispatcher,
     private directDispatcher: Dispatcher,
     private shouldByPass: (url: string) => boolean,
-    private logger?: NodeProxyLogger
+    private logger?: NodeProxyLogger,
+    private options?: SelectiveDispatcherOptions
   ) {
     super()
   }
@@ -41,6 +60,15 @@ class SelectiveDispatcher extends Dispatcher {
       this.logger?.error?.('Failed to close dispatcher:', error)
       void this.proxyDispatcher.destroy()
     }
+
+    if (this.options?.ownsDirectDispatcher && this.directDispatcher !== this.proxyDispatcher) {
+      try {
+        await this.directDispatcher.close()
+      } catch (error) {
+        this.logger?.error?.('Failed to close direct dispatcher:', error)
+        void this.directDispatcher.destroy()
+      }
+    }
   }
 
   async destroy(): Promise<void> {
@@ -49,7 +77,83 @@ class SelectiveDispatcher extends Dispatcher {
     } catch (error) {
       this.logger?.error?.('Failed to destroy dispatcher:', error)
     }
+
+    if (this.options?.ownsDirectDispatcher && this.directDispatcher !== this.proxyDispatcher) {
+      try {
+        await this.directDispatcher.destroy()
+      } catch (error) {
+        this.logger?.error?.('Failed to destroy direct dispatcher:', error)
+      }
+    }
   }
+}
+
+/**
+ * Builds an isolated `SelectiveDispatcher` honoring the current HTTP/SOCKS proxy,
+ * ordered bypass rules, optional `connect.lookup` on the direct `Agent`, and strict TLS CA policy.
+ */
+export function createScopedProxyDispatcher(params: {
+  readonly endpoint: ProxyEndpoint | null
+  readonly bypassRules: readonly string[]
+  readonly options?: ScopedDispatcherOptions
+  readonly logger?: NodeProxyLogger
+}): Dispatcher {
+  const { endpoint, bypassRules, options, logger } = params
+  const ca = options?.tlsPolicy?.mode === 'append-custom-ca' ? [...options.tlsPolicy.rootCAs] : undefined
+  const tlsOptions: buildConnector.BuildOptions = {
+    rejectUnauthorized: true,
+    ...(ca ? { ca } : {})
+  }
+
+  const directDispatcher = new Agent({
+    connect: {
+      ...tlsOptions,
+      ...(options?.lookup ? { lookup: options.lookup } : {})
+    }
+  })
+
+  if (!endpoint) {
+    return new SelectiveDispatcher(directDispatcher, directDispatcher, () => true, logger, {
+      ownsDirectDispatcher: true
+    })
+  }
+
+  const matcher = new ProxyBypassRuleMatcher()
+  matcher.updateByPassRules([...bypassRules], logger)
+  const shouldByPass = (origin: string) => matcher.isByPass(origin, logger)
+
+  if (endpoint.kind === 'http') {
+    const envProxyOptions: EnvHttpProxyAgent.Options & {
+      requestTls?: buildConnector.BuildOptions
+      proxyTls?: buildConnector.BuildOptions
+    } = {
+      noProxy: '',
+      httpProxy: endpoint.url,
+      httpsProxy: endpoint.url,
+      requestTls: tlsOptions,
+      proxyTls: tlsOptions
+    }
+    return new SelectiveDispatcher(new EnvHttpProxyAgent(envProxyOptions), directDispatcher, shouldByPass, logger, {
+      ownsDirectDispatcher: true
+    })
+  }
+
+  return new SelectiveDispatcher(
+    socksDispatcher(
+      {
+        port: endpoint.port,
+        type: endpoint.version,
+        host: endpoint.host,
+        userId: endpoint.userId,
+        password: endpoint.password
+      },
+      { connect: tlsOptions }
+    ),
+    directDispatcher,
+    shouldByPass,
+    logger,
+    { ownsDirectDispatcher: true }
+  )
 }
 
 export class NodeProxyBackend {

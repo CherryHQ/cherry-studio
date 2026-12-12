@@ -1,5 +1,7 @@
+import type { Dispatcher } from 'undici'
+
 import type { NodeProxyLogger } from './bypassRules'
-import type { NodeProxyBackend } from './NodeProxyBackend'
+import { createScopedProxyDispatcher, type NodeProxyBackend, type ScopedDispatcherOptions } from './NodeProxyBackend'
 import {
   buildNodeProxyEnvironment,
   CHERRY_NODE_PROXY_BYPASS_RULES_ENV,
@@ -7,7 +9,7 @@ import {
   type NodeProxyConfig,
   normalizeProxyBypassRules
 } from './proxyEnv'
-import { normalizeProxyEndpoint } from './proxyRouting'
+import { normalizeProxyEndpoint, type ProxyEndpoint } from './proxyRouting'
 
 const PROXY_ENV_KEYS = [
   CHERRY_NODE_PROXY_RULES_ENV,
@@ -27,9 +29,20 @@ const PROXY_ENV_KEYS = [
 
 export class NodeProxyController {
   private currentConfigKey: string | null = null
+  private currentEndpoint: ProxyEndpoint | null = null
+  private currentBypassRules: string[] = []
   private backendPromise: Promise<NodeProxyBackend> | undefined
 
   constructor(private logger?: NodeProxyLogger) {}
+
+  createScopedDispatcher(options?: ScopedDispatcherOptions): Dispatcher {
+    return createScopedProxyDispatcher({
+      endpoint: this.currentEndpoint,
+      bypassRules: this.currentBypassRules,
+      options,
+      logger: this.logger
+    })
+  }
 
   async configure(config: NodeProxyConfig): Promise<void> {
     const proxyUrl = config.proxyRules?.trim()
@@ -68,6 +81,8 @@ export class NodeProxyController {
     }
 
     this.currentConfigKey = configKey
+    this.currentEndpoint = proxyEndpoint
+    this.currentBypassRules = normalizedBypassRules
   }
 
   private getBackend(): Promise<NodeProxyBackend> {
