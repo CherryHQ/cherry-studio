@@ -149,7 +149,7 @@ describe('buildFilePartsForAttachments', () => {
 
     await expect(buildFilePartsForAttachments([attachment({ path: undefined, blob })])).rejects.toThrow(/size limit/)
     expect(arrayBuffer).not.toHaveBeenCalled()
-    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(mocks.createInternalEntry).not.toHaveBeenCalled()
   })
 
   it('rejects a mixed batch with an over-cap blob before creating any entry', async () => {
@@ -162,6 +162,6 @@ describe('buildFilePartsForAttachments', () => {
 
     await expect(buildFilePartsForAttachments([goodAttachment, badAttachment])).rejects.toThrow(/size limit/)
     expect(arrayBuffer).not.toHaveBeenCalled()
-    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(mocks.createInternalEntry).not.toHaveBeenCalled()
   })
 })

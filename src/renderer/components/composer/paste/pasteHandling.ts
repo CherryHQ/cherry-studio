@@ -4,13 +4,53 @@ import { toast } from '@renderer/services/toast'
 import { COMPOSER_FILE_KIND, type PastedTextFileMetadata } from '@renderer/types/file'
 import { getFileExtension, getFileMetadataByPath, isSupportedExtension, isSupportedFile } from '@renderer/utils/file'
 import { type ComposerAttachment, toComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import { FILE_IPC_MAX_BYTES_PER_ENTRY, exceedsUtf8ByteLimit, toMiB } from '@shared/ipc/limits'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY, toMiB } from '@shared/ipc/limits'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
 import { LONG_TEXT_PASTE_THRESHOLD, PASTED_TEXT_FILE_EXTENSION } from '../composerPaste'
 
 const logger = loggerService.withContext('pasteHandling')
+
+/**
+ * Returns true when the UTF-8 encoding of `text` exceeds `limitBytes`.
+ *
+ * Renderer-only preflight for the composer long-text paste path: counts bytes
+ * without materializing the full encoded buffer (`TextEncoder.encode` on a
+ * 100 MB paste would allocate a second 100 MB buffer just to reject it).
+ * Walks UTF-16 code units (handling surrogate pairs and lone surrogates like
+ * `TextEncoder` does) with an early exit once the cap is exceeded, using only
+ * O(1) scratch space. Lives here — not in `@shared` — because only this
+ * renderer flow calls it (main uses `Buffer.byteLength`); the shared cap
+ * itself stays in `@shared/ipc/limits`.
+ */
+export function exceedsUtf8ByteLimit(text: string, limitBytes: number): boolean {
+  let bytes = 0
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) {
+      bytes += 1
+    } else if (code < 0x800) {
+      bytes += 2
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4
+        i++
+      } else {
+        // Lone high surrogate: TextEncoder emits U+FFFD (3 bytes).
+        bytes += 3
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      // Lone low surrogate: TextEncoder emits U+FFFD (3 bytes).
+      bytes += 3
+    } else {
+      bytes += 3
+    }
+    if (bytes > limitBytes) return true
+  }
+  return false
+}
 
 /** Files copied from disk take precedence over their filename text; rich-text preview images do not. */
 export function shouldHandleClipboardFiles(
