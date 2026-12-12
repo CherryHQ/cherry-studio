@@ -112,6 +112,7 @@ const AgentSessionMessages = ({
   const target = useMemo(() => ({ kind: 'topic' as const, topicId: streamTopicId }), [streamTopicId])
   const partReader = useMemo(() => messageProjectionService.partsFor(target), [target])
   const [messageNavigation] = usePreference('chat.message.navigation_mode')
+  const [scrollToBottomOnSend] = usePreference('chat.message.scroll_to_bottom_on_send')
 
   const sessionAssistantId = session?.agentId ?? agentId
   const sessionName = session?.name ?? sessionId
@@ -207,7 +208,7 @@ const AgentSessionMessages = ({
     editBusy,
     respondToolApproval,
     navigateToForkSource,
-    scrollToBottomOnSend: true,
+    scrollToBottomOnSend,
     messageNavigation,
     workspacePath: workspacePath ?? session?.workspace?.path,
     messageTail,

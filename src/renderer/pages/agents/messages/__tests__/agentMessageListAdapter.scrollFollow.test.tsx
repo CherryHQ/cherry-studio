@@ -1,3 +1,4 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, render } from '@testing-library/react'
 import { useEffect, useRef } from 'react'
 import type { VListHandle } from 'virtua'
@@ -152,6 +153,8 @@ describe('Agent accepted-send viewport handoff', () => {
   const originalResizeObserver = globalThis.ResizeObserver
 
   beforeEach(() => {
+    // The preference defaults to on; the shared preference mock has no default for this key.
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.scroll_to_bottom_on_send', true)
     scrollHeight = 1200
     vi.spyOn(ipcApi, 'request').mockResolvedValue(undefined)
     globalThis.ResizeObserver = class {
@@ -167,6 +170,7 @@ describe('Agent accepted-send viewport handoff', () => {
   })
 
   afterEach(() => {
+    MockUsePreferenceUtils.resetMocks()
     cleanup()
     viewports.clear()
     resizeCallbacks.clear()
@@ -212,6 +216,18 @@ describe('Agent accepted-send viewport handoff', () => {
     expect(scroller.scrollTop).toBe(1200)
     expect(auxiliary.scroller.scrollTop).toBe(500)
     expect(auxiliary.handleRef.current?.isFollowing()).toBe(false)
+  })
+
+  it('keeps the reading position on send when the scroll-on-send preference is off', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.scroll_to_bottom_on_send', false)
+    render(primaryConversation)
+    const { scroller, handleRef } = startReading()
+
+    await act(() => EventEmitter.emit(EVENT_NAMES.SEND_MESSAGE, { topicId: topic.id }))
+    growReply()
+
+    expect(scroller.scrollTop).toBe(500)
+    expect(handleRef.current?.isFollowing()).toBe(false)
   })
 
   it('preserves the reading position after the visible runtime is unbound', async () => {
