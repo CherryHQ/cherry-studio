@@ -30,7 +30,7 @@ vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
 vi.unmock('@cherrystudio/ui')
 vi.unmock('react-i18next')
 const i18n = createInstance()
-const runtime = new AgentBrowserRuntimeService('topic')
+const runtime = new AgentBrowserRuntimeService()
 const initialApi = window.api
 let stripWidth = 900
 beforeAll(async () => {

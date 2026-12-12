@@ -42,8 +42,6 @@ export class AgentBrowserRuntimeService {
   private ids: readonly string[] = []
   private readonly turnSubscriptions = new Map<string, () => void>()
 
-  constructor(private readonly scope: 'agent' | 'topic' = 'agent') {}
-
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
@@ -77,7 +75,7 @@ export class AgentBrowserRuntimeService {
   }
 
   openStartPage(sessionId: string): string | undefined {
-    return this.openPage(sessionId, getBrowserStartPageUrl(`${this.scope}:${sessionId}`), undefined, { reuse: false })
+    return this.openPage(sessionId, getBrowserStartPageUrl(`agent:${sessionId}`), undefined, { reuse: false })
   }
 
   openPage(
@@ -153,7 +151,7 @@ export class AgentBrowserRuntimeService {
     if (!session || session.activePageId === pageId || !this.get(sessionId, pageId)) return
     const page = this.get(sessionId, pageId)
     if (page?.ready && page.securityProfile === WebviewSecurityProfile.AgentBrowser)
-      rememberBrowserPageUrl(`${this.scope}:${sessionId}`, page.url)
+      rememberBrowserPageUrl(`agent:${sessionId}`, page.url)
     this.sessions.set(sessionId, { ...session, activePageId: pageId })
     this.emit()
   }
@@ -193,7 +191,7 @@ export class AgentBrowserRuntimeService {
       existing.securityProfile === WebviewSecurityProfile.AgentBrowser &&
       session.activePageId === existing.pageId
     )
-      rememberBrowserPageUrl(`${this.scope}:${sessionId}`, patch.url)
+      rememberBrowserPageUrl(`agent:${sessionId}`, patch.url)
     this.sessions.set(sessionId, {
       ...session,
       pages: session.pages.map((page) => (page === existing ? { ...page, ...patch } : page))
@@ -210,41 +208,27 @@ export class AgentBrowserRuntimeService {
 
   private releaseUnowned(sessionId: string): void {
     if (this.owners.get(sessionId)?.size) return
-    if (this.scope === 'agent') {
-      const routeKey = AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)
-      const topicId = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
-      const key = `topic.stream.statuses.${topicId}` as const
-      if (classifyTurn(cacheService.getShared(key)?.status).isTurnActive) {
-        if (!this.turnSubscriptions.has(sessionId)) {
-          const update = () => this.releaseUnowned(sessionId)
-          let offStatus = cacheService.subscribe(key, update)
-          const offTopic = cacheService.subscribe(routeKey, () => {
-            offStatus()
-            const selected = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
-            offStatus = cacheService.subscribe(`topic.stream.statuses.${selected}`, update)
-            update()
-          })
-          this.turnSubscriptions.set(sessionId, () => {
-            offTopic()
-            offStatus()
-          })
-        }
-        return
+    const routeKey = AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)
+    const topicId = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
+    const key = `topic.stream.statuses.${topicId}` as const
+    if (classifyTurn(cacheService.getShared(key)?.status).isTurnActive) {
+      if (!this.turnSubscriptions.has(sessionId)) {
+        const update = () => this.releaseUnowned(sessionId)
+        let offStatus = cacheService.subscribe(key, update)
+        const offTopic = cacheService.subscribe(routeKey, () => {
+          offStatus()
+          const selected = cacheService.getShared(routeKey) ?? buildAgentSessionTopicId(sessionId)
+          offStatus = cacheService.subscribe(`topic.stream.statuses.${selected}`, update)
+          update()
+        })
+        this.turnSubscriptions.set(sessionId, () => {
+          offTopic()
+          offStatus()
+        })
       }
+      return
     }
     this.close(sessionId)
-  }
-
-  syncOwners(sessionByTab: ReadonlyMap<string, string>): void {
-    this.owners.clear()
-    for (const [tabId, sessionId] of sessionByTab) {
-      const owners = this.owners.get(sessionId) ?? new Set<string>()
-      owners.add(tabId)
-      this.owners.set(sessionId, owners)
-    }
-    for (const sessionId of this.sessions.keys()) {
-      if (!this.owners.has(sessionId)) this.close(sessionId)
-    }
   }
 
   close(sessionId: string): void {
@@ -271,4 +255,3 @@ export class AgentBrowserRuntimeService {
 }
 
 export const agentBrowserRuntimeService = new AgentBrowserRuntimeService()
-export const topicBrowserRuntimeService = new AgentBrowserRuntimeService('topic')

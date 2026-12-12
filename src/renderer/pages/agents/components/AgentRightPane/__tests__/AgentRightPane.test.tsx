@@ -3818,7 +3818,7 @@ describe('AgentRightPane', () => {
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )
-    act(() => browserOpenListener({ sessionId: 'session-a', scope: 'topic' }))
+    act(() => browserOpenListener({ sessionId: 'session-a', scope: 'agent' }))
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', String(autoOpen))
     if (autoOpen) expect(screen.getByTestId('webview-browser')).toBeVisible()
   })

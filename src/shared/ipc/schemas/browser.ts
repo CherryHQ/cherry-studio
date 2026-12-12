@@ -14,7 +14,7 @@ export const browserRequestSchemas = {
   'browser.pane.attach': defineRoute({
     input: z.strictObject({
       sessionId: z.uuid(),
-      scope: z.enum(['agent', 'topic']).optional(),
+      scope: z.literal('agent').optional(),
       pageId: z.uuid(),
       webviewId: z.number().int().positive()
     }),
@@ -23,7 +23,7 @@ export const browserRequestSchemas = {
   'browser.cursor.present': defineRoute({
     input: z.strictObject({
       sessionId: z.uuid(),
-      scope: z.enum(['agent', 'topic']).optional(),
+      scope: z.literal('agent').optional(),
       tabId: z.uuid(),
       presented: z.boolean()
     }),
@@ -32,7 +32,7 @@ export const browserRequestSchemas = {
   'browser.cursor.arrive': defineRoute({
     input: z.strictObject({
       sessionId: z.uuid(),
-      scope: z.enum(['agent', 'topic']).optional(),
+      scope: z.literal('agent').optional(),
       tabId: z.uuid(),
       documentId: z.string().min(1),
       sequence: z.number().int().positive()
@@ -40,13 +40,13 @@ export const browserRequestSchemas = {
     output: z.void()
   }),
   'browser.pane.detach': defineRoute({
-    input: z.strictObject({ sessionId: z.uuid(), scope: z.enum(['agent', 'topic']).optional(), tabId: z.uuid() }),
+    input: z.strictObject({ sessionId: z.uuid(), scope: z.literal('agent').optional(), tabId: z.uuid() }),
     output: z.void()
   }),
   'browser.input.focused': defineRoute({
     input: z.strictObject({
       sessionId: z.uuid(),
-      scope: z.enum(['agent', 'topic']).optional(),
+      scope: z.literal('agent').optional(),
       tabId: z.uuid(),
       requestId: z.uuid(),
       status: z.enum(['focused', 'background', 'unavailable'])
@@ -58,7 +58,7 @@ export const browserRequestSchemas = {
 export type BrowserEventSchemas = {
   'browser.input.focus_requested': {
     sessionId: string
-    scope: 'agent' | 'topic'
+    scope: 'agent'
     tabId: string
     requestId: string
     expiresAt: number
@@ -66,16 +66,16 @@ export type BrowserEventSchemas = {
   'browser.cursor.state': BrowserCursorState
   'browser.guest.ensure_requested': {
     sessionId: string
-    scope?: 'agent' | 'topic'
+    scope?: 'agent'
     url?: string
     pageId: string
     action: 'create' | 'navigate'
     activate: boolean
   }
-  'browser.pane.open_requested': { sessionId: string; scope?: 'agent' | 'topic'; url?: string; pageId?: string }
+  'browser.pane.open_requested': { sessionId: string; scope?: 'agent'; url?: string; pageId?: string }
   'browser.page.execution': {
     sessionId: string
-    scope: 'agent' | 'topic'
+    scope: 'agent'
     pageId: string
     tabId: string
     executing: boolean

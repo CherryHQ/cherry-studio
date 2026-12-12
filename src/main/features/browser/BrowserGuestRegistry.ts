@@ -40,7 +40,7 @@ export class BrowserGuestRegistry implements Disposable {
 
   constructor(
     private readonly resolveOwner: (id: string) => string,
-    readonly scope: 'agent' | 'topic',
+    readonly scope: 'agent' = 'agent',
     private readonly claims = new Map<WebContents, BrowserGuestTarget>()
   ) {}
 
