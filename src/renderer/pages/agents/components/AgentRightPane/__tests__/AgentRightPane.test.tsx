@@ -2922,19 +2922,22 @@ describe('AgentRightPane', () => {
   })
 
   it('shows a dsh todo_write snapshot in the floating task capsule', () => {
+    const todos = [
+      { content: 'Connect the task list', status: 'completed' as const },
+      { content: 'Verify the right pane', status: 'in_progress' as const }
+    ]
     const todoPart = {
       type: 'dynamic-tool',
       toolCallId: 'dsh-todos-1',
       toolName: 'todo_write',
       state: 'output-available',
-      input: {
-        todos: [
-          { content: 'Connect the task list', status: 'completed' },
-          { content: 'Verify the right pane', status: 'in_progress' }
-        ]
-      },
+      input: { todos },
       callProviderMetadata: {
-        cherry: { transport: 'dsh-agent', tool: { type: 'builtin', name: 'todo_write' } }
+        cherry: {
+          transport: 'dsh-agent',
+          tool: { type: 'builtin', name: 'todo_write' },
+          canonicalTool: { kind: 'todo_write', rawName: 'todo_write', todos }
+        }
       }
     } as unknown as CherryMessagePart
     const messages = [
