@@ -287,7 +287,7 @@ patchedDependencies:
   bonjour-service@1.3.0: ce76684812d05a0ac063923cfea7b96c9281e5ac059b6684fd8f13675aaa4d49
   builder-util@26.15.3: 6e50705d222cb2449f7a1bc9351d874dc5d32af75d4feb4acf8abea34c20d0d8
   dingtalk-stream@2.1.7-beta.1: b81b5999ab52fb82bc76c6c7599eb74137cf8c6304b84aa5e8d3c3c562049172
-  docx-preview@0.3.7: a4ddb31889f15efd1fd474526fc3a2dbca5e4c57418e0b19e129e4fc5cc90244
+  docx-preview@0.3.7: 4aa3a7f16d8e490cd39d325a4bafb9bf9ad5540e56915094c18a0e539f99dfce
   electron-updater@6.7.0: 53f7dc3250a3610f90f538a7daa71d2eea5b5efef44e0eb22deb0921a40df522
   emoji-picker-react@4.19.1: ba04440e6cf4cbf02fe55453d84c4fcf318bc83f6481fc7e5e5b3d5e29af3649
   epub@2.1.1: 538be7d53aec9e9e8ac3edf0d4daebd52f8e48df341199ecd9d84c698e4ae2a1
@@ -2677,7 +2677,7 @@ importers:
         version: 19.2.3(@types/react@19.2.7)
       docx-preview:
         specifier: 0.3.7
-        version: 0.3.7(patch_hash=a4ddb31889f15efd1fd474526fc3a2dbca5e4c57418e0b19e129e4fc5cc90244)
+        version: 0.3.7(patch_hash=4aa3a7f16d8e490cd39d325a4bafb9bf9ad5540e56915094c18a0e539f99dfce)
       echarts:
         specifier: ^6.1.0
         version: 6.1.0
@@ -26895,7 +26895,7 @@ snapshots:
     dependencies:
       esutils: 2.0.3
 
-  docx-preview@0.3.7(patch_hash=a4ddb31889f15efd1fd474526fc3a2dbca5e4c57418e0b19e129e4fc5cc90244):
+  docx-preview@0.3.7(patch_hash=4aa3a7f16d8e490cd39d325a4bafb9bf9ad5540e56915094c18a0e539f99dfce):
     dependencies:
       jszip: 3.10.1
 
