@@ -1,5 +1,6 @@
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
+import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
 
 import { detectBuiltinDestructiveCommand } from './builtinDestructiveDetector'
 import bundledPolicy from './command-policy.json'
@@ -9,6 +10,7 @@ import {
   type CommandHeredoc,
   type CommandRange,
   type CommandRedirection,
+  type CommandWord,
   type ExecutableCommand,
   initializeCommandParser,
   MAX_COMMAND_NESTING,
@@ -81,6 +83,10 @@ const ruleReasons = {
   truncation: () => t('command_approval.truncation')
 } satisfies Record<CommandPolicyRule['reasonCode'], () => string>
 
+export function commandRuleLabel(reasonCode: CommandPolicyRule['reasonCode']): string {
+  return ruleReasons[reasonCode]()
+}
+
 export function matchesCommandSelector(selector: CommandSelector, command: CommandSemantics): boolean {
   if (!selector.executables.includes(command.executable)) return false
   if (selector.subcommands?.some((part, index) => command.subcommands[index] !== part)) return false
@@ -111,6 +117,7 @@ function appendSource(
   }
   const parsed = parseCommandSyntax(text, dialect, source)
   if (parsed.hasPowerShellAssignment) analysis.hasPowerShellAssignment = true
+  analysis.assignments.push(...parsed.assignments)
   analysis.redirections.push(...parsed.redirections)
   analysis.heredocs.push(...parsed.heredocs)
   analysis.diagnostics.push(...parsed.diagnostics)
@@ -165,7 +172,11 @@ function appendSource(
     )
       continue
     consumer.inline = {
-      language: SHELLS.has(consumer.executable) ? 'bash' : consumer.executable,
+      language: SHELLS.has(consumer.executable)
+        ? 'bash'
+        : consumer.executable === 'pwsh'
+          ? 'powershell'
+          : consumer.executable,
       code: heredoc.body,
       word: { raw: heredoc.body, value: heredoc.body, quoted: heredoc.quoted, range: heredoc.range }
     }
@@ -343,16 +354,25 @@ export async function resolveInvocationCommands(
   dialect: CommandDialect
 ): Promise<{
   commands: CommandSemantics[]
+  assignments: CommandWord[]
   redirections: CommandRedirection[]
   heredocs: CommandHeredoc[]
   complete: boolean
   hasPowerShellAssignment: boolean
 }> {
   await initializeCommandParser()
-  const analysis: CommandAnalysis = { sources: [], commands: [], redirections: [], heredocs: [], diagnostics: [] }
+  const analysis: CommandAnalysis = {
+    sources: [],
+    commands: [],
+    assignments: [],
+    redirections: [],
+    heredocs: [],
+    diagnostics: []
+  }
   const commands = appendSource(analysis, command, dialect, 0)
   return {
     commands,
+    assignments: analysis.assignments,
     redirections: analysis.redirections,
     heredocs: analysis.heredocs,
     complete: analysis.diagnostics.length === 0,
@@ -378,7 +398,14 @@ export async function evaluateCommandPolicy(
     return { effect: 'deny', revision, hits: [], reason: t('command_approval.configuration_error') }
   }
   try {
-    const analysis: CommandAnalysis = { sources: [], commands: [], redirections: [], heredocs: [], diagnostics: [] }
+    const analysis: CommandAnalysis = {
+      sources: [],
+      commands: [],
+      assignments: [],
+      redirections: [],
+      heredocs: [],
+      diagnostics: []
+    }
     const commands = appendSource(analysis, input.command, input.dialect, 0)
     for (const command of commands)
       if (hidesSelectedSubcommand(command, rules))
@@ -449,7 +476,7 @@ export async function evaluateCommandPolicy(
       ...(effect !== 'allow'
         ? {
             reason: relevant.length
-              ? relevant.map(({ reasonCode }) => ruleReasons[reasonCode]()).join('; ')
+              ? joinCommandRuleLabels(relevant.map(({ reasonCode }) => commandRuleLabel(reasonCode)))
               : t('command_approval.incomplete')
           }
         : {})

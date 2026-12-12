@@ -1,3 +1,4 @@
+import type * as FsPromises from 'node:fs/promises'
 import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,6 +20,11 @@ const mocks = vi.hoisted(() => ({
   checkSkillRuntimeDependencies: vi.fn<() => Promise<{ deny?: string; warning?: string }>>(),
   evaluateUserDataSqliteGuard: vi.fn<() => Promise<{ ruleId: 'user-data-sqlite-write'; reason: string } | undefined>>()
 }))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>()
+  return { ...actual, open: vi.fn(actual.open) }
+})
 
 vi.mock('../skillDependencies', () => ({
   SKILL_TOOL_NAME: 'Skill',
@@ -105,12 +111,39 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'git checkout -b temp'],
       ['Bash', 'git branch temp'],
       ['Bash', 'git branch -D temp'],
+      ['Bash', 'git --help --version'],
+      ['Bash', 'git -c core.pager=sh --version'],
+      ['Bash', 'git branch -uorigin/main'],
+      ['Bash', 'git branch -quorigin/main'],
+      ['Bash', 'git branch --edit-desc'],
+      ['Bash', 'git branch --e'],
+      ['Bash', 'git branch --unset-up'],
+      ['Bash', 'git branch --u'],
+      ['Bash', 'git branch --set-upstream-t=origin/main'],
+      ['Bash', 'git branch "$NEW_BRANCH"'],
+      ['Bash', 'git branch -u"$UPSTREAM"'],
+      ['Bash', 'git -C repo branch --{unset-upstream,list}'],
+      ['Bash', 'git -C repo branch -{u,a}'],
+      ['Bash', "git -C 'repo'{,checkout} branch"],
+      ['Bash', "git -C ''{repo,checkout} branch --show-current"],
+      ['Bash', 'git -C "repo"{,-D} branch'],
+      ['Bash', "git -C'repo'{,checkout} branch"],
+      ['Bash', 'git branch --format={foo,bar}'],
+      ['Bash', "git branch --format='x'{foo,bar}"],
+      ['Bash', 'git -C repo branch -uorigin/main'],
+      ['Bash', 'git -C repo branch --unset-up'],
+      ['Bash', 'git branch --for=foo'],
+      ['Bash', 'git branch --unknown-flag'],
+      ['Bash', 'git branch -a=foo'],
       ['Bash', 'GIT_EXTERNAL_DIFF="sh -c touch" git diff'],
       ['Bash', 'git grep -Osh foo'],
       ['Bash', 'git grep -iOsh foo'],
       ['Bash', 'git grep --open-files-in-pager=sh foo'],
       ['Bash', 'git grep --op=sh foo'],
       ['Bash', 'rg --pre=sh foo .'],
+      ['Bash', 'rg --pre sh foo .'],
+      ['Bash', 'rg --hostname-bin=./deploy.sh foo .'],
+      ['Bash', 'rg -n --hostname-bin ./deploy.sh foo src/'],
       ['Bash', 'fd --exec=rm'],
       ['Bash', 'fd --exec-batch=rm'],
       ['Bash', 'fd -X ls'],
@@ -136,6 +169,17 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'ls -la'],
       ['Bash', 'cat ./README.md | grep -n plan'],
       ['Bash', 'git -C repo status'],
+      ['Bash', 'git --version'],
+      ['Bash', 'git -v'],
+      ['Bash', 'git branch -a'],
+      ['Bash', 'git branch --show-current'],
+      ['Bash', 'git branch --show-cur'],
+      ['Bash', 'git branch --no-verbose'],
+      ['Bash', "git branch -vv --format='%(refname:short)'"],
+      ['Bash', "git branch --format='{foo,bar}'"],
+      ['Bash', 'git branch --format="%(refname:short) {ok}"'],
+      ['Bash', 'git -C repo branch --show-current'],
+      ['Bash', 'git -C repo branch -a'],
       ['Bash', 'git diff --stat HEAD~1'],
       ['Bash', 'git grep -n foo -- src'],
       ['Bash', 'git grep -eOops -A1 -- src'],
@@ -146,6 +190,8 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'find . -xdev -name "*.ts"'],
       ['Bash', 'sed -n "1,20p" ./README.md 2>&1'],
       ['Bash', 'rg -n "foo" src/ >/dev/null'],
+      ['Bash', 'rg -n hostname-bin src/'],
+      ['Bash', "rg --pre-glob '*.gz' foo src/"],
       ['Bash', 'rtk ls -la'],
       ['Bash', 'sort input.txt | uniq'],
       ['Bash', "sed -n -e '1p' --expression=3p README.md"],
@@ -241,6 +287,123 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       await expect(
         evaluate(makeCtx({ toolName: 'Read', input: { file_path: '/ws/src/Game.cs' }, supportsImages: false }))
       ).resolves.toBeUndefined()
+    })
+  })
+
+  describe('undecodable-image-read', () => {
+    let cwd: string
+
+    beforeAll(async () => {
+      const sharp = (await import('sharp')).default
+      const fsp = await import('node:fs/promises')
+      cwd = await mkdtemp(path.join(os.tmpdir(), 'guard-image-'))
+      const png = await sharp({ create: { width: 120, height: 50, channels: 3, background: '#0c8' } })
+        .png()
+        .toBuffer()
+      await fsp.writeFile(path.join(cwd, 'ok.png'), png)
+      // Keeps the signature and IHDR, so the CLI's header fallback would embed it raw.
+      await fsp.writeFile(path.join(cwd, 'broken.png'), png.subarray(0, Math.floor(png.length / 2)))
+      // The CLI sniffs extensionless files by signature, so these reach the same image path.
+      await fsp.writeFile(path.join(cwd, 'ok'), png)
+      await fsp.writeFile(path.join(cwd, 'broken'), png.subarray(0, Math.floor(png.length / 2)))
+      await fsp.writeFile(path.join(cwd, 'Makefile'), 'all:\n\techo ok\n')
+    })
+
+    afterAll(async () => {
+      await rm(cwd, { recursive: true, force: true })
+    })
+
+    const readCtx = (file: string, overrides: Partial<ToolGuardContext> = {}) =>
+      makeCtx({ toolName: 'Read', cwd, agentDataPath: cwd, input: { file_path: path.join(cwd, file) }, ...overrides })
+
+    it.each(['default', 'bypassPermissions'] as const)('denies a truncated image under %s', async (mode) => {
+      const decision = await evaluate(readCtx('broken.png', { permissionMode: mode, supportsImages: true }))
+      expect(decision?.ruleId).toBe('undecodable-image-read')
+      expect(decision?.effect).toBe('deny')
+    })
+
+    it('denies a truncated extensionless image', async () => {
+      const decision = await evaluate(readCtx('broken', { supportsImages: true }))
+      expect(decision?.ruleId).toBe('undecodable-image-read')
+    })
+
+    it.each(['ok.png', 'ok', 'Makefile', 'missing.png', 'missing'])('allows %s', async (file) => {
+      await expect(evaluate(readCtx(file, { supportsImages: true }))).resolves.toBeUndefined()
+    })
+
+    it.each([' ', '\u202f'])('validates the CLI alternate screenshot name (%j)', async (space) => {
+      const fsp = await import('node:fs/promises')
+      const other = space === ' ' ? '\u202f' : ' '
+      const actual = `Screenshot 7.30${other}AM.png`
+      await fsp.copyFile(path.join(cwd, 'broken.png'), path.join(cwd, actual))
+      try {
+        expect((await evaluate(readCtx(`Screenshot 7.30${space}AM.png`, { supportsImages: true })))?.effect).toBe(
+          'deny'
+        )
+      } finally {
+        await fsp.rm(path.join(cwd, actual))
+      }
+    })
+
+    it('does not substitute an alternate when the requested file exists', async () => {
+      const fsp = await import('node:fs/promises')
+      await fsp.copyFile(path.join(cwd, 'ok.png'), path.join(cwd, 'Original AM.png'))
+      await fsp.copyFile(path.join(cwd, 'broken.png'), path.join(cwd, 'Original\u202fAM.png'))
+      await expect(evaluate(readCtx('Original AM.png', { supportsImages: true }))).resolves.toBeUndefined()
+    })
+
+    it('rejects oversized sparse images without reading or decoding them', async () => {
+      const fsp = await import('node:fs/promises')
+      const file = path.join(cwd, 'oversized.png')
+      const handle = await fsp.open(file, 'w')
+      await handle.truncate(128 * 1024 * 1024 + 1)
+      await handle.close()
+      const opened = await fsp.open(file, 'r')
+      const readSpy = vi.spyOn(opened, 'read')
+      vi.mocked(fsp.open).mockResolvedValueOnce(opened)
+      try {
+        const decision = await evaluate(readCtx('oversized.png', { supportsImages: true }))
+        expect(decision?.effect).toBe('deny')
+        expect(readSpy).not.toHaveBeenCalled()
+        expect(opened.fd).toBe(-1)
+      } finally {
+        readSpy.mockRestore()
+      }
+    })
+
+    it('stops bounded reads when cancellation arrives mid-read', async () => {
+      const fsp = await import('node:fs/promises')
+      const abort = new AbortController()
+      const opened = await fsp.open(path.join(cwd, 'broken.png'), 'r')
+      const actualRead = opened.read.bind(opened)
+      const readSpy = vi.spyOn(opened, 'read').mockImplementation(async (...args: Parameters<typeof actualRead>) => {
+        const result = await actualRead(...args)
+        abort.abort()
+        return result
+      })
+      vi.mocked(fsp.open).mockResolvedValueOnce(opened)
+      try {
+        await expect(
+          evaluate(readCtx('broken.png', { supportsImages: true, signal: abort.signal }))
+        ).resolves.toBeUndefined()
+        expect(readSpy).toHaveBeenCalledTimes(1)
+        expect(opened.fd).toBe(-1)
+      } finally {
+        readSpy.mockRestore()
+      }
+    })
+
+    it('skips validation when the tool was already cancelled', async () => {
+      const abort = new AbortController()
+      abort.abort()
+      await expect(
+        evaluate(readCtx('broken.png', { supportsImages: true, signal: abort.signal }))
+      ).resolves.toBeUndefined()
+    })
+
+    it('leaves text-only models to unsupported-image-read', async () => {
+      const decision = await evaluate(readCtx('broken.png', { supportsImages: false }))
+      expect(decision?.ruleId).toBe('unsupported-image-read')
     })
   })
 

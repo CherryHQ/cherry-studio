@@ -106,10 +106,11 @@ export interface DirectoryTreeBuilder extends Disposable {
   snapshot(): SerializedTreeNode
   /**
    * Apply a rename explicitly (caller already performed the FS rename).
-   * Mutates the existing node in place via the `TreeNode.path` setter so
-   * identity-based consumer caches (React keys, lookup maps) survive the
-   * rename, then emits a `renamed` mutation. The chokidar `unlink` + `add`
-   * events that arrive shortly after are suppressed by a short dedup window.
+   * A successful visible rename moves the same node to `newPath` and
+   * emits exactly one `renamed`. The follow-up chokidar `unlink(oldPath)`
+   * and `add(newPath)` leave membership unchanged, though `withStats` can
+   * refresh the destination's stats. Later observations on either path
+   * are processed normally, including an add when `oldPath` is recreated.
    *
    * Returns `false` when the node at `oldPath` is missing — typically a race
    * where chokidar's `unlink` fired before the explicit rename arrived. In
@@ -154,13 +155,6 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
   private initialEvents: ObservationEvent[] | null = []
   private rootMissingAtInit = false
   private readonly pendingAdds = new Map<string, symbol>()
-  // Paths recently affected by an explicit `rename()` — used to suppress the
-  // chokidar `unlink(oldPath)` + `add(newPath)` events that follow shortly
-  // after, so the renderer doesn't apply `removed` + `added` on top of the
-  // identity-preserving `renamed` it already received. Map value is the
-  // expiry timestamp (ms epoch); entries are purged lazily on lookup.
-  private readonly recentlyRenamed = new Map<string, number>()
-  private static readonly RENAME_DEDUP_MS = 1000
 
   constructor(
     rootPath: string,
@@ -345,12 +339,6 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     // before chokidar processes the ignore for it), drop it here too.
     if (this.shouldIgnorePath(evPath)) return
 
-    // Suppress the chokidar `unlink(oldPath)` + `add(newPath)` pair that
-    // follows an explicit `rename()`. Without this the renderer would see
-    // `renamed` → `removed` → `added` and lose the identity preservation
-    // the explicit call existed to provide.
-    if (this.isRenameSuppressed(evPath)) return
-
     if (ev.kind === 'add' || ev.kind === 'addDir') {
       const isDir = ev.kind === 'addDir'
       if (!isDir && !passesExtensionFilter(evPath, this.options)) return
@@ -510,7 +498,6 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     this.invalidatePendingAdds(oldNorm)
     this.pendingAdds.delete(newNorm)
     if (this.shouldIgnorePath(newNorm)) {
-      this.markRenamed(oldNorm, newNorm)
       this.removeNode(oldNorm, /* emit */ true)
       return true
     }
@@ -537,32 +524,12 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       })
     }
 
-    this.markRenamed(oldNorm, newNorm)
     this.emitter.fire({
       type: 'renamed',
       oldPath: oldNorm,
       newPath: newNorm,
       basename: node.basename
     })
-    return true
-  }
-
-  /** Mark `(oldPath, newPath)` so the immediately-following chokidar
-   *  `unlink(oldPath)` / `add(newPath)` events get dropped. */
-  private markRenamed(oldPath: string, newPath: string): void {
-    const expireAt = Date.now() + DirectoryTreeBuilderImpl.RENAME_DEDUP_MS
-    this.recentlyRenamed.set(oldPath, expireAt)
-    this.recentlyRenamed.set(newPath, expireAt)
-  }
-
-  /** True if `path` is inside the rename dedup window. Purges stale entries. */
-  private isRenameSuppressed(path: string): boolean {
-    const expireAt = this.recentlyRenamed.get(path)
-    if (expireAt === undefined) return false
-    if (Date.now() >= expireAt) {
-      this.recentlyRenamed.delete(path)
-      return false
-    }
     return true
   }
 

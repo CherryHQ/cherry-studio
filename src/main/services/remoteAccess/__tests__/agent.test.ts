@@ -1770,6 +1770,105 @@ describe('remote agent access', () => {
     expect(interaction).toMatchObject({ status: 'approved', input: { text: '{"path":"preserved.txt"}' } })
   })
 
+  it('preserves canonical external tool summary when a live approval becomes approved, denied, or expired', async () => {
+    const { session } = await call('agent.sessions.get', { sessionId })
+    await call('agent.messages.send', {
+      commandId: randomUUID(),
+      sessionId,
+      text: 'run commands',
+      expectedIdleRevision: session.idleRevision
+    })
+    const journal = hub.journal(sessionId)
+    const messageId = randomUUID()
+    const canonicalMeta = (title: string) => ({
+      cherry: {
+        transport: 'acp',
+        canonicalTool: {
+          kind: 'shell',
+          rawName: 'run_command',
+          title,
+          command: 'pwd'
+        }
+      }
+    })
+
+    emit({ type: 'start' }, messageId)
+
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-approve',
+        toolName: 'run_command',
+        input: { command: 'pwd' },
+        providerMetadata: canonicalMeta('Run pwd')
+      },
+      messageId
+    )
+    emit({ type: 'tool-approval-request', approvalId: 'approval-approved', toolCallId: 'call-approve' }, messageId)
+    expect(journal.projection.interactions['approval-approved']).toMatchObject({
+      status: 'pending',
+      summary: 'ACP: Run pwd'
+    })
+    emit({ type: 'tool-output-available', toolCallId: 'call-approve', output: 'ok' }, messageId)
+    expect(journal.projection.interactions['approval-approved']).toMatchObject({
+      status: 'approved',
+      summary: 'ACP: Run pwd'
+    })
+
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-deny',
+        toolName: 'run_command',
+        input: { command: 'rm a' },
+        providerMetadata: canonicalMeta('Delete file')
+      },
+      messageId
+    )
+    emit({ type: 'tool-approval-request', approvalId: 'approval-denied', toolCallId: 'call-deny' }, messageId)
+    emit({ type: 'tool-output-denied', toolCallId: 'call-deny' }, messageId)
+    expect(journal.projection.interactions['approval-denied']).toMatchObject({
+      status: 'denied',
+      summary: 'ACP: Delete file'
+    })
+
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-expire',
+        toolName: 'run_command',
+        input: { command: 'deploy' },
+        providerMetadata: canonicalMeta('Deploy app')
+      },
+      messageId
+    )
+    emit({ type: 'tool-approval-request', approvalId: 'approval-expired', toolCallId: 'call-expire' }, messageId)
+    await finish(messageId, [{ type: 'text', text: 'done' }])
+
+    expect(journal.projection.interactions['approval-expired']).toMatchObject({
+      status: 'expired',
+      summary: 'ACP: Deploy app'
+    })
+    expect(
+      (await call('agent.interactions.get', { sessionId, interactionId: 'approval-approved' })).interaction
+    ).toMatchObject({
+      status: 'approved',
+      summary: 'ACP: Run pwd'
+    })
+    expect(
+      (await call('agent.interactions.get', { sessionId, interactionId: 'approval-denied' })).interaction
+    ).toMatchObject({
+      status: 'denied',
+      summary: 'ACP: Delete file'
+    })
+    expect(
+      (await call('agent.interactions.get', { sessionId, interactionId: 'approval-expired' })).interaction
+    ).toMatchObject({
+      status: 'expired',
+      summary: 'ACP: Deploy app'
+    })
+  })
+
   it('requires complete answers for the current question and replays its receipt without dispatching twice', async () => {
     const { session } = await call('agent.sessions.get', { sessionId })
     await call('agent.messages.send', {
@@ -2306,6 +2405,308 @@ describe('remote agent access', () => {
     expect(journal.replayBytes).toBe(0)
   })
 
+  it('projects inline data-URL ACP image files as readable file parts live and persisted while skipping hidden retracted parts', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    const imagePart = {
+      type: 'file' as const,
+      mediaType: 'image/png',
+      url: `data:image/png;base64,${pngBytes.toString('base64')}`
+    }
+    const hiddenFile = {
+      type: 'file' as const,
+      mediaType: 'application/octet-stream',
+      url: '',
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as CherryMessagePart
+    const hiddenText = {
+      type: 'text' as const,
+      text: '',
+      state: 'done' as const,
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as CherryMessagePart
+
+    for (const listener of fake.streams.get(`agent-session:${sessionId}`) ?? []) {
+      listener.content?.snapshot(
+        { id: answerId, role: 'assistant', parts: [imagePart, hiddenFile, hiddenText] },
+        'messages'
+      )
+    }
+
+    const liveParts = Object.values(journal.projection.parts)
+    expect(liveParts).toHaveLength(1)
+    const liveFile = liveParts[0]
+    if (liveFile.kind !== 'file') throw new Error(`Expected live kind file, got ${liveFile.kind}`)
+    expect(liveFile.name).toBe('image.png')
+    expect(liveFile.ref).toMatchObject({
+      mediaType: 'image/png',
+      byteLength: String(pngBytes.byteLength),
+      sha256: sha256(pngBytes)
+    })
+
+    const liveRead = await call('agent.content.read', {
+      sessionId,
+      contentId: liveFile.ref.contentId,
+      revision: liveFile.ref.revision,
+      offset: '0',
+      maxBytes: 24_576
+    })
+    expect(Buffer.from(liveRead.dataBase64, 'base64')).toEqual(pngBytes)
+
+    await finish(answerId, [imagePart, hiddenFile, hiddenText])
+    const { session: current } = await call('agent.sessions.get', { sessionId })
+    const history = await call('agent.messages.list', { sessionId, historyRevision: current.historyRevision })
+    const saved = history.items.find((item: { messageId: string }) => item.messageId === answerId)
+    expect(saved).toBeDefined()
+    const listed = await call('agent.parts.list', {
+      sessionId,
+      messageId: saved.messageId,
+      messageRevision: saved.revision
+    })
+    expect(listed.items).toHaveLength(1)
+    const persistedFile = listed.items[0]
+    expect(persistedFile).toMatchObject({
+      kind: 'file',
+      name: 'image.png',
+      ref: {
+        mediaType: 'image/png',
+        byteLength: String(pngBytes.byteLength),
+        sha256: sha256(pngBytes)
+      }
+    })
+    const persistedRead = await call('agent.content.read', {
+      sessionId,
+      contentId: persistedFile.ref.contentId,
+      revision: persistedFile.ref.revision,
+      offset: '0',
+      maxBytes: 24_576
+    })
+    expect(Buffer.from(persistedRead.dataBase64, 'base64')).toEqual(pngBytes)
+  })
+
+  it('projects persisted entry-only managed file parts without a URL while skipping hidden retired slots', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'remote-entry-only-'))
+    const prevGetPhysicalPath = fake.files.getPhysicalPath.getMockImplementation()
+    try {
+      const entryId = randomUUID()
+      const filePath = path.join(dir, 'notes.md')
+      const bytes = Buffer.from('# Persisted managed attachment\n')
+      await writeFile(filePath, bytes)
+      fake.files.getPhysicalPath.mockImplementation((id) => (id === entryId ? filePath : ''))
+
+      const msgId = randomUUID()
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        message: {
+          id: msgId,
+          role: 'assistant',
+          status: 'success',
+          data: {
+            parts: [
+              {
+                type: 'file',
+                mediaType: 'text/markdown',
+                filename: 'notes.md',
+                url: '',
+                providerMetadata: { cherry: { fileEntryId: entryId } }
+              },
+              {
+                type: 'file',
+                mediaType: 'application/octet-stream',
+                url: '',
+                providerMetadata: { cherry: { hidden: true } }
+              }
+            ] as CherryMessagePart[]
+          }
+        }
+      })
+
+      const { session: current } = await call('agent.sessions.get', { sessionId })
+      const history = await call('agent.messages.list', { sessionId, historyRevision: current.historyRevision })
+      const saved = history.items.find((item: { messageId: string }) => item.messageId === msgId)
+      expect(saved).toBeDefined()
+      const listed = await call('agent.parts.list', {
+        sessionId,
+        messageId: msgId,
+        messageRevision: saved.revision
+      })
+      expect(listed.items).toHaveLength(1)
+      const projectedFile = listed.items[0]
+      expect(projectedFile).toMatchObject({
+        kind: 'file',
+        name: 'notes.md',
+        ref: {
+          mediaType: 'text/markdown',
+          byteLength: String(bytes.byteLength),
+          sha256: sha256(bytes)
+        }
+      })
+      const read = await call('agent.content.read', {
+        sessionId,
+        contentId: projectedFile.ref.contentId,
+        revision: projectedFile.ref.revision,
+        offset: '0',
+        maxBytes: 24_576
+      })
+      expect(Buffer.from(read.dataBase64, 'base64')).toEqual(bytes)
+    } finally {
+      fake.files.getPhysicalPath.mockImplementation(prevGetPhysicalPath ?? (() => ''))
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('emits part.removed and clears slot mapping when live ACP part-put retires an image slot before turn completion', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    const textPart = { type: 'text' as const, text: 'Keep me', state: 'done' as const }
+    const imagePart = {
+      type: 'file' as const,
+      mediaType: 'image/png',
+      url: `data:image/png;base64,${pngBytes.toString('base64')}`
+    }
+    const hiddenRetiredSlot = {
+      type: 'file' as const,
+      mediaType: 'application/octet-stream',
+      url: '',
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as Extract<CherryMessagePart, { type: 'file' }>
+
+    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
+    for (const listener of listeners) {
+      listener.content?.snapshot(
+        { id: answerId, role: 'assistant', partIds: ['slot-text', 'slot-img'], parts: [textPart, imagePart] },
+        'messages'
+      )
+    }
+
+    const checkpoint = journal.capture()
+    const baseline = installAgentCheckpoint(checkpoint.descriptor, checkpoint.pages, {}, integrity)
+    if (!baseline.ok) throw new Error(baseline.reason)
+    expect(baseline.projection.messages[answerId].partIds).toHaveLength(2)
+
+    for (const listener of listeners) {
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-img',
+        part: hiddenRetiredSlot
+      })
+    }
+
+    const events = journal.eventsAfter(Number(baseline.cursor.seq), Infinity)
+    expect(events.some((event) => event.kind === 'part.removed')).toBe(true)
+
+    const batch: AgentEventBatch = { subscriptionId: 'test', sessionId, streamEpoch: journal.epoch, events }
+    const applied = applyAgentEvents(baseline.projection, batch, {}, integrity)
+    if (!applied.ok) throw new Error(applied.reason)
+    expect(applied.projection.messages[answerId].partIds).toHaveLength(1)
+    expect(applied.projection.parts[applied.projection.messages[answerId].partIds[0]]).toMatchObject({
+      kind: 'text',
+      content: { text: 'Keep me' }
+    })
+  })
+
+  it('emits part.removed immediately when late-join snapshot has trailing hidden slot aliasing text part and live part-put withdraws text slot', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const textPart = { type: 'text' as const, text: 'Transient reply', state: 'done' as const }
+    const hiddenSlot = {
+      type: 'file' as const,
+      mediaType: 'application/octet-stream',
+      url: '',
+      providerMetadata: { cherry: { hidden: true } }
+    } as unknown as Extract<CherryMessagePart, { type: 'file' }>
+
+    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
+    for (const listener of listeners) {
+      listener.content?.snapshot(
+        { id: answerId, role: 'assistant', partIds: ['slot-text', 'slot-img'], parts: [textPart, hiddenSlot] },
+        'messages'
+      )
+    }
+
+    const checkpoint = journal.capture()
+    const baseline = installAgentCheckpoint(checkpoint.descriptor, checkpoint.pages, {}, integrity)
+    if (!baseline.ok) throw new Error(baseline.reason)
+    expect(baseline.projection.messages[answerId].partIds).toHaveLength(1)
+
+    for (const listener of listeners) {
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-text',
+        part: hiddenSlot
+      })
+    }
+
+    const events = journal.eventsAfter(Number(baseline.cursor.seq), Infinity)
+    expect(events.some((event) => event.kind === 'part.removed')).toBe(true)
+
+    const batch: AgentEventBatch = { subscriptionId: 'test', sessionId, streamEpoch: journal.epoch, events }
+    const applied = applyAgentEvents(baseline.projection, batch, {}, integrity)
+    if (!applied.ok) throw new Error(applied.reason)
+    expect(applied.projection.messages[answerId].partIds).toHaveLength(0)
+  })
+
+  it('updates streamed terminal part-put without scanning unrelated projectedPartIds entries', async () => {
+    const journal = hub.journal(sessionId)
+    await journal.startRun('hi', 'agent-1', () => {})
+    const answerId = randomUUID()
+    const toolPart = (stdout: string) =>
+      ({
+        type: 'dynamic-tool',
+        toolCallId: 'term-1',
+        toolName: 'Bash',
+        state: 'output-available',
+        input: { command: 'echo ok' },
+        output: stdout,
+        callProviderMetadata: {
+          cherry: {
+            tool: {
+              version: 1,
+              kind: 'core',
+              toolKey: 'bash',
+              input: { command: 'echo ok' },
+              output: { stdout }
+            }
+          }
+        }
+      }) as unknown as Extract<CherryMessagePart, { type: 'dynamic-tool' }>
+
+    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
+    for (const listener of listeners) {
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-term',
+        part: toolPart('line-1\n')
+      })
+      const ids = (listener as unknown as { projectedPartIds: Map<string, string> }).projectedPartIds
+      for (let i = 0; i < 10_000; i++) ids.set(`other:part:${i}`, `other:view:${i}`)
+      const entriesSpy = vi.spyOn(ids, 'entries')
+      const valuesSpy = vi.spyOn(ids, 'values')
+      const keysSpy = vi.spyOn(ids, 'keys')
+      const iterSpy = vi.spyOn(ids, Symbol.iterator)
+
+      listener.content?.part({
+        type: 'part-put',
+        archiveMessageId: answerId,
+        partId: 'slot-term',
+        part: toolPart('line-1\nline-2\n')
+      })
+
+      expect(entriesSpy).not.toHaveBeenCalled()
+      expect(valuesSpy).not.toHaveBeenCalled()
+      expect(keysSpy).not.toHaveBeenCalled()
+      expect(iterSpy).not.toHaveBeenCalled()
+    }
+  })
+
   it('projects replacement views in order and replays removals without reviving old content', async () => {
     const journal = hub.journal(sessionId)
     await journal.startRun('hi', 'agent-1', () => {})
@@ -2673,7 +3074,13 @@ describe('remote agent access', () => {
       messageId: assistantId
     })
     const interaction = projection.interactions['approval-1']
-    expect(interaction).toMatchObject({ status: 'pending', executionId: receipt.executionId, toolCallId: 'call-1' })
+    expect(interaction).toMatchObject({
+      status: 'pending',
+      executionId: receipt.executionId,
+      toolCallId: 'call-1',
+      // the title stays a short operation label; raw arguments live only in the input resource
+      summary: 'read'
+    })
     expect(
       (await call('agent.interactions.get', { sessionId, interactionId: 'approval-1' })).interaction.input
     ).toEqual({ text: '{"path":"a.txt"}' })
@@ -2733,6 +3140,8 @@ describe('remote agent access', () => {
       interactionId: 'approval-1',
       status: 'approved',
       executionId: assistantId,
+      // the title stays a short operation label; raw arguments live only in the input resource
+      summary: 'read',
       input: { text: '{"path":"a.txt"}' }
     })
     expect((await call('agent.interactions.get', { sessionId, interactionId: 'approval-1' })).interaction).toEqual(

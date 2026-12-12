@@ -74,6 +74,14 @@ through ordinary tool approval. Unconfigured entries ask each time; Full Access 
 prompts, and explicit disablement remains effective. Reading a skill adds no session
 activation or additional approval rules for later tools; see [MCP Skills Client](./mcp-skills-client.md).
 
+For open Claude Code Agents, each enabled, user-installed skill contributes its installed
+folder to the SDK and to Cherry's workspace-boundary check for file tools. The runtime
+points the model to that folder for file operations and script commands. A linked mirror
+resolves to the installed folder for Cherry's check; a detached discovery copy stays outside
+these working roots because reconciliation replaces it. Enabled built-in skills remain
+discoverable without adding working roots. Sealed Agents add no managed skill directories.
+The normal permission mode and hard tool denials still apply.
+
 The composer identifies the requesting Agent or subagent. Child requests carry the
 spawning tool-call ID in provider metadata; the card uses that identity to show the
 matching task name and background status, with a link to the task in Agent sessions.
@@ -197,7 +205,8 @@ nodes before an input truncation can still establish a denial. Across all analyz
 `deny` wins over `ask`, and no constituent command starts before the final decision.
 
 The approval carries the full effective input, cwd, localized reasons and command evidence.
-Opening evidence with Enter does not grant consent. A grant permits this invocation only;
+The card names each matched rule by its localized label and shows the matched segment only when
+it differs from the full command. A grant permits this invocation only;
 mode, role, policy or input changes while waiting invalidate it. With a live background
 responder, child approvals remain answerable after the parent finishes. Without a responder,
 asks block rather than running or waiting indefinitely. Codemode itself remains automatic;
@@ -235,7 +244,11 @@ policy field and asserts nothing is left, so a new field fails type checking unt
 The Claude Code adapter turns the policy into the SDK `sandbox` option: writes stay in the workspace,
 Agent data and temp directories, the network allowlist is strict and empty, reads are denied under the
 home directory except the readable paths inside it (`denyRead` and `allowRead`), and sandboxed Bash
-runs without a card.
+runs without a card. Once `mergeRuntimeSettings` has added the provider credentials to the CLI's final
+environment, `withSandboxedEnvDenied` unsets every variable in it for sandboxed commands
+(`credentials.envVars`), except `PATH` and the names `isSandboxSafeEnvKey` allows, which Pi Durable
+uses too; the CLI's own sandbox proxy variables are unaffected, and an approved escape keeps the full
+environment.
 
 Before a sandboxed connection submits any input, a new turn or a steer into the running one, the
 driver reads the settings the running CLI loaded through `claude.settings()` (the CLI's
@@ -260,7 +273,10 @@ reports `deny network-outbound <host>`, a PostToolUse or PostToolUseFailure hook
 first for a zero exit code and the second otherwise) appends `sandboxEscapeGuidance`: rerun with
 `dangerouslyDisableSandbox` if the user's request needs the host, do not use `allowed_domains` or
 other tools, and tell the user if it does not. The CLI rejects `allowed_domains` under the strict
-allowlist before any hook runs, so the guidance must arrive with the first denial.
+allowlist before any hook runs, so the guidance must arrive with the first denial. A blocked file
+read or write reports no violation, only the command's own error such as `Operation not permitted`,
+so a sandboxed session's system prompt also ends with `SANDBOX_PROMPT_GUIDANCE`, which states the
+network, write and read limits and the escape.
 
 On Pi Durable, `prepareDurableSandbox` gives an Agent with an overlay the MXC sandbox from
 `@cherrystudio/sandbox` through `SandboxService`, after probing it with the session's command spec;
@@ -269,8 +285,8 @@ anything but `ready`, and native Windows, keeps per-call approval and logs the r
 `network: deny`, writes to the workspace, the Agent data directory, a temporary directory owned by
 the connection and the overlay's writable paths, and reads only to the policy's readable paths and
 the macOS developer tools that `xcode-select -p` selects (`toMxcGrants`). A path granted both ways
-would stay read-only, so writable paths are granted once. The instance gets only
-allowlisted variables of the session environment (no tokens), the trusted `PATH` and its own temporary
+would stay read-only, so writable paths are granted once. The instance gets only the variables of
+the session environment that `isSandboxSafeEnvKey` allows (no tokens), the trusted `PATH` and its own temporary
 directory; output streams as it arrives, past the tool's retention limit it also spills to a host
 temporary file the result names, and the tool timeout and abort stop the instance. The tool description states the limits,
 and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandbox-escape` asks.

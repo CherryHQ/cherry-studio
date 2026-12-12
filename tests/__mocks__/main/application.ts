@@ -4,9 +4,9 @@ import { dirname, resolve } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import { vi } from 'vitest'
 
+import type { CliConfigTarget } from '@shared/cliConfig'
 import type { NotificationRecord, TaskResultNotificationInput } from '@shared/data/types/notification'
 import type { NotificationSource } from '@shared/types/notification'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { mockAttachmentPresenceService } from './AttachmentPresenceService'
 import { MockMainCacheServiceExport } from './CacheService'
@@ -157,6 +157,10 @@ export const defaultServiceInstances = {
   PowerService: {
     preventSleep: vi.fn(() => ({ dispose: vi.fn() })),
     onResume: vi.fn(() => ({ dispose: vi.fn() }))
+  },
+  PluginRegistryService: {
+    registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
+    getProtectedDataPaths: vi.fn(() => [])
   },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const

@@ -476,46 +476,64 @@ it('keeps foreign artifact-named calls in the generic tool stream', () => {
 })
 
 describe('getLocalWrittenFilePaths', () => {
-  it('collects deduplicated completed written files across localAcpTool, ACP: Write, and Codex fileChange while skipping deletes and failures', () => {
+  it('collects deduplicated completed written files across canonical tools and Codex fileChange while skipping deletes and failures', () => {
     const paths = getLocalWrittenFilePaths([
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-edit',
         toolName: 'Edit',
         state: 'output-available',
-        input: {
-          localAcpTool: {
-            title: 'Edit HTML',
-            kind: 'edit',
-            status: 'completed',
-            locations: [{ path: 'out/pelican.html' }],
-            content: [{ type: 'diff', path: 'out/extra.css', newText: 'body{}' }]
+        input: { path: 'out/pelican.html' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              title: 'Edit HTML',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'out/pelican.html' }],
+              blocks: [{ type: 'diff', path: 'out/extra.css', newText: 'body{}' }]
+            }
           }
-        },
-        output: {}
+        }
       },
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-write-dup',
-        toolName: 'ACP: Write',
+        toolName: 'Write',
         state: 'output-available',
         input: { path: 'out/pelican.html', content: '<html />' },
-        output: {}
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'write',
+              filePath: 'out/pelican.html',
+              content: '<html />',
+              status: 'completed'
+            }
+          }
+        }
       },
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-failed',
         toolName: 'Edit',
         state: 'output-available',
-        input: {
-          localAcpTool: {
-            title: 'Failed edit',
-            kind: 'edit',
-            status: 'failed',
-            locations: [{ path: 'out/failed.html' }]
+        input: {},
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              title: 'Failed edit',
+              category: 'file',
+              status: 'failed',
+              locations: [{ path: 'out/failed.html' }]
+            }
           }
-        },
-        output: {}
+        }
       },
       {
         type: 'dynamic-tool',
@@ -542,27 +560,46 @@ describe('getLocalWrittenFilePaths', () => {
       },
       {
         type: 'dynamic-tool',
+        toolCallId: 'codex-read-many',
+        toolName: 'commandExecution',
+        state: 'output-available',
+        input: { command: 'cat src/a.ts src/b.ts' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'commandExecution',
+              title: 'Read 2 files',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/read-only-a.ts' }, { path: 'src/read-only-b.ts' }]
+            }
+          }
+        }
+      },
+      {
+        type: 'dynamic-tool',
         toolCallId: 'pending-write',
-        toolName: 'ACP: Write',
+        toolName: 'Write',
         state: 'input-available',
-        input: { path: 'out/in-progress.html' }
+        input: { path: 'out/in-progress.html' },
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'write', filePath: 'out/in-progress.html' } }
+        }
       },
       {
         type: 'dynamic-tool',
         toolCallId: 'external-write',
         toolName: 'Write',
         state: 'output-available',
-        input: {
-          path: 'out/external.html',
-          content: '<html />',
-          externalTool: {
-            title: 'Write',
-            name: 'Write',
-            kind: 'edit',
-            locations: [{ path: 'out/external.html' }]
+        input: { path: 'out/external.html', content: '<html />' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: { kind: 'write', filePath: 'out/external.html', content: '<html />' }
           }
-        },
-        output: {}
+        }
       }
     ] as any)
 
@@ -575,22 +612,24 @@ describe('getLocalWrittenFilePaths', () => {
     ])
   })
 
-  it('extracts ACP rawInput fallback paths and local Claude Code writes while ignoring non-local or failed writes', () => {
+  it('extracts canonical written paths and local Claude Code writes while ignoring non-local or failed writes', () => {
     const paths = getLocalWrittenFilePaths([
       {
         type: 'dynamic-tool',
         toolCallId: 'acp-raw-only',
         toolName: 'Edit',
         state: 'output-available',
-        input: {
-          localAcpTool: {
-            title: 'Edit HTML',
-            kind: 'edit',
-            status: 'completed',
-            rawInput: { TargetFile: 'out/raw-only.html' }
+        input: { TargetFile: 'out/raw-only.html' },
+        output: {},
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'edit',
+              filePath: 'out/raw-only.html',
+              status: 'completed'
+            }
           }
-        },
-        output: {}
+        }
       },
       {
         type: 'dynamic-tool',
@@ -630,5 +669,59 @@ describe('getLocalWrittenFilePaths', () => {
     ] as any)
 
     expect(paths).toEqual(['out/raw-only.html', 'claude/index.html', 'claude/analysis.ipynb'])
+  })
+
+  it('excludes deleted diff paths when canonical fileChange sets explicit writtenPaths', () => {
+    const paths = getLocalWrittenFilePaths([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-canonical-delete-only',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: { files: ['src/deleted-only.ts'] },
+        output: { status: 'completed' },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'fileChange',
+              title: 'src/deleted-only.ts',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/deleted-only.ts' }],
+              writtenPaths: [],
+              blocks: [{ type: 'diff', path: 'src/deleted-only.ts', oldText: 'old', newText: '' }]
+            }
+          }
+        }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-canonical-mixed',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: { files: ['src/kept.ts', 'src/removed-mixed.ts'] },
+        output: { status: 'completed' },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'fileChange',
+              title: 'Edit 2 files',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/kept.ts' }, { path: 'src/removed-mixed.ts' }],
+              writtenPaths: ['src/kept.ts'],
+              blocks: [
+                { type: 'diff', path: 'src/kept.ts', oldText: 'a', newText: 'b' },
+                { type: 'diff', path: 'src/removed-mixed.ts', oldText: 'gone', newText: '' }
+              ]
+            }
+          }
+        }
+      }
+    ] as any)
+
+    expect(paths).toEqual(['src/kept.ts'])
   })
 })

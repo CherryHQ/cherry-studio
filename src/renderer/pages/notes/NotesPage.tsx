@@ -18,10 +18,13 @@ import type { PreparedFileMutation } from '@renderer/services/fileEdit/FileEditS
 import type { SearchMatch } from '@renderer/services/NotesSearchService'
 import {
   addDir,
+  addDirInDirectory,
   addNote,
   addNoteInDirectory,
   delNode,
+  findNotesNeedingEncoding,
   HiddenNoteNameError,
+  type PendingEncodingNote,
   projectNotesTree,
   renameNode as renameEntry,
   resolveNotesPath,
@@ -41,8 +44,10 @@ import type { NoteRenameResult, NotesSortType, NotesTreeNode } from '@renderer/t
 import type { Note } from '@shared/data/types/note'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle, type DirectoryTreeOptions } from '@shared/utils/file'
+import type { MarkdownNoteFallbackEncodingMap } from '@shared/utils/markdownNotes'
 
 import HeaderNavbar from './HeaderNavbar'
+import NoteEncodingDialog, { getDefaultLegacyEncoding } from './NoteEncodingDialog'
 import NotesEditor, { NotesEditorLoading } from './NotesEditor'
 import NotesSidebar from './NotesSidebar'
 
@@ -69,7 +74,7 @@ interface NotesPageProps {
 const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const editorRef = useRef<RichEditorRef>(null)
   const codeEditorRef = useRef<CodeEditorHandles>(null)
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { showWorkspace } = useShowWorkspace()
   const [activeFilePath, setActiveFilePath] = useCache('notes.active_file_path')
   const voiceNoteId = useMemo(() => (activeFilePath ? crypto.randomUUID() : undefined), [activeFilePath])
@@ -109,6 +114,11 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
 
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null)
   const [showConflict, setShowConflict] = useState(false)
+  const [pendingEncodingUpload, setPendingEncodingUpload] = useState<{
+    files: File[]
+    targetFolderPath: string
+    legacyFiles: PendingEncodingNote[]
+  } | null>(null)
   const [isComposing, setIsComposing] = useState(false)
   const isRenamingRef = useRef(false)
   const pendingMovedPathRef = useRef<string | undefined>(undefined)
@@ -497,11 +507,24 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const handleCreateFolder = useCallback(
     async (name: string, targetFolderId?: string) => {
       try {
-        const targetPath = getTargetFolderPath(targetFolderId)
-        if (!targetPath) {
-          throw new Error('No folder path selected')
+        const folderId = targetFolderId || selectedFolderId
+        let targetPath: string
+
+        if (folderId) {
+          const selectedNode = findNode(notesTree, folderId)
+          if (!selectedNode || selectedNode.type !== 'folder' || !selectedNode.externalPath) {
+            throw new Error(`Selected folder is no longer available: ${folderId}`)
+          }
+          targetPath = selectedNode.externalPath
+          await addDirInDirectory(name, targetPath)
+        } else {
+          if (!notesPath) {
+            throw new Error('No folder path selected')
+          }
+          targetPath = notesPath
+          await addDir(name, targetPath)
         }
-        await addDir(name, targetPath)
+
         setFolderExpandedByPath(targetPath, true)
         await refreshTree()
       } catch (error) {
@@ -509,7 +532,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         toast.error(t('notes.create_folder_failed'))
       }
     },
-    [getTargetFolderPath, refreshTree, setFolderExpandedByPath, t]
+    [notesPath, notesTree, refreshTree, selectedFolderId, setFolderExpandedByPath, t]
   )
 
   const createNote = useCallback(
@@ -661,6 +684,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           throw fileError
         }
 
+        if (nodeToDelete.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([nodeToDelete], prev) ? null : prev))
+        }
+
         await prepared.finish({ displacedPaths: [nodeToDelete.externalPath] })
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
@@ -762,6 +789,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return result
         }
 
+        if (node.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([node], prev) ? null : prev))
+        }
+
         await prepared.finish({ displacedPaths: [oldPath] })
 
         if (nextActivePath) {
@@ -806,30 +837,12 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     ]
   )
 
-  // 处理文件上传
-  const handleUploadFiles = useCallback(
-    async (files: File[]) => {
+  const performUploadFiles = useCallback(
+    async (files: File[], targetFolderPath: string, fallbackEncodings?: MarkdownNoteFallbackEncodingMap) => {
       try {
-        if (!files || files.length === 0) {
-          toast.warning(t('notes.no_file_selected'))
-          return
-        }
-
-        const targetFolderPath = getTargetFolderPath()
-        if (!targetFolderPath) {
-          throw new Error('No folder path selected')
-        }
-
-        // Validate uploadNotes function is available
-        if (typeof uploadNotes !== 'function') {
-          logger.error('uploadNotes function is not available', { uploadNotes })
-          toast.error(t('notes.upload_failed'))
-          return
-        }
-
         let result: Awaited<ReturnType<typeof uploadNotes>>
         try {
-          result = await uploadNotes(files, targetFolderPath)
+          result = await uploadNotes(files, targetFolderPath, fallbackEncodings)
         } catch (uploadError) {
           logger.error('Upload operation failed:', uploadError as Error)
           throw uploadError
@@ -867,7 +880,43 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         toast.error(t('notes.upload_failed'))
       }
     },
-    [getTargetFolderPath, refreshTree, setFolderExpandedByPath, t]
+    [refreshTree, setFolderExpandedByPath, t]
+  )
+
+  // 处理文件上传
+  const handleUploadFiles = useCallback(
+    async (files: File[]) => {
+      try {
+        if (!files || files.length === 0) {
+          toast.warning(t('notes.no_file_selected'))
+          return
+        }
+
+        const targetFolderPath = getTargetFolderPath()
+        if (!targetFolderPath) {
+          throw new Error('No folder path selected')
+        }
+
+        // Validate uploadNotes function is available
+        if (typeof uploadNotes !== 'function') {
+          logger.error('uploadNotes function is not available', { uploadNotes })
+          toast.error(t('notes.upload_failed'))
+          return
+        }
+
+        const legacyFiles = await findNotesNeedingEncoding(files)
+        if (legacyFiles.length > 0) {
+          setPendingEncodingUpload({ files, targetFolderPath, legacyFiles })
+          return
+        }
+
+        await performUploadFiles(files, targetFolderPath)
+      } catch (error) {
+        logger.error('Failed to handle file upload:', error as Error)
+        toast.error(t('notes.upload_failed'))
+      }
+    },
+    [getTargetFolderPath, performUploadFiles, t]
   )
 
   // 处理节点移动
@@ -941,6 +990,9 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return
         }
         setFolderExpandedByPath(normalizedTargetParent, true)
+        if (sourceNode.type === 'folder') {
+          setSelectedFolderId((prev) => (prev && findNode([sourceNode], prev) ? null : prev))
+        }
 
         const normalizedActivePath = activeFilePath ? normalizePathValue(activeFilePath) : undefined
         let nextActivePath: string | undefined
@@ -1197,6 +1249,19 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           })
         }}
       />
+      {pendingEncodingUpload && (
+        <NoteEncodingDialog
+          open
+          files={pendingEncodingUpload.legacyFiles}
+          defaultEncoding={getDefaultLegacyEncoding(i18n?.language ?? '')}
+          onCancel={() => setPendingEncodingUpload(null)}
+          onConfirm={(encodings) => {
+            const { files, targetFolderPath } = pendingEncodingUpload
+            setPendingEncodingUpload(null)
+            void performUploadFiles(files, targetFolderPath, encodings)
+          }}
+        />
+      )}
     </div>
   )
 }

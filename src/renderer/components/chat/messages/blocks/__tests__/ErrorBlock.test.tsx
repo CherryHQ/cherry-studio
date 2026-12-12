@@ -167,6 +167,22 @@ describe('ErrorBlock', () => {
     }
   )
 
+  it('shows a Pi internal gateway routing refusal instead of stream interruption guidance', () => {
+    const detail = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={{ name: 'Error', message: detail, stack: null, streamStage: 'response-stream' }}
+        message={{ ...message, status: 'error' }}
+      />
+    )
+
+    expect(screen.getByText('error.diagnosis.unknown')).toBeInTheDocument()
+    expect(screen.getByText(detail)).toBeInTheDocument()
+    expect(screen.queryByText('error.diagnosis.stream')).not.toBeInTheDocument()
+    expect(screen.queryByText('error.diagnosis.network')).not.toBeInTheDocument()
+  })
+
   it.each([false, true])('gates model requests on privacy and a user click (data collection: %s)', async (enabled) => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', enabled)
@@ -194,6 +210,7 @@ describe('ErrorBlock', () => {
       }
 
       await user.click(screen.getByRole('button', { name: AI_DIAGNOSIS_LABEL }))
+      await act(() => vi.dynamicImportSettled())
       expect(await screen.findByText('Provider returned an incomplete response')).toBeInTheDocument()
       expect(mocks.request).toHaveBeenCalledExactlyOnceWith(
         'ai.text.generate',
@@ -226,7 +243,7 @@ describe('ErrorBlock', () => {
     { language: 'zh-CN', detail: '' },
     { language: 'zh-CN', detail: 'Provider unavailable' }
   ] as const)(
-    'shows localized response interruption for a persisted stream failure ($language, $detail)',
+    'shows a neutral diagnosis for a persisted unclassified stream failure ($language, $detail)',
     ({ language, detail }) => {
       const catalog = language === 'en-US' ? enUS : zhCN
       mocks.language = language
@@ -240,8 +257,8 @@ describe('ErrorBlock', () => {
         />
       )
 
-      expect(screen.getAllByText(catalog['error.diagnosis.stream'], { exact: true })).toHaveLength(1)
-      expect(screen.queryByText(catalog['error.diagnosis.unknown'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.getByText(catalog['error.diagnosis.unknown'], { exact: true })).toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.stream'], { exact: true })).not.toBeInTheDocument()
       if (detail) expect(screen.getByText(detail, { exact: true })).toBeInTheDocument()
     }
   )

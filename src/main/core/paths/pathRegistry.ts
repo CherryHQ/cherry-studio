@@ -292,6 +292,13 @@ export function buildPathRegistry() {
       'product-manifest.json'
     ),
 
+    // Plugins: disposable cache, private data (`PLUGIN_DATA`), user-owned assets, immutable packages, and install staging
+    'feature.plugins.cache': path.join(appUserData, 'Cache', 'Plugins'),
+    'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
+    'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
+    'feature.plugins.packages': path.join(appUserDataData, 'PluginsPackages'),
+    'feature.plugins.staging': path.join(appTemp, 'plugin-install'),
+
     // Files / Notes / Knowledgebase
     'feature.files.data': path.join(appUserDataData, 'Files'),
     'feature.notes.data': path.join(appUserDataData, 'Notes'),
@@ -489,7 +496,6 @@ export function buildPathRegistry() {
     'external.kimi.home': path.join(sysHome, '.kimi-code'),
     'external.qwen.projects': path.join(sysHome, '.qwen', 'projects'),
     'external.deepseek_harness.config': path.join(sysHome, '.dsh'),
-    'external.pi.settings_file': path.join(sysHome, '.pi', 'agent', 'settings.json'),
     'external.grok.version_file': path.join(sysHome, '.grok', 'version.json'),
     'external.hermes.default_home': isWin
       ? path.join(process.env.LOCALAPPDATA?.trim() || path.join(sysHome, 'AppData', 'Local'), 'hermes')
@@ -540,6 +546,7 @@ const NO_ENSURE = [
   'app.root',
   'app.install',
   'app.exe_file',
+  'app.portable_executable',
   'app.extra_resources',
   'feature.voice.helper_file',
   'feature.external_app.native_file',
@@ -572,7 +579,13 @@ const NO_ENSURE = [
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',
   // Claude Code owns materialization of its transcript store.
-  'feature.agents.claude.projects'
+  'feature.agents.claude.projects',
+  // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.
+  'feature.plugins.cache',
+  'feature.plugins.data',
+  'feature.plugins.user_assets',
+  'feature.plugins.packages',
+  'feature.plugins.staging'
 ] as const satisfies readonly NoEnsureEntry[]
 
 /** Whether Application.getPath() should auto-create the directory for this key. */

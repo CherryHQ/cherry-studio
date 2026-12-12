@@ -181,4 +181,15 @@ describe('matches executed commands, not command text', () => {
     )
     await expect(detectMiseMutation('Write-Output "mise use fd"', 'powershell')).resolves.toBeNull()
   })
+
+  it('handles Object.prototype subcommands without crashing or bypassing chained guards', async () => {
+    await expect(detectMiseMutation('mise toString', 'bash')).resolves.toBeNull()
+    await expect(detectMiseMutation('mise constructor', 'bash')).resolves.toBeNull()
+    await expect(detectGlobalInstall('rg toString src && npm install -g typescript', 'bash')).resolves.toBe(
+      'global JS package install (-g/--global)'
+    )
+    await expect(detectMiseMutation('echo toString && mise use -g fd', 'bash')).resolves.toBe(
+      'direct mise mutation (use cli_search / cli_install)'
+    )
+  })
 })

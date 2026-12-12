@@ -20,6 +20,7 @@ import { application } from '@application'
 import type { SandboxCompletion, SandboxSpec } from '@cherrystudio/sandbox/types'
 import { loggerService } from '@logger'
 import {
+  isSandboxSafeEnvKey,
   resolveSandbox,
   type SandboxOverlay,
   type SandboxPolicy,
@@ -35,8 +36,6 @@ type BashTool = ReturnType<typeof createBashTool>
 
 const SHELL = '/bin/bash'
 const OUTPUT_LIMIT_BYTES = 8 * 1024 * 1024
-// Contained calls run without a card and their output reaches the model, so they get no secrets.
-const ENV_ALLOWLIST = new Set(['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'TERM', 'TZ', 'COLORTERM'])
 
 const GUIDANCE =
   'Commands run in a sandbox: they have no network access, can write only to the workspace, the Agent data directory and the temp directory, and can read little of the home directory. ' +
@@ -92,6 +91,15 @@ export async function prepareDurableSandbox(options: {
     })
     return undefined
   }
+  const service = application.get('SandboxService')
+  const hostSupport = service.getHostSupport?.()
+  if (hostSupport && !hostSupport.supported) {
+    logger.info('Shell sandbox unavailable; keeping per-call shell approval', {
+      sessionId,
+      reason: hostSupport.reason
+    })
+    return undefined
+  }
   const tempRoot = application.getPath('feature.sandbox.temp')
   await mkdir(tempRoot, { recursive: true })
   const temp = await mkdtemp(path.join(tempRoot, 'agent-'))
@@ -122,9 +130,7 @@ export async function prepareDurableSandbox(options: {
         outputBytes: OUTPUT_LIMIT_BYTES
       }
     }) satisfies SandboxSpec & { channel: 'none' }
-  const inherited = Object.fromEntries(
-    Object.entries(shellEnv).filter(([key]) => ENV_ALLOWLIST.has(key) || key.startsWith('LC_'))
-  )
+  const inherited = Object.fromEntries(Object.entries(shellEnv).filter(([key]) => isSandboxSafeEnvKey(key)))
   const environment = (overrides: Record<string, string> | undefined, inherit: boolean) => ({
     ...(inherit ? inherited : {}),
     ...overrides,
@@ -134,7 +140,6 @@ export async function prepareDurableSandbox(options: {
     TEMP: temp
   })
 
-  const service = application.get('SandboxService')
   let reason: string | undefined
   try {
     const probe = await service.probe(spec('true', cwd, environment(undefined, true)))

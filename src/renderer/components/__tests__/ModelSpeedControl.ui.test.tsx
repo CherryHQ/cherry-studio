@@ -27,6 +27,17 @@ vi.mock('@cherrystudio/ui', () => ({
     delete buttonProps.size
     return <button type="button" {...buttonProps} />
   },
+  ControlRow: ({ as = 'label', control, slotClassName, children, ...props }: any) => {
+    const Comp = as === 'div' ? 'div' : 'label'
+    return (
+      <Comp data-slot="control-row" {...props}>
+        <span data-slot="control-slot" className={slotClassName}>
+          {control}
+        </span>
+        {children}
+      </Comp>
+    )
+  },
   Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   PopoverTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
   PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
