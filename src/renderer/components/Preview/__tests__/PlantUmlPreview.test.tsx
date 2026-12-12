@@ -81,15 +81,18 @@ describe('PlantUmlPreview', () => {
     expect(onImageReadyChange).toHaveBeenLastCalledWith(false)
   })
 
-  it.each([undefined, '', '   '])('does not report ready when the engine supplies no SVG: %j', async (missingSvg) => {
-    const onImageReadyChange = vi.fn()
-    const { container } = render(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{source}</PlantUmlPreview>)
-    await advance()
-    await reply({ svgs: missingSvg === undefined ? [] : [missingSvg] })
-    expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
-    expect(onImageReadyChange).not.toHaveBeenCalledWith(true)
-    expect(screen.getByText(i18next.t('error.render.block'))).toBeInTheDocument()
-  })
+  it.each([[[]], [['']], [['   ']]])(
+    'does not report ready when the engine supplies no SVG: %j',
+    async (missingSvgs) => {
+      const onImageReadyChange = vi.fn()
+      const { container } = render(<PlantUmlPreview onImageReadyChange={onImageReadyChange}>{source}</PlantUmlPreview>)
+      await advance()
+      await reply({ svgs: missingSvgs })
+      expect(getHost(container).shadowRoot?.querySelector('svg')).toBeFalsy()
+      expect(onImageReadyChange).not.toHaveBeenCalledWith(true)
+      expect(screen.getByText(i18next.t('error.render.block'))).toBeInTheDocument()
+    }
+  )
 
   it('keeps the attached diagram and render job stable across preview layout switches', async () => {
     const PreviewHost = ({ layout }: { layout: 'special' | 'split' | 'source' }) => {
