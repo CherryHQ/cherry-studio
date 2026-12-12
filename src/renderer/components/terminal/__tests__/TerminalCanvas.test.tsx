@@ -39,7 +39,7 @@ beforeEach(() => {
   rejectInput = false
   stdin = ''
   alive = true
-  current = structuredClone(resource)
+  current = { ...resource }
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   Object.defineProperty(document, 'fonts', { configurable: true, value: { ready: Promise.resolve() } })
   window.api.ipcApi.request = vi.fn(async (route, payload) => {

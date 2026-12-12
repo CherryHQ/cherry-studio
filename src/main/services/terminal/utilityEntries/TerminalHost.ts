@@ -283,8 +283,8 @@ export class TerminalHost {
     if (unassigned && resource.writes) return rejected('busy')
     const claim = () => {
       if (unassigned && command.actor.kind === 'agent') {
-        resource.state.context = structuredClone(command.actor.context)
-        resource.state.control = { kind: 'agent', context: structuredClone(command.actor.context) }
+        resource.state.context = { ...command.actor.context }
+        resource.state.control = { kind: 'agent', context: { ...command.actor.context } }
         resource.state.controlRevision++
       }
     }

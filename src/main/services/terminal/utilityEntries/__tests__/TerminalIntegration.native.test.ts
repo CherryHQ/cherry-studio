@@ -68,7 +68,7 @@ describe.skipIf(process.platform === 'win32').each([
   { shell: 'bash', customZdotdir: false },
   { shell: 'zsh', customZdotdir: false },
   { shell: 'zsh', customZdotdir: true }
-] as const)('managed $shell shell (custom ZDOTDIR: $customZdotdir)', ({ shell, customZdotdir }) => {
+] as const)('$shell (custom ZDOTDIR: $customZdotdir)', { tags: ['native/macos'] }, ({ shell, customZdotdir }) => {
   let home: string
   let profiles: string
   beforeAll(async () => {

@@ -1,3 +1,12 @@
+import path from 'node:path'
+
+import * as z from 'zod'
+
+import type {
+  UtilityProcessMethod,
+  UtilityProcessStreamFrame,
+  UtilityProcessStreamMethod
+} from '@main/core/utilityProcess/types'
 import type {
   TerminalResourceId,
   TerminalGeneration,
@@ -15,6 +24,7 @@ import type {
   GhosttyMouseInput,
   GhosttyTheme
 } from '@shared/types/terminal'
+
 export type {
   TerminalResourceId,
   TerminalGeneration,
@@ -35,15 +45,6 @@ export type {
   GhosttyMouseInput,
   GhosttyTheme
 } from '@shared/types/terminal'
-import path from 'node:path'
-
-import * as z from 'zod'
-
-import type {
-  UtilityProcessMethod,
-  UtilityProcessStreamFrame,
-  UtilityProcessStreamMethod
-} from '@main/core/utilityProcess/types'
 
 export const terminalResourceId = z.uuid().transform((id) => id as TerminalResourceId)
 export const terminalGeneration = z.uuid().transform((id) => id as TerminalGeneration)
@@ -259,6 +260,8 @@ export function snapshotTerminalResource(state: TerminalResourceState): Terminal
     context: { ...state.context },
     process: { ...state.process },
     retention: { ...state.retention },
+    shellFacts: state.shellFacts && { ...state.shellFacts },
+    command: state.command && { ...state.command },
     control: snapshotTerminalControl(state.control)
   }
 }

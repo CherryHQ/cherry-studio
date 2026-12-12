@@ -10,7 +10,7 @@ import { application } from '@application'
 
 import { TerminalTools } from '../TerminalTools'
 
-describe.skipIf(process.platform === 'win32')('native terminal tool adapters', () => {
+describe.skipIf(process.platform === 'win32')('native terminal tool adapters', { tags: ['native/macos'] }, () => {
   let root: string
   let service: Awaited<ReturnType<typeof createTestTerminalService>>
   let tools: TerminalTools

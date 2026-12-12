@@ -625,7 +625,7 @@ export class TerminalService extends BaseService {
           ...frame,
           viewId,
           controlling: false,
-          resource: structuredClone(execution.state!),
+          resource: snapshotTerminalResource(execution.state!),
           snapshot: { ...frame.snapshot, cursorVisible: false }
         }
       }

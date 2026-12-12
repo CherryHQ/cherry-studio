@@ -19,7 +19,7 @@ import { GHOSTTY_KEY_CODES } from '@shared/types/terminal'
 
 import { terminalHandlers } from '../terminal'
 
-describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes and SQLite', () => {
+describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes', { tags: ['native/macos'] }, () => {
   const dbh = setupTestDatabase()
   let root: string
   let service: Awaited<ReturnType<typeof createTestTerminalService>>
