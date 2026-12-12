@@ -1945,7 +1945,7 @@
   "extensions.mcp_dialog.json_tab": "JSON",
   "extensions.my_extensions": "Meine Erweiterungen",
   "extensions.nav.discover": "Entdecken",
-  "extensions.nav.sources": "Quellen & Synchronisierung",
+  "extensions.nav.sources": "Quellen",
   "extensions.nav_guide.action": "Verstanden",
   "extensions.nav_guide.description": "Verwalten Sie MCP, Fähigkeiten und Plugins unter Erweiterungen. Zum Sortieren ziehen oder per Rechtsklick lösen.",
   "extensions.nav_guide.title": "MCP, Fähigkeiten & Plugins jetzt hier",

@@ -1945,7 +1945,7 @@
   "extensions.mcp_dialog.json_tab": "JSON",
   "extensions.my_extensions": "我的擴充套件",
   "extensions.nav.discover": "探索",
-  "extensions.nav.sources": "來源與同步",
+  "extensions.nav.sources": "來源",
   "extensions.nav_guide.action": "知道了",
   "extensions.nav_guide.description": "原設定中的 MCP、技能與外掛已整合至此，可隨時拖曳排序或右鍵管理。",
   "extensions.nav_guide.title": "MCP、技能與外掛已移至「擴充套件」",

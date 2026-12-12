@@ -352,11 +352,19 @@ export function AddCustomMcpDialog({
         )}
 
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8"
+            disabled={submitting}
+            onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
           <Button
             type="button"
+            size="sm"
+            className="h-8"
             disabled={submitting}
             loading={submitting}
             onClick={() => void (activeTab === 'form' ? handleSubmitForm() : handleSubmitJson())}>

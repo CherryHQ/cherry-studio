@@ -103,7 +103,11 @@ vi.mock('@renderer/services/toast', () => ({
 }))
 
 vi.mock('@renderer/components/dependencies/EnvironmentDependencies', () => ({
-  default: () => <div data-testid="env-deps-grid">deps</div>
+  default: ({ layout, headerMode }: { layout?: string; headerMode?: string }) => (
+    <div data-testid="env-deps-grid" data-layout={layout} data-header-mode={headerMode}>
+      deps
+    </div>
+  )
 }))
 
 vi.mock('@renderer/components/resourceCatalog/dialogs/skill', () => ({
@@ -125,12 +129,14 @@ import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsCo
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
+import { ExtensionsSourcesPage } from '../ExtensionsSourcesPage'
 
 beforeEach(async () => {
   await i18next.changeLanguage('en-us')
   vi.clearAllMocks()
   MockUsePreferenceUtils.resetMocks()
   MockUsePreferenceUtils.setPreferenceValue('agent.skills.external_export.enabled', false)
+  MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [])
   mocks.pathname = '/app/marketplace/plugins'
   mocks.ipcRequest.mockImplementation(async (route: string) => {
     if (route === 'plugin.catalog') return mocks.pluginsCatalog
@@ -195,7 +201,7 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     await user.click(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' })
 
-    await user.click(within(nav).getByRole('button', { name: 'Sources & Sync' }))
+    await user.click(within(nav).getByRole('button', { name: 'Sources' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/sources' })
 
     await user.click(within(nav).getByRole('button', { name: 'Recent Skill' }))
@@ -218,6 +224,17 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     expect(screen.getByText('bun')).toBeVisible()
     expect(screen.getByText('npx')).toBeVisible()
 
+    const refreshCountBefore = mocks.ipcRequest.mock.calls.filter(
+      ([route]) => route === 'binary.get_tool_snapshots'
+    ).length
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => {
+      const refreshCountAfter = mocks.ipcRequest.mock.calls.filter(
+        ([route]) => route === 'binary.get_tool_snapshots'
+      ).length
+      expect(refreshCountAfter).toBeGreaterThan(refreshCountBefore)
+    })
+
     const exportToggle = screen.getByRole('switch')
     await user.click(exportToggle)
     await waitFor(() => {
@@ -231,7 +248,10 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     expect(new TextDecoder().decode(mocks.fileSave.mock.calls[0][1])).toContain('Recent MCP')
 
     await user.click(screen.getByRole('button', { name: 'Manage dependencies' }))
-    expect(await screen.findByTestId('env-deps-grid')).toBeVisible()
+    const depsDialogContent = await screen.findByTestId('env-deps-grid')
+    expect(depsDialogContent).toBeVisible()
+    expect(depsDialogContent).toHaveAttribute('data-layout', 'list')
+    expect(depsDialogContent).toHaveAttribute('data-header-mode', 'toolbar-only')
   })
 })
 
@@ -322,5 +342,47 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       expect(onHandoffArchive).toHaveBeenCalledWith(archive)
     })
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('ExtensionsSourcesPage', () => {
+  it('renders Sources header, empty-state add CTA, and supports clicking a built-in registry row', async () => {
+    const user = userEvent.setup()
+    render(
+      <ExtensionsProvider>
+        <ExtensionsSourcesPage />
+      </ExtensionsProvider>
+    )
+
+    expect(screen.getByRole('heading', { name: 'Sources' })).toBeVisible()
+    expect(screen.getByTestId('extensions-add-menu-trigger')).toBeVisible()
+    expect(screen.getByText('No custom sources added')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Add subscription source' })).toBeVisible()
+
+    const skillsRow = screen.getByText('skills.sh').closest('[role="button"]')
+    expect(skillsRow).not.toBeNull()
+    await user.click(skillsRow!)
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace' })
+  })
+
+  it('removes a custom source via ConfirmDialog', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [
+      { id: 'team-feed', name: 'Team Feed', url: 'https://example.com/feed.json', kind: 'zip' }
+    ])
+    render(
+      <ExtensionsProvider>
+        <ExtensionsSourcesPage />
+      </ExtensionsProvider>
+    )
+
+    expect(screen.getByText('Team Feed')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Unsubscribe' }))
+
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('skill.subscription.remove', { sourceId: 'team-feed' })
+    })
   })
 })

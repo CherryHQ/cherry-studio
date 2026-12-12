@@ -1,4 +1,4 @@
-import { Check, Info, Loader2, Settings, Settings2, Upload } from 'lucide-react'
+import { Check, Loader2, RefreshCw, Settings, Settings2, Upload } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -10,6 +10,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  HelpTooltip,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -19,6 +20,8 @@ import {
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import EnvironmentDependencies from '@renderer/components/dependencies/EnvironmentDependencies'
+import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider, SettingRow, SettingTitle } from '@renderer/components/SettingsPrimitives'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -133,12 +136,28 @@ export function ExtensionsSettingsPopover() {
         <PopoverContent
           align="start"
           collisionPadding={16}
-          className="flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3.5 p-3.5">
-          <div className="text-xs font-semibold text-foreground">{t('extensions.settings.title')}</div>
+          className="flex w-84 max-w-[calc(100vw-2rem)] flex-col gap-0 p-4">
+          <SettingTitle>{t('extensions.settings.title')}</SettingTitle>
+          <SettingDivider className={settingsFlatDividerClassName} />
 
-          <div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
-            <span className="text-xs font-medium text-foreground">{t('extensions.settings.runtime_dependencies')}</span>
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-col">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">
+                {t('extensions.settings.runtime_dependencies')}
+              </span>
+              <Tooltip content={t('common.refresh')} asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 text-muted-foreground hover:text-foreground"
+                  aria-label={t('common.refresh')}
+                  onClick={() => void refreshRuntimeSnapshots()}>
+                  <RefreshCw className="size-3.5" aria-hidden />
+                </Button>
+              </Tooltip>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {RUNTIME_TOOL_NAMES.map((name) => {
                 const snap = runtimeSnapshots[name]
                 const available = Boolean(snap && snap.availability.source !== 'none')
@@ -146,8 +165,8 @@ export function ExtensionsSettingsPopover() {
                 return (
                   <div
                     key={name}
-                    className="flex items-center gap-1 rounded-md border border-border-subtle bg-background-subtle px-2 py-1 text-xs">
-                    <span className="font-mono text-[11px]">{name}</span>
+                    className="flex h-7 items-center gap-1 rounded-md border border-border-subtle bg-background-subtle px-2 text-xs">
+                    <span className="font-mono text-xs">{name}</span>
                     {available ? (
                       <Check className="size-3 text-success" aria-hidden />
                     ) : (
@@ -156,7 +175,7 @@ export function ExtensionsSettingsPopover() {
                         variant="ghost"
                         size="sm"
                         disabled={busy}
-                        className="h-5 px-1 text-[11px]"
+                        className="h-6 px-1.5 text-xs"
                         onClick={() => void handleInstallRuntime(name)}>
                         {busy ? <Loader2 className="size-3 animate-spin" /> : t('settings.mcp.install')}
                       </Button>
@@ -164,40 +183,40 @@ export function ExtensionsSettingsPopover() {
                   </div>
                 )
               })}
-              <Badge variant="secondary" className="border-0 px-1.5 py-0.5 font-mono text-[11px] font-normal">
+              <Badge variant="secondary" className="h-7 px-2 font-mono text-xs font-normal">
                 npx
               </Badge>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 justify-start gap-1.5 text-xs"
-              onClick={() => {
-                setPopoverOpen(false)
-                setDepsDialogOpen(true)
-              }}>
-              <Settings2 className="size-3.5" aria-hidden />
-              <span>{t('extensions.settings.manage_dependencies')}</span>
-            </Button>
+            <SettingRow className="mt-2 flex-nowrap gap-3">
+              <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                {t('settings.dependencies.title')}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 gap-1.5"
+                onClick={() => {
+                  setPopoverOpen(false)
+                  setDepsDialogOpen(true)
+                }}>
+                <Settings2 className="size-3.5" aria-hidden />
+                <span>{t('extensions.settings.manage_dependencies')}</span>
+              </Button>
+            </SettingRow>
           </div>
 
-          <div className="flex items-center justify-between gap-3 border-t border-border-subtle pt-3">
+          <SettingDivider className={settingsFlatDividerClassName} />
+
+          <SettingRow className="flex-nowrap gap-3">
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 <span id={exportLabelId} className="truncate text-xs font-medium text-foreground">
                   {t('settings.skills.externalExportLabel')}
                 </span>
-                <Tooltip content={t('settings.skills.externalExportDescription')} asChild>
-                  <button
-                    type="button"
-                    className="inline-flex text-muted-foreground hover:text-foreground"
-                    aria-label={t('common.help')}>
-                    <Info className="size-3.5" aria-hidden />
-                  </button>
-                </Tooltip>
+                <HelpTooltip content={t('settings.skills.externalExportDescription')} />
               </div>
-              <div id={exportPathId} className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+              <div id={exportPathId} className="mt-0.5 font-mono text-xs text-muted-foreground">
                 ~/.agents/skills
               </div>
             </div>
@@ -208,21 +227,24 @@ export function ExtensionsSettingsPopover() {
               aria-describedby={exportPathId}
               onCheckedChange={(next) => void handleToggleExternalExport(next)}
             />
-          </div>
+          </SettingRow>
 
-          <div className="border-t border-border-subtle pt-3">
+          <SettingDivider className={settingsFlatDividerClassName} />
+
+          <SettingRow className="flex-nowrap gap-3">
+            <span className="min-w-0 truncate text-xs font-medium text-foreground">{t('settings.mcp.shortTitle')}</span>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 w-full justify-center gap-1.5 text-xs"
+              className="h-8 shrink-0 gap-1.5"
               disabled={exportingMcp || !mcpServers.some(isExportableMcpServer)}
               onClick={() => void handleExportMcp()}
               data-testid="extensions-export-mcp-json">
               <Upload className="size-3.5" aria-hidden />
               <span>{t('settings.mcp.exportAsJson')}</span>
             </Button>
-          </div>
+          </SettingRow>
         </PopoverContent>
       </Popover>
 
@@ -230,10 +252,10 @@ export function ExtensionsSettingsPopover() {
         <DialogContent size="xl" className="flex max-h-[82vh] flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="shrink-0 border-b border-border-subtle px-6 py-4 text-left">
             <DialogTitle>{t('settings.dependencies.title')}</DialogTitle>
-            <DialogDescription className="text-xs">{t('settings.dependencies.description')}</DialogDescription>
+            <DialogDescription>{t('settings.dependencies.description')}</DialogDescription>
           </DialogHeader>
-          <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-6' }}>
-            <EnvironmentDependencies layout="grid" />
+          <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'py-4 px-2 sm:px-4' }}>
+            <EnvironmentDependencies layout="list" headerMode="toolbar-only" />
           </ScrollArea>
         </DialogContent>
       </Dialog>

@@ -1,9 +1,9 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ExternalLink, Globe, Plus, Rss, ScanSearch, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { ExternalLink, Globe, Rss, Trash2 } from 'lucide-react'
+import { type KeyboardEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, ConfirmDialog, EmptyState, ScrollArea } from '@cherrystudio/ui'
+import { Badge, Button, ConfirmDialog, EmptyState, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
@@ -13,7 +13,7 @@ import {
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingsContentBody,
+  SettingsContentColumn,
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
@@ -48,10 +48,18 @@ const BUILTIN_SOURCES = [
   }
 ] as const
 
+function activateRowOnKeyDown(event: KeyboardEvent<HTMLDivElement>, activate: () => void) {
+  if (event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    activate()
+  }
+}
+
 export function ExtensionsSourcesPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { openAddSource, openLocalScan, openSkillMarketplaceDialog } = useExtensionsContext()
+  const { openAddSource, openSkillMarketplaceDialog } = useExtensionsContext()
   const [sources] = usePreference('ui.marketplace.skill_sources')
   const [removeId, setRemoveId] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
@@ -72,62 +80,49 @@ export function ExtensionsSourcesPage() {
   }
 
   return (
-    <SettingsContentBody
-      width="wide"
-      className="min-h-0 flex-1 overflow-hidden"
-      innerClassName="flex min-h-0 flex-1 flex-col">
+    <SettingsContentColumn width="wide">
       <SettingsPageHeader
         title={t('extensions.nav.sources')}
         help={t('extensions.sources.description')}
-        className="mb-0"
-        actionLayout="toolbar"
-        action={
-          <>
-            <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={openLocalScan}>
-              <ScanSearch className="size-3.5" aria-hidden />
-              <span>{t('extensions.sources.scan_local_button')}</span>
-            </Button>
-            <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={openAddSource}>
-              <Plus className="size-3.5" aria-hidden />
-              <span>{t('marketplace.subscription.add')}</span>
-            </Button>
-            <ExtensionsAddMenu />
-          </>
-        }
+        className="mb-5"
+        action={<ExtensionsAddMenu />}
       />
 
-      <div className="shrink-0 px-4">
-        <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
-      </div>
-
-      <ScrollArea className="-mt-[3px] min-h-0 flex-1" contentProps={{ className: 'pt-[3px] pb-6' }}>
-        <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6 border-t-0 pt-0')}>
-          <SettingTitle>{t('extensions.sources.custom_sources_title')}</SettingTitle>
-          <SettingDivider className={settingsFlatDividerClassName} />
-          {sources.length === 0 ? (
+      <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('extensions.sources.custom_sources_title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        {sources.length === 0 ? (
+          <>
             <EmptyState
               compact
               title={t('extensions.sources.empty_custom_title')}
               description={t('extensions.sources.empty_custom_description')}
+              actionLabel={t('marketplace.subscription.add')}
+              onAction={openAddSource}
               className="py-10"
             />
-          ) : (
-            <div role="list" aria-label={t('extensions.sources.custom_sources_title')}>
-              {sources.map((source) => (
-                <div key={source.id} role="listitem">
-                  <SettingRow className="flex-nowrap gap-4 py-2">
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <Rss className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <SettingRowTitle className="truncate font-medium">{source.name}</SettingRowTitle>
-                          <Badge variant="secondary" className="px-1.5 py-px text-xs font-normal">
-                            {t('extensions.sources.feed_badge')}
-                          </Badge>
-                        </div>
-                        <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{source.url}</p>
+            <SettingDivider className={settingsFlatDividerClassName} />
+          </>
+        ) : (
+          <div role="list" aria-label={t('extensions.sources.custom_sources_title')}>
+            {sources.map((source) => (
+              <div key={source.id} role="listitem">
+                <SettingRow className="flex-nowrap gap-4 py-1">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <Rss className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <SettingRowTitle className="truncate font-medium">{source.name}</SettingRowTitle>
+                        <Badge variant="secondary" className="px-1.5 py-px text-xs font-normal">
+                          {t('extensions.sources.feed_badge')}
+                        </Badge>
                       </div>
+                      <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{source.url}</p>
                     </div>
+                  </div>
+                  <Tooltip content={t('marketplace.subscription.remove')} asChild>
                     <Button
                       variant="ghost"
                       size="icon-sm"
@@ -136,49 +131,66 @@ export function ExtensionsSourcesPage() {
                       onClick={() => setRemoveId(source.id)}>
                       <Trash2 className="size-3.5" aria-hidden />
                     </Button>
-                  </SettingRow>
-                  <SettingDivider className={settingsFlatDividerClassName} />
-                </div>
-              ))}
-            </div>
-          )}
-        </SettingGroup>
-
-        <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-8 border-t-0 pt-0')}>
-          <SettingTitle>{t('extensions.sources.builtin_registries_title')}</SettingTitle>
-          <SettingDivider className={settingsFlatDividerClassName} />
-          <div role="list" aria-label={t('extensions.sources.builtin_registries_title')}>
-            {BUILTIN_SOURCES.map((registry) => (
-              <div key={registry.id} role="listitem">
-                <SettingRow className="flex-nowrap gap-4 py-2">
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <Globe className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                    <div className="min-w-0 flex-1">
-                      <SettingRowTitle className="font-medium">{registry.title}</SettingRowTitle>
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground">{t(registry.descriptionKey)}</p>
-                    </div>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
-                    onClick={() => {
-                      if (registry.id === 'clawhub.ai') {
-                        openSkillMarketplaceDialog()
-                      } else {
-                        void navigate({ to: registry.to })
-                      }
-                    }}>
-                    <span>{t('extensions.sources.browse_action')}</span>
-                    <ExternalLink className="size-3.5" aria-hidden />
-                  </Button>
+                  </Tooltip>
                 </SettingRow>
                 <SettingDivider className={settingsFlatDividerClassName} />
               </div>
             ))}
           </div>
-        </SettingGroup>
-      </ScrollArea>
+        )}
+      </SettingGroup>
+
+      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('extensions.sources.builtin_registries_title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <div role="list" aria-label={t('extensions.sources.builtin_registries_title')}>
+          {BUILTIN_SOURCES.map((registry) => {
+            const openRegistry = () => {
+              if (registry.id === 'clawhub.ai') {
+                openSkillMarketplaceDialog()
+              } else {
+                void navigate({ to: registry.to })
+              }
+            }
+
+            return (
+              <div key={registry.id} role="listitem">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-label={registry.title}
+                  onClick={openRegistry}
+                  onKeyDown={(event) => activateRowOnKeyDown(event, openRegistry)}
+                  className="cursor-pointer bg-transparent py-1">
+                  <SettingRow className="flex-nowrap gap-4">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <Globe className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <div className="min-w-0 flex-1">
+                        <SettingRowTitle className="font-medium">{registry.title}</SettingRowTitle>
+                        <p className="mt-0.5 truncate text-xs text-muted-foreground">{t(registry.descriptionKey)}</p>
+                      </div>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        openRegistry()
+                      }}>
+                      <span>{t('extensions.sources.browse_action')}</span>
+                      <ExternalLink className="size-3.5" aria-hidden />
+                    </Button>
+                  </SettingRow>
+                </div>
+                <SettingDivider className={settingsFlatDividerClassName} />
+              </div>
+            )
+          })}
+        </div>
+      </SettingGroup>
 
       <ConfirmDialog
         contentClassName="max-h-[90vh]"
@@ -194,6 +206,6 @@ export function ExtensionsSourcesPage() {
         cancelDisabled={removing}
         onConfirm={handleConfirmRemove}
       />
-    </SettingsContentBody>
+    </SettingsContentColumn>
   )
 }

@@ -1945,7 +1945,7 @@
   "extensions.mcp_dialog.json_tab": "JSON",
   "extensions.my_extensions": "My Extensions",
   "extensions.nav.discover": "Discover",
-  "extensions.nav.sources": "Sources & Sync",
+  "extensions.nav.sources": "Sources",
   "extensions.nav_guide.action": "Got it",
   "extensions.nav_guide.description": "Manage MCP, Skills, and Plugins from Extensions. Drag to reorder or right-click to unpin.",
   "extensions.nav_guide.title": "MCP, Skills & Plugins moved here",

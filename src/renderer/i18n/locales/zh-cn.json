@@ -1945,7 +1945,7 @@
   "extensions.mcp_dialog.json_tab": "JSON 导入",
   "extensions.my_extensions": "我的扩展",
   "extensions.nav.discover": "发现",
-  "extensions.nav.sources": "来源与同步",
+  "extensions.nav.sources": "来源",
   "extensions.nav_guide.action": "知道了",
   "extensions.nav_guide.description": "原设置中的 MCP、技能与插件已整合至此，可随时拖动排序或右键管理。",
   "extensions.nav_guide.title": "MCP、技能与插件已迁至「扩展」",

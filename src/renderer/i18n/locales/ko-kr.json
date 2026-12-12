@@ -1945,7 +1945,7 @@
   "extensions.mcp_dialog.json_tab": "JSON",
   "extensions.my_extensions": "내 확장 기능",
   "extensions.nav.discover": "둘러보기",
-  "extensions.nav.sources": "소스 및 동기화",
+  "extensions.nav.sources": "소스",
   "extensions.nav_guide.action": "확인",
   "extensions.nav_guide.description": "확장 기능에서 MCP, 스킬, 플러그인을 관리하세요. 드래그하여 순서를 바꾸거나 우클릭으로 고정을 해제할 수 있습니다.",
   "extensions.nav_guide.title": "MCP, 스킬 및 플러그인이 여기로 이동했습니다",

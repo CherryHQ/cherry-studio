@@ -1945,7 +1945,7 @@
   "extensions.mcp_dialog.json_tab": "JSON",
   "extensions.my_extensions": "マイ拡張機能",
   "extensions.nav.discover": "見つける",
-  "extensions.nav.sources": "ソースと同期",
+  "extensions.nav.sources": "ソース",
   "extensions.nav_guide.action": "了解",
   "extensions.nav_guide.description": "MCP、スキル、プラグインは「拡張機能」でまとめて管理できます。ドラッグで並び替え、右クリックで解除できます。",
   "extensions.nav_guide.title": "MCP・スキル・プラグインはこちらに移動しました",

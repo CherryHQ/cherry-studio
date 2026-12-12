@@ -124,7 +124,7 @@ function ExtensionsShell() {
             />
             <SettingsSubmenuItem
               icon={<McpLogo width={16} height={16} className="text-foreground" />}
-              label={t('agent.settings.toolsMcp.mcp.tab')}
+              label={t('settings.mcp.shortTitle')}
               suffix={countBadge(counts.mcp)}
               active={isMcpActive}
               onClick={() => void navigate({ to: '/app/marketplace/mcp' })}
@@ -165,7 +165,7 @@ function ExtensionsShell() {
         </ScrollArea>
       </aside>
 
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden dark:[--settings-group-background:color-mix(in_srgb,var(--foreground)_3.5%,transparent)]">
         <Outlet />
       </div>
     </div>

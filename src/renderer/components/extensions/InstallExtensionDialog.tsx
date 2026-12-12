@@ -235,7 +235,7 @@ export function InstallExtensionDialog({
   const handlePickFile = async () => {
     try {
       const selected = await window.api.file.select({
-        filters: [{ name: 'Extension Package / MCP JSON', extensions: ['zip', 'dxt', 'mcpb', 'json'] }]
+        filters: [{ name: t('extensions.install.source_file'), extensions: ['zip', 'dxt', 'mcpb', 'json'] }]
       })
       const filePath = selected?.[0]?.path
       if (!filePath) return
@@ -383,6 +383,7 @@ export function InstallExtensionDialog({
 
               <TabsContent value="url" className="mt-3 flex flex-col gap-2">
                 <Input
+                  aria-label={t('settings.plugins.sourceUrl')}
                   className="h-8 text-sm"
                   placeholder={t('extensions.install.url_placeholder')}
                   value={target}
@@ -408,7 +409,7 @@ export function InstallExtensionDialog({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                      className="h-8 px-1.5 text-xs text-muted-foreground hover:text-foreground"
                       onClick={() => {
                         handleOpenChange(false)
                         onOpenSkillRegistries()
@@ -423,6 +424,7 @@ export function InstallExtensionDialog({
               <TabsContent value="local_dir" className="mt-3 flex flex-col gap-2">
                 <div className="flex items-center gap-2">
                   <Input
+                    aria-label={t('settings.plugins.sourceLocalFolder')}
                     className="h-8 text-sm"
                     placeholder={t('settings.plugins.sourceLocalFolderPlaceholder')}
                     value={target}
@@ -467,6 +469,7 @@ export function InstallExtensionDialog({
                 </Dropzone>
                 <div className="flex items-center gap-2">
                   <Input
+                    aria-label={t('extensions.install.source_file')}
                     className="h-8 text-sm"
                     placeholder={t('extensions.install.file_placeholder')}
                     value={target}
@@ -567,14 +570,14 @@ export function InstallExtensionDialog({
                     <div key={server.key} className="flex items-center justify-between gap-3 py-2">
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-medium text-foreground">{server.name}</div>
-                        <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                        <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
                           {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
                         </div>
                       </div>
                       <Badge
                         variant="secondary"
                         className={cn(
-                          'shrink-0 px-1.5 py-px text-[11px] font-normal',
+                          'shrink-0 px-1.5 py-px text-xs font-normal',
                           getTransportBadgeClass(server.type)
                         )}>
                         {getTransportLabel(server.type)}

@@ -1,4 +1,4 @@
-import { Blocks, ChevronDown, Package, Rss, ScanSearch, Sparkles } from 'lucide-react'
+import { ChevronDown, Package, Plus, Rss, ScanSearch, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -9,6 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@cherrystudio/ui'
+import { McpLogo } from '@renderer/components/icons/SvgIcon'
 
 import { useExtensionsContext } from './ExtensionsContext'
 
@@ -20,6 +21,7 @@ export function ExtensionsAddMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="default" size="sm" className="h-8 gap-1.5" data-testid="extensions-add-menu-trigger">
+          <Plus className="size-3.5" aria-hidden />
           <span>{t('common.add')}</span>
           <ChevronDown className="size-3.5" aria-hidden />
         </Button>
@@ -33,7 +35,7 @@ export function ExtensionsAddMenu() {
           </div>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openAddCustomMcp({ tab: 'form' })} data-testid="extensions-add-mcp">
-          <Blocks className="size-4 shrink-0 self-start mt-0.5 text-muted-foreground" aria-hidden />
+          <McpLogo className="size-4 shrink-0 self-start mt-0.5 text-muted-foreground" aria-hidden />
           <div className="min-w-0">
             <div className="text-sm font-medium">{t('extensions.add_menu.add_mcp')}</div>
             <div className="text-xs text-muted-foreground">{t('extensions.add_menu.add_mcp_desc')}</div>

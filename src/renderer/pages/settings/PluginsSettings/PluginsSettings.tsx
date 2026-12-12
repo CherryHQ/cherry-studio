@@ -161,7 +161,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
       innerClassName="flex min-h-0 flex-1 flex-col">
       <SettingsPageHeader
         title={t('settings.plugins.title')}
-        className="mb-0"
+        className="mb-3"
         actionLayout="toolbar"
         action={
           <>
@@ -197,7 +197,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         </TabsList>
 
         <div className="shrink-0 px-4">
-          <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
+          <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-0')} />
         </div>
 
         <TabsContent value={componentFilter} className="flex min-h-0 flex-1 flex-col">

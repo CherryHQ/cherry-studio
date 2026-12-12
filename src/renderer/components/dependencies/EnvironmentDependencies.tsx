@@ -152,9 +152,14 @@ const CODE_CLI_BINARIES = new Set(CODE_CLI_TOOL_PRESETS.map((preset) => preset.e
 interface EnvironmentDependenciesProps {
   mini?: boolean
   layout?: DependencyLayout
+  headerMode?: 'page' | 'toolbar-only'
 }
 
-const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = false, layout = 'list' }) => {
+const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
+  mini = false,
+  layout = 'list',
+  headerMode = 'page'
+}) => {
   const [snapshots, setSnapshots] = useState<Record<string, BinaryToolSnapshot>>({})
   const [installedSizes, setInstalledSizes] = useState<BinaryToolInstalledSizes>({})
   const [sizeSnapshotGeneration, setSizeSnapshotGeneration] = useState(-1)
@@ -428,39 +433,41 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({ mini = fals
     ? tools.toSorted((left, right) => Number(right.view.installed) - Number(left.view.installed))
     : tools
 
+  const headerActions = (
+    <>
+      <DependencyIconAction
+        layout={layout}
+        label={t('settings.dependencies.checkUpdates')}
+        onClick={() => void fetchLatestVersions(true)}
+        disabled={checkingUpdates}>
+        {checkingUpdates ? <Loader2 className="size-3 motion-safe:animate-spin" /> : <RefreshCw className="size-3" />}
+      </DependencyIconAction>
+      <DependencyIconAction
+        layout={layout}
+        label={t('settings.dependencies.installSettings.title')}
+        onClick={() => setShowInstallSettings(true)}>
+        <Settings2 className="size-3" />
+      </DependencyIconAction>
+      <Button className={listLayout ? 'min-h-8' : undefined} onClick={() => setShowAddDialog(true)}>
+        <Plus size={16} />
+        {t('settings.dependencies.addTool')}
+      </Button>
+    </>
+  )
+
   return (
     <div className="min-w-0">
-      <SettingsPageHeader
-        title={t('settings.dependencies.title')}
-        description={listLayout ? undefined : t('settings.dependencies.description')}
-        help={listLayout ? t('settings.dependencies.description') : undefined}
-        actionLayout={listLayout ? 'toolbar' : undefined}
-        action={
-          <>
-            <DependencyIconAction
-              layout={layout}
-              label={t('settings.dependencies.checkUpdates')}
-              onClick={() => void fetchLatestVersions(true)}
-              disabled={checkingUpdates}>
-              {checkingUpdates ? (
-                <Loader2 className="size-3 motion-safe:animate-spin" />
-              ) : (
-                <RefreshCw className="size-3" />
-              )}
-            </DependencyIconAction>
-            <DependencyIconAction
-              layout={layout}
-              label={t('settings.dependencies.installSettings.title')}
-              onClick={() => setShowInstallSettings(true)}>
-              <Settings2 className="size-3" />
-            </DependencyIconAction>
-            <Button className={listLayout ? 'min-h-8' : undefined} onClick={() => setShowAddDialog(true)}>
-              <Plus size={16} />
-              {t('settings.dependencies.addTool')}
-            </Button>
-          </>
-        }
-      />
+      {headerMode === 'toolbar-only' ? (
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-1.5 px-4">{headerActions}</div>
+      ) : (
+        <SettingsPageHeader
+          title={t('settings.dependencies.title')}
+          description={listLayout ? undefined : t('settings.dependencies.description')}
+          help={listLayout ? t('settings.dependencies.description') : undefined}
+          actionLayout={listLayout ? 'toolbar' : undefined}
+          action={headerActions}
+        />
+      )}
       <SettingGroup
         role="list"
         variant="plain"

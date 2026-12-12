@@ -1945,7 +1945,7 @@
   "extensions.mcp_dialog.json_tab": "JSON",
   "extensions.my_extensions": "Mes extensions",
   "extensions.nav.discover": "Découvrir",
-  "extensions.nav.sources": "Sources et synchronisation",
+  "extensions.nav.sources": "Sources",
   "extensions.nav_guide.action": "Compris",
   "extensions.nav_guide.description": "Gérez MCP, compétences et plugins depuis Extensions. Glissez pour réorganiser ou faites un clic droit pour détacher.",
   "extensions.nav_guide.title": "MCP, compétences et plugins déplacés ici",

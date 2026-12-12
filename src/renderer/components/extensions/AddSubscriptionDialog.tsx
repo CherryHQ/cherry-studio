@@ -6,6 +6,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   Input,
@@ -39,21 +40,19 @@ export function AddSubscriptionDialog({
         if (!nextOpen && !pending.current) onClose()
       }}>
       <DialogContent
-        className="max-h-[90vh] gap-0 rounded-3xl p-6 pb-10 sm:max-w-lg"
+        className="max-h-[90vh]"
         showCloseButton={!busy}
         closeLabel={t('common.close')}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           onReturnFocus()
         }}>
-        <DialogHeader className="text-left">
-          <DialogTitle className="text-xl font-medium">{t('marketplace.subscription.add')}</DialogTitle>
-          <DialogDescription className="text-xs leading-5">
-            {t('marketplace.subscription.description')}
-          </DialogDescription>
+        <DialogHeader>
+          <DialogTitle>{t('marketplace.subscription.add')}</DialogTitle>
+          <DialogDescription>{t('marketplace.subscription.description')}</DialogDescription>
         </DialogHeader>
         <form
-          className="mt-6"
+          className="flex flex-col gap-4"
           onSubmit={async (event) => {
             event.preventDefault()
             if (pending.current || !normalizeSubscriptionUrl(url)) return
@@ -77,46 +76,44 @@ export function AddSubscriptionDialog({
               setBusy(false)
             }
           }}>
-          <Label htmlFor="skill-subscription-url" className="mb-1.5 block text-xs text-muted-foreground">
-            {t('marketplace.subscription.url')}
-          </Label>
-          <Input
-            id="skill-subscription-url"
-            type="url"
-            autoFocus
-            value={url}
-            disabled={busy}
-            className="h-9 min-w-17 rounded-xl"
-            placeholder="https://example.com/feed.json"
-            aria-invalid={Boolean(error)}
-            aria-describedby={error ? 'skill-subscription-error' : undefined}
-            onChange={(event) => {
-              setUrl(event.target.value)
-              setError('')
-            }}
-          />
-          {error ? (
-            <p id="skill-subscription-error" role="alert" className="mt-2 text-xs text-error">
-              {error}
-            </p>
-          ) : null}
-          <div className="mt-5 flex justify-end gap-2 border-t border-border-subtle pt-5">
-            <Button
-              type="button"
-              variant="outline"
+          <div>
+            <Label htmlFor="skill-subscription-url" className="mb-1.5 block text-xs text-muted-foreground">
+              {t('marketplace.subscription.url')}
+            </Label>
+            <Input
+              id="skill-subscription-url"
+              type="url"
+              autoFocus
+              value={url}
               disabled={busy}
-              onClick={onClose}
-              className="h-9 min-w-17 rounded-xl">
+              className="h-8"
+              placeholder="https://example.com/feed.json"
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? 'skill-subscription-error' : undefined}
+              onChange={(event) => {
+                setUrl(event.target.value)
+                setError('')
+              }}
+            />
+            {error ? (
+              <p id="skill-subscription-error" role="alert" className="mt-2 text-xs text-error">
+                {error}
+              </p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" className="h-8" disabled={busy} onClick={onClose}>
               {t('common.cancel')}
             </Button>
             <Button
               type="submit"
+              size="sm"
+              className="h-8"
               disabled={!normalizeSubscriptionUrl(url) || busy}
-              loading={busy}
-              className="h-9 min-w-17 rounded-xl">
+              loading={busy}>
               {t('common.add')}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
