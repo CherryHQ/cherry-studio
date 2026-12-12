@@ -114,7 +114,7 @@ function TopicRow({
       type="button"
       disabled={!onOpen}
       onClick={onOpen}
-      className="flex min-h-12 w-full items-center gap-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      className="-mx-2 flex min-h-12 w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 py-1.5 text-left">
       <MessageSquare className="size-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-foreground text-sm">{topic.name || t('chat.default.topic.name')}</span>

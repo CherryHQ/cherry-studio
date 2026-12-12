@@ -330,7 +330,7 @@ function CollapsibleUserMessageContent({
           aria-expanded={isExpanded}
           aria-controls={contentId}
           data-user-message-content-toggle
-          className="text-muted-foreground mt-1 flex min-h-7 w-full items-center justify-start gap-1.5 rounded border-0 bg-transparent px-0 py-0.5 text-left text-[13px] focus-visible:bg-accent/50 focus-visible:outline-none"
+          className="text-muted-foreground mt-1 flex min-h-7 w-full items-center justify-start gap-1.5 rounded border-0 bg-transparent px-0 py-0.5 text-left text-[13px] focus-visible:bg-accent/50"
           onClick={() => withScrollAnchor(onToggle, { enterReadingMode: !isExpanded })}>
           <span className="shrink-0 leading-5 font-normal">
             {t(isExpanded ? 'message.message.user_content.collapse' : 'message.message.user_content.expand')}

@@ -84,7 +84,9 @@ const CollapsibleSearchBar = ({
         position: 'relative',
         height: collapsedSize,
         minWidth: 0,
-        overflow: 'hidden',
+        // Both clips match the trigger and input exactly, so leave room for their focus halos.
+        overflow: 'clip',
+        overflowClipMargin: 3,
         flexShrink: searchVisible ? 1 : 0
       }}>
       <motion.div
@@ -94,7 +96,7 @@ const CollapsibleSearchBar = ({
           expanded: { width: '100%', opacity: 1, transition: { duration: animated ? 0.3 : 0, ease: 'easeInOut' } },
           collapsed: { width: 0, opacity: 0, transition: { duration: animated ? 0.3 : 0, ease: 'easeInOut' } }
         }}
-        style={{ overflow: 'hidden', flexShrink: 1 }}
+        style={{ overflow: 'clip', overflowClipMargin: 3, flexShrink: 1 }}
         aria-hidden={!searchVisible}>
         <div className="relative flex items-center">
           <Input

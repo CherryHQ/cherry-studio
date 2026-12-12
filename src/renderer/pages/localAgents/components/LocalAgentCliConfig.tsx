@@ -179,7 +179,8 @@ export function LocalAgentCliConfig({ tool }: { tool: string }) {
               </Button>
             </div>
           )}
-          <ScrollArea className="min-h-0 flex-1">
+          {/* Padding keeps edge controls' halos inside the scroll clip; the margin cancels it. */}
+          <ScrollArea className="-m-[3px] min-h-0 flex-1" contentProps={{ className: 'p-[3px]' }}>
             <div className="space-y-5" inert={saving || configLocked}>
               {toolFields && (
                 <section className="space-y-2">

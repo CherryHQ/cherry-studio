@@ -59,7 +59,7 @@ function AgentToolDisclosureTrigger({
       aria-expanded={canExpand ? isExpanded : undefined}
       aria-controls={canExpand ? contentId : undefined}
       className={cn(
-        'flex min-w-0 w-fit items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm leading-4 font-semibold text-foreground outline-none hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50',
+        'flex min-w-0 w-fit items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm leading-4 font-semibold text-foreground hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50',
         item.classNames?.header
       )}
       onClick={isInteractive ? openOrToggle : undefined}
@@ -97,7 +97,8 @@ export function AgentToolDisclosure({
         disclosureKey={stateId ? `agent-tool:${stateId}` : undefined}
         defaultExpanded={defaultActiveKey.includes(itemKey)}
         className={cn(
-          'w-full overflow-hidden rounded-[7px] border border-border bg-background',
+          // The clip margin keeps the flush header's halo visible.
+          'w-full overflow-clip rounded-[7px] border border-border bg-background [overflow-clip-margin:3px]',
           className,
           item.classNames?.item,
           item.className

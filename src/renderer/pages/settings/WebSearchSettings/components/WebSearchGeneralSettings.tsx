@@ -21,7 +21,7 @@ export const WebSearchGeneralSettings: FC = () => {
         value={advancedSettingsOpen ? 'advanced' : ''}
         onValueChange={(value) => setAdvancedSettingsOpen(value === 'advanced')}>
         <AccordionItem value="advanced" className="border-0 first:border-t-0">
-          <AccordionTrigger className="min-h-8 cursor-pointer rounded-md py-0 font-medium focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset">
+          <AccordionTrigger className="min-h-8 cursor-pointer rounded-md py-0 font-medium focus-visible:bg-transparent">
             {t('settings.tool.websearch.search_result_settings')}
           </AccordionTrigger>
           <AccordionContent forceMount hidden={!advancedSettingsOpen} className="py-0">

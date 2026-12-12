@@ -96,12 +96,11 @@ export function ResourceCard({
   return (
     <div
       className={cn(
-        'group relative cursor-pointer border bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none',
+        'group relative cursor-pointer border bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring',
         isSettings
           ? 'hover:border-border-strong rounded-xl border-border'
           : 'rounded-lg border-border-subtle hover:border-border-subtle',
-        isSkillSettings &&
-          'rounded-none border-0 bg-transparent shadow-none hover:shadow-none focus-visible:ring-0 focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]'
+        isSkillSettings && 'rounded-md border-0 bg-transparent shadow-none hover:shadow-none'
       )}
       style={
         r.type === 'skill' && !isSkillSettings
