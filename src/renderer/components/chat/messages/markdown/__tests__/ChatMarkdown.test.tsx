@@ -9,6 +9,7 @@ import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import ChatMarkdown from '../ChatMarkdownRuntime'
 
 const mocks = vi.hoisted(() => ({
+  mathEnableSingleDollar: false,
   actions: undefined as
     | undefined
     | {
@@ -23,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 vi.mock('../../MessageListProvider', () => ({
-  useOptionalMessageRenderConfig: () => ({ mathEnableSingleDollar: false }),
+  useOptionalMessageRenderConfig: () => ({ mathEnableSingleDollar: mocks.mathEnableSingleDollar }),
   useOptionalMessageListActions: () => mocks.actions
 }))
 vi.mock('react-i18next', () => {
@@ -34,6 +35,38 @@ vi.mock('react-i18next', () => {
 describe('ChatMarkdown adapter', () => {
   beforeEach(() => {
     mocks.actions = undefined
+    mocks.mathEnableSingleDollar = false
+  })
+
+  it.each(['success', 'streaming'] as const)('keeps dollar prices literal in %s chat Markdown', (status) => {
+    mocks.mathEnableSingleDollar = true
+    const content = 'PRICE-VERIFY-2 The price increased from $5 to $10 today END-VERIFY'
+    const { container } = render(<ChatMarkdown block={{ id: 'price', content, status }} />)
+
+    expect(container.querySelectorAll('.katex, math, .katex-error')).toHaveLength(0)
+    expect(container.querySelector('p')?.textContent).toBe(content)
+  })
+
+  it.each(['success', 'streaming'] as const)('renders formulas beside dollar prices in %s chat Markdown', (status) => {
+    mocks.mathEnableSingleDollar = true
+    const content = 'The price increased from $5 to $10 today and $E=mc^2$ works.\n\n$$\na^2 + b^2 = c^2\n$$'
+    const { container } = render(<ChatMarkdown block={{ id: 'price-and-formulas', content, status }} />)
+
+    expect(container.querySelectorAll('.katex')).toHaveLength(2)
+    expect(container.querySelectorAll('.katex-display')).toHaveLength(1)
+    expect(container.querySelectorAll('.katex-error')).toHaveLength(0)
+    expect(
+      Array.from(container.querySelectorAll('annotation[encoding="application/x-tex"]'), (node) => node.textContent)
+    ).toEqual(['E=mc^2', 'a^2 + b^2 = c^2'])
+    expect(container.querySelector('p')?.textContent).toContain('The price increased from $5 to $10 today and ')
+  })
+
+  it('keeps a single-dollar formula literal when chat single-dollar math is disabled', () => {
+    const content = '$E=mc^2$'
+    const { container } = render(<ChatMarkdown block={{ id: 'single-dollar-disabled', content, status: 'success' }} />)
+
+    expect(container.querySelectorAll('.katex, math, .katex-error')).toHaveLength(0)
+    expect(container.querySelector('p')?.textContent).toBe(content)
   })
 
   it.each(['success', 'streaming'] as const)('passes line ranges from %s Markdown to the preview', async (status) => {
