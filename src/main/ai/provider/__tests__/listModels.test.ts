@@ -1875,14 +1875,15 @@ describe('listModels — Rapid-MLX', () => {
 })
 
 describe('listModels — Hostlinku', () => {
-  it('discovers models via https://api.hostlinku.com/v1/models with Bearer auth', async () => {
+  it('lists the full Hostlinku catalog with one API key', async () => {
     getRotatedApiKeyMock.mockReturnValue('sk-hostlinku-test')
     aiSdkGetFromApiMock.mockResolvedValue({
       value: {
         object: 'list',
+        service_mode: 'dedicated',
         data: [
-          { id: 'claude-sonnet-5-5', object: 'model', owned_by: 'anthropic' },
-          { id: 'deepseek-v4-1-flash', object: 'model', owned_by: 'deepseek' }
+          { id: 'deepseek-v4-1-flash', object: 'model', owned_by: 'hostlinku', service_mode: 'dedicated' },
+          { id: 'gpt-6-3-astra', object: 'model', owned_by: 'hostlinku', service_mode: 'performance' }
         ]
       }
     })
@@ -1899,9 +1900,11 @@ describe('listModels — Hostlinku', () => {
 
     const { models } = await listModels(provider, undefined, { throwOnError: true })
 
-    expect(models).toHaveLength(2)
-    expect(models[0]).toMatchObject({ apiModelId: 'claude-sonnet-5-5', providerId: 'hostlinku' })
-    expect(models[1]).toMatchObject({ apiModelId: 'deepseek-v4-1-flash', providerId: 'hostlinku' })
+    expect(models).toMatchObject([
+      { apiModelId: 'deepseek-v4-1-flash', providerId: 'hostlinku' },
+      { apiModelId: 'gpt-6-3-astra', providerId: 'hostlinku' }
+    ])
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
     const request = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string; headers: HeadersInit }
     expect(request.url).toBe('https://api.hostlinku.com/v1/models')
     const headers = new Headers(request.headers)

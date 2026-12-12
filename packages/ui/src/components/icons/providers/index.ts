@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-11-28T21:51:04.000Z
- * Total icons: 176
+ * Generated at: 2026-12-12T06:22:02.732Z
+ * Total icons: 177
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -75,6 +75,7 @@ export { GpustackIcon as Gpustack } from './gpustack'
 export { GrokIcon as Grok } from './grok'
 export { GroqIcon as Groq } from './groq'
 export { HigressIcon as Higress } from './higress'
+export { HostlinkuIcon as Hostlinku } from './hostlinku/hostlinku'
 export { HuggingfaceIcon as Huggingface } from './huggingface'
 export { HyperbolicIcon as Hyperbolic } from './hyperbolic'
 export { IdeogramIcon as Ideogram } from './ideogram'
