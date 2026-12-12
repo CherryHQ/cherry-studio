@@ -2,6 +2,8 @@ import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const grokCli = {
   modelConfig: { tool: 'grok-build', target: 'grok-config', overrides: ['GROK_HOME'] },
+  modelSupport: { endpoints: ['openai-chat-completions', 'openai-responses'] },
+  launchBinding: { kind: 'overlay-home', variable: 'GROK_HOME' },
   id: 'grok-build',
   account: { canReadAccount: true },
   credentialEnvironment: [

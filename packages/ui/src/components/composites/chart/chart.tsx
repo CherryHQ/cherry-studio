@@ -1,5 +1,5 @@
 import { useReducedMotion } from 'motion/react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { buildCartesianChart } from './charts/build-cartesian-chart'
 import { buildPieChart } from './charts/build-pie-chart'
@@ -18,8 +18,6 @@ export function Chart(props: ChartProps) {
     [props, animation, theme]
   )
   const [legendAllDeselected, setLegendAllDeselected] = useState(false)
-  // A rebuilt option replaces the legend, which reselects every category.
-  useEffect(() => setLegendAllDeselected(false), [option])
 
   const chart = (
     <Echarts
@@ -45,7 +43,7 @@ export function Chart(props: ChartProps) {
   return (
     <div className="relative">
       {chart}
-      {legendAllDeselected && emptyLabel && (
+      {!props.loading && legendAllDeselected && emptyLabel && (
         <div
           role="status"
           className="pointer-events-none absolute inset-0 flex items-center justify-center pb-8 text-sm text-muted-foreground">

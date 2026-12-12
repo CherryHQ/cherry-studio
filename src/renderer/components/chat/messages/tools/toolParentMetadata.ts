@@ -1,18 +1,9 @@
-import {
-  isAgentSessionMessagePartType,
-  isExternalContentPartType,
-  readAgentSessionMessagePart,
-  readExternalContentPart
-} from '@shared/ai/externalPart'
 import type { CherryMessagePart } from '@shared/data/types/message'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+import { isPlainRecord } from '@shared/utils/type'
 
 function getMetadataRecord(part: CherryMessagePart, field: string): Record<string, unknown> | undefined {
   const value = (part as unknown as Record<string, unknown>)[field]
-  return isRecord(value) ? value : undefined
+  return isPlainRecord(value) ? value : undefined
 }
 
 /** Metadata namespaces that may carry parent linkage: claude's own, then the runtime-neutral one. */
@@ -24,7 +15,7 @@ function getParentMetadata(part: CherryMessagePart): Record<string, unknown> | u
     if (!metadata) continue
     for (const namespace of PARENT_METADATA_NAMESPACES) {
       const entry = metadata[namespace]
-      if (isRecord(entry) && (entry.parentToolCallId !== undefined || entry.parentToolUseId !== undefined)) {
+      if (isPlainRecord(entry) && (entry.parentToolCallId !== undefined || entry.parentToolUseId !== undefined)) {
         return entry
       }
     }
@@ -35,9 +26,6 @@ function getParentMetadata(part: CherryMessagePart): Record<string, unknown> | u
 export function getPartParentToolCallId(part: CherryMessagePart): string | undefined {
   const direct = (part as unknown as { parentToolUseId?: unknown }).parentToolUseId
   if (typeof direct === 'string' && direct) return direct
-  const externalParentId =
-    readExternalContentPart(part)?.parentToolCallId ?? readAgentSessionMessagePart(part)?.parentToolCallId
-  if (externalParentId) return externalParentId
 
   const parent = getParentMetadata(part)
   const parentToolCallId = parent?.parentToolCallId ?? parent?.parentToolUseId
@@ -48,32 +36,31 @@ export function hasPartParentToolCallId(part: CherryMessagePart): boolean {
   return !!getPartParentToolCallId(part)
 }
 
-function stripParentFields(metadata: Record<string, unknown>): Record<string, unknown> {
+function stripParentFields(metadata: Record<string, unknown>, stripSubagentMessage: boolean): Record<string, unknown> {
   let next: Record<string, unknown> | undefined
   for (const namespace of PARENT_METADATA_NAMESPACES) {
     const entry = metadata[namespace]
-    if (!isRecord(entry)) continue
+    if (!isPlainRecord(entry)) continue
     const nextEntry = { ...entry }
     delete nextEntry.parentToolCallId
     delete nextEntry.parentToolUseId
-    next = { ...(next ?? metadata), [namespace]: nextEntry }
+    if (stripSubagentMessage) delete nextEntry.subagentMessage
+    next ??= { ...metadata }
+    if (Object.keys(nextEntry).length === 0) {
+      delete next[namespace]
+    } else {
+      next[namespace] = nextEntry
+    }
   }
   return next ?? metadata
 }
 
-export function stripPartParentToolMetadata(part: CherryMessagePart): CherryMessagePart {
+export function stripPartParentToolMetadata(
+  part: CherryMessagePart,
+  options?: { stripSubagentMessage?: boolean }
+): CherryMessagePart {
   const source = part as unknown as Record<string, unknown>
   let next: Record<string, unknown> | undefined
-
-  if (
-    (isExternalContentPartType(part.type) || isAgentSessionMessagePartType(part.type)) &&
-    isRecord(source.data) &&
-    'parentToolCallId' in source.data
-  ) {
-    const nextData = { ...source.data }
-    delete nextData.parentToolCallId
-    next = { ...source, data: nextData }
-  }
 
   if ('parentToolUseId' in source) {
     next ??= { ...source }
@@ -82,9 +69,14 @@ export function stripPartParentToolMetadata(part: CherryMessagePart): CherryMess
 
   for (const field of ['providerMetadata', 'callProviderMetadata', 'resultProviderMetadata']) {
     const metadata = getMetadataRecord(part, field)
-    if (!metadata || !PARENT_METADATA_NAMESPACES.some((namespace) => isRecord(metadata[namespace]))) continue
+    if (!metadata || !PARENT_METADATA_NAMESPACES.some((namespace) => isPlainRecord(metadata[namespace]))) continue
     next ??= { ...source }
-    next[field] = stripParentFields(metadata)
+    const cleaned = stripParentFields(metadata, Boolean(options?.stripSubagentMessage))
+    if (Object.keys(cleaned).length === 0) {
+      delete next[field]
+    } else {
+      next[field] = cleaned
+    }
   }
 
   return (next ?? source) as unknown as CherryMessagePart

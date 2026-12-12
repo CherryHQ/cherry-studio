@@ -207,7 +207,10 @@ describe('ThinkingBlock', () => {
       const block = createThinkingBlock({ status: 'streaming' })
       const { rerender } = renderThinkingBlock(block)
 
-      expect(screen.getByTestId('thinking-loading-indicator')).toBeInTheDocument()
+      const indicator = screen.getByTestId('thinking-loading-indicator')
+      expect(indicator).toBeInTheDocument()
+      expect(indicator.className).toContain('animation-shimmer')
+      expect(screen.queryByTestId('beat-loader')).toBeNull()
 
       rerender(<ThinkingBlock id={block.id} content={block.content} isStreaming={false} />)
 

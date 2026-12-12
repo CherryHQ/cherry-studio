@@ -1,7 +1,8 @@
+import type { LanguageModelV3, LanguageModelV3Prompt } from '@ai-sdk/provider'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../../../__tests__/fixtures'
 import type { RetryPolicy } from '../retryPolicy'
@@ -111,6 +112,100 @@ describe('buildFallbackModels', () => {
     expect(fallback?.model).toMatchObject({ modelId: 'claude-x' })
     expect(fallback?.repairToolCall).toBe(repairToolCall)
   })
+
+  const userPrompt = { role: 'user', content: [{ type: 'text', text: 'Hi' }] } satisfies LanguageModelV3Prompt[number]
+  const primaryPrompt: LanguageModelV3Prompt = [{ role: 'system', content: 'Primary prompt' }, userPrompt]
+  const fallbackPrompt: LanguageModelV3Prompt = [{ role: 'system', content: 'Fallback prompt' }, userPrompt]
+
+  it.each([
+    { name: 'replaces the leading system message', prompt: primaryPrompt, expected: fallbackPrompt },
+    { name: 'prepends a missing system message', prompt: [userPrompt], expected: fallbackPrompt },
+    {
+      name: 'keeps the prompt with explicit instructions',
+      prompt: primaryPrompt,
+      instructions: 'Explicit',
+      expected: primaryPrompt
+    },
+    {
+      name: 'keeps the prompt with empty instructions',
+      prompt: primaryPrompt,
+      instructions: '',
+      expected: primaryPrompt
+    }
+  ])('$name for a GPT-6.2 developer-message fallback', async ({ prompt, instructions, expected }) => {
+    getByProviderId.mockReturnValue(makeProvider({ id: 'openai' }))
+    getByKey.mockReturnValue(makeModel({ id: 'openai::gpt-6-2-sol', providerId: 'openai', apiModelId: 'gpt-6.2-sol' }))
+    buildAgentParams.mockResolvedValueOnce({
+      endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      system: 'Fallback prompt',
+      sdkConfig: { providerId: 'openai', providerOptionsKey: 'openai', providerSettings: {}, modelId: 'gpt-6.2-sol' },
+      plugins: [],
+      options: { providerOptions: { openai: { systemMessageMode: 'developer' } } },
+      nativeFileSupport: NO_NATIVE_SUPPORT
+    })
+    const resolved = {
+      specificationVersion: 'v3',
+      provider: 'openai.responses',
+      modelId: 'gpt-6.2-sol',
+      supportedUrls: {},
+      doGenerate: vi.fn<LanguageModelV3['doGenerate']>(),
+      doStream: vi.fn<LanguageModelV3['doStream']>()
+    } satisfies LanguageModelV3
+    resolveLanguageModel.mockResolvedValueOnce(resolved)
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'openai::gpt-4',
+      retryPolicy: policy(['openai::gpt-6-2-sol'])
+    })
+    const fallback = await resolve()
+
+    await fallback?.model.doGenerate({
+      prompt,
+      providerOptions: { openai: instructions === undefined ? {} : { instructions } }
+    })
+
+    expect(resolved.doGenerate.mock.calls[0]?.[0].prompt).toEqual(expected)
+    expect(fallback?.model).not.toBe(resolved)
+  })
+
+  it.each([
+    {
+      providerId: 'openai',
+      modelId: 'gpt-6-astra',
+      endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      providerOptions: { openai: { instructions: 'Fallback prompt', systemMessageMode: 'remove' } }
+    },
+    {
+      providerId: 'anthropic',
+      modelId: 'claude',
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      providerOptions: {}
+    }
+  ])(
+    'keeps the resolved $providerId fallback model instance',
+    async ({ providerId, modelId, endpointType, providerOptions }) => {
+      const id = `${providerId}::${modelId}` as const
+      getByProviderId.mockReturnValue(makeProvider({ id: providerId }))
+      getByKey.mockReturnValue(makeModel({ id, providerId, apiModelId: modelId }))
+      buildAgentParams.mockResolvedValueOnce({
+        endpointType,
+        system: 'Fallback prompt',
+        sdkConfig: { providerId, providerOptionsKey: providerId, providerSettings: {}, modelId },
+        plugins: [],
+        options: { providerOptions },
+        nativeFileSupport: NO_NATIVE_SUPPORT
+      })
+      const resolved = { modelId }
+      resolveLanguageModel.mockResolvedValueOnce(resolved)
+      const [resolve] = buildFallbackModels({
+        ...baseArgs,
+        primaryUniqueModelId: 'openai::gpt-4',
+        retryPolicy: policy([id])
+      })
+
+      expect((await resolve())?.model).toBe(resolved)
+    }
+  )
 
   it('skips the active model (by stored UniqueModelId) — no resolver created, even when apiModelId differs', () => {
     expect(
