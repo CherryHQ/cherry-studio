@@ -96,7 +96,8 @@ describe('MessageMcpTool', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps a lightweight copy action for completed tool payloads', async () => {
+  it('copies completed tool payloads from the keyboard', async () => {
+    const user = userEvent.setup()
     const copyText = vi.fn()
     mockActions.mockReturnValue({ copyText })
 
@@ -112,10 +113,14 @@ describe('MessageMcpTool', () => {
     const copyButton = screen.getByRole('button', { name: 'common.copy' })
     const triggerButton = screen.getByRole('button', { name: /CherryBrowser : execute/ })
 
-    expect(copyButton.tagName).toBe('BUTTON')
+    expect(copyButton).not.toHaveClass('invisible')
     expect(triggerButton).not.toContainElement(copyButton)
 
-    fireEvent.click(copyButton)
+    await user.tab()
+    expect(triggerButton).toHaveFocus()
+    await user.tab()
+    expect(copyButton).toHaveFocus()
+    await user.keyboard('{Enter}')
 
     await waitFor(() => {
       expect(copyText).toHaveBeenCalledWith(expect.stringContaining('"url": "https://example.com"'), {
