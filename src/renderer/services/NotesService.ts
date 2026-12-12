@@ -115,33 +115,100 @@ export async function addDirInDirectory(name: string, directory: string): Promis
   return { path: fullPath, name: safeName }
 }
 
+export interface AddNoteOptions {
+  /**
+   * Reuse an existing note when a note with the same visible title already
+   * holds exactly these bytes. "Save to notes" on the same reply twice used to
+   * write `Title.md`, `Title1.md`, … with identical content, and the list
+   * truncates titles, so the entries were indistinguishable.
+   */
+  reuseIdenticalContent?: boolean
+}
+
+/**
+ * Find a note with the same visible title and content, independently of the
+ * name `getName` would allocate next. Enumerating the directory also catches
+ * copies after a gap (e.g. `Review.md`, `Review1.md` deleted, `Review2.md`
+ * still holds the reply), which probing consecutive names would miss.
+ */
+async function findIdenticalNote(
+  basePath: string,
+  stem: string,
+  content: string
+): Promise<{ path: string; name: string } | undefined> {
+  // Exact enumeration: the ripgrep-backed tree listing omits .gitignored notes,
+  // and probing consecutive names stops at a gap left by a deleted copy.
+  const names = await ipcApi.request('file.list_notes_names', AbsoluteFilePathSchema.parse(basePath))
+  const candidates = names
+    .flatMap((filename) => {
+      if (!filename.endsWith(MARKDOWN_EXT)) return []
+      const name = filename.slice(0, -MARKDOWN_EXT.length)
+      // `getName` numbers collisions from 1: `stem`, `stem1`, `stem2`, … A
+      // renamed `stem0` is a different note and must never be reused here.
+      if (name !== stem && !new RegExp(`^${escapeRegExp(stem)}[1-9]\\d*$`).test(name)) return []
+      return [{ path: joinPath(basePath, filename), name }]
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+
+  for (const candidate of candidates) {
+    if ((await readNoteIfExists(candidate.path)) === content) return candidate
+  }
+  return undefined
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 export async function addNote(
   name: string,
   content: string = '',
-  parentPath: string
-): Promise<{ path: string; name: string }> {
+  parentPath: string,
+  options: AddNoteOptions = {}
+): Promise<{ path: string; name: string; reused?: boolean }> {
   const resolved = await resolveNotesPath(parentPath)
-  return addNoteInDirectory(name, content, resolved.path)
+  return addNoteInDirectory(name, content, resolved.path, options)
 }
 
 export async function addNoteInDirectory(
   name: string,
   content: string,
-  directory: string
-): Promise<{ path: string; name: string }> {
+  directory: string,
+  options: AddNoteOptions = {}
+): Promise<{ path: string; name: string; reused?: boolean }> {
   const basePath = normalizeDirectoryPath(directory)
   if (!basePath) {
     throw new Error('Target notes directory is required')
   }
-  const title = stripMarkdownExt(name) || name
-  let { safeName } = await window.api.file.checkFileName(basePath, title, true)
+  const checked = await window.api.file.checkFileName(basePath, name, true)
+  let safeName = checked.safeName
   // Notes hides dotfiles. Check the visible name for collisions before writing it.
   if (safeName.startsWith('.')) {
-    safeName = (await window.api.file.checkFileName(basePath, `_${safeName}`, true)).safeName
+    const visible = await window.api.file.checkFileName(basePath, `_${safeName}`, true)
+    safeName = visible.safeName
+  }
+  if (options.reuseIdenticalContent && content !== '') {
+    // Compare against the visible stem: a dot-prefixed title is stored with an
+    // underscore, and `getName` numbers later copies after that stem.
+    const stem = checked.requestedName?.startsWith('.') ? `_${checked.requestedName}` : checked.requestedName
+    if (stem) {
+      const identical = await findIdenticalNote(basePath, stem, content)
+      if (identical) return { ...identical, reused: true }
+    }
   }
   const notePath = joinPath(basePath, `${safeName}${MARKDOWN_EXT}`)
   await window.api.file.write(notePath, content)
   return { path: notePath, name: safeName }
+}
+
+/** Content of an existing note, or `null` when it cannot be read. */
+async function readNoteIfExists(notePath: string): Promise<string | null> {
+  try {
+    const content = await window.api.fs.read(notePath, 'utf-8')
+    return typeof content === 'string' ? content : null
+  } catch {
+    return null
+  }
 }
 
 export interface ResolvedNotesPath {
@@ -230,8 +297,7 @@ export class HiddenNoteNameError extends Error {}
 export async function renameNode(node: NotesTreeNode, newName: string): Promise<{ path: string; name: string }> {
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
-  const title = isFile ? stripMarkdownExt(newName) || newName : newName
-  const { safeName, exists } = await window.api.file.checkFileName(parentDir, title, isFile)
+  const { safeName, exists } = await window.api.file.checkFileName(parentDir, newName, isFile)
 
   if (safeName.startsWith('.')) {
     throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)

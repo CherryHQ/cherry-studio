@@ -340,17 +340,20 @@ class FileStorage {
     dirPath: string,
     fileName: string,
     isFile: boolean
-  ): Promise<{ safeName: string; exists: boolean }> => {
+  ): Promise<{ safeName: string; exists: boolean; requestedName: string }> => {
     const safeName = checkName(fileName)
     const finalName = getName(dirPath, safeName, isFile)
     // `finalName` is deduplicated by `getName`, so it never exists on disk.
     // `exists` must report whether the *requested* name is already taken,
-    // which is what the notes rename flow relies on.
-    const requestedPath = path.join(dirPath, sanitizeFilename(safeName) + (isFile ? '.md' : ''))
+    // which is what the notes rename flow relies on. `requestedName` is that
+    // sanitized name, so callers can address the existing file itself instead
+    // of only its deduplicated neighbour.
+    const requestedName = sanitizeFilename(safeName)
+    const requestedPath = path.join(dirPath, requestedName + (isFile ? '.md' : ''))
     const exists = fs.existsSync(requestedPath)
 
     logger.debug(`File name guard: ${fileName} -> ${finalName}, exists: ${exists}`)
-    return { safeName: finalName, exists }
+    return { safeName: finalName, exists, requestedName }
   }
 
   public mkdir = async (_: Electron.IpcMainInvokeEvent, dirPath: string): Promise<string> => {
