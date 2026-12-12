@@ -267,6 +267,8 @@
   "dialog.select_folder": "Chọn thư mục",
   "dialog.word_document": "Tài liệu Word",
   "file_processing.errors.document_size_limit_exceeded": "Dịch vụ phân tích tài liệu hiện tại yêu cầu tệp nhỏ hơn {{maxSize}}. Hãy nén hoặc chia nhỏ tệp này rồi thêm lại.",
+  "file_processing.errors.local_ocr_no_readable_text": "OCR cục bộ không nhận dạng được văn bản có thể đọc được trong tài liệu gồm {{pageCount}} trang (đã kết xuất {{renderedCount}}/{{pageCount}} trang, đã nhận dạng {{recognizedCount}}/{{pageCount}} trang). Bản quét có thể để trắng, có độ tương phản quá thấp, chứa chữ viết tay hoặc dùng ngôn ngữ không được hỗ trợ. Nếu các trang có văn bản đọc được, hãy tải lại mô hình OCR cục bộ (Cài đặt → Mô hình cục bộ → OCR) rồi lập lại chỉ mục cho tài liệu. Lưu ý: Cài đặt ngôn ngữ OCR của hệ thống không ảnh hưởng đến quá trình phân tích tài liệu cục bộ, vốn sử dụng mô hình PaddleOCR.",
+  "file_processing.errors.local_ocr_render_failed": "OCR cục bộ không thể kết xuất trang nào trong tổng số {{pageCount}} trang PDF, nên không có nội dung để nhận dạng. Tệp có thể bị hỏng hoặc sử dụng bảng mã không được hỗ trợ. Nếu tệp mở bình thường, hãy tải lại mô hình OCR cục bộ (Cài đặt → Mô hình cục bộ → OCR) rồi lập lại chỉ mục cho tài liệu.",
   "file_processing.errors.open_mineru_endpoint_changed": "Địa chỉ máy chủ Open MinerU đã thay đổi. Hãy thử xử lý lại tài liệu để dùng máy chủ mới.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU trả về phản hồi không hợp lệ hoặc không được hỗ trợ.",
   "file_processing.errors.open_mineru_request_failed": "Yêu cầu Open MinerU thất bại (HTTP {{status}}). Hãy kiểm tra địa chỉ máy chủ và khóa API.",

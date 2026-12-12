@@ -267,6 +267,8 @@
   "dialog.select_folder": "폴더 선택",
   "dialog.word_document": "Word 문서",
   "file_processing.errors.document_size_limit_exceeded": "현재 문서 분석 서비스에서는 {{maxSize}} 미만의 파일만 사용할 수 있습니다. 이 파일을 압축하거나 분할한 후 다시 추가하세요.",
+  "file_processing.errors.local_ocr_no_readable_text": "로컬 OCR이 전체 {{pageCount}}페이지에서 읽을 수 있는 텍스트를 인식하지 못했습니다(렌더링 {{renderedCount}}/{{pageCount}}, 인식 {{recognizedCount}}/{{pageCount}}). 스캔이 비어 있거나, 대비가 너무 낮거나, 손글씨가 포함되어 있거나, 지원되지 않는 언어로 작성되었을 수 있습니다. 페이지에 읽을 수 있는 텍스트가 있다면 로컬 OCR 모델을 다시 다운로드하고(설정 → 로컬 모델 → OCR) 문서를 다시 색인하세요. 참고: 로컬 문서 분석은 PaddleOCR 모델을 사용하므로 시스템 OCR의 언어 설정에 영향을 받지 않습니다.",
+  "file_processing.errors.local_ocr_render_failed": "로컬 OCR이 PDF의 전체 {{pageCount}}페이지 중 한 페이지도 렌더링하지 못해 인식할 내용이 없었습니다. 파일이 손상되었거나 지원되지 않는 인코딩을 사용했을 수 있습니다. 파일이 정상적으로 열리면 로컬 OCR 모델을 다시 다운로드하고(설정 → 로컬 모델 → OCR) 문서를 다시 색인하세요.",
   "file_processing.errors.open_mineru_endpoint_changed": "Open MinerU 서버 주소가 변경되었습니다. 새 서버를 사용하려면 문서를 다시 처리하세요.",
   "file_processing.errors.open_mineru_invalid_response": "Open MinerU가 유효하지 않거나 지원하지 않는 응답을 반환했습니다.",
   "file_processing.errors.open_mineru_request_failed": "Open MinerU 요청에 실패했습니다(HTTP {{status}}). 서버 주소와 API 키를 확인하세요.",
