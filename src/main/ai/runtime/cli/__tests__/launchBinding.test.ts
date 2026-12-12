@@ -266,6 +266,15 @@ describe('launch model binding', () => {
     await expect(readFile(file, 'utf8')).rejects.toThrow()
   })
 
+  it("declares the bound model's context window to Claude Code", async () => {
+    dbh.db.update(userModelTable).set({ contextWindow: 1_048_576 }).run()
+    const session = (await bindLaunchModel(config('claude'), {}, { terminal: false }))!
+    expect(session.settingsEnv).toMatchObject({
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: '1048576',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000'
+    })
+  })
+
   it.each([
     ['factory-droid', {}],
     ['hermes', {}],

@@ -5,6 +5,7 @@ import { parse as parseJsonc } from 'jsonc-parser'
 import { application } from '@application'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
+import { resolveContextWindowSettings } from '@main/ai/runtime/claudeCode'
 import { t } from '@main/i18n'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import {
@@ -211,7 +212,8 @@ async function applyBinding(
       ANTHROPIC_AUTH_TOKEN: credential.apiKey,
       ANTHROPIC_API_KEY: '',
       ...Object.fromEntries(CLAUDE_PROVIDER_RESETS.map((key) => [key, ''])),
-      ...Object.fromEntries(CLAUDE_MODEL_ROLES.map((key) => [key, address]))
+      ...Object.fromEntries(CLAUDE_MODEL_ROLES.map((key) => [key, address])),
+      ...resolveContextWindowSettings(model.contextWindow, model.maxOutputTokens, env).env
     }
     if (!input.terminal) return { env: {}, args: [], files: {}, settingsEnv, dispose: noop }
     const settings = await application
