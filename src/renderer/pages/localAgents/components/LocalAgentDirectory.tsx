@@ -1138,7 +1138,11 @@ export function LocalAgentDetails({
               <LocalAgentIcon presetId={preset?.id} size={26} variant="card" />
               <h1 className="truncate text-[15px] leading-tight font-semibold text-foreground">
                 {preset ? (
-                  <a className="text-inherit no-underline" href={preset.helpUrl} target="_blank" rel="noreferrer">
+                  <a
+                    className="text-inherit no-underline focus-visible:underline focus-visible:outline-hidden"
+                    href={preset.helpUrl}
+                    target="_blank"
+                    rel="noreferrer">
                     {displayName}
                   </a>
                 ) : (
