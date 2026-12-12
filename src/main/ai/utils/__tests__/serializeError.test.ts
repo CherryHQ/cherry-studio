@@ -1,4 +1,5 @@
 import { APICallError, JSONParseError, NoSuchToolError, RetryError, TypeValidationError } from 'ai'
+import Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
 
 import { normalizeProviderError } from '@main/ai/runtime/aiSdk/params/features/providerErrorBoundary'
@@ -7,6 +8,20 @@ import { createLocalError } from '@shared/utils/localError'
 import { serializeError } from '../serializeError'
 
 describe('serializeError', () => {
+  it.each([false, true])('serializes a local SQLite query failure (wrapped=%s)', (wrapped) => {
+    const cause = new Database.SqliteError('no such column: "created_at"', 'SQLITE_ERROR')
+    const error = wrapped ? new Error('Failed query: private SQL and values', { cause }) : cause
+    const result = JSON.parse(JSON.stringify(serializeError(error)))
+
+    expect(result).toMatchObject({
+      name: 'SqliteError',
+      message: '[SQLITE_ERROR] no such column: "created_at"',
+      errorSource: 'local',
+      stack: null
+    })
+    expect(JSON.stringify(result)).not.toContain('private SQL')
+  })
+
   it('retains only the allowlisted local source distinction', () => {
     const local = serializeError(createLocalError('[SQLITE_BUSY] database is locked'))
     expect(JSON.parse(JSON.stringify(local))).toMatchObject({

@@ -9,6 +9,15 @@ import { cn } from '@renderer/utils/style'
 
 const RELEASE_NOTE_CATEGORY_PREFIX = 'release-note-category:'
 
+function fixPublishedSkillPlaceholder(content: string): string {
+  if (!content.startsWith('Cherry Studio 2.2.8 - ')) return content
+
+  return content.replace(
+    /^(- \[Agent\] Skills that are restricted to manual selection now work when chosen from the composer skill list, not only when typed as |- \[智能体\] 仅限手动选择的技能现在可从输入框技能列表中选择使用，而不只限于输入 )\/skill:<name>([.。])$/m,
+    '$1`/skill:<name>`$2'
+  )
+}
+
 function remarkReleaseNoteCategories() {
   return (tree: Root) => {
     visit(tree, 'listItem', (item) => {
@@ -60,7 +69,7 @@ export const ReleaseNotes: FC<ReleaseNotesProps> = ({ content, className }) => {
         className
       )}
       components={{ inlineCode: ReleaseNoteInlineCode }}>
-      {content}
+      {fixPublishedSkillPlaceholder(content)}
     </Markdown>
   )
 }

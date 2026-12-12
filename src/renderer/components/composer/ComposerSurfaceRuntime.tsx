@@ -50,6 +50,7 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
 import { isComposerInputTokenKind, isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
+import { readTextFile } from '@renderer/utils/file'
 import {
   getComposerShortcutLabel,
   matchesComposerShortcut,
@@ -394,8 +395,6 @@ export interface ComposerSurfaceProps {
   ) => React.ReactNode
   /** Custom content pinned above the editor, inside the input frame (e.g. a reference-image strip). */
   topContent?: React.ReactNode
-  /** Custom content pinned to the left of the editor, on the same row (e.g. an add-image button). */
-  leadingContent?: React.ReactNode
   /** Drops the card frame, side gutters, and height controls, for a host whose own surface is the composer. */
   embedded?: boolean
   compactWhenSingleLine?: boolean
@@ -741,7 +740,6 @@ export default function ComposerSurfaceRuntime({
   renderLeftControls,
   renderBelowControls,
   topContent,
-  leadingContent,
   embedded = false,
   compactWhenSingleLine = false,
   markdownLivePreview = false,
@@ -1068,7 +1066,7 @@ export default function ComposerSurfaceRuntime({
       if (!file || !editor || editor.isDestroyed) return
 
       try {
-        const fileText = await window.api.fs.readText(file.path)
+        const fileText = await readTextFile(file.path, { detectEncoding: true })
         const position = typeof nodeViewProps.getPos === 'function' ? nodeViewProps.getPos() : undefined
         const content = fileText ? buildInsertedInlineContent(editor, fileText) : []
 
@@ -1548,7 +1546,7 @@ export default function ComposerSurfaceRuntime({
             }
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
-          if (completion || /\s/.test(query)) {
+          if (completion || /\s/.test(query) || query.includes(char)) {
             if (!completion?.items.length) {
               if (
                 quickPanel.isVisible &&
@@ -2783,15 +2781,8 @@ export default function ComposerSurfaceRuntime({
       {topContent}
       <div
         data-composer-compact-row={isCompact ? '' : undefined}
-        className={
-          isCompact
-            ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 py-1'
-            : leadingContent
-              ? 'flex items-start'
-              : 'contents'
-        }>
+        className={isCompact ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 py-1' : 'contents'}>
         {isCompact ? <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} /> : null}
-        {leadingContent ? <div className="shrink-0 pt-1.5 pl-3.5">{leadingContent}</div> : null}
         <div
           ref={frameRef}
           data-ui="part:composer-input"

@@ -3,7 +3,7 @@ import mime from 'mime'
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { NormalTooltip } from '@cherrystudio/ui'
+import { Button, NormalTooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ContextUsageMeter, ContextUsageSummary } from '@renderer/components/chat/contextUsage'
 import { MessageEditingProvider, useMessageEditing } from '@renderer/components/chat/editing/MessageEditingContext'
@@ -49,6 +49,7 @@ import { useProviders } from '@renderer/hooks/useProvider'
 import { useTopicMutations } from '@renderer/hooks/useTopic'
 import { useTopicAwaitingApproval, useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { type Topic, TopicType } from '@renderer/types/topic'
 import { removeFileExtension, removeSpecialCharactersForFileName } from '@renderer/utils/file'
@@ -61,6 +62,7 @@ import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpe
 import { isOpenAIWebSearchModel, resolveReasoningEffortForModel } from '@renderer/utils/model'
 import type { ComposerChatTarget, ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
@@ -256,6 +258,7 @@ function ChatComposerContextUsage({ usage }: { usage?: ChatContextUsageSource | 
 }
 
 interface ChatComposerPresentationProps {
+  placement: 'home' | 'docked'
   compactWhenSingleLine?: boolean
 }
 
@@ -292,6 +295,7 @@ const ChatComposerRoot = ({
   onSend,
   chatTarget,
   sendDisabled,
+  placement,
   compactWhenSingleLine = false,
   useMentionedModelSelector,
   onDraftAssistantChange,
@@ -354,6 +358,7 @@ const ChatComposerRoot = ({
             onSend={onSend}
             chatTarget={chatTarget}
             sendDisabled={sendDisabled}
+            placement={placement}
             compactWhenSingleLine={compactWhenSingleLine}
             useMentionedModelSelector={useMentionedModelSelector}
             onDraftAssistantChange={onDraftAssistantChange}
@@ -398,6 +403,7 @@ const ChatComposerInner = ({
   onSend,
   chatTarget,
   sendDisabled = false,
+  placement,
   compactWhenSingleLine = false,
   useMentionedModelSelector,
   onDraftAssistantChange,
@@ -822,6 +828,12 @@ const ChatComposerInner = ({
   const supportsImageInput = effectiveSubmittedModels.length > 0 && effectiveSubmittedModels.every(isVisionModel)
   const supportsImageInputRef = useLatest(supportsImageInput)
   const effectiveSubmittedModel = effectiveSubmittedModels.length === 1 ? effectiveSubmittedModels[0] : undefined
+  // Multi-select submits to every selected model, so any Codex model in the set can hit the sign-in wall (#26931).
+  const codexProvider =
+    placement === 'docked' && effectiveSubmittedModels.some((model) => model.providerId === OPENAI_CODEX_PROVIDER_ID)
+      ? providers.find((provider) => provider.id === OPENAI_CODEX_PROVIDER_ID)
+      : undefined
+  const codexSignInRequired = codexProvider?.authType === 'api-key'
   // Persisted assistant refreshes may clear transient mentions; submit the visible selector
   // snapshot so the next turn cannot fall back to stale assistant state.
   // Without an assistant or topic history, the visible selection can still differ from what the default
@@ -2093,6 +2105,23 @@ const ChatComposerInner = ({
       />
     ) : undefined
 
+  const codexSignInNotice = codexSignInRequired ? (
+    <div
+      role="status"
+      className="mx-2 mb-1.5 flex items-center gap-2 rounded-xl border border-border bg-background p-1.5 pl-3">
+      <span className="flex-1 text-xs">
+        {t('error.chat.provider_sign_in_required', { provider: codexProvider.name })}
+      </span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => openSettingsTab(`/settings/provider?id=${OPENAI_CODEX_PROVIDER_ID}`)}>
+        {t('code.open_provider_settings')}
+      </Button>
+    </div>
+  ) : null
+
   return (
     <ComposerToolDerivedStateProvider
       couldAddImageFile={canAddImageFile}
@@ -2169,14 +2198,15 @@ const ChatComposerInner = ({
           }
           onPause={onPause}
           queueContent={
-            quotaExhaustion || showProviderQuotaNotice ? (
-              <>
-                {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : <ProviderQuotaNotice />}
-                {followupsDock}
-              </>
-            ) : (
-              followupsDock
-            )
+            <>
+              {quotaExhaustion ? (
+                <CherryCloudQuotaNotice exhaustion={quotaExhaustion} />
+              ) : showProviderQuotaNotice ? (
+                <ProviderQuotaNotice />
+              ) : null}
+              {followupsDock}
+              {codexSignInNotice}
+            </>
           }
           supportedExts={supportedExts}
           setFiles={setFiles}
@@ -2215,6 +2245,7 @@ const ChatComposer = (props: ChatComposerProps) => {
   return (
     <ChatComposerRoot
       {...props}
+      placement="docked"
       renderControls={props.externalContextControls ? renderChatInputControls : renderChatToolbarControls}
     />
   )
@@ -2224,6 +2255,7 @@ export const ChatHomeComposer = (props: ChatComposerProps) => {
   return (
     <ChatComposerRoot
       {...props}
+      placement="home"
       useMentionedModelSelector
       forceNarrowLayout
       renderControls={props.externalContextControls ? renderChatHomeInputControls : renderChatHomeControls}
@@ -2238,6 +2270,7 @@ export const ChatPlacementComposer = (props: ChatPlacementComposerProps) => {
     return (
       <ChatComposerRoot
         {...composerProps}
+        placement={placement}
         useMentionedModelSelector
         forceNarrowLayout
         deferQuickPanel
@@ -2249,6 +2282,7 @@ export const ChatPlacementComposer = (props: ChatPlacementComposerProps) => {
   return (
     <ChatComposerRoot
       {...composerProps}
+      placement={placement}
       useMentionedModelSelector
       deferQuickPanel
       renderControls={composerProps.externalContextControls ? renderChatInputControls : renderChatToolbarControls}

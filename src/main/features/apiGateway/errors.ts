@@ -6,7 +6,7 @@ import { ElysiaCustomStatusResponse, type ErrorHandler, ValidationError } from '
 import { loggerService } from '@logger'
 import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { isDev } from '@main/core/platform'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { getSafeProviderErrorMessage, PROXY_413_ERROR_MESSAGE } from '@shared/ai/providerError'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 import { GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
@@ -21,6 +21,7 @@ type ProviderDetails = {
   body: Record<string, unknown>
   error: Record<string, unknown>
   headers: Record<string, string>
+  nonJsonProxy413?: boolean
 }
 type InternalError = SerializedError & { [providerDetails]: ProviderDetails }
 
@@ -28,16 +29,45 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 }
 
+function contentTypeOf(headers: Record<string, string> | undefined): string | undefined {
+  const header = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === 'content-type')
+  return header?.[1].split(';', 1)[0].trim().toLowerCase()
+}
+
+function isJsonContentType(mediaType: string): boolean {
+  return mediaType === 'application/json' || mediaType.endsWith('+json')
+}
+
+function isNonJsonProxy413Error(api: unknown): boolean {
+  if (!APICallError.isInstance(api) || api.statusCode !== 413 || api.data !== undefined) return false
+  const body = api.responseBody?.trim()
+  if (body) {
+    try {
+      JSON.parse(body)
+      return false
+    } catch {
+      return true
+    }
+  }
+  const mediaType = contentTypeOf(api.responseHeaders)
+  return !!mediaType && !isJsonContentType(mediaType)
+}
+
 /** Retain provider response details only for authenticated in-process runtime requests. */
 export function internalGatewayError(error: unknown, fallback: SerializedError): SerializedError {
   error = getTerminalModelError(error)
   if (!(error instanceof Error) && !APICallError.isInstance(error)) return fallback
   const api = APICallError.isInstance(error) ? error : undefined
-  let body: Record<string, unknown> = {}
-  try {
-    body = record(JSON.parse(api?.responseBody ?? '')) ?? {}
-  } catch {
-    body = record(api?.data) ?? (api?.responseBody ? { message: api.responseBody } : {})
+  const nonJsonProxy413 = isNonJsonProxy413Error(api)
+  let body: Record<string, unknown>
+  if (nonJsonProxy413) {
+    body = { message: PROXY_413_ERROR_MESSAGE }
+  } else {
+    try {
+      body = record(JSON.parse(api?.responseBody ?? '')) ?? {}
+    } catch {
+      body = record(api?.data) ?? (api?.responseBody ? { message: api.responseBody } : {})
+    }
   }
   const cause = error.cause instanceof Error ? error.cause : undefined
   const causeCode = record(cause)?.code
@@ -56,8 +86,8 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   return {
     ...fallback,
     ...(api?.statusCode !== undefined && { statusCode: api.statusCode }),
-    message: error.message,
-    [providerDetails]: { body, error: detail, headers }
+    message: nonJsonProxy413 ? PROXY_413_ERROR_MESSAGE : error.message,
+    [providerDetails]: { body, error: detail, headers, ...(nonJsonProxy413 && { nonJsonProxy413 }) }
   }
 }
 
@@ -283,9 +313,10 @@ const anthropicTypeForStatus = (status: number): string => {
 
 // vLLM: https://github.com/vllm-project/vllm/blob/b5b9f7982cc82a2925e6f83cbe2e9b39aaf7fb47/vllm/renderers/params.py#L544-L548
 // llama.cpp: https://github.com/ggml-org/llama.cpp/blob/65758d01f5eee145e71e3e903d930574cb5d523e/tools/server/server-context.cpp#L4041-L4043
-const overflowLimit = /(?:maximum context length is|available context size \()\s*([\d,]+) tokens/i
+// CherryAI default model: "The input (N tokens) is longer than the model's context length (M tokens)".
+const overflowLimit = /(?:maximum context length is|available context size \(|context length \()\s*([\d,]+) tokens/i
 const overflowRequest =
-  /(?:resulted in|you requested|request has|contains(?: at least)?|request \()\s*([\d,]+) (?:input )?tokens/i
+  /(?:resulted in|you requested|request has|contains(?: at least)?|request \(|input \()\s*([\d,]+) (?:input )?tokens/i
 
 // Claude Code sizes an overflow (and its reactive compaction) only from Anthropic's `N tokens > M` wording.
 function anthropicOverflowMessage(message: string): string {
@@ -302,7 +333,10 @@ function anthropicOverflowMessage(message: string): string {
  * `SerializedError` plain objects `processMessage` now throws (which carry
  * `statusCode`, not `status`) instead of flattening every provider error to 500.
  */
-function transformAnthropicError(error: unknown): {
+function transformAnthropicError(
+  error: unknown,
+  options?: { adaptNonJsonProxy413?: boolean }
+): {
   statusCode: number
   errorResponse: { type: 'error'; error: { type: string; message: string; requestId?: string } }
 } {
@@ -320,6 +354,15 @@ function transformAnthropicError(error: unknown): {
     error !== null && typeof error === 'object' && typeof (error as { request_id?: unknown }).request_id === 'string'
       ? (error as { request_id: string }).request_id
       : undefined
+  if (options?.adaptNonJsonProxy413 === true && details?.nonJsonProxy413 === true && statusCode === 413) {
+    return {
+      statusCode: 400,
+      errorResponse: {
+        type: 'error',
+        error: { type: 'invalid_request_error', message: PROXY_413_ERROR_MESSAGE, ...(requestId && { requestId }) }
+      }
+    }
+  }
   return {
     statusCode,
     errorResponse: {
@@ -406,7 +449,7 @@ function transformGoogleError(error: unknown): {
  */
 export function buildStreamErrorFrame(outputFormat: OutputFormat, error: unknown): string {
   if (outputFormat === 'anthropic') {
-    const { errorResponse } = transformAnthropicError(error)
+    const { errorResponse } = transformAnthropicError(error, { adaptNonJsonProxy413: true })
     return `event: error\ndata: ${JSON.stringify(errorResponse)}\n\n`
   }
   if (outputFormat === 'gemini') {
@@ -448,7 +491,7 @@ export function anthropicErrorHandler({ code, error, status }: GatewayErrorConte
   }
 
   logger.error('API gateway request error', { code, error })
-  const { statusCode, errorResponse } = transformAnthropicError(error)
+  const { statusCode, errorResponse } = transformAnthropicError(error, { adaptNonJsonProxy413: true })
   return status(statusCode, errorResponse)
 }
 

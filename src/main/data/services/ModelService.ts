@@ -24,6 +24,7 @@ import {
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import {
   createCustomModel,
   inferCustomModelReasoning,
@@ -1223,6 +1224,7 @@ class ModelService {
               const deletedChunkIds = deletedRows.map((row) => row.id)
               affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+              pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
           }
 
@@ -1277,6 +1279,7 @@ class ModelService {
 
           affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]))
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
+          pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
         }),
       deleteModelsSqliteHandlers(`${providerId}/${modelId}`)
     )
@@ -1343,6 +1346,7 @@ class ModelService {
               const deletedChunkIds = deletedRows.map((row) => row.id)
               affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+              pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
           }
         }),

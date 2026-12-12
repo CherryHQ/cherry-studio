@@ -104,7 +104,8 @@ const SIDEBAR_APP_DEFINITIONS = [
     id: 'notes',
     routePrefix: '/app/notes'
   },
-  { id: 'api_gateway', routePrefix: '/app/api-gateway' }
+  { id: 'api_gateway', routePrefix: '/app/api-gateway' },
+  { id: 'usage', routePrefix: '/app/usage' }
 ] as const satisfies readonly SidebarAppDefinition[]
 
 export type SidebarAppId = (typeof SIDEBAR_APP_DEFINITIONS)[number]['id']

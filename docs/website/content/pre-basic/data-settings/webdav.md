@@ -30,11 +30,9 @@ Cherry Studio 数据备份支持通过 WebDAV 的方式进行备份。你可以�
 
 <figure><img src="../../assets/53bf30c1765a635f1be348ca.webp" alt=""><figcaption></figcaption></figure>
 
-6. 在 Cherry Studio【设置】→【数据】中，填写 WebDAV 信息；
+6. 打开 Cherry Studio【设置】→【数据】→【WebDAV】，填写连接信息；
 
-<figure><img src="../../assets/fda9297035335d99a695c2c7.webp" alt=""><figcaption></figcaption></figure>
-
-7. 在同一页面点【备份到 WebDAV】或【从 WebDAV 恢复】，也可以设置自动备份周期与最大备份数。
+7. 在同一页面的「备份设置」中点击「备份」或「恢复」，也可以设置自动备份周期与最大备份数。
 
 {% hint style="success" %}
 WebDAV 服务门槛比较低的一般就是网盘：
