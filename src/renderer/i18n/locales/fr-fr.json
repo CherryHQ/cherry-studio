@@ -3686,6 +3686,7 @@
   "notes.export_to_word_failed": "Échec de l'exportation vers Word",
   "notes.favorites_empty": "Aucune note favorite pour le moment",
   "notes.file_removed_draft": "Cette note a été supprimée du disque. Votre brouillon non enregistré est toujours disponible dans l'éditeur.",
+  "notes.insert_date_time": "Insérer la date et l’heure",
   "notes.load_failed": "Échec du chargement de la note",
   "notes.load_failed_description": "Le fichier n’a pas pu être lu. L’édition est désactivée pour protéger le contenu de la note.",
   "notes.metadata_sync_failed": "Fichier mis à jour, mais notez que la synchronisation d'état a échoué. Veuillez réessayer l'opération.",
