@@ -65,10 +65,13 @@ const SERVICE_TIER_ORDER: readonly ServiceTierSelection[] = ['standard', 'auto',
 
 const WHEEL_STEP_THRESHOLD = 40
 const WHEEL_IDLE_RESET_MS = 120
+const SPEED_TRIGGER_CLASS =
+  'h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground'
 
 interface ModelSpeedControlProps {
   model: Model
   reasoningEffort: ThinkingOption
+  mutedTrigger?: boolean
   serviceTier?: ServiceTierSelection
   fastMode?: boolean
   /** Which way the popover opens; defaults to 'top', but a top bar wants 'bottom'. */
@@ -417,6 +420,7 @@ function ReasoningEffortSection({
 export function ModelSpeedControl({
   model,
   reasoningEffort,
+  mutedTrigger = false,
   reasoningSummary,
   serviceTier = 'standard',
   fastMode = false,
@@ -492,12 +496,12 @@ export function ModelSpeedControl({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+          className={cn(SPEED_TRIGGER_CLASS, !mutedTrigger && 'dark:text-foreground')}
           aria-label={t('agent.speed.title')}>
           <Gauge size={14} className="shrink-0" />
           <span>{supportsReasoning ? effortLabel : supportsServiceTier ? serviceTierLabel : triggerLabel}</span>
           {supportsReasoning && fastMode && supportsFast ? <span>· {t('agent.speed.fast')}</span> : null}
-          <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
+          <ChevronDown size={13} className="shrink-0" />
         </Button>
       </PopoverTrigger>
       <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">
@@ -689,11 +693,11 @@ export function ReasoningEffortControl({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+          className={SPEED_TRIGGER_CLASS}
           aria-label={t('agent.speed.title')}>
           <Gauge size={14} className="shrink-0" />
           <span>{effortLabel}</span>
-          <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
+          <ChevronDown size={13} className="shrink-0" />
         </Button>
       </PopoverTrigger>
       <PopoverContent side={side} align="end" sideOffset={8} className="w-72 p-3 text-xs">

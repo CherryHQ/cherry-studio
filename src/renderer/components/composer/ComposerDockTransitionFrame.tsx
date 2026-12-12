@@ -31,6 +31,10 @@ interface ComposerInlineInsets {
   right: number
 }
 
+interface ComposerBottomInsets extends ChatBottomOverlayInsets {
+  reservedHeight: number
+}
+
 const ZERO_COMPOSER_INLINE_INSETS: ComposerInlineInsets = { left: 0, right: 0 }
 
 function findComposerViewportInsetTarget(node: HTMLElement): HTMLElement | null {
@@ -54,7 +58,7 @@ export default function ComposerDockTransitionFrame({
   const rootRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLDivElement>(null)
   const hasMeasuredInsetsRef = useRef(false)
-  const [bottomOverlayInsets, setBottomOverlayInsets] = useState<ChatBottomOverlayInsets | null>(null)
+  const [bottomOverlayInsets, setBottomOverlayInsets] = useState<ComposerBottomInsets | null>(null)
   const [composerInlineInsets, setComposerInlineInsets] = useState<ComposerInlineInsets>(ZERO_COMPOSER_INLINE_INSETS)
   const isDocked = placement === 'docked'
   const hasComposer = Boolean(composer)
@@ -132,8 +136,14 @@ export default function ComposerDockTransitionFrame({
         observedScroller = scroller
       }
       const scrollerRect = scroller?.getBoundingClientRect()
+      // Transparent inputs need real space above the dock so scrolling text can't show through them.
+      const reservedHeight = insetTarget.hasAttribute('data-composer-transparent') ? insetTargetRect.height : 0
       const nextBottomOverlayInsets = {
-        contentBottomPadding: Math.max(0, insetTargetRect.bottom - composerRect.top + COMPOSER_MESSAGE_GAP_PX),
+        reservedHeight,
+        contentBottomPadding: Math.max(
+          0,
+          insetTargetRect.bottom - reservedHeight - composerRect.top + COMPOSER_MESSAGE_GAP_PX
+        ),
         scrollerBottomMargin: Math.max(0, rootRect.bottom - insetTargetRect.bottom)
       }
       const nextComposerInlineInsets = scrollerRect
@@ -143,7 +153,8 @@ export default function ComposerDockTransitionFrame({
           }
         : ZERO_COMPOSER_INLINE_INSETS
       setBottomOverlayInsets((current) =>
-        current?.contentBottomPadding === nextBottomOverlayInsets.contentBottomPadding &&
+        current?.reservedHeight === reservedHeight &&
+        current.contentBottomPadding === nextBottomOverlayInsets.contentBottomPadding &&
         current.scrollerBottomMargin === nextBottomOverlayInsets.scrollerBottomMargin
           ? current
           : nextBottomOverlayInsets
@@ -184,7 +195,7 @@ export default function ComposerDockTransitionFrame({
     const mutationObserver = typeof MutationObserver === 'undefined' ? null : new MutationObserver(scheduleUpdateInset)
     mutationObserver?.observe(node, {
       attributes: true,
-      attributeFilter: ['data-composer-active-layer', 'data-composer-active-override'],
+      attributeFilter: ['data-composer-active-layer', 'data-composer-active-override', 'data-composer-transparent'],
       subtree: true
     })
 
@@ -203,7 +214,7 @@ export default function ComposerDockTransitionFrame({
       <ChatBottomOverlayInsetProvider value={bottomOverlayInsets}>
         <div
           className={cn('flex h-full min-h-0 flex-1 flex-col overflow-hidden', !mainVisible && 'pointer-events-none')}
-          style={{ opacity: mainVisible ? 1 : 0 }}>
+          style={{ opacity: mainVisible ? 1 : 0, marginBottom: bottomOverlayInsets?.reservedHeight }}>
           {main}
         </div>
       </ChatBottomOverlayInsetProvider>

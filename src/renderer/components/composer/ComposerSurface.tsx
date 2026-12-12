@@ -32,6 +32,7 @@ import { ComposerFocusShortcut } from './ComposerFocusShortcut'
 import { COMPOSER_INPUT_MAX_LENGTH } from './composerLimits'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
 import { getComposerEditorMinHeight } from './composerSizing'
+import { ComposerSurfaceFrame } from './ComposerSurfaceFrame'
 import type { ComposerDeferredIntent, ComposerSurfaceActions, ComposerSurfaceProps } from './ComposerSurfaceRuntime'
 import type { ComposerSerializedDraft, ComposerSerializedToken } from './tokens'
 
@@ -355,21 +356,13 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       />
     )
   const inputbarElement = (
-    <div
-      id="inputbar"
-      data-ui="chat.composer"
-      data-composer-inputbar=""
+    <ComposerSurfaceFrame
+      embedded={props.embedded}
       data-voice-target-id={voiceTargetId}
       data-composer-presentation="regular"
       onPointerDownCapture={markVoiceTargetCurrent}
       onFocusCapture={markVoiceTargetCurrent}
-      className={
-        props.embedded
-          ? 'inputbar-container relative'
-          : `inputbar-container bg-composer-surface relative rounded-[20px] border-[0.5px] border-border pt-2 shadow-sm ${
-              belowControls ? 'mb-0.5' : 'mb-3'
-            }`
-      }>
+      className={props.embedded ? undefined : `pt-2 ${belowControls ? 'mb-0.5' : 'mb-3'}`}>
       {props.topContent}
       <div className="group/composer-editor relative flex min-w-0 flex-1">
         <ScrollArea
@@ -512,7 +505,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           {sendAction}
         </div>
       </div>
-    </div>
+    </ComposerSurfaceFrame>
   )
 
   const handleDragOver = props.enableDragDrop

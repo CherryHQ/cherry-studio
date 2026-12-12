@@ -2239,6 +2239,7 @@ const AgentComposerInner = ({
     <>
       {model ? (
         <ModelSpeedControl
+          mutedTrigger
           model={model}
           reasoningEffort={reasoningEffort}
           serviceTier={serviceTier}

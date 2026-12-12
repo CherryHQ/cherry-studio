@@ -87,6 +87,7 @@ import {
 } from './composerPaste'
 import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
+import { ComposerSurfaceFrame } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
 import { ComposerToolFooterActionsSync, ComposerToolMenu, useComposerPinnedTools } from './ComposerToolRuntime'
@@ -2720,17 +2721,14 @@ export default function ComposerSurfaceRuntime({
     </div>
   ) : null
   const inputbarElement = (
-    <div
-      id="inputbar"
-      data-ui="chat.composer"
-      data-composer-inputbar=""
+    <ComposerSurfaceFrame
+      embedded={embedded}
       data-voice-target-id={voiceTarget?.targetId}
       data-composer-presentation={isCompact ? 'compact' : 'regular'}
       onPointerDownCapture={onVoiceTargetInteraction}
       onFocusCapture={onVoiceTargetInteraction}
       className={cn(
-        'inputbar-container relative transition-all duration-200 ease-in-out',
-        !embedded && 'bg-composer-surface rounded-[20px] border-[0.5px] border-border shadow-sm',
+        'transition-all duration-200 ease-in-out',
         isCompact || editingState || embedded ? 'pt-0' : 'pt-2',
         !embedded && (belowControls ? 'mb-0.5' : 'mb-3'),
         isEditingBorderHighlighted && !isDragging && 'border-primary ring-2 ring-primary/20',
@@ -2841,7 +2839,7 @@ export default function ComposerSurfaceRuntime({
           </div>
         </div>
       ) : null}
-    </div>
+    </ComposerSurfaceFrame>
   )
   const inputbarStack = (
     <div className="relative">

@@ -2066,6 +2066,7 @@ const ChatComposerInner = ({
     <>
       {speedControlModel ? (
         <ModelSpeedControl
+          mutedTrigger
           model={speedControlModel}
           reasoningEffort={reasoningEffort}
           reasoningSummary={assistant?.settings.reasoning_summary}
