@@ -1,3 +1,4 @@
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const platform = vi.hoisted(() => ({ isMac: true, isWin: false }))
@@ -6,7 +7,7 @@ vi.mock('@main/core/platform', () => platform)
 const native = vi.hoisted(() => ({ recognize: vi.fn(), OcrAccuracy: { Accurate: 1 } }))
 vi.mock('@napi-rs/system-ocr', () => native)
 
-const localModel = vi.hoisted(() => ({ isDefaultModelReady: vi.fn() }))
+const localModel = vi.hoisted(() => ({ isModelReady: vi.fn() }))
 const inference = vi.hoisted(() => ({ recognize: vi.fn() }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -37,10 +38,11 @@ const paddleResult = {
 describe('screenshot OCR', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     native.recognize.mockReset()
     platform.isMac = true
     platform.isWin = false
-    localModel.isDefaultModelReady.mockReturnValue(false)
+    localModel.isModelReady.mockReturnValue(false)
     inference.recognize.mockResolvedValue(paddleResult)
   })
 
@@ -63,7 +65,7 @@ describe('screenshot OCR', () => {
 
   it('retains Paddle glyph bounds and reading order on Linux', async () => {
     platform.isMac = false
-    localModel.isDefaultModelReady.mockReturnValue(true)
+    localModel.isModelReady.mockReturnValue(true)
 
     expect(isScreenshotOcrAvailable()).toBe(true)
     expect(await recognizeScreenshotText(image, size)).toEqual({
@@ -83,13 +85,16 @@ describe('screenshot OCR', () => {
   })
 
   it('uses the installed Paddle model if the native binding fails', async () => {
+    const modelId = 'pp-ocrv6-medium-cyrillic'
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.local_model.ocr.model_id', modelId)
     native.recognize.mockRejectedValue(new Error('Cannot find native binding'))
-    localModel.isDefaultModelReady.mockReturnValue(true)
+    localModel.isModelReady.mockImplementation((id) => id === modelId)
 
     expect(await recognizeScreenshotText(image, size)).toEqual({
       status: 'ok',
       lines: [{ text: 'good morning', box: { x: 106, y: 54, width: 95, height: 15 } }]
     })
+    expect(inference.recognize).toHaveBeenCalledWith(expect.objectContaining({ kind: 'bytes' }), undefined, modelId)
   })
 
   it('surfaces native failure when no fallback model is installed', async () => {
@@ -101,7 +106,7 @@ describe('screenshot OCR', () => {
 
   it('keeps an empty native recognition as success without falling back', async () => {
     native.recognize.mockResolvedValue({ text: '', confidence: 1, lines: [] })
-    localModel.isDefaultModelReady.mockReturnValue(true)
+    localModel.isModelReady.mockReturnValue(true)
 
     expect(await recognizeScreenshotText(image, size)).toEqual({ status: 'ok', lines: [] })
     expect(inference.recognize).not.toHaveBeenCalled()

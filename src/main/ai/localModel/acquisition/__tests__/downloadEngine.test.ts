@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -156,6 +157,35 @@ describe('streamToFileVerified', () => {
 
     expect(existsSync(dest)).toBe(false)
   })
+
+  it.each(['verified', 'corrupt', 'aborted'] as const)(
+    'handles a %s local source without a remote request',
+    async (state) => {
+      const source = path.join(workDir, 'sibling.onnx')
+      const dest = path.join(workDir, 'installed.onnx')
+      const previous = Buffer.from('previous install')
+      writeFileSync(source, state === 'corrupt' ? Buffer.from('corrupt') : PAYLOAD)
+      writeFileSync(dest, previous)
+      const controller = new AbortController()
+      const copy = streamToFileVerified(pathToFileURL(source).href, dest, {
+        sha256: await payloadSha256(),
+        signal: controller.signal,
+        onProgress: () => {
+          if (state === 'aborted') controller.abort()
+        }
+      })
+
+      if (state === 'verified') {
+        await copy
+        expect(readFileSync(dest)).toEqual(PAYLOAD)
+      } else {
+        await expect(copy).rejects.toThrow(state === 'corrupt' ? /sha256 mismatch/ : /abort/i)
+        expect(readFileSync(dest)).toEqual(previous)
+      }
+      expect(atomicTempFilesFor(dest)).toEqual([])
+      expect(net.fetch).not.toHaveBeenCalled()
+    }
+  )
 
   it('reports progress ending at a full bar', async () => {
     vi.mocked(net.fetch).mockImplementation((async () => streamResponse(PAYLOAD)) as unknown as typeof net.fetch)

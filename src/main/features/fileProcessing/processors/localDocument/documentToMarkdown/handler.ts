@@ -4,6 +4,7 @@ import type { formatFromExtension, toMarkdownBytes } from '@firecrawl/anydoc'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { resolveSelectedOcrModelId } from '@main/ai/localModel'
 import {
   extractPdfTextLayerMarkdown,
   inspectPdfText,
@@ -50,7 +51,8 @@ export const localDocumentToMarkdownHandler: FileProcessingCapabilityHandler<'do
     if (file.ext?.toLowerCase() !== 'pdf') {
       throw new Error(`Local document processing only supports PDF files, got ${file.ext ?? 'no extension'}`)
     }
-    if (!application.get('LocalModelService').isDefaultModelReady('ocr')) {
+    const ocrModelId = resolveSelectedOcrModelId()
+    if (!application.get('LocalModelService').isModelReady(ocrModelId)) {
       throw new Error(
         'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
           'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
@@ -96,7 +98,7 @@ export const localDocumentToMarkdownHandler: FileProcessingCapabilityHandler<'do
         })
         return {
           kind: 'markdown',
-          markdownContent: await ocrPdfPagesToMarkdown(pdfBytes, pageCount, executionContext)
+          markdownContent: await ocrPdfPagesToMarkdown(pdfBytes, pageCount, ocrModelId, executionContext)
         }
       }
     }

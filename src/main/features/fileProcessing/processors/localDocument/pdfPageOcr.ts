@@ -3,8 +3,11 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { OcrLine } from '@main/ai/localModel'
+import { t } from '@main/i18n'
 import { ensureDir, remove, removeDir, write } from '@main/utils/file'
 import { createPdfParser } from '@main/utils/pdf'
+import type { LocalOcrModelBundleId } from '@shared/data/presets/localModel'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { preprocessImage } from '../../utils/ocr'
@@ -18,6 +21,82 @@ const logger = loggerService.withContext('LocalDocumentPdfPageOcr')
  * making every page image enormous.
  */
 const RENDER_SCALE = 3
+
+const MIN_BODY_BOX_PX = 12
+const SHORT_PAGE_BOXES = 6
+const MIN_BODY_BOXES = 8
+const MIN_COLLAPSED_BOXES = 6
+const MIN_COLLAPSED_RATIO = 0.65
+const MAX_LETTER_BOX_RATIO = 0.15
+const WIDE_LINE_ASPECT_RATIO = 4
+const MAX_SPARSE_NON_LETTER_DENSITY = 0.35
+const MAX_WEAK_LETTER_CONFIDENCE = 0.7
+
+function countNonSpaceChars(text: string): number {
+  return [...text.replace(/\s+/g, '')].length
+}
+
+function isCollapsedBodyBox(run: OcrLine): boolean {
+  const trimmed = run.text.trim()
+  if (trimmed.length === 0) return true
+  if (typeof run.confidence === 'number' && Number.isFinite(run.confidence) && run.confidence <= 0) return true
+  if (/\p{L}/u.test(trimmed)) return false
+
+  const aspect = run.box.width / run.box.height
+  if (aspect < WIDE_LINE_ASPECT_RATIO) return false
+
+  // DBNet can merge a full line into one box, and CTC confidence reflects only surviving tokens.
+  // Sparse punctuation or clause numbers in a wide box can therefore have high confidence.
+  const nonSpaceChars = countNonSpaceChars(trimmed)
+  return nonSpaceChars / aspect < MAX_SPARSE_NON_LETTER_DENSITY
+}
+
+function isWeakWideLetterBox(run: OcrLine): boolean {
+  const aspect = run.box.width / run.box.height
+  const letterCount = run.text.match(/\p{L}/gu)?.length ?? 0
+  return (
+    aspect >= WIDE_LINE_ASPECT_RATIO &&
+    letterCount > 0 &&
+    typeof run.confidence === 'number' &&
+    Number.isFinite(run.confidence) &&
+    run.confidence <= MAX_WEAK_LETTER_CONFIDENCE &&
+    countNonSpaceChars(run.text) / aspect <= 0.85
+  )
+}
+
+function hasUnrecognizedPageText(lines: OcrLine[][]): boolean {
+  const bodyBoxes = lines.flat().filter((run) => run.box.height >= MIN_BODY_BOX_PX && run.box.width >= MIN_BODY_BOX_PX)
+
+  if (bodyBoxes.length < SHORT_PAGE_BOXES) return false
+
+  // An uncovered page can emit a few low-confidence letters in every wide line.
+  if (bodyBoxes.every(isWeakWideLetterBox)) return true
+
+  if (bodyBoxes.length < MIN_BODY_BOXES) {
+    // A short scan can leave wide fragments and one readable header or ID.
+    const wideCollapsedCount = bodyBoxes.filter(
+      (run) => run.box.width / run.box.height >= WIDE_LINE_ASPECT_RATIO && isCollapsedBodyBox(run)
+    ).length
+    return wideCollapsedCount >= bodyBoxes.length - 1
+  }
+
+  let collapsedCount = 0
+  let letterBoxCount = 0
+
+  for (const run of bodyBoxes) {
+    if (isCollapsedBodyBox(run)) {
+      collapsedCount++
+    } else if (/\p{L}/u.test(run.text)) {
+      letterBoxCount++
+    }
+  }
+
+  return (
+    collapsedCount >= MIN_COLLAPSED_BOXES &&
+    collapsedCount / bodyBoxes.length >= MIN_COLLAPSED_RATIO &&
+    letterBoxCount / bodyBoxes.length <= MAX_LETTER_BOX_RATIO
+  )
+}
 
 /**
  * OCR every page of a scanned PDF and join the recognized text into markdown.
@@ -34,6 +113,7 @@ const RENDER_SCALE = 3
 export async function ocrPdfPagesToMarkdown(
   pdfBytes: Uint8Array,
   pageCount: number,
+  ocrModelId: LocalOcrModelBundleId,
   executionContext: FileProcessingExecutionContext
 ): Promise<string> {
   const workDir = AbsoluteFilePathSchema.parse(
@@ -52,19 +132,23 @@ export async function ocrPdfPagesToMarkdown(
       for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
         executionContext.signal.throwIfAborted()
 
-        const { text, rendered } = await recognizePage(parser, pageNumber, pageCount, workDir, executionContext.signal)
-        if (rendered) {
+        const result = await recognizePage(parser, pageNumber, pageCount, workDir, executionContext.signal, ocrModelId)
+        if (result !== undefined) {
           renderedCount += 1
-        }
-        if (text.length > 0) {
-          recognizedCount += 1
-          pages.push(text)
+          if (hasUnrecognizedPageText(result.lines)) {
+            pages.push(t('file_processing.notices.local_ocr_unsupported_script', { page: pageNumber }))
+          }
+          const trimmed = result.text.trim()
+          if (trimmed.length > 0) {
+            recognizedCount += 1
+            pages.push(trimmed)
+          }
         }
 
         executionContext.reportProgress(Math.round((pageNumber / pageCount) * 100))
       }
 
-      if (pages.length === 0) {
+      if (recognizedCount === 0) {
         // Returning "" here would write an empty markdown artifact that later
         // fails indexing with only "no indexable text" (#24551). Fail the
         // file-processing task instead so the knowledge item surfaces which
@@ -107,8 +191,9 @@ async function recognizePage(
   pageNumber: number,
   pageCount: number,
   workDir: string,
-  signal: AbortSignal
-): Promise<{ text: string; rendered: boolean }> {
+  signal: AbortSignal,
+  ocrModelId: LocalOcrModelBundleId
+): Promise<{ text: string; lines: OcrLine[][] } | undefined> {
   const screenshot = await parser.getScreenshot({
     partial: [pageNumber],
     scale: RENDER_SCALE,
@@ -123,15 +208,14 @@ async function recognizePage(
     // empty scan. A partially renderable document still indexes the pages
     // that did render.
     logger.warn('Skipping PDF page the rasterizer could not render', { pageNumber, pageCount })
-    return { text: '', rendered: false }
+    return undefined
   }
 
   const imagePath = AbsoluteFilePathSchema.parse(path.join(workDir, `page-${pageNumber}.png`))
   await write(imagePath, await preprocessImage(Buffer.from(rendered)))
 
   try {
-    const { text } = await application.get('OcrInferenceService').recognize({ kind: 'path', imagePath }, signal)
-    return { text: text.trim(), rendered: true }
+    return await application.get('OcrInferenceService').recognize({ kind: 'path', imagePath }, signal, ocrModelId)
   } finally {
     await remove(imagePath)
   }

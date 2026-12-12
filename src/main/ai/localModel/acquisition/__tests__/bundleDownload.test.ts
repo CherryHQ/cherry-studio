@@ -1,7 +1,13 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
+
+import { bundleFile, getModelBundle } from '../../catalog/catalog'
 import type { BundleFile, ModelBundle } from '../../catalog/types'
 import type * as DownloadEngineModule from '../downloadEngine'
 
@@ -94,6 +100,44 @@ describe('downloadBundleFiles', () => {
     await downloadBundleFiles(BUNDLE, [WEIGHTS], options())
 
     expect(streamToFileVerified.mock.calls[1][0]).toContain('modelscope.cn')
+  })
+
+  it.each(['verified', 'corrupt', 'aborted'] as const)('handles a %s detector from a sibling bundle', async (state) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'sibling-detector-'))
+    const bundle = getModelBundle('pp-ocrv6-medium-cyrillic')
+    const detector = bundleFile(bundle, 'detection')
+    const sibling = getModelBundle('pp-ocrv6-medium')
+    const pathSpy = vi.spyOn(application, 'getPath').mockReturnValue(dir)
+    const source = path.join(dir, bundleFile(sibling, 'detection').relPath)
+    const controller = new AbortController()
+    writeFileSync(source, 'detector fixture')
+    if (state === 'corrupt') streamToFileVerified.mockRejectedValueOnce(new Error('sha256 mismatch'))
+    if (state === 'aborted') {
+      streamToFileVerified.mockImplementationOnce(async () => {
+        controller.abort()
+        controller.signal.throwIfAborted()
+      })
+    }
+
+    try {
+      const copy = downloadBundleFiles(bundle, [detector], options({ signal: controller.signal }))
+      if (state === 'aborted') await expect(copy).rejects.toThrow(/abort/i)
+      else await copy
+
+      const urls = streamToFileVerified.mock.calls.map(([url]) => url)
+      expect(urls).toEqual(
+        state === 'corrupt'
+          ? [
+              pathToFileURL(source).href,
+              'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx/resolve/61323801669c338b7891481ec7bac61ce31b576a/inference.onnx'
+            ]
+          : [pathToFileURL(source).href]
+      )
+      expect(pathSpy).toHaveBeenCalledWith(sibling.installDirKey)
+    } finally {
+      pathSpy.mockRestore()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('uses only the pinned sources declared for a file', async () => {

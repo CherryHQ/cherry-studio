@@ -6,7 +6,7 @@ import { Dispatcher, getGlobalDispatcher, setGlobalDispatcher } from 'undici'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { CPU_LOCAL_INFERENCE_PROFILE } from '../inferenceAcceleration'
-import type { EmbeddingHandlers } from './inferenceEntryHarness'
+import type { EmbeddingHandlers, OcrHandlers } from './inferenceEntryHarness'
 import { loadInferenceEntries } from './inferenceEntryHarness'
 
 /**
@@ -26,6 +26,7 @@ class BlockedDispatcher extends Dispatcher {
 
 let cacheDir: string
 let embedding: EmbeddingHandlers
+let ocr: OcrHandlers
 let logs: string[]
 let previousDispatcher: Dispatcher
 
@@ -85,6 +86,7 @@ async function startProcess(): Promise<void> {
     runtimeProfile: CPU_LOCAL_INFERENCE_PROFILE
   })
   embedding = loaded.embedding
+  ocr = loaded.ocr
   logs = loaded.logs
 }
 
@@ -142,4 +144,26 @@ describe('inference entry offline embedding', () => {
     expect(failure).not.toContain(NETWORK_TRIPWIRE)
     expect(logs.join('\n')).not.toContain(NETWORK_TRIPWIRE)
   })
+})
+
+it('fails on a missing Cyrillic OCR model file without falling back to a remote model', async () => {
+  const dir = path.join(cacheDir, 'pp-ocrv6-cyrillic')
+  const recognition = path.join(dir, 'PP-OCRv6_medium_rec_cyrillic.onnx')
+  const charactersDictionary = path.join(dir, 'ppocrv6_cyrillic_dict.txt')
+  await mkdir(dir)
+  const failure = await failureOf(
+    ocr.recognize({
+      modelPaths: {
+        detection: path.join(dir, 'PP-OCRv6_medium_det.onnx'),
+        recognition,
+        charactersDictionary,
+        recognitionWidthPadding: { minWidth: 640, widthScale: 1.5 }
+      },
+      source: { kind: 'bytes', imageBytes: new Uint8Array([137, 80, 78, 71]) }
+    })
+  )
+
+  expect(failure).toContain(dir)
+  expect(failure).not.toContain(NETWORK_TRIPWIRE)
+  expect(logs.join('\n')).not.toContain(NETWORK_TRIPWIRE)
 })

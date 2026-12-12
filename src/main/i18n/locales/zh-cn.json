@@ -273,6 +273,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU 未完成文档解析（状态：{{status}}）。请检查服务后重试。",
   "file_processing.errors.open_mineru_unreachable": "无法连接 Open MinerU。请确认服务正在运行且地址正确。",
   "file_processing.errors.pdf_page_limit_exceeded": "该 PDF 超过当前文档解析服务的 {{maxPages}} 页上限，请手动拆分 PDF 后重新添加。",
+  "file_processing.notices.local_ocr_unsupported_script": "第 {{page}} 页 OCR 提示：所选本地 OCR 模型无法识别此页文本，可能是因为模型不支持此页使用的文字体系。",
   "knowledge.source.invalid_url": "请输入以 http:// 或 https:// 开头的有效 URL。",
   "local_agent.configuration_required": "请先在智能体终端中配置模型和 API 密钥，然后重试。",
   "local_agent.host_required": "{{agent}} 需要先安装 {{host}} 并确保其在 PATH 中可用。",

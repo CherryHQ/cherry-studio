@@ -6,6 +6,7 @@ import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbed
 import type { LocalModelBundleId, LocalModelCapability } from '@shared/data/presets/localModel'
 
 import type { CapabilityHooks } from '../installation/BundleInstaller'
+import { resolveSelectedOcrModelId } from './ocr/modelPaths'
 
 const logger = loggerService.withContext('localModelCapabilityHooks')
 
@@ -16,7 +17,7 @@ const CAPABILITY_HOOKS: Record<LocalModelCapability, (modelId: LocalModelBundleI
   }),
   ocr: (modelId) => ({
     terminateRuntimeThen: (after) => application.get('OcrInferenceService').removeModelThen(modelId, after),
-    afterRemove: demoteOcrDefaults
+    afterRemove: () => demoteOcrDefaults(modelId)
   }),
   tts: (modelId) => ({
     terminateRuntimeThen: (after) => application.get('TtsInferenceService').removeModelThen(modelId, after)
@@ -30,8 +31,9 @@ export function capabilityHooksFor(capability: LocalModelCapability, modelId: Lo
   return CAPABILITY_HOOKS[capability](modelId)
 }
 
-async function demoteOcrDefaults(): Promise<void> {
+async function demoteOcrDefaults(removedModelId: LocalModelBundleId): Promise<void> {
   try {
+    if (removedModelId !== resolveSelectedOcrModelId()) return
     const preference = application.get('PreferenceService')
     const updates: Partial<UnifiedPreferenceType> = {}
     if (preference.get('feature.file_processing.default_image_to_text') === 'local-paddleocr') {

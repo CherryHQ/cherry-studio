@@ -14,7 +14,8 @@ import { cacheResource, currentRuntimeProfile, describeError, getPpu, withHardwa
 
 function getPaddleService(modelPaths: OcrModelPaths, logger: { info: (m: string) => void; warn: (m: string) => void }) {
   const key = `${modelPaths.detection}|${modelPaths.recognition}|${modelPaths.charactersDictionary}`
-  return cacheResource(key, async () => {
+  const widthPadding = modelPaths.recognitionWidthPadding
+  return cacheResource(JSON.stringify([key, widthPadding?.minWidth, widthPadding?.widthScale]), async () => {
     const { PaddleOcrService } = await getPpu()
     const profile = currentRuntimeProfile()
     let sessionFallbackError: unknown = null
@@ -24,6 +25,7 @@ function getPaddleService(modelPaths: OcrModelPaths, logger: { info: (m: string)
         recognition: modelPaths.recognition,
         charactersDictionary: modelPaths.charactersDictionary
       },
+      ...(widthPadding ? { recognition: { widthPadding } } : {}),
       session: {
         ...profile.sessionOptions,
         onSessionFallback: (error: unknown) => {

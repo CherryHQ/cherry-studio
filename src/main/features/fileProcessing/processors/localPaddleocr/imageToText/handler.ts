@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { resolveSelectedOcrModelId } from '@main/ai/localModel'
 import { FILE_TYPE } from '@shared/types/file'
 
 import type { FileProcessingCapabilityHandler } from '../../types'
@@ -16,7 +17,8 @@ export const localPaddleocrImageToTextHandler: FileProcessingCapabilityHandler<'
     if (file.type !== FILE_TYPE.IMAGE) {
       throw new Error('Local PaddleOCR only supports image files')
     }
-    if (!application.get('LocalModelService').isDefaultModelReady('ocr')) {
+    const ocrModelId = resolveSelectedOcrModelId()
+    if (!application.get('LocalModelService').isModelReady(ocrModelId)) {
       throw new Error('Local PaddleOCR model is not downloaded')
     }
 
@@ -25,7 +27,7 @@ export const localPaddleocrImageToTextHandler: FileProcessingCapabilityHandler<'
       async execute(executionContext) {
         const { text } = await application
           .get('OcrInferenceService')
-          .recognize({ kind: 'path', imagePath: file.path }, executionContext.signal)
+          .recognize({ kind: 'path', imagePath: file.path }, executionContext.signal, ocrModelId)
         return { kind: 'text', text }
       }
     }
