@@ -231,6 +231,7 @@ describe('modelListDerivedState', () => {
       models: models as any,
       searchText: '',
       selectedFilter: 'all',
+      succeededModelIds: new Set(),
       failedModelIds: new Set()
     })
 
@@ -249,6 +250,7 @@ describe('modelListDerivedState', () => {
       transcription: 0
     })
     expect(derivedState.duplicateModelNames.has('Alpha')).toBe(true)
+    expect(derivedState.succeededModelCount).toBe(0)
     expect(derivedState.failedModelCount).toBe(0)
   })
 
@@ -258,6 +260,7 @@ describe('modelListDerivedState', () => {
       models: models as any,
       searchText: '',
       selectedFilter: 'failed',
+      succeededModelIds: new Set(),
       failedModelIds: new Set([fullyFailedModel.id])
     })
 
@@ -265,11 +268,40 @@ describe('modelListDerivedState', () => {
     expect(derivedState.filteredModels.map((model) => model.id)).toEqual([fullyFailedModel.id])
   })
 
+  it('filters successful models across capabilities', () => {
+    const successfulModels = [models[0], models[2]]
+    const derivedState = calculateModelListDerivedState({
+      models,
+      searchText: '',
+      selectedFilter: 'succeeded',
+      succeededModelIds: new Set(successfulModels.map((model) => model.id)),
+      failedModelIds: new Set([models[3].id])
+    })
+
+    expect(derivedState.filteredModels).toEqual(successfulModels)
+    expect(derivedState.succeededModelCount).toBe(2)
+  })
+
+  it('counts successful models within the search and capabilities across all search matches', () => {
+    const derivedState = calculateModelListDerivedState({
+      models,
+      searchText: 'alpha',
+      selectedFilter: 'succeeded',
+      succeededModelIds: new Set([models[2].id, models[3].id]),
+      failedModelIds: new Set()
+    })
+
+    expect(derivedState.filteredModels).toEqual([models[2]])
+    expect(derivedState.succeededModelCount).toBe(1)
+    expect(derivedState.capabilityModelCounts).toMatchObject({ all: 3, text: 2, embedding: 1 })
+  })
+
   it('applies search but not the selected type filter to tab counts', () => {
     const derivedState = calculateModelListDerivedState({
       models: models as any,
       searchText: 'alpha',
       selectedFilter: 'embedding',
+      succeededModelIds: new Set(),
       failedModelIds: new Set()
     })
 
@@ -292,6 +324,7 @@ describe('modelListDerivedState', () => {
       models: [],
       searchText: 'missing',
       selectedFilter: 'all',
+      succeededModelIds: new Set(),
       failedModelIds: new Set()
     })
 
@@ -309,6 +342,7 @@ describe('modelListDerivedState', () => {
       speech: 0,
       transcription: 0
     })
+    expect(derivedState.succeededModelCount).toBe(0)
     expect(derivedState.failedModelCount).toBe(0)
   })
 })

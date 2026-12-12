@@ -5958,6 +5958,7 @@
   "settings.models.check.failed": "실패",
   "settings.models.check.failed_to_start": "모델 검사를 시작하지 못했습니다",
   "settings.models.check.filter_failed": "실패",
+  "settings.models.check.filter_succeeded": "성공",
   "settings.models.check.generation_output_audio": "오디오",
   "settings.models.check.generation_output_image": "이미지",
   "settings.models.check.generation_output_video": "동영상",

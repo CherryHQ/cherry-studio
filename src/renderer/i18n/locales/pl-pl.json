@@ -6048,6 +6048,7 @@
   "settings.models.check.failed": "Niepowodzenie",
   "settings.models.check.failed_to_start": "Nie udało się rozpocząć sprawdzania modeli",
   "settings.models.check.filter_failed": "Niepowodzenie",
+  "settings.models.check.filter_succeeded": "Powodzenie",
   "settings.models.check.generation_output_audio": "dźwięk",
   "settings.models.check.generation_output_image": "obraz",
   "settings.models.check.generation_output_video": "wideo",
