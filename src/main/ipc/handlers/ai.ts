@@ -542,6 +542,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.agent.session.stop_background_task': ({ sessionId, taskId }) =>
     application.get('AgentSessionRuntimeService').stopBackgroundTask(sessionId, taskId),
+  'ai.agent.session.edit_stop_background_work': ({ sessionId, target }) =>
+    exposeAiStreamAdmission(async () => ({
+      version: await application.get('AgentSessionRuntimeService').stopBackgroundWorkForEdit(sessionId, target)
+    })),
   'ai.agent.session.open_path': async ({ sessionId, path }) => {
     const workspacePath = getSessionWorkingDirectory(agentSessionService.getById(sessionId))
     await openRequestPath(path, AbsoluteFilePathSchema.safeParse(workspacePath).data, {

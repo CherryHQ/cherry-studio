@@ -932,6 +932,15 @@ export const aiRequestSchemas = {
     input: z.strictObject({ sessionId: z.string().min(1), taskId: z.string().min(1) }),
     output: z.boolean()
   }),
+  // Stops every background task and closes the session's connection before an edit is saved. The history
+  // must still match the target's version; the result is the version after the stop, to save against.
+  'ai.agent.session.edit_stop_background_work': defineRoute({
+    input: z.strictObject({
+      sessionId: z.uuid(),
+      target: z.strictObject({ messageId: z.uuid(), version: z.string().min(1) })
+    }),
+    output: z.strictObject({ version: z.string().min(1) })
+  }),
   // Opens a path a session's tools reported. `path` may be relative to the session's workspace —
   // main owns that resolution, so the renderer never joins paths itself.
   'ai.agent.session.open_path': defineRoute({

@@ -4993,7 +4993,7 @@ Instructions.
     }
   }, 30_000)
 
-  it('stops a background child and closes the connection, saving the task as stopped', async () => {
+  it('stops a background child for an edit, saving the task as stopped in the version the edit continues from', async () => {
     const { sessionId } = input
     const childGate = gate()
     let childSession = ''
@@ -5061,9 +5061,14 @@ Instructions.
       })
       await persist(assistant.id, run.turnId, run.abortController.signal, run.listeners)
       await childGate.reached
+      const editVersion = () => messages.readEditSnapshotTx(dbh.db, sessionId, user.id).version
+      const before = editVersion()
 
-      await service.stopBackgroundWork(sessionId)
+      const version = await service.stopBackgroundWorkForEdit(sessionId, { messageId: user.id, version: before })
 
+      // The stopped card changes the history an edit reads, so the edit continues from the new version.
+      expect(version).not.toBe(before)
+      expect(version).toBe(editVersion())
       expect(service.inspect(sessionId)).toBeUndefined()
       const cards = messages
         .getSessionMessage(sessionId, assistant.id)

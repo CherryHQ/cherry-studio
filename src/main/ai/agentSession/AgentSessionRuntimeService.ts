@@ -504,6 +504,12 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   assertSessionEditable(sessionId: string, ownEdit = false): void {
+    this.assertEditableIgnoringBackground(sessionId, ownEdit)
+    const entry = this.entries.get(sessionId)
+    if (entry && hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)) throw new AgentSessionEditError('busy')
+  }
+
+  private assertEditableIgnoringBackground(sessionId: string, ownEdit = false): void {
     if (this.failedClosures.has(sessionId)) throw new AgentSessionEditError('close_failed')
     if (!ownEdit) this.assertSessionWritable(sessionId)
     const entry = this.entries.get(sessionId)
@@ -515,17 +521,15 @@ export class AgentSessionRuntimeService extends BaseService {
       [...this.forks.pending.values()].some((operation) => operation.sourceSessionId === sessionId) ||
       toolApprovalRegistry.hasSession(sessionId) ||
       application.get('ComposerFollowupQueueService').hasQueuedItemsForSession(buildAgentSessionTopicId(sessionId)) ||
-      (entry &&
-        (entry.slashCommandRequestId ||
-          isAgentSessionRuntimeBusy(entry.runtimeState) ||
-          hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)))
+      (entry && (entry.slashCommandRequestId || isAgentSessionRuntimeBusy(entry.runtimeState)))
     ) {
       throw new AgentSessionEditError('busy')
     }
   }
 
   async getEditTarget(sessionId: string, messageId: string): Promise<AgentSessionEditDraft> {
-    this.assertSessionEditable(sessionId)
+    // Opening the editor changes nothing; saving asks to stop background work first.
+    this.assertEditableIgnoringBackground(sessionId)
     const snapshot = application
       .get('DbService')
       .withWriteTx((tx) => agentSessionMessageService.readEditSnapshotTx(tx, sessionId, messageId))
@@ -2159,6 +2163,7 @@ export class AgentSessionRuntimeService extends BaseService {
    * first lets the runtime end each task as stopped instead of losing it with the process.
    */
   async stopBackgroundWork(sessionId: string): Promise<void> {
+    if (this.isSessionBusyForArchive(sessionId)) throw new AgentSessionEditError('busy')
     const entries = [...this.allEntries()].filter(
       (entry) => entry.sessionId === sessionId && hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
     )
@@ -2173,6 +2178,20 @@ export class AgentSessionRuntimeService extends BaseService {
       }
     }
     await this.closeSessionForArchive(sessionId)
+  }
+
+  /**
+   * Stops background work before an edit is saved. The history must still match the version the editor
+   * read; the stop then writes the stopped task cards, so the edit continues from the returned version.
+   */
+  async stopBackgroundWorkForEdit(sessionId: string, target: AgentSessionEditTarget): Promise<string> {
+    const version = () =>
+      application
+        .get('DbService')
+        .withWriteTx((tx) => agentSessionMessageService.readEditSnapshotTx(tx, sessionId, target.messageId)).version
+    if (version() !== target.version) throw new AgentSessionEditError('history_changed')
+    await this.stopBackgroundWork(sessionId)
+    return version()
   }
 
   private entryIsBusy(entry: AgentSessionRuntimeEntry): boolean {

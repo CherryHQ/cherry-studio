@@ -787,6 +787,48 @@ it('archives a session with a running background task by stopping the task befor
   ).not.toBeNull()
 })
 
+it('opens the editor while a background task runs, and edits or reassigns only after the work is stopped', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('launch', 'Delegated review', ['spawn-a'])
+  await f.emit({ type: 'background-tasks', tasks: [{ id: 'task-a', type: 'agent', description: 'Review' }] })
+  await f.emit({ type: 'background-work-state', active: true })
+  MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
+  // Stopping must not close the connection under a running turn.
+  await expect(f.service.stopBackgroundWork('root')).rejects.toMatchObject({ reason: 'busy' })
+  expect(f.teardown).toEqual([])
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+  dbh.db
+    .insert(agentTable)
+    .values({ id: 'other', type: 'pi-durable', name: 'Other', instructions: '', model: 'test::model', orderKey: 'a1' })
+    .run()
+  vi.spyOn(application, 'isReady').mockReturnValue(true)
+  MockApplicationUtils.setService('AgentSessionRuntimeService', f.service)
+  const lifecycle = new AgentLifecycleService()
+  const driver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!
+  runtimeDriverRegistry.register({ ...driver, isForkCheckpoint: () => true, fork: async () => ({}) as never })
+
+  const draft = await f.service.getEditTarget('root', f.user.id)
+  expect(draft).toMatchObject({ messageId: f.user.id })
+  expect(() => f.service.assertSessionEditable('root')).toThrow(expect.objectContaining({ reason: 'busy' }))
+  await expect(lifecycle.reassignSession('root', { agentId: 'other' })).rejects.toMatchObject({
+    code: 'RESOURCE_LOCKED'
+  })
+  // A history change the editor did not see still rejects the edit, before any task is stopped.
+  await expect(
+    f.service.stopBackgroundWorkForEdit('root', { messageId: f.user.id, version: 'stale' })
+  ).rejects.toMatchObject({ reason: 'history_changed' })
+  expect(f.teardown).toEqual([])
+
+  await f.service.stopBackgroundWorkForEdit('root', draft)
+
+  expect(f.teardown).toEqual(['stop task-a', 'close'])
+  expect(() => f.service.assertSessionEditable('root')).not.toThrow()
+  await expect(lifecycle.reassignSession('root', { agentId: 'other' })).resolves.toMatchObject({ agentId: 'other' })
+})
+
 it('keeps a background task running after its launching row is deleted and opens its result at the bottom', async () => {
   const f = await fixture()
   const finish = f.openB()
