@@ -237,6 +237,50 @@ describe('EditModelDrawer', () => {
     }
   )
 
+  it('retries the same token price after a rejected save', async () => {
+    const user = userEvent.setup()
+    updateModelMock.mockRejectedValueOnce(new Error('save failed'))
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={modelWithFullPricing} />)
+    const input = screen.getByLabelText('models.price.input')
+    await user.clear(input)
+    await user.type(input, '2')
+    await user.tab()
+    await user.click(input)
+    await user.tab()
+    expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.input.perMillionTokens)).toEqual([2, 2])
+  })
+
+  it('keeps unentered token rates unknown and saves an explicit zero', async () => {
+    const user = userEvent.setup()
+    render(
+      <EditModelDrawer
+        providerId="openai"
+        open
+        onClose={vi.fn()}
+        model={{ ...modelWithFullPricing, pricing: undefined }}
+      />
+    )
+    const input = screen.getByLabelText('models.price.input')
+    const output = screen.getByLabelText('models.price.output')
+
+    await user.click(input)
+    await user.tab()
+    expect(updateModelMock).not.toHaveBeenCalled()
+
+    await user.type(input, '2')
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing).toMatchObject({
+      input: { perMillionTokens: 2 },
+      output: { perMillionTokens: null }
+    })
+    await user.type(output, '0')
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing.output.perMillionTokens).toBe(0)
+    await user.clear(output)
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing.output.perMillionTokens).toBeNull()
+  })
+
   it('saves an image rate without inventing token prices and retains it when editing tokens', async () => {
     const user = userEvent.setup()
     const model = { ...modelWithFullPricing, pricing: undefined }
