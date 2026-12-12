@@ -146,11 +146,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
   private readonly options: ResolvedTreeOptions
   private readonly rootPath: string
   private watcherRootPath: string
-  // Loaded once during `init()`; what the user's `.gitignore` (plus the
-  // always-on `.git` exclusion) says to skip. `null` when the caller
-  // opted out via `respectGitignore: false` or the file isn't readable.
-  // Defaults to a permissive predicate (matches nothing) so any code path
-  // that consults it before `init()` resolves is safe.
+  // Shared by the initial scan and watcher so they apply the same exclusions.
   private ignorePredicate: GitignorePredicate | null = null
   private disposed = false
   private initialEvents: ObservationEvent[] | null = []
@@ -169,7 +165,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     this.map.set(this.rootPath, this.root)
   }
 
-  private shouldIgnorePath(absPath: string): boolean {
+  private shouldIgnorePath(absPath: string, isDirectory = false): boolean {
     const normalized = normalizePath(absPath)
     const relativePath = path.posix.relative(this.rootPath, normalized)
     const isDescendant = relativePath !== '..' && !relativePath.startsWith('../')
@@ -180,16 +176,15 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     ) {
       return true
     }
-    return this.ignorePredicate?.(normalized) ?? false
+    const matchPath =
+      !this.options.respectGitignore && isDirectory && isDescendant && relativePath !== ''
+        ? `${normalized}/`
+        : normalized
+    return this.ignorePredicate?.(matchPath) ?? false
   }
 
   async init(): Promise<void> {
-    // Load `.gitignore` off the event loop before the scan starts — slow
-    // FS reads (network shares, fuse) must not block other main-process
-    // work during construction.
-    if (this.options.respectGitignore) {
-      this.ignorePredicate = await loadGitignorePredicate(this.rootPath)
-    }
+    this.ignorePredicate = await loadGitignorePredicate(this.rootPath, this.options.respectGitignore)
     if (this.options.watchMissingRoot) {
       try {
         await nodeStat(this.rootPath)
@@ -299,6 +294,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
         kind: 'tree',
         root: this.rootPath,
         includeHidden: this.options.includeHidden,
+        respectGitignore: this.options.respectGitignore,
         gitignoreRules: this.ignorePredicate?.rules,
         missingRoot: this.rootMissingAtInit
       }
@@ -338,7 +334,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     // Belt-and-suspenders: chokidar's ignore predicate runs before
     // recursion, but in case of races (a `node_modules` event arrives
     // before chokidar processes the ignore for it), drop it here too.
-    if (this.shouldIgnorePath(evPath)) return
+    if (this.shouldIgnorePath(evPath, ev.kind === 'addDir')) return
 
     if (ev.kind === 'add' || ev.kind === 'addDir') {
       const isDir = ev.kind === 'addDir'
@@ -507,7 +503,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
 
     this.invalidatePendingAdds(oldNorm)
     this.pendingAdds.delete(newNorm)
-    if (this.shouldIgnorePath(newNorm)) {
+    if (this.shouldIgnorePath(newNorm, node.isTreeDir())) {
       this.removeNode(oldNorm, /* emit */ true)
       return true
     }

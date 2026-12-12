@@ -90,6 +90,48 @@ describe.skipIf(tryTestRipgrepPath() === null)('directory tree discovery from ch
     await setImmediate()
   }
 
+  it('keeps an edited pre-existing default-excluded note out of the tree', async () => {
+    const directory = `${root}/build`
+    const note = `${directory}/generated.md`
+    await mkdir(directory)
+    await writeFile(note, 'old')
+    const tree = await start(true)
+    expect(tree.snapshot().children).toEqual({})
+
+    await writeFile(note, 'new')
+    await deliver('change', note)
+    expect(tree.snapshot().children).toEqual({})
+
+    await deliver('addDir', directory)
+    expect(tree.getNode(directory)).toBeNull()
+
+    const visibleDirectory = `${root}/ordinary/BUILD`
+    const visibleNote = `${visibleDirectory}/note.md`
+    await mkdir(visibleDirectory, { recursive: true })
+    await writeFile(visibleNote, 'note')
+    await deliver('change', visibleNote)
+    expect(tree.getNode(visibleNote)?.isTreeFile()).toBe(true)
+  })
+
+  it('removes the old subtree on explicit rename to a default-excluded directory', async () => {
+    const drafts = `${root}/drafts`
+    const note = `${drafts}/note.md`
+    const build = `${root}/build`
+    const movedNote = `${build}/note.md`
+    await mkdir(drafts)
+    await writeFile(note, 'note')
+    const tree = await start(true)
+    expect(tree.getNode(drafts)?.isTreeDir()).toBe(true)
+    expect(tree.getNode(note)?.isTreeFile()).toBe(true)
+
+    await rename(drafts, build)
+    expect(tree.rename(drafts, build)).toBe(true)
+
+    expect(tree.getNode(build)).toBeNull()
+    expect(tree.getNode(movedNote)).toBeNull()
+    expect(events).toContainEqual({ type: 'removed', path: drafts })
+  })
+
   it.each([true, false])('indexes a rebuilt note reported as change (withStats=%s)', async (withStats) => {
     const original = `${root}/A`
     const renamed = `${root}/B`
