@@ -5,6 +5,10 @@ import { application } from '@application'
 import { isLinux, isMac, isWin } from '@main/core/platform'
 import type { NotesRelocationValidationReason } from '@shared/types/notesRelocation'
 
+function getSystemRoots(): string[] {
+  return ['/', '/usr', '/etc', '/system', ...(isLinux ? ['/bin', '/sbin', '/var'] : [])]
+}
+
 export class NotesRelocationValidationError extends Error {
   constructor(
     readonly reason: NotesRelocationValidationReason,
@@ -128,32 +132,7 @@ function assertNotesTargetDirectory(dirPath: string): void {
     invalid('invalid_target', `target is not a directory: ${dirPath}`)
   }
 
-  const physicalPath = normalizeForCompare(resolveExistingAncestor(dirPath).effectivePath)
-  const appDataPath = normalizeForCompare(realPath(application.getPath('sys.appdata')))
-  const filesDir = normalizeForCompare(realPath(application.getPath('feature.files.data')))
-  const defaultNotesDir = normalizeForCompare(realPath(application.getPath('feature.notes.data')))
-
-  if (
-    physicalPath === filesDir ||
-    isPathInside(physicalPath, filesDir) ||
-    physicalPath === defaultNotesDir ||
-    physicalPath === appDataPath ||
-    isPathInside(physicalPath, appDataPath)
-  ) {
-    invalid('invalid_target', `target is a protected directory: ${dirPath}`)
-  }
-
-  const isSystemRoot = isWin
-    ? /^[a-zA-Z]:[\\/]?$/.test(physicalPath)
-    : physicalPath === '/' ||
-      physicalPath === '/usr' ||
-      physicalPath === '/etc' ||
-      physicalPath === '/system' ||
-      (isLinux && (physicalPath === '/bin' || physicalPath === '/sbin' || physicalPath === '/var'))
-
-  if (isSystemRoot) {
-    invalid('invalid_target', `target is a system root directory: ${dirPath}`)
-  }
+  assertUnprotectedDirectory(normalizeForCompare(resolveExistingAncestor(dirPath).effectivePath))
 
   try {
     fs.accessSync(normalizedPath, fs.constants.W_OK)
@@ -162,10 +141,34 @@ function assertNotesTargetDirectory(dirPath: string): void {
   }
 }
 
-export function assertNotesRelocationPaths(sourcePath: string, targetPath: string): void {
-  const sourceReal = normalizeForCompare(realPath(sourcePath))
-  const targetEffective = normalizeForCompare(resolveExistingAncestor(targetPath).effectivePath)
+function assertUnprotectedDirectory(physicalPath: string, source = false): void {
+  const appDataPath = normalizeForCompare(realPath(application.getPath('sys.appdata')))
+  const filesDir = normalizeForCompare(realPath(application.getPath('feature.files.data')))
+  const defaultNotesDir = normalizeForCompare(realPath(application.getPath('feature.notes.data')))
 
+  const isDefaultSource = source && physicalPath === defaultNotesDir
+  if (
+    physicalPath === filesDir ||
+    isPathInside(physicalPath, filesDir) ||
+    physicalPath === appDataPath ||
+    (!isDefaultSource && (physicalPath === defaultNotesDir || isPathInside(physicalPath, appDataPath))) ||
+    (source && [appDataPath, filesDir, defaultNotesDir].some((root) => isPathInside(root, physicalPath)))
+  ) {
+    invalid('invalid_target', `protected directory: ${physicalPath}`)
+  }
+
+  const isSystemRoot = isWin
+    ? /^[a-zA-Z]:[\\/]?$/.test(physicalPath)
+    : getSystemRoots().some(
+        (root) => physicalPath === root || (source && physicalPath === normalizeForCompare(realPath(root)))
+      )
+
+  if (isSystemRoot) {
+    invalid('invalid_target', `system root directory: ${physicalPath}`)
+  }
+}
+
+export function assertNotesRelocationPaths(sourcePath: string, targetPath: string): string {
   if (!fs.existsSync(sourcePath)) {
     invalid('source_missing', `source does not exist: ${sourcePath}`)
   }
@@ -173,11 +176,16 @@ export function assertNotesRelocationPaths(sourcePath: string, targetPath: strin
     invalid('source_not_directory', `source is not a directory: ${sourcePath}`)
   }
   try {
-    fs.accessSync(sourcePath, fs.constants.R_OK)
+    fs.accessSync(sourcePath, fs.constants.R_OK | fs.constants.X_OK)
   } catch {
     invalid('source_missing', `source is not readable: ${sourcePath}`)
   }
 
+  const sourceRealPath = realPath(sourcePath)
+  const sourceReal = normalizeForCompare(sourceRealPath)
+  assertUnprotectedDirectory(sourceReal, true)
+
+  const targetEffective = normalizeForCompare(resolveExistingAncestor(targetPath).effectivePath)
   if (sourceReal === targetEffective) {
     invalid('same_path', `source and target are the same path: ${targetPath}`)
   }
@@ -189,4 +197,5 @@ export function assertNotesRelocationPaths(sourcePath: string, targetPath: strin
   }
 
   assertNotesTargetDirectory(targetPath)
+  return sourceRealPath
 }

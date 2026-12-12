@@ -1,13 +1,34 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { t } from 'i18next'
+import { useSyncExternalStore } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { preferenceService } from '@data/PreferenceService'
+import { migrateNotesDirectoryWithUi } from '@renderer/components/notes/notesDirectoryMigration'
 import { cacheService } from '@renderer/data/CacheService'
-import { addNote, HiddenNoteNameError } from '@renderer/services/NotesService'
+import { notesMigrationLock } from '@renderer/services/notesMigrationLock'
+import * as NotesService from '@renderer/services/NotesService'
+import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 
 import type { NotesEditorLoading } from '../NotesEditor'
+
+vi.mock('@data/PreferenceService', async (importOriginal) => {
+  // Install the preload boundary before the real singleton starts listening.
+  Object.assign(window.api, {
+    preference: {
+      get: vi.fn(async (key: string) => (key === 'feature.notes.path' ? storedNotesPath : undefined)),
+      set: vi.fn(async (_key: string, value: string) => {
+        storedNotesPath = value
+      }),
+      subscribe: vi.fn().mockResolvedValue(undefined),
+      onChanged: vi.fn(() => vi.fn())
+    }
+  })
+  return importOriginal()
+})
 
 const mocks = vi.hoisted(() => {
   const noteNode = {
@@ -68,9 +89,10 @@ const mocks = vi.hoisted(() => {
       showTabStatus: true
     },
     sortTree: vi.fn((nodes) => nodes),
-    t: (key: string) => key,
+    t: (key: string, options?: { path?: string }) => (options?.path ? `${key} ${options.path}` : key),
     toggleShowWorkspace: vi.fn(),
     treeRoot: {},
+    libraries: undefined as Map<string, NotesTreeNode[]> | undefined,
     treeVersion: 0,
     treeIsLoading: false,
     projectedNodes: [noteNode] as NotesTreeNode[],
@@ -230,14 +252,19 @@ vi.mock('@renderer/hooks/useShowWorkspace', () => ({
 }))
 
 vi.mock('@renderer/hooks/useNotesSettings', () => ({
-  useNotesSettings: () => ({
-    settings: mocks.settings,
-    updateSettings: mocks.updateSettings,
-    notesPath: mocks.notesPath,
-    updateNotesPath: mocks.updateNotesPath,
-    sortType: 'sort_a2z',
-    updateSortType: mocks.updateSortType
-  })
+  useNotesSettings: () => {
+    const cachedPath = useSyncExternalStore(subscribeToNotesPath, () =>
+      preferenceService.getCachedValue('feature.notes.path')
+    )
+    return {
+      settings: mocks.settings,
+      updateSettings: mocks.updateSettings,
+      notesPath: mocks.libraries ? (cachedPath ?? '') : mocks.notesPath,
+      updateNotesPath: mocks.updateNotesPath,
+      sortType: 'sort_a2z',
+      updateSortType: mocks.updateSortType
+    }
+  }
 }))
 
 vi.mock('@renderer/hooks/tab', () => ({
@@ -261,14 +288,17 @@ vi.mock('@renderer/hooks/command', () => ({
 }))
 
 vi.mock('@renderer/hooks/useDirectoryTree', () => ({
-  useDirectoryTree: () => ({
-    root: mocks.treeRoot,
-    isLoading: mocks.treeIsLoading,
-    error: null,
-    version: mocks.treeVersion,
-    treeId: 'notes-tree',
-    getNode: mocks.getNode
-  })
+  useDirectoryTree: (rootPath?: string) => {
+    const missing = rootPath && mocks.libraries && !mocks.libraries.has(rootPath)
+    return {
+      root: rootPath && !missing ? (mocks.libraries?.get(rootPath) ?? mocks.treeRoot) : null,
+      isLoading: mocks.treeIsLoading,
+      error: missing ? new Error(`Cannot open ${rootPath}`) : null,
+      version: mocks.treeVersion,
+      treeId: 'notes-tree',
+      getNode: mocks.getNode
+    }
+  }
 }))
 
 vi.mock('@renderer/hooks/useNote', () => ({
@@ -304,18 +334,19 @@ vi.mock('@renderer/hooks/useFileEditSession', () => ({
   })
 }))
 
-vi.mock('@renderer/services/NotesService', async (importOriginal) => ({
-  HiddenNoteNameError: (await importOriginal<{ HiddenNoteNameError: typeof HiddenNoteNameError }>())
-    .HiddenNoteNameError,
-  projectNotesTree: vi.fn(() => mocks.projectedNodes),
-  sortTree: mocks.sortTree,
-  addDir: vi.fn(),
-  addNote: vi.fn(),
-  delNode: vi.fn(),
-  renameNode: mocks.renameEntry,
-  resolveNotesPath: vi.fn(async (path: string) => ({ path, isFallback: false })),
-  uploadNotes: vi.fn()
-}))
+vi.mock('@renderer/services/NotesService', async (importOriginal) => {
+  const original = await importOriginal<typeof NotesService>()
+  return {
+    ...original,
+    projectNotesTree: vi.fn((root) => (mocks.libraries ? root : mocks.projectedNodes)),
+    sortTree: mocks.sortTree,
+    addDir: vi.fn(),
+    addNote: vi.fn(),
+    delNode: vi.fn(),
+    renameNode: mocks.renameEntry,
+    uploadNotes: vi.fn()
+  }
+})
 
 vi.mock('../NotesEditor', async (importOriginal) => {
   const original = await importOriginal<{ NotesEditorLoading: typeof NotesEditorLoading }>()
@@ -389,18 +420,27 @@ vi.mock('../NotesSettings', () => ({
 
 vi.mock('../NotesSidebar', () => ({
   default: ({
+    notesTree,
     onSelectNode,
     onRenameNode,
     onMoveNode,
     onLocateNoteLine
   }: {
-    onSelectNode: (node: typeof mocks.noteNode) => void
+    notesTree: NotesTreeNode[]
+    onSelectNode: (node: NotesTreeNode) => void
     onRenameNode: RenameNote
     onMoveNode: NonNullable<typeof mocks.moveNote>
     onLocateNoteLine: (noteId: string, match: { lineNumber: number; lineContent: string }) => void
   }) => {
     mocks.renameNote = onRenameNode
     mocks.moveNote = onMoveNode
+    if (mocks.libraries) {
+      return notesTree.map((node) => (
+        <button type="button" key={node.id} onClick={() => onSelectNode(node)}>
+          {node.name}
+        </button>
+      ))
+    }
     return (
       <>
         <button type="button" onClick={() => onSelectNode(mocks.noteNode)}>
@@ -446,8 +486,50 @@ async function renderReadyNotesPage() {
   return view
 }
 
-describe('NotesPage print payloads', () => {
-  beforeEach(() => {
+const PICK_DIRECTORY = 'settings.data.notes_relocation.select_title'
+const MIGRATE_DIRECTORY = 'settings.data.notes_relocation.migrate'
+const KEEP_DIRECTORY = 'notes.directory_unavailable_keep'
+const INVALID_DIRECTORY = 'notes.settings.data.invalid_directory'
+const CONFIGURED = '/unavailable'
+const DEFAULT_ROOT = '/notes'
+const REPLACEMENT = '/replacement'
+const subscribeToNotesPath = preferenceService.subscribeChange('feature.notes.path')
+let storedNotesPath: string | undefined
+
+function noteIn(root: string, name: string): NotesTreeNode {
+  const path = `${root}/${name}.md`
+  return { ...mocks.noteNode, id: path, name, externalPath: path, treePath: `/${name}` }
+}
+
+async function setConfiguredPath(path: string | undefined) {
+  mocks.notesPath = path ?? ''
+  if (path === undefined) {
+    storedNotesPath = undefined
+    preferenceService.clearCache()
+  } else {
+    await preferenceService.set('feature.notes.path', path)
+  }
+}
+
+async function setupLibraries(configured: string | undefined) {
+  await setConfiguredPath(configured)
+  mocks.activeFilePath = undefined
+  mocks.showWorkspace = true
+  mocks.libraries = new Map([
+    [DEFAULT_ROOT, [noteIn(DEFAULT_ROOT, 'default library note')]],
+    [REPLACEMENT, [noteIn(REPLACEMENT, 'existing replacement note')]]
+  ])
+  mocks.ipcRequest.mockImplementation(async (route: string, input: string) => {
+    if (route === 'app.get_info') return { notesPath: DEFAULT_ROOT }
+    if (route === 'file.validate_notes_directory') return input !== CONFIGURED && mocks.libraries!.has(input)
+    throw new Error(`Unexpected request: ${route}`)
+  })
+}
+
+const sourceStats = { fileCount: 1, markdownFileCount: 1, folderCount: 0, totalBytes: 8 }
+
+describe('NotesPage', () => {
+  beforeEach(async () => {
     vi.clearAllMocks()
     mocks.finishMutation.mockReset().mockResolvedValue(undefined)
     mocks.prepareMutation.mockReset().mockImplementation(async () => ({ finish: mocks.finishMutation }))
@@ -479,22 +561,357 @@ describe('NotesPage print payloads', () => {
     mocks.treeIsLoading = false
     mocks.projectedNodes = [mocks.noteNode]
     mocks.activeFilePath = '/notes/note.md'
-    mocks.notesPath = '/notes'
+    mocks.libraries = undefined
+    cacheService.deleteShared('notes.directory_root_transition')
+    mocks.updateNotesPath.mockReset().mockImplementation(setConfiguredPath)
+    vi.mocked(popup.confirm).mockReset().mockResolvedValue(true)
 
     Object.assign(window, {
       api: {
+        preference: window.api.preference,
         export: {
           toWord: vi.fn().mockResolvedValue(undefined)
         },
         file: {
           checkFileName: vi.fn().mockResolvedValue({ safeName: 'note' }),
           write: vi.fn().mockResolvedValue(undefined),
-          listDirectory: vi.fn().mockResolvedValue([]),
+          selectFolder: vi.fn().mockResolvedValue(null),
           move: vi.fn().mockResolvedValue(undefined),
           save: vi.fn().mockResolvedValue('/exports/note.md')
         }
       }
     })
+    await setConfiguredPath(DEFAULT_ROOT)
+  })
+
+  it('uses the default library and keeps the original preference when the notice is dismissed', async () => {
+    await setupLibraries(CONFIGURED)
+    const { rerender } = render(<NotesPage />)
+
+    const alert = await screen.findByRole('alert')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(alert).toHaveTextContent(CONFIGURED)
+    expect(alert).toHaveTextContent(`notes.directory_unavailable_fallback ${DEFAULT_ROOT}`)
+    expect(within(alert).getAllByRole('button')).toHaveLength(3)
+    expect(within(alert).getByRole('button', { name: MIGRATE_DIRECTORY })).toBeEnabled()
+    expect(within(alert).getByRole('button', { name: PICK_DIRECTORY })).toBeEnabled()
+    const note = await screen.findByRole('button', { name: 'default library note' })
+    fireEvent.click(note)
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', '/notes/default library note.md')
+
+    fireEvent.click(within(alert).getByRole('button', { name: KEEP_DIRECTORY }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    fireEvent.click(note)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', '/notes/default library note.md')
+    expect(preferenceService.getCachedValue('feature.notes.path')).toBe(CONFIGURED)
+    expect(mocks.updateNotesPath).not.toHaveBeenCalled()
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalledWith('notes.tree_load_failed')
+  })
+
+  it('opens an available configured library without a notice', async () => {
+    await setupLibraries(REPLACEMENT)
+    const { rerender } = render(<NotesPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'existing replacement note' }))
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute(
+      'data-active-node-id',
+      '/replacement/existing replacement note.md'
+    )
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(mocks.updateNotesPath).not.toHaveBeenCalled()
+  })
+
+  it('keeps the open note and selection until a valid replacement is saved', async () => {
+    await setupLibraries(CONFIGURED)
+    const user = userEvent.setup()
+    const pendingSave = Promise.withResolvers<void>()
+    mocks.libraries!.set(CONFIGURED, [noteIn(CONFIGURED, 'source note')])
+    vi.mocked(window.api.file.selectFolder)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('/missing')
+      .mockResolvedValue(REPLACEMENT)
+    vi.mocked(window.api.preference.set).mockClear().mockReturnValueOnce(pendingSave.promise)
+    const { rerender } = render(<NotesPage />)
+    await user.click(await screen.findByRole('button', { name: 'default library note' }))
+    rerender(<NotesPage />)
+    const originalNote = '/notes/default library note.md'
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', originalNote)
+
+    const pick = await screen.findByRole('button', { name: PICK_DIRECTORY })
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await user.click(pick)
+      expect(pick).toBeEnabled()
+      expect(preferenceService.getCachedValue('feature.notes.path')).toBe(CONFIGURED)
+    }
+    expect(toast.error).toHaveBeenCalledWith(INVALID_DIRECTORY)
+    expect(window.api.preference.set).not.toHaveBeenCalled()
+
+    await user.click(pick)
+    await waitFor(() => expect(window.api.preference.set).toHaveBeenCalledWith('feature.notes.path', REPLACEMENT))
+    await act(async () => {})
+    expect(pick).toBeDisabled()
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', originalNote)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-current-content', 'saved content')
+    expect(mocks.activeFilePath).toBe(originalNote)
+    expect(screen.queryByRole('button', { name: 'existing replacement note' })).not.toBeInTheDocument()
+
+    await act(async () => pendingSave.reject(new Error('save failed')))
+    expect(toast.error).toHaveBeenCalledWith('notes.settings.save_failed')
+    expect(pick).toBeEnabled()
+    expect(preferenceService.getCachedValue('feature.notes.path')).toBe(CONFIGURED)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-active-node-id', originalNote)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute('data-current-content', 'saved content')
+    expect(mocks.activeFilePath).toBe(originalNote)
+    expect(mocks.setActiveFilePath).not.toHaveBeenCalledWith(undefined)
+
+    await user.click(pick)
+    fireEvent.click(await screen.findByRole('button', { name: 'existing replacement note' }))
+    rerender(<NotesPage />)
+    expect(screen.getByTestId('notes-editor')).toHaveAttribute(
+      'data-active-node-id',
+      '/replacement/existing replacement note.md'
+    )
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(mocks.libraries!.get(REPLACEMENT)).toEqual([noteIn(REPLACEMENT, 'existing replacement note')])
+    expect(mocks.libraries!.get(CONFIGURED)).toEqual([noteIn(CONFIGURED, 'source note')])
+    expect(cacheService.getShared('notes.directory_root_transition')).toBeUndefined()
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('app.notes_relocation.migrate', expect.anything())
+    expect(window.api.file.write).not.toHaveBeenCalled()
+  })
+
+  it('discards a picker result when main changed the path before the cache was notified', async () => {
+    await setupLibraries(CONFIGURED)
+    const picker = Promise.withResolvers<string>()
+    vi.mocked(window.api.file.selectFolder).mockReturnValue(picker.promise)
+    vi.mocked(window.api.preference.set).mockClear()
+    render(<NotesPage />)
+    const pick = await screen.findByRole('button', { name: PICK_DIRECTORY })
+    fireEvent.click(pick)
+    expect(pick).toBeDisabled()
+
+    storedNotesPath = DEFAULT_ROOT
+    expect(preferenceService.getCachedValue('feature.notes.path')).toBe(CONFIGURED)
+    await act(async () => picker.resolve(REPLACEMENT))
+
+    expect(window.api.preference.set).not.toHaveBeenCalled()
+    expect(storedNotesPath).toBe(DEFAULT_ROOT)
+    expect(preferenceService.getCachedValue('feature.notes.path')).toBe(CONFIGURED)
+    expect(pick).toBeEnabled()
+  })
+
+  it('accepts the default directory explicitly even though it cannot be selected as a custom directory', async () => {
+    await setupLibraries(CONFIGURED)
+    vi.mocked(window.api.file.selectFolder).mockResolvedValue(DEFAULT_ROOT)
+    const { rerender } = render(<NotesPage />)
+
+    const pick = await screen.findByRole('button', { name: PICK_DIRECTORY })
+    await act(async () => fireEvent.click(pick))
+    rerender(<NotesPage />)
+
+    expect(await screen.findByRole('button', { name: 'default library note' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(preferenceService.getCachedValue('feature.notes.path')).toBe(DEFAULT_ROOT)
+  })
+
+  it.each(['configuration change', 'migration lock'])('drops a picker result after a %s', async (change) => {
+    await setupLibraries(CONFIGURED)
+    const picker = Promise.withResolvers<string>()
+    vi.mocked(window.api.file.selectFolder).mockReturnValue(picker.promise)
+    const { rerender } = render(<NotesPage />)
+    const pick = await screen.findByRole('button', { name: PICK_DIRECTORY })
+    fireEvent.click(pick)
+    expect(pick).toBeDisabled()
+
+    if (change === 'configuration change') {
+      await setConfiguredPath(DEFAULT_ROOT)
+      rerender(<NotesPage />)
+    } else {
+      notesMigrationLock.begin()
+    }
+    vi.mocked(window.api.preference.set).mockClear()
+    try {
+      await act(async () => picker.resolve(REPLACEMENT))
+      expect(mocks.updateNotesPath).not.toHaveBeenCalled()
+      expect(window.api.preference.set).not.toHaveBeenCalled()
+      expect(preferenceService.getCachedValue('feature.notes.path')).toBe(
+        change === 'configuration change' ? DEFAULT_ROOT : CONFIGURED
+      )
+    } finally {
+      notesMigrationLock.reset()
+    }
+  })
+
+  it('initializes a loaded empty preference to the default root', async () => {
+    await setupLibraries('')
+    const { rerender } = render(<NotesPage />)
+    await waitFor(() => expect(preferenceService.getCachedValue('feature.notes.path')).toBe(DEFAULT_ROOT))
+    rerender(<NotesPage />)
+    expect(await screen.findByRole('button', { name: 'default library note' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('waits for the stored preference before treating an empty value as first launch', async () => {
+    await setupLibraries(undefined)
+    const { rerender } = render(<NotesPage />)
+    await act(async () => {})
+    expect(screen.queryByRole('button', { name: 'default library note' })).not.toBeInTheDocument()
+    await setConfiguredPath(REPLACEMENT)
+    rerender(<NotesPage />)
+
+    expect(await screen.findByRole('button', { name: 'existing replacement note' })).toBeInTheDocument()
+    expect(preferenceService.getCachedValue('feature.notes.path')).toBe(REPLACEMENT)
+    expect(mocks.updateNotesPath).not.toHaveBeenCalled()
+  })
+
+  it('does not write an old empty read over a path chosen while initialization awaits main', async () => {
+    await setupLibraries('')
+    await preferenceService.ensureFreshSubscription('feature.notes.path')
+    const oldRead = Promise.withResolvers<string>()
+    vi.mocked(window.api.preference.get).mockClear().mockReturnValueOnce(oldRead.promise)
+    const { rerender } = render(<NotesPage />)
+    await waitFor(() => expect(window.api.preference.get).toHaveBeenCalledWith('feature.notes.path'))
+
+    await act(async () => {
+      await setConfiguredPath(REPLACEMENT)
+      rerender(<NotesPage />)
+      oldRead.resolve('')
+    })
+    expect(await screen.findByRole('button', { name: 'existing replacement note' })).toBeInTheDocument()
+    expect(mocks.updateNotesPath).not.toHaveBeenCalled()
+  })
+
+  it('discards an unavailable result that arrives after a newer configured library', async () => {
+    await setupLibraries(CONFIGURED)
+    const oldValidation = Promise.withResolvers<boolean>()
+    const request = mocks.ipcRequest.getMockImplementation()!
+    mocks.ipcRequest.mockImplementation((route: string, input: string) =>
+      route === 'file.validate_notes_directory' && input === CONFIGURED ? oldValidation.promise : request(route, input)
+    )
+    const { rerender } = render(<NotesPage />)
+    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('file.validate_notes_directory', CONFIGURED))
+
+    await setConfiguredPath(REPLACEMENT)
+    rerender(<NotesPage />)
+    await screen.findByRole('button', { name: 'existing replacement note' })
+    await act(async () => oldValidation.resolve(false))
+    expect(screen.getByRole('button', { name: 'existing replacement note' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'default library note' })).not.toBeInTheDocument()
+    expect(mocks.updateNotesPath).not.toHaveBeenCalled()
+  })
+
+  it('shows a tree failure for the actual fallback library', async () => {
+    await setupLibraries(CONFIGURED)
+    mocks.libraries!.delete(DEFAULT_ROOT)
+    render(<NotesPage />)
+
+    await screen.findByRole('alert')
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('notes.tree_load_failed'))
+  })
+
+  it.each(['picker', 'merge', 'confirmation', 'inspect', 'copy', 'success'])(
+    'runs the migration from the configured directory through %s',
+    async (outcome) => {
+      await setupLibraries(CONFIGURED)
+      vi.mocked(window.api.file.selectFolder).mockResolvedValue(outcome === 'picker' ? null : REPLACEMENT)
+
+      const request = mocks.ipcRequest.getMockImplementation()!
+      mocks.ipcRequest.mockImplementation(async (route: string, input: string) => {
+        if (route === 'app.notes_relocation.inspect') {
+          return outcome === 'inspect'
+            ? { valid: false, reason: 'source_missing' }
+            : {
+                valid: true,
+                sourceRealPath: CONFIGURED,
+                source: sourceStats,
+                target: sourceStats,
+                targetHasFiles: true
+              }
+        }
+        if (route === 'app.notes_relocation.migrate') {
+          if (outcome === 'copy') throw new Error('copy failed')
+          mocks.libraries!.get(REPLACEMENT)!.push(noteIn(REPLACEMENT, 'migrated original note'))
+          return { sessionId: 'recovery' }
+        }
+        if (route === 'app.notes_relocation.commit') {
+          expect(preferenceService.getCachedValue('feature.notes.path')).toBe(REPLACEMENT)
+          return
+        }
+        return request(route, input)
+      })
+      vi.mocked(popup.confirm).mockImplementation(async ({ title }) =>
+        title === 'settings.data.notes_relocation.merge.title' ? outcome !== 'merge' : outcome !== 'confirmation'
+      )
+
+      const { rerender } = render(<NotesPage />)
+      const migrate = await screen.findByRole('button', { name: MIGRATE_DIRECTORY })
+      await act(async () => fireEvent.click(migrate))
+      if (outcome === 'confirmation' || outcome === 'copy' || outcome === 'success') {
+        const finalConfirm = vi.mocked(popup.confirm).mock.lastCall?.[0]
+        const confirmation = render(<>{finalConfirm?.content}</>)
+        const from = confirmation.getByText('settings.data.notes_relocation.confirm.from').parentElement!
+        expect(within(from).getByText(CONFIGURED)).toBeInTheDocument()
+        confirmation.unmount()
+      }
+      if (outcome === 'success') {
+        expect(preferenceService.getCachedValue('feature.notes.path')).toBe(REPLACEMENT)
+        expect(mocks.ipcRequest).toHaveBeenCalledWith('app.notes_relocation.commit', { sessionId: 'recovery' })
+        rerender(<NotesPage />)
+        fireEvent.click(await screen.findByRole('button', { name: 'migrated original note' }))
+        rerender(<NotesPage />)
+        expect(screen.getByTestId('notes-editor')).toHaveAttribute(
+          'data-active-node-id',
+          '/replacement/migrated original note.md'
+        )
+      } else {
+        expect(preferenceService.getCachedValue('feature.notes.path')).toBe(CONFIGURED)
+        expect(mocks.updateNotesPath).not.toHaveBeenCalled()
+        expect(migrate).toBeEnabled()
+        expect(mocks.libraries!.get(REPLACEMENT)).toEqual([noteIn(REPLACEMENT, 'existing replacement note')])
+      }
+      if (outcome === 'copy' || outcome === 'success') {
+        expect(mocks.ipcRequest).toHaveBeenCalledWith('app.notes_relocation.migrate', {
+          sourcePath: CONFIGURED,
+          targetPath: REPLACEMENT,
+          merge: true,
+          expectedSourceRealPath: CONFIGURED
+        })
+      } else {
+        expect(mocks.ipcRequest).not.toHaveBeenCalledWith('app.notes_relocation.migrate', expect.anything())
+      }
+    }
+  )
+
+  it('supports the Settings caller migrating from the resolved default directory', async () => {
+    await setupLibraries(CONFIGURED)
+    const request = mocks.ipcRequest.getMockImplementation()!
+    mocks.ipcRequest.mockImplementation(async (route: string, input: string) => {
+      if (route === 'app.notes_relocation.inspect') {
+        return { valid: true, sourceRealPath: DEFAULT_ROOT, source: sourceStats, targetHasFiles: false }
+      }
+      if (route === 'app.notes_relocation.migrate') return { sessionId: 'settings' }
+      if (route === 'app.notes_relocation.commit') return
+      return request(route, input)
+    })
+
+    await migrateNotesDirectoryWithUi({
+      t,
+      sourcePath: DEFAULT_ROOT,
+      configuredNotesPath: CONFIGURED,
+      targetPath: REPLACEMENT,
+      onSuccess: mocks.updateNotesPath
+    })
+
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('app.notes_relocation.migrate', {
+      sourcePath: DEFAULT_ROOT,
+      targetPath: REPLACEMENT,
+      expectedSourceRealPath: DEFAULT_ROOT,
+      merge: false
+    })
+    expect(preferenceService.getCachedValue('feature.notes.path')).toBe(REPLACEMENT)
   })
 
   it.each([
@@ -893,14 +1310,14 @@ describe('NotesPage print payloads', () => {
   it('creates an untitled note from the empty editor using the canonical create flow', async () => {
     mocks.activeFilePath = undefined
     mocks.projectedNodes = []
-    vi.mocked(addNote).mockResolvedValue({ path: '/notes/Untitled Note.md', name: 'Untitled Note' })
+    vi.mocked(NotesService.addNote).mockResolvedValue({ path: '/notes/Untitled Note.md', name: 'Untitled Note' })
 
     render(<NotesPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'notes.new_note' }))
 
     await waitFor(() => {
-      expect(addNote).toHaveBeenCalledWith('notes.untitled_note', '', '/notes')
+      expect(NotesService.addNote).toHaveBeenCalledWith('notes.untitled_note', '', '/notes')
     })
     await waitFor(() => {
       expect(mocks.setActiveFilePath).toHaveBeenCalledWith('/notes/Untitled Note.md')
@@ -1077,7 +1494,7 @@ describe('NotesPage print payloads', () => {
   }
 
   it('explains why the requested title would disappear from Notes', async () => {
-    mocks.renameEntry.mockRejectedValue(new HiddenNoteNameError())
+    mocks.renameEntry.mockRejectedValue(new NotesService.HiddenNoteNameError())
     expect(await rename('.NET')).toEqual({ ok: false, reason: 'failed' })
     expect(toast.error).toHaveBeenCalledWith('notes.rename_hidden_name')
     expect(mocks.rewritePath).not.toHaveBeenCalled()

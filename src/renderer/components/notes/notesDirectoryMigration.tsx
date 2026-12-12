@@ -99,10 +99,14 @@ export async function migrateNotesDirectoryWithUi(options: {
       return
     }
 
-    const resolvedSource = await resolveNotesPath(configuredNotesPath)
-    if (normalizePathValue(resolvedSource.path) !== normalizePathValue(sourcePath)) {
-      showValidationError(t, 'stale_source')
-      return
+    const configured = normalizePathValue(configuredNotesPath)
+    const source = normalizePathValue(sourcePath)
+    if (!configured || source !== configured) {
+      const resolvedSource = await resolveNotesPath(configuredNotesPath)
+      if (normalizePathValue(resolvedSource.path) !== source) {
+        showValidationError(t, 'stale_source')
+        return
+      }
     }
 
     let filesCopied = false
