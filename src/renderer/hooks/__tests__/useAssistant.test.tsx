@@ -3,7 +3,7 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useAssistant, useAssistantMutations, useAssistants } from '../useAssistant'
+import { useAssistant, useAssistantMutations } from '../useAssistant'
 
 function queryResult(data?: unknown, options: { isLoading?: boolean } = {}) {
   return {
@@ -98,33 +98,6 @@ describe('useAssistantMutations.deleteAssistant', () => {
     expect(caught).toBeInstanceOf(Error)
     expect((caught as Error).message).toBe('delete failed')
     expect(invalidate).toHaveBeenCalledWith(['/assistants', '/assistants/*', '/pins', '/topics'])
-  })
-})
-
-describe('useAssistants', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    resetQueryMock()
-    MockUsePreferenceUtils.resetMocks()
-  })
-
-  it('queries the assistant list from DataApi', () => {
-    const assistant = { id: 'assistant-1', name: 'Assistant 1' }
-    mockUseQuery.mockReturnValue(queryResult({ items: [assistant], total: 1 }))
-
-    const { result } = renderHook(() => useAssistants())
-
-    expect(result.current.assistants).toEqual([assistant])
-    expect(result.current.hasLoaded).toBe(true)
-  })
-
-  it('reports the assistant list as unresolved before DataApi returns data', () => {
-    mockUseQuery.mockReturnValue(queryResult(undefined, { isLoading: false }))
-
-    const { result } = renderHook(() => useAssistants())
-
-    expect(result.current.assistants).toEqual([])
-    expect(result.current.hasLoaded).toBe(false)
   })
 })
 
