@@ -273,6 +273,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU belge işlemeyi tamamlayamadı (durum: {{status}}). Sunucuyu kontrol edip yeniden deneyin.",
   "file_processing.errors.open_mineru_unreachable": "Open MinerU bağlantısı kurulamadı. Sunucunun çalıştığını ve adresin doğru olduğunu kontrol edin.",
   "file_processing.errors.pdf_page_limit_exceeded": "Bu PDF, geçerli belge ayrıştırma hizmetinin {{maxPages}} sayfalık sınırını aşıyor. PDF'yi elle bölün, ardından yeniden ekleyin.",
+  "knowledge.reindex.directory_blocked": "Bu klasörde ayrı ayrı eklenmiş belgeler var. Yeniden indekslemeden önce bunları bilgi tabanının kök dizinine taşıyın. Belgeleriniz olduğu yerde duruyor.",
   "knowledge.source.invalid_url": "http:// veya https:// ile başlayan geçerli bir URL girin.",
   "local_agent.configuration_required": "Aracı terminalinde bir model ve API anahtarı yapılandırıp tekrar deneyin.",
   "local_agent.host_required": "{{agent}} için {{host}} kurulu olmalı ve PATH üzerinde bulunmalıdır.",

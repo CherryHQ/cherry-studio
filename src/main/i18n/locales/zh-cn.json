@@ -273,6 +273,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU 未完成文档解析（状态：{{status}}）。请检查服务后重试。",
   "file_processing.errors.open_mineru_unreachable": "无法连接 Open MinerU。请确认服务正在运行且地址正确。",
   "file_processing.errors.pdf_page_limit_exceeded": "该 PDF 超过当前文档解析服务的 {{maxPages}} 页上限，请手动拆分 PDF 后重新添加。",
+  "knowledge.reindex.directory_blocked": "此文件夹包含单独添加的文档。请先将它们移动到知识库根目录，再重新索引。文档仍保留在原位置。",
   "knowledge.source.invalid_url": "请输入以 http:// 或 https:// 开头的有效 URL。",
   "local_agent.configuration_required": "请先在智能体终端中配置模型和 API 密钥，然后重试。",
   "local_agent.host_required": "{{agent}} 需要先安装 {{host}} 并确保其在 PATH 中可用。",

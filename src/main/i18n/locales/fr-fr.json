@@ -273,6 +273,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU n’a pas terminé le traitement du document (état : {{status}}). Vérifiez le serveur, puis réessayez.",
   "file_processing.errors.open_mineru_unreachable": "Impossible de se connecter à Open MinerU. Vérifiez que le serveur fonctionne et que l’adresse est correcte.",
   "file_processing.errors.pdf_page_limit_exceeded": "Ce PDF dépasse la limite de {{maxPages}} pages du service actuel d’analyse de documents. Fractionnez le PDF manuellement, puis ajoutez-le à nouveau.",
+  "knowledge.reindex.directory_blocked": "Ce dossier contient des documents ajoutés individuellement. Déplacez-les à la racine de la base de connaissances avant de les réindexer. Vos documents sont toujours en place.",
   "knowledge.source.invalid_url": "Saisissez une URL valide commençant par http:// ou https://.",
   "local_agent.configuration_required": "Configurez un modèle et une clé API dans le terminal de l’agent, puis réessayez.",
   "local_agent.host_required": "{{agent}} nécessite l'installation de {{host}} et sa disponibilité dans le PATH.",

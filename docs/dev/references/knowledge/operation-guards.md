@@ -202,6 +202,7 @@ reindexItems(baseId, itemIds)
   -> reject unless every selected root source is available
   -> under the base mutation lock:
        reject unless every selected root subtree is completed or failed
+       reject directories with descendants the filesystem scan cannot recreate
        enqueue knowledge.reindex-subtree
          idempotency key = knowledge:${baseId}:${sorted root ids}:reindex
 ```
@@ -222,6 +223,8 @@ The simpler rule is:
 ### Why Reindex Does Not Pre-Mark Items Active
 
 The reindex entrypoint only accepts the durable jobs, one per selected root. It does not set roots to `preparing` or `processing` before enqueueing.
+
+A blocked directory rebuild publishes a short-lived reason for the data-source row without changing the existing index status. The same check runs again inside the job for changes that happen after enqueueing. An accepted retry clears the prior message.
 
 The reindex job owns the destructive and stateful work:
 
@@ -350,7 +353,7 @@ When changing these operations, check the operation-specific failure behavior be
 | --- | --- | --- | --- | --- | --- |
 | `addItems` | Reject | N/A | Conflict strategy | `preparing` / `processing` | Mark unscheduled accepted rows `failed` |
 | `deleteItems` | Allow | Yes | N/A | `deleting` (uncommitted; same transaction as enqueue) | Roll back to the previous status |
-| `reindexItems` | Reject | Yes | Selected root sources available; entire subtree terminal, re-checked under the base lock | None | Throw; no active state was written |
+| `reindexItems` | Reject | Yes | Selected root sources available; entire subtree terminal and directory rebuild safe, checked under the base lock | None | Throw; no active state was written |
 | `enableEmbeddingModel` | Reject | All `completed` leaves | BM25-only base; every root subtree terminal (no source check); no active reindex job; both read under the base lock | Model/dimensions and every `completed` leaf's `processing` in one transaction | Mark that leaf `failed`; schedule the rest; config remains enabled |
 | `listItemChunks` | Reject | N/A | Requested item must be `completed`; container list rejects deleting descendants | N/A | N/A |
 
