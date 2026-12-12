@@ -49,7 +49,8 @@ const DEFAULT_DIRECTORY_LIST_OPTIONS: ResolvedOptions = {
   // `maxEntries` explicitly.
   maxEntries: Number.MAX_SAFE_INTEGER,
   searchPattern: '.',
-  fuzzy: true
+  fuzzy: true,
+  followSymlinks: true
 }
 
 // ─── Scoring constants ─────────────────────────────────────────────────────
@@ -73,6 +74,89 @@ const EXCLUDED_DIRS = new Set([
   'coverage',
   '.cache'
 ])
+
+// Results honor the caller's maxEntries; no pre-ranking truncation so exact
+// matches beyond any enumeration window stay visible (see directory-tree and
+// fuzzy-search contracts).
+
+// Ripgrep exit code 2 with empty stdout is ambiguous: it covers both
+// recoverable link traversal errors (dangling symlink ENOENT, ELOOP cycles)
+// and fatal scan failures (permission denied on root, unreadable dir).
+// Only the link family may degrade to an empty file list — the directory
+// walk still skips dangling links and preserves cycle entries. Anything
+// else must still throw so fatal scans stay visible.
+//
+// The trailing `(os error N)` code is authoritative and is read from the
+// diagnostic message only: a path may itself contain a recoverable phrase
+// (e.g. a directory named `logs from os error 2` or `file system loop`), so
+// matching the whole stderr line would misclassify a permission error
+// (`os error 13`) or a fatal error (`File name too long (os error 63)`) as
+// recoverable. `extractDiagnostic()` isolates the message after the final
+// `: ` separator before any code/phrase check, except for ripgrep's anchored
+// `File system loop found:` cycle format whose embedded link paths may
+// contain `: ` (kept whole — the anchored prefix proves the phrase is a
+// diagnostic, not a pathname). When no trailing code is
+// present, fall back to link-specific phrases and explicitly reject
+// permission diagnostics. Unknown trailing codes also fall back to the phrase
+// check (after rejecting permission diagnostics) so platform ELOOP variants
+// beyond the known list are still tolerated when ripgrep phrases them as link
+// errors.
+const RECOVERABLE_LINK_ERROR_PATTERNS: RegExp[] = [
+  /file system loop/i,
+  /points to an ancestor/i,
+  /no such file or directory/i,
+  /cannot find the (file|path)/i,
+  /too many levels of symbolic links/i
+]
+
+// 2 = ENOENT (dangling link, all platforms), 40 = ELOOP on Linux,
+// 62 = ELOOP ("Too many levels of symbolic links") on macOS/BSD (ripgrep
+// 14.1.1 emits `os error 62` for nested symlink loops on macOS).
+const RECOVERABLE_OS_ERROR_CODES = new Set([2, 40, 62])
+
+function extractTrailingOsErrorCode(line: string): number | null {
+  const match = line.match(/os error (\d+)\)?\s*\.?\s*$/i)
+  return match ? Number(match[1]) : null
+}
+
+// Ripgrep stderr lines embed the offending path (`rg: <path>: <diagnostic>`),
+// so a directory name may itself contain a recoverable phrase (e.g.
+// `./file system loop/...`). Phrase matching must only inspect the trailing
+// diagnostic message, never the path prefix. The one exception is ripgrep's
+// anchored cycle format (`rg: File system loop found: <link> points to an
+// ancestor <target>`): the embedded link/target paths may themselves contain
+// `: ` (e.g. `./sub: x/loop points to an ancestor ./sub: x`), so splitting
+// on the last `: ` would truncate the diagnostic to the ancestor's tail and
+// misclassify the cycle as fatal. Detect that anchored prefix first and keep
+// the whole cycle diagnostic for phrase matching.
+function extractDiagnostic(line: string): string {
+  const trimmed = line.trim()
+  const withoutRgPrefix = trimmed.replace(/^rg:\s*/i, '')
+  if (/^file system loop found\s*:/i.test(withoutRgPrefix)) {
+    return withoutRgPrefix
+  }
+  const separator = trimmed.lastIndexOf(': ')
+  if (separator === -1) return trimmed
+  const diagnostic = trimmed.slice(separator + 2).trim()
+  return diagnostic || trimmed
+}
+
+function isRecoverableLinkError(stderr: string): boolean {
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  if (lines.length === 0) return false
+  return lines.every((line) => {
+    const diagnostic = extractDiagnostic(line)
+    const code = extractTrailingOsErrorCode(diagnostic)
+    if (code !== null && RECOVERABLE_OS_ERROR_CODES.has(code)) {
+      return true
+    }
+    if (/permission denied|access is denied/i.test(diagnostic)) return false
+    return RECOVERABLE_LINK_ERROR_PATTERNS.some((pattern) => pattern.test(diagnostic))
+  })
+}
 
 // `defaultRipgrepGlobArgs()` is the single source of these patterns; both
 // chokidar's `ignored` predicate and the post-scan filter consume the same
@@ -148,6 +232,18 @@ function getUsableRipgrepOutput(result: RipgrepResult): string {
 
   const stderr = result.stderr.trim()
   if (!result.stdout.trim()) {
+    // A top-level dangling link or self-cycle with no eligible regular files
+    // exits 2 with empty stdout under `--follow` (base exits 1). The directory
+    // walk can still skip the dangling link or preserve the cycle entry, so
+    // degrade to an empty file list instead of failing the whole tree load.
+    // Fatal scans (e.g. access-denied with no usable files) still throw.
+    if (isRecoverableLinkError(stderr)) {
+      logger.warn('Ripgrep reported recoverable link errors with no file output; continuing with empty file list', {
+        exitCode: result.exitCode,
+        stderr
+      })
+      return ''
+    }
     throw new Error(`Ripgrep failed with exit code ${result.exitCode}: ${stderr || 'No output available'}`)
   }
 
@@ -163,6 +259,14 @@ function buildRipgrepBaseArgs(options: ResolvedOptions, filenamePattern?: string
   const args: string[] = ['--files']
 
   if (!options.respectGitignore) args.push('--no-ignore')
+
+  if (options.followSymlinks) {
+    // Without `--follow`, `rg --files` never descends into symlinked
+    // directories (including NTFS junctions), so linked content is missing
+    // from the initial scan. Cycle safety comes from `maxDepth` plus the
+    // visited-target set in `searchDirectories` / post-scan classification.
+    args.push('--follow')
+  }
 
   if (options.includeHidden) {
     // ripgrep skips dotfiles by default; opt-in to surface them.
@@ -190,11 +294,27 @@ function buildRipgrepBaseArgs(options: ResolvedOptions, filenamePattern?: string
 async function searchDirectories(
   resolvedPath: string,
   options: ResolvedOptions,
-  currentDepth: number = 0
+  currentDepth: number = 0,
+  visited?: Set<string>
 ): Promise<string[]> {
   if (!options.includeDirectories) return []
   if (!options.recursive && currentDepth > 0) return []
   if (options.maxDepth > 0 && currentDepth >= options.maxDepth) return []
+
+  // Lazily resolve the visited-target set so concurrent top-level callers
+  // (fuzzy files + directories run in `Promise.all`) don't share state.
+  // Entries are resolved (`realpath`) targets — lexical paths can alias the
+  // same target through different links, which is exactly the cycle vector
+  // (`sub/loop -> ..`, `C:\` loops, cross-mount repeats).
+  let seen = visited
+  if (!seen) {
+    seen = new Set<string>()
+    try {
+      seen.add(await fs.promises.realpath(resolvedPath))
+    } catch {
+      seen.add(resolvedPath)
+    }
+  }
 
   const directories: string[] = []
 
@@ -203,19 +323,62 @@ async function searchDirectories(
     const searchPatternLower = options.searchPattern.toLowerCase()
 
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue
       if (!options.includeHidden && entry.name.startsWith('.')) continue
       if (EXCLUDED_DIRS.has(entry.name)) continue
 
       const fullPath = path.join(resolvedPath, entry.name).replace(/\\/g, '/')
+
+      // `Dirent.isDirectory()` is false for a symlink-to-directory (and
+      // platform-dependent for NTFS junctions), so resolve link entries via
+      // `stat` when following is enabled. When disabled, skip links outright.
+      let isDir = entry.isDirectory()
+      if (!isDir) {
+        if (!entry.isSymbolicLink()) continue
+        if (!options.followSymlinks) continue
+        try {
+          const targetStat = await fs.promises.stat(fullPath)
+          if (!targetStat.isDirectory()) continue
+          isDir = true
+        } catch {
+          // Broken symlink — nothing to traverse or classify.
+          continue
+        }
+      } else if (!options.followSymlinks) {
+        // `isDirectory() === true` still needs a link check for the opt-out
+        // path: NTFS junctions may report as directories. A cheap `lstat`
+        // filters genuine links without paying for a full `realpath`.
+        try {
+          if ((await fs.promises.lstat(fullPath)).isSymbolicLink()) continue
+        } catch {
+          continue
+        }
+      }
+      if (!isDir) continue
 
       if (options.searchPattern === '.' || entry.name.toLowerCase().includes(searchPatternLower)) {
         directories.push(fullPath)
       }
 
       if (options.recursive && (options.maxDepth <= 0 || currentDepth < options.maxDepth)) {
-        const subDirs = await searchDirectories(fullPath, options, currentDepth + 1)
-        directories.push(...subDirs)
+        // Cycle guard: resolve the link target; already-seen *ancestors* are
+        // listed (above) but never recursed into. The set tracks the current
+        // ancestry stack (added before descent, removed after) so diamond
+        // links to the same target each show content while true cycles
+        // (`sub/loop -> ..`) terminate.
+        let targetKey = fullPath
+        try {
+          targetKey = await fs.promises.realpath(fullPath)
+        } catch {
+          continue
+        }
+        if (seen.has(targetKey)) continue
+        seen.add(targetKey)
+        try {
+          const subDirs = await searchDirectories(fullPath, options, currentDepth + 1, seen)
+          directories.push(...subDirs)
+        } finally {
+          seen.delete(targetKey)
+        }
       }
     }
   } catch (error) {
@@ -331,10 +494,21 @@ interface ScoredSearchEntry {
 }
 
 function parseRipgrepPaths(output: string, rootPath: string): string[] {
-  return output
-    .split('\n')
-    .filter((line) => line.trim())
-    .map((line) => path.resolve(rootPath, line).replace(/\\/g, '/'))
+  // Deduplicate exact lexical duplicates (cheap, contract-safe: unique results
+  // are preserved). Nested directory aliases can amplify `--follow` output
+  // into tens of thousands of rows; collapsing exact duplicates before
+  // scoring bounds some of that work without dropping eligible candidates
+  // (see directory-tree/fuzzy-search contracts — no pre-ranking truncation).
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const line of output.split('\n')) {
+    if (!line.trim()) continue
+    const resolved = path.resolve(rootPath, line).replace(/\\/g, '/')
+    if (seen.has(resolved)) continue
+    seen.add(resolved)
+    out.push(resolved)
+  }
+  return out
 }
 
 function scoreFuzzyPaths(
@@ -363,7 +537,8 @@ async function searchFuzzyFiles(resolvedPath: string, options: ResolvedOptions):
   if (!options.includeFiles) return []
   const args = ['--no-require-git', ...buildRipgrepBaseArgs(options)]
   const output = getUsableRipgrepOutput(await executeRipgrep(args, resolvedPath))
-  return scoreFuzzyPaths(parseRipgrepPaths(output, resolvedPath), resolvedPath, options.searchPattern, false)
+  const candidatePaths = parseRipgrepPaths(output, resolvedPath)
+  return scoreFuzzyPaths(candidatePaths, resolvedPath, options.searchPattern, false)
 }
 
 async function searchFuzzyDirectories(resolvedPath: string, options: ResolvedOptions): Promise<ScoredSearchEntry[]> {

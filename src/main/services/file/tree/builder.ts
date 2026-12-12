@@ -1,6 +1,6 @@
 /** Directory membership projection maintained from a leased filesystem observation. */
 
-import { stat as nodeStat } from 'node:fs/promises'
+import { lstat as nodeLstat, stat as nodeStat } from 'node:fs/promises'
 import path from 'node:path'
 
 import { loggerService } from '@logger'
@@ -32,6 +32,7 @@ interface ResolvedTreeOptions {
   readonly withStats: boolean
   readonly maxDepth: number
   readonly watchMissingRoot: boolean
+  readonly followSymlinks: boolean
 }
 
 function resolveOptions(options: DirectoryTreeOptions | undefined): ResolvedTreeOptions {
@@ -42,7 +43,8 @@ function resolveOptions(options: DirectoryTreeOptions | undefined): ResolvedTree
     includeHidden: options?.includeHidden ?? false,
     withStats: options?.withStats ?? false,
     maxDepth: options?.maxDepth ?? Number.MAX_SAFE_INTEGER,
-    watchMissingRoot: options?.watchMissingRoot ?? false
+    watchMissingRoot: options?.watchMissingRoot ?? false,
+    followSymlinks: options?.followSymlinks ?? true
   }
 }
 
@@ -230,7 +232,8 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
         respectGitignore: this.options.respectGitignore,
         includeFiles: true,
         includeDirectories: true,
-        maxEntries: Number.MAX_SAFE_INTEGER
+        maxEntries: Number.MAX_SAFE_INTEGER,
+        followSymlinks: this.options.followSymlinks
       })
     } catch (error) {
       if (this.options.watchMissingRoot && (error as NodeJS.ErrnoException).code === 'ENOENT') return
@@ -288,6 +291,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
 
     const watchOptions = {
       recursive: true,
+      followSymlinks: this.options.followSymlinks,
       maxDepth: watcherMaxDepth,
       stabilityThresholdMs: 200,
       // A missing root can appear with children before chokidar attaches to
@@ -342,8 +346,31 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     if (ev.kind === 'add' || ev.kind === 'addDir') {
       const isDir = ev.kind === 'addDir'
       if (!isDir && !passesExtensionFilter(evPath, this.options)) return
+      // Register the pending add before any await so a concurrent `unlink`
+      // invalidates it. Otherwise an `unlink` arriving while `lstat` is in
+      // flight sees no pending add, and the stale `add` inserts afterwards.
       const pending = Symbol()
       this.pendingAdds.set(evPath, pending)
+      // Chokidar's no-follow branch still emits `add` for the link itself
+      // (verified against locked Chokidar 6.0.0). The initial scan skips
+      // symlink entries entirely when `followSymlinks: false`, so filter
+      // live additions the same way to honor the skip contract. `lstat`
+      // (not `stat`) observes the link itself without following it.
+      if (!this.options.followSymlinks) {
+        let isLink = false
+        try {
+          isLink = (await nodeLstat(evPath)).isSymbolicLink()
+        } catch {
+          // Path vanished between event and stat — nothing to insert.
+          if (this.pendingAdds.get(evPath) === pending) this.pendingAdds.delete(evPath)
+          return
+        }
+        if (this.pendingAdds.get(evPath) !== pending) return
+        if (isLink) {
+          this.pendingAdds.delete(evPath)
+          return
+        }
+      }
       const stats = this.options.withStats ? await statQuiet(evPath) : undefined
       if (this.pendingAdds.get(evPath) !== pending) return
       this.pendingAdds.delete(evPath)
