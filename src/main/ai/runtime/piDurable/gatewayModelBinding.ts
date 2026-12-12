@@ -32,6 +32,13 @@ import {
 
 const OBJECT_TRANSPORT_API_KEY = 'cherry-object-transport'
 
+/**
+ * Size that `read` fits file images to before they enter the transcript. Every later turn replays them, so
+ * pi's 4.5 MiB default fills a 32 MiB gateway body in about seven reads. Only `read` applies it: MCP and
+ * computer-use screenshots keep their geometry, because their click coordinates are in captured pixels.
+ */
+export const PI_TOOL_IMAGE_RESIZE = { maxWidth: 2000, maxHeight: 2000, maxBytes: 1.5 * 1024 * 1024 } as const
+
 /** Native Pi protocols target Cherry's internal gateway; Cherry retains provider credentials and billing. */
 export async function createPiGatewayModelBinding(
   input: Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'>,
@@ -112,6 +119,7 @@ export async function createPiGatewayModelBinding(
         contextWindow: resolveAgentContextWindow(model),
         // Durable treats zero as an unknown ceiling when budgeting summaries.
         maxTokens: model.maxOutputTokens ?? 0,
+        inputLimits: { images: { resize: { ...PI_TOOL_IMAGE_RESIZE } } },
         ...(Object.keys(compat).length > 0 ? { compat } : {})
       }
     ],

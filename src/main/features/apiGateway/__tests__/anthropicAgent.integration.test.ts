@@ -39,6 +39,8 @@ import type { ProviderSettings } from '@shared/data/types/provider'
 import type { ApiGatewayService } from '../ApiGatewayService'
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
+import { AGENT_CONTINUATION_TEXT } from '../utils/agentContinuation'
+import { OMITTED_HISTORY_IMAGE_TEXT } from '../utils/imageHistoryBudget'
 
 const mocks = vi.hoisted(() => ({
   internal: true,
@@ -1410,6 +1412,177 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     })
 
     expect(sentBody.system).toMatchObject([{ type: 'text', text: `${billingBlock.text}\n\n${promptBlock.text}` }])
+  })
+
+  describe('request image budget', () => {
+    type SentBlock = { type: string; text?: string; source?: { media_type?: string }; content?: SentBlock[] }
+    const noisePng = (width: number, height: number) =>
+      sharp({
+        create: { width, height, channels: 3, background: '#000', noise: { type: 'gaussian', mean: 128, sigma: 80 } }
+      })
+        .png()
+        .toBuffer()
+    let sentBlocks: SentBlock[] = []
+    let data = ''
+
+    beforeEach(async () => {
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: 'wire::vision-model',
+          providerId: 'wire',
+          modelId: 'vision-model',
+          name: 'vision-model',
+          capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION],
+          supportsStreaming: true,
+          isEnabled: true,
+          orderKey: 'a1',
+          endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+        })
+        .run()
+      mocks.transport.mockImplementation(async (_url, init) => {
+        const messages: Array<{ content: string | SentBlock[] }> = JSON.parse(String(init?.body)).messages
+        sentBlocks = messages
+          .flatMap((message) => (typeof message.content === 'string' ? [] : message.content))
+          .flatMap((block) => [block, ...(block.content ?? [])])
+        return anthropicResponse(false)
+      })
+      // A decodable ~3.7 MiB screenshot, under the 4 MiB re-encode cap: six of them exceed the 20 MiB budget.
+      data = (await noisePng(1000, 1000)).toString('base64')
+      expect(data.length).toBeLessThan(4 * 1024 * 1024)
+      expect(data.length * 6).toBeGreaterThan(20 * 1024 * 1024)
+    })
+
+    const image = () => ({
+      type: 'image' as const,
+      source: { type: 'base64' as const, media_type: 'image/png' as const, data }
+    })
+    const sentImages = () => sentBlocks.filter((block) => block.type === 'image')
+    const placeholders = () => sentBlocks.filter((block) => block.text === OMITTED_HISTORY_IMAGE_TEXT)
+    const send = (history: MessageParam[]) =>
+      request(history, false, { model: 'wire:vision-model', thinking: { type: 'disabled' } })
+
+    it.each([
+      { internal: true, keptImages: 2 },
+      { internal: false, keptImages: 6 }
+    ])('bounds replayed tool images only for internal Agent requests (internal: $internal)', async (scenario) => {
+      mocks.internal = scenario.internal
+      const history: MessageParam[] = [{ role: 'user', content: 'Inspect the screenshots' }]
+      for (let index = 0; index < 6; index++) {
+        const id = `read-${index}`
+        history.push(
+          { role: 'assistant', content: [{ type: 'tool_use', id, name: 'echo', input: { value: index } }] },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [image()] }] }
+        )
+      }
+
+      await send(history)
+
+      expect(sentImages()).toHaveLength(scenario.keptImages)
+      expect(placeholders()).toHaveLength(6 - scenario.keptImages)
+    })
+
+    it.each([
+      { internal: true, mediaType: 'image/jpeg' },
+      { internal: false, mediaType: 'image/png' }
+    ])(
+      're-encodes an oversized current tool image only for internal Agent requests (internal: $internal)',
+      async (scenario) => {
+        mocks.internal = scenario.internal
+        const large = (await noisePng(1300, 1000)).toString('base64')
+        expect(large.length).toBeGreaterThan(4 * 1024 * 1024)
+
+        await send([
+          { role: 'user', content: 'Look at the cover' },
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'view', name: 'echo', input: { value: 1 } }] },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'view',
+                content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: large } }]
+              }
+            ]
+          }
+        ])
+
+        expect(sentImages().map((block) => block.source?.media_type)).toEqual([scenario.mediaType])
+        expect(placeholders()).toHaveLength(0)
+      }
+    )
+
+    it('keeps the current attachments when an assistant text tail gets a synthetic continuation', async () => {
+      await send([
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'Compare these' }, ...Array.from({ length: 6 }, image)]
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'Looking at them now.' }] }
+      ])
+
+      expect(sentImages()).toHaveLength(6)
+      expect(placeholders()).toHaveLength(0)
+      expect(sentBlocks.at(-1)?.text).toBe(AGENT_CONTINUATION_TEXT)
+    })
+
+    it('keeps the newest tool images when Claude Code runtime reminders follow them on a Chat Completions upstream', async () => {
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: 'wire::vision-chat',
+          providerId: 'wire',
+          modelId: 'vision-chat',
+          name: 'vision-chat',
+          capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION],
+          supportsStreaming: true,
+          isEnabled: true,
+          orderKey: 'a2',
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        })
+        .run()
+      let sent: Array<{ role: string; content?: unknown }> = []
+      mocks.transport.mockImplementation(async (_url, init) => {
+        sent = JSON.parse(String(init?.body)).messages
+        return new Response(
+          `data: ${JSON.stringify({
+            id: 'openai-result',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'vision-chat',
+            choices: [{ index: 0, delta: { content: 'Done' }, finish_reason: 'stop' }]
+          })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } }
+        )
+      })
+
+      const response = await processMessage({
+        params: {
+          model: 'wire:vision-chat',
+          max_tokens: 2048,
+          messages: [
+            { role: 'user', content: 'Capture the six screens' },
+            { role: 'assistant', content: [{ type: 'tool_use', id: 'capture', name: 'echo', input: { value: 1 } }] },
+            {
+              role: 'user',
+              content: [{ type: 'tool_result', tool_use_id: 'capture', content: Array.from({ length: 6 }, image) }]
+            },
+            // Claude Code's mid-conversation runtime notice; Chat Completions receives it as a trailing user message.
+            { role: 'system', content: 'MCP server fixture connected.' }
+          ] as MessageParam[],
+          tools: [{ name: 'echo', input_schema: { type: 'object' } }]
+        },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers()
+      })
+
+      expect(response.status).toBe(200)
+      expect(sent.at(-1)).toMatchObject({ role: 'user' })
+      const parts = sent.flatMap((message) => (Array.isArray(message.content) ? (message.content as SentBlock[]) : []))
+      expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(6)
+      expect(parts.filter((part) => part.text === OMITTED_HISTORY_IMAGE_TEXT)).toHaveLength(0)
+    })
   })
 
   it('breaks bound tool pinning when a new visible user message is merged into the tool_result message', async () => {
