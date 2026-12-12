@@ -33,6 +33,16 @@ function loadSystemOcr() {
   return systemOcrModulePromise
 }
 
+// Native OCR bindings report a blank image as a rejection instead of empty
+// text (e.g. `@napi-rs/system-ocr` rejects with "No text recognized" when
+// VisionKit/Media OCR finds no observation). For chat that is a normal
+// outcome, not a failure: normalize it to empty text so the non-vision
+// routing omits the image with a note instead of blocking the turn (#26764).
+function isNoReadableTextError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /no text recognized/i.test(message)
+}
+
 export const systemImageToTextHandler: FileProcessingCapabilityHandler<'image_to_text'> = {
   mode: 'background',
   prepare(file, config, signal) {
@@ -58,16 +68,29 @@ export const systemImageToTextHandler: FileProcessingCapabilityHandler<'image_to
           image = await transcodeToPng(clamped ?? bytes)
         }
 
-        const result = await recognize(
-          image,
-          OcrAccuracy.Accurate,
-          isWin ? context.langs : undefined,
-          executionContext.signal
-        )
+        try {
+          const result = await recognize(
+            image,
+            OcrAccuracy.Accurate,
+            isWin ? context.langs : undefined,
+            executionContext.signal
+          )
 
-        return {
-          kind: 'text',
-          text: result.text
+          return {
+            kind: 'text',
+            text: result.text ?? ''
+          }
+        } catch (error) {
+          if (isNoReadableTextError(error)) {
+            logger.debug('System OCR found no readable text; returning empty text', {
+              filePath: context.file.path
+            })
+            return {
+              kind: 'text',
+              text: ''
+            }
+          }
+          throw error
         }
       }
     }

@@ -152,7 +152,17 @@ function isNative(ext: string, fileType: FileType, ns: NativeFileSupport): boole
  * `{ kind: 'empty' }` when the OCR ran but found nothing readable,
  * `{ kind: 'failed', reason }` when the configured OCR path itself errored.
  * Abort rethrows.
+ *
+ * Some processors report a blank image as a throw instead of empty text
+ * (System OCR "No text recognized", PaddleOCR/Mistral empty-content errors,
+ * local "produced no readable text"). Those are a normal outcome, not a
+ * failure: map them to `empty` so the image is omitted with a note instead
+ * of blocking the turn and every later text-only turn (#26764).
  */
+function isOcrEmptyResultError(reason: string): boolean {
+  return /no text recognized|returned empty (text|markdown) content|produced no readable text/i.test(reason)
+}
+
 async function ocrNonVisionImage(
   entryId: string,
   signal?: AbortSignal
@@ -162,8 +172,13 @@ async function ocrNonVisionImage(
     return text ? { kind: 'text', text } : { kind: 'empty' }
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) throw error
+    const reason = error instanceof Error ? error.message : String(error)
+    if (isOcrEmptyResultError(reason)) {
+      logger.warn('OCR found no readable text for a non-vision model; omitting', { error })
+      return { kind: 'empty' }
+    }
     logger.warn('OCR unavailable or failed for a non-vision model', { error })
-    return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) }
+    return { kind: 'failed', reason }
   }
 }
 

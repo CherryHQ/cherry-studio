@@ -218,6 +218,46 @@ describe('prepareChatMessages — routing', () => {
     expect(resolveMock).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['No text recognized'],
+    ['PaddleOCR image OCR returned empty text content'],
+    ['Mistral OCR returned empty markdown content'],
+    ['Local OCR produced no readable text']
+  ])('omits a blank image that reports "%s" instead of failing (#26764)', async (reason) => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+    ocrMock.mockRejectedValueOnce(new Error(reason))
+
+    const [out] = await run([fileWithEntry('e1', 'blank.png', 'image/png')], NONE)
+    expect(textOf(out.parts)).toEqual([
+      '[image attachment "blank.png" omitted: this model does not accept image input]'
+    ])
+    expect(resolveMock).not.toHaveBeenCalled()
+  })
+
+  it('does not let a historical blank-image OCR throw block a later text-only turn (#26764)', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+    ocrMock.mockRejectedValueOnce(new Error('No text recognized'))
+
+    const past = userMessage([
+      composerText('look at this', 'source-1'),
+      fileWithEntry('e1', 'blank.png', 'image/png', 'source-1')
+    ])
+    const current = userMessage([{ type: 'text', text: 'now answer without images' }])
+    const messages = [past, current] as UIMessage[]
+
+    const out = await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: NONE,
+      isToolCapable: true
+    })
+
+    expect(out).toHaveLength(2)
+    expect(textOf(out[0].parts)).toContain(
+      '[image attachment "blank.png" omitted: this model does not accept image input]'
+    )
+    expect(textOf(out[1].parts)).toEqual(['now answer without images'])
+  })
+
   it('inlines extracted text for office docs', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'docx' })
     extractMock.mockResolvedValueOnce('word body')
