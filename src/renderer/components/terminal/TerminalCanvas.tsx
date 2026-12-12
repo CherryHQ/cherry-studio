@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Textarea } from '@cherrystudio/ui'
@@ -19,8 +19,13 @@ import {
   loadGhosttyKeyboardLayoutMap,
   type GhosttyKeyboardLayoutMap
 } from './keyCodes'
+import {
+  TerminalContextMenu,
+  TerminalDropdownMenu,
+  useTerminalSettings,
+  type TerminalMenuAction
+} from './TerminalContextMenu'
 import { applyTerminalFrame } from './terminalFrames'
-import { useTerminalSettings } from './TerminalSettingsMenu'
 
 type WireAction = InputFor<'terminal.action'>['action']
 type LocalInput<T> = T extends { kind: 'key' | 'paste' } ? Omit<T, 'geometryEpoch'> : T
@@ -42,13 +47,19 @@ export function TerminalCanvas({
   active,
   onResource,
   takeControlOnAttach = false,
-  onAttached
+  onAttached,
+  renderHeader,
+  onClose,
+  closing = false
 }: {
   resource: TerminalResourceState
   active: boolean
   onResource: (state: TerminalResourceState) => void
   takeControlOnAttach?: boolean
   onAttached?: () => void
+  renderHeader?: (controls: ReactNode) => ReactNode
+  onClose: () => void
+  closing?: boolean
 }) {
   const { t } = useTranslation()
   const [settings] = useTerminalSettings()
@@ -61,6 +72,12 @@ export function TerminalCanvas({
   const viewport = useRef<DOMRectReadOnly | null>(null)
   const current = useRef(resource)
   if (resource.id !== current.current.id || resource.revision >= current.current.revision) current.current = resource
+  const closingRef = useRef(closing)
+  closingRef.current = closing
+  const acceptsActions = useCallback(
+    () => !closingRef.current && current.current.cleanup === 'none' && current.current.process.kind === 'running',
+    []
+  )
   const callback = useRef(onResource)
   callback.current = onResource
   const view = useRef<string | null>(null)
@@ -89,6 +106,8 @@ export function TerminalCanvas({
   const [inputValue, setInputValue] = useState('')
   const [focused, setFocused] = useState(false)
   const [controlling, setControlling] = useState(false)
+  const [agentConnected, setAgentConnected] = useState(false)
+  const [controlPending, setControlPending] = useState(false)
   const [viewReady, setViewReady] = useState(false)
   const focus = useRef(false)
   const claim = useRef(false)
@@ -100,6 +119,7 @@ export function TerminalCanvas({
   const resizing = useRef(0)
   const [geometryReady, setGeometryReady] = useState(false)
   const measuredGeometry = useRef('')
+  const confirmedGeometry = useRef('')
 
   const paint = useCallback(() => {
     draw.current = null
@@ -175,10 +195,15 @@ export function TerminalCanvas({
 
   const send = useCallback(
     (intent: Action, operationId: string = crypto.randomUUID()) => {
+      if (!acceptsActions()) return Promise.resolve(false)
       const action: WireAction =
         intent.kind === 'key' || intent.kind === 'paste' ? { ...intent, geometryEpoch: epoch.current } : intent
       const controlChange = action.kind === 'take-control' || action.kind === 'return-control'
-      if (controlChange) controlEpoch.current++
+      if (controlChange) {
+        controlEpoch.current++
+        setGeometryReady(false)
+        setControlPending(true)
+      }
       const viewId = view.current
       const controlRevision = current.current.controlRevision
       if (action.kind === 'key' || action.kind === 'paste') {
@@ -188,6 +213,7 @@ export function TerminalCanvas({
       }
       const bytes = new TextEncoder().encode(JSON.stringify(action)).byteLength
       if (!viewId || queued.current >= 32 || queuedBytes.current + bytes > 128 * 1024) {
+        if (controlChange) setControlPending(false)
         setError(t('terminal.error.input_queue'))
         return Promise.resolve(false)
       }
@@ -196,32 +222,50 @@ export function TerminalCanvas({
       let handled = false
       const work = queue.current
         .then(async () => {
+          if (!acceptsActions()) return
           if (view.current !== viewId) throw new Error(t('terminal.error.view_changed'))
-          const receipt = await ipcApi.request('terminal.action', { viewId, operationId, controlRevision, action })
+          const submitted =
+            action.kind === 'resize'
+              ? { ...action, geometryEpoch: current.current.geometryEpoch ?? epoch.current }
+              : action
+          const receipt = await ipcApi.request('terminal.action', {
+            viewId,
+            operationId,
+            controlRevision,
+            action: submitted
+          })
           if (receipt.kind !== 'resource')
             throw new Error(
               t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })
             )
           if (receipt.resource.revision >= current.current.revision) current.current = receipt.resource
+          callback.current(receipt.resource)
+          if (!acceptsActions()) return
+          if (controlChange) {
+            measuredGeometry.current = ''
+            confirmedGeometry.current = ''
+          }
           if (action.kind === 'take-control') setControlling(true)
           if (action.kind === 'take-control') input.current?.focus()
           if (action.kind === 'return-control') setControlling(false)
-          callback.current(receipt.resource)
-          handled = receipt.inputHandled === true
+          handled = receipt.inputHandled === true || action.kind === 'resize'
           setError(null)
         })
         .catch((cause: unknown) => {
-          setError(cause instanceof Error ? cause.message : String(cause))
+          if (acceptsActions()) setError(cause instanceof Error ? cause.message : String(cause))
         })
         .finally(() => {
-          if (controlChange) controlEpoch.current++
+          if (controlChange) {
+            controlEpoch.current++
+            setControlPending(false)
+          }
           queued.current--
           queuedBytes.current -= bytes
         })
       queue.current = work
       return work.then(() => handled)
     },
-    [t]
+    [t, acceptsActions]
   )
 
   useEffect(() => {
@@ -300,7 +344,12 @@ export function TerminalCanvas({
                   frame.resource.controlRevision >= current.current.controlRevision
                 )
                   setControlling(frame.controlling)
-                setGeometryReady(!resizing.current && frame.geometryEpoch >= (current.current.geometryEpoch ?? 0))
+                setGeometryReady(
+                  !resizing.current &&
+                    measuredGeometry.current.startsWith(`${attached}:`) &&
+                    confirmedGeometry.current === measuredGeometry.current &&
+                    frame.geometryEpoch >= (current.current.geometryEpoch ?? 0)
+                )
                 if (
                   selection.current &&
                   snapshot.current &&
@@ -311,6 +360,7 @@ export function TerminalCanvas({
                 frame.snapshot.dirtyRows.forEach((row) => dirty.current.add(row))
                 if (frame.resource.revision >= current.current.revision) current.current = frame.resource
                 callback.current(frame.resource)
+                setAgentConnected(frame.agentConnected)
                 revision = frame.revision
                 setAccessible(
                   next.rowData
@@ -377,7 +427,7 @@ export function TerminalCanvas({
       }
       force.current = true
       schedule()
-      if (controlling && current.current.control.kind === 'user' && view.current) {
+      if (acceptsActions() && controlling && current.current.control.kind === 'user' && view.current) {
         const cols = Math.max(2, Math.min(256, Math.floor((rect.width - 16) / metrics.current.width)))
         const rows = Math.max(2, Math.min(80, Math.floor((rect.height - 16) / metrics.current.height)))
         const geometry = `${view.current}:${cols}:${rows}:${metrics.current.width}:${metrics.current.height}`
@@ -392,9 +442,13 @@ export function TerminalCanvas({
             cellWidth: metrics.current.width,
             cellHeight: metrics.current.height,
             geometryEpoch: epoch.current
-          }).finally(() => {
-            resizing.current--
           })
+            .then((accepted) => {
+              if (accepted) confirmedGeometry.current = geometry
+            })
+            .finally(() => {
+              resizing.current--
+            })
         }
       }
     }
@@ -417,7 +471,7 @@ export function TerminalCanvas({
       themeObserver.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [active, resource.control.kind, resource.geometryEpoch, controlling, viewReady, schedule, send])
+  }, [active, resource.control.kind, resource.geometryEpoch, controlling, viewReady, schedule, send, acceptsActions])
 
   const point = (event: { clientX: number; clientY: number }) => {
     const rect = root.current!.getBoundingClientRect()
@@ -525,154 +579,181 @@ export function TerminalCanvas({
       .join('')
     void navigator.clipboard.writeText(text).catch((cause: unknown) => setError(String(cause)))
   }
-  const controlled = controlling && resource.control.kind === 'user' && resource.process.kind === 'running'
+  const controlled = acceptsActions() && controlling && resource.control.kind === 'user'
   const canInput = controlled && geometryReady
+  const menuActions: TerminalMenuAction[] = [
+    ...(acceptsActions() && (!controlled || agentConnected)
+      ? [
+          {
+            label: t(controlled ? 'terminal.return_control' : 'terminal.take_control'),
+            disabled: !acceptsActions() || controlPending || takeControlOnAttach,
+            onSelect: () => void send({ kind: controlled ? 'return-control' : 'take-control' })
+          }
+        ]
+      : []),
+    { label: t('terminal.copy'), onSelect: copy },
+    {
+      label: t('terminal.interrupt'),
+      disabled: !canInput,
+      onSelect: () =>
+        void send({
+          kind: 'key',
+          event: {
+            key: ghosttyKeyForEvent({ code: 'KeyC', key: 'c' }),
+            mods: 2,
+            consumedMods: 0,
+            composing: false,
+            unshiftedCodepoint: 99,
+            text: 'c',
+            repeat: false
+          }
+        })
+    },
+    {
+      label: t(resource.cleanup === 'unconfirmed' ? 'terminal.retry_close' : 'terminal.close'),
+      disabled: closing,
+      onSelect: onClose
+    }
+  ]
+  const restoreInputFocus = (event: Event) => {
+    event.preventDefault()
+    if (active) input.current?.focus({ preventScroll: true })
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={resource.process.kind !== 'running'}
-          onClick={() => void send({ kind: controlled ? 'return-control' : 'take-control' })}>
-          {t(controlled ? 'terminal.return_control' : 'terminal.take_control')}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={copy}>
-          {t('terminal.copy')}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!canInput}
-          onClick={() =>
-            void send({
-              kind: 'key',
-              event: {
-                key: ghosttyKeyForEvent({ code: 'KeyC', key: 'c' }),
-                mods: 2,
-                consumedMods: 0,
-                composing: false,
-                unshiftedCodepoint: 99,
-                text: 'c',
-                repeat: false
-              }
-            })
-          }>
-          {t('terminal.interrupt')}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={resource.cleanup === 'confirmed'}
-          onClick={() => void send({ kind: 'stop' })}>
-          {t(resource.cleanup === 'unconfirmed' ? 'terminal.retry_close' : 'terminal.close')}
-        </Button>
-        <span className="ml-auto text-xs text-muted-foreground">
-          {t(controlled ? 'terminal.user_control' : 'terminal.observing')}
-        </span>
-      </div>
+      {renderHeader?.(<TerminalDropdownMenu actions={menuActions} onCloseAutoFocus={restoreInputFocus} />)}
+      {(resource.cleanup === 'unconfirmed' || resource.process.kind === 'lost') && (
+        <div role="alert" className="flex shrink-0 items-center gap-2 px-3 py-2 text-xs text-warning">
+          <span className="flex-1">{t('terminal.cleanup.protected')}</span>
+          <Button size="sm" variant="outline" disabled={closing} onClick={onClose}>
+            {t('terminal.retry_close')}
+          </Button>
+        </div>
+      )}
       {(error || viewError) && (
         <div role="alert" className="px-3 py-2 text-xs text-destructive">
           {error || viewError}
         </div>
       )}
-      <div
-        ref={root}
-        className="relative min-h-0 flex-1 overflow-auto bg-[oklch(from_var(--background)_l_c_h_/_1)] text-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring"
-        style={{ fontFamily: 'var(--code-font-family)' }}
-        onPointerDown={(event) => {
-          event.preventDefault()
-          if ((event.metaKey || event.ctrlKey) && view.current) {
-            const at = point(event)
-            void ipcApi
-              .request('terminal.link', {
-                viewId: view.current,
-                revision: viewRevision.current,
-                geometryEpoch: epoch.current,
-                ...at
-              })
-              .then((url) => {
-                if (url) return ipcApi.request('system.shell.open_external_website', url)
-                return undefined
-              })
-              .catch((cause: unknown) => setError(String(cause)))
-            return
-          }
-          input.current?.focus({ preventScroll: true })
-          event.currentTarget.setPointerCapture(event.pointerId)
-          const at = point(event)
-          selection.current = { start: at, end: at, epoch: epoch.current }
-          mouseReported.current = false
-          schedule()
-          if (canInput && !event.shiftKey && offset.current === 0)
-            void mouse(event, 'press').then((handled) => {
-              mouseReported.current = handled
-              if (handled) {
-                selection.current = null
-                schedule()
-              }
-            })
-        }}
-        onPointerMove={(event) => {
-          if (!event.buttons) return
-          if (mouseReported.current) void mouse(event, 'motion')
-          else if (selection.current) {
-            selection.current.end = point(event)
-            schedule()
-          }
-        }}
-        onPointerUp={(event) => {
-          if (mouseReported.current) void mouse(event, 'release')
-          if (event.currentTarget.hasPointerCapture(event.pointerId))
-            event.currentTarget.releasePointerCapture(event.pointerId)
-        }}>
-        <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 size-full" />
-        <canvas ref={overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 size-full" />
-        <Textarea.Input
-          ref={input}
-          value={inputValue}
-          onValueChange={setInputValue}
-          aria-label={t('terminal.input')}
-          readOnly={!canInput}
-          className="absolute z-10 h-5 min-h-0 w-px resize-none overflow-hidden border-0 bg-transparent p-0 text-transparent caret-transparent opacity-0 shadow-none focus-visible:ring-0"
-          autoCapitalize="off"
-          autoComplete="off"
-          spellCheck={false}
-          onFocus={() => {
-            focus.current = true
-            setFocused(true)
-            schedule()
-          }}
-          onBlur={() => {
-            focus.current = false
-            setFocused(false)
-            schedule()
-          }}
-          onKeyDown={(event) => {
-            if ((event.metaKey || (event.ctrlKey && event.shiftKey)) && event.key.toLowerCase() === 'c') {
-              if (selection.current) {
-                event.preventDefault()
-                copy()
-              }
+      <TerminalContextMenu onCloseAutoFocus={restoreInputFocus} actions={menuActions}>
+        <div
+          ref={root}
+          role="region"
+          aria-label={t('terminal.title')}
+          className={`relative min-h-0 flex-1 ${controlled ? 'overflow-hidden' : 'overflow-auto'} bg-[oklch(from_var(--background)_l_c_h_/_1)] text-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring`}
+          style={{ fontFamily: 'var(--code-font-family)' }}
+          onPointerDown={(event) => {
+            if (event.button === 2) return
+            event.preventDefault()
+            if ((event.metaKey || event.ctrlKey) && view.current) {
+              const at = point(event)
+              void ipcApi
+                .request('terminal.link', {
+                  viewId: view.current,
+                  revision: viewRevision.current,
+                  geometryEpoch: epoch.current,
+                  ...at
+                })
+                .then((url) => {
+                  if (url) return ipcApi.request('system.shell.open_external_website', url)
+                  return undefined
+                })
+                .catch((cause: unknown) => setError(String(cause)))
               return
             }
-            if ((event.metaKey || (event.ctrlKey && event.shiftKey)) && event.key.toLowerCase() === 'v') return
-            if (
-              !canInput ||
-              event.nativeEvent.isComposing ||
-              composing.current ||
-              event.key === 'Dead' ||
-              event.key === 'Process' ||
-              event.keyCode === 229
-            )
-              return
-            if (
-              [...event.key].length === 1 &&
-              !event.ctrlKey &&
-              !event.metaKey &&
-              (!event.altKey || /mac/i.test(navigator.platform))
-            ) {
-              printable.current = {
+            input.current?.focus({ preventScroll: true })
+            event.currentTarget.setPointerCapture(event.pointerId)
+            const at = point(event)
+            selection.current = { start: at, end: at, epoch: epoch.current }
+            mouseReported.current = false
+            schedule()
+            if (canInput && !event.shiftKey && offset.current === 0)
+              void mouse(event, 'press').then((handled) => {
+                mouseReported.current = handled
+                if (handled) {
+                  selection.current = null
+                  schedule()
+                }
+              })
+          }}
+          onPointerMove={(event) => {
+            if (!event.buttons || (event.buttons & 2) !== 0) return
+            if (mouseReported.current) void mouse(event, 'motion')
+            else if (selection.current) {
+              selection.current.end = point(event)
+              schedule()
+            }
+          }}
+          onPointerUp={(event) => {
+            if (event.button === 2) return
+            if (mouseReported.current) void mouse(event, 'release')
+            if (event.currentTarget.hasPointerCapture(event.pointerId))
+              event.currentTarget.releasePointerCapture(event.pointerId)
+          }}>
+          <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 size-full" />
+          <canvas ref={overlay} aria-hidden="true" className="pointer-events-none absolute inset-0 size-full" />
+          <Textarea.Input
+            ref={input}
+            value={inputValue}
+            onValueChange={setInputValue}
+            aria-label={t('terminal.input')}
+            readOnly={!canInput}
+            className="absolute z-10 h-5 min-h-0 w-px resize-none overflow-hidden border-0 bg-transparent p-0 text-transparent caret-transparent opacity-0 shadow-none focus-visible:ring-0"
+            autoCapitalize="off"
+            autoComplete="off"
+            spellCheck={false}
+            onFocus={() => {
+              focus.current = true
+              setFocused(true)
+              schedule()
+            }}
+            onBlur={() => {
+              focus.current = false
+              setFocused(false)
+              schedule()
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) return
+              if ((event.metaKey || (event.ctrlKey && event.shiftKey)) && event.key.toLowerCase() === 'c') {
+                if (selection.current) {
+                  event.preventDefault()
+                  copy()
+                }
+                return
+              }
+              if ((event.metaKey || (event.ctrlKey && event.shiftKey)) && event.key.toLowerCase() === 'v') return
+              if (
+                !canInput ||
+                event.nativeEvent.isComposing ||
+                composing.current ||
+                event.key === 'Dead' ||
+                event.key === 'Process' ||
+                event.keyCode === 229
+              )
+                return
+              if (
+                [...event.key].length === 1 &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                (!event.altKey || /mac/i.test(navigator.platform))
+              ) {
+                printable.current = {
+                  kind: 'key',
+                  event: {
+                    key: ghosttyKeyForEvent(event.nativeEvent),
+                    mods: mods(event),
+                    consumedMods: ghosttyConsumedMods(event.nativeEvent),
+                    composing: false,
+                    unshiftedCodepoint: ghosttyUnshiftedCodepoint(event.nativeEvent, layout.current),
+                    text: event.key,
+                    repeat: event.repeat
+                  }
+                }
+                return
+              }
+              if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(event.key)) return
+              event.preventDefault()
+              void send({
                 kind: 'key',
                 event: {
                   key: ghosttyKeyForEvent(event.nativeEvent),
@@ -680,92 +761,78 @@ export function TerminalCanvas({
                   consumedMods: ghosttyConsumedMods(event.nativeEvent),
                   composing: false,
                   unshiftedCodepoint: ghosttyUnshiftedCodepoint(event.nativeEvent, layout.current),
-                  text: event.key,
+                  text: [...event.key].length === 1 ? event.key : '',
                   repeat: event.repeat
                 }
+              })
+            }}
+            onInput={(event) => {
+              if (composing.current || (event.nativeEvent as InputEvent).isComposing) return
+              const value = event.currentTarget.value
+              event.currentTarget.value = ''
+              setInputValue('')
+              if (suppressInput.current) return
+              const key = printable.current
+              printable.current = null
+              if (canInput && value)
+                void send(
+                  key && key.event.text === value ? { ...key, event: { ...key.event, text: value } } : textKey(value)
+                )
+            }}
+            onPaste={(event) => {
+              event.preventDefault()
+              if (canInput) void send({ kind: 'paste', data: event.clipboardData.getData('text/plain') })
+            }}
+            onCompositionStart={() => {
+              printable.current = null
+              if (canInput && view.current)
+                composing.current = {
+                  viewId: view.current,
+                  controlRevision: current.current.controlRevision,
+                  epoch: epoch.current,
+                  operationId: crypto.randomUUID()
+                }
+            }}
+            onCompositionUpdate={(event) => setComposition(event.data)}
+            onCompositionEnd={(event) => {
+              const commit = composing.current
+              composing.current = null
+              setComposition('')
+              event.currentTarget.value = ''
+              setInputValue('')
+              suppressInput.current = true
+              queueMicrotask(() => {
+                suppressInput.current = false
+              })
+              if (!acceptsActions()) return
+              if (
+                !commit ||
+                !canInput ||
+                commit.viewId !== view.current ||
+                commit.controlRevision !== current.current.controlRevision ||
+                commit.epoch !== epoch.current
+              ) {
+                setError(t('terminal.error.view_changed'))
+                return
               }
-              return
-            }
-            if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(event.key)) return
-            event.preventDefault()
-            void send({
-              kind: 'key',
-              event: {
-                key: ghosttyKeyForEvent(event.nativeEvent),
-                mods: mods(event),
-                consumedMods: ghosttyConsumedMods(event.nativeEvent),
-                composing: false,
-                unshiftedCodepoint: ghosttyUnshiftedCodepoint(event.nativeEvent, layout.current),
-                text: [...event.key].length === 1 ? event.key : '',
-                repeat: event.repeat
-              }
-            })
-          }}
-          onInput={(event) => {
-            if (composing.current || (event.nativeEvent as InputEvent).isComposing) return
-            const value = event.currentTarget.value
-            event.currentTarget.value = ''
-            setInputValue('')
-            if (suppressInput.current) return
-            const key = printable.current
-            printable.current = null
-            if (canInput && value)
-              void send(
-                key && key.event.text === value ? { ...key, event: { ...key.event, text: value } } : textKey(value)
-              )
-          }}
-          onPaste={(event) => {
-            event.preventDefault()
-            if (canInput) void send({ kind: 'paste', data: event.clipboardData.getData('text/plain') })
-          }}
-          onCompositionStart={() => {
-            printable.current = null
-            if (canInput && view.current)
-              composing.current = {
-                viewId: view.current,
-                controlRevision: current.current.controlRevision,
-                epoch: epoch.current,
-                operationId: crypto.randomUUID()
-              }
-          }}
-          onCompositionUpdate={(event) => setComposition(event.data)}
-          onCompositionEnd={(event) => {
-            const commit = composing.current
-            composing.current = null
-            setComposition('')
-            event.currentTarget.value = ''
-            setInputValue('')
-            suppressInput.current = true
-            queueMicrotask(() => {
-              suppressInput.current = false
-            })
-            if (
-              !commit ||
-              !canInput ||
-              commit.viewId !== view.current ||
-              commit.controlRevision !== current.current.controlRevision ||
-              commit.epoch !== epoch.current
-            ) {
-              setError(t('terminal.error.view_changed'))
-              return
-            }
-            if (event.data) void send(textKey(event.data), commit.operationId)
-          }}
-        />
-        {composition && (
-          <span
-            className="pointer-events-none absolute z-20 bg-background text-foreground underline"
-            style={{
-              left: 8 + Math.max(0, snapshot.current?.cursorX ?? 0) * metrics.current.width,
-              top: 8 + Math.max(0, snapshot.current?.cursorY ?? 0) * metrics.current.height
-            }}>
-            {composition}
-          </span>
-        )}
-        <pre className="sr-only" role="log" aria-live={focused ? 'polite' : 'off'} aria-label={t('terminal.output')}>
-          {accessible}
-        </pre>
-      </div>
+              if (event.data) void send(textKey(event.data), commit.operationId)
+            }}
+          />
+          {composition && (
+            <span
+              className="pointer-events-none absolute z-20 bg-background text-foreground underline"
+              style={{
+                left: 8 + Math.max(0, snapshot.current?.cursorX ?? 0) * metrics.current.width,
+                top: 8 + Math.max(0, snapshot.current?.cursorY ?? 0) * metrics.current.height
+              }}>
+              {composition}
+            </span>
+          )}
+          <pre className="sr-only" role="log" aria-live={focused ? 'polite' : 'off'} aria-label={t('terminal.output')}>
+            {accessible}
+          </pre>
+        </div>
+      </TerminalContextMenu>
     </div>
   )
 }
