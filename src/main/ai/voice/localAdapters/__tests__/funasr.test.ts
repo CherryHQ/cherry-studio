@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   download: vi.fn()
 }))
 const transcriptCanary = 'PRIVATE_TRANSCRIPT_CANARY'
+const CANARY_DURATION_SAMPLES = 66_290
 const CANONICAL_WAV_HEADER_BYTES = 44
 const CANONICAL_WAV_BYTE_RATE = 32_000
 const MAX_CANONICAL_WAV_BYTES = 32 * 1024 * 1024
@@ -71,6 +72,50 @@ function canonicalWav(samples: number, channels = 1, fmtSize = 16): Uint8Array {
   audio.set(new TextEncoder().encode('data'), dataOffset)
   view.setUint32(dataOffset + 4, dataSize, true)
   return audio
+}
+
+function makeRiffChunk(tag: string, payload: Buffer, includePad = true): Buffer {
+  const padBytes = includePad ? payload.length % 2 : 0
+  const chunk = Buffer.alloc(8 + payload.length + padBytes)
+  chunk.write(tag, 0, 'ascii')
+  chunk.writeUInt32LE(payload.length, 4)
+  payload.copy(chunk, 8)
+  return chunk
+}
+
+function makeFmtPayload(fmtSize: 16 | 18 | 20 = 16, cbSize = 0): Buffer {
+  const payload = Buffer.alloc(fmtSize)
+  payload.writeUInt16LE(1, 0)
+  payload.writeUInt16LE(1, 2)
+  payload.writeUInt32LE(16_000, 4)
+  payload.writeUInt32LE(CANONICAL_WAV_BYTE_RATE, 8)
+  payload.writeUInt16LE(2, 12)
+  payload.writeUInt16LE(16, 14)
+  if (fmtSize >= 18) payload.writeUInt16LE(cbSize, 16)
+  return payload
+}
+
+function makeNonZeroPcm16(sampleCount: number): Buffer {
+  const pcm = Buffer.alloc(sampleCount * 2)
+  for (let i = 0; i < sampleCount; i++) {
+    pcm.writeInt16LE(((i * 257) % 65536) - 32768, i * 2)
+  }
+  return pcm
+}
+
+function makeWavFromChunks(chunks: Buffer[]): Buffer {
+  const body = Buffer.concat(chunks)
+  const header = Buffer.alloc(12)
+  header.write('RIFF', 0, 'ascii')
+  header.writeUInt32LE(4 + body.length, 4)
+  header.write('WAVE', 8, 'ascii')
+  return Buffer.concat([header, body])
+}
+
+function slicedBufferView(bytes: Buffer): Buffer {
+  const backing = Buffer.alloc(bytes.length + 5, 0xee)
+  bytes.copy(backing, 3)
+  return backing.subarray(3, 3 + bytes.length)
 }
 
 vi.mock('@application', async () => {
@@ -180,6 +225,64 @@ describe('FunASR local adapter', () => {
     expect(await readdir(directory)).toEqual([])
   })
 
+  it.each([16, 18] as const)('removes odd JUNK before data and preserves the %i-byte fmt', async (fmtSize) => {
+    const fmt = makeRiffChunk('fmt ', makeFmtPayload(fmtSize))
+    const data = makeRiffChunk('data', makeNonZeroPcm16(CANARY_DURATION_SAMPLES))
+    const clean = makeWavFromChunks([fmt, data])
+    const input = slicedBufferView(makeWavFromChunks([fmt, makeRiffChunk('JUNK', Buffer.from('abc')), data]))
+    const snapshot = Buffer.from(input)
+    let writtenWav = Buffer.alloc(0)
+    mocks.transcribe.mockImplementation(async (_modelId, source) => {
+      assert(source.kind === 'wav')
+      const { filePath } = source
+      writtenWav = await readFile(filePath)
+      if (POSIX_PERMISSIONS_ENFORCED) {
+        expect((await stat(dirname(filePath))).mode & 0o777).toBe(0o700)
+        expect((await stat(filePath)).mode & 0o777).toBe(0o600)
+      }
+      return { text: transcriptCanary, segments: [] }
+    })
+
+    const result = await createFunAsrTranscriptionModel({}).doGenerate({ audio: input, mediaType: 'audio/wav' })
+
+    expect(Buffer.compare(writtenWav, clean)).toBe(0)
+    expect(Buffer.compare(Buffer.from(input), snapshot)).toBe(0)
+    expect(result).toMatchObject({ text: transcriptCanary, durationInSeconds: 4.143125 })
+    expect(mocks.decode).not.toHaveBeenCalled()
+    expect(mocks.transcribe).toHaveBeenCalledOnce()
+    expect(await readdir(directory)).toEqual([])
+  })
+
+  const fmt = makeRiffChunk('fmt ', makeFmtPayload())
+  const data = makeRiffChunk('data', makeNonZeroPcm16(CANARY_DURATION_SAMPLES))
+
+  it.each([
+    ['no JUNK', [fmt, data]],
+    ['even JUNK before data', [fmt, makeRiffChunk('JUNK', Buffer.from('abcd')), data]],
+    ['odd JUNK after data', [fmt, data, makeRiffChunk('JUNK', Buffer.from('abc'))]]
+  ])('preserves WAV bytes with %s', async (_case, chunks) => {
+    const input = makeWavFromChunks(chunks)
+    let writtenWav = Buffer.alloc(0)
+    mocks.transcribe.mockImplementation(async (_modelId, source) => {
+      assert(source.kind === 'wav')
+      const { filePath } = source
+      writtenWav = await readFile(filePath)
+      if (POSIX_PERMISSIONS_ENFORCED) {
+        expect((await stat(dirname(filePath))).mode & 0o777).toBe(0o700)
+        expect((await stat(filePath)).mode & 0o777).toBe(0o600)
+      }
+      return { text: transcriptCanary, segments: [] }
+    })
+
+    const result = await createFunAsrTranscriptionModel({}).doGenerate({ audio: input, mediaType: 'audio/wav' })
+
+    expect(Buffer.compare(writtenWav, input)).toBe(0)
+    expect(result.durationInSeconds).toBe(4.143125)
+    expect(mocks.decode).not.toHaveBeenCalled()
+    expect(mocks.transcribe).toHaveBeenCalledOnce()
+    expect(await readdir(directory)).toEqual([])
+  })
+
   it.each([
     ['truncated header', () => new Uint8Array(11)],
     ['17-byte fmt chunk', () => canonicalWav(1, 1, 17)],
@@ -217,6 +320,24 @@ describe('FunASR local adapter', () => {
         new DataView(audio.buffer).setUint32(40, 1, true)
         return audio
       }
+    ],
+    [
+      'odd JUNK chunk without padding before data',
+      () =>
+        makeWavFromChunks([
+          fmt,
+          makeRiffChunk('JUNK', Buffer.from('abc'), false),
+          makeRiffChunk('data', makeNonZeroPcm16(1))
+        ])
+    ],
+    [
+      '20-byte fmt chunk after data and even JUNK',
+      () =>
+        makeWavFromChunks([
+          makeRiffChunk('data', makeNonZeroPcm16(1)),
+          makeRiffChunk('JUNK', Buffer.from('abcd')),
+          makeRiffChunk('fmt ', makeFmtPayload(20))
+        ])
     ]
   ])('rejects a WAV with %s before creating scratch', async (_case, makeAudio) => {
     await expect(
