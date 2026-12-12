@@ -47,7 +47,7 @@ export function TerminalSettingsMenu() {
       </Tooltip>
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger inset>
             {t('terminal.settings.cursor_style')}
             <span className="ml-auto pl-4 text-muted-foreground">{t(CURSOR_LABELS[settings.cursorStyle])}</span>
           </DropdownMenuSubTrigger>
