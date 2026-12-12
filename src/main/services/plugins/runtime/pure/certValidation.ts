@@ -24,6 +24,19 @@ export interface ValidatedCustomCa {
 }
 
 const BEGIN_CERT_MARKER = '-----BEGIN CERTIFICATE-----'
+const PEM_CERT_BLOCK_RE = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g
+
+/**
+ * Extracts individual PEM certificate blocks from a certificate file or bundle string.
+ * Rejects files containing zero valid PEM certificate blocks.
+ */
+export function extractPemCertificates(rawText: string): string[] {
+  const matches = rawText.match(PEM_CERT_BLOCK_RE)
+  if (!matches || matches.length === 0) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Custom CA file contains no PEM CERTIFICATE blocks')
+  }
+  return matches.map((block) => block.trim())
+}
 
 /**
  * Parses and validates a single PEM-encoded X.509 certificate for custom CA trust.
