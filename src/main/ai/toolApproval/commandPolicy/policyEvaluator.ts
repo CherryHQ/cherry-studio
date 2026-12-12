@@ -18,6 +18,7 @@ import {
 } from './commandParser'
 import {
   canonicalOption,
+  classifyInterpreterExecution,
   type CommandSemantics,
   discardsGitWorktree,
   executedCommandWords,
@@ -105,6 +106,16 @@ function isOutputOnlyRedirection(redirection: CommandRedirection): boolean {
   return OUTPUT_REDIRECT_OPERATORS.has(redirection.operator) && !/^0+[<>]/.test(redirection.raw.trimStart())
 }
 
+function readsStdinScript(command: CommandSemantics): boolean {
+  if (!INTERPRETERS.has(command.executable) || command.inline) return false
+  return (
+    classifyInterpreterExecution(
+      command.executable,
+      command.args.map(({ value }) => value)
+    )?.kind === 'stdin'
+  )
+}
+
 function appendSource(
   analysis: CommandAnalysis,
   text: string,
@@ -171,12 +182,7 @@ function appendSource(
   for (const heredoc of parsed.heredocs) {
     const resolved = findHeredocConsumer(parsed, heredoc)
     const consumer = resolved && commands.find(({ node }) => node === resolved.node)
-    if (
-      !consumer ||
-      !INTERPRETERS.has(consumer.executable) ||
-      consumer.args.some(({ value }) => value !== undefined && value !== '-' && !value.startsWith('-'))
-    )
-      continue
+    if (!consumer || !readsStdinScript(consumer)) continue
     if (heredoc.owner === consumer.node.range.start) directStdinCommands.add(consumer.node)
     consumer.inline = {
       language: SHELLS.has(consumer.executable)

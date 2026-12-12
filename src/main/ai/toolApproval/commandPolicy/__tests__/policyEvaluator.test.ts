@@ -531,4 +531,36 @@ describe('structured command policy', () => {
       expect.arrayContaining(['privilege-escalation', 'inline-interpreter'])
     )
   })
+
+  it('consumes shell option operands, handles -s before -c, and recognizes zsh --emulate', async () => {
+    expect((await evaluate("bash -o errexit <<< 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("bash --rcfile /dev/null <<< 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await resolveInvocationCommands("bash -o errexit <<< 'echo ok'", 'bash')).complete).toBe(true)
+    expect((await resolveInvocationCommands("bash --unknown-opt <<< 'echo ok'", 'bash')).complete).toBe(false)
+
+    expect((await evaluate("bash -s -c 'echo ok' <<< 'rm file'", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("zsh --emulate sh -c 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("zsh --emulate=sh -c 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("pwsh -NoProfile -Command - <<'EOF'\nrm file\nEOF", 'assistant')).effect).toBe('deny')
+  })
+
+  it('classifies post-terminator stdin markers, Ruby -v continuations, and Perl -v exits', async () => {
+    for (const command of [
+      "python3 -- - <<'EOF'\nprint(1)\nEOF",
+      "node -- - <<'EOF'\nconsole.log(1)\nEOF",
+      "ruby -- - <<'EOF'\nputs 1\nEOF",
+      "perl -- - <<'EOF'\nprint 1\nEOF",
+      "ruby -v -e 'puts 1'",
+      "ruby -v - <<'EOF'\nputs 1\nEOF"
+    ]) {
+      const resolved = await resolveInvocationCommands(command, 'bash')
+      expect(resolved.commands.some((cmd) => Boolean(cmd.inline))).toBe(true)
+      expect((await evaluate(command, 'assistant')).hits.map((hit) => hit.ruleId)).toContain('inline-interpreter')
+    }
+
+    for (const command of ['python3 -- script.py', "ruby -v <<< 'puts 1'", "perl -v -e 'print 1'"]) {
+      const resolved = await resolveInvocationCommands(command, 'bash')
+      expect(resolved.commands.some((cmd) => Boolean(cmd.inline))).toBe(false)
+    }
+  })
 })

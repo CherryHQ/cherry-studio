@@ -24,6 +24,12 @@ export interface CommandSemantics {
   inline?: { language: string; code?: string; word: CommandWord }
 }
 
+export type InterpreterExecutionMode =
+  | { kind: 'inline'; language: string; code: string | undefined; wordIndex: number; encoded?: boolean }
+  | { kind: 'stdin'; language: string }
+  | { kind: 'file'; language: string }
+  | { kind: 'ambiguous'; language: string }
+
 const WRAPPERS: Readonly<Record<string, readonly string[]>> = {
   sudo: [
     '-u',
@@ -545,7 +551,6 @@ export function interpretCommand(node: ExecutableCommand): CommandSemantics | un
     result.incomplete = true
   const executable = result.executable
   const args = result.args
-  const shells = ['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash']
   if (executable === 'eval' || (node.dialect === 'powershell' && ['invoke-expression', 'iex'].includes(executable))) {
     const code = args.filter(({ value }) => value?.toLowerCase() !== '-command')
     const word = code[0]
@@ -560,25 +565,30 @@ export function interpretCommand(node: ExecutableCommand): CommandSemantics | un
   }
   let scriptIndex = -1
   let language = executable
-  if (shells.includes(executable)) {
-    scriptIndex = args.findIndex(({ value }) => value !== undefined && /^-[a-z]*c[a-z]*$/.test(value)) + 1
-    if (scriptIndex > 0) language = 'bash'
-  } else if (['powershell', 'pwsh'].includes(executable)) {
-    scriptIndex =
-      args.findIndex(({ value }) =>
-        ['-command', '-c', '-encodedcommand', '-enc', '-ec'].includes(value?.toLowerCase() ?? '')
-      ) + 1
-    language = 'powershell'
-  } else if (
-    ['node', 'nodejs', 'python', 'python3', 'py', 'ruby', 'perl', 'osascript', 'deno', 'bun'].includes(executable)
-  ) {
-    const codeOptions = ['-c', '-e', '--eval', '-p', '--print']
+  const classified = classifyInterpreterExecution(
+    executable,
+    args.map(({ value }) => value)
+  )
+  if (classified) {
+    if (classified.kind === 'inline') {
+      const word = args[classified.wordIndex]
+      let code = classified.code
+      if (classified.encoded && code !== undefined) {
+        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(code)) result.incomplete = true
+        else code = Buffer.from(code, 'base64').toString('utf16le')
+      }
+      result.inline = { language: classified.language, code, word }
+      if (code === undefined) result.incomplete = true
+    } else if (classified.kind === 'ambiguous') {
+      result.incomplete = true
+    }
+  } else if (['osascript', 'deno', 'bun'].includes(executable)) {
+    const codeOptions = ['-e', '--eval', '-p', '--print']
     scriptIndex = args.findIndex(({ value }) => codeOptions.includes(value ?? '')) + 1
     const evalWord = args.find(({ value }) => value !== undefined && /^--(?:eval|print)=/.test(value))
     if (!scriptIndex && evalWord)
       result.inline = { language, code: evalWord.value!.replace(/^[^=]*=/, ''), word: evalWord }
-    // Short-option grammar differs per interpreter, so `-c'code'` or `-pe` is not decoded.
-    if (args.some(({ value }) => value !== undefined && !codeOptions.includes(value) && /^-[A-Za-z]*[cep]/.test(value)))
+    if (args.some(({ value }) => value !== undefined && !codeOptions.includes(value) && /^-[A-Za-z]*[ep]/.test(value)))
       result.incomplete = true
   } else if (executable === 'fish') {
     scriptIndex = args.findIndex(({ value }) => value === '-c' || value === '--command') + 1
@@ -591,15 +601,7 @@ export function interpretCommand(node: ExecutableCommand): CommandSemantics | un
     const word = args[scriptIndex]
     if (!word) result.incomplete = true
     else {
-      let code = word.value
-      if (
-        language === 'powershell' &&
-        ['-encodedcommand', '-enc', '-ec'].includes(args[scriptIndex - 1].value?.toLowerCase() ?? '') &&
-        code !== undefined
-      ) {
-        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(code)) result.incomplete = true
-        else code = Buffer.from(code, 'base64').toString('utf16le')
-      }
+      const code = word.value
       result.inline = { language, code, word }
       if (code === undefined || language === 'cmd') result.incomplete = true
     }
@@ -641,6 +643,287 @@ export function discardsGitWorktree(command: CommandSemantics): boolean {
     command.args.some(({ value }) => value === '--') ||
     command.operands.some((value) => value === '.')
   )
+}
+
+const flagSet = (items: string) => new Set(items.split(' '))
+const POSIX_SHELLS = flagSet('sh bash zsh dash ksh ash')
+const PYTHON_EXES = flagSet('python python3 py')
+const NODE_EXES = flagSet('node nodejs')
+const PS_EXES = flagSet('powershell pwsh')
+const SHELL_BOOL_SHORT = flagSet('a b e f h i k l m n p r s t u v x B C E H P T D')
+const SHELL_VALUE_SHORT = flagSet('o O')
+const SHELL_BOOL_LONG = flagSet(
+  '--norc --noprofile --posix --restricted --login --interactive --verbose --debugger --noediting --dump-strings'
+)
+const SHELL_NOOP_LONG = flagSet('--help --version')
+const SHELL_VALUE_LONG = flagSet('--rcfile --init-file')
+const PY_BOOL_SHORT = flagSet('b B d E i I O P q R s S u v x')
+const PY_NOOP_SHORT = flagSet('h V ?')
+const PY_NOOP_LONG = flagSet('--help --help-env --help-xoptions --help-all --version')
+const PY_VALUE_SHORT = flagSet('W X')
+const NODE_NOOP = flagSet('-v --version -h --help')
+const NODE_BOOL = flagSet(
+  '-i --interactive --no-deprecation --throw-deprecation --trace-deprecation --trace-warnings --no-warnings --experimental-modules --experimental-wasm-modules --experimental-vm-modules --experimental-specifier-resolution --preserve-symlinks --preserve-symlinks-main --enable-source-maps --no-addons --frozen-intrinsics --disallow-code-generation-from-strings --abort-on-uncaught-exception --zero-fill-buffers --pending-deprecation --watch --experimental-strip-types --no-experimental-strip-types'
+)
+const NODE_VALUE = flagSet(
+  '-r --require --import --loader --experimental-loader --conditions -C --input-type --env-file --env-file-if-exists --inspect --inspect-brk --inspect-port --max-old-space-size --heapsnapshot-signal --diagnostic-dir --redirect-warnings --title --use-openssl-ca --use-bundled-ca --tls-cipher-list -u --icu-data-dir'
+)
+const PS_BOOL = flagSet(
+  '-nologo -nol -noexit -noe -noprofile -nop -noninteractive -noni -sta -mta -login -l -commandwithargs -cwa'
+)
+const PS_NOOP = flagSet('-help -h -?')
+const PS_VALUE = flagSet(
+  '-executionpolicy -ep -ex -inputformat -if -outputformat -of -configurationname -config -custompipename -workingdirectory -wd -windowstyle -w -settingsfile -version -v -sshservermode -sshs'
+)
+const RUBY_BOOL_SHORT = flagSet('w d n p a l s c S U')
+const RUBY_VALUE_SHORT = flagSet('I r C E K F W')
+const PERL_BOOL_SHORT = flagSet('w W n p a l s c S T t u U X')
+const PERL_VALUE_SHORT = flagSet('I M m C F')
+
+function classifyOperandAfterTerminator(
+  language: string,
+  operand: string | undefined,
+  hasNext: boolean,
+  defaultStdin = true
+): InterpreterExecutionMode {
+  if (!hasNext) return { kind: defaultStdin ? 'stdin' : 'file', language }
+  if (operand === '-') return { kind: 'stdin', language }
+  if (operand === undefined) return { kind: 'ambiguous', language }
+  return { kind: 'file', language }
+}
+
+function classifyShellExecution(executable: string, args: readonly (string | undefined)[]): InterpreterExecutionMode {
+  let readStdin = false
+  let inlineFlag = false
+  let index = 0
+  while (index < args.length) {
+    const arg = args[index]
+    if (arg === undefined) {
+      if (inlineFlag) break
+      return { kind: 'ambiguous', language: 'bash' }
+    }
+    if (arg === '--') {
+      index++
+      break
+    }
+    if (arg === '-') {
+      if (inlineFlag) {
+        index++
+        break
+      }
+      return { kind: 'stdin', language: 'bash' }
+    }
+    if (arg.startsWith('--')) {
+      const [option, attached] = arg.split(/=(.*)/s)
+      if (SHELL_NOOP_LONG.has(option)) return { kind: 'file', language: 'bash' }
+      if (SHELL_BOOL_LONG.has(option) && attached === undefined) {
+        index++
+        continue
+      }
+      if (SHELL_VALUE_LONG.has(option) || (executable === 'zsh' && option === '--emulate')) {
+        if (attached === undefined && args[++index] === undefined) return { kind: 'ambiguous', language: 'bash' }
+        index++
+        continue
+      }
+      return { kind: 'ambiguous', language: 'bash' }
+    }
+    if ((arg.startsWith('-') || arg.startsWith('+')) && arg.length > 1) {
+      let valueCount = 0
+      for (let offset = 1; offset < arg.length; offset++) {
+        const ch = arg[offset]
+        if (ch === 'c' && arg.startsWith('-')) inlineFlag = true
+        else if (ch === 's' && arg.startsWith('-')) readStdin = true
+        else if (SHELL_VALUE_SHORT.has(ch)) valueCount++
+        else if (!SHELL_BOOL_SHORT.has(ch) && ch !== 's') return { kind: 'ambiguous', language: 'bash' }
+      }
+      for (let count = 0; count < valueCount; count++) {
+        if (args[++index] === undefined) return { kind: 'ambiguous', language: 'bash' }
+      }
+      index++
+      continue
+    }
+    break
+  }
+  if (inlineFlag) {
+    return index >= args.length
+      ? { kind: 'ambiguous', language: 'bash' }
+      : { kind: 'inline', language: 'bash', code: args[index], wordIndex: index }
+  }
+  return readStdin || index >= args.length ? { kind: 'stdin', language: 'bash' } : { kind: 'file', language: 'bash' }
+}
+
+function classifyPythonExecution(language: string, args: readonly (string | undefined)[]): InterpreterExecutionMode {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (arg === undefined) return { kind: 'ambiguous', language }
+    if (arg === '-') return { kind: 'stdin', language }
+    if (arg === '--') return classifyOperandAfterTerminator(language, args[index + 1], index + 1 < args.length)
+    if (arg.startsWith('--')) {
+      const [option, attached] = arg.split(/=(.*)/s)
+      if (PY_NOOP_LONG.has(option)) return { kind: 'file', language }
+      if (option === '--check-hash-based-pycs') {
+        if (attached === undefined && args[++index] === undefined) return { kind: 'ambiguous', language }
+        continue
+      }
+      return { kind: 'ambiguous', language }
+    }
+    if (arg.startsWith('-') && arg.length > 1) {
+      for (let offset = 1; offset < arg.length; offset++) {
+        const ch = arg[offset]
+        if (ch === 'c') {
+          if (offset + 1 < arg.length)
+            return { kind: 'inline', language, code: arg.slice(offset + 1), wordIndex: index }
+          return index + 1 >= args.length
+            ? { kind: 'ambiguous', language }
+            : { kind: 'inline', language, code: args[index + 1], wordIndex: index + 1 }
+        }
+        if (ch === 'm') {
+          if (offset + 1 < arg.length) return { kind: 'file', language }
+          return args[index + 1] === undefined ? { kind: 'ambiguous', language } : { kind: 'file', language }
+        }
+        if (PY_VALUE_SHORT.has(ch)) {
+          if (offset + 1 >= arg.length && args[++index] === undefined) return { kind: 'ambiguous', language }
+          break
+        }
+        if (PY_NOOP_SHORT.has(ch)) return { kind: 'file', language }
+        if (!PY_BOOL_SHORT.has(ch)) return { kind: 'ambiguous', language }
+      }
+      continue
+    }
+    return { kind: 'file', language }
+  }
+  return { kind: 'stdin', language }
+}
+
+function classifyNodeExecution(language: string, args: readonly (string | undefined)[]): InterpreterExecutionMode {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (arg === undefined) return { kind: 'ambiguous', language }
+    if (arg === '-') return { kind: 'stdin', language }
+    if (arg === '--') return classifyOperandAfterTerminator(language, args[index + 1], index + 1 < args.length)
+    if (arg.startsWith('-')) {
+      const [option, attached] = arg.split(/=(.*)/s)
+      if (NODE_NOOP.has(option)) return { kind: 'file', language }
+      if (option === '--eval' || option === '--print') {
+        if (attached !== undefined) return { kind: 'inline', language, code: attached, wordIndex: index }
+        return index + 1 >= args.length
+          ? { kind: 'ambiguous', language }
+          : { kind: 'inline', language, code: args[index + 1], wordIndex: index + 1 }
+      }
+      if (!option.startsWith('--') && /^-[ceip]*[ep][ceip]*$/.test(option)) {
+        return index + 1 >= args.length
+          ? { kind: 'ambiguous', language }
+          : { kind: 'inline', language, code: args[index + 1], wordIndex: index + 1 }
+      }
+      if (NODE_VALUE.has(option)) {
+        if (attached === undefined && args[++index] === undefined) return { kind: 'ambiguous', language }
+        continue
+      }
+      if (NODE_BOOL.has(option) && attached === undefined) continue
+      return { kind: 'ambiguous', language }
+    }
+    return { kind: 'file', language }
+  }
+  return { kind: 'stdin', language }
+}
+
+function classifyPowerShellExecution(args: readonly (string | undefined)[]): InterpreterExecutionMode {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (arg === undefined) return { kind: 'ambiguous', language: 'powershell' }
+    if (arg === '-') return { kind: 'stdin', language: 'powershell' }
+    if (arg.startsWith('-')) {
+      const lower = arg.toLowerCase()
+      if (PS_NOOP.has(lower)) return { kind: 'file', language: 'powershell' }
+      if (lower === '-encodedcommand' || lower === '-enc' || lower === '-ec') {
+        return index + 1 >= args.length
+          ? { kind: 'ambiguous', language: 'powershell' }
+          : { kind: 'inline', language: 'powershell', code: args[index + 1], wordIndex: index + 1, encoded: true }
+      }
+      if (lower === '-command' || lower === '-c') {
+        if (index + 1 >= args.length) return { kind: 'ambiguous', language: 'powershell' }
+        return args[index + 1] === '-'
+          ? { kind: 'stdin', language: 'powershell' }
+          : { kind: 'inline', language: 'powershell', code: args[index + 1], wordIndex: index + 1 }
+      }
+      if (lower === '-file' || lower === '-f') {
+        if (args[index + 1] === undefined) return { kind: 'ambiguous', language: 'powershell' }
+        return args[index + 1] === '-'
+          ? { kind: 'stdin', language: 'powershell' }
+          : { kind: 'file', language: 'powershell' }
+      }
+      if (PS_VALUE.has(lower)) {
+        if ((lower === '-version' || lower === '-v') && index + 1 >= args.length)
+          return { kind: 'file', language: 'powershell' }
+        if (args[++index] === undefined) return { kind: 'ambiguous', language: 'powershell' }
+        continue
+      }
+      if (PS_BOOL.has(lower)) continue
+      return { kind: 'ambiguous', language: 'powershell' }
+    }
+    return { kind: 'file', language: 'powershell' }
+  }
+  return { kind: 'stdin', language: 'powershell' }
+}
+
+function classifyRubyOrPerlExecution(
+  language: 'ruby' | 'perl',
+  args: readonly (string | undefined)[]
+): InterpreterExecutionMode {
+  const boolFlags = language === 'ruby' ? RUBY_BOOL_SHORT : PERL_BOOL_SHORT
+  const valueFlags = language === 'ruby' ? RUBY_VALUE_SHORT : PERL_VALUE_SHORT
+  let sawRubyVersion = false
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (arg === undefined) return { kind: 'ambiguous', language }
+    if (arg === '-') return { kind: 'stdin', language }
+    if (arg === '--')
+      return classifyOperandAfterTerminator(language, args[index + 1], index + 1 < args.length, !sawRubyVersion)
+    if (arg.startsWith('--')) {
+      if (arg === '--version' || arg === '--help') return { kind: 'file', language }
+      if (language === 'ruby' && (arg === '--disable-gems' || arg === '--verbose')) continue
+      return { kind: 'ambiguous', language }
+    }
+    if (arg.startsWith('-') && arg.length > 1) {
+      for (let offset = 1; offset < arg.length; offset++) {
+        const ch = arg[offset]
+        if (ch === 'e' || (language === 'perl' && ch === 'E')) {
+          if (offset + 1 < arg.length)
+            return { kind: 'inline', language, code: arg.slice(offset + 1), wordIndex: index }
+          return index + 1 >= args.length
+            ? { kind: 'ambiguous', language }
+            : { kind: 'inline', language, code: args[index + 1], wordIndex: index + 1 }
+        }
+        if (ch === 'v') {
+          if (language === 'perl') return { kind: 'file', language }
+          sawRubyVersion = true
+          continue
+        }
+        if (ch === 'V' || ch === 'h') return { kind: 'file', language }
+        if (valueFlags.has(ch)) {
+          if (offset + 1 >= arg.length && args[++index] === undefined) return { kind: 'ambiguous', language }
+          break
+        }
+        if (!boolFlags.has(ch)) return { kind: 'ambiguous', language }
+      }
+      continue
+    }
+    return { kind: 'file', language }
+  }
+  return sawRubyVersion ? { kind: 'file', language } : { kind: 'stdin', language }
+}
+
+/** Shared execution-mode classification for shells and scripting interpreters. */
+export function classifyInterpreterExecution(
+  executable: string,
+  args: readonly (string | undefined)[]
+): InterpreterExecutionMode | undefined {
+  if (POSIX_SHELLS.has(executable)) return classifyShellExecution(executable, args)
+  if (PYTHON_EXES.has(executable)) return classifyPythonExecution(executable, args)
+  if (NODE_EXES.has(executable)) return classifyNodeExecution(executable, args)
+  if (PS_EXES.has(executable)) return classifyPowerShellExecution(args)
+  if (executable === 'ruby' || executable === 'perl') return classifyRubyOrPerlExecution(executable, args)
+  return undefined
 }
 
 function commandPipelines(node: { pipeline: string; pipelines?: readonly string[] }): readonly string[] {

@@ -389,4 +389,19 @@ describe('detectBuiltinDestructiveCommand scripts', () => {
       'permanent file deletion'
     )
   })
+
+  it('uses shared interpreter mode classification for -s before -c, zsh --emulate, -- -, and pwsh -Command -', () => {
+    expect(detectBuiltinDestructiveCommand("bash -s -c 'echo ok' <<'EOF'\nrm -rf /tmp/victim\nEOF")).toBeUndefined()
+    expect(detectBuiltinDestructiveCommand("zsh --emulate sh -c 'rm -rf /tmp/victim'")).toBe('permanent file deletion')
+    expect(detectBuiltinDestructiveCommand("zsh --emulate=sh -c 'rm -rf /tmp/victim'")).toBe('permanent file deletion')
+    expect(detectBuiltinDestructiveCommand("python3 -- - <<'EOF'\nimport os; os.remove('victim')\nEOF")).toBe(
+      'scripted permanent file deletion'
+    )
+    expect(detectBuiltinDestructiveCommand("node -- - <<'EOF'\nrequire('fs').unlinkSync('victim')\nEOF")).toBe(
+      'scripted permanent file deletion'
+    )
+    expect(detectBuiltinDestructiveCommand("pwsh -NoProfile -Command - <<'EOF'\nRemove-Item victim\nEOF")).toBe(
+      'permanent Windows file deletion'
+    )
+  })
 })
