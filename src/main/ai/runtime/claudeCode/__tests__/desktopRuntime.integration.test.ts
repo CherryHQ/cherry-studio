@@ -17,6 +17,7 @@ import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { isToolUIPart } from 'ai'
 import { eq, sql } from 'drizzle-orm'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -55,6 +56,7 @@ import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/cla
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { AiStreamManager, type StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -74,6 +76,7 @@ import { buildMcpToolMetadata } from '../mcpCatalog'
 import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SettingsBuilder from '../settingsBuilder'
+import type { ToolApprovalEmitterHolder } from '../types'
 
 // Live tests start the CLI with its sandbox on; Linux CI jobs that install its dependencies set this flag.
 const hostCanSandbox = isMac || process.env.AGENT_SANDBOX_LINUX_TESTS === '1'
@@ -1065,6 +1068,127 @@ it('settles an interactive Main reply and opens a bottom row when its background
   ])
   expect(replyTexts(test.sessionId, reply.id)).toEqual(['Build started'])
   expect(replyTexts(test.sessionId, wake)).toEqual(['Build finished'])
+}, 30000)
+
+it('asks for a background child approval after its reply settled, naming the child as a background task', async () => {
+  const holder: ToolApprovalEmitterHolder = {}
+  let sessionId = ''
+  const test = await desktop({
+    tools: ['Agent', 'Bash'],
+    allowedTools: ['Agent'],
+    agents: { probe: { description: 'Adapter child', prompt: 'Run the command.', tools: ['Bash'], model: 'inherit' } },
+    canUseTool: (toolName, input, opts) =>
+      new Promise((resolve) => {
+        const approvalId = randomUUID()
+        toolApprovalRegistry.register({
+          approvalId,
+          sessionId,
+          toolCallId: opts.toolUseID,
+          toolName,
+          originalInput: input,
+          presentation: 'message',
+          signal: opts.signal,
+          resolve: (decision) =>
+            resolve(
+              decision.approved ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'Denied' }
+            )
+        })
+        const parentToolCallId = opts.agentID ? holder.launchingCallOf?.(opts.agentID) : undefined
+        holder.emit?.({
+          approvalId,
+          toolCallId: opts.toolUseID,
+          toolName,
+          input,
+          presentation: 'message',
+          ...(parentToolCallId && { providerMetadata: { cherry: { parentToolCallId } } })
+        })
+      })
+  })
+  sessionId = test.sessionId
+  const built = await ports.build()
+  ports.build.mockResolvedValue({ ...built, settings: { ...built.settings, approvalEmitter: holder } })
+  const { agentId, modelId, service } = setupBackgroundReply(test)
+  const wakes = openWakeRows(service, test.sessionId)
+  const user = test.input('Write the marker in the background').message
+  const reply = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const handle = service.beginTurn({
+    sessionId: test.sessionId,
+    topicId: `agent-session:${test.sessionId}`,
+    agentId,
+    agentType: 'claude-code',
+    modelId,
+    assistantMessageId: reply.id,
+    userMessage: user
+  })
+  const source = service.openTurnStream({
+    sessionId: test.sessionId,
+    turnId: handle.turnId,
+    signal: handle.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const reading = pipeMessageStream(
+    source,
+    handle.abortController.signal,
+    { id: reply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  const request = await test.request()
+  request.reply.block(spawnChild('toolu_bg', true))
+  request.reply.finish('tool_use')
+  const launched = [await test.request(), await test.request()]
+  const parent = launched.find((value) => JSON.stringify(value.body.messages).includes('tool_result'))!
+  const child = launched.find((value) => value !== parent)!
+  parent.reply.block({ type: 'text', text: 'Started the marker task' })
+  parent.reply.finish()
+  const settled = await reading
+  for (const listener of handle.listeners)
+    await listener.onDone({ status: 'success', finalMessage: settled.finalMessage })
+  expect(service.isSessionBusy(test.sessionId)).toBe(false)
+
+  child.reply.block({
+    type: 'tool_use',
+    id: 'toolu_marker',
+    name: 'Bash',
+    input: { command: 'touch marker.txt', description: 'Write the marker' }
+  })
+  child.reply.finish('tool_use')
+  const approvalPart = () =>
+    assistantRows(test.sessionId).flatMap((row) =>
+      (messages.getSessionMessage(test.sessionId, row.id).data.parts ?? []).flatMap((part) =>
+        isToolUIPart(part) && part.toolCallId === 'toolu_marker' && part.approval ? [{ row: row.id, part }] : []
+      )
+    )[0]
+  await expect.poll(approvalPart, { timeout: 15000 }).toBeDefined()
+  const { row, part } = approvalPart()
+  expect(row).not.toBe(reply.id)
+  expect(part.callProviderMetadata?.cherry?.parentToolCallId).toBe('toolu_bg')
+  expect(
+    messages
+      .getSessionMessage(test.sessionId, reply.id)
+      .data.parts?.some(
+        (launcherPart) =>
+          launcherPart.type === 'data-agent-task-event' &&
+          launcherPart.data.toolUseId === 'toolu_bg' &&
+          launcherPart.data.isBackgrounded === true
+      )
+  ).toBe(true)
+
+  expect(service.respondToolApproval(part.approval!.id, { approved: true }, row)).toEqual({ ok: true })
+  const ran = await test.request()
+  expect(JSON.stringify(ran.body.messages)).toContain('toolu_marker')
+  expect(existsSync(path.join(test.options.cwd, 'marker.txt'))).toBe(true)
+  ran.reply.block({ type: 'text', text: 'Marker written' })
+  ran.reply.finish()
+  const wake = await test.request()
+  wake.reply.block({ type: 'text', text: 'The marker task finished' })
+  wake.reply.finish()
+  await expect.poll(() => wakes.length, { timeout: 15000 }).toBe(1)
+  expect(replyTexts(test.sessionId, await wakes[0])).toEqual(['The marker task finished'])
 }, 30000)
 
 it('keeps a background subagent running when Stop ends a later Main turn and its foreground child', async () => {

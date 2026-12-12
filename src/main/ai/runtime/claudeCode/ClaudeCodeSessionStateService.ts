@@ -59,6 +59,7 @@ export class ClaudeCodeSessionStateService extends BaseService {
       const nextHolder: ToolApprovalEmitterHolder = {
         dispose: () => {
           nextHolder.emit = undefined
+          nextHolder.launchingCallOf = undefined
           nextHolder.emitInput = undefined
           toolApprovalRegistry.abort(sessionId, 'stream-ended')
           // Evict so the map doesn't grow unbounded across sessions;

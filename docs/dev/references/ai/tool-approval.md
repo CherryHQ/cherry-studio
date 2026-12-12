@@ -26,6 +26,8 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/command-policy.json
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
   - src/main/ai/runtime/piDurable/piApprovalFacts.ts
+  - src/main/ai/runtime/piDurable/piBehaviorHost.ts
+  - src/main/ai/runtime/claudeCode/ClaudeSdkConnection.ts
   - packages/agent-behavior/src/orchestration/gate.ts
   - src/main/ai/toolApproval/builtinToolPolicy.ts
   - src/main/ai/mcp/createMcpBridgeServer.ts
@@ -61,6 +63,9 @@ stream ends with an approval still pending, `ToolApprovalRegistry.onAborted`
 retires the persisted card to `output-error`, so the composer stops offering a
 question nothing can receive. When Pi Durable resumes an interactive turn on startup,
 a still-pending tool approval or Ask User Question registers a fresh interaction.
+
+A background subagent's request is persisted as its own message, never added to a reply
+the root conversation is streaming, so it stays answerable after that reply ends.
 Turns recorded without a desktop responder keep their headless behavior.
 
 Claude Code in Plan Mode omits built-in file mutation tools from the model's tool list.
