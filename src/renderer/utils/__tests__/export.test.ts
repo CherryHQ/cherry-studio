@@ -686,11 +686,11 @@ Final paragraph [8].`
 > Quote with citation
 
 - List item
- - Nested item
+  - Nested item
 
 Text with **bold** and *italic* formatting.
 
- Code block with should not be processed
+    Code block with should not be processed
 
 Final paragraph .`
 
@@ -699,16 +699,24 @@ Final paragraph .`
 > Quote with citation [^2]
 
 - List item [^3]
- - Nested item [^4]
+  - Nested item [^4]
 
 Text with **bold** [^5] and *italic* [^6] formatting.
 
- Code block with [^7] should not be processed
+    Code block with [^7] should not be processed
 
 Final paragraph [^8].`
 
     expect(processCitations(input, 'remove')).toBe(expectedRemove)
     expect(processCitations(input, 'normalize')).toBe(expectedNormalize)
+  })
+
+  test('leaves a fenced code block nested in a list item unchanged', () => {
+    const code = ['   ```python', '   def last(xs):', '       return xs[2]', '   ```'].join('\n')
+    const input = `1. Run this [1]:\n${code}\n2. Done [2].`
+
+    expect(processCitations(input, 'remove')).toBe(`1. Run this :\n${code}\n2. Done .`)
+    expect(processCitations(input, 'normalize')).toBe(`1. Run this [^1]:\n${code}\n2. Done [^2].`)
   })
 
   test('should handle complex nested HTML-like citation formats', () => {

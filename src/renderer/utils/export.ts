@@ -50,7 +50,8 @@ export const processCitations = (
   formatFootnoteLabel: (num: string) => string = (num) => num
 ): string => {
   // 使用正则表达式匹配Markdown代码块
-  const codeBlockRegex = /(```[\w+#.-]*[ \t]*\r?\n[\s\S]*?\r?\n```)/g
+  // Fences may be indented (nested in list items) and use ``` or ~~~.
+  const codeBlockRegex = /(^[ \t]*(?:`{3,}|~{3,})[^`\r\n]*\r?\n[\s\S]*?\r?\n[ \t]*(?:`{3,}|~{3,})[ \t]*(?=\r?\n|$))/gm
   const parts = content.split(codeBlockRegex)
 
   const processedParts = parts.map((part, index) => {
@@ -92,7 +93,7 @@ export const processCitations = (
     const processedLines = lines.map((line) => {
       // 如果是引用块或其他特殊格式，不要修改空格
       if (line.match(/^>|^#{1,6}\s|^\s*[-*+]\s|^\s*\d+\.\s|^\s{4,}/)) {
-        return line.replace(/[ ]+/g, ' ').replace(/[ ]+$/g, '')
+        return line.replace(/(?<=\S)[ ]+/g, ' ').replace(/[ ]+$/g, '')
       }
       // 普通文本行，清理多余空格但保留基本格式
       return line.replace(/[ ]+/g, ' ').trim()
