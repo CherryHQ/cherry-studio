@@ -1,12 +1,14 @@
 import { asc, eq } from 'drizzle-orm'
 
 import { application } from '@application'
+import type { PluginGrantsSnapshot } from '@cherrystudio/plugin-sdk'
 import {
   type InsertPluginInstallationRow,
   type PluginInstallationRow,
   pluginInstallationTable
 } from '@data/db/schemas/pluginInstallation'
 import type { DbOrTx } from '@data/db/types'
+import { pluginGrantsSnapshotSchema } from '@shared/types/pluginGrants'
 
 /**
  * Pure synchronous SQLite CRUD for `plugin_installation`.
@@ -37,9 +39,19 @@ export class PluginInstallationService {
   }
 
   upsertTx(tx: DbOrTx, row: InsertPluginInstallationRow): PluginInstallationRow {
+    const validatedGrants =
+      row.grantsJson === undefined
+        ? undefined
+        : row.grantsJson === null
+          ? null
+          : pluginGrantsSnapshotSchema.parse(row.grantsJson)
+
     const [saved] = tx
       .insert(pluginInstallationTable)
-      .values(row)
+      .values({
+        ...row,
+        ...(validatedGrants !== undefined ? { grantsJson: validatedGrants } : {})
+      })
       .onConflictDoUpdate({
         target: pluginInstallationTable.id,
         set: {
@@ -49,6 +61,7 @@ export class PluginInstallationService {
           version: row.version ?? null,
           digest: row.digest,
           installState: row.installState ?? 'installed-enabled',
+          ...(validatedGrants !== undefined ? { grantsJson: validatedGrants } : {}),
           updatedAt: Date.now()
         }
       })
@@ -63,6 +76,18 @@ export class PluginInstallationService {
       .set({ installState, updatedAt: Date.now() })
       .where(eq(pluginInstallationTable.id, id))
       .run()
+  }
+
+  setGrantsTx(tx: DbOrTx, id: string, grants: PluginGrantsSnapshot | null): PluginInstallationRow {
+    const validatedGrants = grants === null ? null : pluginGrantsSnapshotSchema.parse(grants)
+    const [updated] = tx
+      .update(pluginInstallationTable)
+      .set({ grantsJson: validatedGrants, updatedAt: Date.now() })
+      .where(eq(pluginInstallationTable.id, id))
+      .returning()
+      .all()
+    if (!updated) throw new Error(`Failed to update plugin_installation grants for "${id}"`)
+    return updated
   }
 
   deleteByIdTx(tx: DbOrTx, id: string): void {

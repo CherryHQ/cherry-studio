@@ -6,6 +6,7 @@ import {
   type PluginDescriptorSummary,
   type PluginEventEnvelope
 } from '@cherrystudio/plugin-sdk'
+import { pluginApprovedHostSchema, pluginGrantPermissionSchema } from '@shared/types/pluginGrants'
 
 import { defineRoute } from '../define'
 
@@ -69,6 +70,24 @@ export const pluginDiagnosticSchema = z.object({
   path: z.string().optional()
 })
 
+export const pluginInstallGrantsPreviewSchema = z.object({
+  requestedPermissions: z.array(pluginGrantPermissionSchema),
+  requestedNetworkHosts: z.array(pluginApprovedHostSchema),
+  addedPermissions: z.array(pluginGrantPermissionSchema),
+  addedNetworkHosts: z.array(pluginApprovedHostSchema)
+})
+
+export const pluginCatalogGrantsSchema = z.object({
+  grantedPermissions: z.array(pluginGrantPermissionSchema),
+  pendingPermissions: z.array(pluginGrantPermissionSchema),
+  grantedNetworkHosts: z.array(pluginApprovedHostSchema),
+  pendingNetworkHosts: z.array(pluginApprovedHostSchema),
+  grantedVersion: z.string().nullable()
+})
+
+export type PluginInstallGrantsPreview = z.infer<typeof pluginInstallGrantsPreviewSchema>
+export type PluginCatalogGrants = z.infer<typeof pluginCatalogGrantsSchema>
+
 export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
   source: z.enum(['builtin', 'remote', 'local', 'archive']),
   sourceUrl: z.string().nullable().optional(),
@@ -76,6 +95,7 @@ export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
   display: pluginDisplayMetadataSchema,
   skills: z.array(pluginSkillSummarySchema),
   mcpServers: z.array(pluginMcpServerSummarySchema),
+  grants: pluginCatalogGrantsSchema.optional(),
   diagnostics: z.array(pluginDiagnosticSchema).optional(),
   installedAt: z.number().optional(),
   updatedAt: z.number().optional()
@@ -101,6 +121,7 @@ export const pluginInstallPreviewSchema = z.object({
   display: pluginDisplayMetadataSchema,
   skills: z.array(pluginSkillSummarySchema),
   mcpServers: z.array(pluginMcpServerSummarySchema),
+  serverGrants: pluginInstallGrantsPreviewSchema.optional(),
   diagnostics: z.array(pluginDiagnosticSchema)
 })
 
@@ -173,8 +194,35 @@ export const pluginRequestSchemas = {
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.confirm': defineRoute({
-    input: z.object({ previewId: z.string().min(1).max(128) }).strict(),
+    input: z
+      .object({
+        previewId: z.string().min(1).max(128),
+        approvePermissionExpansion: z.boolean().optional(),
+        approvedPermissions: z.array(pluginGrantPermissionSchema).optional(),
+        approvedNetworkHosts: z.array(pluginApprovedHostSchema).optional()
+      })
+      .strict(),
     output: pluginCatalogItemSchema
+  }),
+  'plugin.grants.set': defineRoute({
+    input: z
+      .object({
+        pluginId: z.string().min(1).max(128),
+        permissions: z.array(pluginGrantPermissionSchema),
+        networkHosts: z.array(pluginApprovedHostSchema).optional()
+      })
+      .strict(),
+    output: pluginCatalogGrantsSchema
+  }),
+  'plugin.grants.revoke': defineRoute({
+    input: z
+      .object({
+        pluginId: z.string().min(1).max(128),
+        permissions: z.array(pluginGrantPermissionSchema).optional(),
+        networkHosts: z.array(pluginApprovedHostSchema).optional()
+      })
+      .strict(),
+    output: pluginCatalogGrantsSchema
   }),
   'plugin.install.cancel': defineRoute({
     input: z.object({ previewId: z.string().min(1).max(128) }).strict(),

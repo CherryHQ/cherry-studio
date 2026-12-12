@@ -1,0 +1,1 @@
+ALTER TABLE `plugin_installation` ADD `grants_json` text;

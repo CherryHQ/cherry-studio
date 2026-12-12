@@ -16,8 +16,12 @@ import {
   assertValidPluginId,
   assertValidPluginSettingKey,
   DisposableStore,
+  expandPluginPermissionDeclarations,
+  isPluginGrantPermission,
   isValidPluginSettingKey,
   MAX_PLUGIN_SETTING_KEY_LENGTH,
+  PLUGIN_CAPABILITY_METHODS,
+  PLUGIN_GRANT_PERMISSIONS,
   PLUGIN_ID_PATTERN,
   PluginError,
   PluginErrorCode,
@@ -430,5 +434,33 @@ describe('plugin setting key contract', () => {
         )
       ).toThrowError(PluginError)
     }
+  })
+})
+
+describe('plugin capability permissions registry', () => {
+  it('expands namespace wildcards into grant leaves, skips ungated methods, and flags unknown permissions', () => {
+    expect(isPluginGrantPermission('cap.storage.kv.get')).toBe(true)
+    expect(isPluginGrantPermission('plugin.log')).toBe(false)
+    expect(PLUGIN_CAPABILITY_METHODS['plugin.log'].gate).toBe('none')
+    expect(PLUGIN_GRANT_PERMISSIONS).not.toContain('plugin.log')
+
+    const expanded = expandPluginPermissionDeclarations([
+      'cap.cache.*',
+      'cap.cache.get',
+      'plugin.log',
+      'plugin.event',
+      'cap.storage.kv.get',
+      'cap.unknown.hack',
+      'cap.*'
+    ])
+
+    expect(expanded.permissions).toEqual([
+      'cap.cache.clear',
+      'cap.cache.delete',
+      'cap.cache.get',
+      'cap.cache.set',
+      'cap.storage.kv.get'
+    ])
+    expect(expanded.unknown).toEqual(['cap.unknown.hack', 'cap.*'])
   })
 })

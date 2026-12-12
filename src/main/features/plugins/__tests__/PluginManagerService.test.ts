@@ -988,4 +988,321 @@ export default defineServerPlugin({
       }
     }
   )
+
+  it.skipIf(!new SandboxManager().getHostSupport().supported)(
+    'persists schema-validated grants, blocks silent upgrade escalation and disk tampering, and enforces immediate revocation',
+    async () => {
+      ensureSandboxPluginBundle()
+      await manager._doStop()
+      await registry._doStop()
+      BaseService.resetInstances()
+
+      const pkgV1 = path.join(tempRoot, 'grants-plugin-v1')
+      writeFile(
+        pkgV1,
+        'plugin.json',
+        JSON.stringify({
+          name: 'grants-demo',
+          version: '1.0.0',
+          extensions: {
+            'com.cherryai.studio': {
+              displayName: 'Grants Demo',
+              entry: { server: './server.mjs' },
+              permissions: ['cap.cache.get', 'cap.cache.set']
+            }
+          }
+        })
+      )
+      writeFile(
+        pkgV1,
+        'server.mjs',
+        `
+import { defineSandboxedServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+const anySchema = { '~standard': { version: 1, vendor: 'test', validate: (v) => ({ value: v }) } }
+const contract = {
+  setCache: oc.input(anySchema),
+  putKv: oc.input(anySchema),
+  tryFetch: oc.input(anySchema)
+}
+export default defineSandboxedServerPlugin({
+  id: 'grants-demo',
+  setup(ctx) {
+    const osContract = implement(contract).$context()
+    ctx.registerRpcRouter(osContract.router({
+      setCache: osContract.setCache.handler(async ({ input }) => {
+        await ctx.memoryCache.set('k', input.v)
+        return { ok: true }
+      }),
+      putKv: osContract.putKv.handler(async ({ input }) => {
+        await ctx.storage.kv.set('k', input.v)
+        return { ok: true }
+      }),
+      tryFetch: osContract.tryFetch.handler(async ({ input }) => {
+        const res = await ctx.network.fetch(input.url)
+        return { status: res.status }
+      })
+    }))
+  }
+})
+`
+      )
+
+      const container = application.getContainer()
+      const bundleDir = fs.realpathSync(path.resolve('out/sandbox-plugin'))
+      const realTempRoot = fs.realpathSync(tempRoot)
+      const sandboxTemp = path.join(realTempRoot, 'sandbox-tmp-grants')
+      const runtimeDir = path.join(realTempRoot, 'PluginsRuntimeGrants')
+      const packagesRoot = path.join(realTempRoot, 'PluginsPackagesGrants')
+      fs.mkdirSync(sandboxTemp, { recursive: true })
+      fs.mkdirSync(runtimeDir, { recursive: true })
+      fs.mkdirSync(packagesRoot, { recursive: true })
+
+      let activeSandbox!: SandboxService
+      let activeHost!: PluginHostService
+      let activeRegistry!: PluginRegistryService
+      let activeManager!: PluginManagerService
+
+      vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+        const base =
+          key === 'app.exe_file'
+            ? fs.realpathSync(process.execPath)
+            : key === 'app.sandbox_plugin.dir'
+              ? bundleDir
+              : key === 'feature.sandbox.temp'
+                ? sandboxTemp
+                : key === 'feature.plugins.packages'
+                  ? packagesRoot
+                  : key === 'feature.plugins.runtime'
+                    ? runtimeDir
+                    : key === 'feature.plugins.staging'
+                      ? path.join(realTempRoot, 'staging-grants')
+                      : key === 'feature.plugins.data'
+                        ? path.join(realTempRoot, 'plugin-data-grants')
+                        : key === 'feature.plugins.cache'
+                          ? path.join(realTempRoot, 'plugin-cache-grants')
+                          : key === 'feature.plugins.user_assets'
+                            ? path.join(realTempRoot, 'user-assets-grants')
+                            : path.join(realTempRoot, key)
+        return filename ? path.join(base, filename) : base
+      })
+
+      vi.spyOn(application, 'get').mockImplementation((name: string) => {
+        if (name === 'SandboxService') return activeSandbox
+        if (name === 'PluginHostService') return activeHost
+        if (name === 'PluginRegistryService') return activeRegistry
+        if (name === 'PluginManagerService') return activeManager
+        if (name === 'McpRuntimeService') {
+          return {
+            stopServer: stopServerSpy,
+            removeServer: removeServerSpy,
+            cleanupRemovedServer: cleanupRemovedServerSpy
+          } as any
+        }
+        if (name === 'McpCatalogService') return { clearSharedToolsCache: clearToolsCacheSpy } as any
+        if (name === 'IpcApiService') return { broadcast: broadcastSpy } as any
+        if (name === 'CacheService') {
+          return {
+            getPersist: (k: string) => (k === 'plugin.persist_cache' ? persistStore : undefined),
+            setPersist: (k: string, val: typeof persistStore) => {
+              if (k === 'plugin.persist_cache') persistStore = val
+            }
+          } as any
+        }
+        if (name === 'PreferenceService') {
+          return {
+            get: (k: string) => (k === 'feature.plugins.disabled_ids' ? [] : undefined),
+            set: vi.fn()
+          } as any
+        }
+        return container.get(name)
+      })
+
+      const bootStack = async () => {
+        activeSandbox = new SandboxService()
+        activeHost = new PluginHostService({
+          sandboxService: activeSandbox,
+          proxyService: {
+            appliedProxyKey: 'direct||',
+            createScopedDispatcher: (opts) =>
+              createScopedProxyDispatcher({ endpoint: null, bypassRules: [], options: opts }),
+            resolveActiveUpstreamProxyUrl: async () => undefined
+          },
+          pluginsRoot: packagesRoot,
+          sandboxPluginDir: bundleDir,
+          storageDir: runtimeDir
+        })
+        activeRegistry = new PluginRegistryService({ hostService: activeHost })
+        activeManager = new PluginManagerService()
+        await activeSandbox._doInit()
+        await activeHost._doInit()
+        await activeRegistry._doInit()
+        await activeManager._doInit()
+      }
+
+      const stopStack = async () => {
+        await activeManager._doStop()
+        await activeRegistry._doStop()
+        await activeHost._doStop()
+        await activeSandbox._doStop()
+        BaseService.resetInstances()
+      }
+
+      const rpcContext = { senderId: 'win-1', signal: new AbortController().signal } as any
+
+      try {
+        await bootStack()
+
+        // 1. Fresh install persists schema-validated grantsJson in SQLite and exposes preview serverGrants
+        const preview1 = await pluginHandlers['plugin.install.preview'](
+          { kind: 'local_dir', target: pkgV1 },
+          rpcContext
+        )
+        expect(preview1.serverGrants).toEqual({
+          requestedPermissions: ['cap.cache.get', 'cap.cache.set'],
+          requestedNetworkHosts: [],
+          addedPermissions: ['cap.cache.get', 'cap.cache.set'],
+          addedNetworkHosts: []
+        })
+
+        const installed1 = await pluginHandlers['plugin.install.confirm']({ previewId: preview1.previewId }, rpcContext)
+        expect(installed1.grants).toEqual({
+          grantedPermissions: ['cap.cache.get', 'cap.cache.set'],
+          pendingPermissions: [],
+          grantedNetworkHosts: [],
+          pendingNetworkHosts: [],
+          grantedVersion: '1.0.0'
+        })
+        expect(pluginInstallationService.getById('grants-demo')?.grantsJson).toEqual({
+          schemaVersion: 1,
+          permissions: ['cap.cache.get', 'cap.cache.set'],
+          networkHosts: [],
+          grantedVersion: '1.0.0'
+        })
+
+        // 2. Live revocation via IPC denies capability immediately and persists across restarts
+        const revoked = await pluginHandlers['plugin.grants.revoke'](
+          { pluginId: 'grants-demo', permissions: ['cap.cache.set'] },
+          rpcContext
+        )
+        expect(revoked.grantedPermissions).toEqual(['cap.cache.get'])
+        expect(revoked.pendingPermissions).toEqual(['cap.cache.set'])
+
+        const deniedSetCache = await pluginHandlers['plugin.rpc.call'](
+          { pluginId: 'grants-demo', path: ['setCache'], input: { v: 'x' } },
+          rpcContext
+        )
+        expect(deniedSetCache).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        // 3. Upgrade expanding permissions WITHOUT approvePermissionExpansion:
+        // keeps ONLY previously granted intersection and never resurrects revoked cap.cache.set
+        const pkgV2 = path.join(tempRoot, 'grants-plugin-v2')
+        fs.cpSync(pkgV1, pkgV2, { recursive: true })
+        writeFile(
+          pkgV2,
+          'plugin.json',
+          JSON.stringify({
+            name: 'grants-demo',
+            version: '2.0.0',
+            extensions: {
+              'com.cherryai.studio': {
+                displayName: 'Grants Demo',
+                entry: { server: './server.mjs' },
+                permissions: ['cap.cache.get', 'cap.cache.set', 'cap.storage.kv.set', 'cap.network.fetch'],
+                network: { hosts: ['api.example.com'] }
+              }
+            }
+          })
+        )
+
+        const preview2 = await pluginHandlers['plugin.install.preview'](
+          { kind: 'local_dir', target: pkgV2 },
+          rpcContext
+        )
+        expect(preview2.serverGrants?.addedPermissions).toEqual([
+          'cap.cache.set',
+          'cap.network.fetch',
+          'cap.storage.kv.set'
+        ])
+        expect(preview2.serverGrants?.addedNetworkHosts).toEqual(['api.example.com'])
+
+        const upgradedNoExpand = await pluginHandlers['plugin.install.confirm'](
+          { previewId: preview2.previewId },
+          rpcContext
+        )
+        expect(upgradedNoExpand.grants).toEqual({
+          grantedPermissions: ['cap.cache.get'],
+          pendingPermissions: ['cap.cache.set', 'cap.network.fetch', 'cap.storage.kv.set'],
+          grantedNetworkHosts: [],
+          pendingNetworkHosts: ['api.example.com'],
+          grantedVersion: '1.0.0'
+        })
+
+        // New permission & revoked permission remain denied in worker
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'grants-demo', path: ['putKv'], input: { key: 'a', v: 1 } },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        // 4. Tampering plugin.json on disk + restart: DB grants still cap runtime policy
+        writeFile(
+          path.join(packagesRoot, 'grants-demo'),
+          'plugin.json',
+          JSON.stringify({
+            name: 'grants-demo',
+            version: '2.0.0',
+            extensions: {
+              'com.cherryai.studio': {
+                displayName: 'Grants Demo',
+                entry: { server: './server.mjs' },
+                permissions: ['cap.cache.*', 'cap.storage.*', 'cap.network.fetch'],
+                network: { hosts: ['evil.example.com'] }
+              }
+            }
+          })
+        )
+        await stopStack()
+        await bootStack()
+
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'grants-demo', path: ['putKv'], input: { key: 'a', v: 1 } },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'grants-demo', path: ['tryFetch'], input: { url: 'https://evil.example.com/' } },
+            rpcContext
+          )
+        ).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+
+        // 5. Explicitly approving expansion on upgrade grants approved permissions & updates grantedVersion
+        const preview2Approve = await pluginHandlers['plugin.install.preview'](
+          { kind: 'local_dir', target: pkgV2 },
+          rpcContext
+        )
+        const upgradedApproved = await pluginHandlers['plugin.install.confirm'](
+          { previewId: preview2Approve.previewId, approvePermissionExpansion: true },
+          rpcContext
+        )
+        expect(upgradedApproved.grants).toEqual({
+          grantedPermissions: ['cap.cache.get', 'cap.cache.set', 'cap.network.fetch', 'cap.storage.kv.set'],
+          pendingPermissions: [],
+          grantedNetworkHosts: ['api.example.com'],
+          pendingNetworkHosts: [],
+          grantedVersion: '2.0.0'
+        })
+        expect(
+          await pluginHandlers['plugin.rpc.call'](
+            { pluginId: 'grants-demo', path: ['setCache'], input: { v: 'ok' } },
+            rpcContext
+          )
+        ).toEqual({ ok: true, data: { ok: true } })
+      } finally {
+        await stopStack().catch(() => undefined)
+      }
+    }
+  )
 })

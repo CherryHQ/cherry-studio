@@ -483,6 +483,7 @@ export class PluginRegistryService extends BaseService {
       readonly policy?: PluginPolicySnapshot
       readonly allowDisabled?: boolean
       readonly activateIfDormant?: boolean
+      readonly revokeImmediate?: boolean
     }
   ): Promise<PluginDescriptorSummary> {
     const record = this.plugins.get(pluginId)
@@ -533,6 +534,19 @@ export class PluginRegistryService extends BaseService {
       rejectHandle = reject
     })
     void nextPromise.catch(() => undefined)
+
+    if (
+      record.lifecycleState.kind === 'active' &&
+      next?.revokeImmediate &&
+      nextTarget.mode !== 'in-process' &&
+      nextTarget.policy
+    ) {
+      // Security revocation always preempts graceful draining for active generations.
+      const prevGen = record.lifecycleState.generation
+      this.getHostService()?.setPluginPolicy(pluginId, nextTarget.policy, prevGen)
+      this.getHostService()?.setPluginPolicy(pluginId, nextTarget.policy)
+      this.abortCallsForGeneration(record, prevGen)
+    }
 
     let updateGen = 0
     await this.enqueueLifecycleOp(pluginId, async () => {

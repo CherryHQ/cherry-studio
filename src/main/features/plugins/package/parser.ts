@@ -1,8 +1,9 @@
 import * as fs from 'node:fs'
-import * as net from 'node:net'
 import * as path from 'node:path'
 
+import { expandPluginPermissionDeclarations, type PluginGrantPermission } from '@cherrystudio/plugin-sdk'
 import { findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
+import { isExactPublicHostname } from '@shared/types/pluginGrants'
 
 import {
   derivePluginIdFromName,
@@ -43,7 +44,6 @@ const LOGO_MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.webp': 'image/webp'
 }
 const SERVER_ENTRY_EXTS = new Set(['.mjs', '.js', '.cjs'])
-const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 
 export interface PluginDisplayMetadata {
   readonly displayName: string
@@ -101,7 +101,7 @@ export interface ParsedPluginServerRuntime {
   readonly entryPath: string
   readonly absoluteEntryPath: string
   readonly isolation: 'shared' | 'dedicated'
-  readonly permissions?: readonly string[]
+  readonly permissions?: readonly PluginGrantPermission[]
   readonly networkHosts: readonly string[]
 }
 
@@ -788,13 +788,28 @@ async function discoverServerRuntime(
     }
   }
 
-  const permissions = asStringArray(cherryExt.permissions)
+  let permissions: PluginGrantPermission[] | undefined
+  if (cherryExt.permissions !== undefined) {
+    const rawPermissions = Array.isArray(cherryExt.permissions)
+      ? cherryExt.permissions.map(asNonEmptyString).filter((v): v is string => v !== undefined)
+      : (asStringArray(cherryExt.permissions) ?? [])
+    const expanded = expandPluginPermissionDeclarations(rawPermissions)
+    for (const invalidPerm of expanded.unknown) {
+      diagnostics.push({
+        level: 'warning',
+        code: 'INVALID_PERMISSION',
+        message: `Ignored unsupported permission declaration "${invalidPerm}"`
+      })
+    }
+    permissions = expanded.permissions
+  }
+
   const networkHosts: string[] = []
   if (isRecord(cherryExt.network) && cherryExt.network.hosts !== undefined) {
     const rawHosts = asStringArray(cherryExt.network.hosts) ?? []
     for (const candidate of rawHosts) {
-      const normalizedHost = candidate.toLowerCase()
-      if (net.isIP(normalizedHost) !== 0 || !HOSTNAME_RE.test(normalizedHost)) {
+      const normalizedHost = candidate.trim().toLowerCase()
+      if (!isExactPublicHostname(normalizedHost)) {
         diagnostics.push({
           level: 'warning',
           code: 'INVALID_NETWORK_HOST',

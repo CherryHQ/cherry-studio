@@ -278,7 +278,7 @@ describe('parsePluginPackage', () => {
           'com.cherryai.studio': {
             entry: { server: './com.cherryai.studio/server/index.mjs' },
             isolation: 'dedicated',
-            permissions: ['plugin.log', 'cap.network.fetch', 'cap.unknown'],
+            permissions: ['plugin.log', 'cap.cache.*', 'cap.network.fetch', 'cap.unknown'],
             network: { hosts: ['API.Example.com', '127.0.0.1', '*.wildcard.com'] }
           }
         }
@@ -290,10 +290,12 @@ describe('parsePluginPackage', () => {
       entryPath: 'com.cherryai.studio/server/index.mjs',
       absoluteEntryPath: path.join(fs.realpathSync(validRoot), 'com.cherryai.studio/server/index.mjs'),
       isolation: 'dedicated',
-      permissions: ['plugin.log', 'cap.network.fetch', 'cap.unknown'],
+      permissions: ['cap.cache.clear', 'cap.cache.delete', 'cap.cache.get', 'cap.cache.set', 'cap.network.fetch'],
       networkHosts: ['api.example.com']
     })
-    expect(validParsed.diagnostics.map((d) => d.code)).toContain('INVALID_NETWORK_HOST')
+    expect(validParsed.diagnostics.map((d) => d.code)).toEqual(
+      expect.arrayContaining(['INVALID_PERMISSION', 'INVALID_NETWORK_HOST'])
+    )
 
     const badRoot = makeTempDir('plugin-parser-server-bad-')
     const outsideEntry = makeTempDir('plugin-parser-server-outside-')

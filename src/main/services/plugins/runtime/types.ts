@@ -1,4 +1,4 @@
-import type { Disposable, PluginRpcCallResponse, ProviderToken } from '@cherrystudio/plugin-sdk'
+import type { Disposable, PluginCapabilityMethod, PluginRpcCallResponse, ProviderToken } from '@cherrystudio/plugin-sdk'
 import type {
   CallContext,
   HookRegistry,
@@ -14,7 +14,7 @@ import type { SandboxLimits } from '@cherrystudio/sandbox/types'
 import type { RegisteredHookTap, WorkerResourceLimits } from '../sandboxEntries/protocol'
 import type { NetworkDestinationGrant } from './pure/networkPolicy'
 
-export type CapabilityGrant = string
+export type CapabilityGrant = PluginCapabilityMethod | `cap.${string}`
 
 declare const VERIFIED_CALLER_BRAND: unique symbol
 

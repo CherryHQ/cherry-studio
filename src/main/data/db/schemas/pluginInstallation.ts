@@ -1,12 +1,14 @@
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
+import type { PluginGrantsSnapshot } from '@cherrystudio/plugin-sdk'
+
 import { createUpdateTimestamps } from './_columnHelpers'
 
 /**
  * External plugin installation registry.
  *
  * Tracks installed portable plugin packages (`git`, `zip`, `local`, `marketplace`),
- * content digest, and enablement state.
+ * content digest, enablement state, and host-approved runtime grants (`grantsJson`).
  *
  * - No `packagePath` column: derived from `application.getPath('feature.plugins.packages', id)`
  *   so `userData` relocation does not invalidate stored paths.
@@ -23,6 +25,8 @@ export const pluginInstallationTable = sqliteTable(
     version: text(),
     digest: text().notNull(),
     installState: text().notNull().default('installed-enabled'),
+    /** Host-approved runtime grants snapshot (`PluginGrantsSnapshot`), distinct from manifest declarations. */
+    grantsJson: text('grants_json', { mode: 'json' }).$type<PluginGrantsSnapshot | null>(),
     ...createUpdateTimestamps
   },
   (t) => [index('plugin_installation_install_state_idx').on(t.installState)]

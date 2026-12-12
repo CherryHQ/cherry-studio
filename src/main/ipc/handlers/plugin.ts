@@ -21,8 +21,12 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   },
   'plugin.install.preview': async (input, ctx) =>
     application.get('PluginManagerService').previewInstall(input, ctx.senderId),
-  'plugin.install.confirm': async ({ previewId }, ctx) =>
-    application.get('PluginManagerService').confirmInstall(previewId, ctx.senderId),
+  'plugin.install.confirm': async ({ previewId, ...options }, ctx) =>
+    application.get('PluginManagerService').confirmInstall(previewId, ctx.senderId, options),
+  'plugin.grants.set': async ({ pluginId, permissions, networkHosts }) =>
+    application.get('PluginManagerService').setGrants(pluginId, { permissions, networkHosts }),
+  'plugin.grants.revoke': async ({ pluginId, permissions, networkHosts }) =>
+    application.get('PluginManagerService').revokeGrants(pluginId, { permissions, networkHosts }),
   'plugin.install.cancel': async ({ previewId }, ctx) => {
     await application.get('PluginManagerService').cancelInstall(previewId, ctx.senderId)
   },

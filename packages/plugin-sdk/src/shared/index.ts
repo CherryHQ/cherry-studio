@@ -230,3 +230,106 @@ export interface PluginEventEnvelope {
   readonly payload: unknown
   readonly scope?: Readonly<Record<string, string>>
 }
+
+/**
+ * Single zero-dependency source of truth for plugin runtime capability gates.
+ *
+ * - `none`: non-sensitive runtime telemetry (`plugin.log`, `plugin.event`), allowed whenever active.
+ * - `grant`: capability leaf declarable in `plugin.json` and revocable by the host user.
+ */
+export const PLUGIN_CAPABILITY_METHODS = {
+  'plugin.log': { gate: 'none' },
+  'plugin.event': { gate: 'none' },
+  'cap.cache.get': { gate: 'grant' },
+  'cap.cache.set': { gate: 'grant' },
+  'cap.cache.delete': { gate: 'grant' },
+  'cap.cache.clear': { gate: 'grant' },
+  'cap.storage.kv.get': { gate: 'grant' },
+  'cap.storage.kv.set': { gate: 'grant' },
+  'cap.storage.kv.delete': { gate: 'grant' },
+  'cap.storage.kv.list': { gate: 'grant' },
+  'cap.storage.entity.get': { gate: 'grant' },
+  'cap.storage.entity.set': { gate: 'grant' },
+  'cap.storage.entity.delete': { gate: 'grant' },
+  'cap.storage.entity.listByEntity': { gate: 'grant' },
+  'cap.storage.entity.listByEntities': { gate: 'grant' },
+  'cap.storage.batch': { gate: 'grant' },
+  'cap.network.fetch': { gate: 'grant' },
+  'cap.network.stream': { gate: 'grant' }
+} as const satisfies Record<string, { readonly gate: 'none' | 'grant' }>
+
+export type PluginCapabilityMethod = keyof typeof PLUGIN_CAPABILITY_METHODS
+
+export type PluginGrantPermission = {
+  [K in PluginCapabilityMethod]: (typeof PLUGIN_CAPABILITY_METHODS)[K]['gate'] extends 'grant' ? K : never
+}[PluginCapabilityMethod]
+
+export const PLUGIN_UNGATED_CAPABILITIES = Object.entries(PLUGIN_CAPABILITY_METHODS)
+  .filter(([, meta]) => meta.gate === 'none')
+  .map(([method]) => method) as readonly PluginCapabilityMethod[]
+
+export const PLUGIN_GRANT_PERMISSIONS = Object.entries(PLUGIN_CAPABILITY_METHODS)
+  .filter(([, meta]) => meta.gate === 'grant')
+  .map(([method]) => method) as unknown as readonly [PluginGrantPermission, ...PluginGrantPermission[]]
+
+export const PLUGIN_NON_NETWORK_GRANT_PERMISSIONS = PLUGIN_GRANT_PERMISSIONS.filter(
+  (perm) => perm !== 'cap.network.fetch' && perm !== 'cap.network.stream'
+) as readonly PluginGrantPermission[]
+
+const UNGATED_CAPABILITY_SET = new Set<string>(PLUGIN_UNGATED_CAPABILITIES)
+const GRANT_PERMISSION_SET = new Set<string>(PLUGIN_GRANT_PERMISSIONS)
+
+export function isPluginGrantPermission(value: string): value is PluginGrantPermission {
+  return GRANT_PERMISSION_SET.has(value)
+}
+
+/**
+ * Expands manifest permission declarations (`cap.storage.*` shorthand or exact leaf names)
+ * into concrete `PluginGrantPermission` leaves. Wildcards never survive past install preview.
+ */
+export function expandPluginPermissionDeclarations(declared: readonly string[]): {
+  readonly permissions: PluginGrantPermission[]
+  readonly unknown: string[]
+} {
+  const expanded = new Set<PluginGrantPermission>()
+  const unknown: string[] = []
+
+  for (const rawEntry of declared) {
+    const entry = typeof rawEntry === 'string' ? rawEntry.trim() : ''
+    if (!entry) continue
+    if (isPluginGrantPermission(entry)) {
+      expanded.add(entry)
+      continue
+    }
+    if (UNGATED_CAPABILITY_SET.has(entry)) {
+      continue
+    }
+    // Only domain-scoped wildcards (e.g. `cap.storage.*`, not bare `cap.*`) expand to grant leaves.
+    if (entry.endsWith('.*') && entry.split('.').length >= 3) {
+      const prefix = entry.slice(0, -1)
+      let matchedAny = false
+      for (const perm of PLUGIN_GRANT_PERMISSIONS) {
+        if (perm.startsWith(prefix)) {
+          expanded.add(perm)
+          matchedAny = true
+        }
+      }
+      if (matchedAny) continue
+    }
+    if (!unknown.includes(entry)) {
+      unknown.push(entry)
+    }
+  }
+
+  return {
+    permissions: [...expanded].sort(),
+    unknown
+  }
+}
+
+export interface PluginGrantsSnapshot {
+  readonly schemaVersion: 1
+  readonly permissions: readonly PluginGrantPermission[]
+  readonly networkHosts: readonly string[]
+  readonly grantedVersion: string
+}
