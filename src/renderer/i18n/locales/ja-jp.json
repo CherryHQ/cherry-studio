@@ -844,6 +844,7 @@
   "chat.conversation.new": "新しいチャット",
   "chat.default.name": "Cherry アシスタント",
   "chat.default.topic.name": "デフォルトトピック",
+  "chat.genUi.missingFieldHint": "このボタンに必要な項目がフォームにありません。チャットの入力欄から直接返信してください。",
   "chat.home.welcome_title": "今日は何について話しましょうか？",
   "chat.input.ai_disclaimer": "AI生成コンテンツです。参考情報としてご利用ください",
   "chat.input.cancel_editing": "編集をキャンセル",

@@ -844,6 +844,7 @@
   "chat.conversation.new": "新聊天",
   "chat.default.name": "Cherry 助理",
   "chat.default.topic.name": "預設對話",
+  "chat.genUi.missingFieldHint": "此按鈕需要的欄位未顯示在表單中，請直接在聊天輸入框中回覆。",
   "chat.home.welcome_title": "今天我們要談些什麼？",
   "chat.input.ai_disclaimer": "內容由 AI 生成，僅供參考",
   "chat.input.cancel_editing": "取消編輯",

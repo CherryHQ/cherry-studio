@@ -858,6 +858,7 @@
   "chat.conversation.new": "Nowy czat",
   "chat.default.name": "Asystent Cherry",
   "chat.default.topic.name": "Domyślna rozmowa",
+  "chat.genUi.missingFieldHint": "W formularzu brakuje pola, którego potrzebuje ten przycisk. Odpowiedz bezpośrednio w polu tekstowym czatu.",
   "chat.home.welcome_title": "O czym dzisiaj porozmawiamy?",
   "chat.input.ai_disclaimer": "Treść wygenerowana przez AI, wyłącznie w celach informacyjnych",
   "chat.input.cancel_editing": "Anuluj edycję",

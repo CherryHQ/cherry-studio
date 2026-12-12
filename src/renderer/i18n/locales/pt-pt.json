@@ -844,6 +844,7 @@
   "chat.conversation.new": "Novo Chat",
   "chat.default.name": "Assistente Cherry",
   "chat.default.topic.name": "Tópico Padrão",
+  "chat.genUi.missingFieldHint": "Falta no formulário um campo de que este botão precisa. Responda diretamente na caixa de texto do chat.",
   "chat.home.welcome_title": "Sobre o que devemos falar hoje?",
   "chat.input.ai_disclaimer": "Conteúdo gerado por IA, apenas para referência",
   "chat.input.cancel_editing": "Cancelar edição",

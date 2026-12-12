@@ -844,6 +844,7 @@
   "chat.conversation.new": "New Chat",
   "chat.default.name": "Cherry Assistant",
   "chat.default.topic.name": "Default Conversation",
+  "chat.genUi.missingFieldHint": "A field this button needs is missing from the form. Reply in the chat input instead.",
   "chat.home.welcome_title": "What should we talk about today?",
   "chat.input.ai_disclaimer": "AI-generated content, for reference only",
   "chat.input.cancel_editing": "Cancel editing",
