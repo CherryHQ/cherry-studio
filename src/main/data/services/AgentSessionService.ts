@@ -35,7 +35,7 @@ import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type {
@@ -2149,10 +2149,25 @@ export class AgentSessionService {
         tx.update(sessionsTable).set({ groupId: dto.groupId }).where(eq(sessionsTable.id, id)).run()
       }
 
-      applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
-        pkColumn: sessionsTable.id,
-        scope: isNull(sessionsTable.deletedAt)
-      })
+      try {
+        applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
+          pkColumn: sessionsTable.id,
+          scope: isNull(sessionsTable.deletedAt)
+        })
+      } catch (error) {
+        if (error instanceof DataApiError) throw error
+        if (
+          error instanceof Error &&
+          error.name === 'Error' &&
+          !('code' in error) &&
+          /^(?:invalid (?:integer part of )?order key|trailing zero$|cannot (?:in|de)crement any more$|[^\n]+ >= [^\n]+$)/.test(
+            error.message
+          )
+        ) {
+          throw DataApiErrorFactory.dataInconsistent('Session', error.message)
+        }
+        throw error
+      }
     })
 
     notifyDataApiDataChange(agentSessionReadModelEffects([id], 'projection'))

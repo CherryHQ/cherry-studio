@@ -527,6 +527,30 @@ describe('useSessions', () => {
     expect(created).toBe(mockSession)
   })
 
+  it('shows a rejected session move error before cache invalidation finishes', async () => {
+    const refresh = Promise.withResolvers<void>()
+    const invalidate = vi.fn(() => refresh.promise)
+    mockUseInvalidateCache.mockReturnValueOnce(invalidate)
+    MockUseDataApiUtils.mockMutationWithTrigger(
+      'POST',
+      '/agent-sessions/:sessionId/move',
+      vi.fn().mockRejectedValueOnce(new Error('invalid order key'))
+    )
+
+    const { result } = renderHook(() => useSessions('agent-1'))
+    const move = result.current.moveSession('session-a', { groupId: 'group-a', anchor: { position: 'last' } })
+
+    try {
+      await vi.waitFor(() => expect(invalidate).toHaveBeenCalled())
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/invalid order key/i))
+    } finally {
+      refresh.resolve()
+    }
+
+    expect(invalidate).toHaveBeenCalledWith(['/agent-sessions', '/agent-sessions/session-a'])
+    await expect(move).resolves.toBe(false)
+  })
+
   it('deletes a session and closes the matching agent conversation tab', async () => {
     mockIpcRequest.mockResolvedValue({ deletedIds: ['session-a'] })
 
