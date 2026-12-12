@@ -481,8 +481,13 @@ describe('classifyErrorCategory provider response protocol', () => {
     expect(classifyErrorCategory({ text: `Provider: ${text.toUpperCase()} Details` })).toBe('parse')
   })
 
-  it('keeps an invalid JSON response in the parse diagnosis with HTTP 400', () => {
-    expect(classifyErrorCategory({ status: 400, text: 'Invalid JSON response' })).toBe('parse')
+  it.each([
+    'Invalid JSON',
+    'Invalid JSON response',
+    'Invalid JSON data',
+    'Invalid JSON response: Invalid JSON payload received from upstream model server'
+  ])('keeps an invalid JSON response in the parse diagnosis with HTTP 400: %s', (text) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe('parse')
   })
 
   // "failed to parse" stays a response-side signal; only when the wording names the REQUEST
