@@ -49,6 +49,9 @@ const CLAUDE_MODEL_ROLES = [
   'CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL',
   'CLAUDE_CODE_AUTO_MODE_MODEL'
 ]
+// Local Claude Code already defaults third-party models to 200K; only declare windows strictly
+// above that so models at or below 200K keep their existing CLI behavior.
+const CLAUDE_DEFAULT_CONTEXT_WINDOW = 200_000
 
 /** A Cherry model bound to one launch: what to add to the process, and how to release it. */
 export interface LaunchModelBinding {
@@ -60,6 +63,8 @@ export interface LaunchModelBinding {
   files: Partial<Record<CliConfigTarget, string>>
   /** Claude Code flag settings; they outrank the user's settings files. */
   settingsEnv?: Record<string, string>
+  /** Compaction window matching the output tokens pinned in `settingsEnv`. */
+  autoCompactWindow?: number
   dispose(): Promise<void>
 }
 
@@ -207,18 +212,38 @@ async function applyBinding(
   const { config, sourceModelId, credential, address, model, env } = input
   const noop = async () => {}
   if (binding.kind === 'claude-settings') {
+    const contextWindowSettings =
+      typeof model.contextWindow === 'number' &&
+      Number.isInteger(model.contextWindow) &&
+      model.contextWindow > CLAUDE_DEFAULT_CONTEXT_WINDOW
+        ? resolveContextWindowSettings(model.contextWindow, model.maxOutputTokens, env)
+        : { env: {} }
+    const { autoCompactWindow } = contextWindowSettings
     const settingsEnv: Record<string, string> = {
       ANTHROPIC_BASE_URL: credential.baseUrl,
       ANTHROPIC_AUTH_TOKEN: credential.apiKey,
       ANTHROPIC_API_KEY: '',
       ...Object.fromEntries(CLAUDE_PROVIDER_RESETS.map((key) => [key, ''])),
       ...Object.fromEntries(CLAUDE_MODEL_ROLES.map((key) => [key, address])),
-      ...resolveContextWindowSettings(model.contextWindow, model.maxOutputTokens, env).env
+      ...contextWindowSettings.env
     }
-    if (!input.terminal) return { env: {}, args: [], files: {}, settingsEnv, dispose: noop }
+    if (!input.terminal) {
+      return {
+        env: {},
+        args: [],
+        files: {},
+        settingsEnv,
+        ...(autoCompactWindow === undefined ? {} : { autoCompactWindow }),
+        dispose: noop
+      }
+    }
+    const settingsPayload = {
+      env: settingsEnv,
+      ...(autoCompactWindow === undefined ? {} : { autoCompactWindow })
+    }
     const settings = await application
       .get('LocalAgentOverlayService')
-      .create(undefined, [{ relativePath: 'settings.json', content: JSON.stringify({ env: settingsEnv }) }])
+      .create(undefined, [{ relativePath: 'settings.json', content: JSON.stringify(settingsPayload) }])
     return {
       env: {},
       args: ['--settings', path.join(settings.home, 'settings.json')],

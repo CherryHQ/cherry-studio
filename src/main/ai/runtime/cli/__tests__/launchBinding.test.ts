@@ -266,13 +266,61 @@ describe('launch model binding', () => {
     await expect(readFile(file, 'utf8')).rejects.toThrow()
   })
 
-  it("declares the bound model's context window to Claude Code", async () => {
-    dbh.db.update(userModelTable).set({ contextWindow: 1_048_576 }).run()
+  it("declares the bound model's context window and compaction budget to Claude Code when above 200K", async () => {
+    dbh.db.update(userModelTable).set({ contextWindow: 1_048_576, maxOutputTokens: null }).run()
     const session = (await bindLaunchModel(config('claude'), {}, { terminal: false }))!
     expect(session.settingsEnv).toMatchObject({
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: '1048576',
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000'
     })
+    expect(session.autoCompactWindow).toBe(996_244)
+  })
+
+  it('carries autoCompactWindow alongside high-output pins in both session and terminal bindings', async () => {
+    dbh.db.update(userModelTable).set({ contextWindow: 262_144, maxOutputTokens: 262_144 }).run()
+    const session = (await bindLaunchModel(config('claude'), {}, { terminal: false }))!
+    expect(session.settingsEnv).toMatchObject({
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: '262144',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '128000'
+    })
+    expect(session.autoCompactWindow).toBe(131_461)
+
+    const terminal = (await bindLaunchModel(config('claude'), {}, { terminal: true }))!
+    const [, file] = terminal.args
+    const payload = JSON.parse(await readFile(file, 'utf8'))
+    expect(payload.env).toEqual(session.settingsEnv)
+    expect(payload.autoCompactWindow).toBe(131_461)
+    await terminal.dispose()
+  })
+
+  it.each([
+    ['128K', 128_000, 65_536],
+    ['200K', 200_000, 131_072],
+    ['absent', null, 131_072]
+  ] as const)('preserves CLI defaults for %s context windows in local bindings', async (_label, contextWindow, maxOutputTokens) => {
+    dbh.db.update(userModelTable).set({ contextWindow, maxOutputTokens }).run()
+    const session = (await bindLaunchModel(config('claude'), {}, { terminal: false }))!
+    expect(session.settingsEnv).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+    expect(session.settingsEnv).not.toHaveProperty('CLAUDE_CODE_MAX_OUTPUT_TOKENS')
+    expect(session.autoCompactWindow).toBeUndefined()
+
+    const terminal = (await bindLaunchModel(config('claude'), {}, { terminal: true }))!
+    const [, file] = terminal.args
+    const payload = JSON.parse(await readFile(file, 'utf8'))
+    expect(payload.env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+    expect(payload.env).not.toHaveProperty('CLAUDE_CODE_MAX_OUTPUT_TOKENS')
+    expect(payload).not.toHaveProperty('autoCompactWindow')
+    await terminal.dispose()
+  })
+
+  it('declares context window and compaction budget at 200,001 tokens', async () => {
+    dbh.db.update(userModelTable).set({ contextWindow: 200_001, maxOutputTokens: null }).run()
+    const session = (await bindLaunchModel(config('claude'), {}, { terminal: false }))!
+    expect(session.settingsEnv).toMatchObject({
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: '200001',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000'
+    })
+    expect(session.autoCompactWindow).toBe(164_640)
   })
 
   it.each([
