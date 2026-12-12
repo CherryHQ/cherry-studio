@@ -19,11 +19,14 @@ export const vcsServerPlugin = defineServerPlugin({
     const git = createGit(ctx.system, process.platform, {
       getExecutableOverride: async () => (await getSettings()).gitExecutablePath || undefined
     })
+    const legacyWorktreesRoot = path.join(ctx.paths.data, 'worktrees')
+    const defaultWorktreesRoot = ctx.paths.home ? path.join(ctx.paths.home, 'worktrees') : legacyWorktreesRoot
     ctx.registerProvider(
       agentWorkspaceProvisionerToken,
       createWorktreeProvisioner({
         git,
-        worktreesRoot: path.join(ctx.paths.data, 'worktrees'),
+        worktreesRoot: defaultWorktreesRoot,
+        legacyWorktreesRoot: defaultWorktreesRoot !== legacyWorktreesRoot ? legacyWorktreesRoot : undefined,
         logger: ctx.logger,
         getSettings
       })
