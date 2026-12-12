@@ -1,5 +1,5 @@
 import type { IconRef } from '@cherrystudio/ui/icons'
-import { resolveIconRef, resolveModelIconRef } from '@cherrystudio/ui/icons'
+import { resolveModelIconRef, resolveModelToProviderIconRef, resolveProviderIconRef } from '@cherrystudio/ui/icons'
 import { getLowerBaseModelName } from '@renderer/utils/naming'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 
@@ -29,7 +29,12 @@ export function getModelLogoRef(model: LogoModel | undefined | null, providerId?
   const name = model.name ? getLowerBaseModelName(model.name) : ''
   const pid = providerId ?? model.providerId ?? model.provider
   if (pid) {
-    return resolveIconRef(id, pid) ?? resolveIconRef(name, pid)
+    // Both model lookups run before the provider fallback, so an opaque ID still gets its name's artwork.
+    return modelArtworkRef(id) ?? modelArtworkRef(name) ?? resolveProviderIconRef(pid)
   }
   return resolveModelIconRef(id) ?? resolveModelIconRef(name)
+}
+
+function modelArtworkRef(modelId: string): IconRef | undefined {
+  return resolveModelIconRef(modelId) ?? resolveModelToProviderIconRef(modelId)
 }
