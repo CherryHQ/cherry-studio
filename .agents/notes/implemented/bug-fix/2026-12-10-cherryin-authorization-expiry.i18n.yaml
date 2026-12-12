@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-10-cherryin-authorization-expiry.md
+2026-12-10-cherryin-authorization-expiry.md: 9e41ba8ecf1d175e5573f57ccdfc1af053738fc5
+2026-12-10-cherryin-authorization-expiry.zh.md: c1e7336bc6481ba66a8b1bbab00759f54b6d06c4
