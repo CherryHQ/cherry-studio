@@ -573,8 +573,9 @@ it.each(['A idle Stop', 'B MCP rebuild'])(
       })
       expect(prediction.signal.aborted).toBe(true)
       if (reportScale) expect.soft(stats.elapsedMs).toBeLessThan(1000)
+      // Interactive Stop interrupts the foreground and keeps the process, so it replays nothing.
       expect.soft(stats).toMatchObject({
-        interrupt: 0,
+        interrupt: 1,
         close: 0,
         closeForEdit: 0,
         refresh: 0,
@@ -738,12 +739,14 @@ it.each(['current Stop', 'baseline Stop'] as const)(
 )
 
 it.each(['native active', 'run active', 'pending submission', 'exited before stderr drain'] as const)(
-  'interrupts and closes a host-idle Claude connection with %s',
+  'interrupts and closes a host-idle headless Claude connection with %s',
   async (condition) => {
     const test = await desktop()
     const { service } = setupBackgroundReply(test)
     MockApplicationUtils.setService('ClaudeCodeTraceBridgeService', { prepareTrace: async () => undefined })
     const connection = (await service['ensureSessionConnection'](test.sessionId))!
+    // Headless Stop retires the process; an interactive one keeps it, covered by the Stop-scope tests.
+    vi.spyOn(connection, 'retainOnStop', 'get').mockReturnValue(false)
     const state = connection as unknown as {
       handle: ClaudeThreadHandle
       runActive: boolean
