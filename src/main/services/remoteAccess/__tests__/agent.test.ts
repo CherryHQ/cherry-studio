@@ -1770,6 +1770,105 @@ describe('remote agent access', () => {
     expect(interaction).toMatchObject({ status: 'approved', input: { text: '{"path":"preserved.txt"}' } })
   })
 
+  it('preserves canonical external tool summary when a live approval becomes approved, denied, or expired', async () => {
+    const { session } = await call('agent.sessions.get', { sessionId })
+    await call('agent.messages.send', {
+      commandId: randomUUID(),
+      sessionId,
+      text: 'run commands',
+      expectedIdleRevision: session.idleRevision
+    })
+    const journal = hub.journal(sessionId)
+    const messageId = randomUUID()
+    const canonicalMeta = (title: string) => ({
+      cherry: {
+        transport: 'acp',
+        canonicalTool: {
+          kind: 'shell',
+          rawName: 'run_command',
+          title,
+          command: 'pwd'
+        }
+      }
+    })
+
+    emit({ type: 'start' }, messageId)
+
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-approve',
+        toolName: 'run_command',
+        input: { command: 'pwd' },
+        providerMetadata: canonicalMeta('Run pwd')
+      },
+      messageId
+    )
+    emit({ type: 'tool-approval-request', approvalId: 'approval-approved', toolCallId: 'call-approve' }, messageId)
+    expect(journal.projection.interactions['approval-approved']).toMatchObject({
+      status: 'pending',
+      summary: 'ACP: Run pwd'
+    })
+    emit({ type: 'tool-output-available', toolCallId: 'call-approve', output: 'ok' }, messageId)
+    expect(journal.projection.interactions['approval-approved']).toMatchObject({
+      status: 'approved',
+      summary: 'ACP: Run pwd'
+    })
+
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-deny',
+        toolName: 'run_command',
+        input: { command: 'rm a' },
+        providerMetadata: canonicalMeta('Delete file')
+      },
+      messageId
+    )
+    emit({ type: 'tool-approval-request', approvalId: 'approval-denied', toolCallId: 'call-deny' }, messageId)
+    emit({ type: 'tool-output-denied', toolCallId: 'call-deny' }, messageId)
+    expect(journal.projection.interactions['approval-denied']).toMatchObject({
+      status: 'denied',
+      summary: 'ACP: Delete file'
+    })
+
+    emit(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-expire',
+        toolName: 'run_command',
+        input: { command: 'deploy' },
+        providerMetadata: canonicalMeta('Deploy app')
+      },
+      messageId
+    )
+    emit({ type: 'tool-approval-request', approvalId: 'approval-expired', toolCallId: 'call-expire' }, messageId)
+    await finish(messageId, [{ type: 'text', text: 'done' }])
+
+    expect(journal.projection.interactions['approval-expired']).toMatchObject({
+      status: 'expired',
+      summary: 'ACP: Deploy app'
+    })
+    expect(
+      (await call('agent.interactions.get', { sessionId, interactionId: 'approval-approved' })).interaction
+    ).toMatchObject({
+      status: 'approved',
+      summary: 'ACP: Run pwd'
+    })
+    expect(
+      (await call('agent.interactions.get', { sessionId, interactionId: 'approval-denied' })).interaction
+    ).toMatchObject({
+      status: 'denied',
+      summary: 'ACP: Delete file'
+    })
+    expect(
+      (await call('agent.interactions.get', { sessionId, interactionId: 'approval-expired' })).interaction
+    ).toMatchObject({
+      status: 'expired',
+      summary: 'ACP: Deploy app'
+    })
+  })
+
   it('requires complete answers for the current question and replays its receipt without dispatching twice', async () => {
     const { session } = await call('agent.sessions.get', { sessionId })
     await call('agent.messages.send', {
