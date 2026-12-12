@@ -3,6 +3,7 @@
  */
 
 import {
+  APICallError,
   type FinishReason,
   InvalidResponseDataError,
   type LanguageModelUsage,
@@ -24,7 +25,13 @@ import { toModelMessages } from '../../messages/messageRules'
 import type { AppProviderSettingsMap } from '../../types'
 import { getTerminalModelError } from '../../utils/retryError'
 import { serializeError } from '../../utils/serializeError'
-import { classifyAiSdkFailure, isMissingFinishReason, MissingFinishReasonError } from './failureFacts'
+import {
+  classifyAiSdkFailure,
+  isMissingFinishReason,
+  MissingFinishReasonError,
+  normalizeUpstreamTransportError,
+  recoverableModelTransportFailure
+} from './failureFacts'
 import { logger, safeCall, wrapForwardedHook, wrapToolsWithExecutionHooks } from './loop/hookRunner'
 import { resolveContentFilterTerminalError, resolveToolLoopTerminalError } from './loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentLoopParams } from './loop/types'
@@ -38,6 +45,25 @@ function normalizeStreamError(error: unknown, providerId: string, modelId: strin
     return new MissingFinishReasonError(error, providerId, modelId)
   }
   return error
+}
+
+// The pinned AI SDK (`ai@6.0.185`) emits `start` (and `start-step`) before any
+// model output. Those framing chunks — plus internal `data-*` retry signals,
+// usage `message-metadata`, and `abort` — are not observable content: a retry
+// after only framing cannot duplicate user-visible output. Every other chunk
+// (text/reasoning deltas, tool calls/outputs, sources, files, finish-step)
+// arms the wrote-content guard and disables the pre-output transport retry.
+function isSemanticOutputChunk(chunk: UIMessageChunk): boolean {
+  if (chunk.type.startsWith('data-')) return false
+  switch (chunk.type) {
+    case 'start':
+    case 'start-step':
+    case 'message-metadata':
+    case 'abort':
+      return false
+    default:
+      return true
+  }
 }
 
 type ObserverMap = {
@@ -357,6 +383,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       }
     }
 
+    let didRetry = false
     ;(async () => {
       await safeCall('onStart', hooks.onStart)
 
@@ -378,110 +405,191 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           })
         }
       )
-      let hasUsedProvidedMessageId = false
 
-      const result = await execution.stream({
-        messages: modelMessages,
-        abortSignal: signal
-      })
+      // Mid-stream transport failures (e.g. `Upstream HTTP/2 stream failed`)
+      // abort the turn with no response. Retry once when nothing observable
+      // was emitted yet so the retry cannot duplicate partial output; partial
+      // chunks already written stay in the writer and are preserved by the
+      // accumulator when a retry is unsafe. The pinned AI SDK emits `start`
+      // (and `start-step`) before any model output, so framing chunks must not
+      // arm the wrote-content guard — only semantic output disables the retry.
+      let attempt = 0
+      let responseMessageId: string | undefined
+      for (;;) {
+        let wroteContent = false
+        let isFirstMessageIdForAttempt = true
+        let readFailure: { error: unknown } | undefined
+        let pendingFinish: Extract<UIMessageChunk, { type: 'finish' }> | undefined
+        try {
+          const result = await execution.stream({
+            messages: modelMessages,
+            abortSignal: signal
+          })
 
-      // AI SDK converts errors to lossy UI chunks. Keep the originals in the
-      // same order as the error-bearing chunks so terminal provider failures
-      // retain their metadata without stealing an earlier tool error.
-      const capturedUiErrors: Array<{ error: unknown }> = []
-      const uiStream = result.toUIMessageStream({
-        originalMessages: messages,
-        sendSources: true,
-        messageMetadata: ({ part }) =>
-          params.contextOwner === 'caller' && part.type === 'finish-step'
-            ? { providerMetadata: part.providerMetadata, rawFinishReason: part.rawFinishReason }
-            : undefined,
-        onError: (error) => {
-          capturedUiErrors.push({ error })
-          return error instanceof Error ? error.message : String(error)
-        },
-        generateMessageId: () => {
-          if (!hasUsedProvidedMessageId && params.messageId) {
-            hasUsedProvidedMessageId = true
-            return params.messageId
+          // AI SDK converts errors to lossy UI chunks. Keep the originals in the
+          // same order as the error-bearing chunks so terminal provider failures
+          // retain their metadata without stealing an earlier tool error.
+          const capturedUiErrors: Array<{ error: unknown }> = []
+          const uiStream = result.toUIMessageStream({
+            originalMessages: messages,
+            sendSources: true,
+            messageMetadata: ({ part }) =>
+              params.contextOwner === 'caller' && part.type === 'finish-step'
+                ? { providerMetadata: part.providerMetadata, rawFinishReason: part.rawFinishReason }
+                : undefined,
+            onError: (error) => {
+              capturedUiErrors.push({ error })
+              return error instanceof Error ? error.message : String(error)
+            },
+            generateMessageId: () => {
+              // Preserve the response ID across the pre-output retry so the
+              // second attempt's `start` does not fork a duplicate message.
+              // Subsequent messages within an attempt still get fresh IDs.
+              if (isFirstMessageIdForAttempt) {
+                isFirstMessageIdForAttempt = false
+                if (responseMessageId) return responseMessageId
+                const id = params.messageId ?? crypto.randomUUID()
+                responseMessageId = id
+                return id
+              }
+              return crypto.randomUUID()
+            }
+          })
+          const reader = uiStream.getReader()
+          try {
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+
+              // AI SDK calls `onError` for invalid tool input, local tool execution
+              // errors, and terminal stream errors. Consume all three projections
+              // in FIFO order; only a terminal error rejects the agent stream.
+              const capturedError =
+                value.type === 'tool-input-error' ||
+                (value.type === 'tool-output-error' && !value.providerExecuted) ||
+                value.type === 'error'
+                  ? capturedUiErrors.shift()
+                  : undefined
+              if (value.type === 'error' && capturedError) {
+                await reader.cancel(capturedError.error).catch(() => {})
+                throw capturedError.error
+              }
+              if (signal.aborted) break
+              // Hold the success-looking finish marker until the loop result has
+              // been classified. A cap-triggered or terminal-tool stop must reach
+              // persistence as an error instead of briefly completing as success.
+              if (value.type === 'finish') {
+                pendingFinish = value
+                continue
+              }
+              if (isSemanticOutputChunk(value)) wroteContent = true
+              await writer.write(value)
+            }
+          } catch (error) {
+            readFailure = { error }
+          } finally {
+            reader.releaseLock()
           }
-          return crypto.randomUUID()
-        }
-      })
-      const reader = uiStream.getReader()
-      let readFailure: { error: unknown } | undefined
-      let pendingFinish: Extract<UIMessageChunk, { type: 'finish' }> | undefined
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-
-          // AI SDK calls `onError` for invalid tool input, local tool execution
-          // errors, and terminal stream errors. Consume all three projections
-          // in FIFO order; only a terminal error rejects the agent stream.
-          const capturedError =
-            value.type === 'tool-input-error' ||
-            (value.type === 'tool-output-error' && !value.providerExecuted) ||
-            value.type === 'error'
-              ? capturedUiErrors.shift()
-              : undefined
-          if (value.type === 'error' && capturedError) {
-            await reader.cancel(capturedError.error).catch(() => {})
-            throw capturedError.error
+          if (readFailure) throw readFailure.error
+          if (signal.aborted) {
+            await safeCall('onAbort', hooks.onAbort)
+            return
           }
-          if (signal.aborted) break
-          // Hold the success-looking finish marker until the loop result has
-          // been classified. A cap-triggered or terminal-tool stop must reach
-          // persistence as an error instead of briefly completing as success.
-          if (value.type === 'finish') {
-            pendingFinish = value
+
+          const steps = await Promise.resolve(result.steps)
+          if (signal.aborted) {
+            await safeCall('onAbort', hooks.onAbort)
+            return
+          }
+          const terminalError =
+            this.params.contextOwner === 'caller'
+              ? undefined
+              : (resolveToolLoopTerminalError({
+                  steps: steps ?? [],
+                  stopWhen: params.options?.stopWhen
+                }) ?? resolveContentFilterTerminalError(steps ?? []))
+          if (terminalError) throw terminalError
+          if (pendingFinish) {
+            if (!(await commitFinish(pendingFinish))) {
+              await safeCall('onAbort', hooks.onAbort)
+              return
+            }
+          } else if (signal.aborted || !claimTerminalOutcome('success')) {
+            await safeCall('onAbort', hooks.onAbort)
+            return
+          }
+
+          // onFinish is success-only by current design: it fires only when the
+          // stream drains cleanly, never on the error/abort path below. Errors
+          // route through invokeOnError; aborts settle the writer cleanly.
+          // Failed-turn analytics accumulate via onStepFinish and flush from
+          // onError rather than rely on onFinish. Whether onFinish should become
+          // terminal is a deferred design decision — see agent-loop.md.
+          await safeCall('onFinish', hooks.onFinish)
+          return
+        } catch (error) {
+          const terminal = getTerminalModelError(error)
+          const recoverable = recoverableModelTransportFailure(terminal) !== undefined
+          // Caller-owned requests (gateway object transports for Pi) delegate
+          // transport recovery to the Harness/object layer
+          // (`onModelTransportFailure`): retrying here as well would double
+          // budgeted attempts (3 becomes 6 for connection resets). Work-mode
+          // turns (non-caller) own their retry here.
+          const delegated = params.contextOwner === 'caller'
+          if (recoverable && attempt === 0 && !signal.aborted && !wroteContent && !delegated) {
+            attempt += 1
+            didRetry = true
+            const reason =
+              APICallError.isInstance(terminal) && terminal.statusCode !== undefined
+                ? `http ${terminal.statusCode}: ${terminal.message}`
+                : terminal instanceof Error
+                  ? `${terminal.name}: ${terminal.message}`
+                  : 'unknown'
+            try {
+              await writer.write({
+                type: 'data-retry',
+                id: 'retry',
+                data: {
+                  state: 'retrying',
+                  modelId: params.errorContext?.modelId ?? params.modelId,
+                  attempt: attempt + 1,
+                  reason
+                }
+              })
+            } catch {
+              // Writer already closing from a peer cancel — fall through to error path.
+            }
             continue
           }
-          await writer.write(value)
+          if (didRetry) {
+            try {
+              await writer.write({
+                type: 'data-retry',
+                id: 'retry',
+                data: { state: 'settled' }
+              } as unknown as UIMessageChunk)
+            } catch {
+              // Writer already closing — the terminal error below still aborts.
+            }
+          }
+          throw error
         }
-      } catch (error) {
-        readFailure = { error }
-      } finally {
-        reader.releaseLock()
       }
-      if (readFailure) throw readFailure.error
-      if (signal.aborted) {
-        await safeCall('onAbort', hooks.onAbort)
-        return
-      }
-
-      const steps = await Promise.resolve(result.steps)
-      if (signal.aborted) {
-        await safeCall('onAbort', hooks.onAbort)
-        return
-      }
-      const terminalError =
-        this.params.contextOwner === 'caller'
-          ? undefined
-          : (resolveToolLoopTerminalError({
-              steps: steps ?? [],
-              stopWhen: params.options?.stopWhen
-            }) ?? resolveContentFilterTerminalError(steps ?? []))
-      if (terminalError) throw terminalError
-      if (pendingFinish) {
-        if (!(await commitFinish(pendingFinish))) {
-          await safeCall('onAbort', hooks.onAbort)
-          return
-        }
-      } else if (signal.aborted || !claimTerminalOutcome('success')) {
-        await safeCall('onAbort', hooks.onAbort)
-        return
-      }
-
-      // onFinish is success-only by current design: it fires only when the
-      // stream drains cleanly, never on the error/abort path below. Errors
-      // route through invokeOnError; aborts settle the writer cleanly.
-      // Failed-turn analytics accumulate via onStepFinish and flush from
-      // onError rather than rely on onFinish. Whether onFinish should become
-      // terminal is a deferred design decision — see agent-loop.md.
-      await safeCall('onFinish', hooks.onFinish)
     })()
-      .then(() => settleWriter())
+      .then(async () => {
+        if (didRetry) {
+          try {
+            await writer.write({
+              type: 'data-retry',
+              id: 'retry',
+              data: { state: 'settled' }
+            } as unknown as UIMessageChunk)
+          } catch {
+            // No retry was active or the writer is already closing.
+          }
+        }
+        await settleWriter()
+      })
       .catch(async (err) => {
         const isCancellation = signal.aborted && (err === signal.reason || isAbortError(err))
         if (isCancellation) {
@@ -490,10 +598,12 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           return
         }
 
-        const streamError = normalizeStreamError(
-          getTerminalModelError(err),
-          params.errorContext?.providerId ?? params.providerId,
-          params.errorContext?.modelId ?? params.modelId
+        const streamError = normalizeUpstreamTransportError(
+          normalizeStreamError(
+            getTerminalModelError(err),
+            params.errorContext?.providerId ?? params.providerId,
+            params.errorContext?.modelId ?? params.modelId
+          )
         )
         const action = await invokeOnError(streamError)
         const failure = classifyAiSdkFailure(err)
