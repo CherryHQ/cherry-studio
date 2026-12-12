@@ -6728,7 +6728,6 @@
   "settings.subscription.activated": "{{plan}} đã được kích hoạt",
   "settings.subscription.audience.description": "Dành cho nhà phát triển cần AI hỗ trợ lập trình nhưng không thể đăng ký gói thành viên ChatGPT hoặc Claude chính thức. Đây là gói đăng ký của Cherry Studio, không phải gói thành viên chính thức của OpenAI hay Anthropic, và quyền lợi cũng khác.",
   "settings.subscription.audience.scope": "So sánh giá: các gói Cherry Studio được so sánh với các gói ChatGPT và Claude chính thức tương ứng. Mức tiết kiệm sẽ được hiển thị sau khi đối chiếu với giá chính thức.",
-  "settings.subscription.audience.title": "Gói đăng ký lập trình AI của riêng Cherry Studio",
   "settings.subscription.card_label": "Gói đăng ký",
   "settings.subscription.daily_reset": "Đặt lại hằng ngày lúc 00:00",
   "settings.subscription.faq": "Câu hỏi thường gặp & trợ giúp",

@@ -2,7 +2,7 @@ import { ArrowUpRight, RefreshCw } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button, Skeleton } from '@cherrystudio/ui'
+import { Button, Skeleton } from '@cherrystudio/ui'
 import { CherryCloudQuotaUsage } from '@renderer/components/CherryCloudQuotaUsage'
 import { SettingGroup } from '@renderer/components/SettingsPrimitives'
 import { useAppEdition } from '@renderer/hooks/useAppEdition'
@@ -10,23 +10,17 @@ import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { openCherryCloudAccountPortal, openCherryCloudFaq } from '@renderer/services/cherryCloudAccountPortal'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 
-// The CN edition does not name overseas model memberships, so the comparison band is global-only.
-function SubscriptionAudienceBand() {
+// The CN edition does not name overseas model memberships, so the comparison note is global-only.
+function SubscriptionAudienceNote() {
   const { t } = useTranslation()
   const edition = useAppEdition()
   if (edition !== 'global') return null
 
   return (
-    <Alert
-      role="note"
-      message={t('settings.subscription.audience.title')}
-      description={
-        <>
-          <p>{t('settings.subscription.audience.description')}</p>
-          <p className="mt-1">{t('settings.subscription.audience.scope')}</p>
-        </>
-      }
-    />
+    <div className="mt-1.5 space-y-1 text-[13px] leading-5 text-muted-foreground">
+      <p>{t('settings.subscription.audience.description')}</p>
+      <p className="text-xs">{t('settings.subscription.audience.scope')}</p>
+    </div>
   )
 }
 
@@ -44,16 +38,19 @@ export function SubscriptionSettings() {
 
   const availablePlan = useMemo(() => plans?.available_plans.find((item) => !item.is_free), [plans])
   const header = (
-    <div className="flex items-center justify-between gap-4">
-      <h3 className="text-[15px] font-semibold">{t('settings.subscription.title')}</h3>
-      <Button
-        type="button"
-        variant="link"
-        size="sm"
-        className="px-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground"
-        onClick={() => void openCherryCloudFaq()}>
-        {t('settings.subscription.faq')}
-      </Button>
+    <div>
+      <div className="flex items-center justify-between gap-4">
+        <h3 className="text-[15px] font-semibold">{t('settings.subscription.title')}</h3>
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="px-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground"
+          onClick={() => void openCherryCloudFaq()}>
+          {t('settings.subscription.faq')}
+        </Button>
+      </div>
+      <SubscriptionAudienceNote />
     </div>
   )
 
@@ -63,7 +60,6 @@ export function SubscriptionSettings() {
     return (
       <div className="space-y-6">
         {header}
-        <SubscriptionAudienceBand />
         <SettingGroup className="mt-0">
           <div className="flex items-center justify-between gap-4">
             {statusPending ? (
@@ -115,7 +111,6 @@ export function SubscriptionSettings() {
   return (
     <div className="space-y-6">
       {header}
-      <SubscriptionAudienceBand />
       {/* Last-known paid plans remain manageable; only fresh facts can offer a subscription. */}
       {plans && (isPlansReady || paidPlan) && (
         <SettingGroup className="mt-0">

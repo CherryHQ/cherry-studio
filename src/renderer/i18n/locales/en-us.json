@@ -6728,7 +6728,6 @@
   "settings.subscription.activated": "{{plan}} is active",
   "settings.subscription.audience.description": "For developers who need AI-assisted coding but can't subscribe to official ChatGPT or Claude memberships. This is a Cherry Studio subscription, not an official OpenAI or Anthropic membership, and its entitlements differ.",
   "settings.subscription.audience.scope": "Price comparison: Cherry Studio plans compared with the corresponding official ChatGPT and Claude plans. Savings figures will be shown once verified against official prices.",
-  "settings.subscription.audience.title": "Cherry Studio's own AI coding subscription",
   "settings.subscription.card_label": "Subscription",
   "settings.subscription.daily_reset": "Recovers daily at 00:00",
   "settings.subscription.faq": "FAQ & help",

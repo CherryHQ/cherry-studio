@@ -6728,7 +6728,6 @@
   "settings.subscription.activated": "{{plan}} è attivo",
   "settings.subscription.audience.description": "Per gli sviluppatori che hanno bisogno di assistenza IA nella programmazione ma non possono sottoscrivere gli abbonamenti ufficiali di ChatGPT o Claude. È un abbonamento Cherry Studio, non un abbonamento ufficiale OpenAI o Anthropic, e i vantaggi sono diversi.",
   "settings.subscription.audience.scope": "Confronto prezzi: i piani Cherry Studio sono confrontati con i corrispondenti piani ufficiali di ChatGPT e Claude. Il risparmio verrà mostrato dopo la verifica sui prezzi ufficiali.",
-  "settings.subscription.audience.title": "L'abbonamento di programmazione IA di Cherry Studio",
   "settings.subscription.card_label": "Abbonamento",
   "settings.subscription.daily_reset": "Si ripristina ogni giorno alle 00:00",
   "settings.subscription.faq": "FAQ e assistenza",

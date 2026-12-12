@@ -6826,7 +6826,6 @@
   "settings.subscription.activated": "{{plan}} активирован",
   "settings.subscription.audience.description": "Для разработчиков, которым нужна помощь ИИ в программировании, но которые не могут оформить официальную подписку ChatGPT или Claude. Это подписка Cherry Studio, а не официальная подписка OpenAI или Anthropic, и её возможности отличаются.",
   "settings.subscription.audience.scope": "Сравнение цен: тарифы Cherry Studio сравниваются с соответствующими официальными тарифами ChatGPT и Claude. Размер экономии будет показан после проверки по официальным ценам.",
-  "settings.subscription.audience.title": "Собственная подписка Cherry Studio для программирования с ИИ",
   "settings.subscription.card_label": "Подписка",
   "settings.subscription.daily_reset": "Восстанавливается ежедневно в 00:00",
   "settings.subscription.faq": "Вопросы и помощь",

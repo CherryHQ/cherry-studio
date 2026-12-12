@@ -421,10 +421,9 @@ describe('SubscriptionSettings', () => {
       renderSettings()
 
       const action = await screen.findByRole('button', { name: actionName })
-      const title = screen.getByText('settings.subscription.audience.title')
-      expect(screen.getByText('settings.subscription.audience.description')).toBeInTheDocument()
+      const description = screen.getByText('settings.subscription.audience.description')
       expect(screen.getByText('settings.subscription.audience.scope')).toBeInTheDocument()
-      expect(title.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(description.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     }
   )
 

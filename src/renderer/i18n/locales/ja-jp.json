@@ -6728,7 +6728,6 @@
   "settings.subscription.activated": "{{plan}} が有効になりました",
   "settings.subscription.audience.description": "AI によるコーディング支援が必要なのに、公式の ChatGPT や Claude メンバーシップに加入できない開発者向けです。これは Cherry Studio のサブスクリプションで、OpenAI や Anthropic の公式メンバーシップではなく、利用できる特典も異なります。",
   "settings.subscription.audience.scope": "価格比較の範囲：Cherry Studio のプランを、対応する ChatGPT と Claude の公式プランと比較しています。節約率は公式価格を確認したうえで表示します。",
-  "settings.subscription.audience.title": "Cherry Studio 独自の AI コーディングサブスクリプション",
   "settings.subscription.card_label": "サブスクリプション",
   "settings.subscription.daily_reset": "毎日 00:00 にリセット",
   "settings.subscription.faq": "FAQ とヘルプ",

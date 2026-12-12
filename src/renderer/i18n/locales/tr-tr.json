@@ -6728,7 +6728,6 @@
   "settings.subscription.activated": "{{plan}} etkin",
   "settings.subscription.audience.description": "Yapay zekâ destekli kodlamaya ihtiyaç duyan ancak resmî ChatGPT veya Claude üyeliğine abone olamayan geliştiriciler için. Bu bir Cherry Studio aboneliğidir; resmî bir OpenAI veya Anthropic üyeliği değildir ve sunduğu haklar farklıdır.",
   "settings.subscription.audience.scope": "Fiyat karşılaştırması: Cherry Studio planları, karşılık gelen resmî ChatGPT ve Claude planlarıyla karşılaştırılır. Tasarruf oranları resmî fiyatlarla doğrulandıktan sonra gösterilecektir.",
-  "settings.subscription.audience.title": "Cherry Studio'nun kendi yapay zekâ kodlama aboneliği",
   "settings.subscription.card_label": "Abonelik",
   "settings.subscription.daily_reset": "Her gün 00:00'da sıfırlanır",
   "settings.subscription.faq": "SSS ve yardım",

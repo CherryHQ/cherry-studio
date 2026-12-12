@@ -6728,7 +6728,6 @@
   "settings.subscription.activated": "{{plan}} 已生效",
   "settings.subscription.audience.description": "適合需要 AI 輔助程式設計、但無法透過官方管道訂閱 ChatGPT 或 Claude 會員的開發者。這是 Cherry Studio 的訂閱，並非 OpenAI 或 Anthropic 的官方會員，權益也不相同。",
   "settings.subscription.audience.scope": "價格比較範圍：Cherry Studio 方案與對應的 ChatGPT、Claude 官方方案比較。節省比例將在核實官方價格後公布。",
-  "settings.subscription.audience.title": "Cherry Studio 自有的 AI 程式設計訂閱",
   "settings.subscription.card_label": "訂閱",
   "settings.subscription.daily_reset": "每天 00:00 恢復",
   "settings.subscription.faq": "FAQ 與說明",
