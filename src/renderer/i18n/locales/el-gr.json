@@ -3142,7 +3142,7 @@
   "marketplace.resource_types": "Τύποι πόρων",
   "marketplace.search_placeholder": "Αναζήτηση πόρων",
   "marketplace.subscription.add": "Προσθήκη πηγής συνδρομής",
-  "marketplace.subscription.description": "Επικολλήστε σύνδεσμο RSS / JSON Feed / αποθετηρίου GitHub. Το Cherry θα παρακολουθεί τις ενημερώσεις δεξιοτήτων του.",
+  "marketplace.subscription.description": "Επικολλήστε έναν σύνδεσμο Claude Code Marketplace (owner/repo ή marketplace.json), αποθετηρίου GitHub, RSS ή JSON Feed. Το Cherry θα εγγραφεί στις ενημερώσεις του.",
   "marketplace.subscription.empty_source": "Δεν βρέθηκαν δεξιότητες για εγκατάσταση. Χρησιμοποιήστε αποθετήριο με αρχεία SKILL.md ή ροή με συνδέσμους δεξιοτήτων GitHub ή πακέτων ZIP.",
   "marketplace.subscription.invalid_url": "Εισαγάγετε έγκυρο σύνδεσμο συνδρομής HTTP ή HTTPS.",
   "marketplace.subscription.load_failed": "Η φόρτωση απέτυχε. Ελέγξτε τον σύνδεσμο και τη σύνδεσή σας και δοκιμάστε ξανά. Διατηρείται η τελευταία επιτυχής λίστα.",

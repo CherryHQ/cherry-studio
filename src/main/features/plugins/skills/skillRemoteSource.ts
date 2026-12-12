@@ -15,6 +15,7 @@ import { BINARY_INSTALL_PREFERENCE_KEY } from '@shared/data/presets/binaryTools'
 import { ClawhubSkillDetailSchema } from '@shared/types/skill'
 import { encodeGithubPath, parseGithubSkillUrl } from '@shared/utils/skillMarketplace'
 
+import { type ClaudeMarketplaceBaseRepo, isClaudeMarketplaceJson } from './claudeMarketplaceParser'
 import {
   assertNoFoldedPathCollisions,
   assertSkillDirectoryWithinLimits,
@@ -55,6 +56,34 @@ type GithubSkillTarget = { kind: 'root' } | { kind: 'directory'; path: string }
 type SkillDescriptorFileName = 'SKILL.md' | 'skill.md'
 
 const SKILL_DESCRIPTOR_FILE_NAMES: readonly SkillDescriptorFileName[] = ['SKILL.md', 'skill.md']
+const CLAUDE_MARKETPLACE_FILES = [
+  '.claude-plugin/marketplace.json',
+  '**/.claude-plugin/marketplace.json',
+  'marketplace.json'
+] as const
+
+async function readClaudeMarketplaceManifest(root: string, boundaryDir: string): Promise<unknown | null> {
+  const realBoundary = await fs.promises.realpath(boundaryDir).catch(() => null)
+  if (!realBoundary) return null
+
+  const candidates = [path.join(root, '.claude-plugin', 'marketplace.json'), path.join(root, 'marketplace.json')]
+  for (const candidate of candidates) {
+    try {
+      const parentStat = await fs.promises.lstat(path.dirname(candidate))
+      if (!parentStat.isDirectory() || parentStat.isSymbolicLink()) continue
+      const stat = await fs.promises.lstat(candidate)
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) continue
+      const realCandidate = await fs.promises.realpath(candidate)
+      const rel = path.relative(realBoundary, realCandidate)
+      if (rel.startsWith('..') || path.isAbsolute(rel)) continue
+      const parsed: unknown = JSON.parse(await fs.promises.readFile(realCandidate, 'utf8'))
+      if (isClaudeMarketplaceJson(parsed)) return parsed
+    } catch {
+      // Missing or invalid candidate falls back to standard SKILL.md discovery.
+    }
+  }
+  return null
+}
 
 type FetchedGithubCommit = {
   gitDir: string
@@ -599,9 +628,28 @@ export async function readGithubSkillCatalog(url: string) {
   try {
     const commit = await fetchGithubCommit(transport, resolved.oid, tempDir)
     const descriptors = path.join(tempDir, 'descriptors')
-    await checkoutSparse(commit, descriptors, SKILL_DESCRIPTOR_FILE_NAMES)
+    await checkoutSparse(commit, descriptors, [...SKILL_DESCRIPTOR_FILE_NAMES, ...CLAUDE_MARKETPLACE_FILES])
     await assertSkillDirectoryWithinLimits(descriptors)
     const root = resolved.target.kind === 'root' ? descriptors : path.join(descriptors, resolved.target.path)
+    const marketplaceData = await readClaudeMarketplaceManifest(root, descriptors)
+    const baseRepo: ClaudeMarketplaceBaseRepo = {
+      owner,
+      repo,
+      ref: resolved.ref,
+      namespace: resolved.namespace ?? undefined
+    }
+    if (marketplaceData) {
+      return {
+        name: owner + '/' + repo,
+        items: [] as Array<{
+          metadata: Awaited<ReturnType<typeof parseSkillMetadata>>
+          sourceUrl: string
+          content: string
+        }>,
+        skipped: 0,
+        marketplace: { data: marketplaceData, baseUrl: repoUrl, baseRepo }
+      }
+    }
     const candidates = await findAllSkillDirectories(root, descriptors)
     const items: Array<{
       metadata: Awaited<ReturnType<typeof parseSkillMetadata>>

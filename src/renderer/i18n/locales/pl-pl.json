@@ -3170,7 +3170,7 @@
   "marketplace.resource_types": "Typy zasobów",
   "marketplace.search_placeholder": "Szukaj zasobów",
   "marketplace.subscription.add": "Dodaj źródło subskrypcji",
-  "marketplace.subscription.description": "Wklej link do kanału RSS / JSON Feed / repozytorium GitHub. Cherry będzie subskrybować aktualizacje umiejętności.",
+  "marketplace.subscription.description": "Wklej link do Claude Code Marketplace (owner/repo lub marketplace.json), repozytorium GitHub, kanału RSS lub JSON Feed. Cherry zasubskrybuje aktualizacje.",
   "marketplace.subscription.empty_source": "Nie znaleziono umiejętności możliwych do zainstalowania. Użyj repozytorium zawierającego pliki SKILL.md lub kanału z linkami do umiejętności GitHub bądź pakietów ZIP z umiejętnościami.",
   "marketplace.subscription.invalid_url": "Wprowadź prawidłowy adres URL subskrypcji HTTP lub HTTPS.",
   "marketplace.subscription.load_failed": "Nie udało się załadować subskrypcji. Sprawdź link i połączenie, a następnie spróbuj ponownie. Ostatnia pomyślnie pobrana lista została zachowana.",

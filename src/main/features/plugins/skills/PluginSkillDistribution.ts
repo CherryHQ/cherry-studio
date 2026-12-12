@@ -28,7 +28,11 @@ import {
   marketplaceSkillNamespace,
   marketplaceSkillSource
 } from '@shared/utils/cherrySkillMarketplace'
-import { hasSkillRemoteUpdateProvenance, parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
+import {
+  hasSkillRemoteUpdateProvenance,
+  parseGithubSkillUrl,
+  parseSkillSourceUrl
+} from '@shared/utils/skillMarketplace'
 import { skillInstallIdentity, subscriptionMemberSource } from '@shared/utils/skillSubscription'
 
 import {
@@ -503,6 +507,20 @@ export async function installSubscriptionSkill(
   skill: MarketplaceSkillDetail
 ): Promise<MarketplaceInstallResult> {
   const source = skill.subscription!
+  // Claude Code Marketplace plugin entries point at a GitHub repo/subdir rather than a single SKILL.md blob.
+  if (source.kind === 'github' && !parseGithubSkillUrl(source.url)) {
+    const installedCatalog = await manager.installPackageDirect({ kind: 'url', target: source.url })
+    const projected = (await skillService.list()).filter((entry) => entry.sourcePluginId === installedCatalog.id)
+    return {
+      members: projected.map((entry) => ({
+        path: entry.sourcePluginSkillPath ?? '',
+        name: entry.name
+      })),
+      installed: projected,
+      alreadyInstalled: [],
+      failed: []
+    }
+  }
   const namespace = 'subscription:' + createHash('sha256').update(skillInstallIdentity(source.url)).digest('hex')
   const fetched = source.kind === 'github' ? await fetchRemoteSkill('github', source.url) : null
   const downloaded = fetched ? null : await downloadSkillPackage(source.url)

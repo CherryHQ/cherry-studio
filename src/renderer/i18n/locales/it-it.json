@@ -3142,7 +3142,7 @@
   "marketplace.resource_types": "Tipi di risorse",
   "marketplace.search_placeholder": "Cerca risorse",
   "marketplace.subscription.add": "Aggiungi fonte di sottoscrizione",
-  "marketplace.subscription.description": "Incolla un link a un feed RSS / JSON o a un repository GitHub. Cherry seguirà gli aggiornamenti delle sue competenze.",
+  "marketplace.subscription.description": "Incolla un link a Claude Code Marketplace (owner/repo o marketplace.json), repository GitHub, feed RSS o JSON Feed. Cherry si iscriverà ai suoi aggiornamenti.",
   "marketplace.subscription.empty_source": "Nessuna competenza installabile trovata. Usa un repository con file SKILL.md o un feed con link a competenze GitHub o pacchetti ZIP di competenze.",
   "marketplace.subscription.invalid_url": "Inserisci un URL di sottoscrizione HTTP o HTTPS valido.",
   "marketplace.subscription.load_failed": "Impossibile caricare la sottoscrizione. Controlla il link e la connessione, poi riprova. L'ultimo elenco caricato viene conservato.",

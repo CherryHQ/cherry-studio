@@ -82,12 +82,12 @@ export function AddSubscriptionDialog({
             </Label>
             <Input
               id="skill-subscription-url"
-              type="url"
+              type="text"
               autoFocus
               value={url}
               disabled={busy}
               className="h-8"
-              placeholder="https://example.com/feed.json"
+              placeholder="anthropics/claude-plugins-official"
               aria-invalid={Boolean(error)}
               aria-describedby={error ? 'skill-subscription-error' : undefined}
               onChange={(event) => {

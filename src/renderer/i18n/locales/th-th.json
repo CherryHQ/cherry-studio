@@ -3142,7 +3142,7 @@
   "marketplace.resource_types": "ประเภททรัพยากร",
   "marketplace.search_placeholder": "ค้นหาทรัพยากร",
   "marketplace.subscription.add": "เพิ่มแหล่งสมัครรับข้อมูล",
-  "marketplace.subscription.description": "วางลิงก์ฟีด RSS / JSON หรือคลัง GitHub แล้ว Cherry จะติดตามการอัปเดตทักษะจากแหล่งนั้น",
+  "marketplace.subscription.description": "วางลิงก์ Claude Code Marketplace (owner/repo หรือ marketplace.json), ที่เก็บ GitHub, RSS หรือ JSON Feed แล้ว Cherry จะติดตามการอัปเดตให้อัตโนมัติ",
   "marketplace.subscription.empty_source": "ไม่พบทักษะที่ติดตั้งได้ ใช้คลังที่มีไฟล์ SKILL.md หรือฟีดที่เชื่อมโยงไปยังทักษะบน GitHub หรือแพ็กเกจ ZIP ของทักษะ",
   "marketplace.subscription.invalid_url": "ป้อน URL สมัครรับข้อมูลแบบ HTTP หรือ HTTPS ที่ถูกต้อง",
   "marketplace.subscription.load_failed": "ไม่สามารถโหลดการสมัครรับข้อมูลได้ ตรวจสอบลิงก์และการเชื่อมต่อแล้วลองอีกครั้ง ระบบจะเก็บรายการล่าสุดที่โหลดสำเร็จไว้",

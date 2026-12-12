@@ -3142,7 +3142,7 @@
   "marketplace.resource_types": "リソースの種類",
   "marketplace.search_placeholder": "リソースを検索",
   "marketplace.subscription.add": "購読元を追加",
-  "marketplace.subscription.description": "RSS / JSON Feed / GitHub リポジトリのリンクを貼り付けてください。Cherry がスキルの更新を取得します。",
+  "marketplace.subscription.description": "Claude Code Marketplace（owner/repo または marketplace.json）、GitHub リポジトリ、RSS、または JSON Feed のリンクを貼り付けると、更新を購読します。",
   "marketplace.subscription.empty_source": "インストール可能なスキルが見つかりません。SKILL.md を含むリポジトリ、または GitHub スキルやスキル ZIP パッケージへのリンクを含むフィードを指定してください。",
   "marketplace.subscription.invalid_url": "有効な HTTP または HTTPS の購読 URL を入力してください。",
   "marketplace.subscription.load_failed": "購読を読み込めませんでした。リンクと接続を確認して再試行してください。前回の一覧は保持されています。",

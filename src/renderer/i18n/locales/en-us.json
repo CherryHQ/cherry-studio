@@ -3142,7 +3142,7 @@
   "marketplace.resource_types": "Resource types",
   "marketplace.search_placeholder": "Search resources",
   "marketplace.subscription.add": "Add subscription source",
-  "marketplace.subscription.description": "Paste an RSS / JSON Feed / GitHub repository link. Cherry will subscribe to its skill updates.",
+  "marketplace.subscription.description": "Paste a Claude Code Marketplace (owner/repo or marketplace.json), GitHub repository, RSS, or JSON Feed link. Cherry will subscribe to its updates.",
   "marketplace.subscription.empty_source": "No installable skills found. Use a repository containing SKILL.md files or a feed linking to GitHub skills or skill ZIP packages.",
   "marketplace.subscription.invalid_url": "Enter a valid HTTP or HTTPS subscription URL.",
   "marketplace.subscription.load_failed": "Could not load the subscription. Check the link and your connection, then retry. The last successful list is kept.",

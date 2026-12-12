@@ -3142,7 +3142,7 @@
   "marketplace.resource_types": "Types de ressources",
   "marketplace.search_placeholder": "Rechercher des ressources",
   "marketplace.subscription.add": "Ajouter une source d’abonnement",
-  "marketplace.subscription.description": "Collez un lien RSS / JSON Feed / dépôt GitHub. Cherry suivra les mises à jour de ses compétences.",
+  "marketplace.subscription.description": "Collez un lien Claude Code Marketplace (owner/repo ou marketplace.json), dépôt GitHub, flux RSS ou JSON Feed. Cherry s'abonnera à ses mises à jour.",
   "marketplace.subscription.empty_source": "Aucune compétence installable trouvée. Utilisez un dépôt contenant des fichiers SKILL.md ou un flux proposant des compétences GitHub ou des paquets ZIP.",
   "marketplace.subscription.invalid_url": "Saisissez une URL d’abonnement HTTP ou HTTPS valide.",
   "marketplace.subscription.load_failed": "Impossible de charger l’abonnement. Vérifiez le lien et la connexion, puis réessayez. La dernière liste chargée est conservée.",

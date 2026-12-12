@@ -3145,7 +3145,7 @@
   "marketplace.resource_types": "Tipuri de resurse",
   "marketplace.search_placeholder": "Caută resurse",
   "marketplace.subscription.add": "Adaugă o sursă de abonament",
-  "marketplace.subscription.description": "Lipește un link RSS / JSON Feed / depozit GitHub. Cherry va urmări actualizările abilităților sale.",
+  "marketplace.subscription.description": "Lipiți un link Claude Code Marketplace (owner/repo sau marketplace.json), depozit GitHub, RSS sau JSON Feed. Cherry se va abona la actualizări.",
   "marketplace.subscription.empty_source": "Nu s-au găsit abilități instalabile. Folosește un depozit cu fișiere SKILL.md sau un flux cu linkuri către abilități GitHub ori pachete ZIP.",
   "marketplace.subscription.invalid_url": "Introdu un URL de abonament HTTP sau HTTPS valid.",
   "marketplace.subscription.load_failed": "Abonamentul nu a putut fi încărcat. Verifică linkul și conexiunea, apoi reîncearcă. Ultima listă încărcată este păstrată.",

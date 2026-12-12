@@ -3170,7 +3170,7 @@
   "marketplace.resource_types": "Типы ресурсов",
   "marketplace.search_placeholder": "Поиск ресурсов",
   "marketplace.subscription.add": "Добавить источник подписки",
-  "marketplace.subscription.description": "Вставьте ссылку RSS / JSON Feed / репозитория GitHub. Cherry будет получать обновления его навыков.",
+  "marketplace.subscription.description": "Вставьте ссылку на Claude Code Marketplace (owner/repo или marketplace.json), репозиторий GitHub, RSS или JSON Feed. Cherry подпишется на обновления.",
   "marketplace.subscription.empty_source": "Навыки для установки не найдены. Используйте репозиторий с файлами SKILL.md или ленту со ссылками на навыки GitHub либо ZIP-пакеты.",
   "marketplace.subscription.invalid_url": "Введите корректную ссылку подписки HTTP или HTTPS.",
   "marketplace.subscription.load_failed": "Не удалось загрузить подписку. Проверьте ссылку и подключение, затем повторите попытку. Последний загруженный список сохранён.",

@@ -3142,7 +3142,7 @@
   "marketplace.resource_types": "리소스 유형",
   "marketplace.search_placeholder": "리소스 검색",
   "marketplace.subscription.add": "구독 소스 추가",
-  "marketplace.subscription.description": "RSS / JSON Feed / GitHub 저장소 링크를 붙여넣으세요. Cherry가 스킬 업데이트를 구독합니다.",
+  "marketplace.subscription.description": "Claude Code Marketplace(owner/repo 또는 marketplace.json), GitHub 저장소, RSS 또는 JSON Feed 링크를 붙여넣으면 업데이트를 구독합니다.",
   "marketplace.subscription.empty_source": "설치할 수 있는 스킬을 찾지 못했습니다. SKILL.md 파일이 포함된 저장소 또는 GitHub 스킬이나 스킬 ZIP 패키지로 연결되는 피드를 사용하세요.",
   "marketplace.subscription.invalid_url": "유효한 HTTP 또는 HTTPS 구독 URL을 입력하세요.",
   "marketplace.subscription.load_failed": "구독을 불러오지 못했습니다. 링크와 연결 상태를 확인한 후 다시 시도하세요. 마지막으로 불러온 목록은 유지됩니다.",

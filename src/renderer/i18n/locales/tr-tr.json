@@ -3142,7 +3142,7 @@
   "marketplace.resource_types": "Kaynak türleri",
   "marketplace.search_placeholder": "Kaynak ara",
   "marketplace.subscription.add": "Abonelik kaynağı ekle",
-  "marketplace.subscription.description": "RSS / JSON Feed / GitHub deposu bağlantısını yapıştırın. Cherry, beceri güncellemelerini takip edecektir.",
+  "marketplace.subscription.description": "Bir Claude Code Marketplace (owner/repo veya marketplace.json), GitHub deposu, RSS veya JSON Feed bağlantısı yapıştırın. Cherry güncellemelerine abone olacaktır.",
   "marketplace.subscription.empty_source": "Yüklenebilir beceri bulunamadı. SKILL.md dosyaları içeren bir depo veya GitHub becerileri ya da ZIP paketlerine bağlantı veren bir akış kullanın.",
   "marketplace.subscription.invalid_url": "Geçerli bir HTTP veya HTTPS abonelik URL’si girin.",
   "marketplace.subscription.load_failed": "Abonelik yüklenemedi. Bağlantıyı ve ağınızı kontrol edip tekrar deneyin. Son başarılı liste korunur.",

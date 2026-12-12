@@ -894,6 +894,51 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       const secondZip = await installSubscriptionSkill(manager, zipDetail)
       expect(secondZip.installed).toEqual([])
       expect(secondZip.alreadyInstalled).toHaveLength(2)
+
+      const claudePluginDetail: MarketplaceSkillDetail = {
+        ...ghDetail,
+        id: 'claude-plugin-entry',
+        name: { en: 'code-review', zh: null },
+        isCollection: true,
+        membersKnown: true,
+        members: [{ path: '', name: 'code-review' }],
+        subscription: {
+          sourceId: 'claude-mkt',
+          kind: 'github',
+          url: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
+        }
+      }
+      const installDirectSpy = vi.spyOn(manager, 'installPackageDirect').mockResolvedValueOnce({
+        id: 'code-review-plugin',
+        version: '1.0.0',
+        builtin: false,
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        generation: 1,
+        source: 'remote',
+        display: { displayName: 'code-review' },
+        skills: [{ id: 'review', name: 'review', relativeDir: 'skills/review' }],
+        mcpServers: [],
+        diagnostics: []
+      })
+      const projectedSkill = {
+        id: 'projected-review-1',
+        name: 'review',
+        source: 'plugin' as const,
+        sourcePluginId: 'code-review-plugin',
+        sourcePluginSkillPath: 'skills/review',
+        sourceUrl: claudePluginDetail.subscription!.url
+      } as Awaited<ReturnType<typeof skillService.list>>[number]
+      vi.spyOn(skillService, 'list').mockResolvedValueOnce([projectedSkill])
+
+      const claudeResult = await installSubscriptionSkill(manager, claudePluginDetail)
+      expect(installDirectSpy).toHaveBeenCalledWith({
+        kind: 'url',
+        target: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
+      })
+      expect(claudeResult.failed).toEqual([])
+      expect(claudeResult.installed).toEqual([projectedSkill])
+      expect(claudeResult.members).toEqual([{ path: 'skills/review', name: 'review' }])
     })
   })
 })

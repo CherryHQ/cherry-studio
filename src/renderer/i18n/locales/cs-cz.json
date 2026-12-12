@@ -3145,7 +3145,7 @@
   "marketplace.resource_types": "Typy zdrojů",
   "marketplace.search_placeholder": "Hledat zdroje",
   "marketplace.subscription.add": "Přidat zdroj odběru",
-  "marketplace.subscription.description": "Vložte odkaz na RSS / JSON Feed / repozitář GitHubu. Cherry se přihlásí k odběru aktualizací jeho dovedností.",
+  "marketplace.subscription.description": "Vložte odkaz na Claude Code Marketplace (owner/repo nebo marketplace.json), repozitář GitHub, RSS nebo JSON Feed. Cherry bude odebírat aktualizace.",
   "marketplace.subscription.empty_source": "Nebyly nalezeny žádné dovednosti k instalaci. Použijte repozitář obsahující soubory SKILL.md nebo kanál odkazující na dovednosti na GitHubu nebo ZIP balíčky dovedností.",
   "marketplace.subscription.invalid_url": "Zadejte platnou URL odběru s protokolem HTTP nebo HTTPS.",
   "marketplace.subscription.load_failed": "Odběr nelze načíst. Zkontrolujte odkaz a připojení a zkuste to znovu. Naposledy úspěšně načtený seznam zůstane zachován.",

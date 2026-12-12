@@ -3142,7 +3142,7 @@
   "marketplace.resource_types": "Loại tài nguyên",
   "marketplace.search_placeholder": "Tìm tài nguyên",
   "marketplace.subscription.add": "Thêm nguồn đăng ký",
-  "marketplace.subscription.description": "Dán liên kết RSS / JSON Feed / kho GitHub. Cherry sẽ theo dõi các bản cập nhật kỹ năng của nguồn này.",
+  "marketplace.subscription.description": "Dán liên kết Claude Code Marketplace (owner/repo hoặc marketplace.json), kho lưu trữ GitHub, RSS hoặc JSON Feed. Cherry sẽ đăng ký nhận cập nhật.",
   "marketplace.subscription.empty_source": "Không tìm thấy kỹ năng có thể cài đặt. Hãy dùng kho có tệp SKILL.md hoặc nguồn cấp liên kết đến kỹ năng GitHub hay gói kỹ năng ZIP.",
   "marketplace.subscription.invalid_url": "Nhập liên kết đăng ký HTTP hoặc HTTPS hợp lệ.",
   "marketplace.subscription.load_failed": "Không thể tải nguồn đăng ký. Hãy kiểm tra liên kết và mạng rồi thử lại. Danh sách tải thành công gần nhất được giữ lại.",
