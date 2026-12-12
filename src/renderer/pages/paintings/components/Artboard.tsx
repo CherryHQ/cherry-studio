@@ -99,9 +99,8 @@ const ArtboardPromptBar: FC<{
     : undefined
   const returnedSize = outputSize ? `${outputSize.width}×${outputSize.height}` : undefined
   const showsRequested = returnedSize !== undefined && sizeLabel !== undefined && sizeLabel !== returnedSize
-  const metadataLabel = returnedSize
-    ? `${modelName ? `${modelName} · ` : ''}${showsRequested ? `${sizeLabel} → ` : ''}${returnedSize}`
-    : sizeLabel
+  const sizeMetadata = returnedSize ? `${showsRequested ? `${sizeLabel} → ` : ''}${returnedSize}` : sizeLabel
+  const metadataLabel = returnedSize && modelName ? `${modelName} · ${sizeMetadata}` : sizeMetadata
   const [isPromptPopoverOpen, setPromptPopoverOpen] = useState(false)
   const promptPopoverCloseTimerRef = useRef<number | null>(null)
   const promptPopoverTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -149,8 +148,8 @@ const ArtboardPromptBar: FC<{
 
   return (
     <div className="mb-2 flex w-full min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
-      <div className="max-w-xs min-w-0 flex-1 overflow-hidden">
-        {prompt && (
+      {prompt && (
+        <div className="max-w-xs min-w-5 flex-1 overflow-hidden">
           <Popover
             open={isPromptPopoverOpen}
             onOpenChange={(open) => {
@@ -224,9 +223,21 @@ const ArtboardPromptBar: FC<{
               </div>
             </PopoverContent>
           </Popover>
-        )}
-      </div>
-      {metadataLabel && <span className="shrink-0">{metadataLabel}</span>}
+        </div>
+      )}
+      {metadataLabel &&
+        (returnedSize && modelName ? (
+          <span
+            title={metadataLabel}
+            className={`flex min-w-0 items-center overflow-hidden${prompt ? '' : ' ml-auto'}`}>
+            <span className="min-w-0 truncate">{modelName}</span>
+            <span className="shrink-0 whitespace-pre">{` · ${sizeMetadata}`}</span>
+          </span>
+        ) : (
+          <span title={metadataLabel} className={`min-w-0 truncate${prompt ? '' : ' ml-auto'}`}>
+            {metadataLabel}
+          </span>
+        ))}
     </div>
   )
 }
