@@ -15,6 +15,7 @@ import { directoryExists } from '@main/utils/legacyFile'
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import { getShellEnv } from '@main/utils/shellEnv'
 import type { InstalledSkill, ListSkillsQuery } from '@shared/data/api/schemas/skills'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { SkillCatalogEntry } from '@shared/types/skill'
 import type {
@@ -212,6 +213,12 @@ export class SkillService {
       const skill = agentGlobalSkillService.getById(skillId)
       if (!skill) {
         throw new Error(`Skill not found: ${skillId}`)
+      }
+      if (skill.sourcePluginId) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION_FAILED,
+          `Skill "${skill.name}" is managed by plugin "${skill.sourcePluginId}" and must be uninstalled from Plugins settings`
+        )
       }
       await this.uninstallLocked(skill)
     })

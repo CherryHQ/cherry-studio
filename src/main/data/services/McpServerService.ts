@@ -48,6 +48,11 @@ export interface PluginProjectedMcpServerInput {
   readonly name: string
   readonly type: 'stdio' | 'sse' | 'streamableHttp'
   readonly isActive: boolean
+  readonly description?: string
+  readonly logoUrl?: string
+  readonly provider?: string
+  readonly providerUrl?: string
+  readonly tags?: readonly string[]
   readonly command?: string
   readonly args?: readonly string[]
   readonly env?: Readonly<Record<string, string>>
@@ -288,6 +293,11 @@ export class McpServerService {
         name: input.name,
         type: input.type,
         isActive: input.isActive,
+        description: input.description ?? null,
+        logoUrl: input.logoUrl ?? null,
+        provider: input.provider ?? null,
+        providerUrl: input.providerUrl ?? null,
+        tags: input.tags ? [...input.tags] : null,
         command: input.command ?? null,
         args: input.args ? [...input.args] : null,
         env: input.env ? { ...input.env } : null,
@@ -313,6 +323,11 @@ export class McpServerService {
         name: input.name,
         type: input.type,
         isActive: input.isActive,
+        description: input.description ?? null,
+        logoUrl: input.logoUrl ?? null,
+        provider: input.provider ?? null,
+        providerUrl: input.providerUrl ?? null,
+        tags: input.tags ? [...input.tags] : null,
         command: input.command ?? null,
         args: input.args ? [...input.args] : null,
         env: input.env ? { ...input.env } : null,

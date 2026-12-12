@@ -40,6 +40,7 @@ import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { McpPrompt, McpResource, McpServerLogEntry } from '@shared/types/mcp'
 import type { McpAppReference } from '@shared/types/mcpApp'
@@ -1460,10 +1461,18 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
-  public async removeServer(serverId: string): Promise<void> {
+  public async removeServer(serverId: string, options?: { readonly allowPluginManaged?: boolean }): Promise<void> {
+    const server = this.getServerById(serverId)
+    if (server.sourcePluginId && !options?.allowPluginManaged) {
+      throw new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        `MCP server "${server.name}" is managed by plugin "${server.sourcePluginId}" and must be removed by uninstalling the plugin`
+      )
+    }
+
     const inFlight = this.pendingRemovals.get(serverId)
     if (inFlight) return inFlight
-    const removal = this.doRemoveServer(serverId).finally(() => this.pendingRemovals.delete(serverId))
+    const removal = this.doRemoveServer(serverId, options).finally(() => this.pendingRemovals.delete(serverId))
     this.pendingRemovals.set(serverId, removal)
     return removal
   }
@@ -1494,8 +1503,14 @@ export class McpRuntimeService extends BaseService {
     await this.cleanupServerExternalState(server)
   }
 
-  private async doRemoveServer(serverId: string): Promise<void> {
+  private async doRemoveServer(serverId: string, options?: { readonly allowPluginManaged?: boolean }): Promise<void> {
     const server = this.getServerById(serverId)
+    if (server.sourcePluginId && !options?.allowPluginManaged) {
+      throw new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        `MCP server "${server.name}" is managed by plugin "${server.sourcePluginId}" and must be removed by uninstalling the plugin`
+      )
+    }
     this.removedServerIds.add(serverId)
     let rowDeleted = false
     try {
@@ -1538,6 +1553,24 @@ export class McpRuntimeService extends BaseService {
       }
     }
 
-    if (server.dxtPath) mcpPackageService.cleanupPackageServer(server.name)
+    if (server.dxtPath) {
+      try {
+        const targetDir = mcpPackageService.resolveCleanupDir(server.name, server.dxtPath)
+        if (targetDir) {
+          const targetKey = mcpPackageService.normalizePackageDirKey(targetDir)
+          const { items } = mcpServerService.list({})
+          const stillReferenced = items.some((item) => {
+            if (item.id === server.id) return false
+            const itemDir = mcpPackageService.resolveCleanupDir(item.name, item.dxtPath)
+            return itemDir !== null && mcpPackageService.normalizePackageDirKey(itemDir) === targetKey
+          })
+          if (!stillReferenced) {
+            mcpPackageService.cleanupPackageServer(server.name, server.dxtPath)
+          }
+        }
+      } catch (error) {
+        getServerLogger(server).error('Failed to clean package server directory', error as Error)
+      }
+    }
   }
 }

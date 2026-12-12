@@ -48,7 +48,7 @@ it('shows persisted skills immediately, refreshes them, and reuses the result wi
   MockUseCacheUtils.setPersistCacheValue(cacheKey, [skill])
   const response = Promise.withResolvers<MarketplaceSkillPage>()
   vi.mocked(ipcApi.request).mockImplementation(async (route) =>
-    route === 'skill.marketplace.list' ? ((await response.promise) as never) : (undefined as never)
+    route === 'skill.marketplace.list' ? await response.promise : undefined
   )
   const first = renderHook(() => useMarketplace(), { wrapper })
   expect(first.result.current.catalog.data).toEqual([skill])
@@ -65,7 +65,7 @@ it('shows persisted skills immediately, refreshes them, and reuses the result wi
 
   vi.mocked(ipcApi.request).mockImplementation(async (route) => {
     if (route === 'skill.marketplace.list') return new Promise<never>(() => {})
-    return undefined as never
+    return undefined
   })
   const reopened = renderHook(() => useMarketplace(), { wrapper })
   expect(reopened.result.current.catalog.data).toEqual([updated])
@@ -75,12 +75,12 @@ it('shows persisted skills immediately, refreshes them, and reuses the result wi
 it('keeps the last complete catalog when refreshing fails after the first page', async () => {
   MockUseCacheUtils.setPersistCacheValue(cacheKey, [skill])
   vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
-    if (route !== 'skill.marketplace.list') return undefined as never
+    if (route !== 'skill.marketplace.list') return undefined
     if ((input as { offset: number }).offset) throw new Error('Network unavailable')
     return {
       items: [{ ...skill, id: 'partial' }],
       pagination: { offset: 0, limit: 100, total: 101, hasMore: true }
-    } as never
+    }
   })
   const { result } = renderHook(() => useMarketplace(), { wrapper })
   await waitFor(() => expect(result.current.catalog.error).toBeDefined())
@@ -92,7 +92,7 @@ it('keeps the last complete catalog when refreshing fails after the first page',
 it('shows initial loading without a cache and persists a successful empty catalog', async () => {
   const response = Promise.withResolvers<MarketplaceSkillPage>()
   vi.mocked(ipcApi.request).mockImplementation(async (route) =>
-    route === 'skill.marketplace.list' ? ((await response.promise) as never) : (undefined as never)
+    route === 'skill.marketplace.list' ? await response.promise : undefined
   )
   const { result } = renderHook(() => useMarketplace(), { wrapper })
   expect(result.current.catalog.isLoading).toBe(true)
@@ -109,9 +109,9 @@ it('keeps a subscription catalog separate from the persisted curated catalog', a
   const subscribed = { ...skill, id: 'subscribed' }
   vi.mocked(ipcApi.request).mockImplementation(async (route) => {
     if (route === 'skill.subscription.list' || route === 'skill.subscription.refresh') {
-      return { items: [subscribed], skipped: 0 } as never
+      return { items: [subscribed], skipped: 0 }
     }
-    return undefined as never
+    return undefined
   })
   const { result } = renderHook(() => useMarketplace('feed'), { wrapper })
   expect(result.current.catalog.data).not.toEqual([skill])

@@ -7,6 +7,7 @@ import { Mutex } from 'async-mutex'
 import { application } from '@application'
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import type { PluginInstallationRow } from '@data/db/schemas/pluginInstallation'
+import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
@@ -21,7 +22,7 @@ import type { WindowId } from '@shared/ipc/types'
 
 import { computeDirectoryDigest, isPathWithinAnyRoot } from './package/containment'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
-import { type FetchedPluginSource, fetchPluginSource } from './package/sourceFetcher'
+import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
 import {
   applyPluginMcpProjectionTx,
   finalizePluginMcpProjection,
@@ -72,6 +73,65 @@ function titleCaseId(id: string): string {
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ')
+}
+
+type PluginManifestFamily = 'mcp-package' | 'skill-package' | 'plugin-manifest'
+
+function getManifestFamily(manifestSource: string): PluginManifestFamily {
+  if (manifestSource === 'manifest.json') return 'mcp-package'
+  if (manifestSource === 'SKILL.md' || manifestSource === 'skills-collection') return 'skill-package'
+  return 'plugin-manifest'
+}
+
+function normalizeIdentityText(value?: string | null): string | undefined {
+  const trimmed = value?.trim().toLowerCase()
+  return trimmed ? trimmed : undefined
+}
+
+function normalizeIdentityUrl(rawUrl?: string | null): string | undefined {
+  const trimmed = rawUrl?.trim()
+  if (!trimmed) return undefined
+  try {
+    const parsed = new URL(trimmed)
+    const protocol = parsed.protocol.toLowerCase()
+    const host = parsed.host.toLowerCase()
+    const pathname = parsed.pathname
+      .replace(/\/+$/, '')
+      .replace(/\.git$/i, '')
+      .toLowerCase()
+    return `${protocol}//${host}${pathname}${parsed.search}`
+  } catch {
+    return trimmed
+      .replace(/\/+$/, '')
+      .replace(/\.git$/i, '')
+      .toLowerCase()
+  }
+}
+
+function extractRemoteRepoIdentity(sourceUrl?: string | null): string | undefined {
+  const trimmed = sourceUrl?.trim()
+  if (!trimmed) return undefined
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.hostname.toLowerCase() === 'github.com') {
+      const segments = parsed.pathname.split('/').filter(Boolean)
+      if (segments.length >= 2) {
+        const owner = segments[0].toLowerCase()
+        const repo = segments[1].replace(/\.git$/i, '').toLowerCase()
+        let subpath: string | undefined
+        if (segments[2] === 'tree' && segments.length > 4) {
+          subpath = segments.slice(4).join('/').replace(/\/+$/, '').toLowerCase()
+        } else if (segments[2] === 'blob' && segments.length >= 5) {
+          const dirs = segments.slice(4, -1).join('/').replace(/\/+$/, '').toLowerCase()
+          if (dirs) subpath = dirs
+        }
+        return subpath ? `github:${owner}/${repo}/${subpath}` : `github:${owner}/${repo}`
+      }
+    }
+  } catch {
+    // Fall back to general URL normalization
+  }
+  return normalizeIdentityUrl(trimmed)
 }
 
 function toCatalogMetadata(parsed: ParsedPluginPackage): ResolvedPackageMetadata {
@@ -208,56 +268,86 @@ export class PluginManagerService extends BaseService {
 
     try {
       const fetched = await fetchPluginSource(input, stagingDir)
-      const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
-
-      if (application.get('PluginRegistryService').hasPlugin(parsed.id)) {
-        throw new IpcError(
-          IpcErrorCode.VALIDATION_FAILED,
-          `Plugin "${parsed.id}" conflicts with a built-in plugin and cannot be overridden`
-        )
-      }
-
-      this.assertUniqueProjectedSkillFolders(parsed.id, parsed.skills)
-
-      const digest = await computeDirectoryDigest(fetched.packageRoot)
-      const existing = pluginInstallationService.getById(parsed.id)
-      const isUpgrade = existing !== null
-      const existingVersion = existing?.version ?? null
-
-      const pending: PendingPreview = {
-        previewId,
-        senderId,
-        createdAt: Date.now(),
-        stagingDir,
-        fetched,
-        parsed,
-        digest,
-        isUpgrade,
-        existingVersion
-      }
-      this.pendingPreviews.set(previewId, pending)
-
-      const meta = toCatalogMetadata(parsed)
-      return {
-        previewId,
-        pluginId: parsed.id,
-        name: parsed.name,
-        version: parsed.version,
-        digest,
-        source: fetched.sourceKind,
-        sourceUrl: fetched.sourceUrl,
-        manifestSource: parsed.manifestSource,
-        isUpgrade,
-        existingVersion,
-        display: meta.display,
-        skills: meta.skills,
-        mcpServers: meta.mcpServers,
-        diagnostics: meta.diagnostics
-      }
+      return await this.buildPreviewFromFetched(previewId, stagingDir, fetched, senderId)
     } catch (error) {
       await fs.promises.rm(stagingDir, { recursive: true, force: true }).catch(() => {})
       if (error instanceof IpcError) throw error
       throw new IpcError(IpcErrorCode.VALIDATION_FAILED, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  async previewInstallArchiveBuffer(
+    buffer: ArrayBuffer,
+    fileName: string,
+    senderId: WindowId | null
+  ): Promise<PluginInstallPreview> {
+    const previewId = randomUUID()
+    const stagingDir = path.join(application.getPath('feature.plugins.staging'), previewId)
+
+    try {
+      const fetched = await fetchPluginArchiveBuffer(buffer, fileName, stagingDir)
+      return await this.buildPreviewFromFetched(previewId, stagingDir, fetched, senderId)
+    } catch (error) {
+      await fs.promises.rm(stagingDir, { recursive: true, force: true }).catch(() => {})
+      if (error instanceof IpcError) throw error
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  private async buildPreviewFromFetched(
+    previewId: string,
+    stagingDir: string,
+    fetched: FetchedPluginSource,
+    senderId: WindowId | null
+  ): Promise<PluginInstallPreview> {
+    const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
+
+    if (application.get('PluginRegistryService').hasPlugin(parsed.id)) {
+      throw new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        `Plugin "${parsed.id}" conflicts with a built-in plugin and cannot be overridden`
+      )
+    }
+
+    this.assertUniqueProjectedSkillFolders(parsed.id, parsed.skills)
+
+    const digest = await computeDirectoryDigest(fetched.packageRoot)
+    const existing = pluginInstallationService.getById(parsed.id)
+    if (existing) {
+      await this.assertCompatibleUpgradeIdentity(existing, parsed, fetched)
+    }
+    const isUpgrade = existing !== null
+    const existingVersion = existing?.version ?? null
+
+    const pending: PendingPreview = {
+      previewId,
+      senderId,
+      createdAt: Date.now(),
+      stagingDir,
+      fetched,
+      parsed,
+      digest,
+      isUpgrade,
+      existingVersion
+    }
+    this.pendingPreviews.set(previewId, pending)
+
+    const meta = toCatalogMetadata(parsed)
+    return {
+      previewId,
+      pluginId: parsed.id,
+      name: parsed.name,
+      version: parsed.version,
+      digest,
+      source: fetched.sourceKind,
+      sourceUrl: fetched.sourceUrl,
+      manifestSource: parsed.manifestSource,
+      isUpgrade,
+      existingVersion,
+      display: meta.display,
+      skills: meta.skills,
+      mcpServers: meta.mcpServers,
+      diagnostics: meta.diagnostics
     }
   }
 
@@ -312,6 +402,15 @@ export class PluginManagerService extends BaseService {
         const tmpDest = `${finalPackageDir}.tmp-${randomUUID()}`
         const backupDir = `${finalPackageDir}.bak-${randomUUID()}`
         const previousRow = pluginInstallationService.getById(pluginId)
+        if (previousRow) {
+          if (!entry.isUpgrade) {
+            throw new IpcError(
+              IpcErrorCode.VALIDATION_FAILED,
+              `Plugin "${pluginId}" was installed after preview; please preview again to confirm upgrade`
+            )
+          }
+          await this.assertCompatibleUpgradeIdentity(previousRow, entry.parsed, entry.fetched)
+        }
         const enabled = previousRow ? previousRow.installState === 'installed-enabled' : true
         let swapped = false
         let hasBackup = false
@@ -336,6 +435,17 @@ export class PluginManagerService extends BaseService {
             fallbackName: entry.fetched.fallbackName
           })
 
+          if (previousRow && finalParsed.rejectedMcpServerKeys && finalParsed.rejectedMcpServerKeys.length > 0) {
+            const rejectedRefs = new Set(finalParsed.rejectedMcpServerKeys.map((key) => `plugin:${pluginId}:${key}`))
+            const existingServers = mcpServerService.listBySourcePluginId(pluginId)
+            if (existingServers.some((server) => server.reference && rejectedRefs.has(server.reference))) {
+              throw new IpcError(
+                IpcErrorCode.VALIDATION_FAILED,
+                `Upgrade rejected for plugin "${pluginId}": replacement MCP server configuration failed validation`
+              )
+            }
+          }
+
           this.assertUniqueProjectedSkillFolders(pluginId, finalParsed.skills)
 
           const stdioCwds = finalParsed.mcpServers.filter((s) => s.type === 'stdio').map((s) => s.cwd)
@@ -351,7 +461,9 @@ export class PluginManagerService extends BaseService {
           )
 
           savedRow = application.get('DbService').withWriteTx((tx) => {
-            stagedMcp = applyPluginMcpProjectionTx(tx, pluginId, finalParsed.mcpServers, enabled)
+            stagedMcp = applyPluginMcpProjectionTx(tx, pluginId, finalParsed.mcpServers, enabled, {
+              preserveServerKeys: finalParsed.rejectedMcpServerKeys
+            })
             return pluginInstallationService.upsertTx(tx, {
               id: pluginId,
               source: entry.fetched.sourceKind,
@@ -383,7 +495,7 @@ export class PluginManagerService extends BaseService {
         await preparedSkills.commit().catch((err) => {
           logger.warn('Failed to finalize plugin skill projection after install', { pluginId, error: err })
         })
-        await finalizePluginMcpProjection(pluginId, stagedMcp, enabled).catch((err) => {
+        await finalizePluginMcpProjection(pluginId, stagedMcp, enabled, senderId).catch((err) => {
           logger.warn('Failed to finalize plugin MCP projection after install', { pluginId, error: err })
         })
 
@@ -393,7 +505,7 @@ export class PluginManagerService extends BaseService {
 
         const metadata = toCatalogMetadata(finalParsed)
         this.metadataCache.set(pluginId, { digest: savedRow.digest, metadata })
-        const item = buildCatalogItem(savedRow, metadata)
+        const item = buildCatalogItem(savedRow, this.hydrateProjectedIds(pluginId, metadata))
         this.broadcastStateChanged(rowToDescriptorSummary(savedRow))
         logger.info('Installed plugin package', {
           pluginId,
@@ -521,10 +633,30 @@ export class PluginManagerService extends BaseService {
     })
   }
 
+  private hydrateProjectedIds(pluginId: string, metadata: ResolvedPackageMetadata): ResolvedPackageMetadata {
+    const skillRows = agentGlobalSkillService.listBySourcePluginId(pluginId)
+    const skillIdByFolderKey = new Map(skillRows.map((row) => [normalizeFolderKey(row.folderName), row.id]))
+    const serverRows = mcpServerService.listBySourcePluginId(pluginId)
+    const serverIdByRef = new Map(serverRows.filter((row) => row.reference).map((row) => [row.reference!, row.id]))
+
+    return {
+      ...metadata,
+      skills: metadata.skills.map((skill) => {
+        const folderKey = normalizeFolderKey(resolvePluginSkillFolderName(pluginId, skill.id))
+        const installedSkillId = skillIdByFolderKey.get(folderKey)
+        return installedSkillId ? { ...skill, installedSkillId } : skill
+      }),
+      mcpServers: metadata.mcpServers.map((server) => {
+        const installedServerId = serverIdByRef.get(`plugin:${pluginId}:${server.key}`)
+        return installedServerId ? { ...server, installedServerId } : server
+      })
+    }
+  }
+
   private async resolveCatalogItem(row: PluginInstallationRow): Promise<PluginCatalogItem | null> {
     const cached = this.metadataCache.get(row.id)
     if (cached && cached.digest === row.digest) {
-      return buildCatalogItem(row, cached.metadata)
+      return buildCatalogItem(row, this.hydrateProjectedIds(row.id, cached.metadata))
     }
 
     // Serialize cold disk reads per plugin so in-flight swaps/rollbacks cannot poison metadataCache.
@@ -534,7 +666,7 @@ export class PluginManagerService extends BaseService {
 
       const cachedAfterLock = this.metadataCache.get(current.id)
       if (cachedAfterLock && cachedAfterLock.digest === current.digest) {
-        return buildCatalogItem(current, cachedAfterLock.metadata)
+        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, cachedAfterLock.metadata))
       }
 
       const packageDir = application.getPath('feature.plugins.packages', current.id)
@@ -543,7 +675,7 @@ export class PluginManagerService extends BaseService {
         const parsed = await parsePluginPackage(packageDir, { pluginDataDir: dataDir, fallbackName: current.id })
         const metadata = toCatalogMetadata(parsed)
         this.metadataCache.set(current.id, { digest: current.digest, metadata })
-        return buildCatalogItem(current, metadata)
+        return buildCatalogItem(current, this.hydrateProjectedIds(current.id, metadata))
       } catch (error) {
         logger.warn('Failed to parse installed plugin package metadata from disk', {
           pluginId: current.id,
@@ -565,6 +697,79 @@ export class PluginManagerService extends BaseService {
         })
       }
     })
+  }
+
+  private async assertCompatibleUpgradeIdentity(
+    existingRow: PluginInstallationRow,
+    incomingParsed: ParsedPluginPackage,
+    incomingFetched: FetchedPluginSource
+  ): Promise<void> {
+    const existingPackageDir = application.getPath('feature.plugins.packages', existingRow.id)
+    const existingDataDir = application.getPath('feature.plugins.data', existingRow.id)
+    let existingParsed: ParsedPluginPackage
+    try {
+      existingParsed = await parsePluginPackage(existingPackageDir, {
+        pluginDataDir: existingDataDir,
+        fallbackName: existingRow.id
+      })
+    } catch {
+      throw new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        `Installed plugin "${existingRow.id}" cannot be verified on disk; uninstall it before installing a replacement`
+      )
+    }
+
+    const existingFamily = getManifestFamily(existingParsed.manifestSource)
+    const incomingFamily = getManifestFamily(incomingParsed.manifestSource)
+    const mismatch = (): never => {
+      throw new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        `Plugin ID "${incomingParsed.id}" is already installed by a different package; uninstall the existing plugin first`
+      )
+    }
+
+    if (existingFamily !== incomingFamily || existingParsed.name !== incomingParsed.name) {
+      mismatch()
+    }
+
+    const existingDev = normalizeIdentityText(existingParsed.display.developerName)
+    const incomingDev = normalizeIdentityText(incomingParsed.display.developerName)
+    const existingRepo = normalizeIdentityUrl(existingParsed.display.repository)
+    const incomingRepo = normalizeIdentityUrl(incomingParsed.display.repository)
+    const existingHomepage = normalizeIdentityUrl(existingParsed.display.homepage)
+    const incomingHomepage = normalizeIdentityUrl(incomingParsed.display.homepage)
+
+    if (incomingFamily === 'mcp-package') {
+      if ((existingDev !== undefined || incomingDev !== undefined) && existingDev !== incomingDev) {
+        mismatch()
+      }
+      if ((existingRepo !== undefined || incomingRepo !== undefined) && existingRepo !== incomingRepo) {
+        mismatch()
+      }
+      if ((existingHomepage !== undefined || incomingHomepage !== undefined) && existingHomepage !== incomingHomepage) {
+        mismatch()
+      }
+    } else {
+      if (existingDev && incomingDev && existingDev !== incomingDev) {
+        mismatch()
+      }
+      if (existingRepo && incomingRepo && existingRepo !== incomingRepo) {
+        mismatch()
+      }
+      if (existingHomepage && incomingHomepage && existingHomepage !== incomingHomepage) {
+        mismatch()
+      }
+    }
+
+    if (
+      existingRow.source === 'remote' &&
+      incomingFetched.sourceKind === 'remote' &&
+      existingRow.sourceUrl &&
+      incomingFetched.sourceUrl &&
+      extractRemoteRepoIdentity(existingRow.sourceUrl) !== extractRemoteRepoIdentity(incomingFetched.sourceUrl)
+    ) {
+      mismatch()
+    }
   }
 
   private assertUniqueProjectedSkillFolders(pluginId: string, skills: ParsedPluginPackage['skills']): void {

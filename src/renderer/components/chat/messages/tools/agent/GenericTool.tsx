@@ -333,7 +333,7 @@ function ToolMediaBlock({ content }: { content: unknown }) {
         )}
         {'blob' in resource && typeof resource.blob === 'string' && (
           <a
-            className="inline-block text-link hover:underline"
+            className="inline-block text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
             download={path?.split(/[/\\]/).at(-1) ?? 'resource'}
             href={`data:application/octet-stream;base64,${resource.blob}`}>
             {t('common.download')}

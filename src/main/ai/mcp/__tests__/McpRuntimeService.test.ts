@@ -1,5 +1,8 @@
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 
 import { SdkError, SdkErrorCode, SseError, UnauthorizedError, type Tool } from '@modelcontextprotocol/client'
 import { createMcpHandler, Server } from '@modelcontextprotocol/server'
@@ -7,6 +10,7 @@ import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
@@ -43,6 +47,7 @@ vi.mock('../connections/ExternalMcpConnection', () => ({
 
 const getByIdMock = vi.fn<(id: string) => McpServer>()
 const deleteServerMock = vi.fn()
+const listServersMock = vi.fn<() => { items: McpServer[] }>(() => ({ items: [] }))
 const onServerChangedMock = vi.fn<(listener: (serverId: string) => void) => { dispose: () => void }>()
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
@@ -50,7 +55,7 @@ vi.mock('@data/services/McpServerService', () => ({
     delete: (id: string) => deleteServerMock(id),
     findByIdOrName: (id: string) => getByIdMock(id),
     onChanged: (listener: (serverId: string) => void) => onServerChangedMock(listener),
-    list: () => ({ items: [] })
+    list: () => listServersMock()
   }
 }))
 
@@ -483,6 +488,106 @@ describe('McpRuntimeService connection ownership', () => {
     expect(deleteServerMock).not.toHaveBeenCalled()
     expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith(server.id)
     expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}` as any)).toBeUndefined()
+  })
+
+  it('rejects removeServer for plugin-managed servers unless allowPluginManaged is set', async () => {
+    const service = new McpRuntimeService()
+    const pluginServer: McpServer = {
+      ...server,
+      id: 'plugin-srv-1',
+      name: 'Plugin MCP',
+      installSource: 'plugin',
+      sourcePluginId: 'acme-tools'
+    }
+    getByIdMock.mockReturnValue(pluginServer)
+
+    await expect(service.removeServer(pluginServer.id)).rejects.toThrow(/managed by plugin "acme-tools"/)
+    expect(deleteServerMock).not.toHaveBeenCalled()
+
+    await service.removeServer(pluginServer.id, { allowPluginManaged: true })
+    expect(deleteServerMock).toHaveBeenCalledWith(pluginServer.id)
+  })
+
+  it('removes the recorded legacy dxtPath directory even when display name differs from package name', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-runtime-dxt-cleanup-'))
+    const mcpDir = path.join(tempRoot, 'mcp')
+    const recordedDxtDir = path.join(mcpDir, 'server-manifest-name')
+    fs.mkdirSync(recordedDxtDir, { recursive: true })
+    fs.writeFileSync(path.join(recordedDxtDir, 'manifest.json'), JSON.stringify({ name: 'manifest-name' }))
+
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base = key === 'feature.mcp' ? mcpDir : path.join(tempRoot, key)
+      return filename ? path.join(base, filename) : base
+    })
+
+    try {
+      const service = new McpRuntimeService()
+      const legacyServer: McpServer = {
+        ...server,
+        id: 'legacy-dxt-1',
+        name: 'Custom Manifest Display Name',
+        type: 'stdio',
+        dxtPath: recordedDxtDir
+      }
+      getByIdMock.mockReturnValue(legacyServer)
+
+      await service.removeServer(legacyServer.id)
+
+      expect(deleteServerMock).toHaveBeenCalledWith(legacyServer.id)
+      expect(fs.existsSync(recordedDxtDir)).toBe(false)
+    } finally {
+      getPathSpy.mockRestore()
+      fs.rmSync(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps shared dxtPath directory until the last dependent row is removed', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-runtime-shared-dxt-'))
+    const mcpDir = path.join(tempRoot, 'mcp')
+    const sharedDxtDir = path.join(mcpDir, 'server-shared-pkg')
+    fs.mkdirSync(sharedDxtDir, { recursive: true })
+    fs.writeFileSync(path.join(sharedDxtDir, 'manifest.json'), JSON.stringify({ name: 'shared-pkg' }))
+
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base = key === 'feature.mcp' ? mcpDir : path.join(tempRoot, key)
+      return filename ? path.join(base, filename) : base
+    })
+
+    try {
+      const service = new McpRuntimeService()
+      const originalServer: McpServer = {
+        ...server,
+        id: 'legacy-shared-1',
+        name: 'Custom Shared Name',
+        type: 'stdio',
+        dxtPath: sharedDxtDir
+      }
+      const duplicateServer: McpServer = {
+        ...server,
+        id: 'legacy-shared-2',
+        name: 'Duplicate Shared Name',
+        type: 'stdio',
+        dxtPath: sharedDxtDir
+      }
+
+      // Removing the duplicate leaves the original row in DB -> shared files must remain on disk
+      getByIdMock.mockReturnValue(duplicateServer)
+      listServersMock.mockReturnValue({ items: [originalServer] })
+      await service.removeServer(duplicateServer.id)
+      expect(deleteServerMock).toHaveBeenCalledWith(duplicateServer.id)
+      expect(fs.existsSync(path.join(sharedDxtDir, 'manifest.json'))).toBe(true)
+
+      // Removing the last remaining owner removes the directory from disk
+      getByIdMock.mockReturnValue(originalServer)
+      listServersMock.mockReturnValue({ items: [] })
+      await service.removeServer(originalServer.id)
+      expect(deleteServerMock).toHaveBeenCalledWith(originalServer.id)
+      expect(fs.existsSync(sharedDxtDir)).toBe(false)
+    } finally {
+      listServersMock.mockReturnValue({ items: [] })
+      getPathSpy.mockRestore()
+      fs.rmSync(tempRoot, { recursive: true, force: true })
+    }
   })
 })
 

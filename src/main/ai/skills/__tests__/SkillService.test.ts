@@ -1259,6 +1259,27 @@ describe('SkillService', () => {
       expect(rows).toHaveLength(0)
       expect(skillService['installer'].uninstall).toHaveBeenCalledOnce()
     })
+
+    it('rejects direct uninstall of plugin-managed skills', async () => {
+      const skillService = new SkillService()
+      const pluginSkillId = 'plugin-owned-skill'
+      await dbh.db.insert(agentGlobalSkillTable).values({
+        id: pluginSkillId,
+        name: 'plugin-skill',
+        description: 'Owned by plugin',
+        folderName: 'plugin-acme-tools-plugin-skill',
+        source: 'plugin',
+        sourcePluginId: 'acme-tools',
+        contentHash: 'hash',
+        isEnabled: true
+      })
+      const uninstallSpy = vi.spyOn(skillService['installer'], 'uninstall').mockResolvedValue(undefined)
+
+      await expect(skillService.uninstall(pluginSkillId)).rejects.toThrow(/managed by plugin "acme-tools"/)
+      const rows = await dbh.db.select().from(agentGlobalSkillTable).where(eq(agentGlobalSkillTable.id, pluginSkillId))
+      expect(rows).toHaveLength(1)
+      expect(uninstallSpy).not.toHaveBeenCalled()
+    })
   })
 
   describe('install', () => {
