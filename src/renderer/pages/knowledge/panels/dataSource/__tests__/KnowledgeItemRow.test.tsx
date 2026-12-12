@@ -205,7 +205,7 @@ vi.mock('react-i18next', () => ({
 const defaultHandlers = {
   selected: false,
   onToggleSelect: () => undefined,
-  onClick: () => undefined,
+  onClick: vi.fn(),
   onDelete: () => undefined,
   onPreviewSource: () => undefined,
   onReindex: () => undefined,
@@ -262,7 +262,10 @@ describe('KnowledgeItemRow', () => {
   it('keeps the complete failure reason accessible from the status badge', async () => {
     const user = userEvent.setup()
     const failureReason =
-      'Embedding request failed for /documents/research/library/quarterly-analysis-22396.pdf: provider quota exceeded. Request ID 273b923e-0bbc-4b84-a97b-f89a8306717e. Check the provider quota and retry indexing after the quota is available.'
+      'Local OCR produced no readable text for 3 pages (rendered 3/3, recognized 0/3). ' +
+      'The scan may be blank, too low-contrast, handwritten, or in an unsupported language. ' +
+      'If the pages contain readable text, re-download the local OCR model (Settings → Local Models → OCR) and reindex. ' +
+      'Note: System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
     const item = { ...createFileItem({ id: 'file-1' }), status: 'failed' as const, error: failureReason }
 
     render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
@@ -283,7 +286,22 @@ describe('KnowledgeItemRow', () => {
       await user.tab()
 
       expect(badge).toHaveFocus()
-      expect(await screen.findByRole('tooltip')).toHaveTextContent(failureReason)
+      const tooltip = await screen.findByRole('tooltip')
+      expect(tooltip).toHaveTextContent(failureReason)
+      const panel = tooltip.closest('[data-slot="tooltip-content"]') as HTMLElement
+      const body = within(panel).getByText(failureReason, {
+        ignore: '[role="tooltip"], [data-slot="tooltip-content"]'
+      })
+
+      // #27337 requires viewport-based height and internal scrolling. jsdom cannot verify geometry.
+      expect(body).toHaveClass(
+        'max-h-(--radix-tooltip-content-available-height)',
+        'overflow-y-auto',
+        'overscroll-contain'
+      )
+
+      await user.click(body)
+      expect(defaultHandlers.onClick).not.toHaveBeenCalled()
     } finally {
       matchesSpy.mockRestore()
     }

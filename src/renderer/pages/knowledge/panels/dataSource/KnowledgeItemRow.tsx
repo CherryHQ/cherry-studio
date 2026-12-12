@@ -101,10 +101,17 @@ const KnowledgeItemStatusBadge = ({
   if (failureReason) {
     return (
       <NormalTooltip
-        content={failureReason}
+        content={
+          <div className="max-h-(--radix-tooltip-content-available-height) overflow-x-hidden overflow-y-auto overscroll-contain rounded-md px-3 py-1.5 [--scrollbar-thumb:var(--scrollbar-thumb-dark)] [--scrollbar-thumb-hover:var(--scrollbar-thumb-dark-hover)] dark:[--scrollbar-thumb:var(--scrollbar-thumb-light)] dark:[--scrollbar-thumb-hover:var(--scrollbar-thumb-light-hover)]">
+            {failureReason}
+          </div>
+        }
         side="bottom"
         contentProps={{
-          className: 'max-w-72'
+          'aria-label': failureReason,
+          collisionPadding: 8,
+          className: 'max-w-72 p-0',
+          onClick: (event) => event.stopPropagation()
         }}>
         {content}
       </NormalTooltip>
