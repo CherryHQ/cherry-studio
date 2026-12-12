@@ -1,4 +1,4 @@
-import { LayoutGrid } from 'lucide-react'
+import { Plus } from 'lucide-react'
 
 import { renderAgentEntityIcon, renderAssistantEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { CLI_TOOLS } from '@renderer/components/icons/CliIcon'
@@ -506,7 +506,7 @@ export const CORE_SIDEBAR_SHORTCUT_PROVIDERS: readonly SidebarShortcutProvider[]
           createSidebarShortcutId(target),
           {
             label: i18n.t('title.launchpad'),
-            renderIcon: ({ glyphSize }) => <LayoutGrid size={glyphSize} strokeWidth={1.6} />,
+            renderIcon: ({ glyphSize }) => <Plus size={glyphSize} strokeWidth={1.6} />,
             supportsNewTab: true
           }
         ])
