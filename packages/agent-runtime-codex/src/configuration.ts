@@ -18,26 +18,40 @@ export interface SessionOptions {
 }
 export type CodexMode = (typeof CODEX_PERMISSION_MODES.options)[number]['value']
 
+const WORKSPACE_TURN_PARAMS = {
+  approvalPolicy: 'on-request',
+  sandboxPolicy: {
+    type: 'workspaceWrite',
+    writableRoots: [],
+    networkAccess: false,
+    excludeTmpdirEnvVar: false,
+    excludeSlashTmp: false
+  }
+} satisfies Pick<CodexRequestParams['turn/start'], 'approvalPolicy' | 'sandboxPolicy'>
+
 export const CODEX_TURN_MODE_PARAMS = {
   readOnly: {
     approvalPolicy: 'on-request',
     sandboxPolicy: { type: 'readOnly', networkAccess: false }
   },
-  workspace: {
-    approvalPolicy: 'on-request',
-    sandboxPolicy: {
-      type: 'workspaceWrite',
-      writableRoots: [],
-      networkAccess: false,
-      excludeTmpdirEnvVar: false,
-      excludeSlashTmp: false
-    }
+  workspace: WORKSPACE_TURN_PARAMS,
+  manualReview: {
+    ...WORKSPACE_TURN_PARAMS,
+    approvalsReviewer: 'user'
+  },
+  autoReview: {
+    ...WORKSPACE_TURN_PARAMS,
+    // The legacy wire value is accepted by both old and current Codex releases.
+    approvalsReviewer: 'guardian_subagent'
   },
   fullAccess: {
     approvalPolicy: 'never',
     sandboxPolicy: { type: 'dangerFullAccess' }
   }
-} satisfies Record<CodexMode, Pick<CodexRequestParams['turn/start'], 'approvalPolicy' | 'sandboxPolicy'>>
+} satisfies Record<
+  CodexMode,
+  Pick<CodexRequestParams['turn/start'], 'approvalPolicy' | 'approvalsReviewer' | 'sandboxPolicy'>
+>
 
 export const UNATTENDED_TURN_MODE = {
   approvalPolicy: 'never' as const,
@@ -140,13 +154,18 @@ export async function openThread(
     }
   }
   options.signal.throwIfAborted()
-  const bindReply = (thread: z.output<(typeof responses)['thread/start']>) => {
+  const bindReply = (thread: ThreadResponse, configuredReviewer?: ThreadResponse['approvalsReviewer']) => {
     options.signal.throwIfAborted()
     if (headless && (thread.approvalPolicy !== 'never' || thread.sandbox?.type !== 'readOnly'))
       throw new Error('Codex could not establish a read-only scheduled task session')
-    bind(describeThread(params, models, headless, thread))
+    bind(describeThread(params, models, headless, thread, configuredReviewer))
   }
   if (restore) {
+    // Resume returns the previously applied reviewer. Read the workspace configuration independently.
+    const configuredReviewer = headless
+      ? undefined
+      : ((await server.request('config/read', { cwd })).config.approvals_reviewer ?? 'user')
+    options.signal.throwIfAborted()
     bind(describeThread(params, models, headless, { thread: { id: restore.threadId } }))
     try {
       await server.request(
@@ -158,7 +177,7 @@ export async function openThread(
         },
         (thread) => {
           if (thread.thread.id !== restore.threadId) throw new Error('Codex resumed a different thread')
-          bindReply(thread)
+          bindReply(thread, configuredReviewer)
         }
       )
       return
@@ -179,19 +198,33 @@ function isMissingThread(error: unknown, threadId: string) {
   return error.message === missing || error.message === 'resume failed: ' + missing
 }
 
+type ThreadResponse = z.output<(typeof responses)['thread/start']>
+
+function initialPermissionMode(
+  thread: ThreadResponse,
+  headless: boolean,
+  configuredReviewer: ThreadResponse['approvalsReviewer']
+): CodexMode {
+  if (headless || thread.sandbox?.type === 'readOnly') return 'readOnly'
+  if (thread.sandbox?.type === 'dangerFullAccess' && thread.approvalPolicy === 'never') return 'fullAccess'
+  if (thread.sandbox?.type === 'workspaceWrite' && thread.approvalPolicy !== 'never') {
+    if (thread.approvalsReviewer === 'auto_review' || thread.approvalsReviewer === 'guardian_subagent')
+      return 'autoReview'
+    if (thread.approvalsReviewer === 'user' && configuredReviewer && configuredReviewer !== 'user')
+      return 'manualReview'
+  }
+  return CODEX_PERMISSION_MODES.currentValue
+}
+
 function describeThread(
   params: CodexRequestParams['thread/start'],
   models: Awaited<ReturnType<CodexAppServerClient['listModels']>>,
   headless: boolean,
-  thread: z.output<(typeof responses)['thread/start']>
+  thread: ThreadResponse,
+  configuredReviewer = thread.approvalsReviewer
 ) {
   const selected = models.find((m) => (m.model ?? m.id) === thread.model)
-  const initialMode: CodexMode =
-    headless || thread.sandbox?.type === 'readOnly'
-      ? 'readOnly'
-      : thread.sandbox?.type === 'dangerFullAccess' && thread.approvalPolicy === 'never'
-        ? 'fullAccess'
-        : CODEX_PERMISSION_MODES.currentValue
+  const supportsReviewer = thread.approvalsReviewer != null
   const info = {
     resume: true,
     images: (selected?.inputModalities ?? ['text', 'image']).includes('image'),
@@ -199,8 +232,10 @@ function describeThread(
     activeModel: thread.model ? { id: thread.model } : undefined,
     mode: {
       ...CODEX_PERMISSION_MODES,
-      currentValue: initialMode,
-      options: CODEX_PERMISSION_MODES.options.filter((o) => !headless || o.value === 'readOnly')
+      currentValue: initialPermissionMode(thread, headless, configuredReviewer),
+      options: CODEX_PERMISSION_MODES.options.filter(({ value }) =>
+        headless ? value === 'readOnly' : supportsReviewer || (value !== 'manualReview' && value !== 'autoReview')
+      )
     },
     thoughtLevel: headless
       ? undefined
@@ -212,6 +247,7 @@ function describeThread(
     info,
     modelContextWindow:
       selected?.contextWindow ?? selected?.context_window ?? selected?.maxContextTokens ?? selected?.max_context_tokens,
+    nativeApprovalsReviewer: supportsReviewer ? configuredReviewer : undefined,
     collaboration: thread.collaborationMode?.mode
   }
 }

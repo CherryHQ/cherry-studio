@@ -192,7 +192,7 @@ describe('MessageMcpTool', () => {
     render(<MessageTools toolResponse={toolResponse} />)
     await userEvent.setup().click(screen.getByRole('button', { name: /images : generate/ }))
 
-    expect(await screen.findByRole('img', { name: 'Tool output' })).toHaveAttribute(
+    expect(await screen.findByRole('img', { name: 'message.tools.output_image_alt' })).toHaveAttribute(
       'src',
       `data:image/png;base64,${png}`
     )

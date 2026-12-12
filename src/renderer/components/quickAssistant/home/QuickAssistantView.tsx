@@ -388,38 +388,38 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     void readClipboard()
   }, [readClipboard])
 
+  // The input box and inline UI Buttons both send through this, so a Button keeps the chosen model.
+  const submitText = useCallback(
+    async (text: string) => {
+      if (!isTopicReady || !temporaryTopicId) return false
+      setFlowError(null)
+      setIsFirstMessage(false)
+      setIsPreparing(true)
+      const input: CherryUIMessage = { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text }] }
+      setInputs((previous) => ({
+        topicId: temporaryTopicId,
+        messages: previous?.topicId === temporaryTopicId ? [...previous.messages, input] : [input]
+      }))
+      const options = !isAssistantMode && currentModel ? { body: { mentionedModels: [currentModel.id] } } : undefined
+      await sendMessage({ text }, options)
+      return true
+    },
+    [currentModel, isAssistantMode, isTopicReady, sendMessage, temporaryTopicId]
+  )
+
   const handleSendMessage = useCallback(
-    async (prompt?: string) => {
+    (prompt?: string) => {
       if (isEmpty(requestText)) return
       if (!isTopicReady || !temporaryTopicId) return
 
-      try {
-        setFlowError(null)
-        setIsFirstMessage(false)
-        setUserInputText('')
-        setIsPreparing(true)
-        const message = { text: [prompt, requestText].filter(Boolean).join('\n\n') }
-        const input: CherryUIMessage = {
-          id: crypto.randomUUID(),
-          role: 'user',
-          parts: [{ type: 'text', text: message.text }]
-        }
-        setInputs((previous) => ({
-          topicId: temporaryTopicId,
-          messages: previous?.topicId === temporaryTopicId ? [...previous.messages, input] : [input]
-        }))
-        if (!isAssistantMode && currentModel) {
-          void sendMessage(message, { body: { mentionedModels: [currentModel.id] } })
-        } else {
-          void sendMessage(message)
-        }
-      } catch (streamError) {
+      setUserInputText('')
+      submitText([prompt, requestText].filter(Boolean).join('\n\n')).catch((streamError: unknown) => {
         const resolvedError = streamError instanceof Error ? streamError : new Error('An error occurred')
         setFlowError(resolvedError.message)
         logger.error('Error fetching result:', resolvedError)
-      }
+      })
     },
-    [currentModel, isAssistantMode, isTopicReady, requestText, sendMessage, temporaryTopicId]
+    [isTopicReady, requestText, submitText, temporaryTopicId]
   )
 
   const handlePause = useCallback(() => {
@@ -484,7 +484,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
             featureMenusRef.current?.useFeature()
           } else {
             setRoute('chat')
-            void handleSendMessage()
+            handleSendMessage()
             focusInput()
           }
         }
@@ -585,6 +585,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
               isOutputted={isOutputted}
               messages={messageItems}
               partsByMessageId={partsByMessageId}
+              sendMessage={submitText}
             />
           </Suspense>
           {flowError && (

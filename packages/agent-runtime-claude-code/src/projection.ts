@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import type {
   SDKAssistantMessage,
+  SDKMessage,
   SDKPartialAssistantMessage,
   SDKResultMessage,
   SDKUserMessage,
@@ -517,20 +518,28 @@ export class ClaudeProjection {
 
   async close(): Promise<void> {
     this.stream = undefined
-    this.feed.publish([], [], this.legacy, this.invocations.close())
+    this.control.flushPendingResults()
+    this.feed.publish([], [], this.legacy, this.invocations.close(), this.pendingControls.splice(0))
+  }
+
+  publishCompactionUsage(message: SDKMessage): void {
+    const invocations = this.invocations.accept(message)
+    if (invocations.length) this.feed.publish([], [], undefined, invocations)
   }
 
   publish(
     events: readonly ObservationPayload[],
     message?: ClaudeNativeMessage,
-    controls: readonly ClaudeControl[] = []
+    controls: readonly ClaudeControl[] = [],
+    compactionSummary?: string
   ): void {
     const invocations =
       message?.source === 'live' && message.message.type !== 'command_lifecycle'
         ? this.invocations.accept(message.message)
         : []
     if (controls.some((control) => control.type === 'input-boundary')) this.control.beginTurn()
-    if (message?.source === 'live' && message.message.type !== 'command_lifecycle') this.control.accept(message.message)
+    if (message?.source === 'live' && message.message.type !== 'command_lifecycle')
+      this.control.accept(message.message, compactionSummary)
     this.feed.publish(events, message ? [message] : [], this.legacyChanged ? this.legacy : undefined, invocations, [
       ...controls,
       ...this.pendingControls.splice(0)

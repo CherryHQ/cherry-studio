@@ -6,6 +6,7 @@ import type { PopoverContent } from '@cherrystudio/ui'
 import { ReasoningEffortControl, type ReasoningEffortControlOption } from '@renderer/components/ModelSpeedControl'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { getErrorMessage } from '@renderer/utils/error'
 import { reasoningEffortLabel } from '@renderer/utils/reasoning'
 
 export function LocalAgentThoughtControl({
@@ -93,7 +94,7 @@ export function LocalAgentThoughtControl({
         if (activeKeyRef.current === runKey) {
           setPending((current) => (current?.selectionKey === runKey ? null : current))
         }
-        toast.error(String(error))
+        toast.error(getErrorMessage(error))
       } finally {
         inFlightRef.current = false
       }

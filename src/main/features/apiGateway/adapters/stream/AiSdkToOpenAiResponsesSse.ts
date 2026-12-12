@@ -604,6 +604,27 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     })
   }
 
+  private closeToolCall(call: ToolCallState, status: 'completed' | 'incomplete'): void {
+    if (call.completed) return
+    call.completed = true
+    this.emit({
+      type: 'response.function_call_arguments.done',
+      item_id: call.itemId,
+      output_index: call.outputIndex,
+      name: call.name,
+      arguments: call.arguments,
+      sequence_number: this.nextSequence()
+    })
+    const item = this.toolItem(call, status)
+    this.outputItems.set(call.outputIndex, item)
+    this.emit({
+      type: 'response.output_item.done',
+      output_index: call.outputIndex,
+      item,
+      sequence_number: this.nextSequence()
+    })
+  }
+
   private handleToolCall({
     toolCallId,
     toolName,
@@ -616,23 +637,7 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     const call = this.startToolCall(toolCallId, toolName)
     if (call.completed) return
     this.appendToolArguments(toolCallId, remainingToolArguments(call.arguments, args))
-    call.completed = true
-    this.emit({
-      type: 'response.function_call_arguments.done',
-      item_id: call.itemId,
-      output_index: call.outputIndex,
-      name: call.name,
-      arguments: call.arguments,
-      sequence_number: this.nextSequence()
-    })
-    const item = this.toolItem(call, 'completed')
-    this.outputItems.set(call.outputIndex, item)
-    this.emit({
-      type: 'response.output_item.done',
-      output_index: call.outputIndex,
-      item,
-      sequence_number: this.nextSequence()
-    })
+    this.closeToolCall(call, 'completed')
     this.finishReason = 'tool_calls'
   }
 
@@ -671,6 +676,9 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     this.closeReasoningItem()
     const status = this.terminalStatus()
     for (const [id, item] of this.textItems) this.closeTextItem(id, item, status)
+    for (const call of this.toolCalls.values()) {
+      if (!call.completed) this.closeToolCall(call, 'incomplete')
+    }
 
     const terminalEvent: ResponseStreamEvent = {
       type: status === 'incomplete' ? 'response.incomplete' : 'response.completed',

@@ -1,94 +1,66 @@
-// Original path: src/renderer/components/ErrorBoundary.tsx
-import { AlertTriangle } from 'lucide-react'
-import type { ComponentType, ReactNode } from 'react'
-import type { FallbackProps } from 'react-error-boundary'
-import { ErrorBoundary } from 'react-error-boundary'
+import { ChevronRight } from 'lucide-react'
+import type { ReactNode } from 'react'
+import type {
+  ErrorBoundaryProps as ReactErrorBoundaryProps,
+  ErrorBoundaryPropsWithComponent,
+  FallbackProps
+} from 'react-error-boundary'
+import { ErrorBoundary as ReactErrorBoundary } from 'react-error-boundary'
 
-import { Button } from '../button'
-import { formatErrorMessage } from './utils'
+import { formatErrorDetails } from '../../../utils/error-details'
+import { Alert } from '../alert'
 
-interface CustomFallbackProps extends FallbackProps {
-  onDebugClick?: () => void | Promise<void>
-  onReloadClick?: () => void | Promise<void>
-  debugButtonText?: string
-  reloadButtonText?: string
-  errorMessage?: string
+interface ErrorDetailsProps {
+  error: unknown
+  label?: ReactNode
 }
 
-const DefaultFallback: ComponentType<CustomFallbackProps> = (props: CustomFallbackProps): ReactNode => {
-  const {
-    error,
-    onDebugClick,
-    onReloadClick,
-    debugButtonText = 'Open DevTools',
-    reloadButtonText = 'Reload',
-    errorMessage = 'An error occurred'
-  } = props
+const ErrorDetails = ({ error, label = 'Details' }: ErrorDetailsProps) => (
+  <details className="group min-w-0 text-muted-foreground">
+    <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md py-1 text-xs outline-none focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
+      <ChevronRight className="size-3 shrink-0 group-open:rotate-90" />
+      {label}
+    </summary>
+    <pre className="mt-2 max-h-48 overflow-auto font-mono text-xs leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap select-text">
+      {formatErrorDetails(error)}
+    </pre>
+  </details>
+)
 
-  return (
-    <div className="flex w-full items-center justify-center p-2">
-      <div className="w-full rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="mt-0.5 flex-shrink-0 text-red-500 dark:text-red-400" size={20} />
-          <div className="flex-1">
-            <h3 className="mb-1 text-sm font-medium text-red-800 dark:text-red-200">{errorMessage}</h3>
-            <p className="mb-3 text-sm text-red-700 dark:text-red-300">{formatErrorMessage(error)}</p>
-            <div className="flex gap-2">
-              {onDebugClick && (
-                <Button size="sm" variant="destructive" onClick={onDebugClick}>
-                  {debugButtonText}
-                </Button>
-              )}
-              {onReloadClick && (
-                <Button size="sm" variant="destructive" onClick={onReloadClick}>
-                  {reloadButtonText}
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
+interface ErrorFallbackProps {
+  error: unknown
+  message?: ReactNode
+  detailsLabel?: ReactNode
+  actions?: ReactNode
+}
+
+const ErrorFallback = ({ error, message = 'An error occurred', detailsLabel, actions }: ErrorFallbackProps) => (
+  <div className="flex w-full min-w-0 justify-center overflow-auto p-3">
+    <Alert className="max-w-xl min-w-0 bg-background-subtle text-foreground shadow-none" showIcon type="error">
+      <div className="min-w-0 space-y-3">
+        <p className="font-medium">{message}</p>
+        <ErrorDetails error={error} label={detailsLabel} />
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
-    </div>
-  )
-}
+    </Alert>
+  </div>
+)
 
-interface ErrorBoundaryCustomizedProps {
-  children: ReactNode
-  fallbackComponent?: ComponentType<CustomFallbackProps>
-  onDebugClick?: () => void | Promise<void>
-  onReloadClick?: () => void | Promise<void>
-  debugButtonText?: string
-  reloadButtonText?: string
-  errorMessage?: string
-}
+type ErrorBoundaryProps = ReactErrorBoundaryProps | Omit<ErrorBoundaryPropsWithComponent, 'FallbackComponent'>
 
-const ErrorBoundaryCustomized = ({
-  children,
-  fallbackComponent,
-  onDebugClick,
-  onReloadClick,
-  debugButtonText,
-  reloadButtonText,
-  errorMessage
-}: ErrorBoundaryCustomizedProps) => {
-  const FallbackComponent = fallbackComponent ?? DefaultFallback
-
+/** `react-error-boundary`'s boundary that renders {@link ErrorFallback} when no fallback prop is given. */
+const ErrorBoundary = (props: ErrorBoundaryProps) => {
+  const { fallback, fallbackRender, FallbackComponent } = props as Partial<ReactErrorBoundaryProps>
+  if (fallback !== undefined || fallbackRender || FallbackComponent) {
+    return <ReactErrorBoundary {...(props as ReactErrorBoundaryProps)} />
+  }
   return (
-    <ErrorBoundary
-      FallbackComponent={(props: FallbackProps) => (
-        <FallbackComponent
-          {...props}
-          onDebugClick={onDebugClick}
-          onReloadClick={onReloadClick}
-          debugButtonText={debugButtonText}
-          reloadButtonText={reloadButtonText}
-          errorMessage={errorMessage}
-        />
-      )}>
-      {children}
-    </ErrorBoundary>
+    <ReactErrorBoundary
+      {...(props as Omit<ErrorBoundaryPropsWithComponent, 'FallbackComponent'>)}
+      FallbackComponent={ErrorFallback}
+    />
   )
 }
 
-export { ErrorBoundaryCustomized as ErrorBoundary }
-export type { CustomFallbackProps, ErrorBoundaryCustomizedProps }
+export { ErrorBoundary, ErrorDetails, ErrorFallback }
+export type { ErrorBoundaryProps, ErrorDetailsProps, ErrorFallbackProps, FallbackProps }

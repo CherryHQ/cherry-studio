@@ -110,7 +110,7 @@ const ThemeColorPicker = ({ value, presets, onChange, ariaLabel, className }: Th
         value={draftValue}
         onChange={(event) => setDraftValue(event.target.value)}
         onBlur={handleInputBlur}
-        className="h-8 w-24 font-mono text-xs uppercase"
+        className="h-8 w-24 text-right font-mono text-xs uppercase"
         spellCheck={false}
       />
     </RowFlex>

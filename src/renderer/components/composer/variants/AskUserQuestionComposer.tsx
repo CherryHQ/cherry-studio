@@ -108,7 +108,8 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
 
   const currentQuestion = questions[currentIndex]
   const field = form ? Object.values(form.properties)[currentIndex] : undefined
-  const choicesOnly = form && (!field || elicitationChoices(field).length > 0)
+  const choicesOnly =
+    currentQuestion?.allowCustomAnswer === false || Boolean(form && (!field || elicitationChoices(field).length > 0))
   const totalQuestions = questions.length
   const isFirstQuestion = currentIndex === 0
   const isLastQuestion = currentIndex === totalQuestions - 1
@@ -116,8 +117,9 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
 
   const hasAnswerAt = useCallback(
     (index: number, answersByIndex: AnswersByIndex = selectedAnswers) =>
-      (answersByIndex[index] ?? []).length > 0 || !!customAnswers[index]?.trim(),
-    [customAnswers, selectedAnswers]
+      (answersByIndex[index] ?? []).length > 0 ||
+      (questions[index]?.allowCustomAnswer !== false && !!customAnswers[index]?.trim()),
+    [customAnswers, questions, selectedAnswers]
   )
 
   const hasAnyAnswer = useCallback(

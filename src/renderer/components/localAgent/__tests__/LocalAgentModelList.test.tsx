@@ -24,6 +24,12 @@ describe('local agent model search', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute('data-index') ? 42 : 320
     })
+    const getRect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.matches('[data-slot="scroll-area-viewport"], .dynamic-virtual-list')
+        ? new DOMRect(0, 0, 400, 320)
+        : getRect.call(this)
+    })
   })
 
   afterEach(() => {
@@ -235,6 +241,40 @@ describe('local agent model search', () => {
     expect(onSelect).not.toHaveBeenCalled()
     await user.keyboard('{ArrowDown}{Enter}')
     expect(onSelect).toHaveBeenCalledWith('gateway')
+  })
+
+  it('closes the picker only after selecting the current model succeeds', async () => {
+    const user = userEvent.setup()
+    let finishSelection!: (success: boolean) => void
+    const onSelect = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishSelection = resolve
+          })
+      )
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={[{ id: 'native', name: 'Native model' }]}
+        value="native"
+        loaded
+        onLoad={async () => {}}
+        onSelect={onSelect}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    const selected = screen.getByRole('option', { name: 'Native model', selected: true })
+    await user.click(selected)
+    expect(onSelect).toHaveBeenCalledWith('native')
+    expect(screen.getByRole('listbox')).toBeVisible()
+    await user.click(selected)
+    expect(onSelect).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('listbox')).toBeVisible()
+    finishSelection(true)
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
   })
 
   it('keeps the active gateway option available to the search field during keyboard navigation', async () => {

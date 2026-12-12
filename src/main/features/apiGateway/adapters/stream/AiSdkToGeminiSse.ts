@@ -131,6 +131,12 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
 
       case 'tool-input-error':
       case 'tool-input-available': {
+        if (
+          chunk.type === 'tool-input-error' &&
+          (chunk.input === null || typeof chunk.input !== 'object' || Array.isArray(chunk.input))
+        ) {
+          throw new Error(chunk.errorText)
+        }
         // Gemini 3 requires the model's thought signature echoed back on the next
         // function-calling turn; the Google provider surfaces it on the tool call's
         // provider metadata, so carry it out on the emitted functionCall part.

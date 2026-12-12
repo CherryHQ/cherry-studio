@@ -155,6 +155,22 @@ describe('SkillService authoring and remote updates', () => {
     expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
   })
 
+  it('keeps edits in the installed Skill when reconciliation replaces a detached discovery copy', async () => {
+    const installed = path.join(skillsRoot, 'writer')
+    const mirror = path.join(mirrorRoot, 'writer')
+    const supportFile = path.join('scripts', 'run.sh')
+    await writeSkill(installed)
+    await seedSkill(SKILL_ID, 'writer', { source: 'local' })
+    await fs.promises.cp(installed, mirror, { recursive: true })
+    await fs.promises.writeFile(path.join(mirror, supportFile), 'echo copy-only\n')
+    await fs.promises.writeFile(path.join(installed, supportFile), 'echo persistent\n')
+
+    await new SkillService().reconcileSkill(SKILL_ID)
+
+    await expect(fs.promises.readFile(path.join(installed, supportFile), 'utf-8')).resolves.toBe('echo persistent\n')
+    await expect(fs.promises.readFile(path.join(mirror, supportFile), 'utf-8')).resolves.toBe('echo persistent\n')
+  })
+
   it('reconciles edited metadata without replacing the installation baseline', async () => {
     const skillDir = path.join(skillsRoot, 'writer')
     await writeSkill(skillDir)

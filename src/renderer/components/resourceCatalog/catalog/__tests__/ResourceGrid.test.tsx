@@ -190,6 +190,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         {description && <div>{description}</div>}
       </div>
     ),
+    PageHeader: ({ title }: { title?: ReactNode }) => <h2>{title}</h2>,
     FieldError: ({ children }: { children?: ReactNode }) => <div role="alert">{children}</div>,
     Dialog: ({ children, open }: { children?: ReactNode; open?: boolean }) => (open ? <>{children}</> : null),
     DialogContent: ({ children }: { children?: ReactNode }) => <div role="dialog">{children}</div>,
@@ -515,7 +516,7 @@ describe('ResourceGrid empty state copy', () => {
     renderResourceGrid({ activeResourceType: 'skill', onSearchChange, variant: 'settings', title: '技能' })
     await userEvent.setup().click(screen.getByRole('button', { name: 'common.search' }))
 
-    fireEvent.change(screen.getByPlaceholderText('library.toolbar.search_placeholder'), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'common.search' }), {
       target: { value: 'creator' }
     })
     expect(onSearchChange).toHaveBeenCalledWith('creator')

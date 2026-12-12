@@ -180,6 +180,33 @@ describe('EditModelDrawer', () => {
     useProviderMock.mockReturnValue({ provider: { id: 'openai', name: 'OpenAI' } })
   })
 
+  it('writes custom parameters only to the model being edited', async () => {
+    const user = userEvent.setup()
+    const initial: Model = {
+      ...modelWithFullPricing,
+      customParameters: [{ name: 'temperature', type: 'number', value: 0.5 }]
+    }
+    const { rerender } = render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={initial} />)
+    const input = screen.getByRole('spinbutton', { name: 'library.config.basic.custom_params_value: temperature' })
+    await user.clear(input)
+    await user.type(input, '-')
+    await user.tab()
+    expect(input).toHaveValue('0.5')
+    await user.click(screen.getByRole('button', { name: 'common.delete' }))
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(updateModelMock).toHaveBeenLastCalledWith('openai', 'claude-4-sonnet', { customParameters: [] })
+    )
+
+    const next: Model = {
+      ...initial,
+      id: 'openai::model-b',
+      customParameters: [{ name: 'seed', type: 'number', value: 42 }]
+    }
+    rerender(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={next} />)
+    expect(screen.getByRole('spinbutton', { name: 'library.config.basic.custom_params_value: seed' })).toHaveValue('42')
+  })
+
   it('saves a default reasoning tier through the existing autosave path', async () => {
     const user = userEvent.setup()
     const model: Model = {

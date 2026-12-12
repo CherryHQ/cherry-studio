@@ -357,7 +357,7 @@ export function TreeSelect({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className={cn('w-(--radix-popover-trigger-width) rounded-md p-1', popoverClassName)}
+        className={cn('w-(--radix-popover-trigger-width) p-1', popoverClassName)}
         style={{ width: triggerWidth }}
         onOpenAutoFocus={(event) => {
           if (!searchable) {

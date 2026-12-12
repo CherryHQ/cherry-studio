@@ -614,7 +614,7 @@ export function Combobox<TExtra extends object = Record<never, never>>({
         </PopoverTrigger>
       )}
       <PopoverContent
-        className={cn('rounded-md p-0', popoverClassName)}
+        className={cn('p-0', popoverClassName)}
         align={popoverAlign}
         portalContainer={portalContainer}
         style={{ width: popoverWidth }}

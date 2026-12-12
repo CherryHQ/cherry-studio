@@ -1,3 +1,4 @@
+import { createScanner, format } from 'jsonc-parser'
 import { Check, ChevronsLeft, Copy } from 'lucide-react'
 import type { FC } from 'react'
 import { useMemo, useState } from 'react'
@@ -38,6 +39,9 @@ const logger = loggerService.withContext('SpanDetail')
 export const SPAN_DETAIL_LARGE_CONTENT_CHARS = 100_000
 /** Preview length, deliberately tied to the large threshold so the preview itself is never large. */
 export const SPAN_DETAIL_PREVIEW_CHARS = SPAN_DETAIL_LARGE_CONTENT_CHARS
+
+// At depth 100 with tabSize: 2, jsonc-parser@3.3.1 reads cachedBreakLinesWithSpaces[200] as undefined.
+const MAX_FORMATTABLE_JSON_DEPTH = 100
 
 interface SpanDetailProps {
   node: TraceNode
@@ -272,7 +276,9 @@ export function formatTabData(node: TraceNode, tabs: SpanTab[], activeTab: strin
   }
   if (typeof data === 'string' && (data.startsWith('{') || data.startsWith('['))) {
     try {
-      formatted = JSON.stringify(JSON.parse(data), null, 2)
+      // Validate strictly, then format the source so provider IDs retain every digit.
+      JSON.parse(data)
+      formatted = formatJsonSource(data)
       contentLanguage = 'json'
     } catch {
       // Not JSON; render the raw string as text.
@@ -296,6 +302,28 @@ export function formatTabData(node: TraceNode, tabs: SpanTab[], activeTab: strin
     fullLength: formatted.length,
     isLarge: formatted.length > SPAN_DETAIL_LARGE_CONTENT_CHARS
   }
+}
+
+function formatJsonSource(source: string): string {
+  const scanner = createScanner(source, true)
+  let depth = 0
+  for (scanner.scan(); scanner.getTokenOffset() < source.length; scanner.scan()) {
+    const ch = source[scanner.getTokenOffset()]
+    if (ch === '}' || ch === ']') depth--
+    if (depth >= MAX_FORMATTABLE_JSON_DEPTH) return source
+    if (ch === '{' || ch === '[') depth++
+  }
+  const edits = format(source, undefined, { insertSpaces: true, tabSize: 2, eol: '\n' })
+  if (edits.length === 0) return source
+  const parts: string[] = []
+  let cursor = 0
+  for (const edit of edits) {
+    if (typeof edit.content !== 'string' || edit.offset < cursor) return source
+    parts.push(source.slice(cursor, edit.offset), edit.content)
+    cursor = edit.offset + edit.length
+  }
+  parts.push(source.slice(cursor))
+  return parts.join('')
 }
 
 export default SpanDetail

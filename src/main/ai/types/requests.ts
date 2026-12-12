@@ -97,6 +97,8 @@ export interface AiChatRequest extends AiRequest {
   serviceTier?: ServiceTierSelection
   /** Whether the turn requests the provider-model pair's Fast transport. */
   fastMode?: boolean
+  /** The window shows this reply but cannot send another message, so inline UI is not offered. */
+  oneShot?: boolean
   /**
    * Knowledge bases selected for this turn. Scope is resolved by `resolveKnowledgeBaseScope`: when
    * the assistant has its own bound bases they are a ceiling — these ids may narrow that binding but

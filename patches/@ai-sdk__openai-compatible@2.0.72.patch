@@ -317,8 +317,8 @@ index ea415b8..8ab5a6b 100644
        return {
 -        images: response2.data.map((item) => item.b64_json),
 +        images: response2.data.flatMap((item) => {
-+          if (typeof item.b64_json === 'string') return [item.b64_json];
-+          if (typeof item.url === 'string') return [item.url];
++          if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
          warnings,
@@ -369,8 +369,8 @@ index ea415b8..8ab5a6b 100644
      return {
 -      images: response.data.map((item) => item.b64_json),
 +      images: response.data.flatMap((item) => {
-+        if (typeof item.b64_json === 'string') return [item.b64_json];
-+        if (typeof item.url === 'string') return [item.url];
++        if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++        if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +        return [];
 +      }),
        warnings,
@@ -689,8 +689,8 @@ index 66ab6a1..1e9402a 100644
        return {
 -        images: response2.data.map((item) => item.b64_json),
 +        images: response2.data.flatMap((item) => {
-+          if (typeof item.b64_json === 'string') return [item.b64_json];
-+          if (typeof item.url === 'string') return [item.url];
++          if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
          warnings,
@@ -741,8 +741,8 @@ index 66ab6a1..1e9402a 100644
      return {
 -      images: response.data.map((item) => item.b64_json),
 +      images: response.data.flatMap((item) => {
-+        if (typeof item.b64_json === 'string') return [item.b64_json];
-+        if (typeof item.url === 'string') return [item.url];
++        if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++        if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +        return [];
 +      }),
        warnings,

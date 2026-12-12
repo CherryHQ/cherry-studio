@@ -1,4 +1,4 @@
-import { Bot, History } from 'lucide-react'
+import { Bot, FolderPlus, History } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@renderer/data/hooks/usePreference'
@@ -18,6 +18,7 @@ type SessionListOptionsMenuProps = {
   manageAgentsActive?: boolean
   mode: AgentSessionDisplayMode
   onChange: (mode: AgentSessionDisplayMode) => void
+  onCreateGroup?: () => void
   onManageAgents?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
   sectionIds?: readonly string[]
@@ -28,6 +29,7 @@ export function SessionListOptionsMenu({
   manageAgentsActive,
   mode,
   onChange,
+  onCreateGroup,
   onManageAgents,
   onOpenHistoryRecords,
   sectionIds
@@ -54,6 +56,15 @@ export function SessionListOptionsMenu({
               collapseLabel: t('agent.session.group.collapse_all'),
               expandLabel: t('agent.session.group.expand_all'),
               ids: sectionIds
+            }
+          : undefined
+      }
+      createGroupAction={
+        onCreateGroup
+          ? {
+              icon: <FolderPlus size={16} />,
+              label: t('common.group.create'),
+              onSelect: onCreateGroup
             }
           : undefined
       }

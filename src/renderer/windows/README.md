@@ -10,7 +10,7 @@ Each subdirectory is one renderer window: an HTML entry, a thin bootstrap, and a
 | **L2** | `XxxApp.tsx` | Providers root (`Provider` / `QueryClientProvider` / `ThemeProvider` …). May hold an inner runtime leaf that composes the window's focused init hooks (locale / custom-CSS / background / fullscreen …) and mounts the popup/toast hosts (`<PopupHost/>` / `<ToastHost/>`) as sibling leaves. | Fixed name `<WindowName>App`, default export, mounted by L1. |
 | **L3** | (varies) | The window's actual UI. | Named for what it is — **no forced suffix**. |
 
-`index.html`'s `<script src>` points at the window's `entryPoint.tsx`.
+Each HTML entry loads its window's `entryPoint.tsx`. A foreground database worker that is still active after one second can show the frameless `databaseUpgrade` panel in the saved language, font and accent. Pixel cherries move along the filled cells. A dot-matrix percentage at the right edge estimates progress from elapsed time and occupied SQLite bytes. Worker success signals 100%. The panel closes when the main window shows its first committed screen.
 
 **Why split L1 from L2**: a module that calls `createRoot().render()` at top level is not a React Fast Refresh boundary, so editing it forces a full page reload. Keeping the component in its own `XxxApp.tsx` (a pure-component module) lets UI edits hot-swap; only the rarely-touched `entryPoint.tsx` reloads.
 
@@ -27,7 +27,8 @@ Windows that use the desktop edition on first render set `appEdition: true`. The
 Window-level side effects (subscriptions, DOM sync that must live for the window's lifetime) go in a small runtime-leaf component the L2 `XxxApp` mounts **inside the providers but outside every `TabRouter`/`<Activity>`** — a hidden `<Activity>` subtree destroys effects, so anything mounted under a tab would lose its subscription when that tab is backgrounded.
 
 - **Full-chrome windows (main + subWindow)** call `useWindowRuntime()` — the shared window runtime (locale, dayjs, custom CSS, root background, app-path snapshot, fullscreen, topic/agent auto-rename). Its membership rule is strict: a concern belongs there **only** if both windows need it identically. It takes no config and holds no main-only behavior, so it can't hide a per-window difference — the line between it and the retired `useAppInit` grab-bag.
-- **Main-only** concerns stay in `MainWindowRuntime`, explicitly outside `useWindowRuntime`: the boot spinner + `init` timer teardown (paired with markup only `main/index.html` creates), `useAppUpdateHandler`, `useStorageMonitorNotification`, `useTopicNamingErrorNotification` (main-window-targeted toasts that must not duplicate across windows).
+- The first main screen, including onboarding and the fatal fallback, reports `mounted` and `painted` through `window.main.report_startup_state`. Mount removes the HTML Logo if present. A failure to load or initialize the main entry reports `failed` so the main process can offer recovery.
+- **Main-only** concerns stay in `MainWindowRuntime`, explicitly outside `useWindowRuntime`: `useAppUpdateHandler`, `useStorageMonitorNotification`, `useTopicNamingErrorNotification` (main-window-targeted toasts that must not duplicate across windows).
 - **Light windows** (`quickAssistant` / `selection-action` / `selection-toolbar` / `selection-capsule` / `screenshot`) don't use `useWindowRuntime` (they render no localized dates, no chrome). They mount `useLanguageSync` + the same verbatim custom CSS used by the full windows. `useLanguageSync` / `useCustomCss` stay their own hooks precisely because the light windows reuse them. `screenshot` is the one exception to the custom CSS half: it is a pixel-aligned full-screen canvas, so a user rule that shifts layout would misalign the selection against the region actually captured.
 
 Do **not** fold main-only behavior into `useWindowRuntime` (a per-window difference would need a config flag — the smell), and do not push non-first-frame work into `prepareWindow`.
@@ -49,6 +50,7 @@ Each window declares its logger source **declaratively** in its `index.html`, no
 | `main` | `MainApp` | `components/layout/AppShell` (shared) |
 | `subWindow` | `SubWindowApp` | `SubWindowAppShell` |
 | `quickAssistant` | `QuickAssistantApp` | `HomeWindow` |
+| `databaseUpgrade` | `DatabaseUpgradeApp` | foreground SQLite migration progress |
 | `legacyUpgrade` | `LegacyUpgradeApp` | preboot upgrade instructions and direct installer downloads |
 | `userDataRelocation` | `RelocationApp` | in-component progress/recovery UI |
 | `selection/action` | `SelectionActionApp` | `ActionWindow` |

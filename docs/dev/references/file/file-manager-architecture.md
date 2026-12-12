@@ -314,8 +314,8 @@ the candidate population. A pending staged restore makes all passes stand aside.
 
 FileManager runs entry cleanup on startup and on its idle-gated interval. The file sweep shares the
 idle tick with a seven-day floor. Cache Cleanup calls `inspectOrphanFiles()` for preview and
-`cleanupOrphanFiles()` for execution. The legacy `runSweep()` channel composes entry cleanup, file
-sweep, and DB reporting, but currently has no renderer caller. Cache Cleanup explicitly bypasses
+`cleanupOrphanFiles()` for execution. The main-only `runSweep()` method composes entry cleanup, file
+sweep, and DB reporting; no renderer surface reaches it. Cache Cleanup explicitly bypasses
 volume thresholds for both preview and execution; all per-file and pending-restore guards remain active.
 
 ## 11. DanglingCache

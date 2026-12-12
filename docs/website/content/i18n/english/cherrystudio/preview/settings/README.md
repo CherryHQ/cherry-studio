@@ -24,7 +24,7 @@ Cherry Studio's settings panel covers everything from **model configuration and 
 | Prompts | — | Not documented yet |
 | Browser | — | Not documented yet |
 | Web Search | [Web Search Mode](../../../websearch/README.md) | Free web search, Tavily, Volcengine, SearXNG and more |
-| Document Processing | [Document Processing](../../../pre-basic/settings/doc-process.md) | Structured parsing of PDFs and complex layouts (MinerU, etc.) |
+| Doc Parsing | [Doc Parsing](../../../pre-basic/settings/doc-process.md) | Structured parsing of PDFs and complex layouts (MinerU, etc.) |
 | OCR | [OCR](../../../pre-basic/settings/ocr.md) | Text recognition engines for images and scans |
 
 ### Preferences

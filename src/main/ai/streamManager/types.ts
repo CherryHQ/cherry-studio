@@ -141,6 +141,7 @@ export interface StreamListener {
     readonly snapshot: (message: CherryUIMessage, source: AiStreamSource['kind']) => void
     readonly part: (change: AgentPartChange) => void
   }
+  onApprovalResolved?(approvalId: string, toolCallId: string, approved: boolean): void
   onDone(result: StreamDoneResult): void | Promise<void>
   onPaused(result: StreamPausedResult): void | Promise<void>
   /** The original exception is available only to in-process prompt listeners. */

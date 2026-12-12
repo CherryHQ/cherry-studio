@@ -13,9 +13,26 @@ import type { UIMessageChunk } from 'ai'
 
 import type { AdapterState, ContentBlockState, IStreamAdapter, StreamAdapterOptions } from '../interfaces'
 
+function serializeToolArguments(input: unknown): string {
+  if (typeof input === 'string') {
+    try {
+      JSON.parse(input)
+      // Valid JSON string literal unwrapped by AI SDK (e.g. '"{}"' -> '{}') must remain a JSON string.
+      return JSON.stringify(input)
+    } catch {
+      return input
+    }
+  }
+  return input === undefined ? '{}' : JSON.stringify(input)
+}
+
 export function remainingToolArguments(streamed: string, input: unknown): string {
-  const json = JSON.stringify(input ?? {})
+  const json = serializeToolArguments(input)
   if (json.startsWith(streamed)) return json.slice(streamed.length)
+  if (typeof input === 'string') {
+    const quoted = JSON.stringify(input)
+    if (quoted.startsWith(streamed)) return quoted.slice(streamed.length)
+  }
   try {
     if (isDeepStrictEqual(JSON.parse(streamed), input ?? {})) return ''
   } catch {
@@ -115,16 +132,19 @@ export abstract class BaseStreamAdapter<TOutputEvent> implements IStreamAdapter<
         statusCode: 502
       })
     }
-    // JSON schemas may omit SDK validation, so both tool events must enforce the wire object shape.
+    // Never substitute `{}` for missing/empty tool-input-error; non-object inputs continue downstream for client validation.
     if (
-      (chunk.type === 'tool-input-error' || (chunk.type === 'tool-input-available' && chunk.input !== undefined)) &&
+      chunk.type === 'tool-input-error' &&
+      (chunk.input === undefined || (typeof chunk.input === 'string' && chunk.input.trim().length === 0))
+    ) {
+      throw new Error(chunk.errorText)
+    }
+    if (
+      chunk.type === 'tool-input-available' &&
+      chunk.input !== undefined &&
       (chunk.input === null || typeof chunk.input !== 'object' || Array.isArray(chunk.input))
     ) {
-      throw new Error(
-        chunk.type === 'tool-input-error'
-          ? chunk.errorText
-          : `Invalid tool arguments for ${chunk.toolName}: expected an object`
-      )
+      throw new Error(`Invalid tool arguments for ${chunk.toolName}: expected an object`)
     }
     this.emitMessageStart()
     const opening = this.drainPending()

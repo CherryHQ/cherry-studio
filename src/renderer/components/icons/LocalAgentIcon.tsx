@@ -2,8 +2,7 @@ import { Terminal } from 'lucide-react'
 
 import { Avatar } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
-import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
-import { CODE_CLI_TOOL_PRESETS } from '@shared/data/presets/codeCliTools'
+import { getLocalAgentCliToolId, LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
 
 import { CliIcon } from './CliIcon'
 import { SETTINGS_LIST_ICON_FRAME_CLASS } from './iconDisplayConfig'
@@ -24,11 +23,7 @@ export function LocalAgentIcon({
   className?: string
 }) {
   const preset = LOCAL_AGENT_PRESETS.find((entry) => entry.id === presetId)
-  const iconId =
-    cliId ??
-    (preset
-      ? (CODE_CLI_TOOL_PRESETS.find((tool) => tool.executable === preset.executable)?.id ?? preset.id)
-      : undefined)
+  const iconId = cliId ?? (preset ? (getLocalAgentCliToolId(preset.id) ?? preset.id) : undefined)
   if (iconId) {
     return (
       <CliIcon

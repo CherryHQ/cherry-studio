@@ -85,9 +85,17 @@
       "providerId": "302ai"
     },
     {
-      "apiModelId": "claude-opus-4-1-20250805-thinking",
+      "apiModelId": "claude-opus-4-1-20250805",
       "modelId": "claude-opus-4-1",
       "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 18.75
+        },
         "input": {
           "currency": "USD",
           "perMillionTokens": 15
@@ -100,17 +108,9 @@
       "providerId": "302ai"
     },
     {
-      "apiModelId": "claude-opus-4-1-20250805",
+      "apiModelId": "claude-opus-4-1-20250805-thinking",
       "modelId": "claude-opus-4-1",
       "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 1.5
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": 18.75
-        },
         "input": {
           "currency": "USD",
           "perMillionTokens": 15
@@ -245,29 +245,6 @@
       "providerId": "302ai"
     },
     {
-      "apiModelId": "claude-sonnet-4-5-20250929",
-      "modelId": "claude-sonnet-4-5",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.3
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": 3.75
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 3
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 15
-        }
-      },
-      "providerId": "302ai"
-    },
-    {
       "apiModelId": "claude-sonnet-4-5-20250929-thinking",
       "modelId": "claude-sonnet-4-5",
       "pricing": {
@@ -291,8 +268,8 @@
       "providerId": "302ai"
     },
     {
-      "apiModelId": "claude-sonnet-4-6",
-      "modelId": "claude-sonnet-4-6",
+      "apiModelId": "claude-sonnet-4-5-20250929",
+      "modelId": "claude-sonnet-4-5",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
@@ -315,6 +292,29 @@
     },
     {
       "apiModelId": "claude-sonnet-4-6-thinking",
+      "modelId": "claude-sonnet-4-6",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 3.75
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 15
+        }
+      },
+      "providerId": "302ai"
+    },
+    {
+      "apiModelId": "claude-sonnet-4-6",
       "modelId": "claude-sonnet-4-6",
       "pricing": {
         "cacheRead": {
@@ -1465,6 +1465,7 @@
     {
       "apiModelId": "grok-4-1-fast-reasoning",
       "modelId": "grok-4-1-fast",
+      "name": "grok-4-1-fast-reasoning",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -2007,7 +2008,7 @@
       "providerId": "302ai"
     },
     {
-      "apiModelId": "qwen3.7-max",
+      "apiModelId": "qwen3.7-max-2026-06-08",
       "modelId": "qwen3-7-max",
       "pricing": {
         "input": {
@@ -9846,15 +9847,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.1
+          "perMillionTokens": 0.2
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 4
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10
+          "perMillionTokens": 20
         }
       },
       "providerId": "copilot"
@@ -17478,7 +17479,7 @@
       "providerId": "fireworks"
     },
     {
-      "apiModelId": "accounts/fireworks/models/deepseek-v4p1-flash",
+      "apiModelId": "accounts/fireworks/models/deepseek-v4p1-flash-1017",
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 384000
@@ -17501,7 +17502,7 @@
       "providerId": "fireworks"
     },
     {
-      "apiModelId": "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+      "apiModelId": "accounts/fireworks/models/deepseek-v4p1-flash",
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 384000
@@ -17543,6 +17544,30 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.6
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex-spot",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 384000
+      },
+      "modelId": "deepseek-v4-1-flash-1017-flex-spot",
+      "name": "DeepSeek V4.1 Flash 1017 Flex Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0015
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
         }
       },
       "providerId": "fireworks"
@@ -17619,6 +17644,30 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 384000
+      },
+      "modelId": "deepseek-v4-1-flash-1017-us-spot",
+      "name": "DeepSeek V4.1 Flash 1017 Spot (US)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0045
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.225
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.9
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
       "apiModelId": "accounts/fireworks/routers/deepseek-v4p1-flash-spot",
       "limits": {
         "contextWindow": 1000000,
@@ -17662,6 +17711,30 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 1.8
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/deepseek-v4p1-flash-us-spot",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 384000
+      },
+      "modelId": "deepseek-v4-1-flash-us-spot",
+      "name": "DeepSeek V4.1 Flash Spot (US)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0045
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.225
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.9
         }
       },
       "providerId": "fireworks"
@@ -17807,6 +17880,30 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 15
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/ember-1-spot",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "ember-1-spot",
+      "name": "Ember-1 Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
         }
       },
       "providerId": "fireworks"
@@ -18077,6 +18174,102 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "accounts/fireworks/routers/glm-5p3-flash-flex-spot",
+      "limits": {
+        "contextWindow": 1048573,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5-3-flash-flex-spot",
+      "name": "GLM 5.3 Flash Flex Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.0375
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.125
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/glm-5p3-flash-spot",
+      "limits": {
+        "contextWindow": 1048573,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5-3-flash-spot",
+      "name": "GLM 5.3 Flash Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.015
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.25
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/glm-5p3-flash-us",
+      "limits": {
+        "contextWindow": 1048573,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5-3-flash-us",
+      "name": "GLM 5.3 Flash (US)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.045
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.225
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.75
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/glm-5p3-flash-us-spot",
+      "limits": {
+        "contextWindow": 1048573,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5-3-flash-us-spot",
+      "name": "GLM 5.3 Flash Spot (US)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0225
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.1125
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.375
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
       "apiModelId": "accounts/fireworks/routers/glm-5p3-flex",
       "limits": {
         "contextWindow": 1048573,
@@ -18096,6 +18289,30 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 2.2
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/glm-5p3-flex-spot",
+      "limits": {
+        "contextWindow": 1048573,
+        "maxOutputTokens": 262144
+      },
+      "modelId": "glm-5-3-flex-spot",
+      "name": "GLM 5.3 Flex Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.065
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.35
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.1
         }
       },
       "providerId": "fireworks"
@@ -18144,6 +18361,30 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 6.6
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/glm-5p3-us-spot",
+      "limits": {
+        "contextWindow": 1048573,
+        "maxOutputTokens": 262144
+      },
+      "modelId": "glm-5-3-us-spot",
+      "name": "GLM 5.3 Spot (US)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.195
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.05
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.3
         }
       },
       "providerId": "fireworks"
@@ -18346,6 +18587,30 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "accounts/fireworks/routers/hy4-flash-spot",
+      "limits": {
+        "contextWindow": 524288,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "hy4-flash-spot",
+      "name": "Hy4 flash Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0015
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.035
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.1405
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
       "apiModelId": "accounts/fireworks/models/inkling-2-mini",
       "limits": {
         "contextWindow": 1048576,
@@ -18369,10 +18634,34 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "accounts/fireworks/routers/inkling-2-mini-spot",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "inkling-2-mini-spot",
+      "name": "Inkling 2 Mini Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.25
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
       "apiModelId": "accounts/fireworks/models/inkling-2-small",
       "limits": {
         "contextWindow": 1048576,
-        "maxOutputTokens": 131072
+        "maxOutputTokens": 262144
       },
       "modelId": "inkling-2-small",
       "pricing": {
@@ -18710,6 +18999,30 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "accounts/fireworks/routers/kimi-k3p1-pro-spot",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576
+      },
+      "modelId": "kimi-k3-1-pro-spot",
+      "name": "Kimi K3.1 Pro Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 5
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
       "apiModelId": "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast",
       "limits": {
         "contextWindow": 1048576,
@@ -18758,6 +19071,30 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "accounts/fireworks/routers/kimi-k3p1-pro-us-spot",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576
+      },
+      "modelId": "kimi-k3-1-pro-us-spot",
+      "name": "Kimi K3.1 Pro Spot (US)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.125
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.25
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 6.25
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
       "apiModelId": "accounts/fireworks/routers/kimi-k3-fast",
       "limits": {
         "contextWindow": 1048576,
@@ -18776,6 +19113,30 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 22.5
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/kimi-k3-spot",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576
+      },
+      "modelId": "kimi-k3-spot",
+      "name": "Kimi K3 Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
         }
       },
       "providerId": "fireworks"
@@ -18800,6 +19161,30 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 22.5
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/kimi-k3-us-spot",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576
+      },
+      "modelId": "kimi-k3-us-spot",
+      "name": "Kimi K3 Spot (US)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.225
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 2.25
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 11.25
         }
       },
       "providerId": "fireworks"
@@ -18963,7 +19348,7 @@
       "apiModelId": "accounts/fireworks/models/minimax-m3p1-flash",
       "limits": {
         "contextWindow": 1048576,
-        "maxOutputTokens": 512000
+        "maxOutputTokens": 524288
       },
       "modelId": "minimax-m3-1-flash",
       "pricing": {
@@ -19006,6 +19391,30 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "accounts/fireworks/routers/muse-spark-open-spot",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "muse-spark-open-spot",
+      "name": "Muse Spark Open Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.625
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.125
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
       "apiModelId": "accounts/fireworks/models/nemotron-3-ultra-nvfp4",
       "limits": {
         "contextWindow": 262144,
@@ -19030,6 +19439,30 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "accounts/fireworks/routers/nemotron-3-ultra-nvfp4-spot",
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 128000
+      },
+      "modelId": "nemotron-3-ultra-nvfp4-spot",
+      "name": "Nemotron 3 Ultra 550B A55B Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.06
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.2
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
       "apiModelId": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
       "limits": {
         "contextWindow": 262144,
@@ -19049,6 +19482,30 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.2
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
+      "apiModelId": "accounts/fireworks/routers/nemotron-lightning-3p5-30b-a3b-spot",
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144
+      },
+      "modelId": "nemotron-lightning-3-5-30b-a3b-spot",
+      "name": "Nemotron 3.5 Lightning 30B A3B Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.005
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.025
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
         }
       },
       "providerId": "fireworks"
@@ -19208,6 +19665,30 @@
       "providerId": "fireworks"
     },
     {
+      "apiModelId": "accounts/fireworks/routers/qwen4-max-spot",
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144
+      },
+      "modelId": "qwen4-max-spot",
+      "name": "Qwen4 Max Spot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0375
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.75
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.25
+        }
+      },
+      "providerId": "fireworks"
+    },
+    {
       "apiModelId": "accounts/fireworks/models/ultramarine-1-flash-us",
       "limits": {
         "contextWindow": 1048576,
@@ -19318,6 +19799,25 @@
     {
       "apiModelId": "reflection/beam",
       "modelId": "beam",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.015
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.125
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.4
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "reflection/beam-contributor",
+      "modelId": "beam-contributor",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -19851,6 +20351,25 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "deepseek/deepseek-v4.1-flash",
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.007
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.2
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "deepseek/deepseek-v4.1-flash-1017",
       "modelId": "deepseek-v4-1-flash",
       "pricing": {
@@ -19927,7 +20446,7 @@
       "providerId": "gateway"
     },
     {
-      "apiModelId": "deepseek/deepseek-v4-flash",
+      "apiModelId": "deepseek/deepseek-v4-flash-0731",
       "modelId": "deepseek-v4-flash",
       "pricing": {
         "cacheRead": {
@@ -19946,7 +20465,7 @@
       "providerId": "gateway"
     },
     {
-      "apiModelId": "deepseek/deepseek-v4-flash-0731",
+      "apiModelId": "deepseek/deepseek-v4-flash",
       "modelId": "deepseek-v4-flash",
       "pricing": {
         "cacheRead": {
@@ -20041,8 +20560,46 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "amazon/ergo-1.0",
+      "modelId": "ergo-1-0",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.03
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.25
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "recursive/flint-v1.0",
       "modelId": "flint-v1-0",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "recursive/flint-v1.1",
+      "modelId": "flint-v1-1",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -20478,15 +21035,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.1
+          "perMillionTokens": 0.2
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 4
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10
+          "perMillionTokens": 20
         }
       },
       "providerId": "gateway"
@@ -20497,15 +21054,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.1
+          "perMillionTokens": 0.2
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 4
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10
+          "perMillionTokens": 20
         }
       },
       "providerId": "gateway"
@@ -20570,6 +21127,25 @@
     {
       "apiModelId": "google/gemini-nano-banana-2.1",
       "modelId": "gemini-nano-banana-2-1",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "google/gemini-nano-banana-3",
+      "modelId": "gemini-nano-banana-3",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
@@ -20962,6 +21538,25 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "zai/glm-5.4",
+      "modelId": "glm-5-4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.18
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.4
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "zai/glm-5-turbo",
       "modelId": "glm-5-turbo",
       "pricing": {
@@ -21145,7 +21740,7 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.125
+          "perMillionTokens": 0.13
         },
         "input": {
           "currency": "USD",
@@ -21506,7 +22101,7 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.025
+          "perMillionTokens": 0.03
         },
         "input": {
           "currency": "USD",
@@ -21525,7 +22120,7 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.005
+          "perMillionTokens": 0.01
         },
         "input": {
           "currency": "USD",
@@ -21534,21 +22129,6 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.4
-        }
-      },
-      "providerId": "gateway"
-    },
-    {
-      "apiModelId": "openai/gpt-5-pro",
-      "modelId": "gpt-5-pro",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 15
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 120
         }
       },
       "providerId": "gateway"
@@ -21641,6 +22221,29 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 10
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "openai/gpt-6.3-astra",
+      "modelId": "gpt-6-3-astra",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.4
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 10
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 40
         }
       },
       "providerId": "gateway"
@@ -22632,6 +23235,21 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "meta/llama-guard-4-12b",
+      "modelId": "llama-guard-4-12b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.18
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.18
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "meituan/longcat-2.5",
       "modelId": "longcat-2-5",
       "pricing": {
@@ -22813,6 +23431,25 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "minimax/minimax-m4",
+      "modelId": "minimax-m4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.05
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.1
         }
       },
       "providerId": "gateway"
@@ -23015,6 +23652,21 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "meta/muse-ember-1.1",
+      "modelId": "muse-ember-1-1",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "meta/muse-glimmer-30b",
       "modelId": "muse-glimmer-30b",
       "pricing": {
@@ -23172,15 +23824,34 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.15
+          "perMillionTokens": 0.3
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.95
+          "perMillionTokens": 1.9
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 4
+          "perMillionTokens": 6
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "nvidia/nemotron-3.5-lightning-free",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65000
+      },
+      "modelId": "nemotron-3-5-lightning",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
         }
       },
       "providerId": "gateway"
@@ -23204,25 +23875,6 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.16
-        }
-      },
-      "providerId": "gateway"
-    },
-    {
-      "apiModelId": "nvidia/nemotron-3.5-lightning-free",
-      "limits": {
-        "contextWindow": 1000000,
-        "maxOutputTokens": 65000
-      },
-      "modelId": "nemotron-3-5-lightning",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
         }
       },
       "providerId": "gateway"
@@ -23406,25 +24058,6 @@
       "providerId": "gateway"
     },
     {
-      "apiModelId": "openai/o3",
-      "modelId": "o3",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.5
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 2
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 8
-        }
-      },
-      "providerId": "gateway"
-    },
-    {
       "apiModelId": "openai/o3-mini",
       "modelId": "o3-mini",
       "pricing": {
@@ -23439,21 +24072,6 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 4.4
-        }
-      },
-      "providerId": "gateway"
-    },
-    {
-      "apiModelId": "openai/o3-pro",
-      "modelId": "o3-pro",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 20
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 80
         }
       },
       "providerId": "gateway"
@@ -23900,6 +24518,29 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "alibaba/qwen4-35b-a3b",
+      "modelId": "qwen4-35b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.003
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.06
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.36
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "alibaba/qwen4-max",
       "modelId": "qwen4-max",
       "pricing": {
@@ -24048,6 +24689,25 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "stepfun/step-5",
+      "modelId": "step-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "stepfun/step-5-preview",
       "modelId": "step-5-preview",
       "pricing": {
@@ -24067,6 +24727,21 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "subquadratic/subq-savant-1.4",
+      "modelId": "subq-savant-1-4",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "mixedbread/toast-1",
       "modelId": "toast-1",
       "pricing": {
@@ -24081,6 +24756,21 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.72
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
+      "apiModelId": "scaledown/toolcall",
+      "modelId": "toolcall",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
         }
       },
       "providerId": "gateway"
@@ -24601,15 +25291,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.075
+          "perMillionTokens": 0.17
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.15
+          "perMillionTokens": 0.33
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.6
+          "perMillionTokens": 0.71
         }
       },
       "providerId": "groq",
@@ -24625,15 +25315,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.0375
+          "perMillionTokens": 0.09
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.075
+          "perMillionTokens": 0.17
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.3
+          "perMillionTokens": 0.36
         }
       },
       "providerId": "groq",
@@ -24732,25 +25422,6 @@
       "providerId": "groq"
     },
     {
-      "apiModelId": "qwen/qwen3.6-27b",
-      "modelId": "qwen3-6-27b",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.3
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.6
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 3
-        }
-      },
-      "providerId": "groq"
-    },
-    {
       "apiModelId": "qwen/qwen3.8-27b",
       "modelId": "qwen3-8-27b",
       "pricing": {
@@ -24791,6 +25462,26 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 1.5
+        }
+      },
+      "providerId": "huggingface"
+    },
+    {
+      "apiModelId": "RadixArk/DaisyRose-27B",
+      "modelId": "daisyrose-27b",
+      "name": "DaisyRose-27B",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0375
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.875
         }
       },
       "providerId": "huggingface"
@@ -24973,6 +25664,26 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.9
+        }
+      },
+      "providerId": "huggingface"
+    },
+    {
+      "apiModelId": "Amazon-FMR/Ergo",
+      "modelId": "ergo",
+      "name": "Ergo 1.0",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.03
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.4
         }
       },
       "providerId": "huggingface"
@@ -25297,13 +26008,17 @@
       "apiModelId": "thinkingmachines/Inkling",
       "modelId": "inkling",
       "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.27
+        },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 1
+          "perMillionTokens": 1.2
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 4.05
+          "perMillionTokens": 5
         }
       },
       "providerId": "huggingface"
@@ -25327,6 +26042,10 @@
       "apiModelId": "thinkingmachines/Inkling-2-Small",
       "modelId": "inkling-2-small",
       "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.03
+        },
         "input": {
           "currency": "USD",
           "perMillionTokens": 0.15
@@ -25342,6 +26061,10 @@
       "apiModelId": "thinkingmachines/Inkling-Small",
       "modelId": "inkling-small",
       "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
         "input": {
           "currency": "USD",
           "perMillionTokens": 0.45
@@ -25455,6 +26178,26 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.7
+        }
+      },
+      "providerId": "huggingface"
+    },
+    {
+      "apiModelId": "LiquidAI/LFM3-1.7B",
+      "modelId": "lfm3-1-7b",
+      "name": "LFM3-1.7B",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.02
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.08
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.2
         }
       },
       "providerId": "huggingface"
@@ -26276,6 +27019,21 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.75
+        }
+      },
+      "providerId": "huggingface"
+    },
+    {
+      "apiModelId": "Qwen/Qwen4-35B-A3B",
+      "modelId": "qwen4-35b-a3b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.04
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
         }
       },
       "providerId": "huggingface"
@@ -27166,6 +27924,12 @@
       "providerId": "minimax"
     },
     {
+      "apiModelId": "MiniMax-H3-Image",
+      "endpointTypes": ["openai-image-generation", "openai-image-edit"],
+      "modelId": "minimax-h3-image",
+      "providerId": "minimax"
+    },
+    {
       "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
       "modelId": "minimax-m3",
       "providerId": "minimax"
@@ -27182,6 +27946,70 @@
               "operations": [
                 {
                   "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "MiniMax-M4",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "minimax-m4",
+      "parameterSupport": {
+        "frequencyPenalty": false,
+        "presencePenalty": false,
+        "stopSequences": false,
+        "temperature": {
+          "supported": false
+        },
+        "topK": {
+          "supported": false
+        },
+        "topP": {
+          "supported": false
+        }
+      },
+      "pricing": {
+        "cacheRead": {
+          "currency": "CNY",
+          "perMillionTokens": 0.3
+        },
+        "input": {
+          "currency": "CNY",
+          "perMillionTokens": 5
+        },
+        "output": {
+          "currency": "CNY",
+          "perMillionTokens": 20
+        }
+      },
+      "providerId": "minimax",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "openai-chat-completions": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
                   "value": {
                     "source": "effort"
                   }
@@ -27369,6 +28197,12 @@
       "providerId": "minimax-global"
     },
     {
+      "apiModelId": "MiniMax-H3-Image",
+      "endpointTypes": ["openai-image-generation", "openai-image-edit"],
+      "modelId": "minimax-h3-image",
+      "providerId": "minimax-global"
+    },
+    {
       "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
       "modelId": "minimax-m3",
       "providerId": "minimax-global"
@@ -27385,6 +28219,70 @@
               "operations": [
                 {
                   "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "MiniMax-M4",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "minimax-m4",
+      "parameterSupport": {
+        "frequencyPenalty": false,
+        "presencePenalty": false,
+        "stopSequences": false,
+        "temperature": {
+          "supported": false
+        },
+        "topK": {
+          "supported": false
+        },
+        "topP": {
+          "supported": false
+        }
+      },
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.05
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.1
+        }
+      },
+      "providerId": "minimax-global",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "openai-chat-completions": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
                   "value": {
                     "source": "effort"
                   }
@@ -28232,36 +29130,6 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "nvidia/cosmos-reason2-8b",
-      "modelId": "cosmos-reason2-8b",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "nvidia/cosmos-transfer2_5-2b",
-      "modelId": "cosmos-transfer2-5-2b",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
       "apiModelId": "deepseek-ai/deepseek-v4.1-flash",
       "modelId": "deepseek-v4-1-flash",
       "pricing": {
@@ -28434,48 +29302,7 @@
       "providerId": "nvidia"
     },
     {
-      "apiModelId": "google/gemma-3-12b-it",
-      "modelId": "gemma-3-12b-it",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "google/gemma-3-4b-it",
-      "modelId": "gemma-3-4b-it",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "google/gemma-4-31b-it",
       "modelId": "gemma-4-31b-it",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
       "providerId": "nvidia",
       "reasoningContracts": {
         "openai-chat-completions": {
@@ -28560,18 +29387,7 @@
       }
     },
     {
-      "apiModelId": "openai/gpt-oss-20b",
       "modelId": "gpt-oss-20b",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
       "providerId": "nvidia",
       "reasoningContracts": {
         "openai-chat-completions": {
@@ -28601,8 +29417,8 @@
       }
     },
     {
-      "apiModelId": "moonshotai/kimi-k2.6",
-      "modelId": "kimi-k2-6",
+      "apiModelId": "thinkingmachines/inkling-2-mini",
+      "modelId": "inkling-2-mini",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -28613,6 +29429,40 @@
           "perMillionTokens": 0
         }
       },
+      "providerId": "nvidia"
+    },
+    {
+      "apiModelId": "thinkingmachines/inkling-2-small",
+      "modelId": "inkling-2-small",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "nvidia"
+    },
+    {
+      "apiModelId": "nvidia/ising-calibration-1.5-31b",
+      "modelId": "ising-calibration-1-5-31b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "nvidia"
+    },
+    {
+      "modelId": "kimi-k2-6",
       "providerId": "nvidia",
       "reasoningContracts": {
         "openai-chat-completions": {
@@ -28683,81 +29533,6 @@
     {
       "apiModelId": "nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
       "modelId": "llama-3-1-nemotron-safety-guard-8b-v3",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "meta/llama-3.2-11b-vision-instruct",
-      "modelId": "llama-3-2-11b-vision-instruct",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "meta/llama-3.2-90b-vision-instruct",
-      "modelId": "llama-3-2-90b-vision-instruct",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "meta/llama-guard-4-12b",
-      "modelId": "llama-guard-4-12b",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "nvidia/llama-nemotron-embed-vl-1b-v2",
-      "modelId": "llama-nemotron-embed-vl-1b-v2",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
-      "apiModelId": "nvidia/llama-nemotron-rerank-vl-1b-v2",
-      "modelId": "llama-nemotron-rerank-vl-1b-v2",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -28896,8 +29671,8 @@
       }
     },
     {
-      "apiModelId": "meta/muse-glimmer-30b",
-      "modelId": "muse-glimmer-30b",
+      "apiModelId": "nvidia/nemotron-3.5-bolt-e4b",
+      "modelId": "nemotron-3-5-bolt-e4b",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -29102,21 +29877,6 @@
       }
     },
     {
-      "apiModelId": "nvidia/nemotron-voicechat",
-      "modelId": "nemotron-voicechat",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "nvidia"
-    },
-    {
       "apiModelId": "google/google-paligemma",
       "modelId": "paligemma",
       "pricing": {
@@ -29238,6 +29998,21 @@
           }
         }
       }
+    },
+    {
+      "apiModelId": "nvidia/riva-translate-4b-instruct-v2",
+      "modelId": "riva-translate-4b-instruct-v2",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "nvidia"
     },
     {
       "modelId": "seed-oss-36b-instruct",
@@ -29829,6 +30604,30 @@
       "providerId": "opencode"
     },
     {
+      "apiModelId": "beam-contributor",
+      "endpointTypes": ["openai-chat-completions"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "beam-contributor",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "opencode"
+    },
+    {
       "apiModelId": "cat-jam-free",
       "endpointTypes": ["openai-chat-completions"],
       "limits": {
@@ -30215,6 +31014,44 @@
       }
     },
     {
+      "apiModelId": "glm-5.4",
+      "endpointTypes": ["openai-chat-completions"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5-4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.26
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.4
+        }
+      },
+      "providerId": "opencode",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ],
+            "defaultEffort": "max"
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "gpt-5.6-luna",
       "endpointTypes": ["openai-responses"],
       "limits": {
@@ -30448,7 +31285,7 @@
       "providerId": "opencode"
     },
     {
-      "apiModelId": "hy4-flash-free",
+      "apiModelId": "hy4-flash",
       "endpointTypes": ["openai-chat-completions"],
       "limits": {
         "contextWindow": 1048576,
@@ -30458,15 +31295,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0
+          "perMillionTokens": 0.003
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0
+          "perMillionTokens": 0.07
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0
+          "perMillionTokens": 0.281
         }
       },
       "providerId": "opencode"
@@ -30675,30 +31512,6 @@
       "providerId": "opencode"
     },
     {
-      "apiModelId": "longcat-2.5-free",
-      "endpointTypes": ["openai-chat-completions"],
-      "limits": {
-        "contextWindow": 1000000,
-        "maxOutputTokens": 262144
-      },
-      "modelId": "longcat-2-5",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0
-        }
-      },
-      "providerId": "opencode"
-    },
-    {
       "apiModelId": "longcat-2.5",
       "endpointTypes": ["openai-chat-completions"],
       "limits": {
@@ -30722,6 +31535,30 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 1.2
+        }
+      },
+      "providerId": "opencode"
+    },
+    {
+      "apiModelId": "longcat-2.5-free",
+      "endpointTypes": ["openai-chat-completions"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 262144
+      },
+      "modelId": "longcat-2-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
         }
       },
       "providerId": "opencode"
@@ -31007,11 +31844,49 @@
       }
     },
     {
+      "apiModelId": "minimax-m3.1-flash-free",
+      "endpointTypes": ["openai-chat-completions"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 524288
+      },
+      "modelId": "minimax-m3-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "opencode",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["low", "medium", "high", "xhigh", "max"]
+              }
+            ],
+            "defaultEffort": "max"
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "minimax-m3.1-flash",
       "endpointTypes": ["openai-chat-completions"],
       "limits": {
         "contextWindow": 1000000,
-        "maxOutputTokens": 512000
+        "maxOutputTokens": 524288
       },
       "modelId": "minimax-m3-1-flash",
       "pricing": {
@@ -31045,13 +31920,37 @@
       }
     },
     {
-      "apiModelId": "minimax-m3.1-flash-free",
+      "apiModelId": "minimax-m4",
       "endpointTypes": ["openai-chat-completions"],
       "limits": {
         "contextWindow": 1000000,
-        "maxOutputTokens": 512000
+        "maxOutputTokens": 262144
       },
-      "modelId": "minimax-m3-1-flash",
+      "modelId": "minimax-m4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.05
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.1
+        }
+      },
+      "providerId": "opencode"
+    },
+    {
+      "apiModelId": "muse-ember-1.1-free",
+      "endpointTypes": ["openai-responses"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 270000
+      },
+      "modelId": "muse-ember-1-1",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
@@ -31066,21 +31965,7 @@
           "perMillionTokens": 0
         }
       },
-      "providerId": "opencode",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": "max",
-                "kind": "effort",
-                "values": ["low", "medium", "high", "xhigh", "max"]
-              }
-            ],
-            "defaultEffort": "max"
-          }
-        }
-      }
+      "providerId": "opencode"
     },
     {
       "apiModelId": "muse-spark-1.2-contributor",
@@ -31695,6 +32580,30 @@
       "providerId": "opencode"
     },
     {
+      "apiModelId": "step-5",
+      "endpointTypes": ["openai-chat-completions"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "step-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "providerId": "opencode"
+    },
+    {
       "apiModelId": "step-5-preview-free",
       "endpointTypes": ["openai-chat-completions"],
       "limits": {
@@ -31738,6 +32647,30 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 2.7
+        }
+      },
+      "providerId": "opencode"
+    },
+    {
+      "apiModelId": "subq-savant-1.4-free",
+      "endpointTypes": ["openai-responses"],
+      "limits": {
+        "contextWindow": 4194304,
+        "maxOutputTokens": 4194304
+      },
+      "modelId": "subq-savant-1-4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
         }
       },
       "providerId": "opencode"
@@ -32208,6 +33141,66 @@
             ],
             "defaultEffort": "medium",
             "supportedEfforts": ["max", "xhigh", "high", "medium", "low", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "anthropic/claude-mythos-5",
+      "modelId": "claude-mythos-5",
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "anthropic/claude-mythos-5.1",
+      "modelId": "claude-mythos-5-1",
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "anthropic/claude-mythos-5.2",
+      "modelId": "claude-mythos-5-2",
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low"]
           }
         }
       }
@@ -32895,11 +33888,11 @@
       "pricing": {
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.2574
+          "perMillionTokens": 0.32
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 1.0287
+          "perMillionTokens": 0.89
         }
       },
       "providerId": "openrouter"
@@ -32965,6 +33958,44 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.5
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["max", "high", "low", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["max", "high", "low", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "~deepseek/deepseek-flash-latest:tee",
+      "modelId": "deepseek-flash-latest",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.006
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.2
         }
       },
       "providerId": "openrouter",
@@ -33160,6 +34191,44 @@
       }
     },
     {
+      "apiModelId": "deepseek/deepseek-v4.1-flash",
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.018
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.05
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.48
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["max", "high", "low", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["max", "high", "low", "none"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "deepseek/deepseek-v4.1-flash-1017",
       "modelId": "deepseek-v4-1-flash",
       "pricing": {
@@ -33198,20 +34267,20 @@
       }
     },
     {
-      "apiModelId": "deepseek/deepseek-v4-flash",
-      "modelId": "deepseek-v4-flash",
+      "apiModelId": "deepseek/deepseek-v4.1-flash-1017:tee",
+      "modelId": "deepseek-v4-1-flash",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.018
+          "perMillionTokens": 0.006
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.09
+          "perMillionTokens": 0.3
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.18
+          "perMillionTokens": 1.2
         }
       },
       "providerId": "openrouter",
@@ -33250,6 +34319,44 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.27
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["max", "high", "low", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["max", "high", "low", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "deepseek/deepseek-v4-flash",
+      "modelId": "deepseek-v4-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.018
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.09
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.18
         }
       },
       "providerId": "openrouter",
@@ -33411,25 +34518,6 @@
       }
     },
     {
-      "apiModelId": "mistralai/devstral-2512",
-      "modelId": "devstral",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.04
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.4
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 2
-        }
-      },
-      "providerId": "openrouter"
-    },
-    {
       "apiModelId": "cognitivecomputations/dolphin-mistral-24b-venice-edition",
       "modelId": "dolphin-mistral-24b-venice-edition",
       "name": "Uncensored",
@@ -33479,6 +34567,97 @@
             ],
             "defaultEffort": "max",
             "supportedEfforts": ["max", "high", "low", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "amazon/ergo-1.0",
+      "modelId": "ergo-1-0",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.03
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "amazon/ergo-1.0:tee",
+      "modelId": "ergo-1-0-tee",
+      "name": "Amazon Ergo (TEE)",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.025628
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.765
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.385
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "baidu/ernie-5.5-flash-preview",
+      "modelId": "ernie-5-5-flash-preview",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.028
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.28
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.13
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["high", "medium", "low", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["high", "medium", "low", "none"]
           }
         }
       }
@@ -33572,8 +34751,42 @@
       "providerId": "openrouter"
     },
     {
+      "apiModelId": "~recursive/flint-latest:free",
+      "modelId": "flint-latest",
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "recursive/flint-v1.0:free",
       "modelId": "flint-v1-0",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "recursive/flint-v1.1:free",
+      "modelId": "flint-v1-1",
       "pricing": {
         "input": {
           "currency": "USD",
@@ -33667,13 +34880,19 @@
                 "type": "enum"
               },
               "numImages": {
-                "max": 1,
+                "max": 10,
                 "min": 1,
                 "step": 1,
                 "type": "range"
               },
+              "outputCompression": {
+                "max": 100,
+                "min": 0,
+                "step": 1,
+                "type": "range"
+              },
               "outputFormat": {
-                "options": ["png", "jpeg"],
+                "options": ["png", "jpeg", "webp"],
                 "type": "enum"
               },
               "seed": {
@@ -33688,13 +34907,19 @@
                 "type": "enum"
               },
               "numImages": {
-                "max": 1,
+                "max": 10,
                 "min": 1,
                 "step": 1,
                 "type": "range"
               },
+              "outputCompression": {
+                "max": 100,
+                "min": 0,
+                "step": 1,
+                "type": "range"
+              },
               "outputFormat": {
-                "options": ["png", "jpeg"],
+                "options": ["png", "jpeg", "webp"],
                 "type": "enum"
               },
               "seed": {
@@ -33822,6 +35047,108 @@
       },
       "inputModalities": ["text", "image"],
       "modelId": "flux-2-pro",
+      "outputModalities": ["image"],
+      "providerId": "openrouter"
+    },
+    {
+      "apiModelId": "black-forest-labs/flux-3-1-image",
+      "capabilities": {
+        "add": ["image-generation"]
+      },
+      "endpointTypes": ["openai-image-generation"],
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 10,
+            "supports": {
+              "aspectRatio": {
+                "options": [
+                  "21:9",
+                  "2:1",
+                  "16:9",
+                  "3:2",
+                  "7:5",
+                  "4:3",
+                  "5:4",
+                  "1:1",
+                  "4:5",
+                  "3:4",
+                  "5:7",
+                  "2:3",
+                  "9:16",
+                  "1:2",
+                  "9:21",
+                  "auto"
+                ],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 1,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              },
+              "outputFormat": {
+                "options": ["jpeg", "png"],
+                "type": "enum"
+              },
+              "quality": {
+                "options": ["low", "high"],
+                "type": "enum"
+              },
+              "resolution": {
+                "options": ["1K", "1.5K", "2K", "2.5K", "3.5K", "4K"],
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "aspectRatio": {
+                "options": [
+                  "21:9",
+                  "2:1",
+                  "16:9",
+                  "3:2",
+                  "7:5",
+                  "4:3",
+                  "5:4",
+                  "1:1",
+                  "4:5",
+                  "3:4",
+                  "5:7",
+                  "2:3",
+                  "9:16",
+                  "1:2",
+                  "9:21",
+                  "auto"
+                ],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 1,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              },
+              "outputFormat": {
+                "options": ["jpeg", "png"],
+                "type": "enum"
+              },
+              "quality": {
+                "options": ["low", "high"],
+                "type": "enum"
+              },
+              "resolution": {
+                "options": ["1K", "1.5K", "2K", "2.5K", "3.5K", "4K"],
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "flux-3-1-image",
       "outputModalities": ["image"],
       "providerId": "openrouter"
     },
@@ -34130,41 +35457,6 @@
       }
     },
     {
-      "apiModelId": "google/gemini-2.5-flash",
-      "modelId": "gemini-2-5-flash",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.03
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": 0.083333
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.3
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 2.5
-        }
-      },
-      "providerId": "openrouter",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "kind": "toggle"
-              }
-            ],
-            "supportedEfforts": ["none", "auto"]
-          }
-        }
-      }
-    },
-    {
       "apiModelId": "google/gemini-2.5-flash-image",
       "capabilities": {
         "add": ["image-generation"]
@@ -34257,36 +35549,6 @@
               }
             ],
             "supportedEfforts": ["none", "auto"]
-          }
-        }
-      }
-    },
-    {
-      "apiModelId": "google/gemini-2.5-pro",
-      "modelId": "gemini-2-5-pro",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.125
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": 0.375
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.25
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 10
-        }
-      },
-      "providerId": "openrouter",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": []
           }
         }
       }
@@ -35205,19 +36467,19 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.1
+          "perMillionTokens": 0.2
         },
         "cacheWrite": {
           "currency": "USD",
-          "perMillionTokens": 0.1875
+          "perMillionTokens": 0.375
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 4
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10
+          "perMillionTokens": 20
         }
       },
       "providerId": "openrouter",
@@ -35243,19 +36505,19 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.1
+          "perMillionTokens": 0.2
         },
         "cacheWrite": {
           "currency": "USD",
-          "perMillionTokens": 0.1875
+          "perMillionTokens": 0.375
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 4
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10
+          "perMillionTokens": 20
         }
       },
       "providerId": "openrouter",
@@ -35352,8 +36614,84 @@
       }
     },
     {
+      "apiModelId": "~google/gemini-carbon-latest",
+      "modelId": "gemini-carbon-latest",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.2
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.375
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 20
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "medium",
+                "kind": "effort",
+                "values": ["high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "medium",
+            "supportedEfforts": ["high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "~google/gemini-flash-latest",
       "modelId": "gemini-flash-latest",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.083333
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "medium",
+                "kind": "effort",
+                "values": ["xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "medium",
+            "supportedEfforts": ["xhigh", "high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "~google/gemini-hydrogen-latest",
+      "modelId": "gemini-hydrogen-latest",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
@@ -35496,6 +36834,163 @@
             ],
             "defaultEffort": "minimal",
             "supportedEfforts": ["high", "minimal", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "google/gemini-nano-banana-3",
+      "capabilities": {
+        "add": ["image-generation"]
+      },
+      "endpointTypes": ["openai-image-generation"],
+      "imageGeneration": {
+        "modes": {
+          "edit": {
+            "maxInputImages": 14,
+            "supports": {
+              "aspectRatio": {
+                "options": [
+                  "1:1",
+                  "1:4",
+                  "1:8",
+                  "2:3",
+                  "3:2",
+                  "3:4",
+                  "4:1",
+                  "4:3",
+                  "4:5",
+                  "5:4",
+                  "8:1",
+                  "9:16",
+                  "16:9",
+                  "21:9"
+                ],
+                "type": "enum"
+              },
+              "background": {
+                "options": ["auto", "transparent", "opaque"],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 1,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "options": ["1K", "2K", "4K", "8K"],
+                "type": "enum"
+              }
+            }
+          },
+          "generate": {
+            "supports": {
+              "aspectRatio": {
+                "options": [
+                  "1:1",
+                  "1:4",
+                  "1:8",
+                  "2:3",
+                  "3:2",
+                  "3:4",
+                  "4:1",
+                  "4:3",
+                  "4:5",
+                  "5:4",
+                  "8:1",
+                  "9:16",
+                  "16:9",
+                  "21:9"
+                ],
+                "type": "enum"
+              },
+              "background": {
+                "options": ["auto", "transparent", "opaque"],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 1,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              },
+              "resolution": {
+                "options": ["1K", "2K", "4K", "8K"],
+                "type": "enum"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["image", "text"],
+      "modelId": "gemini-nano-banana-3",
+      "outputModalities": ["image", "text"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "minimal",
+                "kind": "effort",
+                "values": ["high", "minimal", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "minimal",
+            "supportedEfforts": ["high", "minimal", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "~google/gemini-neon-latest",
+      "modelId": "gemini-neon-latest",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0.083333
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 3
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 15
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "medium",
+                "kind": "effort",
+                "values": ["xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "medium",
+            "supportedEfforts": ["xhigh", "high", "medium", "low"]
           }
         }
       }
@@ -35723,6 +37218,38 @@
       }
     },
     {
+      "apiModelId": "google/gemma-4-26b-a4b-it:tee",
+      "modelId": "gemma-4-26b-a4b-it",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.00864
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.032
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.117
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": false,
+                "kind": "toggle"
+              }
+            ],
+            "supportedEfforts": ["none", "auto"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "google/gemma-4-31b-it",
       "modelId": "gemma-4-31b-it",
       "pricing": {
@@ -35733,6 +37260,38 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.4
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": false,
+                "kind": "toggle"
+              }
+            ],
+            "supportedEfforts": ["none", "auto"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "google/gemma-4-31b-it:tee",
+      "modelId": "gemma-4-31b-it",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.05664
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.096
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.296
         }
       },
       "providerId": "openrouter",
@@ -36061,6 +37620,38 @@
       }
     },
     {
+      "apiModelId": "z-ai/glm-5.1:tee",
+      "modelId": "glm-5-1",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.17014
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.94
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.95
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "supportedEfforts": ["none", "auto"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "z-ai/glm-5.2",
       "modelId": "glm-5-2",
       "pricing": {
@@ -36143,6 +37734,40 @@
         "input": {
           "currency": "USD",
           "perMillionTokens": 0.15
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["max", "high", "low"]
+              }
+            ],
+            "defaultEffort": "max",
+            "supportedEfforts": ["max", "high", "low"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "z-ai/glm-5.3-flash:tee",
+      "modelId": "glm-5-3-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.012
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.08
         },
         "output": {
           "currency": "USD",
@@ -36269,6 +37894,40 @@
       }
     },
     {
+      "apiModelId": "z-ai/glm-5.4",
+      "modelId": "glm-5-4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.26
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.4
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.4
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["max", "high", "low"]
+              }
+            ],
+            "defaultEffort": "max",
+            "supportedEfforts": ["max", "high", "low"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "z-ai/glm-5-turbo",
       "modelId": "glm-5-turbo",
       "pricing": {
@@ -36367,6 +38026,40 @@
       }
     },
     {
+      "apiModelId": "~z-ai/glm-flash-latest:tee",
+      "modelId": "glm-flash-latest",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.012
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.08
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["max", "high", "low"]
+              }
+            ],
+            "defaultEffort": "max",
+            "supportedEfforts": ["max", "high", "low"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "~z-ai/glm-latest",
       "modelId": "glm-latest",
       "pricing": {
@@ -36399,51 +38092,6 @@
           }
         }
       }
-    },
-    {
-      "apiModelId": "openai/gpt-3.5-turbo-0613",
-      "modelId": "gpt-3-5-turbo",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 2
-        }
-      },
-      "providerId": "openrouter"
-    },
-    {
-      "apiModelId": "openai/gpt-3.5-turbo-16k",
-      "modelId": "gpt-3-5-turbo-16k",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 3
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 4
-        }
-      },
-      "providerId": "openrouter"
-    },
-    {
-      "apiModelId": "openai/gpt-4",
-      "modelId": "gpt-4",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 30
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 60
-        }
-      },
-      "providerId": "openrouter"
     },
     {
       "apiModelId": "openai/gpt-4.1",
@@ -37199,6 +38847,30 @@
       }
     },
     {
+      "apiModelId": "openai/gpt-5.6-cyber",
+      "modelId": "gpt-5-6-cyber",
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "medium",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "medium",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low", "none"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "openai/gpt-5.6-luna",
       "modelId": "gpt-5-6-luna",
       "pricing": {
@@ -37451,87 +39123,6 @@
       }
     },
     {
-      "apiModelId": "openai/gpt-5-image",
-      "capabilities": {
-        "add": ["image-generation"]
-      },
-      "endpointTypes": ["openai-image-generation"],
-      "imageGeneration": {
-        "modes": {
-          "edit": {
-            "maxInputImages": 16,
-            "supports": {
-              "aspectRatio": {
-                "options": ["1:1", "3:2", "2:3", "auto"],
-                "type": "enum"
-              },
-              "background": {
-                "options": ["auto", "transparent", "opaque"],
-                "type": "enum"
-              },
-              "numImages": {
-                "max": 10,
-                "min": 1,
-                "step": 1,
-                "type": "range"
-              },
-              "quality": {
-                "options": ["auto", "low", "medium", "high"],
-                "type": "enum"
-              }
-            }
-          },
-          "generate": {
-            "supports": {
-              "aspectRatio": {
-                "options": ["1:1", "3:2", "2:3", "auto"],
-                "type": "enum"
-              },
-              "background": {
-                "options": ["auto", "transparent", "opaque"],
-                "type": "enum"
-              },
-              "numImages": {
-                "max": 10,
-                "min": 1,
-                "step": 1,
-                "type": "range"
-              },
-              "quality": {
-                "options": ["auto", "low", "medium", "high"],
-                "type": "enum"
-              }
-            }
-          }
-        }
-      },
-      "inputModalities": ["image", "text"],
-      "modelId": "gpt-5-image",
-      "outputModalities": ["image", "text"],
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 1.25
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 10
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 10
-        }
-      },
-      "providerId": "openrouter",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": []
-          }
-        }
-      }
-    },
-    {
       "apiModelId": "openai/gpt-5-image-mini",
       "capabilities": {
         "add": ["image-generation"]
@@ -37638,7 +39229,7 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.025
+          "perMillionTokens": 0.03
         },
         "input": {
           "currency": "USD",
@@ -37672,7 +39263,7 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.005
+          "perMillionTokens": 0.01
         },
         "input": {
           "currency": "USD",
@@ -37696,36 +39287,6 @@
             ],
             "defaultEffort": "medium",
             "supportedEfforts": ["high", "medium", "low", "minimal"]
-          }
-        }
-      }
-    },
-    {
-      "apiModelId": "openai/gpt-5-pro",
-      "modelId": "gpt-5-pro",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 15
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 120
-        }
-      },
-      "providerId": "openrouter",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": "high",
-                "kind": "effort",
-                "values": ["high"]
-              }
-            ],
-            "defaultEffort": "high",
-            "supportedEfforts": ["high"]
           }
         }
       }
@@ -38019,6 +39580,44 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 10
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "medium",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "medium",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "openai/gpt-6.3-astra",
+      "modelId": "gpt-6-3-astra",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.4
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 10
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 40
         }
       },
       "providerId": "openrouter",
@@ -38367,66 +39966,6 @@
           "perMillionTokens": 30
         }
       },
-      "providerId": "openrouter"
-    },
-    {
-      "apiModelId": "openai/gpt-image-1",
-      "capabilities": {
-        "add": ["image-generation"]
-      },
-      "endpointTypes": ["openai-image-generation"],
-      "imageGeneration": {
-        "modes": {
-          "edit": {
-            "maxInputImages": 16,
-            "supports": {
-              "aspectRatio": {
-                "options": ["1:1", "3:2", "2:3", "auto"],
-                "type": "enum"
-              },
-              "background": {
-                "options": ["auto", "transparent", "opaque"],
-                "type": "enum"
-              },
-              "numImages": {
-                "max": 10,
-                "min": 1,
-                "step": 1,
-                "type": "range"
-              },
-              "quality": {
-                "options": ["auto", "low", "medium", "high"],
-                "type": "enum"
-              }
-            }
-          },
-          "generate": {
-            "supports": {
-              "aspectRatio": {
-                "options": ["1:1", "3:2", "2:3", "auto"],
-                "type": "enum"
-              },
-              "background": {
-                "options": ["auto", "transparent", "opaque"],
-                "type": "enum"
-              },
-              "numImages": {
-                "max": 10,
-                "min": 1,
-                "step": 1,
-                "type": "range"
-              },
-              "quality": {
-                "options": ["auto", "low", "medium", "high"],
-                "type": "enum"
-              }
-            }
-          }
-        }
-      },
-      "inputModalities": ["text", "image"],
-      "modelId": "gpt-image-1",
-      "outputModalities": ["image"],
       "providerId": "openrouter"
     },
     {
@@ -39223,15 +40762,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.0375
+          "perMillionTokens": 0.09
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.075
+          "perMillionTokens": 0.17
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.3
+          "perMillionTokens": 0.36
         }
       },
       "providerId": "openrouter",
@@ -39888,44 +41427,6 @@
       "providerId": "openrouter"
     },
     {
-      "apiModelId": "tencent/hy3",
-      "modelId": "hy3",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.033
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.132
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.528
-        }
-      },
-      "providerId": "openrouter",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": "high",
-                "kind": "effort",
-                "values": ["high", "low", "none"]
-              },
-              {
-                "default": true,
-                "kind": "toggle"
-              }
-            ],
-            "defaultEffort": "high",
-            "supportedEfforts": ["high", "low", "none"]
-          }
-        }
-      }
-    },
-    {
       "apiModelId": "tencent/hy4",
       "modelId": "hy4",
       "pricing": {
@@ -39996,58 +41497,20 @@
       }
     },
     {
-      "apiModelId": "tencent/hy4-preview",
-      "modelId": "hy4-preview",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.042
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.834
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 2.501
-        }
-      },
-      "providerId": "openrouter",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": "high",
-                "kind": "effort",
-                "values": ["high", "low", "none"]
-              },
-              {
-                "default": true,
-                "kind": "toggle"
-              }
-            ],
-            "defaultEffort": "high",
-            "supportedEfforts": ["high", "low", "none"]
-          }
-        }
-      }
-    },
-    {
       "apiModelId": "thinkingmachines/inkling",
       "modelId": "inkling",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.17
+          "perMillionTokens": 0.2125
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 1
+          "perMillionTokens": 1.25
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 4.05
+          "perMillionTokens": 5.0625
         }
       },
       "providerId": "openrouter",
@@ -40086,6 +41549,44 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.24
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["max", "high", "medium", "low", "minimal", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["max", "high", "medium", "low", "minimal", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "thinkingmachines/inkling-2-mini:tee",
+      "modelId": "inkling-2-mini",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.011399
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.0241
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.0965
         }
       },
       "providerId": "openrouter",
@@ -40500,6 +42001,44 @@
       }
     },
     {
+      "apiModelId": "~moonshotai/kimi-pro-latest",
+      "modelId": "kimi-pro-latest",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.2
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.2403
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 8.1523
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["max", "high", "low", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "max",
+            "supportedEfforts": ["max", "high", "low", "none"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "krea/krea-2-large",
       "capabilities": {
         "add": ["image-generation"]
@@ -40644,22 +42183,6 @@
       "providerId": "openrouter"
     },
     {
-      "apiModelId": "sao10k/l3.1-euryale-70b",
-      "modelId": "l3-1-euryale-70b",
-      "name": "Llama 3.1 Euryale 70B v2.2",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.85
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.85
-        }
-      },
-      "providerId": "openrouter"
-    },
-    {
       "apiModelId": "sao10k/l3-lunaris-8b",
       "modelId": "l3-lunaris-8b",
       "name": "Llama 3 8B Lunaris",
@@ -40690,6 +42213,28 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.7
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "liquid/lfm-3-1.7b:free",
+      "modelId": "lfm-3-1-7b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
         }
       },
       "providerId": "openrouter",
@@ -40838,6 +42383,38 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.225
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "supportedEfforts": ["none", "auto"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "inclusionai/ling-3.2-air",
+      "modelId": "ling-3-2-air",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.05
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1
         }
       },
       "providerId": "openrouter",
@@ -41769,6 +43346,40 @@
       }
     },
     {
+      "apiModelId": "minimax/minimax-m4",
+      "modelId": "minimax-m4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.05
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.1
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "max",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "mistralai/ministral-14b-2512",
       "modelId": "ministral-14b",
       "pricing": {
@@ -41945,25 +43556,6 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.03
-        }
-      },
-      "providerId": "openrouter"
-    },
-    {
-      "apiModelId": "mistralai/mistral-saba",
-      "modelId": "mistral-saba",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.02
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.2
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.6
         }
       },
       "providerId": "openrouter"
@@ -42210,6 +43802,36 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.5
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low", "minimal"]
+              }
+            ],
+            "defaultEffort": "max",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low", "minimal"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "meta/muse-ember-1.1:free",
+      "modelId": "muse-ember-1-1",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
         }
       },
       "providerId": "openrouter",
@@ -42631,34 +44253,6 @@
       "providerId": "openrouter"
     },
     {
-      "apiModelId": "nvidia/nemotron-3.5-content-safety",
-      "modelId": "nemotron-3-5-content-safety",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.2
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.2
-        }
-      },
-      "providerId": "openrouter",
-      "reasoningContracts": {
-        "openai-chat-completions": {
-          "support": {
-            "controls": [
-              {
-                "default": true,
-                "kind": "toggle"
-              }
-            ],
-            "supportedEfforts": ["none", "auto"]
-          }
-        }
-      }
-    },
-    {
       "apiModelId": "nvidia/nemotron-3.5-lightning",
       "limits": {
         "contextWindow": 262144,
@@ -42728,20 +44322,16 @@
       }
     },
     {
-      "apiModelId": "nvidia/nemotron-3.5-super-vl",
+      "apiModelId": "nvidia/nemotron-3.5-super-vl:free",
       "modelId": "nemotron-3-5-super-vl",
       "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.02
-        },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.15
+          "perMillionTokens": 0
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.45
+          "perMillionTokens": 0
         }
       },
       "providerId": "openrouter",
@@ -42759,16 +44349,20 @@
       }
     },
     {
-      "apiModelId": "nvidia/nemotron-3.5-super-vl:free",
+      "apiModelId": "nvidia/nemotron-3.5-super-vl",
       "modelId": "nemotron-3-5-super-vl",
       "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.02
+        },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0
+          "perMillionTokens": 0.15
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0
+          "perMillionTokens": 0.45
         }
       },
       "providerId": "openrouter",
@@ -43029,11 +44623,11 @@
       "pricing": {
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.3
+          "perMillionTokens": 0.33
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 2.5
+          "perMillionTokens": 2.75
         }
       },
       "providerId": "openrouter",
@@ -43076,25 +44670,6 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.14
-        }
-      },
-      "providerId": "openrouter"
-    },
-    {
-      "apiModelId": "amazon/nova-premier-v1",
-      "modelId": "nova-premier-v1",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.625
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 2.5
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 12.5
         }
       },
       "providerId": "openrouter"
@@ -43940,6 +45515,37 @@
       }
     },
     {
+      "apiModelId": "qwen/qwen3.5-27b:tee",
+      "modelId": "qwen3-5-27b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.045
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.18
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ],
+            "supportedEfforts": ["none", "auto"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "qwen/qwen3.5-35b-a3b",
       "modelId": "qwen3-5-35b-a3b",
       "pricing": {
@@ -44146,6 +45752,38 @@
       }
     },
     {
+      "apiModelId": "qwen/qwen3.6-27b:tee",
+      "modelId": "qwen3-6-27b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.09462
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.249
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.43
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "supportedEfforts": ["none", "auto"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "qwen/qwen3.6-35b-a3b",
       "modelId": "qwen3-6-35b-a3b",
       "pricing": {
@@ -44317,19 +45955,19 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.064
+          "perMillionTokens": 0.0448
         },
         "cacheWrite": {
           "currency": "USD",
-          "perMillionTokens": 0.4
+          "perMillionTokens": 0.2752
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.32
+          "perMillionTokens": 0.2208
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 1.28
+          "perMillionTokens": 0.8808
         }
       },
       "providerId": "openrouter",
@@ -44396,6 +46034,44 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 1.96
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "xhigh",
+                "kind": "effort",
+                "values": ["xhigh", "medium", "low", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "xhigh",
+            "supportedEfforts": ["xhigh", "medium", "low", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "qwen/qwen3.8-27b:tee",
+      "modelId": "qwen3-8-27b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.01632
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.06
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.25
         }
       },
       "providerId": "openrouter",
@@ -44576,11 +46252,11 @@
       "pricing": {
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.07
+          "perMillionTokens": 0.15
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.28
+          "perMillionTokens": 0.6
         }
       },
       "providerId": "openrouter"
@@ -44700,6 +46376,82 @@
       "providerId": "openrouter"
     },
     {
+      "apiModelId": "qwen/qwen4-35b-a3b",
+      "modelId": "qwen4-35b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0012
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.024
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.144
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["xhigh", "high", "low", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["xhigh", "high", "low", "none"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "qwen/qwen4-35b-a3b:tee",
+      "modelId": "qwen4-35b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.002925
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.039
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.29
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["xhigh", "high", "low", "none"]
+              },
+              {
+                "default": true,
+                "kind": "toggle"
+              }
+            ],
+            "defaultEffort": "high",
+            "supportedEfforts": ["xhigh", "high", "low", "none"]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "qwen/qwen4-max",
       "limits": {
         "contextWindow": 1000000,
@@ -44744,6 +46496,35 @@
           }
         }
       }
+    },
+    {
+      "apiModelId": "recraft/recraft-v2",
+      "capabilities": {
+        "add": ["image-generation"]
+      },
+      "endpointTypes": ["openai-image-generation"],
+      "imageGeneration": {
+        "modes": {
+          "generate": {
+            "supports": {
+              "aspectRatio": {
+                "options": ["1:1", "2:1", "1:2", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "auto"],
+                "type": "enum"
+              },
+              "numImages": {
+                "max": 6,
+                "min": 1,
+                "step": 1,
+                "type": "range"
+              }
+            }
+          }
+        }
+      },
+      "inputModalities": ["text"],
+      "modelId": "recraft-v2",
+      "outputModalities": ["image"],
+      "providerId": "openrouter"
     },
     {
       "apiModelId": "recraft/recraft-v3",
@@ -45960,15 +47741,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.15
+          "perMillionTokens": 0.3
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.95
+          "perMillionTokens": 1.9
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 4
+          "perMillionTokens": 6
         }
       },
       "providerId": "openrouter",
@@ -46871,7 +48652,7 @@
       }
     },
     {
-      "apiModelId": "perplexity/sonar-pro-search",
+      "apiModelId": "perplexity/sonar-pro",
       "modelId": "sonar-pro",
       "pricing": {
         "input": {
@@ -46944,6 +48725,40 @@
             ],
             "defaultEffort": "medium",
             "supportedEfforts": ["high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "stepfun/step-5",
+      "modelId": "step-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "max",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "max",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low"]
           }
         }
       }
@@ -47071,9 +48886,24 @@
       }
     },
     {
+      "apiModelId": "scaledown/toolcall:free",
+      "modelId": "toolcall",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "openrouter"
+    },
+    {
       "apiModelId": "bytedance/ui-tars-1.5-7b",
       "modelId": "ui-tars-1-5-7b",
-      "name": "UI-TARS 7B ",
+      "name": "UI-TARS 1.5 7B",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
@@ -48800,6 +50630,21 @@
       "providerId": "qiniu"
     },
     {
+      "apiModelId": "deepseek/deepseek-v3.2-exp-thinking",
+      "modelId": "deepseek-v3-2-exp",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.28985507
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.43478261
+        }
+      },
+      "providerId": "qiniu"
+    },
+    {
       "apiModelId": "deepseek/deepseek-v3.2-exp",
       "modelId": "deepseek-v3-2-exp",
       "pricing": {
@@ -49231,6 +51076,21 @@
       "providerId": "qiniu"
     },
     {
+      "apiModelId": "qwen3-235b-a22b",
+      "modelId": "qwen3-235b-a22b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.28985507
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.15942029
+        }
+      },
+      "providerId": "qiniu"
+    },
+    {
       "apiModelId": "qwen3-235b-a22b-thinking-2507",
       "modelId": "qwen3-235b-a22b",
       "pricing": {
@@ -49262,21 +51122,6 @@
       "providerId": "qiniu"
     },
     {
-      "apiModelId": "qwen3-30b-a3b-thinking-2507",
-      "modelId": "qwen3-30b-a3b",
-      "pricing": {
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.10869565
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 1.08695652
-        }
-      },
-      "providerId": "qiniu"
-    },
-    {
       "apiModelId": "qwen3-30b-a3b",
       "modelId": "qwen3-30b-a3b",
       "pricing": {
@@ -49287,6 +51132,21 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 0.43478261
+        }
+      },
+      "providerId": "qiniu"
+    },
+    {
+      "apiModelId": "qwen3-30b-a3b-thinking-2507",
+      "modelId": "qwen3-30b-a3b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.10869565
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.08695652
         }
       },
       "providerId": "qiniu"
@@ -51883,38 +53743,153 @@
       "providerId": "qwencloud"
     },
     {
+      "apiModelId": "DeepSeek-V4.1-Flash",
+      "modelId": "deepseek-v4-1-flash",
+      "providerId": "radeon-cloud"
+    },
+    {
       "apiModelId": "DeepSeek-V4-Flash",
       "modelId": "deepseek-v4-flash",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "DeepSeek-V4-Pro",
-      "modelId": "deepseek-v4-pro",
+      "apiModelId": "Gemma-4-31B-IT",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "gemma-4-31b-it",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "GLM-5.1",
-      "modelId": "glm-5-1",
+      "apiModelId": "GLM-5.3-Flash",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "glm-5-3-flash",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "GLM-5.2",
-      "modelId": "glm-5-2",
+      "apiModelId": "Hy4-flash",
+      "limits": {
+        "contextWindow": 1048320
+      },
+      "modelId": "hy4-flash",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "gpt-oss-120b",
-      "modelId": "gpt-oss-120b",
+      "apiModelId": "Inkling-2-Mini",
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "inkling-2-mini",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "Kimi-K2.6",
-      "modelId": "kimi-k2-6",
+      "apiModelId": "MiMo-V2.6-Flash",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "mimo-v2-6-flash",
       "providerId": "radeon-cloud"
     },
     {
-      "apiModelId": "Qwen3.6-35B-A3B",
-      "modelId": "qwen3-6-35b-a3b",
+      "apiModelId": "MiniCPM-V-4.7-1B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "minicpm-v-4-7-1b",
+      "name": "MiniCPM-V 4.7 1B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "MiniCPM-V-4.7-35B-A3B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "minicpm-v-4-7-35b-a3b",
+      "name": "MiniCPM-V 4.7 35B A3B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "MiniCPM5-2B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "structured-output"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "minicpm5-2b",
+      "name": "MiniCPM5 2B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "Qwen3.8-27B",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "qwen3-8-27b",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "Qwen3.8-Flash-Next",
+      "capabilities": {
+        "remove": ["image-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144
+      },
+      "modelId": "qwen3-8-flash-next",
+      "providerId": "radeon-cloud"
+    },
+    {
+      "apiModelId": "Qwen4-35B-A3B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "family": "qwen",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576
+      },
+      "modelId": "qwen4-35b-a3b",
+      "name": "Qwen4 35B-A3B",
+      "outputModalities": ["text"],
+      "ownedBy": "alibaba",
       "providerId": "radeon-cloud"
     },
     {
@@ -52288,7 +54263,7 @@
       }
     },
     {
-      "apiModelId": "deepseek-ai/DeepSeek-V4-Flash",
+      "apiModelId": "deepseek-ai/DeepSeek-V4-Flash-0731",
       "limits": {
         "contextWindow": 1000000,
         "maxOutputTokens": 384000
@@ -52297,15 +54272,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.028
+          "perMillionTokens": 0.014
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.13
+          "perMillionTokens": 0.22
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.28
+          "perMillionTokens": 0.66
         }
       },
       "providerId": "silicon",
@@ -52374,7 +54349,7 @@
       }
     },
     {
-      "apiModelId": "deepseek-ai/DeepSeek-V4-Flash-0731",
+      "apiModelId": "deepseek-ai/DeepSeek-V4-Flash",
       "limits": {
         "contextWindow": 1000000,
         "maxOutputTokens": 384000
@@ -52383,15 +54358,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.014
+          "perMillionTokens": 0.028
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.22
+          "perMillionTokens": 0.13
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 0.66
+          "perMillionTokens": 0.28
         }
       },
       "providerId": "silicon",
@@ -52483,7 +54458,7 @@
       "providerId": "silicon"
     },
     {
-      "apiModelId": "deepseek-ai/DeepSeek-V4-Pro-0813",
+      "apiModelId": "deepseek-ai/DeepSeek-V4-Pro",
       "limits": {
         "contextWindow": 1000000,
         "maxOutputTokens": 384000
@@ -52492,15 +54467,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.044
+          "perMillionTokens": 0.135
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 1.32
+          "perMillionTokens": 1.50162
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 3.96
+          "perMillionTokens": 3.135
         }
       },
       "providerId": "silicon",
@@ -52569,7 +54544,7 @@
       }
     },
     {
-      "apiModelId": "deepseek-ai/DeepSeek-V4-Pro",
+      "apiModelId": "deepseek-ai/DeepSeek-V4-Pro-0813",
       "limits": {
         "contextWindow": 1000000,
         "maxOutputTokens": 384000
@@ -52578,15 +54553,15 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.135
+          "perMillionTokens": 0.044
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 1.50162
+          "perMillionTokens": 1.32
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 3.135
+          "perMillionTokens": 3.96
         }
       },
       "providerId": "silicon",
@@ -53125,7 +55100,7 @@
     {
       "apiModelId": "zai-org/GLM-5V-Turbo",
       "limits": {
-        "contextWindow": 200000,
+        "contextWindow": 202752,
         "maxOutputTokens": 131072
       },
       "modelId": "glm-5v-turbo",
@@ -54871,6 +56846,11 @@
       "providerId": "sophnet"
     },
     {
+      "apiModelId": "step-5",
+      "modelId": "step-5",
+      "providerId": "stepfun"
+    },
+    {
       "apiModelId": "deepseek-ai/DeepSeek-V4-Pro",
       "modelId": "deepseek-v4-pro",
       "providerId": "together",
@@ -55583,6 +57563,10 @@
     },
     {
       "apiModelId": "claude-fable-5@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-fable-5",
       "pricing": {
         "cacheRead": {
@@ -55606,6 +57590,10 @@
     },
     {
       "apiModelId": "claude-fable-5-1@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-fable-5-1",
       "pricing": {
         "cacheRead": {
@@ -55629,6 +57617,10 @@
     },
     {
       "apiModelId": "claude-fable-5-2@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-fable-5-2",
       "pricing": {
         "cacheRead": {
@@ -55652,6 +57644,10 @@
     },
     {
       "apiModelId": "claude-haiku-4-5@20251001",
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000
+      },
       "modelId": "claude-haiku-4-5",
       "pricing": {
         "cacheRead": {
@@ -55675,6 +57671,10 @@
     },
     {
       "apiModelId": "claude-haiku-5-5@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-haiku-5-5",
       "pricing": {
         "cacheRead": {
@@ -55698,6 +57698,10 @@
     },
     {
       "apiModelId": "claude-opus-4@20250514",
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 32000
+      },
       "modelId": "claude-opus-4",
       "pricing": {
         "cacheRead": {
@@ -55721,6 +57725,10 @@
     },
     {
       "apiModelId": "claude-opus-4-1@20250805",
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 32000
+      },
       "modelId": "claude-opus-4-1",
       "pricing": {
         "cacheRead": {
@@ -55744,6 +57752,10 @@
     },
     {
       "apiModelId": "claude-opus-4-5@20251101",
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000
+      },
       "modelId": "claude-opus-4-5",
       "pricing": {
         "cacheRead": {
@@ -55767,6 +57779,10 @@
     },
     {
       "apiModelId": "claude-opus-4-6@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-opus-4-6",
       "pricing": {
         "cacheRead": {
@@ -55790,6 +57806,10 @@
     },
     {
       "apiModelId": "claude-opus-4-7@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-opus-4-7",
       "pricing": {
         "cacheRead": {
@@ -55813,6 +57833,10 @@
     },
     {
       "apiModelId": "claude-opus-4-8@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-opus-4-8",
       "pricing": {
         "cacheRead": {
@@ -55836,6 +57860,10 @@
     },
     {
       "apiModelId": "claude-opus-5@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-opus-5",
       "pricing": {
         "cacheRead": {
@@ -55859,6 +57887,10 @@
     },
     {
       "apiModelId": "claude-opus-5-5@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-opus-5-5",
       "pricing": {
         "cacheRead": {
@@ -55882,6 +57914,10 @@
     },
     {
       "apiModelId": "claude-sonnet-4@20250514",
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000
+      },
       "modelId": "claude-sonnet-4",
       "pricing": {
         "cacheRead": {
@@ -55904,30 +57940,11 @@
       "providerId": "vertexai"
     },
     {
-      "apiModelId": "claude-sonnet-4-5@20250929",
-      "modelId": "claude-sonnet-4-5",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.3
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": 3.75
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 3
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 15
-        }
-      },
-      "providerId": "vertexai"
-    },
-    {
       "apiModelId": "claude-sonnet-4-6@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-sonnet-4-6",
       "pricing": {
         "cacheRead": {
@@ -55951,6 +57968,10 @@
     },
     {
       "apiModelId": "claude-sonnet-5@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-sonnet-5",
       "pricing": {
         "cacheRead": {
@@ -55974,6 +57995,10 @@
     },
     {
       "apiModelId": "claude-sonnet-5-5@default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000
+      },
       "modelId": "claude-sonnet-5-5",
       "pricing": {
         "cacheRead": {
@@ -55997,6 +58022,10 @@
     },
     {
       "apiModelId": "codestral-2",
+      "limits": {
+        "contextWindow": 128000,
+        "maxOutputTokens": 8192
+      },
       "modelId": "codestral-2",
       "pricing": {
         "input": {
@@ -56012,6 +58041,10 @@
     },
     {
       "apiModelId": "deepseek-ai/deepseek-v4.1-flash-1017-maas",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000
+      },
       "modelId": "deepseek-v4-1-flash-1017-maas",
       "pricing": {
         "cacheRead": {
@@ -56030,8 +58063,12 @@
       "providerId": "vertexai"
     },
     {
-      "apiModelId": "gemini-2.5-flash",
-      "modelId": "gemini-2-5-flash",
+      "apiModelId": "deepseek-ai/deepseek-v4.1-flash-maas",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000
+      },
+      "modelId": "deepseek-v4-1-flash-maas",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
@@ -56043,13 +58080,17 @@
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 2.5
+          "perMillionTokens": 1.2
         }
       },
       "providerId": "vertexai"
     },
     {
       "apiModelId": "gemini-2.5-flash-image",
+      "limits": {
+        "contextWindow": 65536,
+        "maxOutputTokens": 32768
+      },
       "modelId": "gemini-2-5-flash-image",
       "pricing": {
         "input": {
@@ -56064,26 +58105,11 @@
       "providerId": "vertexai"
     },
     {
-      "apiModelId": "gemini-2.5-flash-lite",
-      "modelId": "gemini-2-5-flash-lite",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.01
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.1
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.4
-        }
-      },
-      "providerId": "vertexai"
-    },
-    {
       "apiModelId": "gemini-2.5-flash-tts",
+      "limits": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 16384
+      },
       "modelId": "gemini-2-5-flash-tts",
       "pricing": {
         "input": {
@@ -56098,26 +58124,11 @@
       "providerId": "vertexai"
     },
     {
-      "apiModelId": "gemini-2.5-pro",
-      "modelId": "gemini-2-5-pro",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.125
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.25
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 10
-        }
-      },
-      "providerId": "vertexai"
-    },
-    {
       "apiModelId": "gemini-2.5-pro-tts",
+      "limits": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 16384
+      },
       "modelId": "gemini-2-5-pro-tts",
       "pricing": {
         "input": {
@@ -56133,6 +58144,10 @@
     },
     {
       "apiModelId": "gemini-3.1-flash-image",
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
       "modelId": "gemini-3-1-flash-image",
       "pricing": {
         "cacheRead": {
@@ -56152,6 +58167,10 @@
     },
     {
       "apiModelId": "gemini-3.1-flash-lite",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-3-1-flash-lite",
       "pricing": {
         "cacheRead": {
@@ -56171,6 +58190,10 @@
     },
     {
       "apiModelId": "gemini-3.1-flash-lite-image",
+      "limits": {
+        "contextWindow": 65536,
+        "maxOutputTokens": 4096
+      },
       "modelId": "gemini-3-1-flash-lite-image",
       "pricing": {
         "cacheRead": {
@@ -56190,6 +58213,10 @@
     },
     {
       "apiModelId": "gemini-3.1-pro-preview",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-3-1-pro-preview",
       "pricing": {
         "cacheRead": {
@@ -56209,6 +58236,10 @@
     },
     {
       "apiModelId": "gemini-3.1-pro-preview-customtools",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-3-1-pro-preview-customtools",
       "pricing": {
         "cacheRead": {
@@ -56228,6 +58259,10 @@
     },
     {
       "apiModelId": "gemini-3.5-flash",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-3-5-flash",
       "pricing": {
         "cacheRead": {
@@ -56247,6 +58282,10 @@
     },
     {
       "apiModelId": "gemini-3.5-flash-lite",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-3-5-flash-lite",
       "pricing": {
         "cacheRead": {
@@ -56266,6 +58305,10 @@
     },
     {
       "apiModelId": "gemini-3.6-flash",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-3-6-flash",
       "pricing": {
         "cacheRead": {
@@ -56285,6 +58328,10 @@
     },
     {
       "apiModelId": "gemini-3.7-flash",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-3-7-flash",
       "pricing": {
         "cacheRead": {
@@ -56304,6 +58351,10 @@
     },
     {
       "apiModelId": "gemini-3.8-flash",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-3-8-flash",
       "pricing": {
         "cacheRead": {
@@ -56323,6 +58374,10 @@
     },
     {
       "apiModelId": "gemini-3-flash-preview",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-3-flash-preview",
       "pricing": {
         "cacheRead": {
@@ -56342,6 +58397,10 @@
     },
     {
       "apiModelId": "gemini-3-pro-image",
+      "limits": {
+        "contextWindow": 65536,
+        "maxOutputTokens": 32768
+      },
       "modelId": "gemini-3-pro-image",
       "pricing": {
         "cacheRead": {
@@ -56361,44 +58420,56 @@
     },
     {
       "apiModelId": "gemini-4-argon",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-4-argon",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.1
+          "perMillionTokens": 0.2
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 4
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10
+          "perMillionTokens": 20
         }
       },
       "providerId": "vertexai"
     },
     {
       "apiModelId": "gemini-4-carbon",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-4-carbon",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.1
+          "perMillionTokens": 0.2
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 4
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10
+          "perMillionTokens": 20
         }
       },
       "providerId": "vertexai"
     },
     {
       "apiModelId": "gemini-4-hydrogen",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-4-hydrogen",
       "pricing": {
         "cacheRead": {
@@ -56418,6 +58489,10 @@
     },
     {
       "apiModelId": "gemini-4-neon",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-4-neon",
       "pricing": {
         "cacheRead": {
@@ -56437,6 +58512,10 @@
     },
     {
       "apiModelId": "gemini-embedding-001",
+      "limits": {
+        "contextWindow": 2048,
+        "maxOutputTokens": 1
+      },
       "modelId": "gemini-embedding-001",
       "pricing": {
         "input": {
@@ -56452,6 +58531,10 @@
     },
     {
       "apiModelId": "gemini-nano-banana-2.1",
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
       "modelId": "gemini-nano-banana-2-1",
       "pricing": {
         "cacheRead": {
@@ -56471,6 +58554,10 @@
     },
     {
       "apiModelId": "google/gemma-4-26b-a4b-it-maas",
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 128000
+      },
       "modelId": "gemma-4-26b-a4b-it-maas",
       "pricing": {
         "cacheRead": {
@@ -56490,6 +58577,10 @@
     },
     {
       "apiModelId": "zai-org/glm-5.2-maas",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 64000
+      },
       "modelId": "glm-5-2-maas",
       "pricing": {
         "cacheRead": {
@@ -56509,6 +58600,10 @@
     },
     {
       "apiModelId": "openai/gpt-oss-120b-maas",
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 131072
+      },
       "modelId": "gpt-oss-120b-maas",
       "pricing": {
         "input": {
@@ -56523,45 +58618,11 @@
       "providerId": "vertexai"
     },
     {
-      "apiModelId": "xai/grok-4.1-fast-reasoning",
-      "modelId": "grok-4-1-fast",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.05
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.2
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.5
-        }
-      },
-      "providerId": "vertexai"
-    },
-    {
-      "apiModelId": "xai/grok-4.1-fast-non-reasoning",
-      "modelId": "grok-4-1-fast-non-reasoning",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.05
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.2
-        },
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.5
-        }
-      },
-      "providerId": "vertexai"
-    },
-    {
       "apiModelId": "xai/grok-4.20-reasoning",
+      "limits": {
+        "contextWindow": 2000000,
+        "maxOutputTokens": 30000
+      },
       "modelId": "grok-4-20",
       "pricing": {
         "cacheRead": {
@@ -56581,6 +58642,10 @@
     },
     {
       "apiModelId": "xai/grok-4.20-non-reasoning",
+      "limits": {
+        "contextWindow": 2000000,
+        "maxOutputTokens": 30000
+      },
       "modelId": "grok-4-20-non-reasoning",
       "pricing": {
         "cacheRead": {
@@ -56600,6 +58665,10 @@
     },
     {
       "apiModelId": "xai/grok-4.3",
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 30000
+      },
       "modelId": "grok-4-3",
       "pricing": {
         "cacheRead": {
@@ -56619,6 +58688,10 @@
     },
     {
       "apiModelId": "xai/grok-4.6",
+      "limits": {
+        "contextWindow": 524288,
+        "maxOutputTokens": 500000
+      },
       "modelId": "grok-4-6",
       "pricing": {
         "cacheRead": {
@@ -56638,6 +58711,10 @@
     },
     {
       "apiModelId": "xai/grok-4.7",
+      "limits": {
+        "contextWindow": 524288,
+        "maxOutputTokens": 500000
+      },
       "modelId": "grok-4-7",
       "pricing": {
         "cacheRead": {
@@ -56657,6 +58734,10 @@
     },
     {
       "apiModelId": "meta/llama-4-maverick-17b-128e-instruct-maas",
+      "limits": {
+        "contextWindow": 524288,
+        "maxOutputTokens": 8192
+      },
       "modelId": "llama-4-maverick-17b-128e-instruct-maas",
       "pricing": {
         "input": {
@@ -56672,6 +58753,10 @@
     },
     {
       "apiModelId": "meta/llama-4-scout-17b-16e-instruct-maas",
+      "limits": {
+        "contextWindow": 1310720,
+        "maxOutputTokens": 8192
+      },
       "modelId": "llama-4-scout-17b-16e-instruct-maas",
       "pricing": {
         "input": {
@@ -56687,6 +58772,10 @@
     },
     {
       "apiModelId": "mistral-medium-3",
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 131072
+      },
       "modelId": "mistral-medium-3",
       "pricing": {
         "input": {
@@ -56702,6 +58791,10 @@
     },
     {
       "apiModelId": "mistral-small-2503",
+      "limits": {
+        "contextWindow": 128000,
+        "maxOutputTokens": 16384
+      },
       "modelId": "mistral-small",
       "pricing": {
         "input": {
@@ -56922,6 +59015,27 @@
     {
       "apiModelId": "glm-5.3-flash",
       "modelId": "glm-5-3-flash",
+      "parameterSupport": {
+        "temperature": {
+          "range": {
+            "max": 1,
+            "min": 0
+          },
+          "supported": true
+        },
+        "topP": {
+          "range": {
+            "max": 1,
+            "min": 0.01
+          },
+          "supported": true
+        }
+      },
+      "providerId": "zai"
+    },
+    {
+      "apiModelId": "glm-5.4",
+      "modelId": "glm-5-4",
       "parameterSupport": {
         "temperature": {
           "range": {
@@ -57245,6 +59359,53 @@
       }
     },
     {
+      "apiModelId": "glm-5.4",
+      "modelId": "glm-5-4",
+      "parameterSupport": {
+        "temperature": {
+          "range": {
+            "max": 1,
+            "min": 0
+          },
+          "supported": true
+        },
+        "topP": {
+          "range": {
+            "max": 1,
+            "min": 0.01
+          },
+          "supported": true
+        }
+      },
+      "providerId": "zhipu",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "defaultEffort": "max"
+          },
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "enabled"
+                  }
+                },
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
       "imageGeneration": {
         "modes": {
           "generate": {
@@ -57282,5 +59443,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "e85f6097669dff74"
+  "version": "9be33a465b63c39d"
 }

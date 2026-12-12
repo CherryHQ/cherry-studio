@@ -1,12 +1,16 @@
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { renderHook } from '@testing-library/react'
+import { renderHook, waitFor } from '@testing-library/react'
+import { createElement, type PropsWithChildren } from 'react'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
+import type { CliConfigTarget } from '@shared/cliConfig'
+import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { createUniqueModelId } from '@shared/data/types/model'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
+import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 
 import { useLocalAgentModelSelection } from '../useLocalAgentModelSelection'
 
@@ -18,7 +22,7 @@ vi.mock('@renderer/hooks/useApiGateway', () => ({
     startApiGateway: gatewayState.start
   })
 }))
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() }, useIpcOn: vi.fn() }))
 
 const provider = {
   id: 'custom',
@@ -171,3 +175,58 @@ it('offers no Cherry models to an agent Cherry cannot bind at launch', async () 
   expect(result.current.models.some((option) => option.source === 'gateway')).toBe(false)
   await expect(result.current.select(agent, `gateway-model:${model.id}`)).rejects.toThrow()
 })
+
+it.each(['saved agent', 'active DeepSeek Harness session'] as const)(
+  'keeps the unavailable Cloud model disabled for a %s',
+  async (selection) => {
+    const cloudModel = (name: string) => ({
+      ...model,
+      id: createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, name),
+      name,
+      providerId: CHERRY_CLOUD_PROVIDER_ID
+    })
+    const available = cloudModel('available')
+    const saved = cloudModel('saved')
+    const delisted = cloudModel('delisted')
+    MockUseDataApiUtils.mockQueryData('/providers', [
+      provider,
+      { ...provider, id: CHERRY_CLOUD_PROVIDER_ID, name: 'CherryAI' }
+    ] as never)
+    const query = mockUseQuery.getMockImplementation()!
+    mockUseQuery.mockImplementation((path, options) =>
+      path === '/models' ? { ...query(path, options), data: [model, available, saved, delisted] } : query(path, options)
+    )
+    vi.mocked(ipcApi.request).mockResolvedValue({
+      status: { scopeId: selection },
+      models: {
+        freshness: 'fresh',
+        value: { entitledModelIds: [available.id], availableModelIds: { agent: [], general: [] } }
+      }
+    })
+    const activeModel = JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, `${CHERRY_CLOUD_PROVIDER_ID}:saved`])
+    const existingSession = selection === 'active DeepSeek Harness session'
+    const config = existingSession
+      ? { ...agent.localRuntime!, presetId: CodeCli.DEEPSEEK_HARNESS }
+      : { ...agent.localRuntime!, sourceModelViaGateway: true, sourceModelId: saved.id }
+    const { result } = renderHook(
+      () =>
+        useLocalAgentModelSelection(
+          config,
+          existingSession ? [{ id: activeModel, name: saved.name }] : [],
+          existingSession ? activeModel : undefined
+        ),
+      {
+        wrapper: ({ children }: PropsWithChildren) =>
+          createElement(SWRConfig, { value: { provider: () => new Map() } }, children)
+      }
+    )
+
+    await waitFor(() => expect(result.current.models.map(({ name }) => name)).toContain(available.name))
+    expect(result.current.models.map(({ name }) => name)).not.toContain(delisted.name)
+    expect(result.current.models.find(({ id }) => id === result.current.value)).toMatchObject({
+      name: saved.name,
+      restriction: expect.any(String)
+    })
+    await expect(result.current.select(agent, result.current.value)).rejects.toThrow()
+  }
+)

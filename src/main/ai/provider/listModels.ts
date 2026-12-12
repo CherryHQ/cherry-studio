@@ -350,18 +350,29 @@ const geminiFetcher: ModelFetcher = {
     // Pass the key via the `x-goog-api-key` header (same as `@ai-sdk/google`'s chat path)
     // instead of the `?key=` query param: on failure `APICallError.url` is logged, which
     // would persist the key into local logs users attach to bug reports.
-    const response = await getFromApi({
-      url: `${baseUrl}/v1beta/models`,
-      headers: mergeHeaders(
-        getProviderAppHeaders(provider),
-        { 'x-goog-api-key': apiKey },
-        provider.settings?.extraHeaders
-      ),
-      responseSchema: GeminiModelsResponseSchema,
-      abortSignal: signal
-    })
+    const url = new URL(`${baseUrl}/v1beta/models`)
+    const headers = mergeHeaders(
+      getProviderAppHeaders(provider),
+      { 'x-goog-api-key': apiKey },
+      provider.settings?.extraHeaders
+    )
+    const models: z.infer<typeof GeminiModelsResponseSchema>['models'] = []
+    const seenTokens = new Set<string>()
+    while (true) {
+      const page = await getFromApi({
+        url: url.toString(),
+        headers,
+        responseSchema: GeminiModelsResponseSchema,
+        abortSignal: signal
+      })
+      models.push(...page.models)
+      if (!page.nextPageToken) break
+      if (seenTokens.has(page.nextPageToken)) throw new Error('Gemini model list returned a repeated page token')
+      seenTokens.add(page.nextPageToken)
+      url.searchParams.set('pageToken', page.nextPageToken)
+    }
     return listing(
-      dedup(response.models, (m) => m.name).flatMap((m) => {
+      dedup(models, (m) => m.name).flatMap((m) => {
         const metadata = getGeminiModelMetadata(m)
         if (!metadata) return []
         const id = m.name.startsWith('models/') ? m.name.slice(7) : m.name
@@ -479,7 +490,7 @@ const copilotFetcher: ModelFetcher = {
     // getToken exchanges the stored GitHub OAuth token for a Copilot session token.
     // It must NOT carry the provider's `Authorization: Bearer <apiKey>` (added by
     // defaultHeaders) — GitHub's token endpoint rejects the conflicting header with 401.
-    const { token } = await copilotService.getToken(null as any, copilotHeaders)
+    const { token } = await copilotService.getToken(copilotHeaders)
     const response = await getFromApi({
       url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))}/models`,
       headers: mergeHeaders(copilotHeaders, { Authorization: `Bearer ${token}` }),
@@ -693,6 +704,14 @@ const tokenDanceFetcher: ModelFetcher = {
   }
 }
 
+// These Jev IDs use the Decisions API, not chat (#20806). Jev Router supports chat,
+// so exclude only known decision-only IDs rather than the entire Jev name family.
+const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
+
+function isSupportedOpenRouterChatModel(modelId: string): boolean {
+  return !EXCLUDED_OPENROUTER_DECISION_MODEL_IDS.has(modelId.toLowerCase())
+}
+
 const openRouterFetcher: ModelFetcher = {
   match: (p) => p.id === SystemProviderIds.openrouter,
   fetch: async (provider, signal, options) => {
@@ -753,7 +772,7 @@ const openRouterFetcher: ModelFetcher = {
       ...embedModelsResponse.data,
       ...imageModelsResponse.data,
       ...rerankModelsResponse.data
-    ]
+    ].filter((m) => isSupportedOpenRouterChatModel(m.id))
     return listing(
       dedup(all, (m) => m.id).map((m) => {
         const imageModel = imageModelsById.get(m.id)

@@ -47,9 +47,9 @@ const response = {
     { version: '2.1.8', releaseNotes: 'New Features\n- Intermediate feature' }
   ]
 }
-const view = (update = info()) => (
+const view = (update = info(), showVersion = false) => (
   <I18nextProvider i18n={i18n}>
-    <UpgradeReleaseNotes releaseInfo={update} />
+    <UpgradeReleaseNotes releaseInfo={update} showVersion={showVersion} />
   </I18nextProvider>
 )
 
@@ -192,6 +192,13 @@ describe('UpgradeReleaseNotes', () => {
     expect(screen.queryByText(/Versions loaded|Current version|2.1.6 →/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'v2.1.9' })).not.toBeInTheDocument()
     expect(container.querySelector('pre code')?.textContent).toBe('- [Module] example')
+  })
+
+  it('labels a single release when the enclosing page does not show its version', async () => {
+    request.mockResolvedValue({ ...response, releases: [response.releases[0]] })
+    render(view(info(), true))
+    expect(await screen.findByText('Rotate keys')).toBeVisible()
+    expect(screen.getByText('v2.1.9', { exact: true })).toBeVisible()
   })
 
   it('keeps reference destinations and footnote bodies isolated between releases', async () => {

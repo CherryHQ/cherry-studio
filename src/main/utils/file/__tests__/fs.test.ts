@@ -122,6 +122,7 @@ describe('probeReadable', () => {
   })
 
   // Windows reports ENOENT for this, so there is no non-ENOENT failure to provoke.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires a POSIX filesystem error.
   it.skipIf(process.platform === 'win32')("returns 'unverifiable' for a non-ENOENT failure", async () => {
     const f = path.join(tmp, 'a.txt')
     await writeFile(f, 'x')

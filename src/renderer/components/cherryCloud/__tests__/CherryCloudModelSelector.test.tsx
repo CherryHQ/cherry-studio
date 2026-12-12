@@ -67,7 +67,9 @@ beforeEach(() => {
 })
 
 describe('Cloud selector subscription entries', () => {
-  it('offers no header subscription before sign-in', () => {
+  // Without this a signed-out user facing an empty list has no way forward; Main signs in before the portal.
+  it('opens the subscription flow from an empty selector before sign-in', async () => {
+    const user = userEvent.setup()
     render(
       <CherryCloudModelSelector
         multiple={false}
@@ -76,7 +78,9 @@ describe('Cloud selector subscription entries', () => {
         trigger={<button type="button">Models</button>}
       />
     )
-    expect(screen.queryByRole('button', { name: 'Subscribe' })).not.toBeInTheDocument()
+    const entry = within(screen.getByTestId('model-selector-empty')).getByRole('button', { name: 'Subscribe' })
+    await user.click(entry)
+    expect(startCherryCloudSubscription).toHaveBeenCalledOnce()
   })
 
   it('opens the subscription flow from an empty selector for an unsubscribed account', async () => {
@@ -264,6 +268,12 @@ describe('Built-in CherryAI models', () => {
     await userEvent.click(row)
     expect(request).toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith(qwen))
+  })
+
+  // Signed out, the rows already lead to sign-in; a header Subscribe link would be a second, competing prompt.
+  it('keeps the CherryAI group header free of Subscribe before sign-in', () => {
+    renderQwen('signed-out')
+    expect(screen.queryByRole('button', { name: 'Subscribe' })).not.toBeInTheDocument()
   })
 
   it('leaves the selection unchanged when sign-in is cancelled', async () => {

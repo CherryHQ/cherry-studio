@@ -37,9 +37,9 @@ function snapshot(): AgentDelegationSnapshot {
     approvals: [{ approvalId: 'approval', toolCallId: 'tool', toolName: 'Bash', input: { command: 'pwd' } }]
   }
 }
-function mount() {
+function mount(errorRetryInterval?: number) {
   return render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryInterval }}>
       <AgentDelegationCard
         output={{ ok: true, sessionId: 'target', requestId: 'request', delivery: { sender: { sessionId: 'origin' } } }}
       />
@@ -143,5 +143,13 @@ describe('delegated task card', () => {
     expect(screen.getByText('message.tools.cancelled')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'message.tools.sessionCreate.open' }))
     expect(navigateToRoute).toHaveBeenLastCalledWith({ path: '/app/agents', query: { sessionId: 'target' } })
+  })
+
+  it('stops reading a delegation whose session no longer exists', async () => {
+    const read = vi.spyOn(ipcApi, 'request').mockRejectedValue(new Error('Session not found'))
+    mount(10)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Session not found')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(read).toHaveBeenCalledTimes(1)
   })
 })

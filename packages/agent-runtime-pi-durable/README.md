@@ -118,9 +118,12 @@ publish the input facts they changed. Admission and input facts leave committed 
 Completion rides the update's last frame, or `activity.changed` when nothing else changed.
 Slow observers retain terminal batches through bounded recovery; final persistence must
 await `Observation.drain()` after native production stops.
-`runtime.settled()` joins admitted submissions, all native tasks including background work,
-and tracked relation delivery without closing storage. Shutdown completes admitted relation reads
-before closing storage and delivers their facts before closing feeds. The desktop backup barrier
+`runtime.settled()` joins all admitted submissions, all native tasks including background work,
+and tracked relation delivery without closing storage. `runtime.settled('writes')` waits for the same
+work except for queued follow-ups whose IDs match their conversation's inbox and whose queue is
+paused (`followUpsPaused`) or deferred (`followUpsDeferred`) with an `editHold` on its first
+follow-up. Those submissions remain queued for the next user action. Shutdown completes admitted
+relation reads before closing storage and delivers their facts before closing feeds. The desktop backup barrier
 joins settlement before draining observation callbacks and writing archives.
 
 Observations normalize committed `ConversationView` revisions, live assistant
@@ -177,7 +180,7 @@ of polling retained inputs or deriving completion from idle activity.
 ## Shared behavior
 
 The optional `behavior` factory option installs `agent-behavior` with Cherry's
-`HostPorts` and a `configureChild({ thread, parent, modelKey })` model-binding callback. Native tools, transactional
+`HostPorts` and a `configureChild({ thread, parent, modelKey, fork })` callback. Native tools, transactional
 records, hooks, memo, jobs and waits implement the harness ports. Product rules remain
 in `agent-behavior`; this adapter contains no second subagent or goal policy engine.
 

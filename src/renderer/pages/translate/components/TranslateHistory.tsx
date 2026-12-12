@@ -509,8 +509,8 @@ const FileHistoryBody: FC<{ item: DisplayedTranslateHistoryItem; onReuse: (files
     }
   }, [item.id, t])
 
-  const source = files?.source ?? null
-  const target = files?.target ?? null
+  const source = files?.source?.path ? files.source : null
+  const target = files?.target?.path ? files.target : null
   const targetPath = target?.path ?? null
   const canPreview = isPdfTranslation(item) && Boolean(source?.path && targetPath)
 
