@@ -69,7 +69,6 @@ const mocks = vi.hoisted(() => ({
   approvalRegister: vi.fn(),
   recordToolExecutionTiming: vi.fn(),
   getTurnTrustedNotifyChannels: vi.fn(),
-  rtkRewrite: vi.fn(),
   platform: { isLinux: false, isMac: false },
   isWin: false,
   sandboxAvailability: vi.fn()
@@ -233,10 +232,6 @@ vi.mock('@main/utils/commandResolver', () => ({
   autoDiscoverGitBash: vi.fn(() => null)
 }))
 
-vi.mock('@main/utils/rtk', () => ({
-  rtkRewrite: mocks.rtkRewrite
-}))
-
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: mocks.getShellEnv,
   refreshShellEnv: mocks.refreshShellEnv
@@ -350,7 +345,6 @@ describe('buildClaudeCodeSessionSettings', () => {
     mocks.ensureAgentDataDirectory.mockImplementation(async (root: string, agentId: string) => path.join(root, agentId))
     mocks.buildPrompt.mockResolvedValue({ base: { kind: 'native' }, context: 'soul prompt' })
     mocks.getAppLanguage.mockReturnValue('en-US')
-    mocks.rtkRewrite.mockResolvedValue(null)
     mocks.isWin = false
     mocks.listSkills.mockResolvedValue([])
     mocks.listLocalSkillFolderNames.mockResolvedValue([])
@@ -3345,30 +3339,6 @@ describe('buildClaudeCodeSessionSettings', () => {
       hookSpecificOutput: { additionalContext: '<agent_identity>Persona B</agent_identity>' }
     })
     expect(await submit()).toEqual({})
-  })
-
-  it('keeps RTK as the only Bash text rewrite', async () => {
-    mocks.rtkRewrite.mockResolvedValue('rtk eslint .')
-    const session = {
-      id: 'session-1',
-      agentId: 'agent-1',
-      workspace: { type: 'user', path: '/workspace/project' }
-    }
-    const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
-    const rtkRewriteHook = settings.hooks?.PreToolUse?.[0]?.hooks?.find((hook) => hook.name === 'rtkRewriteHook')
-
-    const output = await rtkRewriteHook?.(
-      { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'eslint .' } } as never,
-      'tool-use-1',
-      {} as never
-    )
-
-    expect(output).toEqual({
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        updatedInput: { command: 'rtk eslint .' }
-      }
-    })
   })
 
   it('does not inject an environment snapshot into the built-in Assistant prompt', async () => {

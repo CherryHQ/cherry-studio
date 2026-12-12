@@ -5297,7 +5297,6 @@
   "settings.dependencies.tools.opencode": "Open-source programovací agent AI podporující více než 75 modelů s integrací GitHub Actions pro automatizované pracovní postupy.",
   "settings.dependencies.tools.pi": "Sada nástrojů pro agenty AI s CLI programovacího agenta, jednotným API LLM, TUI/webovým UI a botem pro Slack.",
   "settings.dependencies.tools.rg": "Rychlý nástroj pro vyhledávání textu (ripgrep), alternativa k grep.",
-  "settings.dependencies.tools.rtk": "CLI proxy, které snižuje spotřebu tokenů LLM tím, že komprimuje výstup terminálu dříve, než se dostane do kontextového okna AI.",
   "settings.dependencies.tools.uv": "Správce balíčků Pythonu pro služby MCP a instalaci závislostí.",
   "settings.dependencies.uninstall": "Odinstalovat",
   "settings.dependencies.uninstallConfirmMessage": "Opravdu chcete odinstalovat \"{{name}}\"? Backendová kopie spravovaná Cherry Studio bude smazána.",

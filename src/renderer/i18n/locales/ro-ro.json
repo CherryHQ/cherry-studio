@@ -5297,7 +5297,6 @@
   "settings.dependencies.tools.opencode": "Agent AI de programare open-source, compatibil cu peste 75 de modele și integrat cu GitHub Actions pentru fluxuri de lucru automatizate.",
   "settings.dependencies.tools.pi": "Set de instrumente pentru agenți AI, cu CLI pentru agentul de programare, API LLM unificat, interfață TUI/web și bot Slack.",
   "settings.dependencies.tools.rg": "Instrument rapid de căutare a textului (ripgrep), alternativă la grep.",
-  "settings.dependencies.tools.rtk": "Proxy CLI care reduce consumul de tokenuri LLM prin comprimarea ieșirii terminalului înainte ca aceasta să ajungă în fereastra de context AI.",
   "settings.dependencies.tools.uv": "Manager de pachete Python pentru servicii MCP și instalarea dependențelor.",
   "settings.dependencies.uninstall": "Dezinstalare",
   "settings.dependencies.uninstallConfirmMessage": "Ești sigur că vrei să dezinstalezi „{{name}}”? Copia backend a Cherry Studio va fi ștearsă.",

@@ -5293,7 +5293,6 @@
   "settings.dependencies.tools.opencode": "โค้ดเอเจนต์ AI โอเพนซอร์สที่รองรับโมเดล 75+ พร้อมการรวม GitHub Actions สำหรับเวิร์กโฟลว์อัตโนมัติ",
   "settings.dependencies.tools.pi": "ชุดเครื่องมือ AI Agent พร้อมโค้ดเอเจนต์ CLI, LLM API แบบรวม, TUI/web UI และ Slack bot",
   "settings.dependencies.tools.rg": "เครื่องมือค้นหาข้อความที่รวดเร็ว (ripgrep) ทางเลือกแทน grep",
-  "settings.dependencies.tools.rtk": "CLI proxy ที่ลดการใช้โทเค็น LLM โดยบีบอัดเอาต์พุตเทอร์มินัลก่อนถึงหน้าต่างคอนเท็กซ์ AI",
   "settings.dependencies.tools.uv": "ตัวจัดการแพ็กเกจ Python สำหรับ MCP services และการติดตั้ง dependencies",
   "settings.dependencies.uninstall": "ถอนการติดตั้ง",
   "settings.dependencies.uninstallConfirmMessage": "แน่ใจหรือไม่ว่าต้องการถอนการติดตั้ง \"{{name}}\"? สำเนาแบ็กเอนด์ของ Cherry Studio จะถูกลบ",

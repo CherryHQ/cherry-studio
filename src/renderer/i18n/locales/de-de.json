@@ -5293,7 +5293,6 @@
   "settings.dependencies.tools.opencode": "Quelloffener KI-Programmieragent mit Unterstützung für über 75 Modelle und GitHub-Actions-Integration für automatisierte Workflows.",
   "settings.dependencies.tools.pi": "Werkzeugsatz für KI-Agenten mit Programmieragent-CLI, einheitlicher LLM-API, TUI/Weboberfläche und Slack-Bot.",
   "settings.dependencies.tools.rg": "Schnelle Textsuche (ripgrep), eine Alternative zu grep.",
-  "settings.dependencies.tools.rtk": "CLI-Proxy, der den LLM-Tokenverbrauch reduziert, indem er die Terminalausgabe vor der Übergabe an den KI-Kontext komprimiert.",
   "settings.dependencies.tools.uv": "Python-Paketmanager für MCP-Dienste und die Installation von Abhängigkeiten.",
   "settings.dependencies.uninstall": "Deinstallieren",
   "settings.dependencies.uninstallConfirmMessage": "Sind Sie sicher, dass Sie \"{{name}}\" deinstallieren möchten? Die Backend-Kopie von Cherry Studio wird gelöscht.",
