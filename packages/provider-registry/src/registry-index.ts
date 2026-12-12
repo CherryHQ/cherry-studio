@@ -4,21 +4,12 @@ import {
   colonVariantTagToHyphen,
   extractParameterSize,
   normalizeModelId,
-  normalizeVersionSeparators,
-  stripDateSnapshot
+  providerOfferCanonicalPriority
 } from './utils/normalize'
-
-function canonicalVariantPriority(override: ProviderModelOverride): number {
-  const { apiModelId, modelId } = override
-  if (!apiModelId || apiModelId === modelId) return 3
-  const apiName = normalizeVersionSeparators(apiModelId.slice(apiModelId.lastIndexOf('/') + 1).toLowerCase())
-  if (apiName === modelId) return 2
-  return stripDateSnapshot(apiName) === modelId ? 1 : 0
-}
 
 function prefersCanonicalOffer(candidate: ProviderModelOverride, current: ProviderModelOverride | undefined): boolean {
   if (!current) return true
-  const priority = canonicalVariantPriority(candidate) - canonicalVariantPriority(current)
+  const priority = providerOfferCanonicalPriority(candidate) - providerOfferCanonicalPriority(current)
   if (priority !== 0) return priority > 0
   return (candidate.apiModelId ?? candidate.modelId) < (current.apiModelId ?? current.modelId)
 }
@@ -72,7 +63,8 @@ export class ProviderModelIndex {
       if (pm.apiModelId) this.overrideByApiKey.set(`${pm.providerId}::${pm.apiModelId}`, pm)
 
       // Canonical fallback can reuse metadata from the standard CherryIN offer.
-      if (pm.providerId === 'cherryin' && pm.apiModelId && pm.pricing && canonicalVariantPriority(pm) < 2) continue
+      if (pm.providerId === 'cherryin' && pm.apiModelId && pm.pricing && providerOfferCanonicalPriority(pm) < 2)
+        continue
       const key = `${pm.providerId}::${pm.modelId}`
       if (prefersCanonicalOffer(pm, this.overrideByKey.get(key))) {
         this.overrideByKey.set(key, pm)

@@ -149,9 +149,15 @@ const fixedRates: [...Route, rates: Rates][] = [
     ['google-generate-content', 'openai-chat-completions', 'anthropic-messages'],
     [0.75, 3.75, 0.075]
   ],
-  ['google/gemini-4-argon', 'gemini-4-argon', ['google-generate-content'], [2, 10, 0.1]],
-  ['google/gemini-4-carbon', 'gemini-4-carbon', ['google-generate-content'], [2, 10, 0.1]],
-  ['google/gemini-4-hydrogen', 'gemini-4-hydrogen', ['google-generate-content'], [1.5, 7.5, 0.075]],
+  ['google/gemini-4-argon', 'gemini-4-argon', ['google-generate-content'], [4, 20, 0.2]],
+  ['google/gemini-4-carbon', 'gemini-4-carbon', ['google-generate-content', 'openai-chat-completions'], [4, 20, 0.2]],
+  [
+    'google/gemini-4-hydrogen',
+    'gemini-4-hydrogen',
+    ['google-generate-content', 'openai-chat-completions'],
+    [1.5, 7.5, 0.075]
+  ],
+  ['google/gemini-4-neon', 'gemini-4-neon', ['google-generate-content', 'openai-chat-completions'], [3, 15, 0.15]],
   ['minimax/minimax-m2.1', 'minimax-m2-1', ['anthropic-messages', 'openai-chat-completions'], [0.3, 1.2, 0.03]],
   ['minimax/minimax-m2.5', 'minimax-m2-5', ['openai-chat-completions'], [0.3, 1.2, 0.03]],
   [
@@ -173,6 +179,7 @@ const fixedRates: [...Route, rates: Rates][] = [
     ['anthropic-messages', 'openai-chat-completions'],
     [0.62, 2.48, 0.12000000000014]
   ],
+  ['minimax/minimax-m4', 'minimax-m4', ['openai-chat-completions'], [0.8, 3.1, 0.05]],
   ['moonshotai/kimi-k2.5', 'kimi-k2-5', ['anthropic-messages', 'openai-chat-completions'], [0.6, 3, 0.105]],
   [
     'moonshotai/kimi-k2.6',
@@ -187,32 +194,14 @@ const fixedRates: [...Route, rates: Rates][] = [
     [0.96, 3.97999999999968, 0.19000000000032]
   ],
   ['moonshotai/kimi-k3', 'kimi-k3', ['anthropic-messages', 'openai-chat-completions'], [3, 15, 0.3]],
-  ['openai/gpt-4.1', 'gpt-4-1', ['openai-chat-completions', 'anthropic-messages'], [2, 8, 0.5]],
   ['openai/gpt-4.1-mini', 'gpt-4-1-mini', ['openai-chat-completions', 'anthropic-messages'], [0.4, 1.6, 0.1]],
-  ['openai/gpt-4.1-nano', 'gpt-4-1-nano', ['openai-chat-completions', 'anthropic-messages'], [0.1, 0.4, 0.03]],
   ['openai/gpt-4o', 'gpt-4o', ['openai-chat-completions', 'anthropic-messages'], [2.5, 10, 1.25]],
-  [
-    'openai/gpt-4o-mini',
-    'gpt-4o-mini',
-    ['openai-chat-completions', 'anthropic-messages'],
-    [0.15, 0.6, 0.07999999999995]
-  ],
-  ['openai/gpt-5', 'gpt-5', ['openai-chat-completions', 'anthropic-messages'], [1.25, 10, 0.125]],
   ['openai/gpt-5-codex', 'gpt-5-codex', ['openai-responses'], [1.75, 14, 0.175]],
-  ['openai/gpt-5-mini', 'gpt-5-mini', ['openai-chat-completions', 'anthropic-messages'], [0.25, 2, 0.025]],
-  ['openai/gpt-5-pro', 'gpt-5-pro', ['openai-responses'], [15, 120, 1.5]],
-  ['openai/gpt-5.1', 'gpt-5-1', ['openai-responses', 'anthropic-messages'], [1.25, 10, 0.125]],
-  ['openai/gpt-5.1-codex', 'gpt-5-1-codex', ['openai-responses'], [1.25, 10]],
   ['openai/gpt-5.2', 'gpt-5-2', ['openai-responses', 'anthropic-messages'], [1.75, 14, 0.175]],
-  ['openai/gpt-5.2-codex', 'gpt-5-2-codex', ['openai-responses'], [1.75, 14]],
   ['openai/gpt-5.3-codex', 'gpt-5-3-codex', ['openai-responses'], [1.75, 14, 0.175]],
   ['openai/gpt-5.4', 'gpt-5-4', ['openai-responses', 'anthropic-messages'], [2.5, 15, 0.25]],
-  ['openai/gpt-5.4-pro', 'gpt-5-4-pro', ['openai-responses'], [60, 270]],
   ['openai/gpt-5.5', 'gpt-5-5', ['openai-responses', 'anthropic-messages'], [5, 30, 0.5]],
   ['openai/gpt-image-1', 'gpt-image-1', ['openai-image-generation'], [8, 30, 2]],
-  ['openai/o1', 'o1', ['openai-chat-completions', 'anthropic-messages'], [2, 8, 0.5]],
-  ['openai/o3', 'o3', ['openai-chat-completions', 'anthropic-messages'], [2, 8, 0.5]],
-  ['openai/o4-mini', 'o4-mini', ['openai-chat-completions', 'anthropic-messages'], [1.1, 4.4, 0.2799999999995]],
   ['qwen/qwen3-embedding-0.6b', 'qwen3-embedding-0-6b', ['openai-embeddings'], [0.00962, 0.00962]],
   ['qwen/qwen3-embedding-4b', 'qwen3-embedding-4b', ['openai-embeddings'], [0.01, 0.01, 0.002]],
   ['qwen/qwen3-embedding-8b', 'qwen3-embedding-8b', ['openai-embeddings'], [0.56, 0.56, 0.112]],
@@ -265,7 +254,8 @@ const fixedRates: [...Route, rates: Rates][] = [
   ['z-ai/glm-5', 'glm-5', ['openai-chat-completions', 'anthropic-messages'], [0.86, 3.1562, 0.215]],
   ['z-ai/glm-5.2', 'glm-5-2', ['anthropic-messages', 'openai-chat-completions'], [1.18, 4.13, 0.30000000000048]],
   ['z-ai/glm-5.3', 'glm-5-3', ['openai-chat-completions', 'anthropic-messages'], [1.18, 4.13, 0.30000000000048]],
-  ['z-ai/glm-5.3-flash', 'glm-5-3-flash', ['anthropic-messages', 'openai-chat-completions'], [0.15, 0.5, 0.03]]
+  ['z-ai/glm-5.3-flash', 'glm-5-3-flash', ['anthropic-messages', 'openai-chat-completions'], [0.15, 0.5, 0.03]],
+  ['z-ai/glm-5.4', 'glm-5-4', ['openai-chat-completions'], [8 / 7.3, 28 / 7.3, 2 / 7.3]]
 ]
 
 const tieredRates: [...Route, base: Rates, minimumInputTokens: number, upper: Rates][] = [
@@ -382,6 +372,14 @@ const tieredRates: [...Route, base: Rates, minimumInputTokens: number, upper: Ra
     [2, 7.5, 0.1, 2.5]
   ],
   [
+    'openai/gpt-6.3-astra',
+    'gpt-6-3-astra',
+    ['openai-responses', 'openai-chat-completions'],
+    [8, 40, 0.4, 10],
+    272_001,
+    [16, 60, 0.8, 20]
+  ],
+  [
     'openai/gpt-6.2-astra',
     'gpt-6-2-astra',
     ['openai-responses', 'openai-chat-completions'],
@@ -418,6 +416,7 @@ const tieredRates: [...Route, base: Rates, minimumInputTokens: number, upper: Ra
 
 // These routes use time, modality, or cache-duration pricing expressions.
 const nonFlatRateRoutes: Route[] = [
+  ['bytedance/seedream-5.5', 'seedream-5-5', ['openai-image-generation']],
   ['agent/deepseek-v4-flash', 'deepseek-v4-flash', ['openai-chat-completions', 'anthropic-messages']],
   ['agent/deepseek-v4-pro', 'deepseek-v4-pro', ['openai-chat-completions', 'anthropic-messages']],
   ['anthropic/claude-haiku-5.5', 'claude-haiku-5-5', ['anthropic-messages', 'openai-chat-completions']],
@@ -469,6 +468,11 @@ const nonFlatRateRoutes: Route[] = [
   [
     'google/gemini-nano-banana-2.1',
     'gemini-nano-banana-2-1',
+    ['google-generate-content', 'openai-chat-completions', 'anthropic-messages']
+  ],
+  [
+    'google/gemini-nano-banana-3',
+    'gemini-nano-banana-3',
     ['google-generate-content', 'openai-chat-completions', 'anthropic-messages']
   ],
   ['moonshotai/kimi-k3.1-pro', 'kimi-k3-1-pro', ['anthropic-messages', 'openai-chat-completions']],

@@ -87,6 +87,15 @@ export default defineProvider({
     }
   ],
   modelTemplates: [
+    {
+      modelId: 'recraft-v2',
+      limits: { contextWindow: 65_536 },
+      pricing: {
+        input: { currency: CURRENCY.USD, perMillionTokens: null },
+        output: { currency: CURRENCY.USD, perMillionTokens: null },
+        perImage: { currency: CURRENCY.USD, price: 0.022, unit: 'image' }
+      }
+    },
     // OpenRouter owns this moving router alias; DeepSeek does not publish it as
     // a model. Actual usage cost is authoritative, so omit a static alias price.
     { modelId: 'deepseek-v4-flash-latest', name: 'DeepSeek V4 Flash Latest', pricing: undefined },

@@ -5530,7 +5530,7 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.1
+          "perMillionTokens": 0.2
         },
         "cacheWrite": {
           "currency": "USD",
@@ -5538,24 +5538,24 @@
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 4
         },
         "inputTokenTiers": [],
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10
+          "perMillionTokens": 20
         }
       },
       "providerId": "cherryin"
     },
     {
       "apiModelId": "google/gemini-4-carbon",
-      "endpointTypes": ["google-generate-content"],
+      "endpointTypes": ["google-generate-content", "openai-chat-completions"],
       "modelId": "gemini-4-carbon",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.1
+          "perMillionTokens": 0.2
         },
         "cacheWrite": {
           "currency": "USD",
@@ -5563,19 +5563,19 @@
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 4
         },
         "inputTokenTiers": [],
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10
+          "perMillionTokens": 20
         }
       },
       "providerId": "cherryin"
     },
     {
       "apiModelId": "google/gemini-4-hydrogen",
-      "endpointTypes": ["google-generate-content"],
+      "endpointTypes": ["google-generate-content", "openai-chat-completions"],
       "modelId": "gemini-4-hydrogen",
       "pricing": {
         "cacheRead": {
@@ -5599,9 +5599,59 @@
       "providerId": "cherryin"
     },
     {
+      "apiModelId": "google/gemini-4-neon",
+      "endpointTypes": ["google-generate-content", "openai-chat-completions"],
+      "modelId": "gemini-4-neon",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 3
+        },
+        "inputTokenTiers": [],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 15
+        }
+      },
+      "providerId": "cherryin"
+    },
+    {
       "apiModelId": "google/gemini-nano-banana-2.1",
       "endpointTypes": ["google-generate-content", "openai-chat-completions", "anthropic-messages"],
       "modelId": "gemini-nano-banana-2-1",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "inputTokenTiers": [],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        }
+      },
+      "providerId": "cherryin"
+    },
+    {
+      "apiModelId": "google/gemini-nano-banana-3",
+      "endpointTypes": ["google-generate-content", "openai-chat-completions", "anthropic-messages"],
+      "modelId": "gemini-nano-banana-3",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
@@ -5864,13 +5914,13 @@
       "providerId": "cherryin"
     },
     {
-      "apiModelId": "openai/gpt-4.1",
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "modelId": "gpt-4-1",
+      "apiModelId": "z-ai/glm-5.4",
+      "endpointTypes": ["openai-chat-completions"],
+      "modelId": "glm-5-4",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.5
+          "perMillionTokens": 0.273972602739726
         },
         "cacheWrite": {
           "currency": "USD",
@@ -5878,12 +5928,12 @@
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 1.095890410958904
         },
         "inputTokenTiers": [],
         "output": {
           "currency": "USD",
-          "perMillionTokens": 8
+          "perMillionTokens": 3.8356164383561646
         }
       },
       "providerId": "cherryin"
@@ -5914,31 +5964,6 @@
       "providerId": "cherryin"
     },
     {
-      "apiModelId": "openai/gpt-4.1-nano",
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "modelId": "gpt-4-1-nano",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.03
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.1
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.4
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
       "apiModelId": "openai/gpt-4o",
       "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
       "modelId": "gpt-4o",
@@ -5964,139 +5989,6 @@
       "providerId": "cherryin"
     },
     {
-      "apiModelId": "openai/gpt-4o-mini",
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "modelId": "gpt-4o-mini",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.07999999999995
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.15
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 0.6
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/gpt-5",
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "modelId": "gpt-5",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.125
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.25
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 10
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/gpt-5.1",
-      "endpointTypes": ["openai-responses", "anthropic-messages"],
-      "modelId": "gpt-5-1",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.125
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.25
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 10
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/gpt-5.1-chat",
-      "capabilities": {
-        "add": ["function-call", "image-recognition", "file-input"]
-      },
-      "endpointTypes": ["openai-responses", "anthropic-messages"],
-      "inputModalities": ["text", "image"],
-      "limits": {
-        "contextWindow": 128000
-      },
-      "modelId": "gpt-5-1-chat",
-      "name": "GPT-5.1 Chat",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.125
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.25
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 10
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/gpt-5.1-codex",
-      "endpointTypes": ["openai-responses"],
-      "modelId": "gpt-5-1-codex",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.25
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 10
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
       "apiModelId": "openai/gpt-5.2",
       "endpointTypes": ["openai-responses", "anthropic-messages"],
       "modelId": "gpt-5-2",
@@ -6104,96 +5996,6 @@
         "cacheRead": {
           "currency": "USD",
           "perMillionTokens": 0.175
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.75
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 14
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/gpt-5.2-chat",
-      "capabilities": {
-        "add": ["function-call", "image-recognition", "file-input"]
-      },
-      "endpointTypes": ["openai-responses", "anthropic-messages"],
-      "inputModalities": ["text", "image"],
-      "limits": {
-        "contextWindow": 128000
-      },
-      "modelId": "gpt-5-2-chat",
-      "name": "GPT-5.2 Chat",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.75
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 14
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/gpt-5.2-codex",
-      "endpointTypes": ["openai-responses"],
-      "modelId": "gpt-5-2-codex",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.75
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 14
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/gpt-5.3-chat",
-      "capabilities": {
-        "add": ["function-call"]
-      },
-      "endpointTypes": ["openai-responses", "anthropic-messages"],
-      "limits": {
-        "contextWindow": 128000
-      },
-      "modelId": "gpt-5-3-chat",
-      "name": "GPT-5.3 Chat",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": null
         },
         "cacheWrite": {
           "currency": "USD",
@@ -6347,31 +6149,6 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 1.2
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/gpt-5.4-pro",
-      "endpointTypes": ["openai-responses"],
-      "modelId": "gpt-5-4-pro",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 60
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 270
         }
       },
       "providerId": "cherryin"
@@ -6537,39 +6314,6 @@
       "providerId": "cherryin"
     },
     {
-      "apiModelId": "openai/gpt-5-chat",
-      "capabilities": {
-        "add": ["function-call", "image-recognition", "file-input"]
-      },
-      "endpointTypes": ["openai-responses", "anthropic-messages"],
-      "inputModalities": ["text", "image"],
-      "limits": {
-        "contextWindow": 128000
-      },
-      "modelId": "gpt-5-chat",
-      "name": "GPT-5 Chat",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.75
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 14
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
       "apiModelId": "openai/gpt-5-codex",
       "endpointTypes": ["openai-responses"],
       "modelId": "gpt-5-codex",
@@ -6590,31 +6334,6 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 14
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/gpt-5-mini",
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "modelId": "gpt-5-mini",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.025
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 0.25
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 2
         }
       },
       "providerId": "cherryin"
@@ -6660,31 +6379,6 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 1.2
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/gpt-5-pro",
-      "endpointTypes": ["openai-responses"],
-      "modelId": "gpt-5-pro",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 1.5
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 15
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 120
         }
       },
       "providerId": "cherryin"
@@ -6865,6 +6559,51 @@
         "output": {
           "currency": "USD",
           "perMillionTokens": 11
+        }
+      },
+      "providerId": "cherryin"
+    },
+    {
+      "apiModelId": "openai/gpt-6.3-astra",
+      "endpointTypes": ["openai-responses", "openai-chat-completions"],
+      "modelId": "gpt-6-3-astra",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.4
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 10
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 8
+        },
+        "inputTokenTiers": [
+          {
+            "cacheRead": {
+              "currency": "USD",
+              "perMillionTokens": 0.8
+            },
+            "cacheWrite": {
+              "currency": "USD",
+              "perMillionTokens": 20
+            },
+            "input": {
+              "currency": "USD",
+              "perMillionTokens": 16
+            },
+            "minInputTokens": 272001,
+            "output": {
+              "currency": "USD",
+              "perMillionTokens": 60
+            }
+          }
+        ],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 40
         }
       },
       "providerId": "cherryin"
@@ -7999,13 +7738,13 @@
       "providerId": "cherryin"
     },
     {
-      "apiModelId": "openai/o1",
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "modelId": "o1",
+      "apiModelId": "minimax/minimax-m4",
+      "endpointTypes": ["openai-chat-completions"],
+      "modelId": "minimax-m4",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.5
+          "perMillionTokens": 0.05
         },
         "cacheWrite": {
           "currency": "USD",
@@ -8013,94 +7752,12 @@
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 2
+          "perMillionTokens": 0.8
         },
         "inputTokenTiers": [],
         "output": {
           "currency": "USD",
-          "perMillionTokens": 8
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/o1-mini",
-      "capabilities": {
-        "add": ["reasoning"]
-      },
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "limits": {
-        "contextWindow": 128000
-      },
-      "modelId": "o1-mini",
-      "name": "OpenAI o1-mini",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.28
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.1
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 4.4
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/o3",
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "modelId": "o3",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.5
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 2
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 8
-        }
-      },
-      "providerId": "cherryin"
-    },
-    {
-      "apiModelId": "openai/o4-mini",
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "modelId": "o4-mini",
-      "pricing": {
-        "cacheRead": {
-          "currency": "USD",
-          "perMillionTokens": 0.2799999999995
-        },
-        "cacheWrite": {
-          "currency": "USD",
-          "perMillionTokens": null
-        },
-        "input": {
-          "currency": "USD",
-          "perMillionTokens": 1.1
-        },
-        "inputTokenTiers": [],
-        "output": {
-          "currency": "USD",
-          "perMillionTokens": 4.4
+          "perMillionTokens": 3.1
         }
       },
       "providerId": "cherryin"
@@ -9393,6 +9050,31 @@
           "currency": "USD",
           "price": 0.027397260274,
           "unit": "image"
+        }
+      },
+      "providerId": "cherryin"
+    },
+    {
+      "apiModelId": "bytedance/seedream-5.5",
+      "endpointTypes": ["openai-image-generation"],
+      "modelId": "seedream-5-5",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "inputTokenTiers": [],
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
         }
       },
       "providerId": "cherryin"
@@ -34811,6 +34493,10 @@
     },
     {
       "apiModelId": "recursive/flint-v1.1:free",
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 235929
+      },
       "modelId": "flint-v1-1",
       "pricing": {
         "input": {
@@ -37920,6 +37606,10 @@
     },
     {
       "apiModelId": "z-ai/glm-5.4",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
       "modelId": "glm-5-4",
       "pricing": {
         "cacheRead": {
@@ -43354,6 +43044,10 @@
     },
     {
       "apiModelId": "minimax/minimax-m4",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 524288
+      },
       "modelId": "minimax-m4",
       "pricing": {
         "cacheRead": {
@@ -46384,6 +46078,10 @@
     },
     {
       "apiModelId": "qwen/qwen4-35b-a3b",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "qwen4-35b-a3b",
       "pricing": {
         "cacheRead": {
@@ -46422,6 +46120,10 @@
     },
     {
       "apiModelId": "qwen/qwen4-35b-a3b:tee",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "qwen4-35b-a3b",
       "pricing": {
         "cacheRead": {
@@ -46529,8 +46231,26 @@
         }
       },
       "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 65536
+      },
       "modelId": "recraft-v2",
       "outputModalities": ["image"],
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "perImage": {
+          "currency": "USD",
+          "price": 0.022,
+          "unit": "image"
+        }
+      },
       "providerId": "openrouter"
     },
     {
@@ -59450,5 +59170,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "993b638401996b47"
+  "version": "73b4dd755165e3b6"
 }

@@ -144,7 +144,6 @@ const qwen35Pricing: Record<string, ReturnType<typeof flatPricing>> = {
 }
 const chatEndpoints = ['openai-chat-completions', 'anthropic-messages'] as const
 const anthropicFirst = ['anthropic-messages', 'openai-chat-completions'] as const
-const responsesEndpoints = ['openai-responses', 'anthropic-messages'] as const
 
 const freeOffers = [
   {
@@ -263,14 +262,6 @@ const chatOffers = [
     }
   },
   {
-    apiModelId: 'openai/o1-mini',
-    name: 'OpenAI o1-mini',
-    limits: { contextWindow: 128_000 },
-    pricing: flatPricing(1.1, 4.4, 0.28),
-    endpointTypes: [...chatEndpoints],
-    capabilities: { add: ['reasoning'] }
-  },
-  {
     apiModelId: 'x-ai/grok-4.2-agents',
     name: 'Grok 4.2 Agents',
     endpointTypes: ['openai-chat-completions', 'openai-responses'],
@@ -288,22 +279,7 @@ const chatOffers = [
     pricing: flatPricing(0.3, 1.2, 0.03),
     limits: { contextWindow: 200_000 },
     endpointTypes: [...anthropicFirst]
-  },
-  ...['5', '5.1', '5.2', '5.3'].map(
-    (version): ProviderModelOffer => ({
-      apiModelId: `openai/gpt-${version}-chat`,
-      name: `GPT-${version} Chat`,
-      limits: { contextWindow: 128_000 },
-      pricing: version === '5.1' ? flatPricing(1.25, 10, 0.125) : flatPricing(1.75, 14),
-      endpointTypes: [...responsesEndpoints],
-      ...(version === '5.3'
-        ? { capabilities: { add: ['function-call'] } }
-        : {
-            inputModalities: ['text', 'image'],
-            capabilities: { add: ['function-call', 'image-recognition', 'file-input'] }
-          })
-    })
-  )
+  }
 ] satisfies ProviderModelOffer[]
 
 export default defineProvider({

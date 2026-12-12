@@ -148,26 +148,33 @@ function projectLegacyImageParams(schemaVersion, file, document, catalog) {
 }
 
 /** Prune until the frozen validator accepts, or `null` when a break is not droppable. */
-function downconvert(validateCatalogFile, file, document, schemaVersion, catalog) {
-  let dropped = projectLegacyImageParams(schemaVersion, file, document, catalog)
+function downconvert(validateCatalogFile, file, document, schemaVersion, catalog, canonicalPriority) {
+  let changed = projectLegacyImageParams(schemaVersion, file, document, catalog) > 0
   if (schemaVersion <= 4 && file === 'provider-models.json' && Array.isArray(document.overrides)) {
-    const originalCount = document.overrides.length
-    // Earlier desktop builds cannot apply CherryIN's Qwen4 Max chat reasoning contract.
-    document.overrides = document.overrides.filter(
-      (offer) => !(offer.providerId === 'cherryin' && offer.apiModelId === 'qwen/qwen4-max')
+    const groups = Map.groupBy(
+      document.overrides.filter((offer) => !(offer.providerId === 'cherryin' && offer.apiModelId === 'qwen/qwen4-max')),
+      (offer) => `${offer.providerId}::${offer.modelId}`
     )
-    dropped += originalCount - document.overrides.length
+    // Legacy indexes use the first row as the canonical offer. Without a standard CherryIN row, variant prices bleed into fallback.
+    const projected = [...groups.values()].flatMap((offers) => {
+      offers.sort((a, b) => canonicalPriority(b) - canonicalPriority(a))
+      if (offers[0].providerId !== 'cherryin' || canonicalPriority(offers[0]) >= 2) return offers
+      return offers.filter((offer) => !offer.pricing)
+    })
+    changed ||=
+      projected.length !== document.overrides.length || projected.some((offer, i) => offer !== document.overrides[i])
+    document.overrides = projected
   }
   for (;;) {
     try {
       validateCatalogFile(file, document)
-      return { document, dropped }
+      return { document, changed }
     } catch (error) {
       const issues = error && typeof error === 'object' ? error.issues : null
       if (!Array.isArray(issues) || issues.length === 0) return null
       const pruned = dropIssuePaths(document, issues.map((issue) => issue.path).sort(comparePathsDescending))
       if (pruned === 0) return null
-      dropped += pruned
+      changed = true
     }
   }
 }
@@ -191,6 +198,7 @@ async function publishRegistryCatalog({
   revision
 }) {
   const { stampAndSerialize } = await import('../packages/provider-registry/scripts/catalogSerialization.mjs')
+  const { providerOfferCanonicalPriority } = await import('../packages/provider-registry/src/utils/normalize.ts')
   const published = []
   const originals = Object.fromEntries(
     CATALOG_FILES.map((file) => [file, fs.readFileSync(path.join(sourceDirectory, file))])
@@ -214,13 +222,20 @@ async function publishRegistryCatalog({
         contents[file] = original
         continue
       }
-      const result = downconvert(validateCatalogFile, file, JSON.parse(original), version, catalog)
+      const result = downconvert(
+        validateCatalogFile,
+        file,
+        JSON.parse(original),
+        version,
+        catalog,
+        providerOfferCanonicalPriority
+      )
       if (!result) {
         console.error(`v${version}: ${file} has a break that cannot be dropped, leaving the dir untouched`)
         break
       }
       // Re-serialize only what actually changed, so an untouched file stays byte-identical.
-      if (result.dropped === 0) {
+      if (!result.changed) {
         contents[file] = original
       } else {
         delete result.document.version

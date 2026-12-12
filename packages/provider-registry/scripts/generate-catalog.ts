@@ -555,9 +555,9 @@ function buildProviderModels(
   baseIds: Set<string>,
   previousOffers?: ProviderModelIndex
 ): { overrides: any[] } {
-  const openRouterStandaloneIds = new Set(
-    PROVIDERS.find((provider) => provider.id === 'openrouter')?.standaloneModelIds?.map(canonOf) ?? []
-  )
+  const openRouter = PROVIDERS.find((provider) => provider.id === 'openrouter')
+  const openRouterStandaloneIds = new Set(openRouter?.standaloneModelIds?.map(canonOf) ?? [])
+  const openRouterTemplateIds = new Set(openRouter?.modelTemplates?.map(({ modelId }) => modelId) ?? [])
   const seen = new Set<string>()
   const rows: any[] = []
   const variantsKey = (o: any): string => (o.modelVariants ?? []).slice().sort().join(',')
@@ -652,7 +652,7 @@ function buildProviderModels(
       rows.find((row) => row.providerId === 'openrouter' && row.apiModelId === model.id) ??
       rows.find(
         (row) =>
-          !baseIds.has(modelId) &&
+          (!baseIds.has(modelId) || openRouterTemplateIds.has(modelId)) &&
           row.providerId === 'openrouter' &&
           row.modelId === modelId &&
           row.apiModelId === undefined
