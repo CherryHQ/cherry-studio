@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, type UIMessage } from 'ai'
 
 import { withUserDenialFeedback } from '@shared/ai/toolDenialFeedback'
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import { isSignedGeminiWhitespace } from './geminiTextSignature'
 import { ALL_MEDIA, type MediaCapabilities, routeToolResultMedia, stripUnsupportedMedia } from './messageCapabilities'
@@ -340,6 +341,49 @@ export function renderEditedReasoningAsThinkText<T extends UIMessage>(messages: 
 }
 
 /**
+ * Strip `data:` URL prefixes from model-message media payloads.
+ *
+ * `convertToModelMessages` copies the `FileUIPart.url` verbatim into
+ * `ModelMessage` file `data`. Cherry materializes native attachments as
+ * `data:<mime>;base64,<payload>` URLs, so without this step the OpenAI /
+ * DeepSeek / Zhipu chat adapters — which build
+ * `data:<mime>;base64,${convertToBase64(part.data)}` and return strings
+ * as-is — would emit a double-prefixed `image_url` (`data:...;base64,data:...`),
+ * which strict vision endpoints reject or ignore (#19254). Bare base64 lets
+ * the adapter prefix exactly once; tool-result `image` parts already carry
+ * bare base64 and are left untouched.
+ */
+export function normalizeModelMessageFileData(messages: ModelMessage[]): ModelMessage[] {
+  let changed = false
+  const out = messages.map((message) => {
+    if (!Array.isArray((message as { content?: unknown }).content)) return message
+    const content = (message.content as Array<Record<string, unknown>>).map((part) => {
+      if (part?.type === 'file' && typeof part.data === 'string' && part.data.startsWith('data:')) {
+        const parsed = parseDataUrl(part.data)
+        if (parsed?.isBase64) {
+          changed = true
+          return { ...part, data: parsed.data }
+        }
+        return part
+      }
+      if (part?.type === 'image' && typeof part.image === 'string' && part.image.startsWith('data:')) {
+        const parsed = parseDataUrl(part.image)
+        if (parsed?.isBase64) {
+          changed = true
+          return { ...part, image: parsed.data }
+        }
+        return part
+      }
+      return part
+    })
+    if (content.every((part, index) => part === (message.content as unknown[])[index])) return message
+    changed = true
+    return { ...message, content } as ModelMessage
+  })
+  return changed ? out : messages
+}
+
+/**
  * The message-shaping pipeline `Agent.stream` runs on its conversion input
  * (`originalMessages` stays un-shaped upstream, so none of this leaks to the UI):
  *
@@ -350,6 +394,8 @@ export function renderEditedReasoningAsThinkText<T extends UIMessage>(messages: 
  * restore inferable legacy step boundaries →
  * rewrite renderer-edited signed reasoning as `<think>` text →
  * convert, dropping incomplete tool calls that would otherwise dangle without a result →
+ * strip `data:` prefixes from file/image payloads so OpenAI-compatible wires
+ * prefix exactly once (#19254) →
  * gate media inside tool-result outputs by `toolResultCaps` (wire-aware, see
  * `resolveToolResultMediaCapabilities`; defaults to `caps`) → merge adjacent same-role turns
  * left by drops → placeholder any turn that still converted to empty content. See #16195.
@@ -390,6 +436,8 @@ export async function toModelMessages(
     ignoreIncompleteToolCalls: true,
     tools
   })
-  const gated = routeToolResultMedia(model, caps ?? ALL_MEDIA, toolResultCaps ?? caps ?? ALL_MEDIA)
+  // Strip `data:` prefixes so OpenAI-compatible adapters prefix exactly once (#19254).
+  const normalized = normalizeModelMessageFileData(model)
+  const gated = routeToolResultMedia(normalized, caps ?? ALL_MEDIA, toolResultCaps ?? caps ?? ALL_MEDIA)
   return ensureNonEmptyAssistantContent(coalesceConsecutiveSameRole(gated))
 }
