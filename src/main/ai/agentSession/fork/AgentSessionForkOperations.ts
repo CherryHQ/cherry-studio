@@ -297,6 +297,16 @@ export class AgentSessionForkOperations {
     ]
     const source = agentSessionForkService.read(sourceSessionId, messageId, excludedIds)
     const groups = groupNativeHistory(source.messages, source.contexts, driver)
+    // A stale-resume reset reclaims the failed conversation's context while
+    // its checkpoint anchor survives. `groupNativeHistory` skips those rows,
+    // so an entirely cleared prefix yields zero groups: that is missing native
+    // history, not an empty fork — reject explicitly. Likewise, the selected
+    // checkpoint must have native coverage.
+    const anchoredRows = source.messages.filter((row) => RuntimeForkAnchorSchema.safeParse(row.forkAnchor).success)
+    if (anchoredRows.length > 0 && groups.length === 0) throw new AgentSessionForkError('unsupported_checkpoint')
+    const selectedAnchor = RuntimeForkAnchorSchema.safeParse(selected.forkAnchor)
+    if (selectedAnchor.success && !groups.some((group) => group.rows.some((row) => row.id === selected.id)))
+      throw new AgentSessionForkError('unsupported_checkpoint')
     const resources: AgentSessionForkResources = {
       version: 1,
       operationId,

@@ -508,6 +508,7 @@ function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEn
   delete result.nativePlaced
   delete result.locallyHandled
   delete result.stagedFollowup
+  delete (result as { staleResumeReset?: boolean }).staleResumeReset
   return result
 }
 
@@ -1742,6 +1743,92 @@ export class AgentSessionMessageService {
       : undefined
   }
 
+  /**
+   * Native-only read for stale scoping: in the thread-ownership model the
+   * native identity lives in `agent_session_context.nativeThreadId`, so this
+   * is an alias for `getNativeSessionId` (no separate `data.nativeSessionId`
+   * column to conflate with a resume token).
+   */
+  getPersistedNativeSessionId(sessionId: string, messageId?: string): string | undefined {
+    return this.getNativeSessionId(sessionId, messageId)
+  }
+
+  /**
+   * Persist a branch-specific stale-resume reset boundary on the failed branch
+   * head (`No conversation found with session ID`, #23421). Identity readers
+   * (`getLastRuntimeResumeToken`, `getNativeSessionId`, plus
+   * `resolveBranchContextTx`) stop at the last boundary, so the failed branch
+   * reconnects fresh instead of falling back to a healthy ancestor, while
+   * sibling branches (whose paths exclude this row) are untouched.
+   */
+  markStaleResumeResetBoundary(sessionId: string, messageId: string): void {
+    if (!messageId) {
+      logger.warn('markStaleResumeResetBoundary called with no message id — no-op', { sessionId })
+      return
+    }
+    application.get('DbService').withWriteTx((tx) => {
+      tx.update(sessionMessagesTable)
+        .set({
+          data: sql`json_set(${sessionMessagesTable.data}, '$.staleResumeReset', 1)`
+        })
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, messageId)))
+        .run()
+    })
+  }
+
+  /**
+   * Drop persisted native bindings for the failed conversation only, scoped to
+   * the stale token value so healthy siblings keep theirs. In the
+   * thread-ownership model resume and native identities both live in
+   * `agent_session_context.nativeThreadId`; reclaim matching contexts so the
+   * next turn connects fresh and the orphan sweep drops the dead id.
+   */
+  clearRuntimeResumeTokens(sessionId: string, staleToken: string | readonly string[]): void {
+    const tokens = [
+      ...new Set((Array.isArray(staleToken) ? staleToken : staleToken ? [staleToken] : []).filter(Boolean))
+    ]
+    if (tokens.length === 0) {
+      logger.warn('clearRuntimeResumeTokens called with no ids — no-op', { sessionId })
+      return
+    }
+    application.get('DbService').withWriteTx((tx) => {
+      tx.update(agentSessionContextTable)
+        .set({
+          nativeThreadId: null,
+          status: 'reclaimable',
+          handoffStatus: 'none',
+          handoffCutoffMessageId: null,
+          updatedAt: Date.now()
+        })
+        .where(
+          and(
+            eq(agentSessionContextTable.sessionId, sessionId),
+            tokens.length === 1
+              ? eq(agentSessionContextTable.nativeThreadId, tokens[0])
+              : inArray(agentSessionContextTable.nativeThreadId, tokens)
+          )
+        )
+        .run()
+    })
+  }
+
+  /**
+   * Drop persisted native bindings for the failed conversation only (alias for
+   * `clearRuntimeResumeTokens` in the thread-ownership model — both read
+   * `nativeThreadId`). Kept as a separate entry point so callers scoping by
+   * native id need no model knowledge.
+   */
+  clearNativeSessionIds(sessionId: string, staleNativeId: string | readonly string[]): void {
+    const ids = [
+      ...new Set((Array.isArray(staleNativeId) ? staleNativeId : staleNativeId ? [staleNativeId] : []).filter(Boolean))
+    ]
+    if (ids.length === 0) {
+      logger.warn('clearNativeSessionIds called with no ids — no-op', { sessionId })
+      return
+    }
+    this.clearRuntimeResumeTokens(sessionId, ids)
+  }
+
   /** Main-only native fork read. API callers must never receive these raw rows. */
   readForkPrefixTx(
     tx: DbOrTx,
@@ -2745,6 +2832,12 @@ export class AgentSessionMessageService {
       delete mergedData.localSessionCost
       if (existing.data.localSessionCost) mergedData.localSessionCost = existing.data.localSessionCost
       if (existing.data.deliveryReplyAnchor) mergedData.deliveryReplyAnchor = existing.data.deliveryReplyAnchor
+      // Main-owned stale-reset boundary: `publicMessageData` strips it from
+      // caller input, so re-apply the stored marker. Otherwise a valid parts
+      // PATCH would drop the boundary and re-expose ancestor fallback.
+      // Never accept caller-authored markers.
+      if ((existing.data as { staleResumeReset?: boolean }).staleResumeReset)
+        (mergedData as { staleResumeReset?: boolean }).staleResumeReset = true
       this.invalidateForkPrefixTx(tx, sessionId, messageId)
       const incomingBody = MessagePartBody.fromFreshParts(mergedData.parts ?? [])
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
@@ -2880,8 +2973,8 @@ export class AgentSessionMessageService {
   /**
    * Boot reconcile of crash-orphaned `pending` rows: resolve each row to `error` (with the
    * caller's terminalized `data`) and discard only legacy resume tokens, atomically.
-   * A crashed turn leaves the external CLI session in an untrusted state — resuming it can replay
-   * a runaway execution (#18281) — so the next connection must start without a token.
+   * A crashed turn leaves the external CLI session in an untrusted state ΓÇö resuming it can replay
+   * a runaway execution (#18281) ΓÇö so the next connection must start without a token.
    */
   resolveCrashOrphanedMessages(
     messages: Array<{ id: string; data: AgentSessionMessageEntity['data'] }>,
@@ -3136,7 +3229,7 @@ export class AgentSessionMessageService {
   }
 
   /**
-   * Every native thread identity still claimed by a non-reclaimable context —
+   * Every native thread identity still claimed by a non-reclaimable context ΓÇö
    * the keep-set for the agent orphan sweep (zero reads of message.runtime_resume_token).
    * Trashed sessions retain `active`/`pending` contexts until purge cascade-deletes them,
    * while superseded cross-harness contexts transition to `reclaimable` so autoGC can reclaim them.
@@ -3199,7 +3292,7 @@ export class AgentSessionMessageService {
     return tokensBySession
   }
 
-  // ── Persistence methods ──────────────────────────────────────────
+  // ΓöÇΓöÇ Persistence methods ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
   private assertActiveSession(db: DbOrTx, sessionId: string): void {
     const [session] = db
@@ -3272,6 +3365,8 @@ export class AgentSessionMessageService {
       if (existingRow.data.nativePlaced) data.nativePlaced = true
       if (existingRow.data.locallyHandled) data.locallyHandled = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
+      if ((existingRow.data as { staleResumeReset?: boolean }).staleResumeReset)
+        (data as { staleResumeReset?: boolean }).staleResumeReset = true
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,
         messageId,
@@ -4581,7 +4676,7 @@ export class AgentSessionMessageService {
 
   /**
    * Terminalize a persisted approval card whose live request went away without a user decision. The
-   * row keeps its status and role — it is a settled interaction record, not a live turn — and only
+   * row keeps its status and role ΓÇö it is a settled interaction record, not a live turn ΓÇö and only
    * the parked part becomes terminal, so the card stops reading as answerable.
    *
    * Returns `false` when nothing is parked on that approval: already answered, or already retired.
