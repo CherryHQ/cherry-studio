@@ -30,7 +30,9 @@ const mocks = vi.hoisted(() => {
   return {
     renameNote: undefined as RenameNote | undefined,
     deleteNode: undefined as ((nodeId: string) => Promise<void>) | undefined,
-    moveNote: undefined as ((source: string, target: string, position: 'inside') => Promise<void>) | undefined,
+    moveNote: undefined as
+      | ((source: string, target: string, position: 'before' | 'after' | 'inside') => Promise<void>)
+      | undefined,
     finishMutation: vi.fn(),
     prepareMutation: vi.fn(),
     renameEntry: vi.fn(),
