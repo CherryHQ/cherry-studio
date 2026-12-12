@@ -70,6 +70,7 @@ const providerKeyMap = {
   perplexity: 'provider.perplexity',
   ph8: 'provider.ph8',
   ppio: 'provider.ppio',
+  prismgrid: 'provider.prismgrid',
   qiniu: 'provider.qiniu',
   qwencloud: 'provider.qwencloud',
   qwenlm: 'provider.qwenlm',

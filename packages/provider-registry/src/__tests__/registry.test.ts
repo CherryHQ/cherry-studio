@@ -49,6 +49,34 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships PrismGrid as a New API gateway with chat, responses, Anthropic and Gemini endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('prismgrid')
+
+    expect(provider).toMatchObject({
+      name: 'PrismGrid',
+      availableInEditions: ['global', 'cn'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'newapi',
+          baseUrl: 'https://prismgridapi.com',
+          reasoningFormat: { type: 'openai-chat' }
+        },
+        'openai-responses': { adapterFamily: 'newapi' },
+        'anthropic-messages': { adapterFamily: 'newapi' },
+        'google-generate-content': { adapterFamily: 'newapi' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://prismgridapi.com/sign-up?aff=PcPv&ref=cherry-studio',
+          docs: 'https://prismgridapi.com/docs',
+          models: 'https://prismgridapi.com/pricing',
+          official: 'https://prismgridapi.com'
+        }
+      }
+    })
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 

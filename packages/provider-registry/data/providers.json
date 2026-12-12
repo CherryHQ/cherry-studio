@@ -2999,7 +2999,40 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "PrismGrid - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "newapi"
+        },
+        "google-generate-content": {
+          "adapterFamily": "newapi"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "newapi",
+          "baseUrl": "https://prismgridapi.com",
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "newapi"
+        }
+      },
+      "id": "prismgrid",
+      "metadata": {
+        "website": {
+          "apiKey": "https://prismgridapi.com/sign-up?aff=PcPv&ref=cherry-studio",
+          "docs": "https://prismgridapi.com/docs",
+          "models": "https://prismgridapi.com/pricing",
+          "official": "https://prismgridapi.com"
+        }
+      },
+      "name": "PrismGrid"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "1881960cd22981b2"
 }
