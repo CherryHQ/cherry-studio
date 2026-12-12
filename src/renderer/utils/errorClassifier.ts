@@ -2,7 +2,12 @@ import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
-import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+import {
+  classifyErrorCategory,
+  type ErrorCategory,
+  isErrorCategory,
+  getToolArgumentParseDiagnostic
+} from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
 
@@ -240,7 +245,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const providerSuffix = providerId ? `?id=${encodeURIComponent(providerId)}` : ''
   const classify = (category: ErrorCategory): ErrorClassification => ({
     category,
-    i18nKey: `error.diagnosis.${category}`,
+    i18nKey:
+      category === 'parse' &&
+      error &&
+      getErrorHttpStatus(error) === undefined &&
+      getToolArgumentParseDiagnostic(error.message ?? '')
+        ? 'error.diagnosis.tool_arguments'
+        : `error.diagnosis.${category}`,
     navTarget: navTargetFor(category, providerSuffix)
   })
 

@@ -1775,6 +1775,7 @@
   "error.diagnosis.region": "Servizio non disponibile nella tua area geografica. Configura un proxy o passa a un fornitore disponibile nella tua area",
   "error.diagnosis.server": "Errore del server, riprova più tardi",
   "error.diagnosis.stream": "Risposta interrotta, verifica la stabilità della rete o riprova",
+  "error.diagnosis.tool_arguments": "Impossibile analizzare gli argomenti dello strumento",
   "error.diagnosis.unknown": "Si è verificato un errore",
   "error.diagnosis.view_details": "Visualizza dettagli",
   "error.diagnostic_report.action": "Segnala un problema",

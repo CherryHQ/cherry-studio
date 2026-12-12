@@ -263,6 +263,29 @@ describe('ErrorBlock', () => {
     }
   )
 
+  it.each(['en-US', 'zh-CN'] as const)(
+    'shows malformed codemode arguments without model-switch advice (%s)',
+    (language) => {
+      const catalog = language === 'en-US' ? enUS : zhCN
+      const detail = 'Invalid input for tool codemode: JSON parsing failed: Text: {"code":"console.log(123'
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{ name: 'Error', message: detail, stack: null, streamStage: 'response-stream' }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByText(catalog['error.diagnosis.tool_arguments'])).toBeInTheDocument()
+      expect(screen.getByText('Invalid input for tool codemode: JSON parsing failed')).toBeInTheDocument()
+      expect(screen.queryByText(/console\.log/)).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.parse'])).not.toBeInTheDocument()
+    }
+  )
+
   it('renders Groq entitlement copy and opens its provider settings', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()

@@ -1775,6 +1775,7 @@
   "error.diagnosis.region": "Servicio no disponible en su región. Configure un proxy o cambie a un proveedor disponible en su zona",
   "error.diagnosis.server": "Error del servidor, intenta de nuevo más tarde",
   "error.diagnosis.stream": "Respuesta interrumpida, verifica la estabilidad de la red o intenta nuevamente",
+  "error.diagnosis.tool_arguments": "No se pudieron analizar los argumentos de la herramienta",
   "error.diagnosis.unknown": "Se ha producido un error",
   "error.diagnosis.view_details": "Ver detalles",
   "error.diagnostic_report.action": "Informar de un problema",
