@@ -74,6 +74,7 @@ import {
   OllamaTagsResponseSchema,
   OmlxModelStatusResponseSchema,
   OpenAIModelsResponseSchema,
+  ModelRushModelsResponseSchema,
   OVMSConfigResponseSchema,
   PoeModelsResponseSchema,
   TogetherModelsResponseSchema,
@@ -704,6 +705,29 @@ const tokenDanceFetcher: ModelFetcher = {
   }
 }
 
+const modelRushFetcher: ModelFetcher = {
+  match: (p) => p.presetProviderId === SystemProviderIds.modelrush,
+  fetch: async (provider, signal) => {
+    const response = await getFromApi({
+      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      headers: defaultHeaders(provider),
+      responseSchema: ModelRushModelsResponseSchema,
+      abortSignal: signal
+    })
+    warnSkippedOpenAIModelEntries(provider.id, response)
+
+    return listing(
+      dedup(response.data, (m) => m.id)
+        .filter((m) => {
+          if (m.gateway_status !== 'live') return false
+          if (!m.api_types?.includes('chat-completions')) return false
+          return true
+        })
+        .map((m) => toModel(m.id, provider, { name: m.name || m.id, ownedBy: m.owned_by }))
+    )
+  }
+}
+
 // These Jev IDs use the Decisions API, not chat (#20806). Jev Router supports chat,
 // so exclude only known decision-only IDs rather than the entire Jev name family.
 const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
@@ -1320,6 +1344,7 @@ const fetchers: ModelFetcher[] = [
   togetherFetcher,
   newApiFetcher,
   tokenDanceFetcher,
+  modelRushFetcher,
   openRouterFetcher,
   ppioFetcher,
   gatewayFetcher,

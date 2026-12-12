@@ -52,9 +52,19 @@ beforeEach(() => {
   MockUseCacheUtils.resetMocks()
   mockPreferenceState.set('feature.code_cli.configs', {})
   mockPreferenceState.set('chat.default_model_id', null)
-  const providers = [
+  const providers: Array<{
+    id: string
+    presetProviderId?: string
+    name: string
+    isEnabled: boolean
+    authType: string
+    authOptional: boolean
+    apiKeys: never[]
+    endpointConfigs: Record<string, { baseUrl: string }>
+  }> = [
     {
       id: 'deepseek',
+      presetProviderId: 'deepseek',
       name: 'DeepSeek',
       isEnabled: true,
       authType: 'api-key',
@@ -66,7 +76,7 @@ beforeEach(() => {
       }
     }
   ]
-  providers.push({ ...providers[0], id: 'team-gateway', name: 'Team Gateway' })
+  providers.push({ ...providers[0], id: 'team-gateway', name: 'Team Gateway', presetProviderId: undefined })
   const models = [
     model,
     {

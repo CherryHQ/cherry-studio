@@ -27,6 +27,7 @@ import {
   ScrollArea,
   Separator
 } from '@cherrystudio/ui'
+import { resolveProviderIconRef } from '@cherrystudio/ui/icons'
 import { loggerService } from '@logger'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import ProviderLogoPicker from '@renderer/components/ProviderLogoPicker'
@@ -527,6 +528,7 @@ export default function ProviderEditorDrawer({
       initialLogo={initialLogo}
       logoPickerOpen={logoPickerOpen}
       editingProviderId={editingProvider?.id}
+      editingProviderPresetId={editingProvider?.presetProviderId}
       avatarBackgroundColor={avatarBackgroundColor}
       avatarForegroundColor={avatarForegroundColor}
       onUpload={(event) => handleUploadChange(event)}
@@ -854,7 +856,7 @@ function PresetInstancePicker({
         return {
           value: source.id,
           label,
-          icon: <ProviderAvatar provider={{ id: presetId, name: label }} size={20} />,
+          icon: <ProviderAvatar provider={{ id: presetId, name: label, presetProviderId: presetId }} size={20} />,
           source
         }
       }),
@@ -902,7 +904,16 @@ function DuplicateHeader({ source }: { source: Provider }) {
   const label = presetId ? t(getProviderLabelKey(presetId)) : source.name
   return (
     <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-muted/40 px-3 py-2">
-      <ProviderAvatar provider={{ id: presetId ?? source.id, name: label }} size={18} />
+      <ProviderAvatar
+        provider={{
+          id: presetId ?? source.id,
+          name: label,
+          presetProviderId: presetId ?? source.presetProviderId,
+          logo: source.logo,
+          logoSrc: source.logoSrc
+        }}
+        size={18}
+      />
       <span className="truncate text-sm text-foreground">{label}</span>
     </div>
   )
@@ -915,6 +926,7 @@ interface AvatarSectionProps {
   initialLogo?: string
   logoPickerOpen: boolean
   editingProviderId?: string
+  editingProviderPresetId?: string
   avatarBackgroundColor?: string
   avatarForegroundColor?: string
   onUpload: (event: ChangeEvent<HTMLInputElement>) => void
@@ -930,6 +942,7 @@ function AvatarSection({
   initialLogo,
   logoPickerOpen,
   editingProviderId,
+  editingProviderPresetId,
   avatarBackgroundColor,
   avatarForegroundColor,
   onUpload,
@@ -938,6 +951,21 @@ function AvatarSection({
   onLogoPickerOpenChange
 }: AvatarSectionProps) {
   const { t } = useTranslation()
+  // Mirror ProviderAvatar preset-identity fallback: unlinked rows
+  // (`presetProviderId == null`) never resolve the bundled icon via the raw
+  // id. After a logo reset (`logo == null`) an unlinked custom `modelrush`
+  // row must preview its initial, not the new preset brand — same as the
+  // Settings list. Linked rows prefer their own icon and fall back to the
+  // persisted preset id for derived instances.
+  const previewProviderId = (() => {
+    if (!editingProviderId) return 'provider-editor-preview'
+    if (logo) return editingProviderId
+    if (editingProviderPresetId) {
+      if (resolveProviderIconRef(editingProviderId)) return editingProviderId
+      return editingProviderPresetId
+    }
+    return `custom:${editingProviderId}`
+  })()
   return (
     <div className="flex flex-col items-center gap-3">
       <div
@@ -948,7 +976,7 @@ function AvatarSection({
             : undefined
         }>
         <ProviderAvatarPrimitive
-          providerId={editingProviderId ?? 'provider-editor-preview'}
+          providerId={previewProviderId}
           providerName={name || 'Provider'}
           logo={logo ?? undefined}
           size={76}
