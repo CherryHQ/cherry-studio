@@ -50,6 +50,8 @@ export default defineProvider({
     {
       modelId: 'gpt-6-3-astra',
       apiModelId: 'gpt-6.3-astra',
+      capabilities: { remove: ['audio-recognition', 'video-recognition'] },
+      inputModalities: ['text', 'image'],
       supportsFastMode: true,
       limits: { contextWindow: 272000, maxInputTokens: 144000 },
       endpointTypes: ['openai-responses'],

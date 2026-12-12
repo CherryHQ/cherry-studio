@@ -14689,6 +14689,29 @@
       "providerId": "gateway"
     },
     {
+      "apiModelId": "openai/gpt-6.3-astra",
+      "modelId": "gpt-6-3-astra",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.4
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 10
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 40
+        }
+      },
+      "providerId": "gateway"
+    },
+    {
       "apiModelId": "openai/gpt-6-astra",
       "modelId": "gpt-6-astra",
       "pricing": {
@@ -23428,7 +23451,11 @@
     },
     {
       "apiModelId": "gpt-6.3-astra",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition"]
+      },
       "endpointTypes": ["openai-responses"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 272000,
         "maxInputTokens": 144000
@@ -30507,6 +30534,24 @@
     {
       "apiModelId": "openai/gpt-6.3-astra",
       "modelId": "gpt-6-3-astra",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.4
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 10
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 8
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 40
+        }
+      },
       "providerId": "openrouter",
       "reasoningContracts": {
         "openai-chat-completions": {
@@ -47180,5 +47225,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "29fd0c35791223fe"
+  "version": "dd6da47c20943fff"
 }

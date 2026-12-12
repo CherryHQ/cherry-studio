@@ -8,6 +8,21 @@ import { resolveNativeFileSupport } from '../nativeFileSupport'
 
 describe('resolveNativeFileSupport', () => {
   it.each([
+    ['openai', 'openai', 'gpt-6.3-astra', true],
+    ['custom', 'openai', 'gpt-6.3-astra', true],
+    ['openai-codex', 'openai', 'gpt-6.3-astra', false],
+    ['openai', 'openai', 'gpt-6.2-astra', false],
+    ['openai', 'openai-chat', 'gpt-6.3-astra', false]
+  ] as const)('gates Astra media for %s via %s (%s)', (providerId, runtimeProviderId, apiModelId, supported) => {
+    const result = resolveNativeFileSupport(
+      makeProvider({ id: providerId }),
+      makeModel({ apiModelId, inputModalities: ['text', 'audio', 'video'] }),
+      { aiSdkProviderId: 'openai', runtimeProviderId, endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES }
+    )
+    expect(result).toMatchObject({ audio: supported, video: supported })
+  })
+
+  it.each([
     ['openai', ENDPOINT_TYPE.OPENAI_RESPONSES, false, false],
     ['anthropic', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, false, false],
     ['bedrock', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, false, false],

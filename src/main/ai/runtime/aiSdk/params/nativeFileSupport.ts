@@ -38,6 +38,16 @@ export interface NativeFileRouting {
   readonly runtimeProviderId: AppProviderId
 }
 
+export function supportsOpenAIResponsesMedia(provider: Provider, model: Model, routing: NativeFileRouting): boolean {
+  return (
+    routing.runtimeProviderId === 'openai' &&
+    routing.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES &&
+    model.apiModelId === 'gpt-6.3-astra' &&
+    provider.id !== 'openai-codex' &&
+    provider.presetProviderId !== 'openai-codex'
+  )
+}
+
 /**
  * First-party protocols that accept native file user-message input.
  *
@@ -154,7 +164,9 @@ export function resolveNativeFileSupport(
   model: Model,
   routing: NativeFileRouting
 ): NativeFileSupport {
-  const mediaSupport = resolveNativeAudioVideoSupport(routing.runtimeProviderId, routing.endpointType)
+  const mediaSupport = supportsOpenAIResponsesMedia(provider, model, routing)
+    ? { audio: true, video: true }
+    : resolveNativeAudioVideoSupport(routing.runtimeProviderId, routing.endpointType)
   return {
     image: isVisionModel(model),
     pdf: supportsNativePdf(provider, model, routing.aiSdkProviderId),
