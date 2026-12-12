@@ -144,12 +144,10 @@ describe('ImportPopup', () => {
 })
 
 // A successful import must refresh already mounted lists without reloading the window.
-it('shows imported assistants and conversations after completion', async () => {
+it('shows imported agents and conversations after completion', async () => {
   let imported = false
   MockDataApiService.dataApiService.get.mockImplementation(async (path) => ({
-    items: imported
-      ? [{ id: 'imported', name: path === '/assistants' ? 'ChatGPT Import' : 'Imported conversation' }]
-      : [],
+    items: imported ? [{ id: 'imported', name: path === '/agents' ? 'ChatGPT Import' : 'Imported conversation' }] : [],
     total: imported ? 1 : 0
   }))
   mocks.openFile.mockResolvedValueOnce({ content: '[]' })
@@ -158,18 +156,16 @@ it('shows imported assistants and conversations after completion', async () => {
     return { success: true, topicsCount: 1, messagesCount: 2 }
   })
   function Lists() {
-    const assistants = useQuery('/assistants', { query: { limit: 500 } })
-    const topics = useQuery('/topics')
+    const agents = useQuery('/agents', { query: { limit: 500 } })
+    const sessions = useQuery('/agent-sessions')
     return (
       <>
         <div>
-          {assistants.data
-            ? assistants.data.items.map((item) => item.name).join(', ') || 'No assistants'
-            : 'Loading assistants'}
+          {agents.data ? agents.data.items.map((item) => item.name).join(', ') || 'No agents' : 'Loading agents'}
         </div>
         <div>
-          {topics.data
-            ? topics.data.items.map((item) => item.name).join(', ') || 'No conversations'
+          {sessions.data
+            ? sessions.data.items.map((item) => item.name).join(', ') || 'No conversations'
             : 'Loading conversations'}
         </div>
       </>
@@ -181,7 +177,7 @@ it('shows imported assistants and conversations after completion', async () => {
       <PopupHost />
     </SWRConfig>
   )
-  await screen.findByText('No assistants')
+  await screen.findByText('No agents')
   await screen.findByText('No conversations')
   act(() => {
     void ImportPopup.show({ source: 'chatgpt' })

@@ -41,6 +41,7 @@ import { AgentChannelDraftSchema } from '@shared/data/api/schemas/agentChannels'
 import {
   AgentBaseSchema,
   AgentEntitySchema,
+  AgentNameAtomSchema,
   AgentSkillIdSetSchema,
   CreateLocalAgentBindingSchema,
   ScheduledTaskEntitySchema,
@@ -51,7 +52,8 @@ import {
 import {
   AgentSessionEntitySchema,
   type ReusableAgentSessionPlaceholdersResponse,
-  ReuseOrCreateAgentSessionSchema
+  ReuseOrCreateAgentSessionSchema,
+  SessionNameEntitySchema
 } from '@shared/data/api/schemas/agentSessions'
 import {
   AgentSessionWorkspaceSourceSchema,
@@ -61,7 +63,7 @@ import {
 import { JobScheduleNameAtomSchema, TriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { ContentHashSchema, CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import { type CherryMessagePart, ContentMessageRoleSchema, ModelSnapshotSchema } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
   ModelSchema,
@@ -135,6 +137,33 @@ export const CreateAgentCommandSchema = AgentBaseSchema.extend({
   { message: 'Local agents require localRuntime; provider agents require a model' }
 )
 export type CreateAgentCommand = z.infer<typeof CreateAgentCommandSchema>
+
+export const ImportConversationsCommandSchema = z.strictObject({
+  agent: z.strictObject({
+    name: AgentNameAtomSchema,
+    emoji: z.string().optional()
+  }),
+  conversations: z.array(
+    z.strictObject({
+      name: SessionNameEntitySchema,
+      createdAt: z.iso.datetime({ offset: true }).optional(),
+      lastActivityAt: z.iso.datetime({ offset: true }).optional(),
+      activeSourceId: z.string().min(1).optional(),
+      messages: z.array(
+        z.strictObject({
+          sourceId: z.string().min(1),
+          parentSourceId: z.string().min(1).optional(),
+          role: ContentMessageRoleSchema,
+          parts: z.array(z.custom<CherryMessagePart>()),
+          createdAt: z.iso.datetime({ offset: true }).optional(),
+          updatedAt: z.iso.datetime({ offset: true }).optional(),
+          model: ModelSnapshotSchema.optional()
+        })
+      )
+    })
+  )
+})
+export type ImportConversationsCommand = z.infer<typeof ImportConversationsCommandSchema>
 
 /**
  * Agent scheduled-task command DTOs. The task *command* surface lives here on
@@ -750,6 +779,14 @@ export const aiRequestSchemas = {
   'ai.agent.create': defineRoute({
     input: CreateAgentCommandSchema,
     output: AgentEntitySchema
+  }),
+  'ai.agent.import_conversations': defineRoute({
+    input: ImportConversationsCommandSchema,
+    output: z.strictObject({
+      agent: AgentEntitySchema,
+      sessionIds: z.array(z.string()),
+      messagesCount: z.number().int().nonnegative()
+    })
   }),
   /** What a pending Agent or Assistant create or settings call would do, for its approval card. */
   'ai.agent.preview_config_change': defineRoute({
