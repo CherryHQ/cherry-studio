@@ -905,8 +905,8 @@
     }
   ],
   "providers": {
-    "version": "62fc3b9b203e6d18",
-    "count": 69,
+    "version": "6ab92ea68ba73d21",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1183,6 +1183,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "acedatacloud",
+        "name": "Ace Data Cloud"
       }
     ]
   },
