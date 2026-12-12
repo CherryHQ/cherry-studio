@@ -81,6 +81,7 @@ import {
   type ClaudeCodeProcessDiagnostics
 } from './processExitDiagnostics'
 import { resolveClaudeConfigDirectory } from './queryOptions'
+import { expandClaudeSkillChips } from './skillChips'
 import type { McpToolDisplayMetadata, ToolApprovalEmitterHolder } from './types'
 
 const logger = loggerService.withContext('ClaudeCodeRuntimeDriver')
@@ -248,15 +249,7 @@ export abstract class ClaudeSdkConnection<
     }
     await this.checkInput()
 
-    const sdkMessage = await toSdkUserMessage(
-      withAgentContext(input.message, input.context),
-      this.resumeToken,
-      input.systemReminder,
-      {
-        supportsAttachmentReads: this.assistantFileToolsEnabled,
-        supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-      }
-    )
+    const sdkMessage = await this.prepareSdkUserMessage(input)
     if (this.closing) throw new Error('Claude session is unavailable')
     const contextId = this.context!.id
     const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, contextId, {
@@ -286,8 +279,37 @@ export abstract class ClaudeSdkConnection<
     throw new Error(result.error?.message ?? result.status)
   }
 
+  private async prepareSdkUserMessage({
+    message,
+    context,
+    systemReminder
+  }: AgentRuntimeCommand): Promise<SDKUserMessage> {
+    const promptMessage = this.localAgentProtocol
+      ? message
+      : await expandClaudeSkillChips(this.input.sessionId, message, this.spawnOptions?.skills)
+    return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
+      supportsAttachmentReads: this.assistantFileToolsEnabled,
+      supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
+    })
+  }
+
   private get isRunActive(): boolean {
     return this.runActive || this.pendingSubmissions > 0
+  }
+
+  isIdleForStop(): boolean {
+    return (
+      !!this.handle &&
+      !this.closing &&
+      !this.processDiagnostics?.terminalReason &&
+      this.processDiagnostics?.exitCode === undefined &&
+      !this.processDiagnostics?.exitSignal &&
+      !this.isRunActive &&
+      !this.slashCommand &&
+      !this.hasPendingBackgroundResults &&
+      !this.pendingAdmissionContextId &&
+      !this.handle.claude.state().active
+    )
   }
 
   async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
@@ -352,10 +374,7 @@ export abstract class ClaudeSdkConnection<
           }
           let sdkMessage: SDKUserMessage
           try {
-            sdkMessage = await toSdkUserMessage(withAgentContext(message, context), this.resumeToken, systemReminder, {
-              supportsAttachmentReads: this.assistantFileToolsEnabled,
-              supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-            })
+            sdkMessage = await this.prepareSdkUserMessage({ message, context, systemReminder })
           } catch (error) {
             return reject('not-dispatched', error instanceof Error ? error.message : String(error))
           }

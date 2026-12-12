@@ -106,9 +106,9 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     })
   }
 
-  async validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): Promise<void> {
+  async validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-    const effectiveModel = opts?.headless ? agent?.model : (session.model ?? agent?.model)
+    const effectiveModel = opts?.useAgentDefaultModel ? agent?.model : (session.model ?? agent?.model)
     if (!agent || !session.workspace?.path || !effectiveModel)
       throw new Error('Pi Durable requires an agent, workspace and model')
     await prepareAgentSessionWorkspaceDirectory(session)
@@ -257,10 +257,35 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     return rebuilt
   }
 
-  private connectBranch(input: AgentRuntimeConnectInput, context: AgentSessionContextRow) {
+  private async connectBranch(input: AgentRuntimeConnectInput, context: AgentSessionContextRow) {
     const storeId = context.durableStoreId
     if (!storeId) throw new Error('Pi Durable context requires durableStoreId')
-    return this.operations.queue(storeId, () => this.open(this.slot(storeId), input, context))
+    for (;;) {
+      const opened = await this.operations.queue(
+        storeId,
+        async (): Promise<
+          | PiDurableRuntimeConnection
+          | ReturnType<typeof unavailableNativeContext>
+          | { retryClose: PiDurableRuntimeConnection }
+        > => {
+          const slot = this.slot(storeId)
+          const existing = slot.connections.get(context.id)
+          // A release that stopped the owner and then failed keeps its connection and that owner in the slot.
+          const retryClose = existing?.isClosing
+            ? existing
+            : slot.owner?.isStopping
+              ? [...slot.connections.values()].find((connection) => connection.isClosing)
+              : undefined
+          return retryClose ? { retryClose } : this.open(slot, input, context)
+        }
+      )
+      if (!('retryClose' in opened)) return opened
+      const { retryClose } = opened
+      const close = () => (input.retryClose ? input.retryClose(retryClose, retryClose.sessionId) : retryClose.close())
+      // Release queues on this store, so retry outside it. The first call can join the release that just
+      // failed; the second one is the retry.
+      await close().catch(() => close())
+    }
   }
 
   private async open(
@@ -270,6 +295,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     recovery?: DurableRecoveryWork
   ) {
     const existing = slot.connections.get(context.id)
+    if (existing?.isClosing) throw new Error('Durable connection is still closing')
     if (existing) return existing
     const current = contexts.context(context.id)
     if (current.status === 'reclaimable' || !current.durableStoreId) {
@@ -374,13 +400,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       } catch {
         return []
       }
-      if (
-        store.needsRecoveryCheck ||
-        contexts.isDurableStoreClaimed(durableStoreId) ||
-        this.backends.get(durableStoreId)?.owner
-      ) {
-        return []
-      }
+      if (this.isReclaimBlocked(store)) return []
       const filePath = application.getPath('feature.agents.durable.stores', store.fileName)
       for (const suffix of ['-wal', '-shm', '-journal']) {
         try {
@@ -394,23 +414,18 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       try {
         stat = await fs.lstat(filePath)
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-        throw error
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        contexts.deleteUnreferencedDurableStore(durableStoreId)
+        return []
       }
       if (stat.isSymbolicLink() || !stat.isFile()) return []
 
       // Re-check synchronous restore and claim gates after async stat I/O before unlinking.
-      if (
-        hasPendingRestore() ||
-        contexts.durableStore(durableStoreId).needsRecoveryCheck ||
-        contexts.isDurableStoreClaimed(durableStoreId) ||
-        this.backends.get(durableStoreId)?.owner
-      ) {
-        return []
-      }
+      if (hasPendingRestore() || this.isReclaimBlocked(contexts.durableStore(durableStoreId))) return []
 
       try {
         await fs.unlink(filePath)
+        contexts.deleteUnreferencedDurableStore(durableStoreId)
         return [filePath]
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
@@ -421,6 +436,12 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
         throw error
       }
     })
+  }
+
+  private isReclaimBlocked(store: AgentDurableStoreRow): boolean {
+    // Recovery replays work into a Session; a store with no context row has none left to recover into.
+    const awaitsRecovery = store.needsRecoveryCheck && contexts.isDurableStoreReferenced(store.id)
+    return awaitsRecovery || contexts.isDurableStoreClaimed(store.id) || Boolean(this.backends.get(store.id)?.owner)
   }
 
   private async clearIfSettled(durableStoreId: string): Promise<void> {

@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.10.2
+
+### Patch Changes
+
+- [#26944](https://github.com/CherryHQ/cherry-studio/pull/26944) [`f2f3188`](https://github.com/CherryHQ/cherry-studio/commit/f2f3188b0227311fa7d748f89d2bd05501ee7de6) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Google Nano Banana 3 (`gemini-nano-banana-3`) with generate, edit and prompt-free upscale image modes, 8K resolution, background and SVG output controls, and Google Search grounding on Gemini, Vertex AI, CherryIN, AiHubMix, New API and Poe.
+
 ## 0.10.1
 
 ### Patch Changes

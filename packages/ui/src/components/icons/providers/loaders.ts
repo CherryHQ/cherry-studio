@@ -5,9 +5,8 @@
  * Generated at: 2026-12-08T20:36:22.180Z
  * Total icons: 177
  */
-import { type CompoundIcon } from '../types';
-import { type ProviderIconKey } from './meta-catalog';
-
+import { type CompoundIcon } from '../types'
+import { type ProviderIconKey } from './meta-catalog'
 
 export const PROVIDER_ICON_LOADERS = {
   '302ai': () => import('./302ai').then(({ Ai302Icon }) => Ai302Icon),
@@ -188,4 +187,3 @@ export const PROVIDER_ICON_LOADERS = {
   zhida: () => import('./zhida').then(({ ZhidaIcon }) => ZhidaIcon),
   zhipu: () => import('./zhipu').then(({ ZhipuIcon }) => ZhipuIcon)
 } as const satisfies Record<ProviderIconKey, () => Promise<CompoundIcon>>
-

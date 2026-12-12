@@ -1,4 +1,11 @@
-import type { CommandAnalysis, CommandHeredoc, CommandWord, ExecutableCommand } from './commandParser'
+import type {
+  CommandAnalysis,
+  CommandHeredoc,
+  CommandRange,
+  CommandRedirection,
+  CommandWord,
+  ExecutableCommand
+} from './commandParser'
 
 export interface CommandSemantics {
   node: ExecutableCommand
@@ -123,6 +130,7 @@ const GIT_GLOBAL_FLAGS = new Set([
   '--no-optional-locks',
   '--no-lazy-fetch',
   '--version',
+  '-v',
   '--help',
   '-h'
 ])
@@ -273,7 +281,18 @@ const EXEC_OPTIONS: Readonly<Record<string, readonly string[]>> = {
 }
 
 // PowerShell built-in aliases whose cmdlet a rule selects; `ri` is Ruby's doc tool elsewhere.
-const POWERSHELL_ALIASES: Readonly<Record<string, string>> = { ri: 'remove-item', clc: 'clear-content' }
+const POWERSHELL_ALIASES: Readonly<Record<string, string>> = {
+  ri: 'remove-item',
+  clc: 'clear-content',
+  mi: 'move-item',
+  move: 'move-item',
+  cpi: 'copy-item',
+  copy: 'copy-item'
+}
+
+function ownEntry<T>(record: Readonly<Record<string, T>>, key: string | undefined): T | undefined {
+  return key !== undefined && Object.hasOwn(record, key) ? record[key] : undefined
+}
 
 export function executableName(value: string, insensitive = false): string {
   const name = value.replace(/\\/g, '/').split('/').at(-1) ?? value
@@ -296,8 +315,10 @@ export function resolveCommandWords(
       continue
     }
     const base = executableName(words[index], insensitive)
-    const name = (powershellAliases && POWERSHELL_ALIASES[base]) || base
-    if (!(name in WRAPPERS)) return { command: name, args: words.slice(index + 1), offset: index, elevated, wrappers }
+    const name = (powershellAliases && ownEntry(POWERSHELL_ALIASES, base)) || base
+    const wrapperOptions = ownEntry(WRAPPERS, name)
+    if (!wrapperOptions) return { command: name, args: words.slice(index + 1), offset: index, elevated, wrappers }
+    const wrapperFlags = ownEntry(WRAPPER_FLAGS, name)
     elevated ||= ['sudo', 'doas', 'pkexec'].includes(name)
     const start = index++
     let incomplete = false
@@ -308,9 +329,9 @@ export function resolveCommandWords(
         break
       }
       const option = words[index].split('=')[0]
-      const attached = option.length > 2 && !option.startsWith('--') && WRAPPERS[name].includes(option.slice(0, 2))
-      if (!attached && !WRAPPERS[name].includes(option) && !WRAPPER_FLAGS[name]?.includes(option)) incomplete = true
-      index += WRAPPERS[name].includes(option) && !words[index].includes('=') ? 2 : 1
+      const attached = option.length > 2 && !option.startsWith('--') && wrapperOptions.includes(option.slice(0, 2))
+      if (!attached && !wrapperOptions.includes(option) && !wrapperFlags?.includes(option)) incomplete = true
+      index += wrapperOptions.includes(option) && !words[index].includes('=') ? 2 : 1
     }
     if (name === 'timeout') index++
     wrappers.push({ executable: name, args: words.slice(start + 1, index), incomplete })
@@ -319,7 +340,8 @@ export function resolveCommandWords(
 }
 
 export function canonicalOption(command: CommandSemantics, option: string): string {
-  return ALIASES[command.subcommands[0]]?.[option] ?? option
+  const aliases = ownEntry(ALIASES, command.subcommands[0])
+  return (aliases && ownEntry(aliases, option)) ?? option
 }
 
 export function interpretCommand(node: ExecutableCommand): CommandSemantics | undefined {
@@ -435,7 +457,7 @@ export function interpretCommand(node: ExecutableCommand): CommandSemantics | un
     if (!hasSubcommand) result.operands.push(first)
     index++
   }
-  const valueOptions = new Set(OPTION_VALUES[result.subcommands[0]] ?? [])
+  const valueOptions = new Set(ownEntry(OPTION_VALUES, result.subcommands[0]) ?? [])
   let literal = false
   for (; index < result.args.length; index++) {
     const word = result.args[index]
@@ -443,6 +465,33 @@ export function interpretCommand(node: ExecutableCommand): CommandSemantics | un
     if (value === '--' && !literal) {
       literal = true
       continue
+    }
+    if (
+      !literal &&
+      node.dialect === 'powershell' &&
+      ['mv', 'cp', 'move-item', 'copy-item'].includes(result.executable)
+    ) {
+      const psWord = value ?? (word.quoted ? undefined : word.raw)
+      if (psWord?.startsWith('-') && !psWord.startsWith('--')) {
+        const [psParam, attachedPsValue] = psWord.split(/:(.*)/s)
+        // PowerShell `-Force` (and prefixes like `-Fo`) is a single named parameter, not bundled `-f -o -r -c -e`.
+        if (/^-fo(?:r(?:c(?:e)?)?)?$/i.test(psParam)) {
+          let psValue = attachedPsValue
+          const nextWord = index + 1 < result.args.length ? result.args[index + 1] : undefined
+          // tree-sitter-powershell puts `:` in a command_argument_sep node between `-Force` and `$true`/`$false`.
+          const hasColonSeparator =
+            nextWord !== undefined &&
+            /^:\s*$/.test(node.raw.slice(word.range.end - node.range.start, nextWord.range.start - node.range.start))
+          if ((psValue === '' || (psValue === undefined && hasColonSeparator)) && nextWord) {
+            index++
+            psValue = nextWord.value ?? nextWord.raw
+          }
+          if (psValue === undefined || !/^(?:\$false|false|0)$/i.test(psValue)) {
+            result.options.set('--force', psValue ?? true)
+          }
+          continue
+        }
+      }
     }
     if (!literal && value?.startsWith('-') && value !== '-') {
       const [option, attached] = value.split(/=(.*)/s)
@@ -491,7 +540,7 @@ export function interpretCommand(node: ExecutableCommand): CommandSemantics | un
     )
   )
     result.incomplete = true
-  const known = result.executable === 'git' ? GIT_OPERATION_OPTIONS[result.subcommands[0]] : undefined
+  const known = result.executable === 'git' ? ownEntry(GIT_OPERATION_OPTIONS, result.subcommands[0]) : undefined
   if (known && [...result.options.keys()].some((option) => !known.includes(option) && !valueOptions.has(option)))
     result.incomplete = true
   const executable = result.executable
@@ -563,7 +612,7 @@ export function interpretCommand(node: ExecutableCommand): CommandSemantics | un
 
 /** Argv that `find` or `fd` executes for each match, up to its terminator. */
 export function executedCommandWords(command: CommandSemantics): CommandWord[][] {
-  const starts = EXEC_OPTIONS[command.executable] ?? []
+  const starts = ownEntry(EXEC_OPTIONS, command.executable) ?? []
   const result: CommandWord[][] = []
   for (let index = 0; index < command.args.length; index++) {
     if (!starts.includes(command.args[index].value ?? '')) continue
@@ -594,19 +643,123 @@ export function discardsGitWorktree(command: CommandSemantics): boolean {
   )
 }
 
-/** Follow only a known byte-preserving cat stage; other programs do not prove where the body goes. */
-export function findHeredocConsumer(analysis: CommandAnalysis, heredoc: CommandHeredoc): CommandSemantics | undefined {
-  const pipeline = analysis.commands.filter((node) => node.pipeline === heredoc.pipeline)
-  let index = pipeline.findIndex(
-    (node) => node.range.start === heredoc.owner && node.range.source === heredoc.range.source
+function commandPipelines(node: { pipeline: string; pipelines?: readonly string[] }): readonly string[] {
+  return node.pipelines?.length ? node.pipelines : [node.pipeline]
+}
+
+function inPipeline(node: ExecutableCommand, pipelineId: string): boolean {
+  return commandPipelines(node).includes(pipelineId)
+}
+
+function sharedPipeline(
+  a: { pipeline: string; pipelines?: readonly string[]; range: CommandRange },
+  b: { pipeline: string; pipelines?: readonly string[]; range: CommandRange }
+): string | undefined {
+  if (a.range.source !== b.range.source) return undefined
+  const bPipelines = commandPipelines(b)
+  const aPipelines = commandPipelines(a)
+  for (let index = aPipelines.length - 1; index >= 0; index--) {
+    if (bPipelines.includes(aPipelines[index])) return aPipelines[index]
+  }
+  return undefined
+}
+
+function withinRange(inner: CommandRange, outer: CommandRange): boolean {
+  return inner.source === outer.source && inner.start >= outer.start && inner.end <= outer.end
+}
+
+function pipelineCommands(analysis: CommandAnalysis, pipelineId: string, source: number): ExecutableCommand[] {
+  return analysis.commands.filter((node) => node.range.source === source && inPipeline(node, pipelineId))
+}
+
+function isStatementPipeline(pipelineId: string): boolean {
+  return pipelineId.includes(':statement:')
+}
+
+export function sharesPipeline(a: ExecutableCommand, b: ExecutableCommand): boolean {
+  if (a.range.source !== b.range.source) return false
+  const aPipelines = commandPipelines(a)
+  const bPipelines = commandPipelines(b)
+  const aReal = aPipelines.filter((id) => !isStatementPipeline(id))
+  const bReal = bPipelines.filter((id) => !isStatementPipeline(id))
+  if (aReal.length && bReal.length) return aReal.some((id) => bReal.includes(id))
+  return aPipelines.some((id) => bPipelines.includes(id))
+}
+
+export function isStdinForwardingCat(command: CommandSemantics | undefined): boolean {
+  if (
+    !command ||
+    command.executable !== 'cat' ||
+    command.incomplete ||
+    command.wrappers.some(({ executable }) => executable === 'xargs')
   )
-  if (index < 0) return undefined
+    return false
+  let afterDoubleDash = false
+  for (const { value } of command.args) {
+    if (value === undefined) return false
+    if (!afterDoubleDash && value === '--') {
+      afterDoubleDash = true
+      continue
+    }
+    if (value === '-') continue
+    if (!afterDoubleDash && value === '-u') continue
+    return false
+  }
+  return true
+}
+
+function followCatForwarding(pipeline: readonly ExecutableCommand[], startIndex: number): CommandSemantics | undefined {
+  let index = startIndex
   while (index < pipeline.length) {
     const command = interpretCommand(pipeline[index++])
     if (!command) return undefined
-    if (command.executable !== 'cat' || command.args.some(({ value }) => value !== '-' && value !== '-u'))
-      return command
-    if (index === pipeline.length) return command
+    if (!isStdinForwardingCat(command) || index === pipeline.length) return command
   }
   return undefined
+}
+
+/** Follow only a known byte-preserving cat stage; other programs do not prove where the body goes. */
+export function findHeredocConsumer(
+  analysis: CommandAnalysis,
+  heredoc: Pick<CommandHeredoc, 'owner' | 'ownerRange' | 'pipeline' | 'pipelines' | 'range'>,
+  pipelineId = heredoc.pipelines?.find((id) => !isStatementPipeline(id)) ?? heredoc.pipeline
+): CommandSemantics | undefined {
+  const pipeline = pipelineCommands(analysis, pipelineId, heredoc.range.source)
+  if (heredoc.owner !== undefined) {
+    const index = pipeline.findIndex((node) => node.range.start === heredoc.owner)
+    return index < 0 ? undefined : followCatForwarding(pipeline, index)
+  }
+  if (heredoc.ownerRange) {
+    const owned = pipeline.filter((node) => withinRange(node.range, heredoc.ownerRange!))
+    if (owned.length === 0) return undefined
+    if (!owned.every((node) => isStdinForwardingCat(interpretCommand(node)))) {
+      return followCatForwarding(owned, 0)
+    }
+    const nextIndex = pipeline.indexOf(owned.at(-1)!) + 1
+    return nextIndex < pipeline.length ? followCatForwarding(pipeline, nextIndex) : undefined
+  }
+  return undefined
+}
+
+/** Whether `redirect` applies to `target` directly, via an enclosing compound node, or through byte-preserving `cat` stages. */
+export function redirectionTargetsCommand(
+  analysis: CommandAnalysis,
+  redirect: CommandRedirection,
+  target: ExecutableCommand
+): boolean {
+  const pipelineId = sharedPipeline(redirect, target)
+  if (!pipelineId) return false
+  if (redirect.owner !== undefined) return findHeredocConsumer(analysis, redirect, pipelineId)?.node === target
+  if (redirect.ownerRange) {
+    if (withinRange(target.range, redirect.ownerRange)) {
+      if (target.pipeline === redirect.pipeline) return true
+      return findHeredocConsumer(analysis, redirect, target.pipeline)?.node === target
+    }
+    const pipeline = pipelineCommands(analysis, pipelineId, redirect.range.source)
+    const owned = pipeline.filter((node) => withinRange(node.range, redirect.ownerRange!))
+    if (owned.length === 0 || !owned.every((node) => isStdinForwardingCat(interpretCommand(node)))) return false
+    const nextIndex = pipeline.indexOf(owned.at(-1)!) + 1
+    return nextIndex < pipeline.length && followCatForwarding(pipeline, nextIndex)?.node === target
+  }
+  return true
 }

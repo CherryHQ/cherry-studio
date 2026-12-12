@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Plus } from 'lucide-react'
+import { Check, ArrowUpRight, Plus } from 'lucide-react'
 import { npxFinder } from 'npx-scope-finder'
 import { type FC, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -193,9 +193,9 @@ const NpxSearch: FC = () => {
                     href={record.npmLink}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="selectable inline-flex items-center gap-1 text-sm text-link hover:underline">
+                    className="selectable inline-flex items-center gap-1 text-sm text-link hover:underline focus-visible:underline focus-visible:outline-hidden">
                     {record.npmLink}
-                    <ExternalLink size={13} />
+                    <ArrowUpRight size={13} />
                   </a>
                 </div>
               </div>
