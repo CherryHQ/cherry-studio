@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-12-skill-mcp-plugin-migration.md
+2026-12-12-skill-mcp-plugin-migration.md: 781912e0b528f1f9445b4528001b15c145c82cd9
+2026-12-12-skill-mcp-plugin-migration.zh.md: 7a3245b6807a39be7c6af16399e798277cf48b9a

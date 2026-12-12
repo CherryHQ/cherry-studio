@@ -15,7 +15,7 @@ import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRe
 import { toast } from '@renderer/services/toast'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
-import { PrivacyPolicyDialog } from './PrivacyPolicyDialog'
+import { PrivacyPolicyLink } from './PrivacyPolicyLink'
 
 const PESSIMISTIC_PREFERENCE_OPTIONS = { optimistic: false } as const
 
@@ -26,7 +26,6 @@ export function PrivacyPolicyUpdateGate() {
     'app.privacy.data_collection.enabled',
     PESSIMISTIC_PREFERENCE_OPTIONS
   )
-  const [showPolicy, setShowPolicy] = useState(false)
   const [isUpdatingPrivacy, setIsUpdatingPrivacy] = useState(false)
   const open = useIsPrivacyUpdateRequired()
 
@@ -45,7 +44,6 @@ export function PrivacyPolicyUpdateGate() {
     setIsUpdatingPrivacy(true)
     try {
       await setDataCollectionEnabled(false)
-      setShowPolicy(false)
     } catch {
       toast.error(t('privacy_policy_update.acknowledge_failed'))
     } finally {
@@ -54,49 +52,35 @@ export function PrivacyPolicyUpdateGate() {
   }, [setDataCollectionEnabled, t])
 
   return (
-    <>
-      <Dialog open={open && !showPolicy}>
-        <DialogContent
-          showCloseButton={false}
-          closeOnOverlayClick={false}
-          className="sm:max-w-[460px]"
-          onEscapeKeyDown={(event) => event.preventDefault()}
-          onPointerDownOutside={(event) => event.preventDefault()}>
-          <DialogHeader>
-            <DialogTitle>{t('privacy_policy_update.title')}</DialogTitle>
-            <DialogDescription className="leading-6">
-              {t('privacy_policy_update.description_before_link')}
-              <Button
-                type="button"
-                variant="link"
-                className="h-auto px-1 py-0 align-baseline underline focus-visible:ring-0"
-                onClick={() => setShowPolicy(true)}>
-                {t('privacy_policy_update.policy')}
-              </Button>
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isUpdatingPrivacy}
-              onClick={() => void continueWithoutConsent()}>
-              {t('common.decline')}
-            </Button>
-            <Button type="button" loading={isUpdatingPrivacy} onClick={() => void acknowledge()}>
-              {t('onboarding.privacy.accept_and_continue')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <PrivacyPolicyDialog
-        open={open && showPolicy}
-        onAccept={acknowledge}
-        onDecline={continueWithoutConsent}
-        isPending={isUpdatingPrivacy}
-        acceptButtonText={t('onboarding.privacy.accept_and_continue')}
-      />
-    </>
+    <Dialog open={open}>
+      <DialogContent
+        showCloseButton={false}
+        closeOnOverlayClick={false}
+        className="sm:max-w-[460px]"
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onPointerDownOutside={(event) => event.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle>{t('privacy_policy_update.title')}</DialogTitle>
+          <DialogDescription className="leading-6">
+            {t('privacy_policy_update.description_before_link')}
+            <PrivacyPolicyLink className="h-auto px-1 py-0 align-baseline underline">
+              {t('privacy_policy_update.policy')}
+            </PrivacyPolicyLink>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isUpdatingPrivacy}
+            onClick={() => void continueWithoutConsent()}>
+            {t('common.decline')}
+          </Button>
+          <Button type="button" loading={isUpdatingPrivacy} onClick={() => void acknowledge()}>
+            {t('onboarding.privacy.accept_and_continue')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

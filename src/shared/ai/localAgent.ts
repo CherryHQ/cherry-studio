@@ -12,12 +12,12 @@ import {
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
 import { ModelSchema, UniqueModelIdSchema } from '@shared/data/types/model'
-import { CodeCli } from '@shared/types/codeCli'
 
 export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly', 'disabled'])
 export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
 
 export {
+  getLocalAgentCliToolId,
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
   LocalRuntimeCapabilitiesSchema,
@@ -27,14 +27,6 @@ export {
   type LocalCliAgentPreset,
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
-
-const CODE_CLI_VALUES: ReadonlySet<string> = new Set(Object.values(CodeCli))
-
-export function getLocalAgentCliToolId(presetId: string | undefined): CodeCli | undefined {
-  const preset = getLocalAgentPreset(presetId)
-  if (!preset || !('legacyCliId' in preset) || typeof preset.legacyCliId !== 'string') return undefined
-  return CODE_CLI_VALUES.has(preset.legacyCliId) ? (preset.legacyCliId as CodeCli) : undefined
-}
 
 export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
   return LOCAL_AGENT_PRESETS.find(
