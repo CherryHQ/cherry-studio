@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useFileDragDrop } from '@renderer/components/composer/paste/useFileDragDrop'
 import { toast } from '@renderer/services/toast'
-import type { FileMetadata } from '@renderer/types/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
@@ -15,22 +14,6 @@ import { useComposerFileCapabilities } from '../useComposerFileCapabilities'
 const textModel = (id: string) => ({ id, capabilities: [] }) as unknown as Model
 const capableModel = (id: string, capability: string) => ({ id, capabilities: [capability] }) as unknown as Model
 const t = ((key: string) => key) as TFunction
-
-function metadata(path: string): FileMetadata {
-  const name = path.split('/').pop() ?? 'file'
-  const ext = name.includes('.') ? `.${name.split('.').pop()}` : ''
-  return {
-    id: path,
-    name,
-    origin_name: name,
-    path,
-    size: 128,
-    ext,
-    type: FILE_TYPE.OTHER,
-    created_at: '',
-    count: 1
-  }
-}
 
 function dropEvent(files: File[]) {
   return {
@@ -45,12 +28,10 @@ function dropEvent(files: File[]) {
 }
 
 async function upload(supportedExts: string[], paths: string[]) {
-  const filesByPath = new Map(paths.map((path) => [path, metadata(path)]))
   const nativeFiles = paths.map((path) => ({ name: path.split('/').pop() ?? path }) as File)
   vi.mocked(window.api.file.getPathForFile).mockImplementation((file: File) => {
     return paths.find((path) => path.endsWith(`/${file.name}`)) ?? ''
   })
-  vi.mocked(window.api.file.get).mockImplementation(async (path: string) => filesByPath.get(path) ?? null)
 
   let attached: ComposerAttachment[] = []
   const { result } = renderHook(() =>
@@ -74,13 +55,12 @@ async function upload(supportedExts: string[], paths: string[]) {
 describe('chat media upload', () => {
   beforeEach(() => {
     Object.assign(window.api.file, {
-      get: vi.fn(),
       getPathForFile: vi.fn()
     })
     vi.mocked(window.api.ipcApi.request).mockReset()
     vi.mocked(window.api.ipcApi.request).mockResolvedValue({
       ok: true,
-      data: { kind: 'file', type: 'other' }
+      data: { kind: 'file', type: FILE_TYPE.OTHER, size: 128, createdAt: 0, modifiedAt: 0 }
     })
   })
 
