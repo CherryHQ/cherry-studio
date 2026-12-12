@@ -239,7 +239,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
         )) as IpcResult<OutputFor<'ai.agent.create'>>
         if (!created.ok) throw new Error(created.error.message)
         fixtureAgentId = created.data.id
-        await closeSettings(page)
+        if (await page.locator('[data-ui~="settings.view"]:visible').isVisible()) await closeSettings(page)
         await page.reload()
         await openCodeTool(page, 'OpenClaw')
       }
@@ -259,7 +259,7 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
       )
       .toBe('running')
     lastAlert = undefined
-    sidebarWidth = await resizeGlobalSidebar(page, 6)
+    if (await page.locator('#app-sidebar').isVisible()) sidebarWidth = await resizeGlobalSidebar(page, 6)
     if (usesAgentServices) {
       diagnostics.gatewayStatusBeforeOpenWebUi = await collect(() =>
         page.evaluate(

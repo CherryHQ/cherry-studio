@@ -136,7 +136,10 @@ export async function openLaunchpad(page: Page): Promise<void> {
     await tabBarLaunchpad.click()
   } else {
     await revealGlobalSidebar(page)
-    await globalSidebar(page).getByRole('button', { name: 'Launchpad', exact: true }).click()
+    await globalSidebar(page)
+      .getByRole('button', { name: 'Launchpad', exact: true })
+      .and(page.locator('button'))
+      .click()
   }
   await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
 }

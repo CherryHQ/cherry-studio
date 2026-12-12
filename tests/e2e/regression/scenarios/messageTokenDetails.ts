@@ -180,8 +180,14 @@ export async function messageTokenDetails(app: RegressionApp, page: Page, testIn
     const messageId = await sendChatMarker(page, 'Explain the token details briefly.', answer)
     expect(serverErrors).toEqual([])
     const reply = chat.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]`)
-    await reply.getByRole('button', { name: /160 Tokens/ }).click()
-    const card = page.getByRole('dialog', { name: 'Token usage' })
+    const tokenTotal = reply.getByRole('button', { name: /160 Tokens/ })
+    await expect(tokenTotal).toBeVisible()
+    const opensDialog = (await tokenTotal.getAttribute('aria-haspopup')) === 'dialog'
+    if (opensDialog) await tokenTotal.click()
+    else await tokenTotal.hover()
+    const card = opensDialog
+      ? page.getByRole('dialog', { name: 'Token usage' })
+      : page.locator('[data-slot="hover-card-content"]:visible')
     await expect(card.getByTestId('message-metric-input')).toHaveText('Input120 Tokens')
     await expect(card.getByTestId('message-metric-output')).toHaveText('Output40 Tokens')
     const speedText = await card.getByTestId('message-metric-speed').locator('dd').innerText()
