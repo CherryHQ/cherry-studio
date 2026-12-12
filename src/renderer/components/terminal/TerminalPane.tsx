@@ -6,7 +6,7 @@ import { Button, ScrollArea } from '@cherrystudio/ui'
 import { useRightPanelState } from '@renderer/components/chat/panes/Shell'
 import { ipcApi } from '@renderer/ipc'
 import { attachGeneratedText } from '@renderer/services/EventService'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { TerminalResourceState } from '@shared/types/terminal'
 
 import { TerminalCanvas } from './TerminalCanvas'

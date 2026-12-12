@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { ipcApi } from '@renderer/ipc'
 import { attachGeneratedText } from '@renderer/services/EventService'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { InputFor } from '@shared/ipc/types'
 import type {
   GhosttySnapshot,
