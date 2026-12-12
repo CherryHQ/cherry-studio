@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   classifyErrorCategory,
+  extractHttpStatus,
   extractProviderRequestStatus,
   isMcpErrorMessage,
   isProxyErrorMessage,
@@ -713,11 +714,52 @@ describe('provider request status recovery', () => {
     'HTTP 400 Invalid image count',
     'HTTP/1.1 400 Bad Request',
     'API Error: 400 Invalid image count',
+    'HTTP 400.1',
+    'API Error: 400/429',
     'Request rejected (400)',
     'API error (400)'
   ])('recovers the provider request marker: %s', (text) => {
     expect(extractProviderRequestStatus(text)).toBe(400)
+    expect(extractHttpStatus(text)).toBe(400)
     expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it.each([
+    'Error code: 400 - At most 3 image(s) may be provided in one prompt.',
+    '  eRrOr CoDe: 400: invalid request',
+    'Error code: 400'
+  ])('recovers a leading Error code marker: %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBe(400)
+    expect(extractHttpStatus(text)).toBe(400)
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+  })
+
+  it.each([
+    'The supplied image URL returned Error code: 400',
+    'Error code: 400-01',
+    'Error code: 400-A1',
+    'Error code: 400.1',
+    'Error code: 400/abc',
+    'Error code: 4000',
+    'Error code: 400ms',
+    'exited with code 429'
+  ])('ignores an embedded marker or non-HTTP code: %s', (text) => {
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(extractHttpStatus(text)).toBeUndefined()
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+  })
+
+  it('recovers a leading 429 only as a general HTTP status', () => {
+    const text = 'Error code: 429 - Too many requests'
+    expect(extractProviderRequestStatus(text)).toBeUndefined()
+    expect(extractHttpStatus(text)).toBe(429)
+  })
+
+  it.each([
+    [409, 'unknown'],
+    [429, 'rate_limit']
+  ] as const)('prefers structured status %i over the Error code text marker', (status, category) => {
+    expect(classifyErrorCategory({ text: 'Error code: 400 - rejected', status })).toBe(category)
   })
 
   it.each([400, 404, 429, 500])('ignores nested resource HTTP %s in validation text', (status) => {

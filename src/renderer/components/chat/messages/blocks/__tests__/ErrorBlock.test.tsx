@@ -1385,6 +1385,54 @@ required service tier.`
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
 
+  it('shows the HTTP 400 diagnosis and settings for a statusless streamed error with a leading code', () => {
+    const providerMessage = 'Error code: 400 - At most 3 image(s) may be provided in one prompt.'
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ name: null, message: providerMessage, stack: null, streamStage: 'response-stream' }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+    expect(screen.getByText(providerMessage)).toBeVisible()
+    expect(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })).toBeVisible()
+    expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+  })
+
+  it('shows HTTP 400 guidance and provider detail for a structured streamed error', () => {
+    const providerMessage = 'At most 3 image(s) may be provided in one prompt.'
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: null,
+          message: providerMessage,
+          stack: null,
+          statusCode: 400,
+          providerErrorCategory: 'bad_request',
+          streamStage: 'response-stream'
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+    const description = screen.getByText(providerMessage, { exact: false })
+    expect(description).toBeVisible()
+    expect(description).toHaveTextContent(enUS['error.http.400'])
+    expect(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })).toBeVisible()
+  })
+
   it('shows a Claude SDK request failure with its original error and provider settings', async () => {
     const user = userEvent.setup()
     const navigateErrorTarget = vi.fn()
