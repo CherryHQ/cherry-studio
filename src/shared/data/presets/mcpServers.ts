@@ -58,6 +58,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     isTrusted: true
   },
   {
+    name: BuiltinMcpServerNames.floo,
+    reference: 'https://getfloo.com/docs/guides/mcp',
+    type: 'streamableHttp',
+    baseUrl: 'https://api.getfloo.com/mcp',
+    headers: { APP: 'Cherry Studio' },
+    isActive: false,
+    provider: 'floo',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
     name: BuiltinMcpServerNames.mcpAutoInstall,
     reference: 'https://cherryai.com/docs/en/advanced-basic/extensions/mcp/',
     type: 'stdio',
