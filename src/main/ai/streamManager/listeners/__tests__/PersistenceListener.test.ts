@@ -181,6 +181,49 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     ])
   })
 
+  it('persists reasoning-only success as error with a retryable empty-answer part (#19314)', async () => {
+    const listener = makeListener('openai::gpt-4o')
+    const finalMessage = {
+      id: 'reasoning-only',
+      role: 'assistant',
+      parts: [{ type: 'reasoning', text: 'deep thought', state: 'done' }]
+    } as unknown as CherryUIMessage
+
+    const result: StreamDoneResult = { finalMessage, status: 'success', modelId: 'openai::gpt-4o' }
+    await listener.onDone(result)
+
+    expect(appendAssistantMessageMock).toHaveBeenCalledTimes(1)
+    const payload = appendAssistantMessageMock.mock.calls[0][1]
+    expect(payload.status).toBe('error')
+    const parts = payload.data.parts as Array<{ type: string; data?: { name?: string; i18nKey?: string } }>
+    expect(parts.some((part) => part.type === 'reasoning')).toBe(true)
+    const errorPart = parts.find((part) => part.type === 'data-error')
+    expect(errorPart?.data?.name).toBe('EmptyResponseError')
+    expect(errorPart?.data?.i18nKey).toBe('empty_response_after_reasoning')
+  })
+
+  it('treats reasoning plus step-start boundary as blank, not success (#25868)', async () => {
+    const listener = makeListener('openai::gpt-4o')
+    const finalMessage = {
+      id: 'reasoning-step-start',
+      role: 'assistant',
+      parts: [
+        { type: 'reasoning', text: 'deep thought', state: 'done' },
+        { type: 'step-start' },
+        { type: 'text', text: '   ' }
+      ]
+    } as unknown as CherryUIMessage
+
+    const result: StreamDoneResult = { finalMessage, status: 'success', modelId: 'openai::gpt-4o' }
+    await listener.onDone(result)
+
+    expect(appendAssistantMessageMock).toHaveBeenCalledTimes(1)
+    const payload = appendAssistantMessageMock.mock.calls[0][1]
+    expect(payload.status).toBe('error')
+    const parts = payload.data.parts as Array<{ type: string; data?: { name?: string } }>
+    expect(parts.find((part) => part.type === 'data-error')?.data?.name).toBe('EmptyResponseError')
+  })
+
   it('does not copy cumulative stream metadata into persistence', async () => {
     const listener = makeListener()
     const finalMessage = {

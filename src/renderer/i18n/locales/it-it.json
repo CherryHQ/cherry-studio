@@ -1793,6 +1793,8 @@
   "error.diagnostics.result": "Risultato diagnostico",
   "error.diagnostics.result_summary": "<fixed>Risolti: {{fixed}}; </fixed><attention>da verificare: {{attention}}</attention>.",
   "error.durable_storage_failed": "Impossibile accedere ai dati locali dell’agente. Controlla lo spazio su disco e i permessi della cartella, poi riprova. Consulta i dettagli dell’errore per il percorso.",
+  "error.empty_response": "Il modello ha restituito una risposta vuota. Rigenera la risposta o riprova la richiesta.",
+  "error.empty_response_after_reasoning": "Il modello ha completato il ragionamento ma non ha restituito una risposta finale. Rigenera la risposta o riprova la richiesta.",
   "error.errors": "Errori",
   "error.finishReason": "Motivo della conclusione",
   "error.functionality": "Funzionalità",

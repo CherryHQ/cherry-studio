@@ -1793,6 +1793,8 @@
   "error.diagnostics.result": "Résultat du diagnostic",
   "error.diagnostics.result_summary": "<fixed>Corrigé : {{fixed}} ; </fixed><attention>nécessite une attention : {{attention}}</attention>.",
   "error.durable_storage_failed": "Impossible d’accéder aux données locales de l’agent. Vérifiez l’espace disque et les autorisations du dossier, puis réessayez. Consultez les détails de l’erreur pour connaître le chemin.",
+  "error.empty_response": "Le modèle a renvoyé une réponse vide. Régénérez la réponse ou réessayez la requête.",
+  "error.empty_response_after_reasoning": "Le modèle a terminé son raisonnement mais n'a renvoyé aucune réponse finale. Régénérez la réponse ou réessayez la requête.",
   "error.errors": "erreur",
   "error.finishReason": "Raison de la fin",
   "error.functionality": "fonction",

@@ -1817,6 +1817,8 @@
   "error.diagnostics.result": "Wynik diagnozy",
   "error.diagnostics.result_summary": "<fixed>Naprawiono: {{fixed}}; </fixed><attention>wymaga uwagi: {{attention}}</attention>.",
   "error.durable_storage_failed": "Nie można uzyskać dostępu do lokalnych danych agenta. Sprawdź wolne miejsce na dysku i uprawnienia do folderu, a następnie spróbuj ponownie. Ścieżkę znajdziesz w szczegółach błędu.",
+  "error.empty_response": "Model zwrócił pustą odpowiedź. Wygeneruj odpowiedź ponownie lub ponów żądanie.",
+  "error.empty_response_after_reasoning": "Model zakończył rozumowanie, ale nie zwrócił końcowej odpowiedzi. Wygeneruj odpowiedź ponownie lub ponów żądanie.",
   "error.errors": "Błędy",
   "error.finishReason": "Powód zakończenia",
   "error.functionality": "Funkcjonalność",
