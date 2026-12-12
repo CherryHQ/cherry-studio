@@ -13,20 +13,12 @@ import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import i18n from '@renderer/i18n/resolver'
-import type { Topic } from '@renderer/types/topic'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { Topic as ApiTopic } from '@shared/data/types/topic'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { trashErrorCodes } from '@shared/ipc/errors/trash'
 
-import {
-  getTopicMessages,
-  useActiveTopic,
-  useLatestTopic,
-  useTopicById,
-  useTopicMutations,
-  useTopics
-} from '../useTopic'
+import { getTopicMessages, useLatestTopic, useTopicById, useTopicMutations, useTopics } from '../useTopic'
 
 const { mockCloseConversationTabs, mockIpcRequest } = vi.hoisted(() => ({
   mockCloseConversationTabs: vi.fn(),
@@ -40,11 +32,6 @@ vi.mock('@renderer/hooks/tab', () => ({
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mockIpcRequest },
   useIpcOn: vi.fn()
-}))
-
-vi.mock('@renderer/services/EventService', () => ({
-  EVENT_NAMES: { CHANGE_TOPIC: 'change-topic' },
-  EventEmitter: { emit: vi.fn() }
 }))
 
 const apiMessage = (id: string, isContextBoundary = false) => ({
@@ -533,96 +520,6 @@ describe('useLatestTopic', () => {
     const { result } = renderHook(() => useLatestTopic())
 
     expect(result.current.latestTopic?.id).toBe('topic-a')
-    expect(result.current.isLoading).toBe(true)
-  })
-})
-
-describe('useActiveTopic', () => {
-  beforeEach(() => {
-    MockUseDataApiUtils.resetMocks()
-    vi.clearAllMocks()
-  })
-
-  it('reports not-loading while idle, so first-entry restore is never gated on the topic list', () => {
-    // Core of the /latest fast path: with no active id yet the hook resolves the active
-    // topic by id (not by scanning the loadAll list), so it is not "loading" and the
-    // first-entry effect is free to resume the latest topic immediately.
-    const { result } = renderHook(() => useActiveTopic({ activeTopicId: null, setActiveTopicId: vi.fn() }))
-
-    expect(result.current.activeTopic).toBeUndefined()
-    expect(result.current.isLoading).toBe(false)
-  })
-
-  it('renders the pending topic immediately while the by-id query is still loading', () => {
-    MockUseDataApiUtils.mockQueryLoading('/topics/topic-a')
-    const topic = { id: 'topic-a', name: 'A' } as unknown as Topic
-
-    const { result } = renderHook(() =>
-      useActiveTopic({ initialTopic: topic, activeTopicId: 'topic-a', setActiveTopicId: vi.fn() })
-    )
-
-    expect(result.current.activeTopic?.id).toBe('topic-a')
-    expect(result.current.topicSource).toBe('pending')
-    expect(result.current.isLoading).toBe(false)
-  })
-
-  it('does not serve cached query data after the canonical query reports not found', () => {
-    MockUseDataApiUtils.mockQueryResult('/topics/topic-a', {
-      data: createApiTopic({ id: 'topic-a' }),
-      error: DataApiErrorFactory.notFound('Topic', 'topic-a'),
-      isLoading: false
-    })
-
-    const { result } = renderHook(() => useActiveTopic({ activeTopicId: 'topic-a', setActiveTopicId: vi.fn() }))
-
-    expect(result.current.activeTopic).toBeUndefined()
-    expect(result.current.topicSource).toBe('none')
-    expect(result.current.isLoading).toBe(false)
-  })
-
-  it('does not serve a pending topic after the canonical query reports not found', () => {
-    const pendingTopic = { id: 'topic-a', name: 'Pending topic' } as unknown as Topic
-    MockUseDataApiUtils.mockQueryResult('/topics/topic-a', {
-      data: undefined,
-      error: DataApiErrorFactory.notFound('Topic', 'topic-a'),
-      isLoading: false
-    })
-
-    const { result, rerender } = renderHook(
-      ({ activeTopicId }) => useActiveTopic({ activeTopicId, setActiveTopicId: vi.fn() }),
-      { initialProps: { activeTopicId: null as string | null } }
-    )
-
-    act(() => result.current.setActiveTopic(pendingTopic))
-    rerender({ activeTopicId: 'topic-a' })
-
-    expect(result.current.activeTopic).toBeUndefined()
-    expect(result.current.topicSource).toBe('none')
-  })
-
-  it('keeps a pending topic available after a transient query error', () => {
-    const pendingTopic = { id: 'topic-a', name: 'Pending topic' } as unknown as Topic
-    MockUseDataApiUtils.mockQueryResult('/topics/topic-a', {
-      data: undefined,
-      error: new Error('temporarily unavailable'),
-      isLoading: false
-    })
-
-    const { result } = renderHook(() =>
-      useActiveTopic({ initialTopic: pendingTopic, activeTopicId: 'topic-a', setActiveTopicId: vi.fn() })
-    )
-
-    expect(result.current.activeTopic).toBe(pendingTopic)
-    expect(result.current.topicSource).toBe('pending')
-  })
-
-  it('stays loading while a specific active id resolves with no pending fallback (route/tab restore)', () => {
-    // The by-id gate is what keeps first-entry from overriding an in-flight route topic.
-    MockUseDataApiUtils.mockQueryLoading('/topics/topic-a')
-
-    const { result } = renderHook(() => useActiveTopic({ activeTopicId: 'topic-a', setActiveTopicId: vi.fn() }))
-
-    expect(result.current.activeTopic).toBeUndefined()
     expect(result.current.isLoading).toBe(true)
   })
 })

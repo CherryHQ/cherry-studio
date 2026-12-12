@@ -1,17 +1,14 @@
 import { mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n from '@renderer/i18n/resolver'
-import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import type { ArtifactEntity, ArtifactKind, ArtifactList } from '@shared/data/api/schemas/artifacts'
 import type { AgentEntity } from '@shared/data/types/agent'
-import type { Assistant } from '@shared/data/types/assistant'
 
 import { AgentProfilePane } from '../AgentProfilePane'
-import { AssistantProfilePane } from '../AssistantProfilePane'
 import { renderInRightPane, serveQueries } from './profilePaneTestUtils'
 
 // The settings' model pill wraps the real selector, which loads providers and models this test does not serve.
@@ -24,13 +21,6 @@ const NOW = new Date(2026, 10, 11, 12, 0)
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 10, day, hour, minute).toISOString()
 
 const agent = { id: 'agent-1', type: 'claude-code', name: 'Code Reviewer', configuration: {} } as unknown as AgentEntity
-const assistant = {
-  id: 'assistant-1',
-  name: 'Writing Assistant',
-  emoji: '✍️',
-  knowledgeBaseIds: [],
-  settings: { enableBrowser: true }
-} as unknown as Assistant
 
 const output = (patch: Partial<ArtifactEntity> & Pick<ArtifactEntity, 'id' | 'title' | 'kind'>): ArtifactEntity => ({
   sourceId: 'session-1',
@@ -62,7 +52,6 @@ function serveOutputs(route: string, items: ArtifactEntity[]) {
   for (const item of items) counts[item.kind] += 1
   serveQueries({
     '/agents/:agentId': () => agent,
-    '/assistants/:id': () => assistant,
     [route]: ({ query }): ArtifactList => {
       const kind = query?.kind as ArtifactKind | undefined
       return { items: kind ? items.filter((item) => item.kind === kind) : items, counts }
@@ -221,25 +210,5 @@ describe('Profile Outputs tab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(refetch).toHaveBeenCalled()
-  })
-
-  it('previews an image the Assistant generated', async () => {
-    const image = output({
-      id: 'img-1',
-      title: 'cover.png',
-      kind: 'media',
-      fileEntryId: '019606a0-0000-7000-8000-000000000001',
-      sourceId: 'topic-1',
-      sourceName: 'Launch post'
-    })
-    serveOutputs('/assistants/:id/artifacts', [image])
-    serveIpc({}, { 'file.batch_get_physical_paths': { [image.fileEntryId!]: '/data/files/cover.png' } })
-    const show = vi.spyOn(ImagePreviewService, 'show').mockResolvedValue()
-    renderInRightPane(<AssistantProfilePane assistantId={assistant.id} />)
-    openOutputsTab()
-
-    fireEvent.click(screen.getByRole('button', { name: /cover\.png/ }))
-
-    await waitFor(() => expect(show).toHaveBeenCalledWith('file:///data/files/cover.png'))
   })
 })

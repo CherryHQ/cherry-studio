@@ -32,9 +32,9 @@ vi.mock('@renderer/components/VirtualList', () => ({
 
 type Row = { id: string; name: string; pinned?: boolean; busy?: boolean; hiddenAction?: boolean }
 
-const permanentAction = (mode: 'assistant' | 'agent', row: Row): ResolvedAction => ({
-  id: mode === 'assistant' ? 'topic.delete-permanently' : 'session.delete-permanently',
-  commandId: mode === 'assistant' ? 'topic.delete-permanently' : 'session.delete-permanently',
+const permanentAction = (row: Row): ResolvedAction => ({
+  id: 'session.delete-permanently',
+  commandId: 'session.delete-permanently',
   label: 'Delete Permanently',
   danger: true,
   availability: {
@@ -45,12 +45,11 @@ const permanentAction = (mode: 'assistant' | 'agent', row: Row): ResolvedAction 
 })
 
 function descriptor(
-  mode: 'assistant' | 'agent',
   onAction: (id: string, actionId: string) => void | Promise<void>,
   options?: { renamingId?: string }
 ): HistoryRecordDescriptor<Row> {
   return {
-    mode,
+    mode: 'agent',
     getId: (item) => item.id,
     isPinned: () => false,
     getSourceId: () => 'source',
@@ -67,7 +66,7 @@ function descriptor(
     rowHeight: 32,
     getSelectLabel: (item) => `Select ${item.name}`,
     getRowActions: (item) => ({
-      actions: [permanentAction(mode, item)],
+      actions: [permanentAction(item)],
       onAction: (action) => onAction(item.id, action.id)
     }),
     onOpen: () => undefined,
@@ -98,7 +97,6 @@ function ShortcutLabel() {
 }
 
 function renderHistory(
-  mode: 'assistant' | 'agent',
   onAction: (id: string, actionId: string) => void | Promise<void>,
   extra?: ReactNode,
   options?: { renamingId?: string; rows?: Row[]; active?: boolean }
@@ -113,7 +111,7 @@ function renderHistory(
       {extra}
       <RetainedSurface active={options?.active ?? true}>
         <HistoryRecordList
-          descriptor={descriptor(mode, onAction, options)}
+          descriptor={descriptor(onAction, options)}
           items={rows}
           isLoading={false}
           isSelected={(id) => id === 'alpha'}
@@ -152,8 +150,8 @@ function pressDelete(target: Element, init: KeyboardEventInit = {}) {
   return event
 }
 
-describe.each(['assistant', 'agent'] as const)('history %s focused permanent delete', (mode) => {
-  const actionId = mode === 'assistant' ? 'topic.delete-permanently' : 'session.delete-permanently'
+describe('history agent focused permanent delete', () => {
+  const actionId = 'session.delete-permanently'
 
   beforeEach(() => {
     MockUsePreferenceUtils.resetMocks()
@@ -165,7 +163,7 @@ describe.each(['assistant', 'agent'] as const)('history %s focused permanent del
 
   it('deletes the focused row and ignores the selected row', () => {
     const onAction = vi.fn()
-    renderHistory(mode, onAction)
+    renderHistory(onAction)
     const beta = screen.getByRole('button', { name: 'Beta' })
     act(() => {
       beta.focus()
@@ -179,7 +177,7 @@ describe.each(['assistant', 'agent'] as const)('history %s focused permanent del
 
   it('does nothing when focus is outside the rows', () => {
     const onAction = vi.fn()
-    renderHistory(mode, onAction, <button type="button">Outside</button>)
+    renderHistory(onAction, <button type="button">Outside</button>)
     const outside = screen.getByRole('button', { name: 'Outside' })
     act(() => {
       outside.focus()
@@ -197,7 +195,7 @@ describe.each(['assistant', 'agent'] as const)('history %s focused permanent del
       enabled: true
     })
     const onAction = vi.fn()
-    const view = renderHistory(mode, onAction)
+    const view = renderHistory(onAction)
     const alpha = screen.getByRole('button', { name: 'Alpha' })
     act(() => {
       alpha.focus()
@@ -218,7 +216,7 @@ describe.each(['assistant', 'agent'] as const)('history %s focused permanent del
       <CommandProvider>
         <ShortcutLabel />
         <HistoryRecordList
-          descriptor={descriptor(mode, onAction)}
+          descriptor={descriptor(onAction)}
           items={[
             { id: 'alpha', name: 'Alpha' },
             { id: 'beta', name: 'Beta' }
@@ -242,7 +240,7 @@ describe.each(['assistant', 'agent'] as const)('history %s focused permanent del
 
   it('preserves the shortcut while an editable field is focused', () => {
     const onAction = vi.fn()
-    renderHistory(mode, onAction, <input aria-label="Draft" />)
+    renderHistory(onAction, <input aria-label="Draft" />)
     const draft = screen.getByRole('textbox', { name: 'Draft' })
     act(() => {
       draft.focus()
@@ -253,7 +251,7 @@ describe.each(['assistant', 'agent'] as const)('history %s focused permanent del
 
   it('preserves the shortcut while the focused row is renaming', () => {
     const onAction = vi.fn()
-    renderHistory(mode, onAction, undefined, { renamingId: 'beta' })
+    renderHistory(onAction, undefined, { renamingId: 'beta' })
     const beta = screen.getByRole('button', { name: 'Beta' })
     act(() => {
       beta.focus()
@@ -265,7 +263,6 @@ describe.each(['assistant', 'agent'] as const)('history %s focused permanent del
   it('preserves the shortcut while a dialog is open', () => {
     const onAction = vi.fn()
     renderHistory(
-      mode,
       onAction,
       <CommandKeyboardLayer active element={null}>
         <div role="dialog">Open</div>
@@ -281,7 +278,7 @@ describe.each(['assistant', 'agent'] as const)('history %s focused permanent del
 
   it('preserves the shortcut for an inactive retained history surface', () => {
     const onAction = vi.fn()
-    renderHistory(mode, onAction, undefined, { active: false })
+    renderHistory(onAction, undefined, { active: false })
     const beta = screen.getByRole('button', { name: 'Beta' })
     act(() => {
       beta.focus()
@@ -292,7 +289,7 @@ describe.each(['assistant', 'agent'] as const)('history %s focused permanent del
 
   it('preserves the shortcut when the permanent action is pinned away or busy', () => {
     const onAction = vi.fn()
-    renderHistory(mode, onAction, undefined, {
+    renderHistory(onAction, undefined, {
       rows: [
         { id: 'alpha', name: 'Alpha', pinned: true },
         { id: 'beta', name: 'Beta', busy: true }
@@ -316,7 +313,7 @@ describe.each(['assistant', 'agent'] as const)('history %s focused permanent del
           resolveDelete = resolve
         })
     )
-    renderHistory(mode, onAction)
+    renderHistory(onAction)
     const alpha = screen.getByRole('button', { name: 'Alpha' })
     act(() => {
       alpha.focus()

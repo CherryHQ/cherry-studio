@@ -3,7 +3,6 @@ description: 'Message-tree model for topic chat: adjacency list, virtual root, s
 sources:
   - src/main/data/db/schemas/message.ts
   - src/main/data/services/MessageService.ts
-  - src/renderer/components/chat/flow
 ---
 
 # Message Tree
