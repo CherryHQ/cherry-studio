@@ -644,11 +644,15 @@ These product storage operations do not grant unconditional UI permissions: in A
 offer Delete only when Main explicitly permits it (`historyActions[messageId].delete === null`).
 The renderer maps timeline continuation segments back to their durable source message and hides
 Delete for natively bound rows (a live Pi Durable/Claude Code `inputContextId` binding, a bound
-preceding input or `nativeSessionId` on an assistant reply, a pending cross-session delivery anchor,
-or a reclaimable binding whose replacement has already delivered its reference handoff).
+preceding input row — either a live `inputContextId` binding or `nativeSessionId` stored on that
+input row — a pending cross-session delivery anchor, or a reclaimable binding whose replacement
+has already delivered its reference handoff).
 User-message deletion retains its existing guards, including the native input binding lock.
-Deleting a product record does not rewind native history; recovery after a provider
-input-inspection rejection still requires a verified clean native checkpoint (fork-from-before).
+Deleting a product record does not rewind native history; when the flagged content is already
+present in live native history, recovery after a provider input-inspection rejection still
+requires a verified clean native checkpoint (fork-from-before). When the bound archive is
+already reclaimable and no replacement has yet admitted the flagged reply, deleting the eligible
+product row keeps it out of the replacement's next reference prompt.
 
 Only safe deliverables are copied: terminal text and managed file references. Reasoning, tool
 calls/results, approval state, hidden prompts, and unmanaged local paths are not result content.
