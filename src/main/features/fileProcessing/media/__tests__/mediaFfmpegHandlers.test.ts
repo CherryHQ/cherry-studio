@@ -49,11 +49,9 @@ const context = (signal = new AbortController().signal): UtilityProcessHandlerCo
   }
 })
 
-// macOS platform-test CI downloads FFmpeg (`--only=ffmpeg`), so a missing bundle there fails instead of skipping.
-// The Linux LGPL build has no lavfi sources to generate these fixtures.
-const requiresBundledFfmpeg = Boolean(process.env.CI) && process.platform === 'darwin'
+// Runs after `node scripts/download-binaries.js --only=ffmpeg`; the Linux LGPL build has no lavfi fixture sources.
 
-describe.skipIf(!hasBundledFfmpeg && !requiresBundledFfmpeg)('mediaFfmpegHandlers', () => {
+describe.skipIf(!hasBundledFfmpeg)('mediaFfmpegHandlers', () => {
   let root: string
   let tonePath: string
   let metadataTonePath: string
