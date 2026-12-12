@@ -8,6 +8,8 @@ import type {
   HighlightResult,
   HighlightValue
 } from '@renderer/types/codeHighlight'
+// oxlint-disable-next-line import/default -- Vite exports the worker URL for ?worker&url.
+import codeHighlightWorkerUrl from '@renderer/workers/codeHighlight.worker.ts?worker&url'
 
 const logger = loggerService.withContext('CodeHighlightService')
 
@@ -41,7 +43,7 @@ class CodeHighlightService {
 
   private request(request: HighlightRequest): Promise<HighlightValue> {
     if (!this.worker) {
-      const worker = new Worker(new URL('../workers/codeHighlight.worker.ts', import.meta.url), { type: 'module' })
+      const worker = new Worker(codeHighlightWorkerUrl, { type: 'module' })
       this.worker = worker
       this.generation++
       worker.onmessage = ({ data }: MessageEvent<HighlightResponse>) => {
