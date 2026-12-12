@@ -163,9 +163,21 @@ vi.mock('@renderer/hooks/useWindowFrame', () => ({
 }))
 
 vi.mock('@renderer/components/resourceCatalog/dialogs/edit', () => ({
-  ResourceEditDialogHost: ({ target }: { target: { kind: string; id: string } | null }) => {
+  ResourceEditDialogHost: ({
+    target,
+    onOpenChange
+  }: {
+    target: { kind: string; id: string } | null
+    onOpenChange: (open: boolean) => void
+  }) => {
     resourceEditDialogMocks.renderHost(target)
-    return target ? <div data-testid="resource-edit-dialog-host" data-kind={target.kind} data-id={target.id} /> : null
+    return target ? (
+      <div data-testid="resource-edit-dialog-host" data-kind={target.kind} data-id={target.id}>
+        <button type="button" onClick={() => onOpenChange(false)}>
+          Close editor
+        </button>
+      </div>
+    ) : null
   }
 }))
 
@@ -3433,6 +3445,11 @@ describe('Topics', () => {
       expect.anything()
     )
     requestAnimationFrameSpy.mockRestore()
+
+    const closeEditor = within(editDialogHost).getByRole('button', { name: 'Close editor' })
+    closeEditor.focus()
+    fireEvent.click(closeEditor)
+    expect(moreButton).toHaveFocus()
 
     await userEvent.setup().click(moreButton)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Pin Assistant' }))
