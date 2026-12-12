@@ -75,3 +75,51 @@ it('rejects a repository warning on its own with --deny-warnings', () => {
   expect(status).toBe(1)
   expect(diagnostics).toMatchObject([{ filename: 'src/renderer/pages/first/feature.ts', severity: 'warning' }])
 })
+
+it('enforces shadcn/no-restyle vertical alignment guardrails on Checkbox, RadioGroupItem, ControlRow, and ControlSlot', () => {
+  const probeFile = 'src/renderer/components/RestyleProbe.tsx'
+  const bad = lintSources(
+    {
+      [probeFile]: [
+        "import { Checkbox, ControlRow, ControlSlot, RadioGroupItem } from '@cherrystudio/ui'",
+        'export const BadOffsetCheckbox = () => <Checkbox className="mt-0.5" />',
+        'export const BadTranslateRadio = () => <RadioGroupItem value="a" className="-translate-y-px" />',
+        'export const BadSelfCheckbox = () => <Checkbox className="self-start" />',
+        'export const BadControlRow = () => <ControlRow className="items-center" control={<Checkbox />}>Label</ControlRow>',
+        'export const BadControlSlot = () => <ControlSlot className="h-5"><Checkbox /></ControlSlot>'
+      ].join('\n')
+    },
+    { denyWarnings: true }
+  )
+
+  expect(bad.status).toBe(1)
+  expect(bad.diagnostics).toHaveLength(5)
+  expect(bad.diagnostics.map((d) => ({ line: d.line, ruleId: d.ruleId, severity: d.severity }))).toEqual([
+    { line: 2, ruleId: 'shadcn/no-restyle', severity: 'error' },
+    { line: 3, ruleId: 'shadcn/no-restyle', severity: 'error' },
+    { line: 4, ruleId: 'shadcn/no-restyle', severity: 'error' },
+    { line: 5, ruleId: 'shadcn/no-restyle', severity: 'error' },
+    { line: 6, ruleId: 'shadcn/no-restyle', severity: 'error' }
+  ])
+
+  const good = lintSources(
+    {
+      [probeFile]: [
+        "import { Checkbox, ControlRow, ControlSlot, RadioGroupItem } from '@cherrystudio/ui'",
+        'export const GoodControlRow = () => (',
+        '  <ControlRow className="gap-3 text-xs leading-relaxed" control={<Checkbox size="sm" />}>',
+        '    <span>Label</span>',
+        '  </ControlRow>',
+        ')',
+        'export const GoodControlSlot = () => <ControlSlot className="text-muted-foreground"><Checkbox /></ControlSlot>',
+        'export const GoodHorizontalMargin = () => <Checkbox className="ml-1" />',
+        'export const GoodPositioned = () => <Checkbox className="absolute top-0 right-0" />',
+        'export const GoodSrOnlyRadio = () => <RadioGroupItem value="a" className="sr-only" />'
+      ].join('\n')
+    },
+    { denyWarnings: true }
+  )
+
+  expect(good.status).toBe(0)
+  expect(good.diagnostics).toEqual([])
+})

@@ -1,4 +1,4 @@
-// Generated from codex-cli 0.172.0 with scripts/generate-protocol.mjs.
+// Generated from codex-cli 0.174.0 with scripts/generate-protocol.mjs.
 export type ClientInfo = {
   name: string
   title: string | null
@@ -163,6 +163,11 @@ export type ThreadStartParams = {
   selectedCapabilityRoots?: Array<SelectedCapabilityRoot> | null
   mockExperimentalField?: string | null
   experimentalRawEvents?: boolean
+}
+
+export type ThreadReadParams = {
+  threadId: string
+  includeTurns?: boolean
 }
 
 export type AgentMessageInputContent =
@@ -458,11 +463,6 @@ export type ThreadResumeInitialTurnsPageParams = {
   limit?: number | null
   sortDirection?: SortDirection | null
   itemsView?: TurnItemsView | null
-}
-
-export type ThreadReadParams = {
-  threadId: string
-  includeTurns?: boolean
 }
 
 export type ThreadResumeParams = {
@@ -829,6 +829,7 @@ export type ListMcpServerStatusParams = {
   detail?: McpServerStatusDetail | null
   threadId?: string | null
   serverName?: string | null
+  connectorId?: string | null
   environmentId?: string | null
 }
 
@@ -952,6 +953,426 @@ export type McpServerElicitationRequestResponse = {
   content: JsonValue | null
   _meta: JsonValue | null
 }
+
+export type ImageGenerationFailure = {
+  type: 'usageLimitExceeded'
+  limitId: string
+  resetsAt: number | null
+}
+
+export type ImageGenerationInputImage = {
+  path: AbsolutePathBuf
+  sha256: string
+}
+
+export type ImageGenerationItem = {
+  id: string
+  status: string
+  revisedPrompt: string | null
+  transparentBackground?: boolean
+  failure: ImageGenerationFailure | null
+  savedPath?: AbsolutePathBuf
+  inputImages?: Array<ImageGenerationInputImage>
+  generationId: string | null
+  imageMetadata?: {
+    [key in string]?: JsonValue
+  }
+} & (
+  | {
+      fileId: string
+    }
+  | {
+      result: string
+    }
+)
+
+export type SleepItem = {
+  id: string
+  durationMs: number
+}
+
+export type WebSearchV2Action =
+  | {
+      type: 'search'
+      query: string | null
+      queries: Array<string> | null
+    }
+  | {
+      type: 'openPage'
+      url: string | null
+    }
+  | {
+      type: 'findInPage'
+      url: string | null
+      pattern: string | null
+    }
+  | {
+      type: 'other'
+    }
+
+export type WebSearchItem = {
+  id: string
+  query: string
+  action: WebSearchV2Action | null
+  results: Array<JsonValue> | null
+}
+
+export type AgentMessageDelivery = 'async'
+
+export type HelplineSubject = 'answer' | 'prompt'
+
+export type AnswerAnnotation = {
+  kind: 'wellbeingHelpline'
+  subject: HelplineSubject
+}
+
+export type AnswerReplacement = {
+  kind: 'wellbeingPromptHelpline'
+}
+
+export type BlockReason =
+  | {
+      kind: 'protection'
+      protectionType: string
+    }
+  | {
+      kind: 'cyber'
+      trustedAccess?: boolean
+    }
+
+export type TrustedContacts = 'check' | 'skip'
+
+export type AgentMessageDisplay =
+  | {
+      mode: 'show'
+      version: 1
+      annotation?: AnswerAnnotation
+      trustedContacts: TrustedContacts
+    }
+  | {
+      mode: 'hide'
+      version: 1
+      replacement: AnswerReplacement
+    }
+  | {
+      mode: 'block'
+      version: 1
+      reason: BlockReason
+    }
+
+export type PromptWellbeingResult = {
+  inputItemId: string
+  scores: Record<string, number>
+  labels: Array<string>
+}
+
+export type AgentMessageModeration = {
+  promptWellbeingResults: Array<PromptWellbeingResult> | null
+  moderated: boolean
+  display: AgentMessageDisplay | null
+}
+
+export type AsyncUserInputQuestion = {
+  title: string
+  options: Array<string> | null
+}
+
+export type CollabAgentStatus =
+  | 'pendingInit'
+  | 'running'
+  | 'interrupted'
+  | 'completed'
+  | 'errored'
+  | 'shutdown'
+  | 'notFound'
+
+export type CollabAgentState = {
+  status: CollabAgentStatus
+  message: string | null
+}
+
+export type CollabAgentTool =
+  | 'spawnAgent'
+  | 'sendInput'
+  | 'resumeAgent'
+  | 'wait'
+  | 'closeAgent'
+  | 'sendMessage'
+  | 'followupTask'
+  | 'interruptAgent'
+  | 'listAgents'
+
+export type CollabAgentToolCallStatus = 'inProgress' | 'completed' | 'failed' | 'interrupted'
+
+export type CommandAction =
+  | {
+      type: 'read'
+      command: string
+      name: string
+      path: LegacyAppPathString
+    }
+  | {
+      type: 'listFiles'
+      command: string
+      path: string | null
+    }
+  | {
+      type: 'search'
+      command: string
+      query: string | null
+      path: string | null
+    }
+  | {
+      type: 'unknown'
+      command: string
+    }
+
+export type CommandExecutionSource = 'agent' | 'userShell' | 'unifiedExecStartup' | 'unifiedExecInteraction'
+
+export type CommandExecutionStatus = 'inProgress' | 'completed' | 'failed' | 'declined'
+
+export type DynamicToolCallOutputContentItem =
+  | {
+      type: 'inputText'
+      text: string
+    }
+  | {
+      type: 'inputImage'
+      imageUrl: string
+    }
+  | {
+      type: 'inputAudio'
+      audioUrl: string
+    }
+
+export type DynamicToolCallStatus = 'inProgress' | 'completed' | 'failed'
+
+export type PatchChangeKind =
+  | {
+      type: 'add'
+    }
+  | {
+      type: 'delete'
+    }
+  | {
+      type: 'update'
+      move_path: string | null
+    }
+
+export type FileUpdateChange = {
+  path: string
+  kind: PatchChangeKind
+  diff: string
+}
+
+export type HookPromptFragment = {
+  text: string
+  hookRunId: string
+}
+
+export type McpAppDisplayMode = 'inline' | 'fullscreen'
+
+export type McpAppUi = {
+  resourceUri: string
+  preferredModelDisplayMode: McpAppDisplayMode
+}
+
+export type McpToolCallAppContext = {
+  connectorId: string
+  linkId: string | null
+  resourceUri: string | null
+  appName: string | null
+  actionName: string | null
+}
+
+export type McpToolCallError = {
+  message: string
+}
+
+export type McpToolCallResult = {
+  content: Array<JsonValue>
+  structuredContent: JsonValue | null
+  _meta: JsonValue | null
+}
+
+export type McpToolCallStatus = 'inProgress' | 'completed' | 'failed'
+
+export type MemoryCitationEntry = {
+  path: string
+  lineStart: number
+  lineEnd: number
+  note: string
+}
+
+export type MemoryCitation = {
+  entries: Array<MemoryCitationEntry>
+  threadIds: Array<string>
+}
+
+export type PatchApplyStatus = 'inProgress' | 'completed' | 'failed' | 'declined'
+
+export type SubAgentActivityKind = 'started' | 'interacted' | 'interrupted' | 'completed'
+
+export type ThreadItem = {
+  startedAtMs?: number | null
+  completedAtMs?: number | null
+} & (
+  | {
+      type: 'userMessage'
+      id: string
+      clientId: string | null
+      content: Array<UserInput>
+    }
+  | {
+      type: 'hookPrompt'
+      id: string
+      fragments: Array<HookPromptFragment>
+    }
+  | {
+      type: 'agentMessage'
+      moderation: AgentMessageModeration | null
+      id: string
+      text: string
+      phase: MessagePhase | null
+      memoryCitation: MemoryCitation | null
+      delivery: AgentMessageDelivery | null
+      questions: Array<AsyncUserInputQuestion> | null
+    }
+  | {
+      type: 'functionCallOutput'
+      id: string
+      name: string
+      namespace: string | null
+      output: FunctionCallOutputBody
+    }
+  | {
+      type: 'plan'
+      id: string
+      text: string
+    }
+  | {
+      type: 'reasoning'
+      id: string
+      summary: Array<string>
+      content: Array<string>
+    }
+  | {
+      type: 'commandExecution'
+      id: string
+      pluginId: string | null
+      scriptPath: string | null
+      command: string
+      cwd: LegacyAppPathString
+      processId: string | null
+      source: CommandExecutionSource
+      status: CommandExecutionStatus
+      commandActions: Array<CommandAction>
+      aggregatedOutput: string | null
+      exitCode: number | null
+      durationMs: number | null
+    }
+  | {
+      type: 'fileChange'
+      id: string
+      changes: Array<FileUpdateChange>
+      status: PatchApplyStatus
+    }
+  | {
+      type: 'mcpToolCall'
+      id: string
+      server: string
+      environmentId: string | null
+      tool: string
+      status: McpToolCallStatus
+      arguments: JsonValue
+      appContext: McpToolCallAppContext | null
+      mcpAppResourceUri?: string
+      mcpAppUi: McpAppUi | null
+      pluginId: string | null
+      readOnlyHint: boolean | null
+      result: McpToolCallResult | null
+      error: McpToolCallError | null
+      durationMs: number | null
+    }
+  | {
+      type: 'dynamicToolCall'
+      id: string
+      namespace: string | null
+      tool: string
+      arguments: JsonValue
+      status: DynamicToolCallStatus
+      contentItems: Array<DynamicToolCallOutputContentItem> | null
+      success: boolean | null
+      durationMs: number | null
+    }
+  | {
+      type: 'collabAgentToolCall'
+      id: string
+      tool: CollabAgentTool
+      status: CollabAgentToolCallStatus
+      senderThreadId: string
+      receiverThreadIds: Array<string>
+      prompt: string | null
+      model: string | null
+      reasoningEffort: ReasoningEffort | null
+      agentsStates: {
+        [key in string]?: CollabAgentState
+      }
+    }
+  | {
+      type: 'subAgentActivity'
+      model: string | null
+      reasoningEffort: ReasoningEffort | null
+      id: string
+      kind: SubAgentActivityKind
+      agentThreadId: string
+      agentPath: string
+    }
+  | ({
+      type: 'webSearch'
+    } & WebSearchItem)
+  | {
+      type: 'imageView'
+      id: string
+      path: LegacyAppPathString
+    }
+  | ({
+      type: 'sleep'
+    } & SleepItem)
+  | ({
+      type: 'imageGeneration'
+    } & ImageGenerationItem)
+  | {
+      type: 'enteredReviewMode'
+      id: string
+      review: string
+    }
+  | {
+      type: 'exitedReviewMode'
+      id: string
+      review: string
+    }
+  | {
+      type: 'contextCompaction'
+      id: string
+    }
+)
+
+export type CodexToolThreadItem = Extract<
+  ThreadItem,
+  {
+    type:
+      | 'commandExecution'
+      | 'fileChange'
+      | 'mcpToolCall'
+      | 'dynamicToolCall'
+      | 'collabAgentToolCall'
+      | 'subAgentActivity'
+      | 'webSearch'
+      | 'imageView'
+      | 'imageGeneration'
+  }
+>
 
 export interface CodexRequestParams {
   initialize: InitializeParams

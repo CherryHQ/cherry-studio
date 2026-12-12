@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 import type * as ModelModule from '@renderer/utils/model'
 import type { Model } from '@shared/data/types/model'
 
@@ -9,7 +11,9 @@ import ModelListSyncDrawer from '../ModelListSyncDrawer'
 
 const { confirmActionShowMock, tMock } = vi.hoisted(() => ({
   confirmActionShowMock: vi.fn(),
-  tMock: vi.fn((key: string) => key)
+  tMock: vi.fn((key: string, options?: { count?: number }) =>
+    options?.count === undefined ? key : `${key}:${options.count}`
+  )
 }))
 
 vi.mock('react-i18next', async (importOriginal) => {
@@ -249,13 +253,52 @@ describe('ModelListSyncDrawer', () => {
     expect(screen.getByText('GPT 5')).toBeInTheDocument()
   })
 
-  it('adds all filtered models that are not already local', () => {
+  it('adds all filtered models only after the count confirmation is accepted', async () => {
+    let answer!: (value: boolean) => void
+    vi.mocked(popup.confirm).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve
+        })
+    )
     const onAddModels = vi.fn()
     renderDrawer({ onAddModels })
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' }))
 
+    expect(popup.confirm).toHaveBeenCalledTimes(1)
+    expect(popup.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'settings.models.manage.add_listed.confirm_content:3' })
+    )
+    expect(onAddModels).not.toHaveBeenCalled()
+
+    await act(async () => answer(true))
+
+    expect(onAddModels).toHaveBeenCalledTimes(1)
     expect(onAddModels).toHaveBeenCalledWith([allModels[0], allModels[1], allModels[3]])
+  })
+
+  it('adds nothing and keeps the add action when the confirmation is cancelled', async () => {
+    vi.mocked(popup.confirm).mockResolvedValueOnce(false)
+    const onAddModels = vi.fn()
+    renderDrawer({ onAddModels })
+
+    fireEvent.change(screen.getByPlaceholderText('settings.models.manage.search_models_placeholder'), {
+      target: { value: 'claude' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' }))
+
+    await waitFor(() => expect(popup.confirm).toHaveBeenCalledTimes(1))
+    expect(popup.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'settings.models.manage.add_listed.confirm_content:1' })
+    )
+    await act(async () => {})
+    expect(onAddModels).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' })).not.toBeDisabled()
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' })).toHaveFocus()
   })
 
   it('removes a searched subset directly without the destructive confirmation', async () => {
@@ -273,6 +316,21 @@ describe('ModelListSyncDrawer', () => {
       expect(onRemoveModels).toHaveBeenCalledWith(['openai::legacy-model'])
     })
     expect(confirmActionShowMock).not.toHaveBeenCalled()
+  })
+
+  it('shows the failure toast when direct filtered bulk removal rejects', async () => {
+    const onRemoveModels = vi.fn().mockRejectedValue(new Error('Delete failed'))
+    renderDrawer({ localModels: [allModels[2]], onRemoveModels })
+
+    fireEvent.change(screen.getByPlaceholderText('settings.models.manage.search_models_placeholder'), {
+      target: { value: 'legacy' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.remove_listed' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.models.manage.operation_failed'))
+    expect(onRemoveModels).toHaveBeenCalledExactlyOnceWith(['openai::legacy-model'])
+    expect(confirmActionShowMock).not.toHaveBeenCalled()
+    expect(popup.confirm).not.toHaveBeenCalled()
   })
 
   it('asks for confirmation with the removal count before bulk-removing all models', async () => {

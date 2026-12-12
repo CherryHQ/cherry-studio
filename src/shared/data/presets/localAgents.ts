@@ -51,56 +51,11 @@ export const LocalRuntimeModelPickerCapabilitiesSchema = z.strictObject({
 })
 
 export const LocalRuntimeCapabilitiesSchema = z.strictObject({
-  requiresActiveSessionLease: z.boolean(),
   supportsSessionRestoreCheck: z.boolean(),
-  supportsAudioInput: z.boolean(),
-  defersModelCatalogToSession: z.boolean(),
-  supportsProtocolAuth: z.boolean(),
-  supportsLogout: z.boolean(),
-  requiresPresetLaunchForSubscriptionUsage: z.boolean(),
   requiresActiveModelForSubscriptionUsage: z.boolean().optional(),
   modelPicker: LocalRuntimeModelPickerCapabilitiesSchema.optional()
 })
 export type LocalRuntimeCapabilities = z.infer<typeof LocalRuntimeCapabilitiesSchema>
-
-export const PROTOCOL_CAPABILITIES = {
-  acp: {
-    requiresActiveSessionLease: true,
-    supportsSessionRestoreCheck: true,
-    supportsAudioInput: true,
-    defersModelCatalogToSession: true,
-    supportsProtocolAuth: true,
-    supportsLogout: true,
-    requiresPresetLaunchForSubscriptionUsage: true
-  },
-  claude: {
-    requiresActiveSessionLease: false,
-    supportsSessionRestoreCheck: false,
-    supportsAudioInput: false,
-    defersModelCatalogToSession: false,
-    supportsProtocolAuth: false,
-    supportsLogout: false,
-    requiresPresetLaunchForSubscriptionUsage: false
-  },
-  codex: {
-    requiresActiveSessionLease: false,
-    supportsSessionRestoreCheck: false,
-    supportsAudioInput: false,
-    defersModelCatalogToSession: false,
-    supportsProtocolAuth: false,
-    supportsLogout: false,
-    requiresPresetLaunchForSubscriptionUsage: false
-  },
-  cursor: {
-    requiresActiveSessionLease: false,
-    supportsSessionRestoreCheck: true,
-    supportsAudioInput: true,
-    defersModelCatalogToSession: false,
-    supportsProtocolAuth: false,
-    supportsLogout: false,
-    requiresPresetLaunchForSubscriptionUsage: false
-  }
-} as const satisfies Record<LocalAgentProtocol, LocalRuntimeCapabilities>
 
 type LocalAgentCliOptions = CliPresetOptions & AcpCliOptions
 
@@ -114,43 +69,13 @@ type LocalAgentSkillCommands =
   | { source: 'acp' | 'cli' | 'sdk' | 'workspace'; invocation: 'slash' | 'namespaced' | 'skill-tool' }
   | { source: 'unavailable' | 'retired'; reason: string }
 
-export const LocalAgentSlashCommandIconSchema = z.enum([
-  'book-open',
-  'calendar-clock',
-  'clipboard-list',
-  'globe',
-  'lightbulb',
-  'message-square-plus',
-  'messages-square',
-  'network',
-  'settings-2',
-  'shrink',
-  'target',
-  'users-round',
-  'workflow',
-  'zap'
-])
-export type LocalAgentSlashCommandIcon = z.infer<typeof LocalAgentSlashCommandIconSchema>
-
-export const LocalAgentSlashCommandPresentationSchema = z.strictObject({
-  titleKey: z.string(),
-  descriptionKey: z.string(),
-  icon: LocalAgentSlashCommandIconSchema
-})
-export type LocalAgentSlashCommandPresentation = z.infer<typeof LocalAgentSlashCommandPresentationSchema>
-
-export const LocalAgentSlashCommandUiSchema = z.strictObject({
-  hidePlanWhenModeTogglePresent: z.boolean().optional(),
-  presentations: z.record(z.string(), LocalAgentSlashCommandPresentationSchema).optional()
-})
-export type LocalAgentSlashCommandUi = z.infer<typeof LocalAgentSlashCommandUiSchema>
-
 export type LocalAgentPreset = (LocalCliAgentPreset | CursorPreset) & {
   skillCommands: LocalAgentSkillCommands
   compactionSummary: CompactionSummaryCapability
   promptSuggestion: PromptSuggestionCapability
-  runtimeCapabilities?: Partial<LocalRuntimeCapabilities>
-  slashCommandUi?: LocalAgentSlashCommandUi
+  supportsSessionRestoreCheck?: boolean
+  requiresActiveModelForSubscriptionUsage?: boolean
+  modelPicker?: z.infer<typeof LocalRuntimeModelPickerCapabilitiesSchema>
 }
 
 const ACP_PROMPT_SUGGESTION_UNAVAILABLE = {
@@ -168,7 +93,8 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...claudeCli,
     compactionSummary: 'available',
     skillCommands: { source: 'sdk', invocation: 'slash' },
-    promptSuggestion: { source: 'sdk' }
+    promptSuggestion: { source: 'sdk' },
+    supportsSessionRestoreCheck: false
   },
   {
     ...codexCli,
@@ -177,7 +103,8 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     promptSuggestion: {
       source: 'unavailable',
       reason: 'Codex App Server exposes no native prompt suggestion protocol'
-    }
+    },
+    supportsSessionRestoreCheck: false
   },
   {
     ...copilotCli,
@@ -190,13 +117,14 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
-    runtimeCapabilities: { requiresActiveModelForSubscriptionUsage: true }
+    requiresActiveModelForSubscriptionUsage: true
   },
   {
     ...cursorPreset,
     compactionSummary: 'available',
     skillCommands: { source: 'workspace', invocation: 'namespaced' },
-    promptSuggestion: { source: 'unavailable', reason: 'Cursor SDK exposes no native prompt suggestion API' }
+    promptSuggestion: { source: 'unavailable', reason: 'Cursor SDK exposes no native prompt suggestion API' },
+    supportsSessionRestoreCheck: true
   },
   {
     ...kimiCli,
@@ -209,9 +137,7 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'if-reported',
     skillCommands: { source: 'acp', invocation: 'slash' },
     promptSuggestion: { source: 'acp' },
-    runtimeCapabilities: {
-      modelPicker: { hideWhenCurrentOnly: true, ignoreLiveModelsInCatalogPicker: true }
-    }
+    modelPicker: { hideWhenCurrentOnly: true, ignoreLiveModelsInCatalogPicker: true }
   },
   {
     ...openCodeCli,
@@ -272,6 +198,11 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     compactionSummary: 'if-reported',
     skillCommands: { source: 'cli', invocation: 'slash' },
     promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    modelConfig: { tool: 'kilo', target: 'kilo-config', overrides: ['KILO_CONFIG', 'KILO_CONFIG_CONTENT'] },
+    modelSupport: {
+      endpoints: ['anthropic-messages', 'google-generate-content', 'openai-chat-completions', 'openai-responses']
+    },
+    launchBinding: { kind: 'config-content', variable: 'KILO_CONFIG_CONTENT' },
     permissionMode: {
       values: { code: 'default', plan: 'plan' },
       workflowValues: { ask: 'read-only', debug: 'work', orchestrator: 'work' }
@@ -364,82 +295,7 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     ...antigravityCli,
     compactionSummary: 'available',
     skillCommands: { source: 'acp', invocation: 'slash' },
-    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
-    slashCommandUi: {
-      hidePlanWhenModeTogglePresent: true,
-      presentations: {
-        '/agy-customizations': {
-          titleKey: 'chat.input.slash_commands.antigravity.customizations_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.customizations',
-          icon: 'settings-2'
-        },
-        '/antigravity-guide': {
-          titleKey: 'chat.input.slash_commands.antigravity.guide_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.guide',
-          icon: 'book-open'
-        },
-        '/boost': {
-          titleKey: 'chat.input.slash_commands.antigravity.boost_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.boost',
-          icon: 'zap'
-        },
-        '/browser': {
-          titleKey: 'chat.input.slash_commands.antigravity.browser_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.browser',
-          icon: 'globe'
-        },
-        '/btw': {
-          titleKey: 'chat.input.slash_commands.antigravity.btw_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.btw',
-          icon: 'message-square-plus'
-        },
-        '/compact': {
-          titleKey: 'chat.input.slash_commands.antigravity.compact_title',
-          descriptionKey: 'chat.input.slash_commands.commands.compact',
-          icon: 'shrink'
-        },
-        '/goal': {
-          titleKey: 'chat.input.slash_commands.antigravity.goal_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.goal',
-          icon: 'target'
-        },
-        '/grill-me': {
-          titleKey: 'chat.input.slash_commands.antigravity.grill_me_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.grill_me',
-          icon: 'messages-square'
-        },
-        '/learn': {
-          titleKey: 'chat.input.slash_commands.antigravity.learn_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.learn',
-          icon: 'lightbulb'
-        },
-        '/plan': {
-          titleKey: 'chat.input.slash_commands.commands.plan_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.plan',
-          icon: 'clipboard-list'
-        },
-        '/run-workflow': {
-          titleKey: 'chat.input.slash_commands.antigravity.workflow_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.workflow',
-          icon: 'workflow'
-        },
-        '/schedule': {
-          titleKey: 'chat.input.slash_commands.antigravity.schedule_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.schedule',
-          icon: 'calendar-clock'
-        },
-        '/swarm': {
-          titleKey: 'chat.input.slash_commands.antigravity.swarm_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.swarm',
-          icon: 'network'
-        },
-        '/teamwork': {
-          titleKey: 'chat.input.slash_commands.antigravity.teamwork_title',
-          descriptionKey: 'chat.input.slash_commands.antigravity.teamwork',
-          icon: 'users-round'
-        }
-      }
-    }
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE
   },
   {
     ...vibeCli,

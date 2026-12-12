@@ -167,7 +167,7 @@ export interface PluginEntityWriteIntent {
 | **Lint** | `src/main/**` 与 `packages/plugin-sdk/src/server/**` 禁止导入 `@cherrystudio/protocol/ui/**`；`packages/plugin-sdk/src/ui/**` 与 `plugins/*/src/ui/**` 禁止导入 `@cherrystudio/plugin-sdk/server` 与 Node 内置模块 | 进程级静态隔离，阻止 UI 侧触碰服务端存储/密钥契约及主进程反向引入 UI 类型 |
 | **Lint** | `src/main/data/**`（及两个启动白名单外的全部 `src/main/**`）禁止导入 `@cherrystudio/plugin-*` 与 `plugins/**` | `PluginStorageService` 与核心实体服务永久保持领域中立，零具体插件硬编码耦合 |
 | **测试与 CI 门禁** | `packages/protocol` 边界单测（类型擦除后产物为空、零运行期依赖）；`packages/plugin-sdk` 边界单测（`@cherrystudio/protocol` 仅 `import type` + Second-Plugin Test）；`pnpm db:migrations:check`；`setupTestDatabase()` 穷尽 `Record<EntityType, ...>` 级联测试；IPC Schema 单测确认不暴露 `plugin.secret.*` 读取端点 | 保障零运行期协议包、前向迁移链完整性、全部 7 类实体真实 SQLite 级联行为与凭据不越界 |
-| **运行期硬护栏（`PluginStorageService` 与 `PluginRegistryService`）** | 写事务前校验（单值/密钥 UTF-8 `<= 256 KiB`、非空 `key`/`namespace` `<= 128` 字符、单批 `<= 100` 条、严格 JSON 可序列化） -> `PluginError(INVALID_INPUT)`；`BEGIN IMMEDIATE` `withWriteTx` 内乐观 `revision` CAS -> `PluginError(CONFLICT)`；`withWriteTx` 前零 `await` 同步校验 `generation` -> `PluginError(UNAVAILABLE)`；`inArray` 统一按 500 分片 | 限制主库载荷膨胀、防止并发覆盖与停用后僵尸写回，并避免 SQLite 绑定参数超限 |
+| **运行期硬护栏（`PluginStorageService` 与 `PluginRegistryService`）** | 写事务前校验（单值/密钥 UTF-8 `<= 256 KiB`、非空 `key`/`namespace` `<= 512` 字符、单批 `<= 100` 条、严格 JSON 可序列化） -> `PluginError(INVALID_INPUT)`；`BEGIN IMMEDIATE` `withWriteTx` 内乐观 `revision` CAS -> `PluginError(CONFLICT)`；`withWriteTx` 前零 `await` 同步校验 `generation` -> `PluginError(UNAVAILABLE)`；`inArray` 统一按 500 分片 | 限制主库载荷膨胀、防止并发覆盖与停用后僵尸写回，并避免 SQLite 绑定参数超限 |
 
 ## Alternatives considered
 

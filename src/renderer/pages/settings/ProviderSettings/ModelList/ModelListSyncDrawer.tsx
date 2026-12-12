@@ -1,9 +1,11 @@
 import { ListMinus, ListPlus, RefreshCw, Trash2 } from 'lucide-react'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Tooltip } from '@cherrystudio/ui'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
+import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -50,6 +52,7 @@ export default function ModelListSyncDrawer({
   onClose
 }: ModelListSyncDrawerProps) {
   const { t } = useTranslation()
+  const bulkActionButtonRef = useRef<HTMLButtonElement>(null)
   const view = useModelListSyncView({ models: allModels, staleModelIds, resetKey: open })
   const localModelIds = useMemo(() => new Set(localModels.map((model) => model.id)), [localModels])
   const removableModelIdSet = useMemo(() => new Set(removableModelIds), [removableModelIds])
@@ -101,11 +104,26 @@ export default function ModelListSyncDrawer({
         })
         return
       }
-      void onRemoveModels(removableFilteredModelIds)
+      try {
+        await onRemoveModels(removableFilteredModelIds)
+      } catch {
+        toast.error(t('settings.models.manage.operation_failed'))
+      }
       return
     }
 
-    void onAddModels(view.filteredModels.filter((model) => !localModelIds.has(model.id)))
+    const modelsToAdd = view.filteredModels.filter((model) => !localModelIds.has(model.id))
+    const confirmed = await popup.confirm({
+      title: t('settings.models.manage.add_listed.confirm_title'),
+      content: t('settings.models.manage.add_listed.confirm_content', { count: modelsToAdd.length }),
+      okText: t('settings.models.manage.add_listed.label')
+    })
+    requestAnimationFrame(() => bulkActionButtonRef.current?.focus())
+    if (!confirmed) {
+      return
+    }
+
+    void onAddModels(modelsToAdd)
   }, [
     isAllFilteredInProvider,
     isUnfilteredAllView,
@@ -164,6 +182,7 @@ export default function ModelListSyncDrawer({
           ) : null}
           <Tooltip content={bulkActionLabel} placement="top">
             <Button
+              ref={bulkActionButtonRef}
               type="button"
               variant="ghost"
               size="sm"

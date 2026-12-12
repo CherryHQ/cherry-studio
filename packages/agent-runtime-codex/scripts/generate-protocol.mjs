@@ -17,6 +17,7 @@ const methods = [
   'skills/list',
   'config/read',
   'thread/start',
+  'thread/read',
   'thread/resume',
   'thread/fork',
   'thread/name/set',
@@ -47,17 +48,27 @@ try {
   const parse = (file) => api.createSourceFile(file, readFileSync(file, 'utf8'))
   const declarations = new Map()
   const seen = new Set()
+  const v2Aliases = { 'v2/WebSearchAction.ts': ['WebSearchAction', 'WebSearchV2Action'] }
   function include(file) {
     if (seen.has(file)) return
     seen.add(file)
+    const rel = file.slice(dir.length + 1).replace(/\\/g, '/')
+    const alias = v2Aliases[rel]
     using parsed = parse(file)
     const source = parsed.sourceFile
     for (const node of source.statements) {
       if (isImportDeclaration(node)) include(resolve(dirname(file), node.moduleSpecifier.text + '.ts'))
       else if (isTypeAliasDeclaration(node)) {
-        const name = node.name.text
+        const rawName = node.name.text
+        const name = alias && alias[0] === rawName ? alias[1] : rawName
         if (declarations.has(name)) throw new Error('Ambiguous protocol type ' + name)
-        declarations.set(name, api.printer.printNode(node).replace(/\bnull(?: \| null)+\b/g, 'null'))
+        let printed = api.printer.printNode(node).replace(/\bnull(?: \| null)+\b/g, 'null')
+        if (alias && alias[0] === rawName) {
+          printed = printed.replace(new RegExp(`\\b${alias[0]}\\b`), alias[1])
+        } else if (rel === 'WebSearchItem.ts') {
+          printed = printed.replace(/\bWebSearchAction\b/g, 'WebSearchV2Action')
+        }
+        declarations.set(name, printed)
       }
     }
   }
@@ -90,11 +101,13 @@ try {
     'mcpServer/elicitation/request': 'McpServerElicitationRequestResponse'
   }
   for (const response of Object.values(serverResponses)) include(join(dir, 'v2', response + '.ts'))
+  include(join(dir, 'v2', 'ThreadItem.ts'))
   const header = '// Generated from ' + version + ' with scripts/generate-protocol.mjs.\n'
   const result =
     header +
     [...declarations.values()].join('\n\n') +
-    '\n\nexport interface CodexRequestParams {\n' +
+    "\n\nexport type CodexToolThreadItem = Extract<\n  ThreadItem,\n  {\n    type:\n      | 'commandExecution'\n      | 'fileChange'\n      | 'mcpToolCall'\n      | 'dynamicToolCall'\n      | 'collabAgentToolCall'\n      | 'subAgentActivity'\n      | 'webSearch'\n      | 'imageView'\n      | 'imageGeneration'\n  }\n>\n" +
+    '\nexport interface CodexRequestParams {\n' +
     entries.join('\n') +
     '\n}\n\nexport interface CodexServerReplies {\n' +
     Object.entries(serverResponses)

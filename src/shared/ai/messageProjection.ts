@@ -1,10 +1,10 @@
 import { isEqual, omit } from 'es-toolkit'
 
+import { patchCanonicalTerminalDelta, type ToolTerminalDelta } from '@cherrystudio/agent-runtime/tools'
 import type { ExecutionId } from '@shared/ai/executionIdentity'
-import { patchExternalToolTerminalDelta } from '@shared/ai/externalTool'
 import type { DeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
-import type { ErrorPartData } from '@shared/data/types/uiParts'
+import { type ErrorPartData, readCherryCallMeta, withCherryCallMeta } from '@shared/data/types/uiParts'
 
 export type ProjectionTarget =
   | { kind: 'topic'; topicId: string }
@@ -66,13 +66,7 @@ export type NonTextPartWrite<P extends PartPlacement = PartPlacement> = {
   afterPartId?: never
 } & ({ type: 'part-add'; placement: P } | { type: 'part-put'; placement?: never })
 
-export interface ToolTerminalDelta {
-  toolCallId: string
-  terminalId: string
-  drop: number
-  append: string
-  truncated: boolean
-}
+export type { ToolTerminalDelta }
 
 export type LivePartPatch<P extends PartPlacement = PartPlacement> = {
   partId: string
@@ -126,7 +120,12 @@ export function updatedPartValue(before: Part | undefined, patch: LivePartPatch)
   if (patch.type === 'part-add') return before ? undefined : patch.part
   if (!before) return
   if (patch.type === 'part-tool-terminal') {
-    return patchExternalToolTerminalDelta(before, patch.delta)
+    if (before.type !== 'dynamic-tool' || before.toolCallId !== patch.delta.toolCallId) return undefined
+    const canonical = readCherryCallMeta(before)?.canonicalTool
+    if (!canonical) return undefined
+    const nextCanonical = patchCanonicalTerminalDelta(canonical, patch.delta)
+    if (!nextCanonical || nextCanonical === canonical) return undefined
+    return withCherryCallMeta(before, { canonicalTool: nextCanonical })
   }
   if (patch.type === 'part-correct' || patch.type === 'part-put') {
     if (

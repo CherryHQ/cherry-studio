@@ -10,9 +10,11 @@ import { useLocalAgentModelSelection } from '@renderer/hooks/agent/useLocalAgent
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { getErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import {
   getLocalRuntimeCapabilities,
+  isAcpLocalAgentProtocol,
   type LocalAgentSessionInfo,
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
@@ -59,7 +61,7 @@ export function LocalAgentModelControl({
     agent
   )
   const capabilities = getLocalRuntimeCapabilities(presetId)
-  const defersCatalog = capabilities.defersModelCatalogToSession
+  const defersCatalog = isAcpLocalAgentProtocol(presetId)
   const hideCurrentOnly = capabilities.modelPicker?.hideWhenCurrentOnly === true
   const ignoreLiveModels = capabilities.modelPicker?.ignoreLiveModelsInCatalogPicker === true
   const status = info?.modelSelection
@@ -128,7 +130,7 @@ export function LocalAgentModelControl({
       }
       return !!config && !!(await selection.select(agent, modelId))
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
       return false
     } finally {
       setSaving(false)

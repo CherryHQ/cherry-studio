@@ -150,6 +150,45 @@ describe('TopicNamingService', () => {
     expect(mocks.broadcast).toHaveBeenCalledWith('ai.topic.auto_renamed', { topicId: 'topic-1' })
   })
 
+  it.each(['topic', 'work'])('bounds the first exchange sent for automatic %s naming', async (kind) => {
+    const userPrefix = '计划'.repeat(1000)
+    const assistantPrefix = 'Answer. '.repeat(249) + 'Answer.'
+    const userText = userPrefix + ' user tail'
+    const finalMessage = {
+      role: 'assistant',
+      parts: [{ type: 'text', text: assistantPrefix + '🎉 assistant tail' }]
+    } as const
+    const service = createService()
+
+    if (kind === 'topic') {
+      mocks.getMessageById.mockReturnValue({
+        id: 'message-1',
+        role: 'user',
+        data: {
+          parts: [
+            { type: 'text', text: userText },
+            { type: 'file', filename: 'plan.pdf' }
+          ]
+        }
+      })
+      await service.maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', finalMessage as never)
+    } else {
+      mocks.getSession.mockReturnValue({
+        id: 'session-1',
+        agentId: 'agent-1',
+        name: 'common.unnamed',
+        isNameManuallyEdited: false
+      })
+      await service.maybeRenameAgentSession('agent-1', 'session-1', userText, finalMessage as never)
+    }
+
+    const request = mocks.generateText.mock.calls[0][0]
+    expect(JSON.parse(request.prompt)).toEqual([
+      { role: 'user', mainText: userPrefix, ...(kind === 'topic' ? { files: ['plan.pdf'] } : {}) },
+      { role: 'assistant', mainText: assistantPrefix }
+    ])
+  })
+
   it('requests a title in the language selected in system settings', async () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
 
