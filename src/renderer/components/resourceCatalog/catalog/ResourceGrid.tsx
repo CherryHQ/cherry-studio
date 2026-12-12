@@ -566,10 +566,11 @@ export const ResourceGrid: FC<Props> = ({
         />
       </div>
 
+      {/* In settings, the top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
       <ScrollArea
         viewportProps={{ ref: scrollRef }}
-        className="min-h-0 flex-1"
-        contentProps={{ className: isSettings ? 'pb-4' : 'px-5 py-4' }}>
+        className={cn('min-h-0 flex-1', isSettings && '-mt-[3px]')}
+        contentProps={{ className: isSettings ? 'pt-[3px] pb-4' : 'px-5 py-4' }}>
         <div ref={contentRef} className={cn(isSettings && 'mx-auto w-full max-w-5xl px-4')}>
           {isLoading ? (
             <ResourceGridLoadingState columnCount={columnCount} resourceType={activeResourceType} variant={variant} />

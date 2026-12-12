@@ -206,6 +206,9 @@ Keyboard focus uses two channels, both colored by `--ring`:
   such as citation markers, single-character footnote markers, and images.
 - The halo follows the control's corner radius. Text-only controls that keep the halo and have no radius of their
   own, such as a link underlined at rest, add `rounded-sm` so the halo is not square.
+- A scroll area or other clipping container leaves 3px between its edge and a focusable child so the halo is not
+  cut. Content that must stay flush adds the padding and cancels it with a matching negative margin, for example
+  `-mt-[3px]` on the scroll area and `pt-[3px]` on its content.
 - When another element shows focus for the focused one, such as an input group or search bar around its input, or
   a preview frame inside a card button, that element draws the border and halo, and the focused element opts out.
 - Text fields that are the only control of a transient surface (a popup search, a find overlay, the quick assistant

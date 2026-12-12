@@ -307,7 +307,8 @@ export function PromptSettings() {
             className="py-14"
           />
         ) : (
-          <ScrollArea contentProps={{ className: 'pb-3' }} className="min-h-0 flex-1">
+          // The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it.
+          <ScrollArea contentProps={{ className: 'pt-[3px] pb-3' }} className="-mt-[3px] min-h-0 flex-1">
             <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
               <ReorderableList
                 items={prompts}
