@@ -166,7 +166,7 @@ afterEach(async () => {
   await service._doStop()
 })
 
-describe.skipIf(process.platform === 'win32')('TerminalService with real Host kernels', () => {
+describe.skipIf(process.platform === 'win32')('TerminalService native Host', { tags: ['native/macos'] }, () => {
   it('coalesces concurrent first launches and retains replay receipts after Host retirement', async () => {
     const lease = await service.attachRuntime({
       conversationId: 'conversation',
@@ -280,7 +280,12 @@ describe.skipIf(process.platform === 'win32')('TerminalService with real Host ke
     if (first.kind !== 'resource' || sibling.kind !== 'resource') throw new Error('Launch rejected')
     faults.get('a')!()
     await expect.poll(() => service.list(a.conversationId)[0]?.cleanup).toBe('unconfirmed')
-    const replacement = await service.start({ lease: a, replayKey: 'new', turnId: 'turn', launch: launch('sleep 60') })
+    const replacement = await service.start({
+      lease: a,
+      replayKey: 'new',
+      turnId: 'turn',
+      launch: launch('sleep 60')
+    })
     if (replacement.kind !== 'resource') throw new Error('Replacement rejected')
     expect(replacement.resource.host.generation).not.toBe(first.resource.host.generation)
     await expect

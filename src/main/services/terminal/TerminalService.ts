@@ -22,6 +22,7 @@ import {
   type TerminalMutation,
   type TerminalReceipt,
   type TerminalResourceId,
+  snapshotTerminalResource,
   type TerminalResourceState,
   type TerminalRetention
 } from './contracts'
@@ -125,7 +126,7 @@ export class TerminalService extends BaseService {
       await host.ready
       await this.command(conversation, host, { kind: 'bind', context })
     }
-    return { conversationId: conversation.id, context: structuredClone(context) }
+    return { conversationId: conversation.id, context: { ...context } }
   }
 
   private valid(conversation: Conversation, lease: TerminalLease): boolean {
@@ -313,7 +314,7 @@ export class TerminalService extends BaseService {
 
   list(conversationId: TerminalConversationId): TerminalResourceState[] {
     return [...(this.conversations.get(conversationId)?.executions.values() ?? [])].flatMap((execution) =>
-      execution.state ? [structuredClone(execution.state)] : []
+      execution.state ? [snapshotTerminalResource(execution.state)] : []
     )
   }
 
