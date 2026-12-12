@@ -2086,6 +2086,80 @@ const ChatComposerInner = ({
     [handleModelReasoningSelect, reasoningEffort, selectedAssistantId]
   )
 
+  const speedControlConfig = useMemo(
+    () =>
+      speedControlModel
+        ? {
+            model: speedControlModel,
+            reasoningEffort,
+            reasoningSummary: assistant?.settings.reasoning_summary,
+            serviceTier,
+            fastMode,
+            onReasoningEffortChange: handleReasoningEffortChange,
+            onReasoningSummaryChange: handleReasoningSummaryChange,
+            onServiceTierChange: handleServiceTierChange,
+            onFastModeChange: setFastMode
+          }
+        : undefined,
+    [
+      assistant?.settings.reasoning_summary,
+      fastMode,
+      handleReasoningEffortChange,
+      handleReasoningSummaryChange,
+      handleServiceTierChange,
+      reasoningEffort,
+      serviceTier,
+      speedControlModel
+    ]
+  )
+
+  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
+    (inputAdapter) => (
+      <>
+        <ChatModelControl
+          model={runtimeModel}
+          modelPending={runtimeModelPending}
+          providers={providers}
+          mentionedModels={mentionedModels}
+          mentionedModelSelectorValue={mentionedModelSelectorValue}
+          lockedMentionedModels={lockedMentionedModels}
+          mentionedModelMultiSelectMode={mentionedModelMultiSelectMode}
+          useMentionedModelSelector={useMentionedModelSelector}
+          selectModelLabel={runtimeModelPending ? t('common.loading') : t('button.select_model')}
+          side="top"
+          align="end"
+          compact
+          reasoning={modelReasoningConfig}
+          speedControl={speedControlConfig}
+          onModelSelect={handleModelSelect}
+          onMentionedModelsSelect={handleMentionedModelsSelect}
+          onMentionedModelMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
+          onMentionedModelSelectorRestore={handleMentionedModelSelectorRestore}
+        />
+        <ChatComposerContextUsage usage={contextUsage} />
+        <ComposerDictationButton inputAdapter={inputAdapter} />
+      </>
+    ),
+    [
+      contextUsage,
+      handleMentionedModelMultiSelectModeChange,
+      handleMentionedModelSelectorRestore,
+      handleMentionedModelsSelect,
+      handleModelSelect,
+      lockedMentionedModels,
+      mentionedModelMultiSelectMode,
+      mentionedModelSelectorValue,
+      mentionedModels,
+      modelReasoningConfig,
+      providers,
+      runtimeModel,
+      runtimeModelPending,
+      speedControlConfig,
+      t,
+      useMentionedModelSelector
+    ]
+  )
+
   if (isMultiSelectMode) return null
 
   const controlSlots = renderControls({
@@ -2112,47 +2186,6 @@ const ChatComposerInner = ({
     onMentionedModelMultiSelectModeChange: handleMentionedModelMultiSelectModeChange,
     onMentionedModelSelectorRestore: handleMentionedModelSelectorRestore
   })
-
-  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = (inputAdapter) => (
-    <>
-      <ChatModelControl
-        model={runtimeModel}
-        modelPending={runtimeModelPending}
-        providers={providers}
-        mentionedModels={mentionedModels}
-        mentionedModelSelectorValue={mentionedModelSelectorValue}
-        lockedMentionedModels={lockedMentionedModels}
-        mentionedModelMultiSelectMode={mentionedModelMultiSelectMode}
-        useMentionedModelSelector={useMentionedModelSelector}
-        selectModelLabel={runtimeModelPending ? t('common.loading') : t('button.select_model')}
-        side="top"
-        align="end"
-        compact
-        reasoning={modelReasoningConfig}
-        speedControl={
-          speedControlModel
-            ? {
-                model: speedControlModel,
-                reasoningEffort,
-                reasoningSummary: assistant?.settings.reasoning_summary,
-                serviceTier,
-                fastMode,
-                onReasoningEffortChange: handleReasoningEffortChange,
-                onReasoningSummaryChange: handleReasoningSummaryChange,
-                onServiceTierChange: handleServiceTierChange,
-                onFastModeChange: setFastMode
-              }
-            : undefined
-        }
-        onModelSelect={handleModelSelect}
-        onMentionedModelsSelect={handleMentionedModelsSelect}
-        onMentionedModelMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
-        onMentionedModelSelectorRestore={handleMentionedModelSelectorRestore}
-      />
-      <ChatComposerContextUsage usage={contextUsage} />
-      <ComposerDictationButton inputAdapter={inputAdapter} />
-    </>
-  )
 
   const followupsDock =
     queuedFollowups.length > 0 ? (

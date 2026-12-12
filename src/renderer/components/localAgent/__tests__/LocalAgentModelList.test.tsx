@@ -342,7 +342,6 @@ describe('local agent model search', () => {
     expect(search).toHaveFocus()
     expect(screen.getByRole('option', { name: 'Alpha', selected: true })).toBeVisible()
     await user.click(screen.getByTestId('local-agent-model-selector-group-provider:Provider B'))
-    search.focus()
     await user.keyboard('{Enter}')
     expect(onSelect).toHaveBeenCalledWith('beta')
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
@@ -440,5 +439,32 @@ describe('local agent model search', () => {
     await user.type(screen.getByRole('textbox'), 'Alpha')
     expect(within(sidebar).queryByTestId('model-selector-group-indicator')).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Native Alpha' })).toBeVisible()
+  })
+
+  it('keeps the single-group list container in a min-h-0 flex wrapper so large catalogs scroll instead of overflowing', async () => {
+    const user = userEvent.setup()
+    render(
+      <LocalAgentModelSelector
+        trigger={<button type="button">Models</button>}
+        models={Array.from({ length: 100 }, (_, index) => ({
+          id: `native-${index}`,
+          name: `Native model ${index}`,
+          source: 'native'
+        }))}
+        value="native-0"
+        loaded
+        onLoad={async () => {}}
+        onSelect={async () => true}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Models' }))
+    expect(screen.queryByTestId('local-agent-model-selector-group-sidebar')).not.toBeInTheDocument()
+    const wrapper = screen.getByTestId('local-agent-model-selector-list-container')
+    expect(wrapper).toHaveClass('flex', 'min-h-0', 'flex-1')
+
+    await user.keyboard('{PageDown}{ArrowDown}')
+    const search = screen.getByRole('textbox')
+    expect(search).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: 'Native model 13' }).id)
   })
 })

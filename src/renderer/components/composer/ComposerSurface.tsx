@@ -507,9 +507,9 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         data-composer-toolbar=""
         className="relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25">
         <div className="flex min-w-0 flex-1 items-center overflow-hidden">{leftControls}</div>
-        <div className="flex shrink-0 flex-row items-center gap-1">
-          {sendAccessoryElement}
-          {sendAction}
+        <div className="flex min-w-0 shrink flex-row items-center gap-1">
+          <div className="flex min-w-0 shrink items-center gap-1 overflow-hidden">{sendAccessoryElement}</div>
+          <div className="flex shrink-0 items-center">{sendAction}</div>
         </div>
       </div>
     </div>

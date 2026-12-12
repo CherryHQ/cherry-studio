@@ -21,6 +21,8 @@ import { getProviderDisplayNameById } from '@renderer/utils/naming'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
+const MAX_VISIBLE_MULTI_MODEL_AVATARS = 3
+
 interface SelectedModelsTriggerProps extends Omit<ComponentPropsWithoutRef<typeof Button>, 'children'> {
   models: Model[]
   assistantModel?: Model
@@ -290,11 +292,18 @@ export const SelectedModelsTrigger = ({
           onPointerLeave={handleTriggerPointerLeave}>
           {models.length > 1 ? (
             <span className="flex shrink-0 items-center gap-1" data-testid="selected-models-trigger-icons">
-              {models.map((model) => (
+              {models.slice(0, MAX_VISIBLE_MULTI_MODEL_AVATARS).map((model) => (
                 <span key={model.id} className="shrink-0">
                   <ModelAvatar model={model} size={avatarSize} />
                 </span>
               ))}
+              {models.length > MAX_VISIBLE_MULTI_MODEL_AVATARS ? (
+                <span
+                  data-testid="selected-models-trigger-overflow"
+                  className="shrink-0 rounded-full bg-muted px-1 font-medium text-[10px] leading-4 text-muted-foreground tabular-nums">
+                  +{models.length - MAX_VISIBLE_MULTI_MODEL_AVATARS}
+                </span>
+              ) : null}
             </span>
           ) : (
             <>

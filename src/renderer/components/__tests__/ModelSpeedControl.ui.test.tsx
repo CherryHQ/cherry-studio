@@ -883,4 +883,59 @@ describe('ModelSpeedControl service tiers', () => {
     await user.click(screen.getByRole('radio', { name: 'High' }))
     expect(onChange).toHaveBeenCalledWith('high')
   })
+
+  it('supports roving tabIndex, arrow/Home/End keyboard selection, and inset focus-visible styles on compact segmented radios', async () => {
+    const user = userEvent.setup()
+    const onEffortChange = vi.fn()
+    const onServiceTierChange = vi.fn()
+    const fullModel: Model = {
+      ...codexModel,
+      capabilities: ['reasoning'],
+      reasoning: { selectableEfforts: ['low', 'high'] },
+      requestControls: {
+        serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] }
+      }
+    }
+
+    render(
+      <ModelSpeedControl
+        model={fullModel}
+        reasoningEffort="low"
+        serviceTier="standard"
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onServiceTierChange={onServiceTierChange}
+      />
+    )
+
+    await user.click(screen.getByTestId('model-speed-trigger'))
+
+    const lowRadio = screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.low' })
+    const highRadio = screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' })
+    const defaultRadio = screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.default' })
+
+    expect(lowRadio).toHaveAttribute('tabIndex', '0')
+    expect(defaultRadio).toHaveAttribute('tabIndex', '-1')
+    expect(highRadio).toHaveAttribute('tabIndex', '-1')
+    expect(lowRadio.className).toContain('focus-visible:ring-inset')
+
+    lowRadio.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(highRadio).toHaveFocus()
+    expect(onEffortChange).toHaveBeenCalledWith('high')
+
+    await user.keyboard('{Home}')
+    expect(defaultRadio).toHaveFocus()
+    expect(onEffortChange).toHaveBeenCalledWith('default')
+
+    const standardTier = screen.getByRole('radio', { name: 'agent.speed.service_tier.standard' })
+    const flexTier = screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' })
+    expect(standardTier).toHaveAttribute('tabIndex', '0')
+    expect(flexTier).toHaveAttribute('tabIndex', '-1')
+
+    standardTier.focus()
+    await user.keyboard('{End}')
+    expect(flexTier).toHaveFocus()
+    expect(onServiceTierChange).toHaveBeenCalledWith('flex')
+  })
 })

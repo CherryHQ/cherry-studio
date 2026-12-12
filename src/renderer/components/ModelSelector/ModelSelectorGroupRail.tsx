@@ -126,7 +126,7 @@ export function ModelSelectorGroupRail({
                   data-testid={item.testId}
                   onClick={() => onSelect(item.key)}
                   className={cn(
-                    'relative z-10 flex size-8 cursor-pointer items-center justify-center rounded-lg transition-colors duration-150',
+                    'relative z-10 flex size-8 cursor-pointer items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50',
                     isActive
                       ? 'text-accent-foreground'
                       : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'

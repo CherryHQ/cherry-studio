@@ -78,7 +78,10 @@ export function useSlidingIndicator<
 
       if (containerExtent > 0 && itemExtent > 0) {
         return {
-          offset: axis === 'x' ? itemRect.left - containerRect.left : itemRect.top - containerRect.top,
+          offset:
+            axis === 'x'
+              ? itemRect.left - containerRect.left + containerEl.scrollLeft - containerEl.clientLeft
+              : itemRect.top - containerRect.top + containerEl.scrollTop - containerEl.clientTop,
           size: itemExtent
         }
       }

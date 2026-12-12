@@ -29,8 +29,11 @@ function isInteractiveControlTarget(target: EventTarget | null) {
   )
 }
 
-function isSubmenuTarget(target: EventTarget | null) {
-  return target instanceof HTMLElement && Boolean(target.closest('[data-selector-shell-submenu], [role="menu"]'))
+function isNestedOverlayTarget(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    Boolean(target.closest('[data-selector-shell-side-panel], [data-selector-shell-submenu], [role="menu"]'))
+  )
 }
 
 export function useModelListKeyboardNav<TItem extends KeyboardNavigableItem>({
@@ -64,7 +67,7 @@ export function useModelListKeyboardNav<TItem extends KeyboardNavigableItem>({
         return
       }
 
-      if (event.key === 'Escape' && isSubmenuTarget(event.target)) {
+      if (event.key === 'Escape' && isNestedOverlayTarget(event.target)) {
         return
       }
 

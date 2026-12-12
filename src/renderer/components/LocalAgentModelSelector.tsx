@@ -124,6 +124,7 @@ export function LocalAgentModelSelector({
   const [isFilterExpanded, setIsFilterExpanded] = useState(false)
   const [focusedKey, setFocusedKey] = useState('')
   const [virtualList, setVirtualList] = useState<DynamicVirtualListRef | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
   const pointerFocusKey = useRef('')
   const [tagSelection, setTagSelection] = useState<Record<ModelSelectorTag, boolean>>(
     () => Object.fromEntries(MODEL_SELECTOR_TAGS.map((tag) => [tag, false])) as Record<ModelSelectorTag, boolean>
@@ -263,6 +264,7 @@ export function LocalAgentModelSelector({
       side={side}
       align={align}
       search={{
+        inputRef: searchInputRef,
         value: searchText,
         onChange: (text) => {
           setSearchText(text)
@@ -326,7 +328,7 @@ export function LocalAgentModelSelector({
               </div>
             )}
             {rows.length > 0 ? (
-              <div className={cn('min-h-0 flex-1', showGroupSidebar && 'flex')}>
+              <div className="flex min-h-0 flex-1" data-testid="local-agent-model-selector-list-container">
                 {showGroupSidebar ? (
                   <ModelSelectorGroupRail
                     items={
@@ -350,6 +352,7 @@ export function LocalAgentModelSelector({
                       setSelectedGroupKey(key)
                       resetFocus()
                       virtualList?.scrollToIndex(0, { align: 'start' })
+                      searchInputRef.current?.focus()
                     }}
                     ariaLabel={t('models.detail.provider')}
                     testId="local-agent-model-selector-group-sidebar"
@@ -383,7 +386,7 @@ export function LocalAgentModelSelector({
                   ref={setVirtualList}
                   list={rows}
                   size="auto"
-                  scrollAreaClassName={cn('min-h-0 flex-1', showGroupSidebar && 'min-w-0')}
+                  scrollAreaClassName="min-h-0 min-w-0 flex-1"
                   contentProps={{ className: 'py-1' }}
                   role="listbox"
                   scrollerProps={{ id: listboxId, 'aria-label': t('settings.models.list_title') }}

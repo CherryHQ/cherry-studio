@@ -377,4 +377,60 @@ describe('ModelSelectorDetailCard', () => {
     expect(screen.getByText('agent.speed.label')).toBeInTheDocument()
     expect(screen.getByText('agent.speed.fast')).toBeInTheDocument()
   })
+
+  it('falls back to viewport-clamped inset placement on narrow 1024px windows so dialog details and effort controls remain reachable', () => {
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1024 })
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 768 })
+
+    // A centered 608px dialog leaves 188px per side (< SIDE_PANEL_MIN_WIDTH 240px).
+    const anchorEl = document.createElement('div')
+    anchorEl.getBoundingClientRect = () => ({
+      left: 208,
+      right: 816,
+      top: 120,
+      bottom: 600,
+      width: 608,
+      height: 480,
+      x: 208,
+      y: 120,
+      toJSON: () => {}
+    })
+
+    const model = makeModel({
+      id: 'openai::o3',
+      apiModelId: 'o3',
+      name: 'o3',
+      reasoning: { selectableEfforts: ['low', 'high'] }
+    })
+
+    render(
+      <ModelSelectorDetailSidePanel anchorElement={anchorEl} open>
+        <ModelSelectorDetailCardContent
+          name={model.name}
+          modelIdentifier="o3"
+          providerName="OpenAI"
+          tags={[]}
+          model={model}
+          layout="panel"
+          reasoningSelection={{
+            options: ['default', 'low', 'high'],
+            currentValue: 'low',
+            isModelSelected: true,
+            onSelect: vi.fn()
+          }}
+        />
+      </ModelSelectorDetailSidePanel>
+    )
+
+    const panel = screen.getByTestId('model-selector-detail-panel')
+    const wrapper = panel.parentElement!
+    expect(wrapper).toHaveAttribute('data-placement-mode', 'inset')
+    expect(screen.getByTestId('model-selector-detail-reasoning')).toBeInTheDocument()
+
+    const width = Number.parseInt(wrapper.style.width, 10)
+    const leftOffset = Number.parseInt(wrapper.style.left, 10)
+    const viewportLeft = 208 + leftOffset
+    expect(viewportLeft).toBeGreaterThanOrEqual(12)
+    expect(viewportLeft + width).toBeLessThanOrEqual(1012)
+  })
 })

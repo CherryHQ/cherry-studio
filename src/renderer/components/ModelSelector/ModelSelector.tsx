@@ -49,6 +49,7 @@ import { ModelSelectorRow, ModelSelectorRowActionButton } from './ModelSelectorR
 import { computeCollapsedSelection, computeToggledSelection } from './selection'
 import type {
   FlatListItem,
+  ModelSelectorActionItem,
   ModelSelectorFilter,
   ModelSelectorGroupItem,
   ModelSelectorModelItem,
@@ -555,6 +556,7 @@ export function ModelSelector(props: ModelSelectorProps) {
   const ignoreNextMultiSelectCloseRef = useRef(false)
   const ignoreNextMultiSelectCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const focusScrollFrameRef = useRef<number | null>(null)
+  const pendingDetailFocusKeyRef = useRef<string | null>(null)
   const malformedSelectionWarningKeyRef = useRef<string | null>(null)
   const hasActiveTagFilterRef = useRef(false)
   const [renderedOpen, setRenderedOpen] = useState(false)
@@ -594,6 +596,7 @@ export function ModelSelector(props: ModelSelectorProps) {
   }, [])
 
   const closeDetailHoverNow = useCallback(() => {
+    pendingDetailFocusKeyRef.current = null
     clearDetailOpenTimer()
     clearDetailCloseTimer()
     clearPendingPreviewTimer()
@@ -646,6 +649,9 @@ export function ModelSelector(props: ModelSelectorProps) {
         clearDetailOpenTimer()
         detailOpenTimerRef.current = setTimeout(() => {
           detailOpenTimerRef.current = null
+          if (hoveredRowCandidateRef.current?.key !== candidate.key) {
+            return
+          }
           setHoveredDetail(candidate)
         }, DETAIL_HOVER_OPEN_DELAY_MS)
       }
@@ -664,6 +670,18 @@ export function ModelSelector(props: ModelSelectorProps) {
       }
     }
   }, [clearDetailCloseTimer, clearDetailOpenTimer, clearPendingPreviewTimer])
+
+  useEffect(() => {
+    if (!hoveredDetailKey || pendingDetailFocusKeyRef.current !== hoveredDetailKey) {
+      return
+    }
+    pendingDetailFocusKeyRef.current = null
+    const targetControl =
+      sidePanelRef.current?.querySelector<HTMLElement>(
+        '[role="radio"][tabindex="0"]:not(:disabled), [role="radio"]:not(:disabled), button:not(:disabled)'
+      ) ?? null
+    targetControl?.focus()
+  }, [hoveredDetailKey])
 
   const open = openProp ?? internalOpen
   const dataEnabled = open || (mountStrategy === 'lazy-keep' && hasActivatedLazyData)
@@ -742,6 +760,10 @@ export function ModelSelector(props: ModelSelectorProps) {
     [multiple, selectionType, selectedValue]
   )
 
+  const actionVisibilityFilter = useCallback(
+    (action: ModelSelectorActionItem) => !recoveryProviderId || action.providerId === recoveryProviderId,
+    [recoveryProviderId]
+  )
   const {
     availableTags,
     getModelPresentation,
@@ -772,7 +794,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     showPinnedModels,
     showTagFilter,
     composition,
-    actionVisibilityFilter: (action) => !recoveryProviderId || action.providerId === recoveryProviderId
+    actionVisibilityFilter
   })
   const isSelectionDisabled = useCallback(
     (model: Model, provider?: Provider) =>
@@ -891,8 +913,19 @@ export function ModelSelector(props: ModelSelectorProps) {
     [props.multiple, props.selectionType, props.onSelect, selectableModelsById]
   )
 
+  const clearPendingScrollIdleFocus = useCallback(() => {
+    hoveredRowCandidateRef.current = null
+    isScrollingRef.current = false
+    if (scrollIdleTimerRef.current) {
+      clearTimeout(scrollIdleTimerRef.current)
+      scrollIdleTimerRef.current = null
+    }
+  }, [])
+
   const focusItem = useCallback(
     (key: string, align: ModelSelectorScrollAlign = 'auto') => {
+      clearPendingScrollIdleFocus()
+      closeDetailHoverNow()
       setFocusedItemKey(key)
       const index = listItemsRef.current.findIndex((item) => item.key === key)
       if (index >= 0) {
@@ -905,11 +938,13 @@ export function ModelSelector(props: ModelSelectorProps) {
         })
       }
     },
-    [setFocusedItemKey, virtualList]
+    [clearPendingScrollIdleFocus, closeDetailHoverNow, setFocusedItemKey, virtualList]
   )
 
   const focusItemBeforePaint = useCallback(
     (key: string, align: ModelSelectorScrollAlign = 'auto') => {
+      clearPendingScrollIdleFocus()
+      closeDetailHoverNow()
       setFocusedItemKey(key)
       const index = listItemsRef.current.findIndex((item) => item.key === key)
       if (index < 0) return
@@ -920,7 +955,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       }
       virtualList?.scrollToIndex(index, { align })
     },
-    [setFocusedItemKey, virtualList]
+    [clearPendingScrollIdleFocus, closeDetailHoverNow, setFocusedItemKey, virtualList]
   )
 
   const handleSelectItem = useCallback(
@@ -1070,6 +1105,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     (groupKey: string) => {
       setSelectedGroupKey(groupKey)
       closeDetailHoverNow()
+      clearPendingScrollIdleFocus()
       const targetItems = groupSections.find((section) => section.key === groupKey)?.items ?? listItems
       const firstNavigable = targetItems.find((item): item is ModelSelectorNavigableItem => item.type !== 'group')
       setFocusedItemKey(firstNavigable?.key ?? '')
@@ -1081,8 +1117,9 @@ export function ModelSelector(props: ModelSelectorProps) {
         focusScrollFrameRef.current = null
         virtualList?.scrollToIndex(0, { align: 'start' })
       })
+      inputRef.current?.focus()
     },
-    [closeDetailHoverNow, groupSections, listItems, setFocusedItemKey, virtualList]
+    [clearPendingScrollIdleFocus, closeDetailHoverNow, groupSections, listItems, setFocusedItemKey, virtualList]
   )
 
   const handleRowPointerEnter = useCallback(
@@ -1101,6 +1138,9 @@ export function ModelSelector(props: ModelSelectorProps) {
         clearDetailOpenTimer()
         detailOpenTimerRef.current = setTimeout(() => {
           detailOpenTimerRef.current = null
+          if (hoveredRowCandidateRef.current?.key !== itemKey) {
+            return
+          }
           setHoveredDetail({ key: itemKey, rowElement })
         }, DETAIL_HOVER_OPEN_DELAY_MS)
         return
@@ -1123,6 +1163,9 @@ export function ModelSelector(props: ModelSelectorProps) {
         clearPendingPreviewTimer()
         pendingPreviewTimerRef.current = setTimeout(() => {
           pendingPreviewTimerRef.current = null
+          if (hoveredRowCandidateRef.current?.key !== itemKey) {
+            return
+          }
           setHoveredDetail({ key: itemKey, rowElement })
         }, PREVIEW_AIM_INTENT_DELAY_MS)
         return
@@ -1135,20 +1178,44 @@ export function ModelSelector(props: ModelSelectorProps) {
     [clearDetailCloseTimer, clearDetailOpenTimer, clearPendingPreviewTimer, setFocusedItemKey]
   )
 
-  const handleRowPointerLeave = useCallback((itemKey: string) => {
-    if (hoveredRowCandidateRef.current?.key === itemKey) {
-      hoveredRowCandidateRef.current = null
-    }
-  }, [])
+  const handleRowPointerLeave = useCallback(
+    (itemKey: string) => {
+      if (hoveredRowCandidateRef.current?.key === itemKey) {
+        hoveredRowCandidateRef.current = null
+        if (hoveredDetailKeyRef.current === null) {
+          clearDetailOpenTimer()
+        }
+        clearPendingPreviewTimer()
+      }
+    },
+    [clearDetailOpenTimer, clearPendingPreviewTimer]
+  )
 
   useEffect(() => {
     if (!hoveredDetailKey) {
       return undefined
     }
 
+    let prevDocPointer: { x: number; y: number } | null = lastPointerRef.current
     const handlePointerMove = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('[data-selector-shell-side-panel="true"], [data-model-selector-detail-list="true"]')) {
+      const nextPointer = { x: event.clientX, y: event.clientY }
+      const panelRect = sidePanelRef.current?.getBoundingClientRect()
+      const movingTowardPanel =
+        panelRect &&
+        panelRect.width > 0 &&
+        prevDocPointer !== null &&
+        isPointInAimCone(prevDocPointer, nextPointer, panelRect)
+      prevDocPointer = nextPointer
+
+      if (target?.closest('[data-selector-shell-side-panel="true"]')) {
+        clearDetailCloseTimer()
+        return
+      }
+      if (
+        target?.closest('[data-model-selector-detail-list="true"]') &&
+        (target.closest('[role="option"]') || hoveredRowCandidateRef.current !== null || movingTowardPanel)
+      ) {
         clearDetailCloseTimer()
         return
       }
@@ -1402,11 +1469,48 @@ export function ModelSelector(props: ModelSelectorProps) {
     [closeDetailHoverNow]
   )
 
-  const handleSearchKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
-    if (MODEL_SELECTOR_NAVIGATION_KEYS.has(event.key)) {
-      event.preventDefault()
-    }
-  }, [])
+  const handleSearchKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>) => {
+      if (MODEL_SELECTOR_NAVIGATION_KEYS.has(event.key)) {
+        event.preventDefault()
+        return
+      }
+
+      if (
+        event.key === 'ArrowRight' &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        event.currentTarget.selectionStart === event.currentTarget.value.length &&
+        event.currentTarget.selectionEnd === event.currentTarget.value.length &&
+        focusedItemKey
+      ) {
+        const focusedItem = navigableItemsRef.current.find((item) => item.key === focusedItemKey)
+        if (focusedItem && (focusedItem.type === 'model' || Boolean(focusedItem.detail))) {
+          const rowElement = document.getElementById(getModelSelectorOptionDomId(listboxId, focusedItem.key))
+          if (rowElement) {
+            event.preventDefault()
+            clearDetailOpenTimer()
+            clearDetailCloseTimer()
+            clearPendingPreviewTimer()
+            hoveredRowCandidateRef.current = null
+            if (hoveredDetailKeyRef.current === focusedItem.key) {
+              const targetControl =
+                sidePanelRef.current?.querySelector<HTMLElement>(
+                  '[role="radio"][tabindex="0"]:not(:disabled), [role="radio"]:not(:disabled), button:not(:disabled)'
+                ) ?? null
+              targetControl?.focus()
+            } else {
+              pendingDetailFocusKeyRef.current = focusedItem.key
+              setHoveredDetail({ key: focusedItem.key, rowElement })
+            }
+          }
+        }
+      }
+    },
+    [clearDetailCloseTimer, clearDetailOpenTimer, clearPendingPreviewTimer, focusedItemKey, listboxId]
+  )
 
   const searchConfig = useMemo(
     () => ({
@@ -1514,6 +1618,11 @@ export function ModelSelector(props: ModelSelectorProps) {
     [displayedNavigableItems, hoveredDetailKey]
   )
 
+  const handleCloseDetailSidePanel = useCallback(() => {
+    closeDetailHoverNow()
+    inputRef.current?.focus()
+  }, [closeDetailHoverNow])
+
   const renderSideContent = useCallback(
     ({ contentElement }: { contentElement?: HTMLDivElement | null }) => {
       if (!open || !activeDetailItem) {
@@ -1532,7 +1641,8 @@ export function ModelSelector(props: ModelSelectorProps) {
             open={open}
             panelRef={sidePanelRef}
             onPointerEnter={handleSidePanelPointerEnter}
-            onPointerLeave={scheduleDetailClose}>
+            onPointerLeave={scheduleDetailClose}
+            onEscape={handleCloseDetailSidePanel}>
             <div className="flex max-h-full min-h-0 flex-col">
               <ScrollArea className="min-h-0 flex-1" viewportProps={{ className: 'max-h-[340px] overflow-x-hidden' }}>
                 {activeDetailItem.detail}
@@ -1568,7 +1678,8 @@ export function ModelSelector(props: ModelSelectorProps) {
           open={open}
           panelRef={sidePanelRef}
           onPointerEnter={handleSidePanelPointerEnter}
-          onPointerLeave={scheduleDetailClose}>
+          onPointerLeave={scheduleDetailClose}
+          onEscape={handleCloseDetailSidePanel}>
           <ModelSelectorDetailCardContent
             layout="panel"
             name={activeDetailItem.model.name}
@@ -1585,6 +1696,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     [
       activeDetailItem,
       getModelPresentation,
+      handleCloseDetailSidePanel,
       handleSelectModelWithReasoning,
       handleSidePanelPointerEnter,
       hoveredDetail,

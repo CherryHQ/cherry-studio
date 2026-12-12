@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 import { Check } from 'lucide-react'
-import type { ComponentPropsWithoutRef, ReactNode, RefObject } from 'react'
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode, RefObject } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { FloatingSurface, HoverCard, HoverCardContent, HoverCardTrigger, ScrollArea } from '@cherrystudio/ui'
@@ -158,7 +158,22 @@ export function ModelSelectorDetailCardContent({
   reasoningSelection?: ModelSelectorDetailReasoningSelection
 }) {
   const { t } = useTranslation()
+  const reasoningOptionRefs = useRef(new Map<ThinkingOption, HTMLButtonElement>())
   const hasInteractiveReasoning = Boolean(reasoningSelection && reasoningSelection.options.length > 1)
+  const preferredRovingEffort =
+    hasInteractiveReasoning && reasoningSelection
+      ? reasoningSelection.isModelSelected &&
+        reasoningSelection.currentValue &&
+        reasoningSelection.options.includes(reasoningSelection.currentValue)
+        ? reasoningSelection.currentValue
+        : reasoningSelection.options[0]
+      : undefined
+  const [rovingEffort, setRovingEffort] = useState<ThinkingOption | undefined>(preferredRovingEffort)
+  useEffect(() => {
+    setRovingEffort(preferredRovingEffort)
+  }, [modelIdentifier, preferredRovingEffort])
+  const activeRovingEffort =
+    rovingEffort && reasoningSelection?.options.includes(rovingEffort) ? rovingEffort : preferredRovingEffort
   const reasoningEfforts = hasInteractiveReasoning
     ? undefined
     : formatReasoningEfforts(
@@ -221,6 +236,41 @@ export function ModelSelectorDetailCardContent({
     </>
   )
 
+  const handleReasoningOptionKeyDown = (event: KeyboardEvent<HTMLButtonElement>, option: ThinkingOption) => {
+    if (!reasoningSelection || reasoningSelection.options.length === 0) return
+
+    const currentIndex = reasoningSelection.options.indexOf(option)
+    if (currentIndex < 0) return
+
+    let nextIndex: number | null = null
+    switch (event.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+        nextIndex = (currentIndex + 1) % reasoningSelection.options.length
+        break
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        nextIndex = (currentIndex - 1 + reasoningSelection.options.length) % reasoningSelection.options.length
+        break
+      case 'Home':
+        nextIndex = 0
+        break
+      case 'End':
+        nextIndex = reasoningSelection.options.length - 1
+        break
+    }
+
+    if (nextIndex === null) return
+
+    const nextOption = reasoningSelection.options[nextIndex]
+    if (!nextOption) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    setRovingEffort(nextOption)
+    reasoningOptionRefs.current.get(nextOption)?.focus()
+  }
+
   const interactiveReasoningSection =
     hasInteractiveReasoning && reasoningSelection ? (
       <div
@@ -237,19 +287,27 @@ export function ModelSelectorDetailCardContent({
           className="mt-2 flex flex-wrap gap-1.5">
           {reasoningSelection.options.map((option) => {
             const optionSelected = reasoningSelection.isModelSelected && reasoningSelection.currentValue === option
+            const isTabStop = option === activeRovingEffort
             return (
               <button
                 key={option}
+                ref={(el) => {
+                  if (el) reasoningOptionRefs.current.set(option, el)
+                  else reasoningOptionRefs.current.delete(option)
+                }}
                 type="button"
                 role="radio"
                 aria-checked={optionSelected}
+                tabIndex={isTabStop ? 0 : -1}
                 data-testid={`model-selector-detail-reasoning-option-${option}`}
                 className={cn(
-                  'inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs transition-colors',
+                  'inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs transition-colors focus-visible:bg-accent focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50',
                   optionSelected
                     ? 'bg-primary/12 font-medium text-primary ring-1 ring-primary/30'
                     : 'bg-muted/70 text-foreground hover:bg-accent hover:text-accent-foreground'
                 )}
+                onFocus={() => setRovingEffort(option)}
+                onKeyDown={(event) => handleReasoningOptionKeyDown(event, option)}
                 onClick={(event) => {
                   event.stopPropagation()
                   reasoningSelection.onSelect(option)
@@ -287,9 +345,11 @@ export function ModelSelectorDetailCardContent({
 
 interface SidePanelPlacement {
   visible: boolean
+  mode: 'outside' | 'inset'
   side: HorizontalHoverCardSide
   width: number
   top: number
+  insetLeft?: number
 }
 
 function getSidePanelPlacement(
@@ -298,21 +358,24 @@ function getSidePanelPlacement(
   cardHeight = 0
 ): SidePanelPlacement {
   if (!anchorElement) {
-    return { visible: true, side: 'right', width: SIDE_PANEL_TARGET_WIDTH, top: 0 }
+    return { visible: true, mode: 'outside', side: 'right', width: SIDE_PANEL_TARGET_WIDTH, top: 0 }
   }
 
   const anchorRect = anchorElement.getBoundingClientRect()
   if (anchorRect.width === 0) {
     // JSDOM returns zero rects; default cleanly so unit tests exercise the rendered side panel.
-    return { visible: true, side: 'right', width: SIDE_PANEL_TARGET_WIDTH, top: 0 }
+    return { visible: true, mode: 'outside', side: 'right', width: SIDE_PANEL_TARGET_WIDTH, top: 0 }
   }
 
   const viewport = getViewportSize()
   const rightSpace = viewport.width - anchorRect.right - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
   const leftSpace = anchorRect.left - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
 
+  let mode: SidePanelPlacement['mode'] = 'outside'
   let side: HorizontalHoverCardSide
   let width: number
+  let insetLeft: number | undefined
+
   if (rightSpace >= SIDE_PANEL_TARGET_WIDTH) {
     side = 'right'
     width = SIDE_PANEL_TARGET_WIDTH
@@ -323,9 +386,22 @@ function getSidePanelPlacement(
     side = rightSpace >= leftSpace ? 'right' : 'left'
     const maxSpace = Math.floor(side === 'right' ? rightSpace : leftSpace)
     if (maxSpace < SIDE_PANEL_MIN_WIDTH) {
-      return { visible: false, side, width: SIDE_PANEL_TARGET_WIDTH, top: 0 }
+      const availableViewportWidth = Math.floor(viewport.width - DETAIL_CARD_COLLISION_PADDING * 2)
+      if (availableViewportWidth < SIDE_PANEL_MIN_WIDTH) {
+        return { visible: false, mode: 'outside', side, width: SIDE_PANEL_TARGET_WIDTH, top: 0 }
+      }
+      // Keep the detail and effort card reachable inside narrow windows/dialogs instead of dropping it.
+      mode = 'inset'
+      width = Math.min(SIDE_PANEL_TARGET_WIDTH, availableViewportWidth)
+      const maxViewportLeft = Math.max(
+        DETAIL_CARD_COLLISION_PADDING,
+        viewport.width - DETAIL_CARD_COLLISION_PADDING - width
+      )
+      const targetViewportLeft = side === 'right' ? maxViewportLeft : DETAIL_CARD_COLLISION_PADDING
+      insetLeft = Math.round(targetViewportLeft - anchorRect.left)
+    } else {
+      width = maxSpace
     }
-    width = maxSpace
   }
 
   const desiredTop = targetElement ? targetElement.getBoundingClientRect().top - anchorRect.top : 0
@@ -335,7 +411,7 @@ function getSidePanelPlacement(
   const maxTop = Math.max(minTop, bottomLimit - effectiveCardHeight)
   const top = Math.round(Math.min(Math.max(desiredTop, minTop), maxTop))
 
-  return { visible: true, side, width, top }
+  return { visible: true, mode, side, width, top, insetLeft }
 }
 
 export function ModelSelectorDetailSidePanel({
@@ -345,6 +421,7 @@ export function ModelSelectorDetailSidePanel({
   panelRef,
   onPointerEnter,
   onPointerLeave,
+  onEscape,
   children
 }: {
   anchorElement: HTMLElement | null
@@ -353,6 +430,7 @@ export function ModelSelectorDetailSidePanel({
   panelRef?: RefObject<HTMLDivElement | null>
   onPointerEnter?: () => void
   onPointerLeave?: () => void
+  onEscape?: () => void
   children: ReactNode
 }) {
   const cardContainerRef = useRef<HTMLDivElement | null>(null)
@@ -388,7 +466,12 @@ export function ModelSelectorDetailSidePanel({
     const updatePlacement = () => {
       const next = getSidePanelPlacement(anchorElement, targetElement, measureCardHeight())
       setPlacement((prev) =>
-        prev.visible === next.visible && prev.side === next.side && prev.width === next.width && prev.top === next.top
+        prev.visible === next.visible &&
+        prev.mode === next.mode &&
+        prev.side === next.side &&
+        prev.width === next.width &&
+        prev.top === next.top &&
+        prev.insetLeft === next.insetLeft
           ? prev
           : next
       )
@@ -431,29 +514,44 @@ export function ModelSelectorDetailSidePanel({
   return (
     <div
       data-side={placement.side}
+      data-placement-mode={placement.mode}
       className={cn(
         'pointer-events-none absolute top-0 z-10 h-full',
-        placement.side === 'right' ? 'left-[calc(100%+8px)]' : 'right-[calc(100%+8px)]'
+        placement.mode === 'outside' &&
+          (placement.side === 'right' ? 'left-[calc(100%+8px)]' : 'right-[calc(100%+8px)]')
       )}
-      style={{ width: `${placement.width}px` }}>
+      style={{
+        width: `${placement.width}px`,
+        ...(placement.mode === 'inset' && placement.insetLeft !== undefined ? { left: `${placement.insetLeft}px` } : {})
+      }}>
       {/* Invisible bridge covers the 8px gap so diagonal pointer travel stays within hover bounds. */}
-      <span
-        aria-hidden="true"
-        data-selector-shell-side-panel="true"
-        onPointerEnter={onPointerEnter}
-        onPointerLeave={onPointerLeave}
-        className={cn(
-          'pointer-events-auto absolute inset-y-0 w-2',
-          placement.side === 'right' ? '-left-2' : '-right-2'
-        )}
-      />
+      {placement.mode === 'outside' ? (
+        <span
+          aria-hidden="true"
+          data-selector-shell-side-panel="true"
+          onPointerEnter={onPointerEnter}
+          onPointerLeave={onPointerLeave}
+          className={cn(
+            'pointer-events-auto absolute inset-y-0 w-2',
+            placement.side === 'right' ? '-left-2' : '-right-2'
+          )}
+        />
+      ) : null}
       <div
         ref={setCardRef}
         data-selector-shell-side-panel="true"
         data-testid="model-selector-detail-panel"
         data-side={placement.side}
+        data-placement-mode={placement.mode}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && onEscape) {
+            event.preventDefault()
+            event.stopPropagation()
+            onEscape()
+          }
+        }}
         onClick={(event) => event.stopPropagation()}
         className={cn(
           'pointer-events-auto max-h-full will-change-transform',

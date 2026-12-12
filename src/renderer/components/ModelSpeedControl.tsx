@@ -9,7 +9,7 @@
 import './ModelSpeedControl.css'
 import type { TFunction } from 'i18next'
 import { ChevronDown, Gauge, Zap } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type KeyboardEvent, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -281,9 +281,51 @@ function CompactSegmentedRow({
   readOnlyNotice,
   onSelect
 }: CompactSegmentedRowProps) {
+  const optionRefs = useRef(new Map<string, HTMLButtonElement>())
   const optionCount = options.length
   const activeIndex = currentValue ? options.findIndex((option) => option.value === currentValue) : -1
   const optionsKey = options.map((option) => option.value).join('\0')
+  const enabledOptions = options.filter((option) => !(disabled || option.disabled))
+  const tabStopValue = enabledOptions.some((option) => option.value === currentValue)
+    ? currentValue
+    : enabledOptions[0]?.value
+
+  const handleRadioKeyDown = (event: KeyboardEvent<HTMLButtonElement>, value: string) => {
+    if (enabledOptions.length === 0) return
+
+    const currentEnabledIndex = enabledOptions.findIndex((option) => option.value === value)
+    if (currentEnabledIndex < 0) return
+
+    let nextIndex: number | null = null
+    switch (event.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+        nextIndex = (currentEnabledIndex + 1) % enabledOptions.length
+        break
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        nextIndex = (currentEnabledIndex - 1 + enabledOptions.length) % enabledOptions.length
+        break
+      case 'Home':
+        nextIndex = 0
+        break
+      case 'End':
+        nextIndex = enabledOptions.length - 1
+        break
+    }
+
+    if (nextIndex === null) return
+
+    const nextOption = enabledOptions[nextIndex]
+    if (!nextOption) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    optionRefs.current.get(nextOption.value)?.focus()
+    if (nextOption.value !== currentValue) {
+      onSelect(nextOption.value)
+    }
+  }
 
   return (
     <>
@@ -322,19 +364,26 @@ function CompactSegmentedRow({
               {options.map((option) => {
                 const selected = option.value === currentValue
                 const optionDisabled = disabled || option.disabled
+                const isTabStop = !optionDisabled && option.value === tabStopValue
                 const button = (
                   <button
                     key={option.tooltip ? undefined : option.value}
+                    ref={(el) => {
+                      if (el) optionRefs.current.set(option.value, el)
+                      else optionRefs.current.delete(option.value)
+                    }}
                     type="button"
                     role="radio"
                     aria-checked={selected}
+                    tabIndex={isTabStop ? 0 : -1}
                     disabled={optionDisabled}
                     title={option.tooltip ? undefined : option.label}
+                    onKeyDown={(event) => handleRadioKeyDown(event, option.value)}
                     onClick={() => {
                       if (!optionDisabled && option.value !== currentValue) onSelect(option.value)
                     }}
                     className={cn(
-                      'relative z-10 h-6 w-full min-w-0 cursor-pointer truncate rounded-md px-1.5 text-[11px] transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
+                      'relative z-10 h-6 w-full min-w-0 cursor-pointer truncate rounded-md px-1.5 text-[11px] transition-colors duration-150 focus-visible:bg-accent/70 focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-50',
                       selected
                         ? 'font-medium text-foreground'
                         : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'

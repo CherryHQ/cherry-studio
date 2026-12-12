@@ -135,4 +135,27 @@ describe('useSlidingIndicator', () => {
     expect(screen.getByTestId('indicator')).toHaveAttribute('data-offset', '44')
     expect(screen.getByTestId('indicator')).toHaveAttribute('data-size', '32')
   })
+
+  it('adds scrollLeft and scrollTop (minus clientLeft/clientTop) when measuring a scrolled container', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'container') {
+        return { left: 10, top: 20, width: 200, height: 120, right: 210, bottom: 140, x: 10, y: 20, toJSON: () => {} }
+      }
+      if (this.textContent === 'second') {
+        // An item at 72px content-x scrolled 40px right sits at viewport left 10 + 72 - 40 = 42.
+        // Similarly at 84px content-y scrolled 30px down with 2px border/clientTop -> 20 + 84 - 30 + 2 = 76.
+        return { left: 42, top: 76, width: 70, height: 32, right: 112, bottom: 108, x: 42, y: 76, toJSON: () => {} }
+      }
+      return { left: 12, top: 26, width: 60, height: 32, right: 72, bottom: 58, x: 12, y: 26, toJSON: () => {} }
+    })
+    Object.defineProperty(HTMLElement.prototype, 'scrollLeft', { configurable: true, value: 40 })
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true, value: 30 })
+    Object.defineProperty(HTMLElement.prototype, 'clientTop', { configurable: true, value: 2 })
+
+    const { rerender } = render(<SlidingHarness axis="x" items={['first', 'second']} activeKey="second" />)
+    expect(screen.getByTestId('indicator')).toHaveAttribute('data-offset', '72')
+
+    rerender(<SlidingHarness axis="y" items={['first', 'second']} activeKey="second" />)
+    expect(screen.getByTestId('indicator')).toHaveAttribute('data-offset', '84')
+  })
 })

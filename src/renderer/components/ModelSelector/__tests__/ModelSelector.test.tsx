@@ -81,12 +81,14 @@ vi.mock('@renderer/components/VirtualList', async () => {
       ref,
       list,
       children,
-      keepMountedIndexes = []
+      keepMountedIndexes = [],
+      onScroll
     }: {
       ref?: Ref<{ scrollToIndex: typeof mocks.scrollToIndex }>
       list: FlatListItem[]
       children: (item: FlatListItem, index: number) => ReactNode
       keepMountedIndexes?: readonly number[]
+      onScroll?: () => void
     }) => {
       React.useImperativeHandle(
         ref,
@@ -101,11 +103,11 @@ vi.mock('@renderer/components/VirtualList', async () => {
         : new Set(list.map((_, index) => index))
 
       return (
-        <>
+        <div data-testid="model-selector-virtual-list" onScroll={onScroll}>
           {list.map((item, index) =>
             renderedIndexes.has(index) ? <React.Fragment key={item.key}>{children(item, index)}</React.Fragment> : null
           )}
-        </>
+        </div>
       )
     }
   }
@@ -146,10 +148,12 @@ vi.mock('@renderer/components/SelectorShell', () => ({
             {search ? (
               <div>
                 <input
+                  ref={search.inputRef}
                   aria-label={search.placeholder}
                   aria-activedescendant={search.activeDescendant}
                   aria-controls={search.ariaControls}
                   value={search.value}
+                  data-testid={search.dataTestId}
                   onChange={(event) => search.onChange(event.target.value)}
                   onKeyDown={search.onKeyDown}
                 />
@@ -990,5 +994,169 @@ describe('ModelSelector', () => {
     expect(
       within(screen.getByTestId('model-selector-item-openai::pinned-model')).getByText('| OpenAI')
     ).toBeInTheDocument()
+  })
+
+  it('returns focus to search input when clicking a group rail button so ArrowDown and Enter commit immediately', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const anthropicProvider: Provider = { ...provider, id: 'anthropic', name: 'Anthropic' }
+    const openaiModel = makeModelItem('openai::gpt-4')
+    const claudeModelA = makeModelItem('anthropic::claude-sonnet', {
+      provider: anthropicProvider,
+      model: { ...makeModel('anthropic::claude-sonnet'), providerId: 'anthropic', name: 'Claude Sonnet' }
+    })
+    const claudeModelB = makeModelItem('anthropic::claude-opus', {
+      provider: anthropicProvider,
+      model: { ...makeModel('anthropic::claude-opus'), providerId: 'anthropic', name: 'Claude Opus' }
+    })
+
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems: [
+          { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
+          openaiModel,
+          { key: 'provider-anthropic', type: 'group', groupKind: 'provider', provider: anthropicProvider },
+          claudeModelA,
+          claudeModelB
+        ],
+        modelItems: [openaiModel, claudeModelA, claudeModelB],
+        navigableItems: [openaiModel, claudeModelA, claudeModelB],
+        selectableModelsById: new Map(
+          [openaiModel, claudeModelA, claudeModelB].map((item) => [item.modelId, item.model])
+        )
+      })
+    )
+
+    render(
+      <ModelSelector
+        multiple={false}
+        open
+        onSelect={onSelect}
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">open</button>}
+      />
+    )
+
+    await user.click(screen.getByTestId('model-selector-group-provider-anthropic'))
+    expect(screen.getByTestId('model-selector-search')).toHaveFocus()
+
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onSelect).toHaveBeenCalledWith(claudeModelB.model)
+  })
+
+  it('opens and navigates per-model detail reasoning effort via keyboard and returns focus to search on Escape', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const onReasoningSelect = vi.fn()
+    const reasoningModel: Model = {
+      ...makeModel('openai::o3'),
+      capabilities: ['reasoning'],
+      reasoning: { selectableEfforts: ['low', 'high'] }
+    }
+    const baseItem = makeModelItem('openai::gpt-4')
+    const reasoningItem = makeModelItem('openai::o3', { model: reasoningModel })
+
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems: [
+          { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
+          baseItem,
+          reasoningItem
+        ],
+        modelItems: [baseItem, reasoningItem]
+      })
+    )
+
+    render(
+      <ModelSelector
+        multiple={false}
+        open
+        value={baseItem.model}
+        reasoning={{ value: 'default', onSelect: onReasoningSelect }}
+        onSelect={onSelect}
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">open</button>}
+      />
+    )
+
+    const search = screen.getByTestId('model-selector-search')
+    search.focus()
+
+    await user.keyboard('{ArrowDown}')
+    expect(search).toHaveAttribute('aria-activedescendant', screen.getByTestId('model-selector-item-openai::o3').id)
+
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(screen.getByTestId('model-selector-detail-panel')).toBeInTheDocument())
+
+    const defaultRadio = screen.getByTestId('model-selector-detail-reasoning-option-default')
+    const highRadio = screen.getByTestId('model-selector-detail-reasoning-option-high')
+    await waitFor(() => expect(defaultRadio).toHaveFocus())
+
+    // Moving roving focus inside the detail panel must not commit and close immediately.
+    await user.keyboard('{ArrowLeft}')
+    expect(highRadio).toHaveFocus()
+    expect(onReasoningSelect).not.toHaveBeenCalled()
+
+    // Escape closes only the side panel and returns focus to search.
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument())
+    expect(search).toHaveFocus()
+
+    // Re-enter side panel and commit the high effort option with Enter.
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(screen.getByTestId('model-selector-detail-reasoning-option-default')).toHaveFocus())
+    await user.keyboard('{ArrowLeft}{Enter}')
+    expect(onReasoningSelect).toHaveBeenCalledWith(reasoningModel, 'high')
+  })
+
+  it('does not let the 150ms scroll-idle restore overwrite newer keyboard focus or open stale hover previews', () => {
+    vi.useFakeTimers()
+    const originalMatches = HTMLElement.prototype.matches
+    try {
+      HTMLElement.prototype.matches = function (this: HTMLElement, selector: string) {
+        if (selector === ':hover') return this.dataset.testid === 'model-selector-item-openai::gpt-4'
+        return originalMatches.call(this, selector)
+      } as typeof originalMatches
+
+      render(
+        <ModelSelector
+          multiple={false}
+          open
+          onSelect={vi.fn()}
+          onOpenChange={vi.fn()}
+          trigger={<button type="button">open</button>}
+        />
+      )
+
+      const firstRow = screen.getByTestId('model-selector-item-openai::gpt-4')
+      const secondRow = screen.getByTestId('model-selector-item-openai::gpt-3.5')
+      const search = screen.getByTestId('model-selector-search')
+
+      // Part 1: hovering firstRow and leaving before 180ms cancels the pending detail preview timer.
+      fireEvent.pointerEnter(firstRow, { clientX: 20, clientY: 20 })
+      act(() => {
+        vi.advanceTimersByTime(100)
+      })
+      fireEvent.pointerLeave(firstRow)
+      act(() => {
+        vi.advanceTimersByTime(150)
+      })
+      expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
+
+      // Part 2: scroll while hovering firstRow, move keyboard focus to secondRow before 150ms idle fires.
+      fireEvent.pointerEnter(firstRow, { clientX: 20, clientY: 20 })
+      fireEvent.scroll(screen.getByTestId('model-selector-virtual-list'))
+      fireEvent.keyDown(window, { key: 'ArrowDown' })
+      expect(search).toHaveAttribute('aria-activedescendant', secondRow.id)
+
+      act(() => {
+        vi.advanceTimersByTime(400)
+      })
+      expect(search).toHaveAttribute('aria-activedescendant', secondRow.id)
+      expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
+    } finally {
+      HTMLElement.prototype.matches = originalMatches
+      vi.useRealTimers()
+    }
   })
 })

@@ -1522,7 +1522,7 @@ const AgentComposerInner = ({
         })
         return
       }
-      if (explicitReasoningEffort !== undefined) {
+      if (explicitReasoningEffort !== undefined && reasoningMutationVersionRef.current === version) {
         await updateAgent(
           {
             id: agent.id,
@@ -2275,47 +2275,70 @@ const AgentComposerInner = ({
     [agent, canChangeModel, handleModelSelect, reasoningEffort]
   )
 
-  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = (inputAdapter) => (
-    <>
-      <AgentModelControl
-        agent={agent}
-        model={model}
-        localView={localView}
-        localSessionId={sessionId}
-        selectModelLabel={t('button.select_model')}
-        canChangeModel={canChangeModel}
-        side="top"
-        align="end"
-        compact
-        onModelSelect={handleModelSelect}
-        modelFilter={agentModelFilter}
-        reasoning={modelReasoningConfig}
-        speedControl={
-          model
-            ? {
-                model,
-                reasoningEffort,
-                serviceTier,
-                fastMode,
-                onReasoningEffortChange: handleReasoningEffortChange,
-                onServiceTierChange: handleServiceTierChange,
-                onFastModeChange: setFastMode
-              }
-            : undefined
-        }
-        thoughtControl={
-          agent?.type === 'local' && !launchOptions?.editing && localEffort && localEffort.options.length > 1
-            ? {
-                sessionId,
-                selection: localEffort,
-                disabled: isStreaming
-              }
-            : undefined
-        }
-      />
-      <AgentComposerContextUsage model={model} sessionId={sessionId} />
-      <ComposerDictationButton inputAdapter={inputAdapter} />
-    </>
+  const modelSpeedControl = useMemo(
+    () =>
+      model
+        ? {
+            model,
+            reasoningEffort,
+            serviceTier,
+            fastMode,
+            onReasoningEffortChange: handleReasoningEffortChange,
+            onServiceTierChange: handleServiceTierChange,
+            onFastModeChange: setFastMode
+          }
+        : undefined,
+    [fastMode, handleReasoningEffortChange, handleServiceTierChange, model, reasoningEffort, serviceTier]
+  )
+
+  const localThoughtControl = useMemo(
+    () =>
+      agent?.type === 'local' && !launchOptions?.editing && localEffort && localEffort.options.length > 1
+        ? {
+            sessionId,
+            selection: localEffort,
+            disabled: isStreaming
+          }
+        : undefined,
+    [agent?.type, isStreaming, launchOptions?.editing, localEffort, sessionId]
+  )
+
+  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
+    (inputAdapter) => (
+      <>
+        <AgentModelControl
+          agent={agent}
+          model={model}
+          localView={localView}
+          localSessionId={sessionId}
+          selectModelLabel={t('button.select_model')}
+          canChangeModel={canChangeModel}
+          side="top"
+          align="end"
+          compact
+          onModelSelect={handleModelSelect}
+          modelFilter={agentModelFilter}
+          reasoning={modelReasoningConfig}
+          speedControl={modelSpeedControl}
+          thoughtControl={localThoughtControl}
+        />
+        <AgentComposerContextUsage model={model} sessionId={sessionId} />
+        <ComposerDictationButton inputAdapter={inputAdapter} />
+      </>
+    ),
+    [
+      agent,
+      agentModelFilter,
+      canChangeModel,
+      handleModelSelect,
+      localThoughtControl,
+      localView,
+      model,
+      modelReasoningConfig,
+      modelSpeedControl,
+      sessionId,
+      t
+    ]
   )
 
   return (
