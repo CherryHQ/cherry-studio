@@ -206,7 +206,19 @@ describe('resolveProcessorConfig', () => {
     isLocalModelReadyMock.mockReturnValue(false)
 
     expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
-      'File processor local-document needs the local ocr model to be downloaded first'
+      new Error(
+        'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
+          'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
+      )
+    )
+    expect(isLocalModelReadyMock).toHaveBeenCalledWith('ocr')
+  })
+
+  it('keeps the generic missing model message for local-paddleocr', () => {
+    isLocalModelReadyMock.mockReturnValue(false)
+
+    expect(() => resolveProcessorConfigByFeature('image_to_text', 'local-paddleocr')).toThrowError(
+      new Error('File processor local-paddleocr needs the local ocr model to be downloaded first')
     )
     expect(isLocalModelReadyMock).toHaveBeenCalledWith('ocr')
   })

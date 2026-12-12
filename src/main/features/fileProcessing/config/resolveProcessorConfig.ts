@@ -64,6 +64,12 @@ function assertProcessorUsable(config: FileProcessorMerged, feature: FileProcess
   // download the model.
   const requiredModel = FILE_PROCESSOR_LOCAL_MODEL[config.id]
   if (requiredModel && !application.get('LocalModelService').isDefaultModelReady(requiredModel)) {
+    if (config.id === 'local-document') {
+      throw new Error(
+        'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
+          'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
+      )
+    }
     throw new Error(`File processor ${config.id} needs the local ${requiredModel} model to be downloaded first`)
   }
 }
