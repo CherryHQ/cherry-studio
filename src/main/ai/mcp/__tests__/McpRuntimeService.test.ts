@@ -264,6 +264,17 @@ describe('McpRuntimeService connection ownership', () => {
     expect(service.getConnectedServerInstructions(server.id)).toBeUndefined()
   })
 
+  it('answers capability queries with an empty list once the server is disabled', async () => {
+    const service = new McpRuntimeService()
+    getByIdMock.mockReturnValue({ ...server, isActive: false })
+    const create = vi.spyOn(service as any, 'createConnection')
+
+    await expect(service.listResources(server.id)).resolves.toEqual([])
+    await expect(service.listResourceTemplates(server.id)).resolves.toEqual([])
+    await expect(service.listPrompts(server.id)).resolves.toEqual([])
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('invalidates an in-flight Skill request and cached connection when only the package directory changes', async () => {
     const service = new McpRuntimeService()
     const started = createDeferred<void>()

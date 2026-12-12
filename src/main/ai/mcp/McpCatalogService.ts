@@ -178,6 +178,20 @@ export class McpCatalogService extends BaseService {
       this.runtimeService().setServerStatus(server.id, 'connected')
       return options.includeDisabled ? tools : this.filterEnabledTools(server, tools)
     } catch (error) {
+      // Disabling the server mid-attempt aborts the connection work behind it, so the
+      // interrupted attempt must land on the state the user just chose instead of a
+      // startup failure they would have to dismiss.
+      let current: McpServer | undefined
+      try {
+        current = this.getServerById(server.id)
+      } catch {
+        current = undefined
+      }
+      if (current && !current.isActive) {
+        this.writeToolsCache(server.id, [])
+        this.runtimeService().setServerStatus(server.id, 'disabled')
+        return []
+      }
       if (this.projectionRevisions.get(server.id) !== revision) throw error
       this.writeToolsCache(server.id, [], FAILED_TOOLS_RETRY_MS)
       this.runtimeService().setServerStatus(server.id, 'error', error)
