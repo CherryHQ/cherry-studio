@@ -2,6 +2,7 @@ import { APICallError, EmptyResponseBodyError, JSONParseError, RetryError, TypeV
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '../../types/error'
+import { toExecutionFailure } from '../executionFailure'
 import {
   getSafeProviderErrorMessage,
   PROXY_413_ERROR_MESSAGE,
@@ -300,6 +301,28 @@ describe('Groq service-tier serialization', () => {
     expect(serializeNestedProviderError(retry)).toMatchObject({
       lastError: { message: body, statusCode: 400, providerErrorCategory: 'permission' },
       errors: [{ message: body, statusCode: 400, providerErrorCategory: 'permission' }]
+    })
+  })
+})
+
+describe('provider moderation rejection', () => {
+  it.each([
+    'This conversation was blocked by an upstream moderation rule. Start a new conversation and retry.',
+    '当前会话被上游审核规则拦截，请开启新会话后重试。'
+  ])('preserves the provider recovery instructions for %s', (message) => {
+    const error = new APICallError({
+      message: 'Response stream interrupted',
+      url: 'https://example.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { type: 'server_error', code: 'bad_request', message } })
+    })
+    const serialized = serializeNestedProviderError(error) as SerializedError
+
+    expect(toExecutionFailure(serialized)).toMatchObject({
+      message,
+      retryable: false,
+      failure: { reasonCode: 'content_filter', context: { statusCode: 400 } }
     })
   })
 })
