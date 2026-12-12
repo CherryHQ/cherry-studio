@@ -10,11 +10,11 @@ describe('DeepSeek v3 message trees', () => {
     input.messages.reverse()
     const parsed = parseDeepseekConversation(input)
     expect(parsed.messages.map((item) => [item.id, item.parent_id])).toEqual([
-      [1, null],
-      [3, 1],
-      [2, 1]
+      ['1', null],
+      ['3', '1'],
+      ['2', '1']
     ])
-    expect(parsed.current_message_id).toBe(2)
+    expect(parsed.current_message_id).toBe('2')
     expect(parsed.messages[0].fragments).toEqual([{ type: 'REQUEST', content: 'Remember the word mango' }])
   })
   it.each([
@@ -42,13 +42,112 @@ describe('DeepSeek v3 message trees', () => {
       parseDeepseekConversation({ ...conversation(), title: null, messages: [], current_message_id: null })
     ).toMatchObject({ title: null, messages: [] })
   })
-  it('rejects unknown fragment types and an unavailable selected message', () => {
-    expect(() => parseDeepseekConversation({ ...conversation(), current_message_id: 99 })).toThrow()
+  it('rejects an unavailable selected message but keeps unknown fragments as inert history', () => {
+    expect(() => parseDeepseekConversation({ ...conversation(), current_message_id: '99' })).toThrow()
+    expect(() =>
+      parseDeepseekConversation({ ...conversation(), current_message_id: 99 as unknown as string })
+    ).toThrow()
+    const parsed = parseDeepseekConversation({
+      ...conversation(),
+      messages: [{ ...message(2, null, 'USER', ''), fragments: [{ type: 'FUTURE' }] }]
+    })
+    expect(parsed.messages[0].fragments).toEqual([{ type: 'FUTURE' }])
+  })
+  it('coerces string ids, lowercase roles, numeric timestamps and tolerant fields', () => {
+    const parsed = parseDeepseekConversation({
+      id: 'sample',
+      title: undefined,
+      current_message_id: 2,
+      inserted_at: 1767225600000,
+      updated_at: '2026-01-02T00:00:00Z',
+      messages: [
+        {
+          id: 1,
+          parent_id: null,
+          role: 'user',
+          status: 'finished',
+          inserted_at: 1767225600,
+          fragments: [{ type: 'REQUEST', content: 'hi' }]
+        },
+        {
+          id: '2',
+          parent_id: '1',
+          role: 'ASSISTANT',
+          status: 'TIMEOUT',
+          inserted_at: '2026-01-01T00:00:01Z',
+          fragments: [{ type: 'THINK', content: 'hmm' }]
+        }
+      ]
+    })
+    expect(parsed.messages.map((item) => [item.id, item.parent_id])).toEqual([
+      ['1', null],
+      ['2', '1']
+    ])
+    expect(parsed.current_message_id).toBe('2')
+    expect(parsed.messages[0].role).toBe('USER')
+  })
+  it('rejects object-valued ids instead of fabricating message links', () => {
+    const base = conversation()
     expect(() =>
       parseDeepseekConversation({
-        ...conversation(),
-        messages: [{ ...message(2, null, 'USER', ''), fragments: [{ type: 'FUTURE' }] }]
+        ...base,
+        messages: [
+          { ...message(1, null, 'USER', 'hi'), id: { value: 1 } as unknown as string },
+          { ...message(2, 1, 'ASSISTANT', 'ok'), parent_id: { value: 1 } as unknown as string }
+        ]
       })
     ).toThrow()
+    expect(() =>
+      parseDeepseekConversation({
+        ...base,
+        messages: [
+          { ...message(1, null, 'USER', 'hi'), id: { value: 1 } as unknown as string },
+          { ...message(2, null, 'ASSISTANT', 'ok'), parent_id: { value: 2 } as unknown as string }
+        ]
+      })
+    ).toThrow()
+  })
+  it('maps malformed known fragments to inert UNKNOWN without aborting', () => {
+    const parsed = parseDeepseekConversation({
+      ...conversation(),
+      current_message_id: '1',
+      messages: [
+        {
+          ...message(1, null, 'USER', 'hi'),
+          fragments: [
+            { type: 'FILE', files: [null] },
+            { type: 'TOOL_SEARCH', results: ['bad'] },
+            { type: 'FILE', files: 'corrupt' },
+            { type: 'TOOL_SEARCH', queries: 'corrupt', results: 'corrupt' },
+            { type: 'TOOL_IMAGE_SEARCH', results: 'corrupt' }
+          ]
+        }
+      ]
+    })
+    expect(parsed.messages).toHaveLength(1)
+    expect(parsed.messages[0].fragments).toEqual([
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'FILE' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'FILE' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_IMAGE_SEARCH' })
+    ])
+  })
+  it('keeps missing array fields as valid empty fragments', () => {
+    const parsed = parseDeepseekConversation({
+      ...conversation(),
+      current_message_id: '1',
+      messages: [
+        {
+          ...message(1, null, 'USER', 'hi'),
+          fragments: [{ type: 'FILE' }, { type: 'TOOL_SEARCH' }, { type: 'TOOL_IMAGE_SEARCH' }]
+        }
+      ]
+    })
+    expect(parsed.messages[0].fragments).toEqual([
+      expect.objectContaining({ type: 'FILE', files: [] }),
+      expect.objectContaining({ type: 'TOOL_SEARCH', queries: [], results: [] }),
+      expect.objectContaining({ type: 'TOOL_IMAGE_SEARCH', results: [] })
+    ])
   })
 })

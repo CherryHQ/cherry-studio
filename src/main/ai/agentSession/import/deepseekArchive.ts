@@ -72,48 +72,32 @@ export async function openDeepseekArchive(file: string) {
       return Buffer.concat(chunks)
     }
     const json = async (name: string): Promise<unknown> => JSON.parse((await read(name)).toString('utf8'))
-    z.object({ export_format_version: z.literal(3) }).parse(await json('manifest.json'))
+    const manifest = z
+      .object({ export_format_version: z.preprocess((value) => Number(value), z.number()) })
+      .passthrough()
+      .parse(await json('manifest.json'))
+    if (!Number.isFinite(manifest.export_format_version) || manifest.export_format_version < 3)
+      throw new Error('Unsupported DeepSeek export version')
     const index = deepseekIndexSchema.parse(await json('chat_session_index.json'))
     if (new Set(index.map((item) => item.id)).size !== index.length)
       throw new Error('Duplicate DeepSeek conversation ID')
     const sessionNames = new Set(names.filter((name) => /^chat_sessions\/[^/]+\.json$/.test(name)))
-    if (sessionNames.size !== index.length) throw new Error('DeepSeek index does not match sessions')
     const load = async (id: string) => {
       const name = `chat_sessions/${id}.json`
       if (!sessionNames.has(name)) throw new Error('Missing DeepSeek conversation')
       const raw = await json(name)
-      // Fragments this build doesn't model yet (e.g. agent-run stage records
-      // like PATTERN/RATIO/RESULTS) are dropped before validation, so a single
-      // bad fragment cannot abort the whole import.
-      const KNOWN_FRAGMENT_TYPES = new Set([
-        'REQUEST',
-        'RESPONSE',
-        'TEMPLATE_RESPONSE',
-        'CONTENT_RISK',
-        'THINK',
-        'FILE',
-        'TOOL_OPEN',
-        'TOOL_SEARCH',
-        'TOOL_IMAGE_SEARCH'
-      ])
-      const conversation = raw as { messages?: Array<{ fragments?: unknown[] }> } | null | undefined
-      if (Array.isArray(conversation?.messages)) {
-        for (const message of conversation.messages) {
-          if (!Array.isArray(message.fragments)) continue
-          message.fragments = message.fragments.filter((fragment) => {
-            const f = fragment as { type?: string } | null
-            return f != null && KNOWN_FRAGMENT_TYPES.has(f.type ?? '')
-          })
-        }
-      }
+      // Unknown fragments (e.g. agent-run stage records like PATTERN/RATIO/RESULTS)
+      // and malformed known fragments are preserved by parseDeepseekConversation as
+      // inert UNKNOWN records. They travel through archive loading into persisted
+      // provenance without producing visible or executable parts, so a single bad
+      // fragment cannot abort the whole import.
       let value: ReturnType<typeof parseDeepseekConversation>
       try {
         value = parseDeepseekConversation(raw)
       } catch (error) {
         throw new Error(`Invalid DeepSeek conversation ${id}`, { cause: error })
       }
-      if (value.id !== id || value.messages.length !== index.find((item) => item.id === id)?.message_count)
-        throw new Error('DeepSeek index does not match conversation')
+      if (value.id !== id) throw new Error('DeepSeek index does not match conversation')
       const attachments = deepseekFiles(value)
       const filesById = new Map<string, (typeof attachments)[number]>()
       for (const attachment of attachments) {
@@ -133,14 +117,27 @@ export async function openDeepseekArchive(file: string) {
       for (const attachment of attachments) {
         const path = attachment.export_path
         if (path === null) continue
-        assertSafeZipPath(path)
+        try {
+          assertSafeZipPath(path)
+        } catch {
+          attachment.export_path = null
+          continue
+        }
         if (!Object.hasOwn(entries, path)) {
           attachment.export_path = null
           continue
         }
         const entry = entries[path]
-        if (!entry.isFile || entry.size !== attachment.file_size)
-          throw new Error('Missing or invalid DeepSeek attachment')
+        if (!entry.isFile) {
+          attachment.export_path = null
+          continue
+        }
+        if (entry.size !== attachment.file_size) {
+          // Real exports sometimes report stale sizes; surface the file as
+          // missing instead of aborting the whole conversation.
+          attachment.export_path = null
+          continue
+        }
         attachmentBytes += entry.size
         if (attachmentBytes > 64 * 1024 * 1024)
           throw new Error('DeepSeek conversation attachments exceed memory limits')
