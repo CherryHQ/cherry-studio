@@ -86,6 +86,27 @@ vLLM is a fast and easy-to-use LLM inference library similar to Ollama. Here are
     *   **Model Management:** Add the name of the model you loaded in vLLM. In the example of running `python -m vllm.entrypoints.openai.api_server --model gpt2` above, you should enter `gpt2` here.
 5.  **Start Conversation:** Now, you can select the vLLM provider and the `gpt2` model in Cherry Studio to start a conversation with your vLLM-powered LLM!
 
+## Using FreeAITokens as a Custom AI Service Provider
+
+[FreeAITokens](https://github.com/timchosen/freeaitokens) is an open-source (MIT) local gateway that serves the free tiers of many AI providers from one address, using your own keys plus some providers that need no key. It picks a free model for each request and moves to another when one runs out.
+
+1.  **Start FreeAITokens:** Add free provider keys (some providers need none), then start the gateway. Keep it running while you use Cherry Studio. The startup message prints a local token.
+
+    ```sh
+    npx freeaitokens add
+    npx freeaitokens
+    ```
+2.  **Add FreeAITokens Provider in Cherry Studio:**
+    *   Follow the steps described above to add a new custom AI service provider.
+    *   **Provider Name:** `FreeAITokens`
+    *   **API Key:** the local token from the startup message.
+    *   **Endpoint settings → OpenAI:** `http://127.0.0.1:4949/`
+3.  **Add the Model:** Click **Sync models**, or **+**, and add `free`. With this model ID the gateway chooses the model for each request.
+
+{% hint style="warning" %}
+Providers that need no key can be used even after you add keys. Some free tiers may train on prompts and answers (Kilo Gateway, which needs no key, is one), so check the providers' terms before sending anything sensitive.
+{% endhint %}
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
