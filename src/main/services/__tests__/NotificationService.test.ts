@@ -1065,11 +1065,10 @@ describe('NotificationService', () => {
 
     await activateNotification(record.id)
 
-    expect(mocks.showMainWindow).toHaveBeenCalledWith(
-      expect.objectContaining({
-        to: `/settings/scheduled-tasks/schedule?notificationId=${record.id}&runId=first-run`
-      })
-    )
+    expect(mocks.showMainWindow).toHaveBeenCalledOnce()
+    const url = new URL(mocks.showMainWindow.mock.calls[0][0].to, 'app://test')
+    expect(url.pathname).toBe('/app/scheduled-tasks')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ taskId: 'schedule', notificationId: record.id, runId })
   })
 
   it.each(['assistant', 'agent'] as const)(
