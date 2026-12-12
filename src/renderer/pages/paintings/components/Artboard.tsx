@@ -48,12 +48,11 @@ import PaintingImageSkeleton from './PaintingImageSkeleton'
 
 const logger = loggerService.withContext('paintings/Artboard')
 
-const DEFAULT_IMAGE_OFFSET = { x: 0, y: 0 }
+const DEFAULT_IMAGE_TRANSFORM = { scale: DEFAULT_IMAGE_SCALE, x: 0, y: 0 }
 const PROMPT_POPOVER_CLOSE_DELAY = 150
 /** Pointer travel above this cancels click-to-open preview so drag-pan stays primary. */
 const IMAGE_CLICK_DRAG_THRESHOLD_PX = 4
 
-type ImageOffset = typeof DEFAULT_IMAGE_OFFSET
 type PromptPopoverOpenReason = 'keyboard' | 'pointer'
 
 type ImageDragState = {
@@ -256,15 +255,15 @@ const ArtboardToolButton: FC<{
 const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputModel }) => {
   const { t } = useTranslation()
   const [currentImageIndex, setCurrentImageIndex] = useState(0)
-  const [imageScale, setImageScale] = useState(DEFAULT_IMAGE_SCALE)
+  const [{ scale: imageScale, x: imageX, y: imageY }, setImageTransform] = useState(DEFAULT_IMAGE_TRANSFORM)
   const [imageRotation, setImageRotation] = useState(0)
-  const [imageOffset, setImageOffset] = useState<ImageOffset>(DEFAULT_IMAGE_OFFSET)
   const [isDraggingImage, setIsDraggingImage] = useState(false)
   const [revealState, setRevealState] = useState<RevealState | null>(null)
   const [viewerContainer, setViewerContainer] = useState<{ width: number; height: number } | null>(null)
   const [displayedNaturalSize, setDisplayedNaturalSize] = useState<{ width: number; height: number } | null>(null)
   const [promptBarHeight, setPromptBarHeight] = useState(0)
   const imageDragRef = useRef<ImageDragState | null>(null)
+  const imageRef = useRef<HTMLImageElement>(null)
   const imageDragMovedRef = useRef(false)
   const awaitingRevealRef = useRef(false)
   const previousLoadingRef = useRef(isLoading)
@@ -315,11 +314,11 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
   }, [painting.files.length])
 
   const zoomIn = useCallback(() => {
-    setImageScale((scale) => Math.min(MAX_IMAGE_SCALE, scale + IMAGE_SCALE_STEP))
+    setImageTransform((current) => ({ ...current, scale: Math.min(MAX_IMAGE_SCALE, current.scale + IMAGE_SCALE_STEP) }))
   }, [])
 
   const zoomOut = useCallback(() => {
-    setImageScale((scale) => Math.max(MIN_IMAGE_SCALE, scale - IMAGE_SCALE_STEP))
+    setImageTransform((current) => ({ ...current, scale: Math.max(MIN_IMAGE_SCALE, current.scale - IMAGE_SCALE_STEP) }))
   }, [])
 
   const rotateImageRight = useCallback(() => {
@@ -333,9 +332,8 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
   const resetImageTransform = useCallback(() => {
     imageDragRef.current = null
     setIsDraggingImage(false)
-    setImageScale(DEFAULT_IMAGE_SCALE)
+    setImageTransform(DEFAULT_IMAGE_TRANSFORM)
     setImageRotation(0)
-    setImageOffset(DEFAULT_IMAGE_OFFSET)
   }, [])
 
   const onImagePointerDown = useCallback((event: PointerEvent<HTMLImageElement>) => {
@@ -373,7 +371,7 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
     }
     dragState.x = event.clientX
     dragState.y = event.clientY
-    setImageOffset((offset) => ({ x: offset.x + deltaX, y: offset.y + deltaY }))
+    setImageTransform((current) => ({ ...current, x: current.x + deltaX, y: current.y + deltaY }))
   }, [])
 
   const stopImageDrag = useCallback((event: PointerEvent<HTMLImageElement>) => {
@@ -429,7 +427,34 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
       event.stopPropagation()
-      setImageScale((scale) => nextImageScaleFromWheel(scale, event.deltaY))
+      const { deltaX, deltaY } = event
+      if (navigator.platform.startsWith('Mac') && !event.ctrlKey) {
+        setImageTransform((current) => ({ ...current, x: current.x - deltaX, y: current.y - deltaY }))
+        return
+      }
+
+      const image = imageRef.current
+      const parent = image?.offsetParent
+      const rect = parent?.getBoundingClientRect()
+      // Layout offsets exclude the image's in-flight transform transition.
+      const anchor =
+        image && parent && rect
+          ? {
+              x:
+                event.clientX -
+                (rect.left + parent.clientLeft - parent.scrollLeft + image.offsetLeft + image.offsetWidth / 2),
+              y:
+                event.clientY -
+                (rect.top + parent.clientTop - parent.scrollTop + image.offsetTop + image.offsetHeight / 2)
+            }
+          : undefined
+      setImageTransform((current) => {
+        const scale = nextImageScaleFromWheel(current.scale, deltaY)
+        if (scale === current.scale) return current
+        if (!anchor) return { ...current, scale }
+        const ratio = scale / current.scale
+        return { scale, x: anchor.x - (anchor.x - current.x) * ratio, y: anchor.y - (anchor.y - current.y) * ratio }
+      })
     }
     viewerElement.addEventListener('wheel', onWheel, { passive: false })
     return () => viewerElement.removeEventListener('wheel', onWheel)
@@ -628,6 +653,7 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
                 </div>
               )}
               <ImageViewer
+                ref={imageRef}
                 alt=""
                 data-testid="artboard-image-transform"
                 className={`max-h-full min-h-0 max-w-full rounded-md object-contain select-none ${
@@ -646,7 +672,7 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
                 src={currentImageUrl}
                 style={{
                   touchAction: 'none',
-                  transform: `translate(${imageOffset.x}px, ${imageOffset.y}px) scale(${imageScale}) rotate(${imageRotation}deg)`,
+                  transform: `translate(${imageX}px, ${imageY}px) scale(${imageScale}) rotate(${imageRotation}deg)`,
                   ...(displayedImageBoxSize ? { height: displayedImageBoxSize.height } : undefined)
                 }}
               />

@@ -620,25 +620,65 @@ describe('Artboard', () => {
   })
 
   describe('generated image inspection (#20739)', () => {
+    it('pans on macOS scroll and preserves the image point under a pinch', async () => {
+      using platform = vi.spyOn(navigator, 'platform', 'get')
+      platform.mockReturnValue('MacIntel')
+      render(<Artboard painting={makePainting()} isLoading={false} />)
+
+      const viewer = await screen.findByTestId('artboard-viewer')
+      const image = screen.getByTestId('artboard-image-transform')
+      using viewportRect = vi.spyOn(viewer, 'getBoundingClientRect')
+      viewportRect.mockReturnValue(new DOMRect(20, 30, 800, 600))
+      Object.defineProperties(image, {
+        offsetParent: { value: viewer },
+        offsetLeft: { value: 100 },
+        offsetTop: { value: 80 },
+        offsetWidth: { value: 400 },
+        offsetHeight: { value: 200 }
+      })
+      fireEvent.wheel(viewer, { deltaX: 12, deltaY: 16 })
+      expect(image.style.transform).toBe('translate(-12px, -16px) scale(1) rotate(0deg)')
+
+      fireEvent.wheel(viewer, { clientX: 400, clientY: 270, ctrlKey: true, deltaY: -100 })
+      const [, x, y, scale] = image.style.transform.match(/translate\(([^p]+)px, ([^p]+)px\) scale\(([^)]+)\)/) ?? []
+      expect(Number(scale)).toBeGreaterThan(1)
+      // The untransformed image center is (320, 210), so the cursor is 80px, 60px from it.
+      expect((80 - Number(x)) / Number(scale)).toBeCloseTo(92)
+      expect((60 - Number(y)) / Number(scale)).toBeCloseTo(76)
+    })
+
     it('zooms with the mouse wheel over the artboard and clamps at the toolbar limits', async () => {
       // Regression: generated images were only zoomable via toolbar clicks; wheel
       // over the artboard must zoom in/out and stay within 0.25x–4x.
+      using platform = vi.spyOn(navigator, 'platform', 'get')
+      platform.mockReturnValue('Win32')
       render(<Artboard painting={makePainting()} isLoading={false} />)
 
       const transformTarget = screen.getByTestId('artboard-image-transform')
       const viewer = await screen.findByTestId('artboard-viewer')
 
-      act(() => {
-        const zoomInEvent = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })
-        viewer.dispatchEvent(zoomInEvent)
-        expect(zoomInEvent.defaultPrevented).toBe(true)
-      })
-      expect(transformTarget.style.transform).toBe('translate(0px, 0px) scale(1.25) rotate(0deg)')
+      const zoomInGesture = Array.from(
+        { length: 12 },
+        () => new WheelEvent('wheel', { ctrlKey: true, deltaY: -2, bubbles: true, cancelable: true })
+      )
+      const appWheelHandler = vi.fn()
+      window.addEventListener('wheel', appWheelHandler, { once: true })
+      try {
+        act(() => zoomInGesture.forEach((event) => viewer.dispatchEvent(event)))
+        expect(zoomInGesture.every((event) => event.defaultPrevented)).toBe(true)
+        expect(appWheelHandler).not.toHaveBeenCalled()
+      } finally {
+        window.removeEventListener('wheel', appWheelHandler)
+      }
+      const zoomedScale = Number(transformTarget.style.transform.match(/scale\(([^)]+)\)/)?.[1])
+      expect(zoomedScale).toBeGreaterThan(1)
+      expect(zoomedScale).toBeLessThan(1.1)
 
       act(() => {
         viewer.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }))
       })
-      expect(transformTarget.style.transform).toBe('translate(0px, 0px) scale(1) rotate(0deg)')
+      const zoomedOutScale = Number(transformTarget.style.transform.match(/scale\(([^)]+)\)/)?.[1])
+      expect(zoomedOutScale).toBeLessThan(1)
 
       act(() => {
         for (let i = 0; i < 20; i++) {
