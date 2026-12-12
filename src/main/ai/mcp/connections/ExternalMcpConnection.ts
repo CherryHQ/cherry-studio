@@ -25,7 +25,7 @@ import { removeEnvProxy } from '@main/utils/processRunner'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
-import { McpConfigurationError, normalizeMcpTransportError } from '../failureFacts'
+import { McpConfigurationError, McpStdioSpawnEnoentError, normalizeMcpTransportError } from '../failureFacts'
 import { buildStdioEnvironment } from '../mcpLaunch'
 import { resolveStdioLaunch } from '../mcpStdioLaunch'
 import { CallBackServer } from '../oauth/callback'
@@ -69,6 +69,18 @@ function isTransportFallbackError(error: unknown): boolean {
   if (error instanceof SseError) return error.code === 405
   if (error instanceof SdkHttpError) return error.status === 404 || error.status === 405
   return false
+}
+
+function isStdioSpawnEnoent(error: unknown): error is Error {
+  return (
+    error instanceof Error &&
+    'code' in error &&
+    error.code === 'ENOENT' &&
+    'syscall' in error &&
+    typeof error.syscall === 'string' &&
+    error.syscall.startsWith('spawn ') &&
+    error.syscall.length > 'spawn '.length
+  )
 }
 
 // A probe failure without HTTP status also suggests a server predating server/discover.
@@ -364,12 +376,26 @@ export async function createExternalMcpConnection({
     let connection = createClient(appVersion, events, versionMode)
     activeConnection = connection
     let transport = await createTransport(candidate)
+    let captureSpawnError = true
+    let spawnError: Error | undefined
+    if (transport instanceof StdioClientTransport) {
+      // The SDK chains this callback and may reject the handshake with ConnectionClosed.
+      transport.onerror = (error) => {
+        if (captureSpawnError && !spawnError && isStdioSpawnEnoent(error)) spawnError = error
+      }
+    }
     try {
       await authProvider.withAuthorizationFlow(() =>
         connection.connect(transport, { timeout: connectTimeoutMs, signal: initialAuthorization.signal })
       )
+      captureSpawnError = false
       return { connection, authenticated: false }
     } catch (error) {
+      captureSpawnError = false
+      if (transport instanceof StdioClientTransport) {
+        if (isStdioSpawnEnoent(error)) spawnError = error
+        else if (!SdkError.isInstance(error) || error.code !== SdkErrorCode.ConnectionClosed) spawnError = undefined
+      }
       if (
         isUrlTransport(transport) &&
         ((callbackServer && UnauthorizedError.isInstance(error)) || error instanceof McpAuthorizationCompleted)
@@ -392,6 +418,7 @@ export async function createExternalMcpConnection({
         }
       }
       await connection.close().catch(() => undefined)
+      if (spawnError) throw new McpStdioSpawnEnoentError(spawnError)
       throw error
     }
   }

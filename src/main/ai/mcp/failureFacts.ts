@@ -13,6 +13,13 @@ import { isCancellation } from '@shared/utils/errorReporting'
 
 export class McpConfigurationError extends Error {}
 
+export class McpStdioSpawnEnoentError extends Error {
+  constructor(cause: Error) {
+    super(cause.message, { cause })
+    this.name = 'McpStdioSpawnEnoentError'
+  }
+}
+
 class McpTransportError extends Error {
   constructor(cause: Error) {
     super(cause.message, { cause })

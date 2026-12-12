@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
+import { McpStdioSpawnEnoentError } from '@main/ai/mcp/failureFacts'
 import { mcpPackageService } from '@main/ai/mcp/McpPackageService'
 import { readMcpResourcePreview } from '@main/ai/mcp/resourcePreview'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { mcpErrorCodes } from '@shared/ipc/errors/mcp'
 import type { mcpRequestSchemas } from '@shared/ipc/schemas/mcp'
 import type { IpcHandlersFor } from '@shared/ipc/types'
+import { hasReportingOwner } from '@shared/utils/errorReporting'
 
 /**
  * MCP request handlers. Delegation spans three services: McpRuntimeService (server
@@ -45,7 +49,14 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
   },
   'mcp.server.refresh_tools': async ({ serverId }, { senderId }) => {
     // The caller's window lets an OAuth-only server (QVeris) open the sign-in browser.
-    await application.get('McpCatalogService').refreshTools(serverId, senderId)
+    try {
+      await application.get('McpCatalogService').refreshTools(serverId, senderId)
+    } catch (error) {
+      if (!(error instanceof McpStdioSpawnEnoentError)) throw error
+      const exposed = new IpcError(mcpErrorCodes.STDIO_SPAWN_ENOENT, error.message)
+      if (hasReportingOwner(error)) exposed.reportingHandled = true
+      throw exposed
+    }
   },
   'mcp.server.list_skills': async ({ serverId, requestId, includeDisabled }, { senderId }) => {
     if (!senderId) throw new Error('MCP skill discovery requires a managed window')

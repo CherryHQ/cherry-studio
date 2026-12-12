@@ -39,6 +39,21 @@ describe('ipcApi.request', () => {
     expect((err as IpcError).message).toBe('bad input')
   })
 
+  it('reconstructs the MCP spawn diagnostic and reporting ownership from refresh_tools', async () => {
+    const error = {
+      code: 'MCP_STDIO_SPAWN_ENOENT',
+      message: 'spawn /nonexistent/cherry-bogus-bin ENOENT',
+      reportingHandled: true
+    }
+    requestMock.mockResolvedValue({ ok: false, error })
+
+    const rejection = await ipcApi
+      .request('mcp.server.refresh_tools', { serverId: 'missing-command' })
+      .catch((e: unknown) => e)
+    expect(rejection).toBeInstanceOf(IpcError)
+    expect(rejection).toMatchObject(error)
+  })
+
   it('throws an IpcError (not an opaque TypeError) when the bridge returns a malformed result', async () => {
     requestMock.mockResolvedValue(undefined)
     const err = await request('demo.add', {}).catch((e: unknown) => e)

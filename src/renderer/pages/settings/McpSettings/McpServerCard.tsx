@@ -34,7 +34,7 @@ interface McpServerCardProps {
 }
 
 const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
-  const { updateMcpServer, removeMcpServer } = useMcpServerMutations(server.id)
+  const { updateMcpServer, removeMcpServer, refreshAfterManualEnable } = useMcpServerMutations(server.id)
   const [loading, setLoading] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
   const runtimeStatus = useMcpRuntimeStatus(server.id, server.isActive)
@@ -66,6 +66,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
   const handleToggleActive = useCallback(
     async (active: boolean) => {
+      const wasActive = server.isActive
       let serverForUpdate = server
       if (active) {
         const trustedServer = await ensureServerTrusted(server)
@@ -80,7 +81,18 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
           await updateMcpServer({ body: { isActive: true } })
           try {
             await fetchServerVersion({ ...serverForUpdate, isActive: true }, true)
-            await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
+            if (wasActive) {
+              await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
+            } else {
+              const failure = await refreshAfterManualEnable()
+              if (failure) {
+                toast.warning({
+                  title: `${server.name} · ${t('settings.mcp.startError')}`,
+                  description: failure.error.message,
+                  action: { label: t('toast.error.mcp'), onClick: onEdit }
+                })
+              }
+            }
           } catch (error: any) {
             toast.errorFromException(error, { category: 'mcp', mcpServer: server })
           }
@@ -95,7 +107,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         setLoading(false)
       }
     },
-    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer]
+    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer, refreshAfterManualEnable, t, onEdit]
   )
 
   const handleDelete = useCallback(async () => {
