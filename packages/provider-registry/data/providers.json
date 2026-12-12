@@ -2999,7 +2999,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Lunomi - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.lunomi.io"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.lunomi.io/v1",
+          "modelsApiUrls": {
+            "default": "https://api.lunomi.io/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://api.lunomi.io/v1"
+        }
+      },
+      "id": "lunomi",
+      "metadata": {
+        "website": {
+          "apiKey": "https://lunomi.io/keys",
+          "docs": "https://lunomi.io/docs",
+          "models": "https://lunomi.io/pricing",
+          "official": "https://lunomi.io"
+        }
+      },
+      "name": "Lunomi"
     }
   ],
-  "version": "30518558c1636167"
+  "version": "b4dd57a504137f3a"
 }

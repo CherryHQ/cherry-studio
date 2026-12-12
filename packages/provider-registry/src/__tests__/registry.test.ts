@@ -22,6 +22,33 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships Lunomi as a keyed provider with chat, responses and Anthropic endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('lunomi')
+
+    expect(provider).toMatchObject({
+      name: 'Lunomi',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.lunomi.io/v1',
+          modelsApiUrls: { default: 'https://api.lunomi.io/v1/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://api.lunomi.io/v1' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.lunomi.io' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://lunomi.io/keys',
+          docs: 'https://lunomi.io/docs',
+          models: 'https://lunomi.io/pricing',
+          official: 'https://lunomi.io'
+        }
+      }
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
