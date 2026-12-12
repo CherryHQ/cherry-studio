@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, QrCode, RefreshCw, Unlink } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
@@ -56,6 +56,8 @@ import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
 import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
 
+import { DeviceDownloadStep } from './DeviceDownloadStep'
+import { DeviceOnboardingStepper } from './DeviceOnboardingStepper'
 import { MobileAppDownload } from './MobileAppDownload'
 import { MobileAppShowcase } from './MobileAppShowcase'
 import { RemoteConnectionSettings } from './RemoteConnectionSettings'
@@ -508,7 +510,7 @@ const DeviceConnectionsSettings: FC = () => {
           disabled={isEditingEndpoint || !hasSelectedAddress}
           onClick={beginScan}>
           {t('deviceConnections.setup.scan_action')}
-          <ArrowRight />
+          <ArrowRight className="size-4 rtl:rotate-180" />
         </Button>
       )}
     </section>
@@ -606,6 +608,40 @@ const DeviceConnectionsSettings: FC = () => {
           </div>
         )
       })
+    ) : !isOnboardingComplete ? (
+      <div className="mx-auto flex size-[200px] max-w-full shrink-0 items-center justify-center rounded-[20px] bg-[#efefef] p-3.5 dark:bg-muted">
+        <div className="flex size-full flex-col items-center justify-center gap-2 rounded-[13px] bg-white p-2.5 text-center text-sm text-neutral-700">
+          {qrPayload ? (
+            <QRCodeSVG
+              value={qrPayload}
+              size={152}
+              className="size-full"
+              level="L"
+              title={t('deviceConnections.pairing.title')}
+            />
+          ) : isCreatingInvitation ? (
+            <span aria-live="polite">{t('common.loading')}</span>
+          ) : invitation && !isSelectedAddressAvailable ? (
+            <p role="alert" className="m-0 text-xs">
+              {t('deviceConnections.pairing.addressUnavailable')}
+            </p>
+          ) : (
+            <>
+              <span aria-live="polite" className="text-xs">
+                {t(isInvitationExpired ? 'deviceConnections.pairing.expired' : 'deviceConnections.pairing.failed')}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-neutral-900"
+                disabled={isUpdatingLan}
+                onClick={() => void showPairingQr()}>
+                {t('deviceConnections.pairing.refresh')}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
     ) : (
       <div
         className={cn(
@@ -810,61 +846,33 @@ const DeviceConnectionsSettings: FC = () => {
             onConfirm={() => revokeTarget && revokeDevice(revokeTarget.id)}
           />
         </>
+      ) : step === 'download' && isLoadingDevices ? (
+        <div role="status" className="px-4 text-sm text-muted-foreground">
+          {t('common.loading')}
+        </div>
       ) : (
-        <div className="grid w-full min-w-0 grid-cols-1 items-start gap-6 @lg:grid-cols-[minmax(0,1fr)_minmax(8rem,30%)] @lg:gap-8">
-          {step === 'download' && isLoadingDevices ? (
-            <div role="status" className="text-muted-foreground text-sm">
-              {t('common.loading')}
-            </div>
-          ) : step === 'download' ? (
-            <div className="flex min-w-0 items-center justify-center py-8">
-              <div className="w-full max-w-sm space-y-8 text-center">
-                <p className="text-muted-foreground text-sm leading-6">{t('deviceConnections.downloadMobileHint')}</p>
-                <MobileAppDownload />
-                <Button className="w-full" onClick={() => setStep('connect')}>
-                  {t('deviceConnections.guide.continue')}
-                  <ArrowRight className="size-4 rtl:rotate-180" />
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="min-w-0 self-start">
+        <div className="grid w-full min-w-0 grid-cols-1 items-start gap-6 @lg:grid-cols-[minmax(0,1fr)_minmax(10rem,35%)] @lg:gap-8">
+          <div className="min-w-0 self-start">
+            <DeviceOnboardingStepper
+              activeStep={step === 'download' ? 'download' : 'connect'}
+              onStepChange={(next) => {
+                if (next === 'download') {
+                  clearInvitation()
+                  setScanKey(undefined)
+                }
+                setStep(next)
+              }}
+              className="mb-8 px-4 pt-2"
+            />
+            {step === 'download' ? (
+              <DeviceDownloadStep onContinue={() => setStep('connect')} />
+            ) : (
               <div className="flex flex-col gap-4">
                 <section className="flex flex-col gap-4 px-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <SettingTitle role="heading" aria-level={2}>
-                      {t('deviceConnections.pairing.title')}
-                    </SettingTitle>
-                    {downloadLink}
-                  </div>
+                  <SettingTitle role="heading" aria-level={2}>
+                    {t('deviceConnections.pairing.title')}
+                  </SettingTitle>
                   <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
-                  <ol aria-label={t('deviceConnections.pairing.title')} className="mb-2 flex items-center gap-3">
-                    {(['deviceConnections.setup.connection', 'deviceConnections.setup.scan'] as const).map(
-                      (label, i) => {
-                        const isActive = i === Number(isShowingScan)
-                        return (
-                          <li
-                            key={label}
-                            aria-current={isActive ? 'step' : undefined}
-                            className={cn(
-                              'flex items-center gap-2 text-sm',
-                              isActive ? 'text-foreground' : 'text-muted-foreground'
-                            )}>
-                            {i === 1 && <span aria-hidden="true" className="me-1 h-px w-9 bg-border" />}
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                'grid size-5.5 place-items-center rounded-full text-xs',
-                                isActive ? 'bg-foreground text-background' : 'bg-muted'
-                              )}>
-                              {i === 0 && isShowingScan ? <Check className="size-3.5" /> : i + 1}
-                            </span>
-                            {t(label)}
-                          </li>
-                        )
-                      }
-                    )}
-                  </ol>
                   {!isShowingScan && (
                     <RemoteRelaySettings
                       directSettings={directSettings}
@@ -898,6 +906,7 @@ const DeviceConnectionsSettings: FC = () => {
                     </>
                   )}
                   <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
+                  <div className="-ms-2.5 flex justify-start">{downloadLink}</div>
                 </section>
                 {(devicesError || isLoadingDevices) && (
                   <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
@@ -910,9 +919,9 @@ const DeviceConnectionsSettings: FC = () => {
                   </SettingGroup>
                 )}
               </div>
-            </div>
-          )}
-          <MobileAppShowcase isScanning={isShowingScan} />
+            )}
+          </div>
+          <MobileAppShowcase isScanning={isShowingScan} className="@lg:-mt-12" />
         </div>
       )}
     </SettingsContentColumn>

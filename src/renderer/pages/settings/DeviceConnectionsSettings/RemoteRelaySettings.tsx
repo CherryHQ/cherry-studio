@@ -144,7 +144,7 @@ export function RemoteRelaySettings({
       ) : isReady && (isOfficial || isSavedAddress) ? (
         <Button size="lg" onClick={onScan}>
           {t('deviceConnections.setup.scan_action')}
-          <ArrowRight />
+          <ArrowRight className="size-4 rtl:rotate-180" />
         </Button>
       ) : path === 'relay' && (!isSavedAddress || !enabled) ? (
         <Button
