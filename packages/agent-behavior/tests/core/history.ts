@@ -138,8 +138,8 @@ export const inputs = (patch: Partial<CallInputs> = {}): CallInputs => ({
   models: MODELS,
   ...patch
 })
-export const turnStop = (cause: 'user' | 'goal-command' | 'reopen' = 'user') =>
-  record({ type: 'turn-stop', value: { cause, at: 1 } })
+export const turnStop = (cause: 'user' | 'goal-command' | 'reopen' = 'user', foregroundOnly?: true) =>
+  record({ type: 'turn-stop', value: { cause, at: 1, ...(foregroundOnly && { foregroundOnly }) } })
 
 export type FactsOptions = {
   live?: Partial<LiveFacts>

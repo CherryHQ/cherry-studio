@@ -23,10 +23,12 @@ import {
   pauseFollowUpsForStop,
   type Tx,
   type HookApi,
+  type ToolExecutionResult,
   CompactionTask
 } from '@earendil-works/pi-durable'
 
 import {
+  abortedCallMessage,
   callKeyOf,
   needsReopen,
   subagentMessageKey,
@@ -135,6 +137,19 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     const found = providers.get(sessionId)
     if (!found) throw new Error('Unknown Durable provider session')
     return found
+  }
+  // The Harness words every abort alike; a person's Stop is named so the model does not redo the stopped work.
+  const nameUserStop = async (tool: string, result: ToolExecutionResult, api: HookApi) => {
+    if (!result.diagnostics?.some((diagnostic) => diagnostic.code === 'aborted')) return result
+    const fold = await harness.commit((tx) => folds.advance(tx, api.conversationId), context)
+    const message = abortedCallMessage(fold.history, tool)
+    if (message === undefined) return result
+    return {
+      ...result,
+      diagnostics: result.diagnostics.map((diagnostic) =>
+        diagnostic.code === 'aborted' ? { ...diagnostic, message } : diagnostic
+      )
+    }
   }
   const gatePorts = (api: HookApi, callContext: Context) => ({
     clock: { now: () => Date.now() },
@@ -818,8 +833,9 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
             arguments: result.args === undefined ? undefined : (nativeValue(result.args) as Record<string, NativeJson>)
           }
         },
-        async afterTool(call, result, api, callContext) {
-          if (!gate) return
+        async afterTool(call, harnessResult, api, callContext) {
+          const result = await nameUserStop(call.name, harnessResult, api)
+          if (!gate) return result
           const output: NonNullable<typeof result.output> = []
           let isError = result.isError
           let details = result.details

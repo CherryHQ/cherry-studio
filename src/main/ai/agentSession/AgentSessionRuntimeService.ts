@@ -4708,7 +4708,11 @@ export class AgentSessionRuntimeService extends BaseService {
 
   /** Records native input outcomes for live settlement, handoff and recovery. */
   private noteNativeOutcome(entry: AgentSessionRuntimeEntry, contextId: string, input: NativeInputState): void {
-    if (entry.agentType !== 'pi-durable' || !input.outcome) return
+    if (!input.outcome) return
+    if (entry.agentType !== 'pi-durable') {
+      this.markWithdrawnInputUnsent(entry, input)
+      return
+    }
     if (entry.stopping?.input?.ids.includes(input.inputId)) {
       entry.stopping.input.outcomes.set(input.inputId, input)
       return
@@ -4729,8 +4733,12 @@ export class AgentSessionRuntimeService extends BaseService {
       void this.recoverPendingReplies({ sessionId: entry.sessionId, runId: replyId }).catch((error) =>
         logger.warn('Could not recover terminal input', { replyId, error })
       )
-    // An input withdrawn before native placement has no reply to settle.
-    else if (
+    else this.markWithdrawnInputUnsent(entry, input)
+  }
+
+  /** An input withdrawn before native placement has no reply to settle; it is shown as not sent. */
+  private markWithdrawnInputUnsent(entry: AgentSessionRuntimeEntry, input: NativeInputState): void {
+    if (
       input.outcome === 'aborted' &&
       !input.facts.includes('placed') &&
       !agentSessionMessageService.replyTo(entry.sessionId, input.inputId)

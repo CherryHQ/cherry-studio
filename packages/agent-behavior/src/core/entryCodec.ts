@@ -166,7 +166,9 @@ function decodeRecord(kind: string, f: Fields): PolicyRecord | undefined {
         ? { type: 'plan', value: f as PlanState }
         : undefined
     case ENTRY_KINDS.turnStop:
-      return typeof f.at === 'number' && isMember(f.cause, STOP_CAUSES)
+      return typeof f.at === 'number' &&
+        isMember(f.cause, STOP_CAUSES) &&
+        (f.foregroundOnly === undefined || f.foregroundOnly === true)
         ? { type: 'turn-stop', value: f as TurnStop }
         : undefined
     case ENTRY_KINDS.idleDriverExit:

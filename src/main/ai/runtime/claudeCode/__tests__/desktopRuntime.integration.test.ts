@@ -245,7 +245,8 @@ function setupBackgroundReply(test: Awaited<ReturnType<typeof desktop>>, reconci
     startRuntimeTurn: (input: unknown) => unexpected.push(input),
     broadcastTopicError: (...args: unknown[]) => unexpected.push(args),
     drainRuntimeReply: async () => {},
-    abort: () => {}
+    abort: () => {},
+    pauseRuntimeTurn: () => false
   })
   cleanups.push(async () => {
     await service.closeSession(test.sessionId)
@@ -572,8 +573,9 @@ it.each(['A idle Stop', 'B MCP rebuild'])(
       })
       expect(prediction.signal.aborted).toBe(true)
       if (reportScale) expect.soft(stats.elapsedMs).toBeLessThan(1000)
+      // Interactive Stop interrupts the foreground and keeps the process, so it replays nothing.
       expect.soft(stats).toMatchObject({
-        interrupt: 0,
+        interrupt: 1,
         close: 0,
         closeForEdit: 0,
         refresh: 0,
@@ -737,12 +739,14 @@ it.each(['current Stop', 'baseline Stop'] as const)(
 )
 
 it.each(['native active', 'run active', 'pending submission', 'exited before stderr drain'] as const)(
-  'interrupts and closes a host-idle Claude connection with %s',
+  'interrupts and closes a host-idle headless Claude connection with %s',
   async (condition) => {
     const test = await desktop()
     const { service } = setupBackgroundReply(test)
     MockApplicationUtils.setService('ClaudeCodeTraceBridgeService', { prepareTrace: async () => undefined })
     const connection = (await service['ensureSessionConnection'](test.sessionId))!
+    // Headless Stop retires the process; an interactive one keeps it, covered by the Stop-scope tests.
+    vi.spyOn(connection, 'retainOnStop', 'get').mockReturnValue(false)
     const state = connection as unknown as {
       handle: ClaudeThreadHandle
       runActive: boolean
@@ -782,6 +786,7 @@ function openWakeRows(service: AgentSessionRuntimeService, sessionId: string): A
     retireToolApproval: () => false,
     drainRuntimeReply: async () => {},
     abort: () => {},
+    pauseRuntimeTurn: () => false,
     startRuntimeTurn: (input: StartRuntimeTurnInput) => {
       const runtime = input.request.runtime
       if (runtime?.kind !== 'agent-session' || !input.abortController) throw new Error('Expected agent reply')
@@ -1060,6 +1065,133 @@ it('settles an interactive Main reply and opens a bottom row when its background
   ])
   expect(replyTexts(test.sessionId, reply.id)).toEqual(['Build started'])
   expect(replyTexts(test.sessionId, wake)).toEqual(['Build finished'])
+}, 30000)
+
+it('keeps a background subagent running when Stop ends a later Main turn and its foreground child', async () => {
+  const test = await desktop({ perTaskStopAffordance: true })
+  const { agentId, modelId, service } = setupBackgroundReply(test)
+  const wakes = openWakeRows(service, test.sessionId)
+  const turn = (text: string) => {
+    const user = test.input(text).message
+    const reply = messages.saveMessage({
+      sessionId: test.sessionId,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const handle = service.beginTurn({
+      sessionId: test.sessionId,
+      topicId: `agent-session:${test.sessionId}`,
+      agentId,
+      agentType: 'claude-code',
+      modelId,
+      assistantMessageId: reply.id,
+      userMessage: user
+    })
+    const source = service.openTurnStream({
+      sessionId: test.sessionId,
+      turnId: handle.turnId,
+      signal: handle.abortController.signal
+    })
+    if (source.kind !== 'messages') throw new Error('Expected message stream')
+    const reading = pipeMessageStream(
+      source,
+      handle.abortController.signal,
+      { id: reply.id, role: 'assistant' },
+      () => {},
+      () => {},
+      () => {}
+    )
+    return { reply, handle, reading }
+  }
+
+  const first = turn('Run a background review')
+  const root = await test.request()
+  root.reply.block(spawnChild('toolu_background', true))
+  root.reply.finish('tool_use')
+  const launched = [await test.request(), await test.request()]
+  const parent = launched.find((value) => JSON.stringify(value.body.messages).includes('tool_result'))!
+  const background = launched.find((value) => value !== parent)!
+  parent.reply.block({ type: 'text', text: 'Review started' })
+  parent.reply.finish()
+  const settled = await first.reading
+  for (const listener of first.handle.listeners)
+    await listener.onDone({ status: 'success', finalMessage: settled.finalMessage })
+
+  const second = turn('Check the details in the foreground')
+  const request = await test.request()
+  request.reply.block(spawnChild('toolu_foreground', false))
+  request.reply.finish('tool_use')
+  const foreground = await test.request()
+  second.handle.abortController.abort('user-requested')
+  // The interrupted native result lands before the renderer stream reports its pause.
+  await service.stopSession(test.sessionId, 'user-requested')
+  await foreground.reply.closed
+  const stopped = await second.reading
+  for (const listener of second.handle.listeners)
+    await listener.onPaused({ status: 'paused', finalMessage: stopped.finalMessage })
+  expect(messages.getSessionMessage(test.sessionId, second.reply.id).status).toBe('paused')
+  expect(service.isSessionBusy(test.sessionId)).toBe(false)
+  expect(test.children.every((child) => child.exitCode === null && child.signalCode === null)).toBe(true)
+
+  background.reply.block({ type: 'text', text: 'Background finding' })
+  background.reply.finish()
+  const notification = await test.request()
+  expect(JSON.stringify(notification.body.messages)).toContain('Background finding')
+  notification.reply.block({ type: 'text', text: 'Review received' })
+  notification.reply.finish()
+  await expect.poll(() => wakes.length, { timeout: 15000 }).toBe(1)
+  const wake = await wakes[0]
+  expect(assistantRows(test.sessionId).find((row) => row.id === wake)?.parentId).toBe(second.reply.id)
+  expect(replyTexts(test.sessionId, wake)).toEqual(['Review received'])
+}, 30000)
+
+it('shows a steer the model never read as not sent after Stop', async () => {
+  const test = await desktop()
+  const { agentId, modelId, service, unexpected } = setupBackgroundReply(test)
+  const user = test.input('Start a long answer').message
+  const reply = messages.saveMessage({
+    sessionId: test.sessionId,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const handle = service.beginTurn({
+    sessionId: test.sessionId,
+    topicId: `agent-session:${test.sessionId}`,
+    agentId,
+    agentType: 'claude-code',
+    modelId,
+    assistantMessageId: reply.id,
+    userMessage: user
+  })
+  const source = service.openTurnStream({
+    sessionId: test.sessionId,
+    turnId: handle.turnId,
+    signal: handle.abortController.signal
+  })
+  if (source.kind !== 'messages') throw new Error('Expected message stream')
+  const reading = pipeMessageStream(
+    source,
+    handle.abortController.signal,
+    { id: reply.id, role: 'assistant' },
+    () => {},
+    () => {},
+    () => {}
+  )
+  const request = await test.request()
+  request.reply.block({ type: 'text', text: 'Streaming' })
+  await expect.poll(() => test.nativeInputs.findLast((input) => input.inputId === user.id)?.facts).toContain('placed')
+  const steer = test.input('Steered follow-up').message
+  service.enqueueUserMessage(test.sessionId, steer)
+  await expect.poll(() => test.nativeInputs.findLast((input) => input.inputId === steer.id)?.facts).toContain('queued')
+
+  handle.abortController.abort('user-requested')
+  await service.stopSession(test.sessionId, 'user-requested')
+  const stopped = await reading
+  for (const listener of handle.listeners)
+    await listener.onPaused({ status: 'paused', finalMessage: stopped.finalMessage })
+  await expect.poll(() => messages.getSessionMessage(test.sessionId, steer.id).status).toBe('paused')
+  expect(messages.getSessionMessage(test.sessionId, reply.id).status).toBe('paused')
+  expect(assistantRows(test.sessionId).map((row) => row.id)).toEqual([reply.id])
+  expect(unexpected).toEqual([])
+  expect(service.isSessionBusy(test.sessionId)).toBe(false)
 }, 30000)
 
 it('settles the original Main reply when the CLI background wake is rejected', async () => {
@@ -2870,9 +3002,10 @@ it('re-evaluates pending tool approvals during reconcile while keeping AskUserQu
   toolApprovalRegistry.abort(test.sessionId, 'test-cleanup')
 }, 30000)
 
-it('interrupts an active native request before retiring its owner and permits a new connection', async () => {
+it('interrupts an active headless request before retiring its owner and permits a new connection', async () => {
   const test = await desktop()
-  const connection = await test.connect()
+  const connection = await test.connect(undefined, undefined, true, { headless: true } as AgentRuntimeConnectInput)
+  expect(connection.retainOnStop).toBe(false)
   await connection.send(test.input('Start a response that will be stopped'))
   const request = await test.request()
   request.reply.block({ type: 'text', text: 'Content before stop' })
@@ -2895,6 +3028,88 @@ it('interrupts an active native request before retiring its owner and permits a 
   await test.wait('turn-complete')
   expect(JSON.stringify(test.events)).toContain('New response after stop')
 }, 30000)
+
+it('ends an interactive Stop as a paused turn, confirms it after that terminal, and keeps the process', async () => {
+  const test = await desktop()
+  const connection = await test.connect()
+  expect(connection.retainOnStop).toBe(true)
+  await connection.send(test.input('Start a response that will be stopped'))
+  const request = await test.request()
+  request.reply.block({ type: 'text', text: 'Content before stop' })
+  await expect.poll(() => JSON.stringify(test.events)).toContain('Content before stop')
+
+  await connection.interrupt!()
+  await test.wait('stop-confirmed')
+  const endings = () => test.events.filter((event) => ['turn-complete', 'stop-confirmed', 'error'].includes(event.type))
+  expect(endings()).toEqual([{ type: 'turn-complete', status: 'paused' }, { type: 'stop-confirmed' }])
+  expect(test.children.every((child) => child.exitCode === null && child.signalCode === null)).toBe(true)
+
+  await connection.send(test.input('Continue after stopping'))
+  const resumed = await test.request()
+  resumed.reply.block({ type: 'text', text: 'New response after stop' })
+  resumed.reply.finish()
+  await expect.poll(() => endings().length).toBe(3)
+  // A Stop with no open turn has no terminal to wait for.
+  await connection.interrupt!()
+  await expect
+    .poll(() => endings().slice(2))
+    .toEqual([expect.objectContaining({ type: 'turn-complete' }), { type: 'stop-confirmed' }])
+  expect(test.events.filter((event) => event.type === 'error')).toEqual([])
+}, 30000)
+
+it('withdraws an unread steer on Stop and still wakes the main agent for a queued background result', async () => {
+  const test = await desktop({ perTaskStopAffordance: true })
+  const connection = await test.connect()
+  await connection.send(test.input('Launch background work'))
+  const root = await test.request()
+  root.reply.block(spawnChild('toolu_background', true))
+  root.reply.finish('tool_use')
+  const launched = [await test.request(), await test.request()]
+  const parent = launched.find((value) => JSON.stringify(value.body.messages).includes('tool_result'))!
+  const background = launched.find((value) => value !== parent)!
+  parent.reply.block({ type: 'text', text: 'Launched' })
+  parent.reply.finish()
+  await test.wait('turn-complete')
+
+  await connection.send(test.input('Start a long answer'))
+  const request = await test.request()
+  request.reply.block({ type: 'text', text: 'Streaming' })
+  await expect.poll(() => JSON.stringify(test.events)).toContain('Streaming')
+  // The result arrives mid-turn, so its notification waits in the CLI queue beside the steer.
+  background.reply.block({ type: 'text', text: 'Background finding' })
+  background.reply.finish()
+  await test.wait('background-task-event', (event) => event.data.event === 'notification')
+  const steer = test.input('Steered follow-up').message
+  const submitted = await connection.threadInput!.steer!.submit({ inputId: runtimeId(steer.id), message: steer })
+  expect(submitted.status).toBe('acknowledged')
+  const steerState = () => test.nativeInputs.findLast((input) => input.inputId === steer.id)
+  await expect.poll(() => steerState()?.facts).toContain('queued')
+
+  await connection.interrupt!()
+  await test.wait('stop-confirmed')
+  expect(steerState()).toMatchObject({ outcome: 'aborted' })
+  expect(steerState()?.facts).not.toContain('placed')
+  const wake = await test.request()
+  expect(JSON.stringify(wake.body.messages)).toContain('Background finding')
+  expect(JSON.stringify(wake.body.messages)).not.toContain('Steered follow-up')
+  wake.reply.block({ type: 'text', text: 'Background received' })
+  wake.reply.finish()
+  await expect.poll(() => JSON.stringify(test.events)).toContain('Background received')
+  expect(test.events.filter((event) => event.type === 'run-started').flatMap((event) => event.inputIds)).toEqual([])
+}, 30000)
+
+it('lets the reconciled turn decide whether Stop keeps the process', async () => {
+  const test = await desktop()
+  const { connectionConfig } = await ports.build()
+  ports.derive.mockResolvedValueOnce({ ok: true, config: connectionConfig })
+  ports.derive.mockResolvedValueOnce({ ok: true, config: connectionConfig })
+  const connection = await test.connect()
+  const modelId = 'native-test::claude-sonnet-4-6'
+  expect(await connection.reconcile({ modelId, headless: true })).toBe('current')
+  expect(connection.retainOnStop).toBe(false)
+  expect(await connection.reconcile({ modelId })).toBe('current')
+  expect(connection.retainOnStop).toBe(true)
+})
 
 it.each(['unanswered', 'rejected'] as const)(
   'retires the native process when interrupt is %s',

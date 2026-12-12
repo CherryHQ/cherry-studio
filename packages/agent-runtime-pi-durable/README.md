@@ -187,7 +187,9 @@ in `agent-behavior`; this adapter contains no second subagent or goal policy eng
 Managed child input calls the shared `messageSubagent` entry, so background continuation
 keeps the native child identity and creates the shared result job. Root `/goal` input
 uses the shared command entry. Explicit root `interrupt()` records user stop before
-cancelling; child interruption follows its current shared ownership. Opening installs
+cancelling; child interruption follows its current shared ownership. A tool call that stop aborts reads
+`Tool <name> was stopped by the user` (`abortedCallMessage`) instead of the Harness's `was aborted`, so the model
+does not redo the stopped work. Calls that had not started keep the Harness's text: it runs no hooks for them. Opening installs
 model bindings and runs `onOpen` before scheduler resume. Desktop hosts can select owned conversations and rebind root configuration before this recovery. Inherited model context remains visible, while behavior authority and summary charges come only from conversation-owned records. That policy stops interrupted
 background children and disarms goals; ordinary unfinished root tasks can resume.
 

@@ -158,12 +158,13 @@ export function subagentResults(
 
 /**
  * After a stop (a person's, a `/goal` command's, a reopen's or a started round's withdrawal) nothing wakes the
- * conversation until a run starts (R5).
+ * conversation until a run starts (R5). A person's foreground-only stop leaves background work running, so it does
+ * not suppress the results of that work.
  */
 export function suppressed(history: readonly HistoryEntry[]): boolean {
   for (let i = history.length - 1; i >= 0; i--) {
     const entry = history[i]
-    if (entry.kind === 'record' && entry.record.type === 'turn-stop') return true
+    if (entry.kind === 'record' && entry.record.type === 'turn-stop' && !entry.record.value.foregroundOnly) return true
     if (startsTurn(entry)) return false
   }
   return false

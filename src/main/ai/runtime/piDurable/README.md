@@ -128,8 +128,11 @@ summary marker to the current reply.
 
 ## Stop, close and reopen
 
-- User Stop calls `interrupt()` and keeps the access open. It records the shared stop policy,
-  cancels the native foreground scope and stops running background children. The same native commit
+- User Stop calls `interrupt()` and keeps the access open. It records the shared stop policy and
+  cancels the native foreground scope. An interactive Stop is recorded as foreground-only: running
+  background children keep going, and their results still wake the agent, including a result that
+  was waiting when Stop arrived. A headless Stop also stops them and keeps later results quiet until
+  the next run. The same native commit
   records the stop intent and pauses waiting follow-ups in `pi.inbox`. Those inputs stay in queue order
   with their original submission IDs across reopen. Users can edit, reorder, withdraw or resume them.
   An unconsumed steer can still be aborted and shown as not sent. The connection emits

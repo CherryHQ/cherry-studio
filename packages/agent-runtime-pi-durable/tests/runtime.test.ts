@@ -944,6 +944,75 @@ it('measures committed prompt sources and codemode-only tools without executing 
   expect(confirmed(await handle.contextUsage())).toEqual(before)
 })
 
+// Catches the Harness's generic abort text reaching the model, which then cannot tell a Stop apart and redoes the work.
+it('tells the model that a person stopped the tool call their Stop aborted', async () => {
+  const faux = fauxProvider()
+  const models = createModels()
+  models.setProvider(faux.provider)
+  const registry = createRegistry()
+  const reached = gate()
+  registry.install(
+    defineExtension({
+      name: 'hold',
+      tools: [
+        defineTool({
+          name: 'hold',
+          description: 'Wait until stopped',
+          parameters: obj({}),
+          execute: async (_args, _api, context) => {
+            reached.resolve()
+            return awaitWithContext(new Promise<never>(() => {}), context)
+          }
+        })
+      ]
+    })
+  )
+  let seen: string[] | undefined
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall('hold', {}), { stopReason: 'toolUse' }),
+    (context) => {
+      seen = context.messages.flatMap((message) =>
+        message.role === 'toolResult'
+          ? message.content.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+          : []
+      )
+      return fauxAssistantMessage('ok')
+    }
+  ])
+  const runtime = confirmed(
+    await createPiDurableRuntime({
+      backendId: runtimeId('stopped-tool'),
+      openStorage: async () => new MemoryStorage(),
+      harness: { models, registry },
+      behavior: {
+        host: createScriptedHost({
+          settings: {
+            goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
+            autonomy: 'auto',
+            permissionMode: 'bypassPermissions',
+            attendance: 'stream',
+            maxBackground: 2,
+            offloadThreshold: 4000
+          }
+        }),
+        configureChild: () => ({ model: sessionOptions.agent.model })
+      }
+    })
+  )
+  onTestFinished(async () => {
+    await runtime.shutdown()
+  })
+  const access = confirmed(await runtime.create(sessionOptions))
+  const events = await observe(access)
+  confirmed(await runtime.resume())
+  await access.input.submit!(draft('start'))
+  await reached.promise
+  confirmed(await access.interrupt!({ foregroundOnly: true }))
+  await expect.poll(() => current(events)?.activity.state).toBe('idle')
+  await access.input.submit!(draft('next'))
+  await expect.poll(() => seen).toEqual(['<harness>\n[error] Tool hold was stopped by the user\n</harness>'])
+})
+
 // Catches eagerly capturing a registry factory or dropping request metering when native models are refreshed.
 it('resolves a fresh model registry for each request with shared behavior enabled', async () => {
   const first = fauxProvider()
