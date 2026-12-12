@@ -763,3 +763,91 @@ export function redirectionTargetsCommand(
   }
   return true
 }
+
+type StdinSource =
+  | { kind: 'heredoc'; heredoc: CommandHeredoc }
+  | { kind: 'herestring'; redirect: CommandRedirection }
+  | { kind: 'other'; redirect: CommandRedirection }
+
+const OUTPUT_FD_OPS = new Set(['>', '>>', '>|', '&>', '&>>', '>&'])
+const fdOf = (e: { descriptor?: number; operator?: string; raw: string }) =>
+  e.descriptor ?? Number(/^\s*(\d+)[<>]/.exec(e.raw)?.[1] ?? (e.operator && OUTPUT_FD_OPS.has(e.operator) ? 1 : 0))
+const isDirect = (e: { owner?: number; range: CommandRange }, t: ExecutableCommand) =>
+  e.range.source === t.range.source && e.owner !== undefined && e.owner === t.range.start
+
+/** Replay redirections and heredocs in left-to-right shell order to resolve fd 0 for `target`. */
+export function resolveCommandStdin(analysis: CommandAnalysis, target: ExecutableCommand, visited = new Set<number>()) {
+  visited.add(target.id)
+  const events: Array<{ start: number; heredoc?: CommandHeredoc; redirect?: CommandRedirection }> = []
+  for (const h of analysis.heredocs) if (isDirect(h, target)) events.push({ start: h.range.start, heredoc: h })
+  for (const r of analysis.redirections) if (isDirect(r, target)) events.push({ start: r.range.start, redirect: r })
+  events.sort((a, b) => a.start - b.start)
+
+  const fds = new Map<number, StdinSource>()
+  const inlineSources: Extract<StdinSource, { kind: 'heredoc' | 'herestring' }>[] = []
+  let hasUnresolved = false
+  let hasDirectFd0 = false
+  const record = (fd: number, source: StdinSource) => {
+    fds.set(fd, source)
+    if (fd !== 0) return
+    hasDirectFd0 = true
+    if (source.kind !== 'other') inlineSources.push(source)
+    if (source.kind === 'other' || (source.kind === 'herestring' && source.redirect.target?.value === undefined))
+      hasUnresolved = true
+  }
+
+  for (const event of events) {
+    if (event.heredoc) {
+      record(event.heredoc.descriptor ?? 0, { kind: 'heredoc', heredoc: event.heredoc })
+      continue
+    }
+    const r = event.redirect!
+    const fd = fdOf(r)
+    if (OUTPUT_FD_OPS.has(r.operator) && fd !== 0) continue
+    if (r.operator === '<<<') record(fd, { kind: 'herestring', redirect: r })
+    else if (r.operator === '<&') {
+      const targetVal = r.target?.value
+      if (targetVal === '-') {
+        if (fd === 0) hasDirectFd0 = true
+        fds.delete(fd)
+      } else {
+        const dup = targetVal?.match(/^(\d+)(-?)$/)
+        const src = dup ? Number.parseInt(dup[1], 10) : undefined
+        record(fd, (src !== undefined ? fds.get(src) : undefined) ?? { kind: 'other', redirect: r })
+        if (dup?.[2] === '-' && src !== undefined) fds.delete(src)
+      }
+    } else record(fd, { kind: 'other', redirect: r })
+  }
+  if (hasDirectFd0) return { inlineSources, hasUnresolved, direct: true }
+
+  const forward = (e: { owner?: number; range: CommandRange }, pid: string | undefined, unowned: () => void) => {
+    const pipeline = pid ? pipelineCommands(analysis, pid, e.range.source) : []
+    const producer = e.owner !== undefined ? pipeline.find((n) => n.range.start === e.owner) : undefined
+    if (producer && producer !== target) {
+      if (!visited.has(producer.id)) {
+        const sub = resolveCommandStdin(analysis, producer, visited)
+        inlineSources.push(...sub.inlineSources)
+        if (sub.hasUnresolved) hasUnresolved = true
+      }
+    } else unowned()
+  }
+  for (const h of analysis.heredocs)
+    if (
+      !isDirect(h, target) &&
+      h.range.source === target.range.source &&
+      findHeredocConsumer(analysis, h)?.node === target
+    )
+      forward(h, h.pipelines?.find((id) => !isStatementPipeline(id)) ?? h.pipeline, () => {
+        if ((h.descriptor ?? 0) === 0) inlineSources.push({ kind: 'heredoc', heredoc: h })
+      })
+  for (const r of analysis.redirections)
+    if (!isDirect(r, target) && !OUTPUT_FD_OPS.has(r.operator) && redirectionTargetsCommand(analysis, r, target))
+      forward(r, sharedPipeline(r, target), () => {
+        if (fdOf(r) !== 0) return
+        if (r.operator === '<<<') {
+          inlineSources.push({ kind: 'herestring', redirect: r })
+          if (r.target?.value === undefined) hasUnresolved = true
+        } else hasUnresolved = true
+      })
+  return { inlineSources, hasUnresolved, direct: false }
+}

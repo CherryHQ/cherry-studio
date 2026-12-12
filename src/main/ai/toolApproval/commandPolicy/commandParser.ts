@@ -34,6 +34,7 @@ export interface CommandRedirection {
   range: CommandRange
   target?: CommandWord
   operator: string
+  descriptor?: number
   pipeline: string
   pipelines?: string[]
   owner?: number
@@ -42,6 +43,7 @@ export interface CommandRedirection {
 export interface CommandHeredoc {
   owner?: number
   ownerRange?: CommandRange
+  descriptor?: number
   delimiter: string
   body: string
   quoted: boolean
@@ -259,11 +261,87 @@ function decodePowerShellAssignmentValues(node: Node, source: number): CommandWo
 function isSplitHerestringPrefix(node: Node, dialect: CommandDialect): boolean {
   if (dialect !== 'bash' || node.type !== 'ERROR' || node.text !== '<<') return false
   const next = node.nextSibling
-  if (!next || next.type !== 'file_redirect' || next.startIndex !== node.endIndex) return false
+  if (!next || next.startIndex !== node.endIndex) return false
+  if (node.parent?.type === 'file_redirect' && !next.isNamed && next.text === '<') return true
+  if (next.type !== 'file_redirect') return false
   const nextOperator = next.children
     .filter((child): child is Node => child !== null)
     .find((child) => !child.isNamed)?.text
   return nextOperator === '<'
+}
+
+function isHeredocDescriptorError(node: Node, dialect: CommandDialect): boolean {
+  if (dialect !== 'bash' || node.type !== 'ERROR' || node.parent?.type !== 'heredoc_redirect') return false
+  if (
+    /^\d+$/.test(node.text) &&
+    node.nextSibling?.type === 'file_redirect' &&
+    node.nextSibling.startIndex === node.endIndex
+  )
+    return true
+  const k = children(node)
+  return (
+    k.length === 2 &&
+    k[0].type === 'number' &&
+    /^\d+$/.test(k[0].text) &&
+    k[1].type === 'file_redirect' &&
+    k[0].endIndex === k[1].startIndex
+  )
+}
+
+function parseDescriptor(node: Node, dialect: CommandDialect): number | undefined {
+  const field = node.childForFieldName('descriptor')?.text
+  if (field && /^\d+$/.test(field)) return Number.parseInt(field, 10)
+  const prev = dialect === 'bash' ? node.previousSibling : null
+  if (!prev || prev.endIndex !== node.startIndex) return undefined
+  if (
+    /^\d+$/.test(prev.text) &&
+    (prev.type === 'number' || prev.type === 'ERROR' || prev.firstNamedChild?.type === 'number')
+  )
+    return Number.parseInt(prev.text, 10)
+  const last = prev.type === 'command' || prev.type === 'file_redirect' ? children(prev).at(-1) : undefined
+  const isTrailingNum = last?.type === 'number' && last.endIndex === node.startIndex && /^\d+$/.test(last.text)
+  return isTrailingNum &&
+    (prev.type !== 'file_redirect' || last.startIndex !== prev.childForFieldName('destination')?.startIndex)
+    ? Number.parseInt(last.text, 10)
+    : undefined
+}
+
+function redirectMeta(
+  node: Node,
+  dialect: CommandDialect,
+  source: number,
+  pipeline: string,
+  pipelines: readonly string[]
+) {
+  let ctx: Node | null = node.parent
+  if (ctx?.type === 'ERROR' && ctx.parent?.type === 'heredoc_redirect') ctx = ctx.parent
+  if (ctx?.type === 'heredoc_redirect' && ctx.parent?.type === 'redirected_statement') ctx = ctx.parent
+  const body =
+    ctx?.type === 'redirected_statement'
+      ? ctx.childForFieldName('body')
+      : ctx?.type === 'command'
+        ? ctx
+        : ctx?.type === 'command_elements' && ctx.parent?.type === 'command'
+          ? ctx.parent
+          : undefined
+  const redirectPipeline = body?.type === 'pipeline' ? `${source}:${body.startIndex}` : pipeline
+  const redirectPipelines =
+    body?.type === 'pipeline'
+      ? [...pipelines, redirectPipeline]
+      : pipelines.length
+        ? [...pipelines]
+        : [redirectPipeline]
+  let owner: Node | null = body ?? null
+  while (owner?.type === 'pipeline' || owner?.type === 'redirected_statement')
+    owner = owner.type === 'pipeline' ? (children(owner).at(-1) ?? null) : owner.childForFieldName('body')
+  const descriptor = parseDescriptor(node, dialect)
+  return {
+    ...(owner?.type === 'command' ? { owner: owner.startIndex } : {}),
+    ...(owner ? { ownerRange: { start: owner.startIndex, end: owner.endIndex, source } } : {}),
+    ...(descriptor !== undefined ? { descriptor } : {}),
+    pipeline: redirectPipeline,
+    pipelines: redirectPipelines
+  }
 }
 
 /** Parses syntax without executing input. Call initializeCommandParser before the synchronous bridge. */
@@ -316,7 +394,11 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
         controls = [...controls, node.type]
         heredocPipeline = false
       }
-      if ((node.isError || node.isMissing) && !isSplitHerestringPrefix(node, dialect))
+      if (
+        (node.isError || node.isMissing) &&
+        !isSplitHerestringPrefix(node, dialect) &&
+        !isHeredocDescriptorError(node, dialect)
+      )
         diagnostic('syntax-error', range(node))
       if ((node.type === 'pipeline' || node.type === 'pipeline_chain') && !heredocPipeline) {
         pipeline = `${source}:${node.startIndex}`
@@ -342,14 +424,32 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       if (node.type === 'command' && !node.hasError && (text.length <= MAX_INPUT || node.endIndex < MAX_INPUT)) {
         const name = node.childForFieldName(dialect === 'bash' ? 'name' : 'command_name')
         const elements = node.childForFieldName('command_elements')
+        const isAdjacentDescriptorNumber = (part: Node) => {
+          const sib = part.nextSibling ?? (part.endIndex === node.endIndex ? node.nextSibling : null)
+          return (
+            part.type === 'number' &&
+            (sib?.type === 'herestring_redirect' ||
+              sib?.type === 'file_redirect' ||
+              sib?.type === 'heredoc_redirect') &&
+            sib.startIndex === part.endIndex
+          )
+        }
         const arguments_ =
           dialect === 'bash'
-            ? node.childrenForFieldName('argument').filter((child): child is Node => child !== null)
+            ? node
+                .childrenForFieldName('argument')
+                .filter((child): child is Node => child !== null && !isAdjacentDescriptorNumber(child))
             : (elements?.namedChildren
                 .filter((child): child is Node => child !== null)
                 .filter((child) => child.type !== 'command_argument_sep') ?? [])
-        if (name) {
-          const words = [name, ...arguments_].map((part) => decodeWord(part, dialect, source))
+        const nameIsRedirectDescriptor =
+          dialect === 'bash' &&
+          name?.firstNamedChild?.type === 'number' &&
+          name.nextSibling?.type === 'herestring_redirect' &&
+          name.nextSibling.startIndex === name.endIndex
+        const commandNodes = nameIsRedirectDescriptor ? arguments_ : name ? [name, ...arguments_] : []
+        if (commandNodes.length > 0) {
+          const words = commandNodes.map((part) => decodeWord(part, dialect, source))
           if (words[0].value === undefined) diagnostic('dynamic-executable', words[0].range)
           result.commands.push({
             id: result.commands.length,
@@ -371,26 +471,6 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
         } else diagnostic('unsupported-command', range(node))
       }
       if (node.type === 'file_redirect' || node.type === 'redirection' || node.type === 'herestring_redirect') {
-        const owner = node.parent?.childForFieldName('body')
-        const redirectPipeline = owner?.type === 'pipeline' ? `${source}:${owner.startIndex}` : pipeline
-        const redirectPipelines =
-          owner?.type === 'pipeline'
-            ? [...pipelines, redirectPipeline]
-            : pipelines.length
-              ? [...pipelines]
-              : [redirectPipeline]
-        let ownerNode =
-          node.parent?.type === 'redirected_statement'
-            ? owner
-            : node.parent?.type === 'command'
-              ? node.parent
-              : node.parent?.type === 'command_elements' && node.parent.parent?.type === 'command'
-                ? node.parent.parent
-                : null
-        while (ownerNode?.type === 'pipeline' || ownerNode?.type === 'redirected_statement') {
-          ownerNode =
-            ownerNode.type === 'pipeline' ? (children(ownerNode).at(-1) ?? null) : ownerNode.childForFieldName('body')
-        }
         const destination = node.childForFieldName('destination') ?? children(node).at(-1)
         const rawOperator =
           node.children.filter((child): child is Node => child !== null).find((child) => !child.isNamed)?.text ??
@@ -404,48 +484,34 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
           node.previousSibling.endIndex === node.startIndex
             ? node.previousSibling
             : undefined
-        const operator = splitPrefix ? '<<<' : rawOperator
+        const innerSplitPrefix =
+          !splitPrefix &&
+          dialect === 'bash' &&
+          node.type === 'file_redirect' &&
+          rawOperator === '<' &&
+          node.children.some((child) => child !== null && isSplitHerestringPrefix(child, dialect))
         result.redirections.push({
+          ...redirectMeta(node, dialect, source, pipeline, pipelines),
           raw: splitPrefix ? `${splitPrefix.text}${node.text}` : node.text,
           range: splitPrefix ? { start: splitPrefix.startIndex, end: node.endIndex, source } : range(node),
-          operator,
-          pipeline: redirectPipeline,
-          pipelines: redirectPipelines,
-          ...(ownerNode?.type === 'command' ? { owner: ownerNode.startIndex } : {}),
-          ...(ownerNode ? { ownerRange: range(ownerNode) } : {}),
+          operator: splitPrefix || innerSplitPrefix ? '<<<' : rawOperator,
           ...(destination ? { target: decodeWord(destination, dialect, source) } : {})
         })
       }
       if (node.type === 'heredoc_redirect') {
-        const owner = node.parent?.childForFieldName('body')
-        const redirectPipeline = owner?.type === 'pipeline' ? `${source}:${owner.startIndex}` : pipeline
-        const redirectPipelines =
-          owner?.type === 'pipeline'
-            ? [...pipelines, redirectPipeline]
-            : pipelines.length
-              ? [...pipelines]
-              : [redirectPipeline]
-        let ownerNode = owner
-        while (ownerNode?.type === 'pipeline' || ownerNode?.type === 'redirected_statement') {
-          ownerNode =
-            ownerNode.type === 'pipeline' ? (children(ownerNode).at(-1) ?? null) : ownerNode.childForFieldName('body')
-        }
         const start = children(node).find((child) => child.type === 'heredoc_start')
         const body = children(node).find((child) => child.type === 'heredoc_body')
         if (start && body) {
           const lineStart = text.lastIndexOf('\n', node.startIndex) + 1
           const lineEnd = text.indexOf('\n', node.startIndex)
           result.heredocs.push({
-            ...(ownerNode?.type === 'command' ? { owner: ownerNode.startIndex } : {}),
-            ...(ownerNode ? { ownerRange: range(ownerNode) } : {}),
+            ...redirectMeta(node, dialect, source, pipeline, pipelines),
             delimiter: start.text.replace(/['"\\]/g, ''),
             body: body.text,
             quoted: /['"\\]/.test(start.text),
             stripTabs: node.text.startsWith('<<-'),
             line: text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd),
-            range: range(node),
-            pipeline: redirectPipeline,
-            pipelines: redirectPipelines
+            range: range(node)
           })
         }
       }

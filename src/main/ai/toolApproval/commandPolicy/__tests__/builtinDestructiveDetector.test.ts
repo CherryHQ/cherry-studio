@@ -389,4 +389,25 @@ describe('detectBuiltinDestructiveCommand scripts', () => {
       'permanent file deletion'
     )
   })
+  it('inspects herestrings and descriptor-duplicated stdin while ignoring nonzero descriptors and misordered dups', () => {
+    expect(detectBuiltinDestructiveCommand('python3 <<< \'import os; os.remove("victim")\'')).toBe(
+      'scripted permanent file deletion'
+    )
+    expect(detectBuiltinDestructiveCommand("pwsh <<< 'Remove-Item victim'")).toBe('permanent Windows file deletion')
+    expect(
+      detectBuiltinDestructiveCommand("echo 'print(1)' | python3 3<<< 'import os; os.remove(\"victim\")'")
+    ).toBeUndefined()
+    expect(
+      detectBuiltinDestructiveCommand('echo ignored <<< \'import os; os.remove("victim")\' | python3')
+    ).toBeUndefined()
+    expect(detectBuiltinDestructiveCommand("bash 3<<'EOF' 0<&3\nrm -rf /tmp/victim\nEOF")).toBe(
+      'permanent file deletion'
+    )
+    expect(detectBuiltinDestructiveCommand("bash 3<<< 'rm -rf /tmp/victim' 0<&3")).toBe('permanent file deletion')
+    expect(detectBuiltinDestructiveCommand("cat 3<<'EOF' 0<&3 | bash\nrm -rf /tmp/victim\nEOF")).toBe(
+      'permanent file deletion'
+    )
+    expect(detectBuiltinDestructiveCommand("bash 0<&3 3<<'EOF'\nrm -rf /tmp/victim\nEOF")).toBeUndefined()
+    expect(detectBuiltinDestructiveCommand("cat 3<<'EOF' | bash\nrm -rf /tmp/victim\nEOF")).toBeUndefined()
+  })
 })
