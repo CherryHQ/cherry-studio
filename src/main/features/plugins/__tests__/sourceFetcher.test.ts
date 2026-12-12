@@ -9,6 +9,7 @@ import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
+import * as processRunner from '@main/utils/processRunner'
 import * as remoteFetch from '@main/utils/remoteFetch'
 
 import { computeDirectoryDigest } from '../package/containment'
@@ -329,6 +330,178 @@ describe('sourceFetcher hardening', () => {
     })
     expect(archiveParsed.id).toBe('acme-tag')
     expect(archiveParsed.version).toBe('1.2.3')
+  })
+
+  describe('GitHub archive actions', () => {
+    const repoUrl = 'https://github.com/acme/toolkit'
+    const defaultArchiveUrl = 'https://api.github.com/repos/acme/toolkit/zipball'
+    const spawn = processRunner.crossPlatformSpawn
+
+    beforeEach(() => {
+      vi.spyOn(processRunner, 'crossPlatformSpawn').mockImplementation(() => {
+        throw new Error('Unexpected git command for a GitHub archive URL')
+      })
+    })
+
+    it.each([
+      { ref: 'main', name: 'toolkit-main', version: '2.0.0' },
+      { ref: 'refs/tags/v1.0.0', name: 'toolkit-tag', version: '1.0.0' }
+    ])('installs zipball $ref without sending it to git or substituting HEAD', async ({ ref, name, version }) => {
+      const target = `${repoUrl}/zipball/${ref}`
+      const download = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+        if (url === defaultArchiveUrl) {
+          await writeZipArchive(destination, {
+            'toolkit-head/plugin.json': JSON.stringify({ name: 'toolkit-main', version: '2.0.0' })
+          })
+          return
+        }
+        expect(url).toBe(target)
+        await writeZipArchive(destination, { 'toolkit-ref/plugin.json': JSON.stringify({ name, version }) })
+      })
+
+      const maxBytes = 10_000
+      const fetched = await fetchPluginSource(
+        { kind: 'url', target: ` ${target} ` },
+        path.join(tempRoot, 'staging'),
+        undefined,
+        {
+          maxBytes
+        }
+      )
+
+      expect(await parsePluginPackage(fetched.packageRoot)).toMatchObject({ id: name, version })
+      expect(fetched.sourceUrl).toBe(target)
+      expect(download).toHaveBeenCalledExactlyOnceWith(
+        target,
+        expect.any(String),
+        expect.objectContaining({ maxBytes, maxRedirects: 5 })
+      )
+      expect(processRunner.crossPlatformSpawn).not.toHaveBeenCalled()
+    })
+
+    it.each(['release/1.0', 'release%2F1.0.zip', 'release//1.0'])(
+      'downloads ZIP bytes for tarball %s without truncating or re-encoding the ref',
+      async (ref) => {
+        const target = `${repoUrl}/tarball/${ref}`
+        const zipUrl = `${repoUrl}/zipball/${ref}`
+        const download = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+          expect(url).toBe(zipUrl)
+          await writeZipArchive(destination, {
+            'toolkit-release/plugin.json': JSON.stringify({ name: 'toolkit-release', version: '1.0.0' })
+          })
+        })
+
+        const fetched = await fetchPluginSource({ kind: 'url', target }, path.join(tempRoot, 'staging'))
+
+        expect(await parsePluginPackage(fetched.packageRoot)).toMatchObject({ id: 'toolkit-release', version: '1.0.0' })
+        expect(fetched.sourceUrl).toBe(target)
+        expect(download).toHaveBeenCalledExactlyOnceWith(zipUrl, expect.any(String), expect.any(Object))
+        expect(processRunner.crossPlatformSpawn).not.toHaveBeenCalled()
+      }
+    )
+
+    it('keeps collection package IDs stable across GitHub repository and archive URLs', async () => {
+      vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+        await writeZipArchive(destination, {
+          'collection-deadbee/skills/alpha/SKILL.md': '---\nname: Alpha\n---\nAlpha skill\n',
+          'collection-deadbee/skills/beta/SKILL.md': '---\nname: Beta\n---\nBeta skill\n'
+        })
+      })
+
+      const targets = [
+        repoUrl,
+        `${repoUrl}/zipball/main`,
+        `${repoUrl}/tarball/main`,
+        'https://github.com/acme/tools/zipball/main'
+      ]
+      const ids = await Promise.all(
+        targets.map(async (target, index) => {
+          const fetched = await fetchPluginSource({ kind: 'url', target }, path.join(tempRoot, `staging-${index}`))
+          const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
+          return parsed.id
+        })
+      )
+
+      expect(ids).toEqual(['toolkit', 'toolkit', 'toolkit', 'tools'])
+    })
+
+    it.each(['zipball', 'zipball/', 'tarball', 'tarball/'])(
+      'reports a missing ref for /%s before HTTP or git access',
+      async (action) => {
+        const target = `${repoUrl}/${action}`
+        const download = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockRejectedValue(new Error('Unexpected HTTP access'))
+
+        const fetched = fetchPluginSource({ kind: 'url', target }, path.join(tempRoot, 'staging'))
+
+        await expect(fetched).rejects.toThrow(target)
+        await expect(fetched).rejects.toThrow(/archive ref is missing/i)
+        expect(download).not.toHaveBeenCalled()
+        expect(processRunner.crossPlatformSpawn).not.toHaveBeenCalled()
+      }
+    )
+
+    it('reports a 404 for an unavailable ref with the pasted tarball URL and skips git', async () => {
+      const target = `${repoUrl}/tarball/missing`
+      const download = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockRejectedValue(new Error('HTTP error: 404'))
+
+      const fetched = fetchPluginSource({ kind: 'url', target }, path.join(tempRoot, 'staging'))
+
+      await expect(fetched).rejects.toThrow(target)
+      await expect(fetched).rejects.toThrow('HTTP error: 404')
+      expect(download).toHaveBeenCalledExactlyOnceWith(
+        `${repoUrl}/zipball/missing`,
+        expect.any(String),
+        expect.any(Object)
+      )
+      expect(processRunner.crossPlatformSpawn).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { regression: 'colliding ZIP paths', file: 'Plugin.json', maxFiles: 10, reason: /paths that collide/i },
+      { regression: 'ZIPs over the file-count limit', file: 'extra.txt', maxFiles: 1, reason: /file limit|file count/i }
+    ])('rejects $regression with the pasted archive URL and validation reason', async ({ file, maxFiles, reason }) => {
+      const target = `${repoUrl}/zipball/main`
+      const download = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+        expect(url).toBe(target)
+        await writeZipArchive(destination, {
+          'toolkit-main/plugin.json': JSON.stringify({ name: 'toolkit-main', version: '2.0.0' }),
+          [`toolkit-main/${file}`]: 'extra entry'
+        })
+      })
+
+      const fetched = fetchPluginSource({ kind: 'url', target }, path.join(tempRoot, 'staging'), undefined, {
+        maxFiles
+      })
+
+      await expect(fetched).rejects.toThrow(target)
+      await expect(fetched).rejects.toThrow(reason)
+      expect(download).toHaveBeenCalledTimes(1)
+      expect(processRunner.crossPlatformSpawn).not.toHaveBeenCalled()
+    })
+
+    it('sends /issues to bounded git with the original URL instead of installing the available default branch', async () => {
+      const target = `${repoUrl}/issues`
+      const download = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+        expect(url).toBe(defaultArchiveUrl)
+        await writeZipArchive(destination, {
+          'toolkit-head/plugin.json': JSON.stringify({ name: 'toolkit-main', version: '2.0.0' })
+        })
+      })
+      const gitSpawn = vi.mocked(processRunner.crossPlatformSpawn).mockImplementation((command, args, options) => {
+        if (args[0] === 'init') return spawn(command, args, options)
+        throw new Error(`Git repository unavailable: ${args[args.indexOf('--') + 1]}`)
+      })
+
+      await expect(fetchPluginSource({ kind: 'url', target }, path.join(tempRoot, 'staging'))).rejects.toThrow(
+        `Git repository unavailable: ${target}`
+      )
+      expect(gitSpawn).toHaveBeenCalledWith(
+        'git',
+        expect.arrayContaining(['fetch', '--', target, 'HEAD']),
+        expect.any(Object)
+      )
+      expect(download).not.toHaveBeenCalled()
+    })
   })
 
   it('preserves GitHub repository root, tree, and blob URL resolution', async () => {

@@ -56,6 +56,7 @@ interface ParsedGitHubRepoUrl {
   readonly subpath?: string
   /** Segments after `tree/` or `blob/` (blob file name excluded); a branch name may span several. */
   readonly refAndPath?: readonly string[]
+  readonly archiveZipUrl?: string
   readonly cloneUrl: string
   readonly canonicalUrl: string
 }
@@ -108,6 +109,22 @@ function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
 
   const owner = segments[0]
   const repo = segments[1].replace(/\.git$/i, '')
+  const archive = /^(\/[^/]+\/[^/]+)\/(?:zipball|tarball)(?:\/(.*))?$/.exec(parsed.pathname)
+  if (archive) {
+    const [, repoPath, archiveRef] = archive
+    if (!archiveRef) {
+      throw new Error(`GitHub archive ref is missing in ${trimmed}`)
+    }
+    parsed.pathname = `${repoPath}/zipball/${archiveRef}`
+    return {
+      owner,
+      repo,
+      archiveZipUrl: parsed.href,
+      cloneUrl: `https://github.com/${owner}/${repo}.git`,
+      canonicalUrl: trimmed
+    }
+  }
+
   let ref: string | undefined
   let subpath: string | undefined
   let refAndPath: string[] | undefined
@@ -519,31 +536,39 @@ async function fetchRemoteUrl(
   const { maxBytes } = resolveLimits(limits)
   const downloadLimit = Math.min(MAX_DOWNLOAD_BYTES, maxBytes)
   const github = parseGitHubUrl(trimmed)
+  const archiveZipUrl = github?.archiveZipUrl
 
   // Direct remote .zip download
-  if (!github && /\.zip(?:[?#].*)?$/i.test(trimmed)) {
-    const parsed = new URL(trimmed)
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new Error(`Unsupported archive URL protocol: ${parsed.protocol}`)
-    }
-    const zipPath = path.join(stagingDir, 'download.zip')
-    const unpackDir = path.join(stagingDir, 'unpacked')
-    await fetchRemoteFile(trimmed, zipPath, {
-      maxRedirects: 5,
-      maxBytes: downloadLimit,
-      signal,
-      headers: { 'User-Agent': 'CherryStudio-PluginInstaller' }
-    })
-    await extractPluginZip(zipPath, unpackDir)
-    const packageRoot = await unwrapSingleTopLevelDir(unpackDir)
-    await sanitizeStagedPackageTree(packageRoot)
-    await assertPluginDirectoryWithinLimits(packageRoot, limits)
-    return {
-      sourceKind: 'remote',
-      sourceUrl: trimmed,
-      commitSha: null,
-      packageRoot,
-      fallbackName: path.basename(parsed.pathname).replace(/\.zip$/i, '') || undefined
+  if (archiveZipUrl || (!github && /\.zip(?:[?#].*)?$/i.test(trimmed))) {
+    const downloadUrl = archiveZipUrl ?? trimmed
+    try {
+      const parsed = new URL(downloadUrl)
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error(`Unsupported archive URL protocol: ${parsed.protocol}`)
+      }
+      const zipPath = path.join(stagingDir, 'download.zip')
+      const unpackDir = path.join(stagingDir, 'unpacked')
+      await fetchRemoteFile(downloadUrl, zipPath, {
+        maxRedirects: 5,
+        maxBytes: downloadLimit,
+        signal,
+        headers: { 'User-Agent': 'CherryStudio-PluginInstaller' }
+      })
+      await extractPluginZip(zipPath, unpackDir)
+      const packageRoot = await unwrapSingleTopLevelDir(unpackDir)
+      await sanitizeStagedPackageTree(packageRoot)
+      await assertPluginDirectoryWithinLimits(packageRoot, limits)
+      return {
+        sourceKind: 'remote',
+        sourceUrl: trimmed,
+        commitSha: null,
+        packageRoot,
+        fallbackName: github?.repo ?? (path.basename(parsed.pathname).replace(/\.zip$/i, '') || undefined)
+      }
+    } catch (error) {
+      if (!archiveZipUrl) throw error
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`Failed to fetch GitHub archive ${trimmed}: ${reason}`, { cause: error })
     }
   }
 
