@@ -58,7 +58,7 @@ function emitIpcEvent(event: string, payload: unknown): void {
   }
 }
 
-describe('PluginsSettings lifecycle sync', () => {
+describe('PluginsSettings lifecycle sync and Clear Data', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     listeners.clear()
@@ -133,7 +133,7 @@ describe('PluginsSettings lifecycle sync', () => {
       expect(uiPluginRegistry.isEnabled(pluginId)).toBe(true)
 
       act(() => {
-        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data' })
       })
       expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
         'fixture.other': { view: 'list' }
@@ -179,7 +179,7 @@ describe('PluginsSettings lifecycle sync', () => {
     )
 
     vi.mocked(ipcApi.request).mockImplementation(async (route: any, input?: any) => {
-      if (route === 'plugin.list') {
+      if (route === 'plugin.list' || route === 'plugin.catalog') {
         return [
           {
             id: 'fixture.remote',
@@ -187,7 +187,11 @@ describe('PluginsSettings lifecycle sync', () => {
             builtin: true,
             installState: 'installed-enabled',
             runtimeState: 'active',
-            generation: 1
+            generation: 1,
+            source: 'builtin',
+            display: { displayName: 'Fixture Remote' },
+            skills: [],
+            mcpServers: []
           },
           {
             id: 'fixture.server-only',
@@ -195,7 +199,11 @@ describe('PluginsSettings lifecycle sync', () => {
             builtin: false,
             installState: 'installed-enabled',
             runtimeState: 'active',
-            generation: 1
+            generation: 1,
+            source: 'remote',
+            display: { displayName: 'fixture.server-only' },
+            skills: [],
+            mcpServers: []
           }
         ]
       }
@@ -220,7 +228,7 @@ describe('PluginsSettings lifecycle sync', () => {
       expect(screen.getByText('fixture.server-only')).toBeInTheDocument()
       expect(screen.queryByText('Orphan Ui Only')).not.toBeInTheDocument()
 
-      const configureButtons = screen.getAllByRole('button', { name: /Configure/i })
+      const configureButtons = screen.getAllByRole('button', { name: /(Configure|Details)/i })
       expect(configureButtons).toHaveLength(2)
       fireEvent.click(configureButtons[0])
       expect(navigateMock).toHaveBeenCalledWith({
@@ -285,7 +293,7 @@ describe('PluginsSettings lifecycle sync', () => {
     })
 
     vi.mocked(ipcApi.request).mockImplementation(async (route: any) => {
-      if (route === 'plugin.list') {
+      if (route === 'plugin.list' || route === 'plugin.catalog') {
         return [
           {
             id: 'fixture.meta',
@@ -293,7 +301,11 @@ describe('PluginsSettings lifecycle sync', () => {
             builtin: true,
             installState: 'installed-enabled',
             runtimeState: 'active',
-            generation: 1
+            generation: 1,
+            source: 'builtin',
+            display: { displayName: 'Metadata Plugin' },
+            skills: [],
+            mcpServers: []
           }
         ]
       }
@@ -325,5 +337,425 @@ describe('PluginsSettings lifecycle sync', () => {
     } finally {
       bridge.dispose()
     }
+  })
+
+  it('confirms Clear Data, invokes plugin.clear_data, purges UI persist cache, and reloads settings', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.detail',
+        settings: {
+          titleKey: 'Fixture Detail',
+          schema: [{ key: 'customPath', type: 'string', labelKey: 'Custom Path', defaultValue: '' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list' || route === 'plugin.catalog') {
+        return [
+          {
+            id: 'fixture.detail',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1,
+            source: 'builtin',
+            display: { displayName: 'Fixture Detail' },
+            skills: [],
+            mcpServers: []
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') {
+        settingsReads += 1
+        return settingsReads === 1 ? { customPath: '/old/path' } : {}
+      }
+      if (route === 'plugin.clear_data') return undefined
+      return undefined
+    }) as typeof ipcApi.request)
+
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      'fixture.detail': { filter: 'open' },
+      'fixture.other': { filter: 'closed' }
+    })
+
+    render(<PluginSettingsDetail pluginId="fixture.detail" registry={registry} />)
+
+    const input = await screen.findByDisplayValue('/old/path')
+    expect(input).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i }))
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.clear_data', expect.anything())
+
+    const confirmButtons = screen.getAllByRole('button', { name: /(clear data|清除数据)/i })
+    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.clear_data', { pluginId: 'fixture.detail' })
+    })
+    await waitFor(() => {
+      expect(screen.getByRole('textbox')).toHaveValue('')
+    })
+    expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
+      'fixture.other': { filter: 'closed' }
+    })
+  })
+
+  it('reloads settings and clears UI persist cache on partial clear_data failure after DB purge commits', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.partial',
+        settings: {
+          titleKey: 'Fixture Partial',
+          schema: [{ key: 'customPath', type: 'string', labelKey: 'Custom Path', defaultValue: '' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list' || route === 'plugin.catalog') {
+        return [
+          {
+            id: 'fixture.partial',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1,
+            source: 'builtin',
+            display: { displayName: 'Fixture Partial' },
+            skills: [],
+            mcpServers: []
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') {
+        settingsReads += 1
+        return settingsReads === 1 ? { customPath: '/stale/path' } : {}
+      }
+      if (route === 'plugin.clear_data') {
+        emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.partial', scope: 'data' })
+        throw new Error('directory cleanup failed')
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    cacheService.setPersist('plugin.ui_persist_cache', {
+      'fixture.partial': { filter: 'open' },
+      'fixture.other': { filter: 'closed' }
+    })
+
+    render(<PluginSettingsDetail pluginId="fixture.partial" registry={registry} />)
+
+    expect(await screen.findByDisplayValue('/stale/path')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i }))
+    const confirmButtons = screen.getAllByRole('button', { name: /(clear data|清除数据)/i })
+    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+
+    await waitFor(() => {
+      expect(screen.getByRole('textbox')).toHaveValue('')
+    })
+    expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
+      'fixture.other': { filter: 'closed' }
+    })
+  })
+
+  it('keeps inert UI plugins inactive when plugin.list rejects or reports disabled, and activates only enabled plugins', async () => {
+    const disabledSetup = vi.fn()
+    const enabledSetup = vi.fn()
+    const unregisterDisabled = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.inert.disabled',
+        setup: disabledSetup
+      }),
+      { enabled: false }
+    )
+    const unregisterEnabled = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.inert.enabled',
+        setup: enabledSetup
+      }),
+      { enabled: false }
+    )
+
+    try {
+      // Rejected plugin.list leaves both inert
+      vi.mocked(ipcApi.request).mockRejectedValueOnce(new Error('IPC unavailable'))
+      const first = render(
+        <CherryPluginUiHostProvider>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+      await waitFor(() => {
+        expect(ipcApi.request).toHaveBeenCalledWith('plugin.list')
+      })
+      expect(disabledSetup).not.toHaveBeenCalled()
+      expect(enabledSetup).not.toHaveBeenCalled()
+      first.unmount()
+
+      // Authoritative plugin.list activates only the enabled plugin
+      vi.mocked(ipcApi.request).mockResolvedValueOnce([
+        {
+          id: 'fixture.inert.disabled',
+          version: '1.0.0',
+          builtin: true,
+          installState: 'installed-disabled',
+          runtimeState: 'dormant',
+          generation: 0
+        },
+        {
+          id: 'fixture.inert.enabled',
+          version: '1.0.0',
+          builtin: true,
+          installState: 'installed-enabled',
+          runtimeState: 'active',
+          generation: 1
+        }
+      ] satisfies PluginDescriptorSummary[])
+
+      const second = render(
+        <CherryPluginUiHostProvider>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+      await waitFor(() => {
+        expect(enabledSetup).toHaveBeenCalledTimes(1)
+      })
+      expect(disabledSetup).not.toHaveBeenCalled()
+      expect(uiPluginRegistry.isEnabled('fixture.inert.enabled')).toBe(true)
+      expect(uiPluginRegistry.isEnabled('fixture.inert.disabled')).toBe(false)
+      second.unmount()
+    } finally {
+      unregisterDisabled.dispose()
+      unregisterEnabled.dispose()
+    }
+  })
+
+  it('does not persist 0 when clearing a number schema field, while persisting explicit 0', async () => {
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.number',
+        settings: {
+          titleKey: 'Fixture Number',
+          schema: [{ key: 'maxRetries', type: 'number', labelKey: 'Max Retries', defaultValue: 10 }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list' || route === 'plugin.catalog') {
+        return [
+          {
+            id: 'fixture.number',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1,
+            source: 'builtin',
+            display: { displayName: 'Fixture Number' },
+            skills: [],
+            mcpServers: []
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') {
+        return { maxRetries: 10 }
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId="fixture.number" registry={registry} />)
+
+    const input = await screen.findByDisplayValue('10')
+    expect(input).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.blur(input)
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+    expect((input as HTMLInputElement).value).toBe('')
+
+    fireEvent.change(input, { target: { value: '0' } })
+    fireEvent.blur(input)
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+        pluginId: 'fixture.number',
+        key: 'maxRetries',
+        value: 0
+      })
+    })
+  })
+
+  it('installs an external plugin via preview + confirm and renders Skills, MCP servers, Information, and Uninstall on detail page', async () => {
+    const registry = new UiPluginRegistry()
+    const installedItem = {
+      id: 'cloudflare',
+      version: '1.0.4',
+      builtin: false,
+      installState: 'installed-enabled' as const,
+      runtimeState: 'active' as const,
+      generation: 1,
+      source: 'remote' as const,
+      sourceUrl: 'https://example.com/cloudflare/skills',
+      manifestSource: 'plugin.json',
+      display: {
+        displayName: 'Cloudflare',
+        shortDescription: 'Official Cloudflare skills and docs MCP',
+        developerName: 'Cloudflare, Inc.',
+        category: 'Developer Tools',
+        capabilities: ['Interactive', 'Write'],
+        websiteUrl: 'https://developers.cloudflare.com'
+      },
+      skills: [{ id: 'wrangler', name: 'wrangler', description: 'Run Wrangler CLI', relativeDir: 'skills/wrangler' }],
+      mcpServers: [
+        {
+          key: 'docs',
+          name: 'Cloudflare',
+          type: 'streamableHttp' as const,
+          baseUrl: 'https://docs.mcp.cloudflare.com/mcp',
+          sourceFile: 'mcp.json'
+        }
+      ],
+      diagnostics: []
+    }
+
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.install.preview') {
+        return {
+          previewId: 'prev-1',
+          pluginId: 'cloudflare',
+          name: 'cloudflare',
+          version: '1.0.4',
+          digest: 'sha256:abc',
+          source: 'remote',
+          sourceUrl: 'https://example.com/cloudflare/skills',
+          manifestSource: 'plugin.json',
+          isUpgrade: false,
+          existingVersion: null,
+          display: installedItem.display,
+          skills: installedItem.skills,
+          mcpServers: installedItem.mcpServers,
+          diagnostics: []
+        }
+      }
+      if (route === 'plugin.install.confirm') return installedItem
+      if (route === 'plugin.uninstall') return undefined
+      if (route === 'plugin.settings.get') return {}
+      return undefined
+    }) as typeof ipcApi.request)
+
+    const { unmount } = render(<PluginsSettings registry={registry} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /(install plugin|安装插件)/i }))
+    const urlInput = await screen.findByPlaceholderText('https://example.com/owner/repo')
+    fireEvent.change(urlInput, { target: { value: 'https://example.com/cloudflare/skills' } })
+    fireEvent.click(screen.getByRole('button', { name: /(preview|预览)/i }))
+
+    expect(await screen.findByText('Cloudflare, Inc.')).toBeInTheDocument()
+    expect(screen.getByText('wrangler')).toBeInTheDocument()
+    expect(screen.getByText('https://docs.mcp.cloudflare.com/mcp')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^(install|安装)$/i }))
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.confirm', { previewId: 'prev-1' })
+    })
+    unmount()
+
+    // Now render detail page for the installed external plugin
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [installedItem]
+      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.uninstall') return undefined
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId="cloudflare" registry={registry} />)
+
+    expect(await screen.findByText('Developer Tools')).toBeInTheDocument()
+    expect(screen.getAllByText('Cloudflare, Inc.').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('Skills (1)')).toBeInTheDocument()
+    expect(screen.getByText('MCP Servers (1)')).toBeInTheDocument()
+    expect(screen.getByText('Information')).toBeInTheDocument()
+    expect(screen.getByText('wrangler')).toBeInTheDocument()
+    expect(screen.getByText('https://docs.mcp.cloudflare.com/mcp')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /(uninstall|卸载)/i }))
+    const confirmButtons = screen.getAllByRole('button', { name: /(uninstall|卸载)/i })
+    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+
+    await waitFor(() => {
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare' })
+    })
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/plugins' })
+  })
+
+  it('navigates when clicking a flat plugin list row and filters via search', async () => {
+    const registry = new UiPluginRegistry()
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') {
+        return [
+          {
+            id: 'alpha-tools',
+            version: '1.2.0',
+            builtin: false,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1,
+            source: 'local',
+            display: { displayName: 'Alpha Toolkit', shortDescription: 'Alpha description' },
+            skills: [],
+            mcpServers: [],
+            diagnostics: []
+          },
+          {
+            id: 'beta-tools',
+            version: '0.9.0',
+            builtin: false,
+            installState: 'installed-enabled',
+            runtimeState: 'active',
+            generation: 1,
+            source: 'local',
+            display: { displayName: 'Beta Utilities', shortDescription: 'Beta description' },
+            skills: [],
+            mcpServers: [],
+            diagnostics: []
+          }
+        ]
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginsSettings registry={registry} />)
+
+    const alphaRow = await screen.findByRole('button', { name: 'Alpha Toolkit' })
+    expect(screen.getByRole('button', { name: 'Beta Utilities' })).toBeInTheDocument()
+    fireEvent.click(alphaRow)
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: '/settings/plugins/$pluginId',
+      params: { pluginId: 'alpha-tools' }
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /(search|搜索)/i }))
+    const searchInput = await screen.findByRole('searchbox')
+    fireEvent.change(searchInput, { target: { value: 'Beta' } })
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Alpha Toolkit' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Beta Utilities' })).toBeInTheDocument()
+    })
   })
 })

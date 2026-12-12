@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 
 import Anthropic from '@anthropic-ai/sdk'
 import type { Message, MessageCreateParamsNonStreaming, MessageParam } from '@anthropic-ai/sdk/resources/messages'
-import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
+import { InMemoryCredentialStore, normalizeContext } from '@earendil-works/pi-ai'
 import { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import { createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
@@ -25,15 +25,19 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
+import { providerService } from '@data/services/ProviderService'
 import { AiService } from '@main/ai/AiService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { createPiGatewayModelBinding } from '@main/ai/runtime/piDurable/gatewayModelBinding'
 import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import type { ProviderSettings } from '@shared/data/types/provider'
 
+import type { ApiGatewayService } from '../ApiGatewayService'
 import { gatewayErrorHandler } from '../errors'
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
@@ -59,6 +63,29 @@ vi.mock('@application', async () => {
       acquireInternalRequestBudget: async () => undefined,
       isInternalRequest: () => mocks.internal,
       getAgentSessionId: () => (mocks.internal ? mocks.sessionId : undefined),
+      createAgentObjectTransports: (input: Parameters<ApiGatewayService['createAgentObjectTransports']>[0]) => {
+        const requestHeaders = new Headers()
+        for (const [name, value] of Object.entries(input.headers ?? {})) {
+          if (value !== null) requestHeaders.set(name, value)
+        }
+        return createGatewayObjectTransports({
+          requestHeaders,
+          agentContext: {
+            agentSessionId: mocks.sessionId,
+            replayRouteId: input.replayRouteId,
+            omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
+            reasoningEffort: input.reasoningEffort ?? 'default',
+            serviceTier: input.serviceTier,
+            fastMode: input.fastMode === true,
+            onRetryEvent: input.onRetryEvent,
+            onModelTransportFailure: input.onModelTransportFailure,
+            resolveUsage: () =>
+              mocks.internal
+                ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null }
+                : undefined
+          }
+        })
+      },
       resolveAgentSessionUsage: () =>
         mocks.internal ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null } : undefined
     }
@@ -225,6 +252,169 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       })
       .run()
   }
+
+  const cacheModelId = 'claude-opus-5-5'
+  const bareCache = { type: 'ephemeral' } as const
+  const shortCache = { type: 'ephemeral', ttl: '5m' } as const
+  const longCache = { type: 'ephemeral', ttl: '1h' } as const
+  const cacheSettings = {
+    enabled: true,
+    tokenThreshold: 1024,
+    cacheLastNMessages: 2,
+    cacheSystemMessage: true,
+    ttl: '1h'
+  } as const
+  const toolSchema = { type: 'object', properties: { value: { type: 'string' } } } as const
+
+  function setUpCacheRequest(cacheControl: ProviderSettings['cacheControl']) {
+    addModel(cacheModelId, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    dbh.db
+      .update(userProviderTable)
+      .set({ providerSettings: { cacheControl } })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+    mocks.transport.mockImplementation(async () => anthropicResponse(false))
+  }
+
+  type Breakpoint = { position: string; value: NonNullable<MessageCreateParamsNonStreaming['cache_control']> }
+
+  function expectOutboundBreakpoints(expected: Breakpoint[]) {
+    const captured = mocks.transport.mock.calls.map(([url, init]) => ({
+      url: String(url),
+      method: init?.method,
+      body: JSON.parse(String(init?.body)) as MessageCreateParamsNonStreaming
+    }))
+    expect(captured).toHaveLength(1)
+    expect(captured[0].method).toBe('POST')
+    expect(new URL(captured[0].url).pathname).toBe('/v1/messages')
+    const { body } = captured[0]
+    const actual: Array<{ position: string; value: unknown }> = []
+    function collect(position: string, block: { cache_control?: MessageCreateParamsNonStreaming['cache_control'] }) {
+      if (block.cache_control !== undefined) actual.push({ position, value: block.cache_control })
+    }
+    collect('cache_control', body)
+    body.tools?.forEach((tool, index) => collect(`tools[${index}]`, tool))
+    if (Array.isArray(body.system)) {
+      body.system.forEach((block, index) => collect(`system[${index}]`, block))
+    }
+    body.messages.forEach(({ content }, messageIndex) => {
+      if (Array.isArray(content)) {
+        content.forEach((block, blockIndex) => {
+          if ('cache_control' in block) collect(`messages[${messageIndex}].content[${blockIndex}]`, block)
+        })
+      }
+    })
+    expect(actual).toEqual(expected)
+    return body
+  }
+
+  it('applies configured 1h cache ttl to tools, system and message breakpoints on internal HTTP Anthropic agent requests', async () => {
+    setUpCacheRequest(cacheSettings)
+    await request([{ role: 'user', content: [{ type: 'text', text: 'Say hello', cache_control: bareCache }] }], false, {
+      model: `wire:${cacheModelId}`,
+      tools: [
+        { name: 'lookup', input_schema: toolSchema },
+        { name: 'echo', input_schema: toolSchema, cache_control: bareCache }
+      ],
+      system: [
+        { type: 'text', text: 'You can use tools', cache_control: bareCache },
+        { type: 'text', text: 'Keep the answer short' }
+      ]
+    })
+    const body = expectOutboundBreakpoints([
+      { position: 'tools[1]', value: longCache },
+      { position: 'system[0]', value: longCache },
+      { position: 'messages[0].content[0]', value: longCache }
+    ])
+    expect(body.cache_control).toBeUndefined()
+    expect(body.tools?.[0].cache_control).toBeUndefined()
+    expect(Array.isArray(body.system) && body.system[1].cache_control).toBeUndefined()
+  })
+
+  it('applies configured 1h cache ttl to Pi Durable anthropic-messages breakpoints through object transport', async () => {
+    setUpCacheRequest(cacheSettings)
+    const binding = await createPiGatewayModelBinding(
+      { sessionId: mocks.sessionId },
+      providerService.getByProviderId('wire'),
+      modelService.getByKey('wire', cacheModelId)
+    )
+    const context = normalizeContext({
+      systemPrompt: 'You can use tools',
+      tools: [{ name: 'echo', description: 'Echo a value', parameters: obj({ value: str() }) }],
+      messages: [{ role: 'user', content: 'Say hello', timestamp: 1 }]
+    })
+    const result = await binding.modelRuntime.streamSimple(binding.model, context, { cacheRetention: 'short' }).result()
+    expect(result.stopReason).toBe('stop')
+    const body = expectOutboundBreakpoints([
+      { position: 'tools[0]', value: longCache },
+      { position: 'system[0]', value: longCache },
+      { position: 'messages[0].content[0]', value: longCache }
+    ])
+    expect(body.cache_control).toBeUndefined()
+  })
+
+  const mixedBreakpoints = [shortCache, bareCache, shortCache] as const
+
+  it.each([
+    {
+      case: 'explicit 1h upgrades bare and 5m markers including top-level 4th breakpoint',
+      settings: cacheSettings,
+      topLevel: { incoming: bareCache, expected: longCache },
+      incoming: mixedBreakpoints,
+      expected: [longCache, longCache, longCache]
+    },
+    {
+      case: 'explicit 5m strips ttl from incoming 1h and bare markers',
+      settings: { enabled: true, tokenThreshold: 1024, ttl: '5m' },
+      incoming: [longCache, longCache, bareCache],
+      expected: [bareCache, bareCache, bareCache]
+    },
+    {
+      case: 'disabled (enabled: false) preserves incoming markers even when ttl is 1h',
+      settings: { ...cacheSettings, enabled: false },
+      incoming: mixedBreakpoints,
+      expected: mixedBreakpoints
+    },
+    {
+      case: 'legacy disabled (tokenThreshold: 0) preserves incoming markers even when ttl is 1h',
+      settings: { ...cacheSettings, tokenThreshold: 0 },
+      incoming: mixedBreakpoints,
+      expected: mixedBreakpoints
+    },
+    {
+      case: 'external gateway caller (internal=false) preserves incoming markers even when provider ttl is 1h',
+      settings: cacheSettings,
+      external: true,
+      incoming: mixedBreakpoints,
+      expected: mixedBreakpoints
+    }
+  ] as const)(
+    'enforces cache ttl precedence, top-level 4-breakpoint fidelity, and external isolation on Anthropic messages ($case)',
+    async (scenario) => {
+      setUpCacheRequest(scenario.settings)
+      mocks.internal = !('external' in scenario && scenario.external)
+      const topLevel = 'topLevel' in scenario ? scenario.topLevel : undefined
+      const [toolCache, systemCache, messageCache] = scenario.incoming
+      await request(
+        [{ role: 'user', content: [{ type: 'text', text: 'Say hello', cache_control: messageCache }] }],
+        false,
+        {
+          model: `wire:${cacheModelId}`,
+          cache_control: topLevel?.incoming,
+          tools: [{ name: 'echo', input_schema: toolSchema, cache_control: toolCache }],
+          system: [{ type: 'text', text: 'You can use tools', cache_control: systemCache }]
+        }
+      )
+      const [expectedTool, expectedSystem, expectedMessage] = scenario.expected
+      const body = expectOutboundBreakpoints([
+        ...(topLevel ? [{ position: 'cache_control', value: topLevel.expected }] : []),
+        { position: 'tools[0]', value: expectedTool },
+        { position: 'system[0]', value: expectedSystem },
+        { position: 'messages[0].content[0]', value: expectedMessage }
+      ])
+      expect(body.cache_control).toEqual(topLevel?.expected)
+    }
+  )
 
   it('streams a Chat Write argument to an Anthropic SDK caller while the upstream is paused', async () => {
     addModel('streamed-write', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)

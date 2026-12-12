@@ -14,6 +14,7 @@ import { GrokBackgroundTaskTracker, grokTaskNotificationSchema } from './backgro
 import { setGrokAuxiliaryModels } from './cli'
 import { grokInteractions, type GrokInteractionHost } from './interactions'
 import { GrokSubagentBridge } from './subagent'
+import { projectGrokToolCall } from './tools'
 
 const tokens = z.number().int().nonnegative()
 const grokUsage = z
@@ -363,6 +364,7 @@ export function createGrokAcpAdapter(host: GrokInteractionHost): AcpHarnessAdapt
   const subagents = new GrokSubagentBridge()
   const backgroundTasks = new GrokBackgroundTaskTracker()
   return {
+    projectToolCall: projectGrokToolCall,
     registerProtocol: createGrokProtocolRegistrar(subagents, backgroundTasks),
     registerRequests: grokInteractions(host),
     bind(input) {

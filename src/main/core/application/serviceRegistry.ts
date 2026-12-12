@@ -28,7 +28,6 @@ import {
   ClaudeCodeSessionStateService,
   ClaudeCodeWarmQueryManager
 } from '@main/ai/runtime/claudeCode'
-import { LocalAgentOverlayService } from '@main/ai/runtime/cli/LocalAgentOverlayService'
 import { SkillSubscriptionService } from '@main/ai/skills/SkillSubscriptionService'
 import { AiStreamManager } from '@main/ai/streamManager'
 import { VoiceSessionService } from '@main/ai/voice/VoiceSessionService'
@@ -44,6 +43,7 @@ import { BrowserSessionService } from '@main/features/browser'
 import { FileProcessingService, TesseractRuntimeService } from '@main/features/fileProcessing'
 import { KnowledgeService, KnowledgeVectorStoreService } from '@main/features/knowledge'
 import { MiniAppRuntimeService } from '@main/features/miniApp/runtime/MiniAppRuntimeService'
+import { PluginManagerService } from '@main/features/plugins'
 import { IpcApiService } from '@main/ipc/IpcApiService'
 import { AnalyticsService } from '@main/services/AnalyticsService'
 import { AppMenuService } from '@main/services/AppMenuService'
@@ -56,8 +56,8 @@ import { CherryCloudNotificationService } from '@main/services/cherryCloud/Cherr
 import { CherryCloudService } from '@main/services/cherryCloud/CherryCloudService'
 import { CherryInModelSyncService } from '@main/services/CherryInModelSyncService'
 import { CitationPreviewService } from '@main/services/CitationPreviewService'
+import { CodeCliService, LocalAgentInstallService } from '@main/services/cliHost'
 import { CodeBuddyWebUiService } from '@main/services/CodeBuddyWebUiService'
-import { CodeCliService, LocalAgentInstallService } from '@main/services/codeCli'
 import { CommandService } from '@main/services/CommandService'
 import { ComputerUseService } from '@main/services/ComputerUseService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
@@ -74,8 +74,8 @@ import {
   FileObservationService
 } from '@main/services/file'
 import { HermesDashboardService } from '@main/services/HermesDashboardService'
-import { LocalAgentAuthService } from '@main/services/LocalAgentAuthService'
 import { LocalAgentWebUiService } from '@main/services/LocalAgentWebUiService'
+import { LocalAgentAuthService, LocalAgentOverlayService } from '@main/services/localRuntime'
 import { LogRetentionService } from '@main/services/LogRetentionService'
 import { MainNetworkDevtoolsService } from '@main/services/mainNetworkDevtools'
 import { MainWindowService } from '@main/services/MainWindowService'
@@ -216,6 +216,7 @@ export const services = {
   OpenClawService,
   PdfTranslationService,
   PluginRegistryService,
+  PluginManagerService,
   ClaudeCodeBinaryService,
   ClaudeCodeProcessManager,
   AgentSessionRuntimeService,

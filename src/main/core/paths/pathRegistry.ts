@@ -263,6 +263,8 @@ export function buildPathRegistry() {
 
     // Agents
     'feature.agents.command_parser_assets': path.join(app.getAppPath(), 'out', 'main', 'assets', 'command-parsers'),
+    'feature.agents.remote_avatar_assets': path.join(app.getAppPath(), 'out', 'main', 'assets', 'remote-agent-avatars'),
+    'feature.agents.local_avatar_sources': path.join(app.getAppPath(), 'packages', 'ui', 'icons'),
     'feature.code_cli.skills.builtin': path.join(appRootResources, 'code-cli-skills'), // conditional Code Mate skill templates (read-only)
     'feature.agents.skills.builtin': path.join(appRootResources, 'skills'), // bundled skill templates (read-only)
     'feature.agents.skills': path.join(appUserDataData, 'Skills'), // installed skills storage
@@ -291,6 +293,13 @@ export function buildPathRegistry() {
       'cherry-assistant',
       'product-manifest.json'
     ),
+
+    // Plugins: disposable cache, private data (`PLUGIN_DATA`), user-owned assets, immutable packages, and install staging
+    'feature.plugins.cache': path.join(appUserData, 'Cache', 'Plugins'),
+    'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
+    'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
+    'feature.plugins.packages': path.join(appUserDataData, 'PluginsPackages'),
+    'feature.plugins.staging': path.join(appTemp, 'plugin-install'),
 
     // Files / Notes / Knowledgebase
     'feature.files.data': path.join(appUserDataData, 'Files'),
@@ -529,6 +538,8 @@ const NO_ENSURE = [
   'app.session.partitions',
   'feature.acp.agents',
   'feature.agents.command_parser_assets',
+  'feature.agents.remote_avatar_assets',
+  'feature.agents.local_avatar_sources',
   'feature.agents.pi.sessions',
   'feature.agents.durable.stores',
   // Namespace prefixes
@@ -572,7 +583,13 @@ const NO_ENSURE = [
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',
   // Claude Code owns materialization of its transcript store.
-  'feature.agents.claude.projects'
+  'feature.agents.claude.projects',
+  // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.
+  'feature.plugins.cache',
+  'feature.plugins.data',
+  'feature.plugins.user_assets',
+  'feature.plugins.packages',
+  'feature.plugins.staging'
 ] as const satisfies readonly NoEnsureEntry[]
 
 /** Whether Application.getPath() should auto-create the directory for this key. */

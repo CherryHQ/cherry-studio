@@ -18,6 +18,11 @@ import { buildFlatContractCss } from './packages/ui/scripts/build-theme-css'
 import { chunkExportGuardPlugin } from './scripts/checkChunkExports'
 import { claudeCodeBinaryManifest } from './scripts/claudeCodeBinaryManifest'
 import { uiContractPlugin } from './scripts/uiContract/vitePlugin'
+import {
+  buildLocalAgentAvatarAssets,
+  listLocalAgentAvatarSourceFiles,
+  REMOTE_AGENT_AVATAR_ASSET_DIR
+} from './src/main/services/remoteAccess/localAgentAvatarAssets'
 
 const { buildSelectionPanel, sourcePath: selectionPanelSource } = createRequire(import.meta.url)(
   './native/selection-panel/build'
@@ -124,6 +129,26 @@ const commandParserAssetsPlugin = (): Plugin => ({
   }
 })
 
+const remoteAgentAvatarsPlugin = (): Plugin => ({
+  name: 'cherry-remote-agent-avatars',
+  buildStart() {
+    for (const file of listLocalAgentAvatarSourceFiles(resolve('packages/ui/icons'))) {
+      this.addWatchFile(file)
+    }
+  },
+  async generateBundle() {
+    const { manifest, assets } = await buildLocalAgentAvatarAssets(resolve('packages/ui/icons'))
+    this.emitFile({
+      type: 'asset',
+      fileName: `${REMOTE_AGENT_AVATAR_ASSET_DIR}/manifest.json`,
+      source: JSON.stringify(manifest)
+    })
+    for (const [digest, source] of assets) {
+      this.emitFile({ type: 'asset', fileName: `${REMOTE_AGENT_AVATAR_ASSET_DIR}/${digest}.webp`, source })
+    }
+  }
+})
+
 /** Shared with the utility-process entries build, which must resolve identically. */
 export const mainResolveAlias = {
   '@main': resolve('src/main'),
@@ -162,6 +187,7 @@ export const mainResolveAlias = {
   '@cherrystudio/web-search/tools/content': resolve('packages/web-search/src/tools/content.ts'),
   '@cherrystudio/web-search': resolve('packages/web-search/src/index.ts'),
   '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
+  '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
   '@cherrystudio/plugin-sdk/server': resolve('packages/plugin-sdk/src/server/index.ts'),
   '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
   '@test-mocks': resolve('tests/__mocks__'),
@@ -274,6 +300,7 @@ const allConfigs: UserConfig = {
       chunkExportGuardPlugin(),
       miniAppThemeAssetPlugin(),
       commandParserAssetsPlugin(),
+      remoteAgentAvatarsPlugin(),
       ...visualizerPlugin('main'),
       ...sentrySourceMapPlugins(mainOutDir ?? 'main')
     ],
@@ -415,6 +442,7 @@ const allConfigs: UserConfig = {
         '@cherrystudio/file-preview/core': resolve('packages/file-preview/src/core.ts'),
         '@cherrystudio/file-preview/react': resolve('packages/file-preview/src/react.ts'),
         '@cherrystudio/protocol/domain/agent-session': resolve('packages/protocol/src/domain/agentSession.ts'),
+        '@cherrystudio/protocol/domain/entity': resolve('packages/protocol/src/domain/entity.ts'),
         '@cherrystudio/protocol/ui/right-panel': resolve('packages/protocol/src/ui/rightPanel.ts'),
         '@cherrystudio/plugin-sdk/ui/agent': resolve('packages/plugin-sdk/src/ui/agent/index.ts'),
         '@cherrystudio/plugin-sdk/ui': resolve('packages/plugin-sdk/src/ui/index.ts'),
