@@ -77,9 +77,8 @@ import type { ToolPolicySnapshot } from './ClaudeCodeSessionStateService'
 import {
   AUTO_COMPACT_TRIGGER_PCT,
   buildEnvironment,
-  resolveAutoCompactWindow,
   resolveClaudeExecutablePath,
-  resolveRequestedOutputTokens
+  resolveContextWindowSettings
 } from './environment'
 import { CLAUDE_TOOL_GUARD_RULES } from './guardRules'
 import {
@@ -343,26 +342,9 @@ export async function buildClaudeCodeSessionSettings(
   ]
 
   // 9. Build settings
-  const declaredContextWindow = options?.contextWindow
-  const requestedOutputTokens = resolveRequestedOutputTokens(
-    declaredContextWindow,
-    options?.maxOutputTokens,
-    env.CLAUDE_CODE_MAX_OUTPUT_TOKENS
-  )
-  const autoCompactWindow = resolveAutoCompactWindow(declaredContextWindow, requestedOutputTokens)
-  // Only pin the request when we also budget for it; otherwise the CLI's own default applies.
-  if (autoCompactWindow !== undefined && env.CLAUDE_CODE_MAX_OUTPUT_TOKENS === undefined) {
-    env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(requestedOutputTokens)
-  }
-  // Undocumented, and the only way to declare a third-party model's window — without it every
-  // non-`claude-*` model is treated as 200K. The budget belongs in `autoCompactWindow`.
-  if (
-    autoCompactWindow !== undefined &&
-    declaredContextWindow !== undefined &&
-    env.CLAUDE_CODE_MAX_CONTEXT_TOKENS === undefined
-  ) {
-    env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(declaredContextWindow)
-  }
+  const contextWindowSettings = resolveContextWindowSettings(options?.contextWindow, options?.maxOutputTokens, env)
+  const { autoCompactWindow } = contextWindowSettings
+  Object.assign(env, contextWindowSettings.env)
   // Unconditional: unlike the window, a trigger percentage is meaningful even for models that
   // declare no usable context window. An explicit agent `env_vars` entry still wins.
   if (env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
