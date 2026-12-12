@@ -77,10 +77,12 @@ vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) =>
+    t: (key: string, options?: { time?: string }) =>
       ({
+        'agent.session.hover.last_activity': `Last activity: ${options?.time}`,
         'common.cancel': 'Cancel',
         'common.archive': 'Archive',
+        'common.unknown': 'Unknown',
         'recycle_bin.move.confirm_action': 'Move to Recycle Bin',
         'recycle_bin.move.confirm_title': 'Move to Recycle Bin?'
       })[key] ?? key
@@ -144,6 +146,32 @@ sessionMenuActions.exportMenuOptions = {
 }
 
 describe('SessionItem', () => {
+  it.each([
+    ['2026-01-01T12:34:00', 'Last activity: 2026-01-01 12:34'],
+    ['invalid timestamp', 'Last activity: Unknown']
+  ])('shows a meaningful last activity label for %s', async (lastActivityAt, label) => {
+    const user = userEvent.setup()
+    const item = { ...session, lastActivityAt }
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+
+    render(
+      <Provider items={[item]} selectedId={item.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={item}
+            sessionMenuActions={sessionMenuActions}
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    await user.hover(screen.getByText(item.name))
+    expect(await screen.findByText(label)).toBeVisible()
+  })
+
   it('shows the number shortcut in place of the stream status until the hint clears', () => {
     using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
     statusSpy.mockReturnValue({
