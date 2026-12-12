@@ -148,6 +148,59 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     ])
   })
 
+  it('persists successive queued follow-ups on one path and includes the first reply in the second prompt', async () => {
+    const submitFollowup = (text: string) =>
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: 'a1',
+          targetMode: 'active-path',
+          followActivePath: true,
+          userMessageParts: [{ type: 'text', text }]
+        },
+        { hasLiveStream: false }
+      )
+
+    const first = await submitFollowup('first follow-up')
+    const firstUser = first.reservedMessages!.find((message) => message.role === 'user')!
+    const firstAssistant = first.reservedMessages!.find((message) => message.role === 'assistant')!
+    messageService.update(firstAssistant.id, {
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'first follow-up answer' }] }
+    })
+
+    const second = await submitFollowup('second follow-up')
+    const secondUser = second.reservedMessages!.find((message) => message.role === 'user')!
+    expect(messageService.getById(firstUser.id).parentId).toBe('a1')
+    expect(messageService.getById(secondUser.id).parentId).toBe(firstAssistant.id)
+    expect(flatten(second.models[0].request.messages!)).toEqual([
+      { role: 'user', text: 'first question' },
+      { role: 'assistant', text: PARTIAL },
+      { role: 'user', text: 'first follow-up' },
+      { role: 'assistant', text: 'first follow-up answer' },
+      { role: 'user', text: 'second follow-up' }
+    ])
+  })
+
+  it('anchors a queued steer on the active reply even if the captured node is older', async () => {
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'submit-message',
+        topicId: 'topic-1',
+        parentAnchorId: 'u1',
+        targetMode: 'active-path',
+        followActivePath: true,
+        userMessageParts: [{ type: 'text', text: 'steer the active reply' }]
+      },
+      { hasLiveStream: true }
+    )
+
+    expect(messageService.getById(prepared.pendingSteerUserMessageId!).parentId).toBe('a1')
+  })
+
   it('rejects duplicate mentioned models before reserving any rows', async () => {
     const childrenBefore = messageService.getChildrenByParentId('a1')
 
