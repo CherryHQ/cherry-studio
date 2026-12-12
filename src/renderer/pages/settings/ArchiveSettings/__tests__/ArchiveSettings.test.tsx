@@ -107,7 +107,7 @@ vi.mock('../AllArchiveSection', async () => {
               onClick: () =>
                 props.onRequestDelete({
                   items: mocks.allItems,
-                  domains: ['topics', 'files'],
+                  domains: ['sessions', 'files'],
                   fileEntryIds: mocks.allItems
                     .filter((item) => item.id.startsWith('files:'))
                     .map((item) => item.id.slice(6)),
@@ -315,7 +315,7 @@ describe('ArchiveSettings', () => {
     expect(dialog).toHaveTextContent('Everything in the Archive will be permanently deleted.')
     expect(dialog).toHaveTextContent('Files still in use are kept.')
     expect(dialog).toHaveTextContent('Their conversations are kept and move to Unlinked Agent.')
-    expect(dialog).toHaveTextContent('Their topics are kept and move to Unlinked Assistant.')
+    expect(dialog).not.toHaveTextContent('Unlinked Assistant')
     await user.click(within(dialog).getByRole('button', { name: 'Empty Archive' }))
 
     expect(mocks.ipcRequest).toHaveBeenCalledExactlyOnceWith('trash.purge_now')
@@ -799,7 +799,7 @@ describe('ArchiveSettings holder disclosure', () => {
   it('groups All-category holders under the file name despite other domains and reversed count order', async () => {
     const user = userEvent.setup()
     mocks.allItems = [
-      { id: `topics:${FILE_ID}`, name: 'Unrelated topic', deletedAt: 1 },
+      { id: `sessions:${FILE_ID}`, name: 'Unrelated session', deletedAt: 1 },
       { id: `files:${FILE_2_ID}`, name: 'Second archived image', deletedAt: 1 },
       { id: `files:${FILE_ID}`, name: 'First archived image', deletedAt: 1 }
     ]

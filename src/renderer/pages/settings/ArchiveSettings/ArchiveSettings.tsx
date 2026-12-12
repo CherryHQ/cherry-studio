@@ -58,18 +58,14 @@ type ArchiveCategory = (typeof CATEGORIES)[number]
 
 const categoryLabelKeys: Record<'all' | ArchiveDomain, string> = {
   all: 'common.all',
-  assistants: 'settings.data.trash.domain.assistants',
   agents: 'settings.data.trash.domain.agents',
-  topics: 'settings.data.trash.domain.topics',
   sessions: 'settings.data.trash.domain.sessions',
   paintings: 'settings.data.trash.domain.paintings',
   files: 'settings.data.trash.domain.files'
 }
 
 const DELETE_SCOPE_KEYS: Record<ArchiveDomain, string> = {
-  topics: 'settings.data.trash.permanent_delete.scope.topics',
   sessions: 'settings.data.trash.permanent_delete.scope.sessions',
-  assistants: 'settings.data.trash.permanent_delete.scope.assistants',
   agents: 'settings.data.trash.permanent_delete.scope.agents',
   paintings: 'settings.data.trash.permanent_delete.scope.paintings',
   files: 'settings.data.trash.permanent_delete.scope.files'
@@ -110,14 +106,10 @@ const SECTION_BY_CATEGORY: Record<ArchiveCategory, FC<ArchiveDomainSectionProps>
 
 const PURGE_INVALIDATE_PATHS = [
   '/archives',
-  '/topics',
-  '/topics/*',
   '/agents',
   '/agents/*',
   '/agent-sessions',
   '/agent-sessions/*',
-  '/assistants',
-  '/assistants/*',
   '/paintings',
   '/paintings/*',
   '/files/entries',
