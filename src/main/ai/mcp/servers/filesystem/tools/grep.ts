@@ -230,6 +230,15 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
   const result = await rg.result
   if (!result.started) {
+    if (isDirectory) {
+      try {
+        await fs.access(validPath, fs.constants.X_OK)
+      } catch (error) {
+        if (isRecord(error) && (error.code === 'EACCES' || error.code === 'EPERM')) {
+          throw new Error(`Permission denied entering search directory: ${validPath}`)
+        }
+      }
+    }
     throw new Error('grep is unavailable: the bundled ripgrep binary could not be started')
   }
   if (!truncated && !result.timedOut) {
