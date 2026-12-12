@@ -36,6 +36,27 @@ describe('searchSnippet', () => {
     expect(stripMarkdownFormatting(text)).toBe('needle')
   })
 
+  it('removes a multiline comment that contains comparison operators from a snippet', () => {
+    const text = 'Before <!-- progress > 0\nand hiddenTerm > 10 -->after'
+
+    expect(stripMarkdownFormatting(text)).toBe('Before after')
+    expect(buildSearchSnippet(text, ['after'], 'substring')).toBe('Before after')
+  })
+
+  it('keeps text in a comment example inside a Markdown code block searchable', () => {
+    const text = '```html\n<!-- progress > 0 and exampleTerm > 10 -->\n```'
+
+    expect(buildSearchSnippet(text, ['exampleTerm'], 'substring')).toContain('exampleTerm')
+  })
+
+  it('keeps literal email delimiters inside inline code', () => {
+    expect(stripMarkdownFormatting('Example: `<314qa@example.invalid>`.')).toBe('Example: <314qa@example.invalid>.')
+  })
+
+  it('keeps literal comparison escapes inside inline code', () => {
+    expect(stripMarkdownFormatting('Use `score \\< 100` in code.')).toBe(String.raw`Use score \< 100 in code.`)
+  })
+
   it('fragments long lines around search matches', () => {
     const line = `${'a'.repeat(90)}needle${'b'.repeat(90)}target${'c'.repeat(90)}`
 
