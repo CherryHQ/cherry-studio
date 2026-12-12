@@ -18,6 +18,11 @@ import { buildFlatContractCss } from './packages/ui/scripts/build-theme-css'
 import { chunkExportGuardPlugin } from './scripts/checkChunkExports'
 import { claudeCodeBinaryManifest } from './scripts/claudeCodeBinaryManifest'
 import { uiContractPlugin } from './scripts/uiContract/vitePlugin'
+import {
+  buildLocalAgentAvatarAssets,
+  listLocalAgentAvatarSourceFiles,
+  REMOTE_AGENT_AVATAR_ASSET_DIR
+} from './src/main/services/remoteAccess/localAgentAvatarAssets'
 
 const { buildSelectionPanel, sourcePath: selectionPanelSource } = createRequire(import.meta.url)(
   './native/selection-panel/build'
@@ -120,6 +125,26 @@ const commandParserAssetsPlugin = (): Plugin => ({
     for (const filename of ['tree-sitter.wasm', 'tree-sitter-bash.wasm', 'tree-sitter-powershell.wasm']) {
       const source = readFileSync(require.resolve(`@vscode/tree-sitter-wasm/wasm/${filename}`))
       this.emitFile({ type: 'asset', fileName: `assets/command-parsers/${filename}`, source })
+    }
+  }
+})
+
+const remoteAgentAvatarsPlugin = (): Plugin => ({
+  name: 'cherry-remote-agent-avatars',
+  buildStart() {
+    for (const file of listLocalAgentAvatarSourceFiles(resolve('packages/ui/icons'))) {
+      this.addWatchFile(file)
+    }
+  },
+  async generateBundle() {
+    const { manifest, assets } = await buildLocalAgentAvatarAssets(resolve('packages/ui/icons'))
+    this.emitFile({
+      type: 'asset',
+      fileName: `${REMOTE_AGENT_AVATAR_ASSET_DIR}/manifest.json`,
+      source: JSON.stringify(manifest)
+    })
+    for (const [digest, source] of assets) {
+      this.emitFile({ type: 'asset', fileName: `${REMOTE_AGENT_AVATAR_ASSET_DIR}/${digest}.webp`, source })
     }
   }
 })
@@ -275,6 +300,7 @@ const allConfigs: UserConfig = {
       chunkExportGuardPlugin(),
       miniAppThemeAssetPlugin(),
       commandParserAssetsPlugin(),
+      remoteAgentAvatarsPlugin(),
       ...visualizerPlugin('main'),
       ...sentrySourceMapPlugins(mainOutDir ?? 'main')
     ],

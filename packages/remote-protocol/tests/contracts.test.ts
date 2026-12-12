@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   agentAuthorizationSchema,
+  agentAvatarSchema,
   agentEventSchema,
   agentMethods,
   encodeAgentCommand,
@@ -19,6 +20,70 @@ import {
 } from '../src/index'
 
 describe('remote contracts', () => {
+  it('advertises optional, positive integer avatar support', () => {
+    const hello = connectionMethods(agentAuthorizationSchema)['connection.hello'].result
+    const legacy = { protocolVersion: 1, limits: {}, heartbeatMs: 20_000 }
+    expect(hello.parse(legacy)).not.toHaveProperty('agentAvatarsVersion')
+    expect(hello.parse({ ...legacy, agentAvatarsVersion: 1 }).agentAvatarsVersion).toBe(1)
+    for (const agentAvatarsVersion of [0, 1.5, '1']) {
+      expect(hello.safeParse({ ...legacy, agentAvatarsVersion }).success).toBe(false)
+    }
+  })
+
+  it('validates optional theme-specific avatar digests in the Agent catalog', () => {
+    const lightDigest = 'a'.repeat(64)
+    const darkDigest = 'b'.repeat(64)
+    const avatar = { mediaType: 'image/webp', lightDigest, darkDigest }
+    expect(agentAvatarSchema.parse(avatar)).toEqual(avatar)
+    expect(agentAvatarSchema.parse({ mediaType: 'image/png', lightDigest })).not.toHaveProperty('darkDigest')
+    expect(agentAvatarSchema.safeParse({ ...avatar, mediaType: 'image/svg+xml' }).success).toBe(false)
+    expect(agentAvatarSchema.safeParse({ ...avatar, darkDigest: 'logo.webp' }).success).toBe(false)
+
+    const result = agentMethods['agent.agents.list'].result
+    const agent = { agentId: 'local', name: 'Local Agent', emoji: '🤖' }
+    expect(result.parse({ items: [agent, { ...agent, avatar }], nextCursor: null }).items).toEqual([
+      agent,
+      { ...agent, avatar }
+    ])
+    expect(
+      result.safeParse({ items: [{ ...agent, avatar: { ...avatar, lightDigest: 'A'.repeat(64) } }], nextCursor: null })
+        .success
+    ).toBe(false)
+  })
+
+  it('bounds avatar reads and only accepts a digest as input', () => {
+    const { params, result } = agentMethods['agent.avatars.read']
+    const digest = 'a'.repeat(64)
+    expect(params.parse({ digest })).toEqual({ digest })
+    expect(params.safeParse({ digest, path: 'avatar.webp' }).success).toBe(false)
+    expect(params.safeParse({ digest: '../avatar.webp' }).success).toBe(false)
+    const payload = { digest, mediaType: 'image/webp', dataBase64: 'a'.repeat(60_000), byteLength: 45_000 }
+    expect(result.parse(payload)).toEqual(payload)
+    for (const invalid of [
+      { dataBase64: '' },
+      { dataBase64: 'a'.repeat(60_001) },
+      { byteLength: 45_001 },
+      { byteLength: 0 },
+      { byteLength: 1.5 },
+      { mediaType: 'image/jpeg' },
+      { digest: 'a'.repeat(63) }
+    ]) {
+      expect(result.safeParse({ ...payload, ...invalid }).success).toBe(false)
+    }
+  })
+
+  it('accepts an optional nonnegative integer user turn count', () => {
+    const result = agentMethods['agent.messages.list'].result
+    const page = { items: [], nextCursor: null }
+    expect(result.parse(page)).not.toHaveProperty('userTurnCount')
+    for (const userTurnCount of [0, 128]) {
+      expect(result.parse({ ...page, userTurnCount }).userTurnCount).toBe(userTurnCount)
+    }
+    for (const userTurnCount of [-1, 0.5, '1']) {
+      expect(result.safeParse({ ...page, userTurnCount }).success).toBe(false)
+    }
+  })
+
   it('bounds P2P signaling and restricts it to direct ICE and one data channel', () => {
     const offer = p2pMethods['p2p.offer'].params
     const sdp = 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n'
