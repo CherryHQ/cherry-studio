@@ -153,6 +153,7 @@ export class MainNetworkDevtoolsService extends BaseService {
   private readonly events: MainNetworkDevtoolsEvent[] = []
   private readonly clients = new Set<WebSocket>()
   private readonly allowedOrigins = new Set<string>()
+  private listeningPort: number | null = null
   private originalFetch: typeof globalThis.fetch | undefined
   private originalNetFetch: typeof net.fetch | undefined
   private originalHttpGet: typeof http.get | null = null
@@ -199,6 +200,10 @@ export class MainNetworkDevtoolsService extends BaseService {
     await installBundledDevtools('main-network', 'Main Network', (extension) => {
       this.registerOrigin(`chrome-extension://${extension.id}`)
     })
+  }
+
+  getListeningPort(): number | null {
+    return this.listeningPort
   }
 
   private registerOrigin(origin: string): void {
@@ -532,9 +537,11 @@ export class MainNetworkDevtoolsService extends BaseService {
     }
 
     const listeningPort = address.port
+    this.listeningPort = listeningPort
     logger.info(`Main Network DevTools websocket server listening on 127.0.0.1:${listeningPort}`)
 
     this.registerDisposable(() => {
+      this.listeningPort = null
       for (const client of this.clients) client.close()
       this.clients.clear()
       server.close()

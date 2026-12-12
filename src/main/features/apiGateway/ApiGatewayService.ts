@@ -490,6 +490,25 @@ export class ApiGatewayService extends BaseService implements Activatable {
     return this.internalOrigin
   }
 
+  /** Live TCP ports currently bound by user-facing or internal API gateway listeners. */
+  getListeningPorts(): readonly number[] {
+    const ports = new Set<number>()
+    if (this.apiGateway?.isRunning()) {
+      ports.add(this.apiGateway.getPort())
+    }
+    if (this.internalOrigin) {
+      try {
+        const port = Number(new URL(this.internalOrigin).port)
+        if (Number.isInteger(port) && port > 0 && port <= 65535) {
+          ports.add(port)
+        }
+      } catch {
+        // Ignore malformed internal origin strings.
+      }
+    }
+    return [...ports]
+  }
+
   private async startInternalGateway(): Promise<ApiGateway> {
     const { ApiGateway } = await import('./server')
     const endpoint = { host: INTERNAL_GATEWAY_HOST, port: 0 }

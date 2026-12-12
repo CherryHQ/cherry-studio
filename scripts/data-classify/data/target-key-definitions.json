@@ -1272,6 +1272,20 @@
       "description": "Plugin IDs explicitly disabled by the user; plugins default to enabled unless listed here (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "feature.plugins.custom_ca.enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Opt-in toggle to append user-configured custom CA certificates for sandboxed plugin outbound HTTPS requests without ever disabling TLS verification (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.plugins.custom_ca.cert_paths",
+      "type": "string[]",
+      "defaultValue": [],
+      "status": "classified",
+      "description": "Absolute file paths to user-selected PEM/CRT custom CA certificate files appended to default TLS root CAs when feature.plugins.custom_ca.enabled is true (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "data.backup.webdav.allow_self_signed_tls",
       "type": "boolean",
       "defaultValue": false,

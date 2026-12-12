@@ -108,6 +108,22 @@ export type PluginCatalogItem = z.infer<typeof pluginCatalogItemSchema>
 export type PluginInstallPreview = z.infer<typeof pluginInstallPreviewSchema>
 export type PluginInstallSourceRequest = z.infer<typeof pluginInstallSourceInputSchema>
 
+export const pluginCustomCaCertificateSchema = z.object({
+  subject: z.string(),
+  issuer: z.string(),
+  validTo: z.string(),
+  fingerprint256: z.string(),
+  isCa: z.boolean()
+})
+
+export const pluginCustomCaInspectionSchema = z.object({
+  filePath: z.string(),
+  certificates: z.array(pluginCustomCaCertificateSchema)
+})
+
+export type PluginCustomCaCertificate = z.infer<typeof pluginCustomCaCertificateSchema>
+export type PluginCustomCaInspection = z.infer<typeof pluginCustomCaInspectionSchema>
+
 export const pluginRequestSchemas = {
   'plugin.rpc.call': defineRoute({
     input: z
@@ -185,6 +201,10 @@ export const pluginRequestSchemas = {
       })
       .strict(),
     output: z.void()
+  }),
+  'plugin.tls.inspect_ca_file': defineRoute({
+    input: z.object({ filePath: z.string().min(1).max(4096) }).strict(),
+    output: pluginCustomCaInspectionSchema
   })
 }
 
