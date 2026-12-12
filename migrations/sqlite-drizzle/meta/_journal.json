@@ -385,6 +385,13 @@
       "when": 1797017298681,
       "tag": "0054_cutover_assistants_to_unified_agents",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797100308615,
+      "tag": "0055_retire_prompt_bindings",
+      "breakpoints": true
     }
   ],
   "version": "7"

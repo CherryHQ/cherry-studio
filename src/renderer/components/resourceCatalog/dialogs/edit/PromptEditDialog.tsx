@@ -1,4 +1,4 @@
-import { type FC, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type FC, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -9,14 +9,13 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  Switch,
   Tooltip
 } from '@cherrystudio/ui'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import { BracesVariableIcon } from '@renderer/components/icons/BracesVariableIcon'
 import PromptEditorField, { type PromptEditorFieldHandles } from '@renderer/components/PromptEditorField'
 import { PromptPolishActions } from '@renderer/components/resourceCatalog/dialogs/components/PromptPolishActions'
-import type { Prompt, PromptVisibility } from '@shared/data/types/prompt'
+import type { Prompt } from '@shared/data/types/prompt'
 import { PROMPT_CONTENT_MAX, PROMPT_TITLE_MAX } from '@shared/data/types/prompt'
 
 const QUICK_PHRASE_POLISH_SYSTEM_PROMPT = [
@@ -41,34 +40,24 @@ const QUICK_PHRASE_GENERATION_SYSTEM_PROMPT = [
 interface FormData {
   title: string
   content: string
-  visibility: PromptVisibility
 }
 
 interface PromptEditDialogProps {
   open: boolean
   prompt?: Prompt | null
-  defaultVisibility?: PromptVisibility
   saving?: boolean
-  onSave: (data: { title: string; content: string; visibility: PromptVisibility }) => Promise<void>
+  onSave: (data: { title: string; content: string }) => Promise<void>
   onCancel: () => void
 }
 
-const PromptEditDialog: FC<PromptEditDialogProps> = ({
-  open,
-  prompt,
-  defaultVisibility = 'global',
-  saving,
-  onSave,
-  onCancel
-}) => {
+const PromptEditDialog: FC<PromptEditDialogProps> = ({ open, prompt, saving, onSave, onCancel }) => {
   const { t } = useTranslation()
-  const [formData, setFormData] = useState<FormData>({ title: '', content: '', visibility: defaultVisibility })
+  const [formData, setFormData] = useState<FormData>({ title: '', content: '' })
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [resetPreviewKey, setResetPreviewKey] = useState(0)
   const [polishing, setPolishing] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const promptEditorRef = useRef<PromptEditorFieldHandles | null>(null)
-  const visibilitySwitchId = useId()
   const variablePlaceholder = t('settings.prompts.variablePlaceholder')
 
   const isEdit = !!prompt
@@ -79,32 +68,26 @@ const PromptEditDialog: FC<PromptEditDialogProps> = ({
     formData.content.length > 0 &&
     formData.content.length <= PROMPT_CONTENT_MAX
   const isSaving = saving || isSubmitting
-  const hasDraft =
-    formData.title !== (prompt?.title ?? '') ||
-    formData.content !== (prompt?.content ?? '') ||
-    formData.visibility !== (prompt?.visibility ?? defaultVisibility) ||
-    polishing
+  const hasDraft = formData.title !== (prompt?.title ?? '') || formData.content !== (prompt?.content ?? '') || polishing
 
   useEffect(() => {
     if (open) {
       setFormData({
         title: prompt?.title ?? '',
-        content: prompt?.content ?? '',
-        visibility: prompt?.visibility ?? defaultVisibility
+        content: prompt?.content ?? ''
       })
     } else {
       setIsSubmitting(false)
       setConfirmDiscard(false)
     }
-  }, [defaultVisibility, open, prompt])
+  }, [open, prompt])
 
   const submit = useCallback(async () => {
     try {
       setIsSubmitting(true)
       await onSave({
         title: formData.title,
-        content: formData.content,
-        visibility: formData.visibility
+        content: formData.content
       })
     } catch {
       // Parent mutation handlers surface the error; keep the modal usable.
@@ -201,21 +184,6 @@ const PromptEditDialog: FC<PromptEditDialogProps> = ({
             resetPreviewKey={resetPreviewKey}
             disabled={polishing}
           />
-
-          <div className="flex items-center gap-2">
-            <label htmlFor={visibilitySwitchId} className="font-medium text-muted-foreground text-sm">
-              {t('settings.prompts.visibility.global.label')}
-            </label>
-            <Switch
-              id={visibilitySwitchId}
-              size="sm"
-              checked={formData.visibility === 'global'}
-              disabled={isSaving}
-              onCheckedChange={(checked) =>
-                setFormData((current) => ({ ...current, visibility: checked ? 'global' : 'restricted' }))
-              }
-            />
-          </div>
         </div>
 
         <DialogFooter>

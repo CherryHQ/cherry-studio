@@ -24,19 +24,17 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import type { ListPromptsQueryParams } from '@shared/data/api/schemas/prompts'
-import type { Prompt, PromptBindingTarget, PromptVisibility } from '@shared/data/types/prompt'
+import type { Prompt } from '@shared/data/types/prompt'
 
 interface Props {
   launcher: ToolLauncherApi
   setInputValue: Dispatch<SetStateAction<string>>
-  agentId?: string
 }
 
 const logger = loggerService.withContext('QuickPhrasesButton')
 const PROMPT_QUERY_SWR_OPTIONS = { keepPreviousData: false } as const
 
-const useQuickPhrasesToolController = ({ agentId, launcher, setInputValue }: Props) => {
+const useQuickPhrasesToolController = ({ launcher, setInputValue }: Props) => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [promptsEnabled, setPromptsEnabled] = useState(false)
   const restoreInputFocusRef = useRef<(() => void) | null>(null)
@@ -48,14 +46,6 @@ const useQuickPhrasesToolController = ({ agentId, launcher, setInputValue }: Pro
     updateList: updateQuickPanelList
   } = useQuickPanel()
   const { setTimeoutTimer } = useTimer()
-  const bindingTarget = useMemo<PromptBindingTarget | undefined>(
-    () => (agentId ? { type: 'agent', id: agentId } : undefined),
-    [agentId]
-  )
-  const promptQuery = useMemo<ListPromptsQueryParams | undefined>(() => {
-    if (!bindingTarget) return { visibility: 'global' }
-    return { targetType: 'agent', targetId: bindingTarget.id, includeGlobal: true }
-  }, [bindingTarget])
 
   const {
     data: promptsRaw,
@@ -64,8 +54,7 @@ const useQuickPhrasesToolController = ({ agentId, launcher, setInputValue }: Pro
     refetch: refetchPrompts
   } = useQuery('/prompts', {
     enabled: promptsEnabled,
-    swrOptions: PROMPT_QUERY_SWR_OPTIONS,
-    ...(promptQuery ? { query: promptQuery } : {})
+    swrOptions: PROMPT_QUERY_SWR_OPTIONS
   })
   useDataChange('/prompts', () => {
     if (promptsEnabled) void refetchPrompts()
@@ -116,14 +105,12 @@ const useQuickPhrasesToolController = ({ agentId, launcher, setInputValue }: Pro
   }, [])
 
   const handleAddModalSave = useCallback(
-    async (data: { title: string; content: string; visibility: PromptVisibility }) => {
+    async (data: { title: string; content: string }) => {
       try {
         await createPrompt({
           body: {
             title: data.title,
-            content: data.content,
-            visibility: data.visibility,
-            ...(data.visibility === 'restricted' && bindingTarget ? { bindingTarget } : {})
+            content: data.content
           }
         })
         setIsAddModalOpen(false)
@@ -132,7 +119,7 @@ const useQuickPhrasesToolController = ({ agentId, launcher, setInputValue }: Pro
         // handled by useMutation onError
       }
     },
-    [bindingTarget, createPrompt, restoreInputFocus]
+    [createPrompt, restoreInputFocus]
   )
 
   const openAddModal = useCallback((options?: QuickPanelCallBackOptions) => {
@@ -281,24 +268,21 @@ const useQuickPhrasesToolController = ({ agentId, launcher, setInputValue }: Pro
     handleAddModalSave,
     isAddModalOpen,
     isCreatingPrompt,
-    defaultVisibility: bindingTarget ? ('restricted' as const) : ('global' as const),
     closeAddModal
   }
 }
 
 const QuickPhrasesModal = ({
-  defaultVisibility,
   handleAddModalSave,
   isAddModalOpen,
   isCreatingPrompt,
   closeAddModal
 }: Pick<
   ReturnType<typeof useQuickPhrasesToolController>,
-  'defaultVisibility' | 'handleAddModalSave' | 'isAddModalOpen' | 'isCreatingPrompt' | 'closeAddModal'
+  'handleAddModalSave' | 'isAddModalOpen' | 'isCreatingPrompt' | 'closeAddModal'
 >) => (
   <PromptEditDialog
     open={isAddModalOpen}
-    defaultVisibility={defaultVisibility}
     saving={isCreatingPrompt}
     onSave={handleAddModalSave}
     onCancel={closeAddModal}

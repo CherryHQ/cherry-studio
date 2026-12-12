@@ -20,8 +20,7 @@ import { PromptEditDialog } from '@renderer/components/resourceCatalog/dialogs/e
 import { usePromptMutations, usePromptMutationsById } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import type { ListPromptsQueryParams } from '@shared/data/api/schemas/prompts'
-import type { Prompt, PromptVisibility } from '@shared/data/types/prompt'
+import type { Prompt } from '@shared/data/types/prompt'
 
 interface PaintingPromptPresetsDialogProps {
   open: boolean
@@ -29,14 +28,12 @@ interface PaintingPromptPresetsDialogProps {
   onApply: (content: string) => void
 }
 
-const query: ListPromptsQueryParams = { visibility: 'global' }
-
-type PromptFormValue = { title: string; content: string; visibility: PromptVisibility }
+type PromptFormValue = { title: string; content: string }
 
 export function PaintingPromptPresetsDialog({ open, onOpenChange, onApply }: PaintingPromptPresetsDialogProps) {
   const { t } = useTranslation()
-  const { data, error, isLoading, refetch } = useQuery('/prompts', { query, enabled: open })
-  const { applyReorderedList, isPending: reordering } = useReorder('/prompts', { query })
+  const { data, error, isLoading, refetch } = useQuery('/prompts', { enabled: open })
+  const { applyReorderedList, isPending: reordering } = useReorder('/prompts')
   const [editor, setEditor] = useState<{ prompt: Prompt | null } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Prompt | null>(null)
   const [saving, setSaving] = useState(false)
