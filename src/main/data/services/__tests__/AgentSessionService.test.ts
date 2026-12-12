@@ -667,6 +667,35 @@ describe('AgentSessionService', () => {
       expect(() => agentSessionService.getById('system-empty-old')).toThrow()
     })
 
+    it('preserves an empty task with a model override and creates a default task', async () => {
+      const target = { agentId: 'agent-session-test', workspace: { type: 'system' } } as const
+      const override = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
+      await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: 'a0' })
+      await dbh.db.insert(userModelTable).values({
+        id: override,
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        name: 'Claude Sonnet',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      const customized = agentSessionService.create({ ...target, name: '', model: override })
+
+      const fresh = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+      expect(fresh.created).toBe(true)
+      expect(fresh.session.id).not.toBe(customized.id)
+      expect(fresh.session.model).toBeNull()
+
+      const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+      expect(reused).toMatchObject({
+        session: { id: fresh.session.id, model: null },
+        created: false,
+        deletedDuplicateSessionIds: []
+      })
+      expect(agentSessionService.getById(customized.id).model).toBe(override)
+    })
+
     it('creates at most one reusable placeholder for repeated exact targets', async () => {
       const userWorkspace = await createWorkspace('create-reusable-user')
 
