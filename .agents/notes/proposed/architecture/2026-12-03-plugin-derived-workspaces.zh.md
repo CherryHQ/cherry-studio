@@ -23,10 +23,11 @@ Status: proposed
 - `agent_workspace` 保持完全不变（`type` 严格保留为 `'user' | 'system'`，不增加 `derived` 类型或父级/释放列）。
 - 新增独立的宿主表 `agent_workspace_environment`：
   - `id`（UUID 主键）
-  - `workspace_id`（`FK -> agent_workspace.id ON DELETE SET NULL`，带索引）
+  - `workspace_id`（`FK -> agent_workspace.id ON DELETE SET NULL`，带索引；删除父级 `agent_workspace` 时会级联删除其 Session 并将 `workspace_id` 置为 `NULL`，随后触发 `releaseUnreferenced` 仅释放无风险环境，有风险目录保留在磁盘上）
   - `name`（`text NOT NULL`）
   - `path`（`text NOT NULL UNIQUE`）
   - `plugin_id`（`text NOT NULL`）与 `provisioner_id`（`text NOT NULL`），显式标识归属的插件与 provisioner
+  - `provisioner_state_json`（可空 `text`；宿主持有的不透明生命周期/释放状态，受 `stateSchema` 校验，在释放前跨 `plugin.clear_data` 持久化保留）
   - `released_at`（可空时间戳；`NULL` 表示活跃/可复用，非空表示已释放历史）
   - `created_at`、`updated_at`
 - 在 `agent_session` 新增一个可空外键 `environment_id`（`FK -> agent_workspace_environment.id ON DELETE SET NULL`，带索引）。
@@ -34,7 +35,7 @@ Status: proposed
   - 共享辅助函数 `getSessionWorkingDirectory(session)` 返回 `session.environment?.path ?? session.workspace.path`。所有 Agent 运行时、MCP 工作区解析、提示词上下文、文件树与内联状态 UI 都通过该函数读取执行目录。
   - 将空 Session 切换到另一个 `workspace_id` 时自动清空 `environment_id = NULL`。
   - 已释放的环境拒绝绑定新 Session，仅作为历史保留。
-- 在 `EntityType` 中新增 `'workspace_environment'`，在 `PluginEntityWriteIntent['target']` 中新增 `'created-environment'`，使 provisioner 状态存放在该环境实体下的 `plugin_entity_state` 中，并在释放或删除时一并清理。
+- 在 `EntityType` 中新增 `'workspace_environment'`，在 `PluginEntityWriteIntent['target']` 中新增 `'created-environment'`，使插件可选附加注解写入 `plugin_entity_state`（并在删除环境或 `plugin.clear_data` 时清理），而 provisioner 自己的不透明生命周期与释放状态保存在宿主行 `agent_workspace_environment.provisioner_state_json` 中（跨 `plugin.clear_data` 保留，仅在写入 `released_at` 时清空）。
 - 宿主从不解释目录内容。它只记录 `(plugin_id, provisioner_id)`，并在每次目录操作时询问该插件。
 - **未来多目录演进**：当工作区支持多目录时，只需在 `agent_workspace_environment` 增加 `source_root_path` 并将 Session 关联从单列 `environment_id` 演进为 `agent_session_environment` 关联表，无需改动 `agent_workspace`。
 
@@ -72,7 +73,7 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 
 1. `agent.workspace.environment.list_by_workspace` 列出某个用户工作区下尚未释放的环境，使空 Session 可以通过 `agent.workspace.environment.set_session_environment` 绑定并复用已有环境（或通过 `environmentId: null` 切回当前工作副本），不改变 `agent_session.workspace_id`，也不删除环境。
 2. 通过 `agent.workspace.environment.create_session` 创建新环境（接受可选 `sessionId`，从而允许 UI 将 provision 推迟到用户发送第一条消息时执行，避免组件重挂载或留下孤儿占位会话）：解析 provisioner、校验选项并调用 `provision`。相同 `operationId` 的并发调用共享一次运行；`agent.workspace.environment.cancel` 会中止它。
-3. 在同一个 `withWriteTx` 中插入 `agent_workspace_environment` 记录，为既有的空 `sessionId` 绑定 `environment_id`（断言 0 条消息且 `workspace_id` 一致）或插入 `workspace_id = parentWorkspaceId`、`environment_id = env.id` 的新 Session，然后调用 `applyEntityWriteIntentsTx`，写入宿主的 `created-environment` intent（保存 provisioner 状态，namespace 为 `agent.workspace.provisioner`，key 为 provisioner id）以及插件自己的 `entityWrites`，全部打上 provisioner 经过校验的 `pluginId`。
+3. 在同一个 `withWriteTx` 中插入带序列化 `provisioner_state_json` 的 `agent_workspace_environment` 记录，为既有的空 `sessionId` 绑定 `environment_id`（断言 0 条消息且 `workspace_id` 一致）或插入 `workspace_id = parentWorkspaceId`、`environment_id = env.id` 的新 Session，并在 `entityWrites` 非空时调用 `applyEntityWriteIntentsTx`，以 `{ 'created-session', 'created-workspace', 'created-environment' }` 写入插件可选实体状态并打上 provisioner 经过校验的 `pluginId`。
 4. 如果运行被取消或事务抛错，调用 `rollback`，确保创建失败不会留下孤儿目录。
 
 这样无需 `session.create.before` hook 就满足了持久化 Spec 的同事务规则：provisioner 是唯一创建外部资源的一方，而补偿由宿主负责。
@@ -80,15 +81,15 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 ### 4. 释放
 
 - `inspectRelease(environmentId, excludeSessionId?)` 报告是否仍有未永久删除的 Session（活跃、收尾或回收站/归档中可恢复的 Session，排除 `excludeSessionId`）仍绑定着该环境（`inUse`）、提供该目录的插件是否处于激活状态（`available`），以及插件给出的 `risks`（未提交的改动、未推送的提交）和释放 `options`。
-- `release(environmentId, { keepFiles, force, options })` 要求已没有任何未永久删除的 Session 绑定（所有引用的 Session 都必须已永久删除）。`keepFiles` 只设置 `released_at`，把目录留给用户，插件未激活时也可使用。否则由插件的 `release` 删除目录；没有 `force` 时，只要存在风险宿主就拒绝。provisioner 状态与设置 `released_at` 在同一事务中删除。
+- `release(environmentId, { keepFiles, force, options })` 要求已没有任何未永久删除的 Session 绑定（所有引用的 Session 都必须已永久删除）。`keepFiles` 只设置 `released_at`，把目录留给用户，插件未激活时也可使用。否则由插件的 `release` 删除目录；没有 `force` 时，只要存在风险宿主就拒绝。`provisioner_state_json` 会在设置 `released_at` 的同一事务中清空。
 - 把 Session 移入回收站从不释放其环境。对绑定了未释放环境的 Session 执行永久删除时（且无其他未永久删除的 Session 绑定该环境），确认对话框提供**删除**（仅在没有风险时默认勾选，并列出风险）或**保留**。
-- 批量清理（`purgeSessions`、保留期清理、连同 Session 永久删除 Agent）是仅严格限于未被引用的**无风险**环境的自动清理例外：在所有 Session 永久删除后，扫描只释放零 Session 引用且 provisioner 报告无风险的环境；任何存在风险的环境都保持未释放状态留在磁盘上。
+- 批量清理（`purgeSessions`、保留期清理、连同 Session 永久删除 Agent 以及删除父级 `agent_workspace`）是仅严格限于未被引用的**无风险**环境的自动清理例外：在所有 Session 永久删除后，扫描只释放零 Session 引用且 provisioner 报告无风险的环境；任何存在风险的环境都保持未释放状态留在磁盘上（删除父级工作区后其 `workspace_id` 为 `NULL` 且不再出现在工作区列表中，等待用户手动清理或由后续孤儿环境管理入口接管）。
 
 ### 5. 对 Git 与 GitHub 插件的影响
 
-`plugins/vcs` 注册一个 `worktree` provisioner，而不是在 `session.create.before` 中创建 worktree，也不再为这一选择贡献 `agent.session.createOptions`。它的 `release` 实现现有 **Remove Worktree** 的安全规则，且仅删除本地 worktree（绝不删除远端分支）：零未提交改动（`dirtyCount === 0`，排除 `node_modules/`/`dist/` 等被 `.gitignore` 忽略的构建产物）且零未推送提交（`ahead === 0`，即已推送至上游/远端或已合并）的干净 worktree 在批量清理扫描中属于无风险，而任何未提交改动或 `ahead > 0` 都会作为风险报告（确认后才使用 `--force`）。托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`）作为 provisioner 状态存储在对应 `workspace_environment` 实体（`agent.workspace.provisioner`）下该插件的 ID 名下，因此 worktree 身份无需重复的 Session 绑定。
+`plugins/vcs` 注册一个 `worktree` provisioner，而不是在 `session.create.before` 中创建 worktree，也不再为这一选择贡献 `agent.session.createOptions`。它的 `release` 实现现有 **Remove Worktree** 的安全规则，且仅删除本地 worktree（绝不删除远端分支）：遵循标准 Git clean 语义（`dirtyCount === 0`，即 `git status --porcelain=v1 -z --untracked-files=all` 无任何已跟踪修改或未被忽略的未跟踪文件；所有被 `.gitignore` 忽略的文件在批量清理扫描中视为可清理/不阻塞，与非强制 `git worktree remove` 行为一致）且零未推送提交（`ahead === 0`，即已推送至上游/远端或已合并）的干净 worktree 属于无风险，而任何未提交改动或 `ahead > 0` 都会作为风险报告（确认后才使用 `--force`）。若用户需要保留被 `.gitignore` 忽略的文件（如本地草稿或 `.env.local`），应选择 **Keep Files** 或将其放在一次性 worktree 之外。托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`、`managedRoot`）存储在宿主列 `agent_workspace_environment.provisioner_state_json` 中（跨 `plugin.clear_data` 保留），其中 `managedRoot` 记录创建时校验过的根目录，保证即便触发过 `Clear Data` 或更改 `worktree.rootDir` 设置后仍可正常释放。
 
-Worktree 存放在 `ctx.paths.data/worktrees` 下，Git 使用来自 `ctx.system.shellEnv()` 的环境变量与 `ctx.system.findExecutable('git')` 解析的可执行文件运行，使 GUI 启动也能拿到用户登录 shell 的 `PATH`。它们是 `ServerPluginContext` 上的首批文件系统与系统能力；持久化 Spec 将其推迟到有真实消费者时落地，本 provisioner 即为该消费者。用户选择的 `targetBranch` 覆盖值（同时覆盖 worktree 与非 worktree Git Session）以及非 worktree Git 绑定仍存放在会话级实体状态（`ctx.storage.entity`）中。
+Worktree 默认存放在 `ctx.paths.home/worktrees`（即 `CHERRY_HOME/worktrees`，独立于会被 `Clear Data` 清空的 `ctx.paths.data`，仅在缺少 `ctx.paths.home` 时回退到 `ctx.paths.data/worktrees`），Git 使用来自 `ctx.system.shellEnv()` 的环境变量与 `ctx.system.findExecutable('git')` 解析的可执行文件运行，使 GUI 启动也能拿到用户登录 shell 的 `PATH`。此外，`Clear Data` 会保护该插件记录过的全部 `agent_workspace_environment` 路径（包含以 `keepFiles` 释放后留在旧 `ctx.paths.data/worktrees` 下的目录），对齐 [模块边界与统一插件系统](2026-12-02-plugin-module-boundaries.md)。它们是 `ServerPluginContext` 上的首批文件系统与系统能力；持久化 Spec 将其推迟到有真实消费者时落地，本 provisioner 即为该消费者。用户选择的 `targetBranch` 覆盖值（同时覆盖 worktree 与非 worktree Git Session）以及非 worktree Git 绑定仍存放在会话级实体状态（`ctx.storage.entity`）中。
 
 ## Alternatives considered
 
@@ -101,8 +102,8 @@ Worktree 存放在 `ctx.paths.data/worktrees` 下，Git 使用来自 `ctx.system
 ## Acceptance criteria
 
 - AC1 — 迁移后的已有数据库创建 `agent_workspace_environment`，在 `agent_session` 新增可空 `environment_id`，保持 `agent_workspace` 结构不变，且已有记录在 `setupTestDatabase()` 下保持不变 (verification: unit)
-- AC2 — 通过 provisioner 创建 Session 时，`agent_workspace_environment` 记录、Session（`workspace_id` 指向父工作区且 `environment_id` 指向环境）、`'workspace_environment'` 上的 provisioner 状态和插件的 `entityWrites` 在同一事务中提交；`provision` 返回后的取消或失败会调用 `rollback` 且不留下任何记录，`provision` 完成前的取消或失败由 provisioner 内部清理部分外部资源 (verification: unit)
-- AC3 — 释放在仍有未永久删除的 Session（含回收站/归档中可恢复的 Session）引用环境时被拒绝，在未 `force` 时拒绝已报告的风险，插件未激活时支持 `keepFiles`，并随 `released_at` 删除 provisioner 状态 (verification: unit)
+- AC2 — 通过 provisioner 创建 Session 时，`agent_workspace_environment` 记录（含 `provisioner_state_json`）、Session（`workspace_id` 指向父工作区且 `environment_id` 指向环境）与插件的可选 `entityWrites`（`'workspace_environment'` 上的 `'created-environment'`）在同一事务中提交；`provision` 返回后的取消或失败会调用 `rollback` 且不留下任何记录，`provision` 完成前的取消或失败由 provisioner 内部清理部分外部资源 (verification: unit)
+- AC3 — 释放在仍有未永久删除的 Session（含回收站/归档中可恢复的 Session）引用环境时被拒绝，在未 `force` 时拒绝已报告的风险，插件未激活时支持 `keepFiles`，随 `released_at` 一并清空 `provisioner_state_json`，且跨 `plugin.clear_data` 保留（包括释放状态/创建期根目录校验以及留在 `ctx.paths.data` 下通过 `keepFiles` 保留的目录） (verification: unit)
 - AC4 — 批量清理只释放未被引用且 provisioner 报告无风险的环境；移入回收站从不释放 (verification: unit)
 - AC5 — Agent UI 在用户工作区的空 Session 输入框下方提供内联控制条，可在当前工作副本、适用的 provisioner（推迟至发送首条消息时创建，并显示可取消的进度）及已有的未释放环境之间切换；通过 `agentWorkspaceProvisionerOptionsSlot` 渲染内联选项、通过 `agentWorkspaceInlineStatusSlot` 渲染内联状态；Session 天然归入其工作区分组；永久删除对话框提供删除或保留并列出插件给出的风险 (verification: renderer)
 
@@ -111,3 +112,4 @@ Worktree 存放在 `ctx.paths.data/worktrees` 下，Git 使用来自 `ctx.system
 - 一直被禁用的插件会让它的环境目录只能通过 `keepFiles` 释放；宿主能列出它们，但无法删除自己不理解的文件。
 - 如果插件在返回前崩溃，`provision` 可能留下不完整的目录；由于宿主从未得知路径，这种清理留在插件内部。
 - Main 和 Renderer 中的执行目录消费者必须读取 `getSessionWorkingDirectory(session)` 而不是直接读取 `session.workspace.path`，以确保隔离 Session 的运行、文件检查和提示词构建作用于 `session.environment.path`，而逻辑分组继续使用 `session.workspace`。
+- 删除包含未合并/未提交改动的环境之父级 `agent_workspace` 时，该目录将以 `workspace_id = NULL` 未释放状态留在磁盘且不出现在工作区列表中，直到手动删除或由后续孤儿环境管理视图回收；非强制 `git worktree remove` 也会移除干净工作树内被 `.gitignore` 忽略的文件，除非通过 **Keep Files** 保留。
