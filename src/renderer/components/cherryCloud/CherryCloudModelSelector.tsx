@@ -1,5 +1,5 @@
 import { first } from 'es-toolkit/compat'
-import { Pin } from 'lucide-react'
+import { EyeOff, Pin } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -76,11 +76,14 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
   const { t } = useTranslation()
   const {
     modelFilter,
+    visibilityFilter,
     getModelPresentation,
     availability,
     prioritizedProviderIds,
     isCherryAIPinned,
-    setCherryAIPinned
+    setCherryAIPinned,
+    isCherryAIHidden,
+    setCherryAIHidden
   } = useCherryCloudModelSelectorPolicy({
     enabled,
     includeAgentOnlyModels: includeAgentOnlyModels,
@@ -109,18 +112,19 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     void startCherryCloudSubscription()
   }
   // An empty list offers Subscribe even signed out (Main signs in first); the header link waits for sign-in,
-  // since signed-out locked rows already lead there.
-  const subscribeEntry = canOfferSubscription ? (
-    <button
-      type="button"
-      className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-link hover:underline"
-      onClick={(event) => {
-        event.stopPropagation()
-        subscribe()
-      }}>
-      {t('settings.subscription.go_to_subscribe')}
-    </button>
-  ) : null
+  // since signed-out locked rows already lead there. Hidden CherryAI group suppresses the prompt entirely.
+  const subscribeEntry =
+    canOfferSubscription && !isCherryAIHidden ? (
+      <button
+        type="button"
+        className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-link hover:underline"
+        onClick={(event) => {
+          event.stopPropagation()
+          subscribe()
+        }}>
+        {t('settings.subscription.go_to_subscribe')}
+      </button>
+    ) : null
   const selectAfterSignIn = (model: Model) => {
     if (selectorProps.multiple) return
     if (selectorProps.selectionType === 'id') selectorProps.onSelect(model.id)
@@ -224,6 +228,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     t
   ])
   const pinLabel = t(isCherryAIPinned ? 'selector.common.unpin' : 'selector.common.pin')
+  const hideLabel = t('selector.cherryai.hide')
   const composition = {
     getModelPresentation: presentModel,
     actions,
@@ -232,20 +237,33 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
         id: CHERRYAI_PROVIDER_ID,
         providerIds: CHERRY_CLOUD_SELECTOR_PROVIDER_IDS,
         titleAction: (
-          <Tooltip content={pinLabel} delay={500}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={pinLabel}
-              aria-pressed={isCherryAIPinned}
-              className="size-4 shrink-0 p-0 text-muted-foreground opacity-0 transition hover:opacity-100! focus-visible:opacity-100! group-hover:opacity-60 [&>svg]:translate-y-[1.5px]"
-              onClick={() => setCherryAIPinned((pinned) => !pinned)}>
-              <Pin className={cn('block size-3', isCherryAIPinned && '-rotate-45')} />
-            </Button>
-          </Tooltip>
+          <span className="flex shrink-0 items-center gap-0.5">
+            <Tooltip content={pinLabel} delay={500}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={pinLabel}
+                aria-pressed={isCherryAIPinned}
+                className="size-4 shrink-0 p-0 text-muted-foreground opacity-0 transition hover:opacity-100! focus-visible:opacity-100! group-hover:opacity-60 [&>svg]:translate-y-[1.5px]"
+                onClick={() => setCherryAIPinned((pinned) => !pinned)}>
+                <Pin className={cn('block size-3', isCherryAIPinned && '-rotate-45')} />
+              </Button>
+            </Tooltip>
+            <Tooltip content={hideLabel} delay={500}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={hideLabel}
+                className="size-4 shrink-0 p-0 text-muted-foreground opacity-0 transition hover:opacity-100! focus-visible:opacity-100! group-hover:opacity-60"
+                onClick={() => setCherryAIHidden(true)}>
+                <EyeOff className="block size-3" />
+              </Button>
+            </Tooltip>
+          </span>
         ),
-        trailing: paidPlan ? (
+        trailing: isCherryAIHidden ? null : paidPlan ? (
           <span className="truncate rounded-full border border-border px-1.5 font-medium text-[10px] text-foreground leading-4">
             {paidPlan.plan.display_name}
           </span>
@@ -262,6 +280,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
       open={open}
       onOpenChange={onOpenChange}
       filter={modelFilter}
+      visibilityFilter={visibilityFilter}
       prioritizedProviderIds={prioritizedProviderIds}
       composition={composition}
     />

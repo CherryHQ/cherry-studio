@@ -17,6 +17,12 @@ interface ModelSelectorCommonProps {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   filter?: ModelSelectorFilter
+  /**
+   * Display-only narrowing: hides rows, pins and tags without changing
+   * selectable models or the emitted selection. Combined with the internal
+   * recovery filter before reaching the data hook.
+   */
+  visibilityFilter?: ModelSelectorFilter
   showTagFilter?: boolean
   showPinnedModels?: boolean
   showPinActions?: boolean

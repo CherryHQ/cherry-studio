@@ -13,7 +13,11 @@ import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudM
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
-import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import {
+  CHERRY_CLOUD_PROVIDER_ID,
+  CHERRYAI_PROVIDER_ID,
+  isManagedCherryProviderId
+} from '@shared/data/presets/cherryai'
 import { createUniqueModelId, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { CherryCloudPlanModel } from '@shared/ipc/schemas/cherryCloud'
@@ -33,14 +37,37 @@ const NON_CHAT_CAPABILITIES = new Set<string>([
 export const isCherryCloudChatOffer: CherryCloudOfferFilter = (offer) =>
   !(offer.capabilities ?? []).some((capability) => NON_CHAT_CAPABILITIES.has(capability))
 
+/**
+ * Display-only visibility rule for the built-in CherryAI group (persisted): hides both
+ * managed providers (`cherryai` and `cherryai-subscription`) from picker rows when the
+ * user hides them. Unlike the policy `modelFilter`, this never touches
+ * `selectableModelsById`, so hiding CherryAI cannot drop an already-selected hidden
+ * model from object-valued multi-select emissions — and the same hook can back raw
+ * `ModelSelector` call sites (e.g. the profile pane) that bypass the Cloud policy.
+ * Survives restart via persist cache and is independent of server entitlement sync,
+ * which would otherwise re-enable DB rows on every reconcile.
+ */
+export function useCherryAIModelVisibilityFilter(): ModelSelectorFilter {
+  const [isCherryAIHidden] = usePersistCache('ui.model_selector.cherryai_hidden')
+  return useCallback<ModelSelectorFilter>(
+    (model) => !isCherryAIHidden || !isManagedCherryProviderId(model.providerId),
+    [isCherryAIHidden]
+  )
+}
+
 export function useCherryCloudModelSelectorPolicy({
   enabled = true,
   includeAgentOnlyModels = false,
   filter,
-  prioritizedProviderIds
-}: Pick<UseModelSelectorDataOptions, 'enabled' | 'includeAgentOnlyModels' | 'filter' | 'prioritizedProviderIds'>) {
+  prioritizedProviderIds,
+  visibilityFilter: callerVisibilityFilter
+}: Pick<
+  UseModelSelectorDataOptions,
+  'enabled' | 'includeAgentOnlyModels' | 'filter' | 'prioritizedProviderIds' | 'visibilityFilter'
+>) {
   const availability = useCherryCloudModelAvailability(enabled)
   const [isCherryAIPinned, setCherryAIPinned] = usePersistCache('ui.model_selector.cherryai_pinned')
+  const [isCherryAIHidden, setCherryAIHidden] = usePersistCache('ui.model_selector.cherryai_hidden')
   const { providers } = useProviders({ enabled: true }, { enabled })
   const orderedProviderIds = useMemo(() => {
     if (isCherryAIPinned) return [...CHERRY_CLOUD_SELECTOR_PROVIDER_IDS, ...(prioritizedProviderIds ?? [])]
@@ -51,6 +78,12 @@ export function useCherryCloudModelSelectorPolicy({
     return [...otherProviderIds, ...CHERRY_CLOUD_SELECTOR_PROVIDER_IDS]
   }, [isCherryAIPinned, prioritizedProviderIds, providers])
   const { isModelHidden, isModelFree, getModelDescription, isModelUnavailable } = availability
+  const cherryAIVisibilityFilter = useCherryAIModelVisibilityFilter()
+  const visibilityFilter = useCallback<ModelSelectorFilter>(
+    (model, provider) =>
+      cherryAIVisibilityFilter(model, provider) && (callerVisibilityFilter?.(model, provider) ?? true),
+    [cherryAIVisibilityFilter, callerVisibilityFilter]
+  )
   const modelFilter = useCallback<ModelSelectorFilter>(
     (model, provider) => !isModelHidden(model, includeAgentOnlyModels) && (filter?.(model, provider) ?? true),
     [isModelHidden, filter, includeAgentOnlyModels]
@@ -71,16 +104,19 @@ export function useCherryCloudModelSelectorPolicy({
   return {
     availability,
     modelFilter,
+    visibilityFilter,
     getModelPresentation,
     prioritizedProviderIds: orderedProviderIds,
     isCherryAIPinned,
-    setCherryAIPinned
+    setCherryAIPinned,
+    isCherryAIHidden,
+    setCherryAIHidden
   }
 }
 
 /** Cloud-aware resolution for consumers that classify saved selections without rendering a picker. */
 export function useCherryCloudModelSelectorData(options: UseModelSelectorDataOptions) {
-  const { availability, modelFilter, getModelPresentation, prioritizedProviderIds } =
+  const { availability, modelFilter, visibilityFilter, getModelPresentation, prioritizedProviderIds } =
     useCherryCloudModelSelectorPolicy(options)
   const composition = useMemo(
     () => ({
@@ -92,6 +128,7 @@ export function useCherryCloudModelSelectorData(options: UseModelSelectorDataOpt
   const data = useModelSelectorData({
     ...options,
     filter: modelFilter,
+    visibilityFilter,
     prioritizedProviderIds,
     composition
   })
@@ -114,6 +151,10 @@ export function useCherryCloudModelSelectorOffers(
   const { session, plansQuery, activePaid, upcomingPaid, isPlansReady } = useCherryCloudPlans(enabled)
   const { amdActivationRequiredModels, signInRequiredModels } = useCherryCloudModelAvailability(enabled)
   const [cachedPlanModels, setCachedPlanModels] = usePersistCache('ui.cherry_cloud.plan_models')
+  // User-hidden CherryAI group: suppress all locked rows (sign-in / subscription / AMD)
+  // so no Cherry entry reappears as an offer. Persisted, survives restart.
+  const [isCherryAIHidden] = usePersistCache('ui.model_selector.cherryai_hidden')
+  const effectiveShowOffers = showOffers && !isCherryAIHidden
   const livePlanModels = useMemo(
     () =>
       plansQuery.data &&
@@ -128,12 +169,12 @@ export function useCherryCloudModelSelectorOffers(
   }, [isPlansReady, livePlanModels, setCachedPlanModels])
   const signedOut = session.status?.phase === 'signed-out'
   const { data: publicPlans } = useSWR(
-    enabled && showOffers && signedOut ? 'cherry-cloud/public-plans' : null,
+    enabled && effectiveShowOffers && signedOut ? 'cherry-cloud/public-plans' : null,
     () => ipcApi.request('cherry_cloud.public_plans.get'),
     { shouldRetryOnError: false }
   )
   const paidPlan = activePaid ?? upcomingPaid
-  const canOfferSubscription = showOffers && (signedOut || (isPlansReady && !paidPlan))
+  const canOfferSubscription = effectiveShowOffers && (signedOut || (isPlansReady && !paidPlan))
   const offers = useMemo(() => {
     const publicModels = (free: boolean) =>
       publicPlans?.plans.filter((plan) => plan.is_free === free).flatMap((plan) => plan.models)
@@ -142,7 +183,7 @@ export function useCherryCloudModelSelectorOffers(
         ? (publicModels(false) ?? cachedPlanModels)
         : (livePlanModels ?? [])
       : []
-    const candidates: { kind: CherryCloudOfferKind; offer: CherryCloudPlanModel }[] = showOffers
+    const candidates: { kind: CherryCloudOfferKind; offer: CherryCloudPlanModel }[] = effectiveShowOffers
       ? [
           ...[...(signedOut ? (publicModels(true) ?? []) : []), ...signInRequiredModels].map((offer) => ({
             kind: 'sign_in' as const,
@@ -169,7 +210,7 @@ export function useCherryCloudModelSelectorOffers(
         tags: MODEL_DISPLAY_CAPABILITY_TAGS.filter((tag) => offer.capabilities?.includes(tag))
       }))
   }, [
-    showOffers,
+    effectiveShowOffers,
     canOfferSubscription,
     signedOut,
     publicPlans,
@@ -180,5 +221,5 @@ export function useCherryCloudModelSelectorOffers(
     includeAgentOnlyModels,
     offerFilter
   ])
-  return { offers, paidPlan, canOfferSubscription, signedOut }
+  return { offers, paidPlan, canOfferSubscription, signedOut, isCherryAIHidden }
 }
