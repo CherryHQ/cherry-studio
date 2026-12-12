@@ -1,9 +1,10 @@
 import '@testing-library/jest-dom/vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, type RenderOptions, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import type { Topic } from '@renderer/types/topic'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
@@ -108,7 +109,8 @@ function createMessage(
 function renderWithProvider(
   message: MessageListItem,
   aiUsageMessageKind?: MessageListProviderValue['meta']['aiUsageMessageKind'],
-  parts: CherryMessagePart[] = [{ type: 'text', text: 'Example reply' }]
+  parts: CherryMessagePart[] = [{ type: 'text', text: 'Example reply' }],
+  wrapper?: RenderOptions['wrapper']
 ) {
   const locateMessage = vi.fn()
   const value: MessageListProviderValue = {
@@ -146,7 +148,8 @@ function renderWithProvider(
     ...render(
       <MessageListProvider value={value}>
         <MessageTokens message={message} />
-      </MessageListProvider>
+      </MessageListProvider>,
+      { wrapper }
     )
   }
 }
@@ -171,6 +174,26 @@ function expandMoreDetails() {
 describe('MessageTokens', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
+
+  it('opens token details without expanding the enclosing grid reply', () => {
+    renderWithProvider(
+      createMessage('assistant', { totalTokens: 160, requestCount: 1 }),
+      undefined,
+      undefined,
+      ({ children }) => (
+        <Popover>
+          <PopoverTrigger asChild>
+            <div>{children}</div>
+          </PopoverTrigger>
+          <PopoverContent aria-label="Full reply" />
+        </Popover>
+      )
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '160 Tokens' }))
+    expect(getDetailsCard()).toBeVisible()
+    expect(screen.queryByRole('dialog', { name: 'Full reply' })).not.toBeInTheDocument()
+  })
 
   it('opens the exact user message total without navigating to the message', () => {
     const { locateMessage } = renderWithProvider(createMessage('user', { totalTokens: 12345 }))

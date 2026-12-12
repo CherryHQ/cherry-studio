@@ -64,6 +64,7 @@ function TokenDetailsPopover({
         onFocus={() => schedulePreview(true)}
         onBlur={() => schedulePreview(false)}
         onClick={(event) => {
+          event.stopPropagation()
           if (mode !== 'preview') return
           // A click on a preview pins the existing card instead of toggling it closed.
           event.preventDefault()
@@ -88,6 +89,7 @@ function TokenDetailsPopover({
         }
         onPointerEnter={clearPreviewTimer}
         onPointerLeave={() => schedulePreview(false)}
+        onClick={(event) => event.stopPropagation()}
         onFocus={() => handleOpenChange(true)}
         onOpenAutoFocus={(event) => {
           if (mode === 'preview') event.preventDefault()
