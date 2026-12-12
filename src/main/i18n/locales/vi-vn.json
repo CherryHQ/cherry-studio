@@ -273,6 +273,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU chưa hoàn tất xử lý tài liệu (trạng thái: {{status}}). Hãy kiểm tra máy chủ rồi thử lại.",
   "file_processing.errors.open_mineru_unreachable": "Không thể kết nối với Open MinerU. Hãy kiểm tra xem máy chủ có đang chạy và địa chỉ có chính xác không.",
   "file_processing.errors.pdf_page_limit_exceeded": "Tệp PDF này vượt quá giới hạn {{maxPages}} trang của dịch vụ phân tích tài liệu hiện tại. Hãy chia nhỏ PDF theo cách thủ công rồi thêm lại.",
+  "knowledge.reindex.directory_blocked": "Thư mục này chứa các tài liệu được thêm riêng lẻ. Hãy chuyển chúng vào thư mục gốc của cơ sở tri thức trước khi lập chỉ mục lại. Các tài liệu vẫn ở nguyên vị trí.",
   "knowledge.source.invalid_url": "Nhập URL hợp lệ bắt đầu bằng http:// hoặc https://.",
   "local_agent.configuration_required": "Hãy cấu hình mô hình và khóa API trong terminal của tác tử rồi thử lại.",
   "local_agent.host_required": "{{agent}} yêu cầu cài đặt {{host}} và khả dụng trong PATH.",
