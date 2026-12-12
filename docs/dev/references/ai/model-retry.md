@@ -239,6 +239,16 @@ An explicit zero keeps HTTP gateway requests outside the wrapper.
   composed (`retry` wins over `abort`). The current agent loop still terminates
   after notification; call-level retry/fallback belongs to this model wrapper,
   while restarting a whole turn is the stream manager's concern.
+- **Stream continuation** (`streamContinuation.ts`) resumes a text stream that breaks after
+  content has been forwarded, with the partial text sent as an assistant prefill. It only
+  resumes while the original text part is still open. After `text-end`, or when no text streamed,
+  the interruption surfaces. The replacement's text joins the original part, drops the
+  replacement's provider metadata, and closes the part if the replacement ends without one. The
+  resume gets `maxOutputTokens` minus an estimate of the prefix, and surfaces instead when the
+  prefix already used the cap. It shares the operation's retry budget and backoff exponent, honors
+  `Retry-After` (capped at 60s), and a reader-side cancel aborts a replacement still being set up.
+  With an API-key pool the resume stays on the key that produced the visible text, tracked per
+  operation.
 
 ## Limitations
 
