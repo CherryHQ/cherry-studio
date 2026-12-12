@@ -62,6 +62,7 @@
   "agent.session.workspace_status.outside_root": "Der Pfad des System-Arbeitsbereichs liegt außerhalb des verwalteten Arbeitsbereich-Stammverzeichnisses: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Die Verschiebung des System-Arbeitsbereichs erfordert eine Wiederherstellung: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Nicht unterstützter Arbeitsbereichstyp: {{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "Der Systemprompt system.md im Arbeitsbereich konnte nicht gelesen werden. Stelle ihn als reguläre Markdown-Datei wieder her oder verschiebe den Eintrag aus dem Arbeitsbereich, um den Standardprompt zu verwenden.",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown wird unter Windows ARM64 nicht unterstützt, da der mitgelieferte Dokumentkonverter keinen nativen Build für diese Plattform bietet. Eine Neuinstallation der Abhängigkeiten behebt diese Einschränkung nicht.",
   "apiGateway.docs.description": "OpenAI-, Anthropic- und Gemini-kompatible HTTP-API für Cherry Studio, dazu Cherry-eigene Endpunkte (Modelle, Wissensdatenbanken)",
   "apiGateway.docs.language_switcher_label": "Sprache der Dokumentation",

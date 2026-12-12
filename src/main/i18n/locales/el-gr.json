@@ -62,6 +62,7 @@
   "agent.session.workspace_status.outside_root": "Η διαδρομή του χώρου εργασίας συστήματος βρίσκεται εκτός του διαχειριζόμενου ριζικού φακέλου χώρων εργασίας: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Η μετεγκατάσταση του χώρου εργασίας συστήματος απαιτεί ανάκτηση: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Μη υποστηριζόμενος τύπος χώρου εργασίας: {{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "Δεν ήταν δυνατή η ανάγνωση της προτροπής system.md στον χώρο εργασίας. Επαναφέρετέ την ως κανονικό αρχείο Markdown ή μετακινήστε το στοιχείο εκτός του χώρου εργασίας για να χρησιμοποιηθεί η προεπιλεγμένη προτροπή.",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Το to_markdown δεν υποστηρίζεται στα Windows ARM64, επειδή ο ενσωματωμένος μετατροπέας εγγράφων δεν διαθέτει εγγενή έκδοση για αυτή την πλατφόρμα. Η επανεγκατάσταση των εξαρτήσεων δεν θα επιλύσει αυτόν τον περιορισμό.",
   "apiGateway.docs.description": "HTTP API του Cherry Studio συμβατό με OpenAI, Anthropic και Gemini, καθώς και endpoints αποκλειστικά του Cherry (μοντέλα, βάσεις γνώσης)",
   "apiGateway.docs.language_switcher_label": "Γλώσσα τεκμηρίωσης",

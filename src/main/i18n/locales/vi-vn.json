@@ -62,6 +62,7 @@
   "agent.session.workspace_status.outside_root": "Đường dẫn không gian làm việc hệ thống nằm ngoài thư mục gốc không gian làm việc được quản lý: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Việc di chuyển không gian làm việc hệ thống cần được khôi phục: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Loại không gian làm việc không được hỗ trợ: {{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "Không thể đọc lời nhắc system.md trong không gian làm việc. Hãy khôi phục dưới dạng tệp Markdown thông thường hoặc di chuyển mục này ra khỏi không gian làm việc để dùng lời nhắc mặc định.",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown không được hỗ trợ trên Windows ARM64 vì trình chuyển đổi tài liệu đi kèm không có bản dựng gốc cho nền tảng này. Việc cài đặt lại các phần phụ thuộc sẽ không khắc phục được hạn chế này.",
   "apiGateway.docs.description": "HTTP API của Cherry Studio tương thích với OpenAI, Anthropic và Gemini, cùng các endpoint riêng của Cherry (mô hình, cơ sở tri thức)",
   "apiGateway.docs.language_switcher_label": "Ngôn ngữ tài liệu",

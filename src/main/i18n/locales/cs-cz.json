@@ -62,6 +62,7 @@
   "agent.session.workspace_status.outside_root": "Cesta k systémovému pracovnímu prostoru leží mimo spravovaný kořen pracovních prostorů: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Přesun systémového pracovního prostoru vyžaduje obnovení: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Nepodporovaný typ pracovního prostoru: {{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "Systémový prompt system.md v pracovním prostoru nelze přečíst. Obnovte jej jako běžný soubor Markdown nebo položku přesuňte mimo pracovní prostor, aby se použil výchozí prompt.",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Nástroj to_markdown není na Windows ARM64 podporován, protože vestavěný převodník dokumentů nemá nativní sestavení pro tuto platformu. Opětovná instalace závislostí toto omezení nevyřeší.",
   "apiGateway.docs.description": "HTTP API pro Cherry Studio kompatibilní s OpenAI, Anthropic a Gemini, a dále koncové body specifické pro Cherry (modely, znalostní báze)",
   "apiGateway.docs.language_switcher_label": "Jazyk dokumentace",

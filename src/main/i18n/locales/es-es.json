@@ -62,6 +62,7 @@
   "agent.session.workspace_status.outside_root": "La ruta del espacio de trabajo del sistema está fuera de la raíz de espacios de trabajo gestionada: {{path}}",
   "agent.session.workspace_status.relocation_pending": "La reubicación del espacio de trabajo del sistema requiere recuperación: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Tipo de espacio de trabajo no compatible: {{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "No se pudo leer el prompt system.md del espacio de trabajo. Restáuralo como un archivo Markdown normal o mueve el elemento fuera del espacio de trabajo para utilizar el prompt predeterminado.",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown no es compatible con Windows ARM64 porque el conversor de documentos incluido no tiene una versión nativa para esta plataforma. Reinstalar las dependencias no resolverá esta limitación.",
   "apiGateway.docs.description": "API HTTP de Cherry Studio compatible con OpenAI, Anthropic y Gemini, más los endpoints propios de Cherry (modelos, bases de conocimiento)",
   "apiGateway.docs.language_switcher_label": "Idioma de la documentación",

@@ -62,6 +62,7 @@
   "agent.session.workspace_status.outside_root": "系統工作區路徑不在受管理的工作區根目錄內：{{path}}",
   "agent.session.workspace_status.relocation_pending": "系統工作區遷移需要復原：{{path}}",
   "agent.session.workspace_status.unsupported_type": "不支援的工作區類型：{{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "無法讀取工作區的 system.md 提示詞。請將它還原為一般 Markdown 檔案，或將該項目移出工作區以使用預設提示詞。",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Windows ARM64 不支援 to_markdown，因為內建文件轉換器沒有適用於此平台的原生建置版本。重新安裝相依套件無法解決此限制。",
   "apiGateway.docs.description": "與 OpenAI、Anthropic 和 Gemini 相容的 Cherry Studio HTTP API，並提供 Cherry 專用端點（模型、知識庫）",
   "apiGateway.docs.language_switcher_label": "說明文件語言",
