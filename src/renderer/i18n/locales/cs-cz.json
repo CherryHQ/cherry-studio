@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Nepodařilo se smazat agenta",
   "agent.delete.title": "Smazat agenta",
   "agent.edit.title": "Upravit agenta",
+  "agent.edit_resend.background_tasks": "Tyto běžící úlohy na pozadí budou zastaveny:",
   "agent.edit_resend.error.attachment_unavailable": "Přílohu nelze přečíst. Odeberte ji nebo ji přidejte znovu.",
   "agent.edit_resend.error.busy": "Relace je stále zaneprázdněná. Počkejte, až skončí probíhající práce, a zkuste to znovu.",
   "agent.edit_resend.error.checkpoint_unsupported": "Tento kontrolní bod byl vytvořen starší verzí nebo jej aktuální verze nedokáže obnovit, proto zde nelze upravit a znovu odeslat zprávu. Samotná konverzace není dotčena a může pokračovat.",

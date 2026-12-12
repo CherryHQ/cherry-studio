@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Ajan silinemedi",
   "agent.delete.title": "Ajanı Sil",
   "agent.edit.title": "Ajanı Düzenle",
+  "agent.edit_resend.background_tasks": "Çalışan şu arka plan görevleri durdurulacak:",
   "agent.edit_resend.error.attachment_unavailable": "Bir ek okunamıyor. Kaldırın veya yeniden ekleyin.",
   "agent.edit_resend.error.busy": "Oturum hâlâ meşgul. Mevcut işlemin tamamlanmasını bekleyip tekrar deneyin.",
   "agent.edit_resend.error.checkpoint_unsupported": "Bu kontrol noktası eski bir sürümde oluşturulduğu veya mevcut sürüm tarafından geri yüklenemediği için buradan düzenleyip yeniden gönderme desteklenmiyor. Görüşmenin kendisi etkilenmez ve devam edebilir.",

@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Failed to delete the agent",
   "agent.delete.title": "Delete Agent",
   "agent.edit.title": "Edit Agent",
+  "agent.edit_resend.background_tasks": "These running background tasks will be stopped:",
   "agent.edit_resend.error.attachment_unavailable": "An attachment cannot be read. Remove it or attach it again.",
   "agent.edit_resend.error.busy": "The session is still busy. Wait for the current work to finish, then try again.",
   "agent.edit_resend.error.checkpoint_unsupported": "This checkpoint was created by an older version or cannot be restored by the current one, so editing and resending from this point is not supported. The conversation itself is unaffected and can continue.",

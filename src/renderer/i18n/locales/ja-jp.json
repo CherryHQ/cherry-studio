@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "エージェントの削除に失敗しました",
   "agent.delete.title": "エージェントを削除",
   "agent.edit.title": "編集エージェント",
+  "agent.edit_resend.background_tasks": "実行中の次のバックグラウンドタスクは停止されます：",
   "agent.edit_resend.error.attachment_unavailable": "添付ファイルを読み取れません。削除するか、再度添付してください。",
   "agent.edit_resend.error.busy": "セッションはまだ処理中です。現在の作業が完了するまで待ってから、もう一度お試しください。",
   "agent.edit_resend.error.checkpoint_unsupported": "このチェックポイントは旧バージョンで作成されたか、現在のバージョンでは復元できないため、ここからの編集と再送には対応していません。会話自体には影響がなく、引き続き利用できます。",

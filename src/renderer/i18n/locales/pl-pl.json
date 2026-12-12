@@ -146,6 +146,7 @@
   "agent.delete.error.failed": "Nie udało się usunąć agenta",
   "agent.delete.title": "Usuń agenta",
   "agent.edit.title": "Edytuj agenta",
+  "agent.edit_resend.background_tasks": "Te uruchomione zadania w tle zostaną zatrzymane:",
   "agent.edit_resend.error.attachment_unavailable": "Nie można odczytać załącznika. Usuń go lub dołącz ponownie.",
   "agent.edit_resend.error.busy": "Sesja jest nadal zajęta. Poczekaj na zakończenie bieżącej pracy i spróbuj ponownie.",
   "agent.edit_resend.error.checkpoint_unsupported": "Ten punkt kontrolny został utworzony przez starszą wersję lub nie może zostać przywrócony przez bieżącą wersję, dlatego edycja i ponowne wysłanie od tego miejsca nie są obsługiwane. Sama rozmowa pozostaje nienaruszona i można ją kontynuować.",

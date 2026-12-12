@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "ไม่สามารถลบเอเจนต์ได้",
   "agent.delete.title": "ลบเอเจนต์",
   "agent.edit.title": "แก้ไขเอเจนต์",
+  "agent.edit_resend.background_tasks": "งานเบื้องหลังที่กำลังทำงานต่อไปนี้จะถูกหยุด:",
   "agent.edit_resend.error.attachment_unavailable": "อ่านไฟล์แนบบางรายการไม่ได้ ให้นำออกหรือแนบใหม่",
   "agent.edit_resend.error.busy": "เซสชันยังทำงานอยู่ รองานปัจจุบันเสร็จก่อนแล้วจึงลองใหม่",
   "agent.edit_resend.error.checkpoint_unsupported": "จุด checkpoint นี้ถูกสร้างโดยเวอร์ชันเก่าหรือเวอร์ชันปัจจุบันกู้คืนไม่ได้ จึงแก้ไขและส่งใหม่จากจุดนี้ไม่ได้ ตัวบทสนทนาเองไม่ได้รับผลกระทบและใช้ต่อได้",

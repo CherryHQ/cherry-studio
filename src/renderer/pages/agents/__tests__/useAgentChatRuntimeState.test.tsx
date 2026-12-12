@@ -58,7 +58,9 @@ const mocks = vi.hoisted(() => ({
   toastWarning: vi.fn(),
   autoReadUpdate: vi.fn(),
   autoReadConsume: vi.fn(async () => ({ status: 'started' })),
-  autoReadEnabled: true
+  autoReadEnabled: true,
+  backgroundTasks: [] as { id: string; type: string; description: string }[],
+  confirmBackgroundEdit: vi.fn()
 }))
 
 // respondToolApproval now goes through ipcApi.request('ai.tool.respond_approval', …).
@@ -84,6 +86,11 @@ vi.mock('@renderer/ipc', async (importOriginal) => ({
       return () => listeners.delete(listener)
     }
   }
+}))
+
+// The stop confirmation is tested on its own; here only its place in the edit flow matters.
+vi.mock('@renderer/components/chat/agent/useStopBackgroundWorkConfirmation', () => ({
+  useStopBackgroundWorkConfirmation: () => ({ tasks: mocks.backgroundTasks, confirmEdit: mocks.confirmBackgroundEdit })
 }))
 
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
@@ -491,6 +498,39 @@ describe('useAgentChatRuntimeState', () => {
     expect(writeText).toHaveBeenCalledTimes(2)
   })
 
+  it.each([false, true])(
+    'asks to stop running background tasks in the one edit confirmation (confirmed: %s)',
+    async (confirmed) => {
+      mocks.backgroundTasks = [{ id: 'task-a', type: 'local_agent', description: 'Review the parser' }]
+      const draft = { messageId: 'user-1', version: 'v1', parts: [] }
+      // Stopping writes the stopped task cards, so the edit is saved against the version after the stop.
+      mocks.confirmBackgroundEdit.mockResolvedValueOnce(confirmed ? { ...draft, version: 'v2' } : undefined)
+      mocks.editTarget.mockResolvedValue(draft)
+      mocks.editResend.mockResolvedValue({ mode: 'started', reservedMessages: [] })
+      mocks.sendTurn.mockImplementation(async (input) => {
+        const { openStream, buildStreamRequest, ensureConversation } = mocks.controllerOptions.mock.lastCall![0]
+        await openStream(buildStreamRequest(input, ensureConversation()), input)
+        return true
+      })
+      const { result } = renderHook(() =>
+        useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+      )
+      await act(() => result.current.startEditing('user-1'))
+
+      await act(async () => {
+        expect(await result.current.resendEditedMessage({ text: 'Replacement' })).toBe(confirmed)
+      })
+
+      expect(mocks.confirmBackgroundEdit).toHaveBeenCalledWith(
+        expect.objectContaining({ messageId: 'user-1', version: 'v1' })
+      )
+      expect(popup.confirm).not.toHaveBeenCalled()
+      expect(mocks.editResend.mock.calls.map(([input]) => input.target)).toEqual(
+        confirmed ? [{ messageId: 'user-1', version: 'v2' }] : []
+      )
+    }
+  )
+
   it.each([false, true])('waits for confirmation before replacing history (confirmed: %s)', async (confirmed) => {
     const draft = { messageId: 'user-1', version: 'version-1', parts: [{ type: 'text' as const, text: 'Original' }] }
     const history: CherryUIMessage[] = [{ id: draft.messageId, role: 'user', parts: draft.parts }]
@@ -645,6 +685,8 @@ describe('useAgentChatRuntimeState', () => {
     mocks.toastError.mockReset()
     mocks.translate.mockReset().mockImplementation((key: string) => key)
     vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+    mocks.backgroundTasks = []
+    mocks.confirmBackgroundEdit.mockReset()
     toast.closeAll()
     mocks.controllerOptions.mockReset()
     mocks.streamOpen.mockReset()

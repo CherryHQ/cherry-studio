@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Không thể xóa Agent",
   "agent.delete.title": "Xóa Agent",
   "agent.edit.title": "Chỉnh sửa Agent",
+  "agent.edit_resend.background_tasks": "Các tác vụ nền đang chạy sau sẽ bị dừng:",
   "agent.edit_resend.error.attachment_unavailable": "Không đọc được tệp đính kèm. Hãy xóa hoặc đính kèm lại.",
   "agent.edit_resend.error.busy": "Phiên vẫn đang bận. Hãy đợi công việc hiện tại hoàn tất rồi thử lại.",
   "agent.edit_resend.error.checkpoint_unsupported": "Điểm kiểm tra này được tạo bằng phiên bản cũ hoặc không thể khôi phục bằng phiên bản hiện tại, nên không hỗ trợ sửa và gửi lại từ vị trí này. Cuộc trò chuyện không bị ảnh hưởng và có thể tiếp tục.",
