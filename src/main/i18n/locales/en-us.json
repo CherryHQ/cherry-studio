@@ -268,6 +268,7 @@
   "file_processing.errors.open_mineru_unreachable": "Could not connect to Open MinerU. Check that the server is running and the address is correct.",
   "file_processing.errors.pdf_page_limit_exceeded": "This PDF exceeds the {{maxPages}}-page limit for the current document parsing service. Split the PDF manually, then add it again.",
   "knowledge.source.invalid_url": "Enter a valid URL starting with http:// or https://.",
+  "knowledge.source.target_http_error": "Could not import from {{host}} (HTTP {{status}}). Use a publicly accessible link or paste the content into a note.",
   "local_agent.configuration_required": "Configure a model and API key in the agent terminal, then try again.",
   "local_agent.host_required": "{{agent}} requires {{host}} to be installed and available on PATH.",
   "local_agent.host_required_with_env": "{{agent}} requires {{host}} to be installed (or configured via {{envVar}}).",

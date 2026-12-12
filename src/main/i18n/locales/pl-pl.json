@@ -268,6 +268,7 @@
   "file_processing.errors.open_mineru_unreachable": "Nie udało się połączyć z Open MinerU. Sprawdź, czy serwer działa i czy adres jest poprawny.",
   "file_processing.errors.pdf_page_limit_exceeded": "Ten plik PDF przekracza limit {{maxPages}} stron dla bieżącej usługi analizy dokumentów. Podziel plik PDF ręcznie, a następnie dodaj go ponownie.",
   "knowledge.source.invalid_url": "Wprowadź prawidłowy adres URL rozpoczynający się od http:// lub https://.",
+  "knowledge.source.target_http_error": "Nie można zaimportować treści z {{host}} (HTTP {{status}}). Użyj publicznie dostępnego linku lub wklej treść do notatki.",
   "local_agent.configuration_required": "Skonfiguruj model i klucz API w terminalu agenta, a następnie spróbuj ponownie.",
   "local_agent.host_required": "{{agent}} wymaga zainstalowania {{host}} i dostępności w PATH.",
   "local_agent.host_required_with_env": "{{agent}} wymaga zainstalowania {{host}} (lub skonfigurowania przez {{envVar}}).",

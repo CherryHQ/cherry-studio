@@ -268,6 +268,7 @@
   "file_processing.errors.open_mineru_unreachable": "无法连接 Open MinerU。请确认服务正在运行且地址正确。",
   "file_processing.errors.pdf_page_limit_exceeded": "该 PDF 超过当前文档解析服务的 {{maxPages}} 页上限，请手动拆分 PDF 后重新添加。",
   "knowledge.source.invalid_url": "请输入以 http:// 或 https:// 开头的有效 URL。",
+  "knowledge.source.target_http_error": "无法从 {{host}} 导入（HTTP {{status}}）。请使用可公开访问的链接，或将正文粘贴到笔记中。",
   "local_agent.configuration_required": "请先在智能体终端中配置模型和 API 密钥，然后重试。",
   "local_agent.host_required": "{{agent}} 需要先安装 {{host}} 并确保其在 PATH 中可用。",
   "local_agent.host_required_with_env": "{{agent}} 需要先安装 {{host}}（或通过 {{envVar}} 环境变量指定路径）。",
