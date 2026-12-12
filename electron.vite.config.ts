@@ -308,6 +308,7 @@ const allConfigs: UserConfig = {
           warn(warning)
         }
       },
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap
     },
     optimizeDeps: {
@@ -327,6 +328,7 @@ const allConfigs: UserConfig = {
       ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
       externalizeDeps: false,
       isolatedEntries: true,
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap,
       rolldownOptions: {
         experimental: {
@@ -432,6 +434,7 @@ const allConfigs: UserConfig = {
     },
     build: {
       ...(rendererOutDir ? { outDir: rendererOutDir, emptyOutDir: true } : {}),
+      minify: isProd ? 'oxc' : false,
       sourcemap: sentrySourceMap,
       target: 'esnext', // for build
       rolldownOptions: {
