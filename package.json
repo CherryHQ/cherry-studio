@@ -168,6 +168,7 @@
     "graceful-fs": "4.2.11",
     "jsdom": "26.1.0",
     "node-datachannel": "0.33.7",
+    "node-llama-cpp": "3.22.1",
     "node-screenshots": "^0.2.8",
     "onnxruntime-common": "1.25.1",
     "onnxruntime-node": "1.25.1",

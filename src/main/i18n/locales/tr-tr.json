@@ -281,6 +281,7 @@
   "local_agent.runtime_required": "{{runtime}} {{version}} veya daha yenisi gereklidir.",
   "local_agent.scheduled_output_limit": "ACP ajanı, zamanlanmış görevi tamamlamadan önce çıktı veya istek sınırına ulaştı.",
   "local_agent.scheduled_refusal": "ACP aracısı zamanlanmış görevi tamamlamayı reddetti.",
+  "local_model.errors.chat_not_downloaded": "Bu yerel model tam olarak indirilmedi. Ayarlar > Bağımlılıklar > Yerel Modeller bölümünden yeniden indirin.",
   "mcp.skills.dynamic": "Dosyaları sabit bir bildirimle doğrulanamadığından dinamik MCP becerileri desteklenmiyor.",
   "notification.action_required.agent": "Ajan için girdi gerekiyor",
   "notification.action_required.assistant": "Asistan için girdi gerekiyor",

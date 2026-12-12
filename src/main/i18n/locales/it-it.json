@@ -281,6 +281,7 @@
   "local_agent.runtime_required": "È richiesto {{runtime}} {{version}} o successivo.",
   "local_agent.scheduled_output_limit": "L’agente ACP ha raggiunto il limite di output o di richieste prima di completare l’attività pianificata.",
   "local_agent.scheduled_refusal": "L’agente ACP ha rifiutato di completare l’attività pianificata.",
+  "local_model.errors.chat_not_downloaded": "Il download di questo modello locale è incompleto. Scaricalo di nuovo in Impostazioni > Dipendenze > Modelli locali.",
   "mcp.skills.dynamic": "Le skill MCP dinamiche non sono supportate perché i loro file non possono essere verificati con un manifesto fisso.",
   "notification.action_required.agent": "L'agente richiede il tuo intervento",
   "notification.action_required.assistant": "L'assistente richiede il tuo intervento",

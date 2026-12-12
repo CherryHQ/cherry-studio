@@ -281,6 +281,7 @@
   "local_agent.runtime_required": "ต้องใช้ {{runtime}} {{version}} หรือใหม่กว่า",
   "local_agent.scheduled_output_limit": "เอเจนต์ ACP ถึงขีดจำกัดเอาต์พุตหรือคำขอก่อนทำงานตามกำหนดการเสร็จ",
   "local_agent.scheduled_refusal": "เอเจนต์ ACP ปฏิเสธที่จะทำงานตามกำหนดเวลาให้เสร็จ",
+  "local_model.errors.chat_not_downloaded": "โมเดลในเครื่องนี้ยังดาวน์โหลดไม่ครบ โปรดดาวน์โหลดอีกครั้งที่ การตั้งค่า > ส่วนประกอบที่ต้องติดตั้ง > โมเดลในเครื่อง",
   "mcp.skills.dynamic": "ยังไม่รองรับทักษะ MCP แบบไดนามิก เนื่องจากไม่สามารถตรวจสอบไฟล์กับรายการไฟล์คงที่ได้",
   "notification.action_required.agent": "เอเจนต์ต้องการข้อมูลจากคุณ",
   "notification.action_required.assistant": "ผู้ช่วยต้องการข้อมูลจากคุณ",

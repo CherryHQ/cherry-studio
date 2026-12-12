@@ -173,6 +173,12 @@ export function buildPathRegistry() {
     'feature.asr.qwen3': path.join(appUserDataRuntime, 'models', 'qwen3-asr-1.7b-8bit'),
     'feature.asr.funasr': path.join(appUserDataRuntime, 'models', 'funasr-nano'),
     'feature.mlx.binary': path.join(appUserDataToolchain, 'mlx-node'),
+
+    // llama.cpp prebuilt binaries for node-llama-cpp, downloaded on demand.
+    'feature.llama_cpp.binary': path.join(appUserDataToolchain, 'node-llama-cpp'),
+    // Local chat model weights (GGUF), downloaded on demand.
+    'feature.llm.qwen3_5_4b': path.join(appUserDataRuntime, 'models', 'qwen3.5-4b-q4_k_m'),
+    'feature.llm.qwen3_5_9b': path.join(appUserDataRuntime, 'models', 'qwen3.5-9b-q4_k_m'),
     'feature.tts.qwen3': path.join(appUserDataRuntime, 'models', 'qwen3-tts-0.6b-customvoice-8bit'),
     'feature.tts.kokoro': path.join(appUserDataRuntime, 'models', 'kokoro-multi-lang-v1.1'),
 

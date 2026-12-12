@@ -281,6 +281,7 @@
   "local_agent.runtime_required": "É necessário {{runtime}} {{version}} ou posterior.",
   "local_agent.scheduled_output_limit": "O agente ACP atingiu o limite de saída ou de pedidos antes de concluir a tarefa agendada.",
   "local_agent.scheduled_refusal": "O agente ACP recusou-se a concluir a tarefa agendada.",
+  "local_model.errors.chat_not_downloaded": "Este modelo local não foi totalmente transferido. Transfira-o novamente em Configurações > Dependências do Ambiente > Modelos Locais.",
   "mcp.skills.dynamic": "As competências MCP dinâmicas não são suportadas porque os seus ficheiros não podem ser verificados com um manifesto fixo.",
   "notification.action_required.agent": "O agente precisa da sua intervenção",
   "notification.action_required.assistant": "O assistente precisa da sua intervenção",
