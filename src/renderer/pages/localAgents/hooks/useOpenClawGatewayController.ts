@@ -136,7 +136,7 @@ export function useOpenClawGatewayController({
     } finally {
       setLaunching(false)
     }
-  }, [currentProviderConfig, enabledProvider, gatewayPort, setCurrentProvider, upsertProviderConfig])
+  }, [currentProviderConfig, enabledProvider, gatewayPort, setCurrentProvider, setStartupError, upsertProviderConfig])
 
   const handleCopyStartupError = useCallback(async () => {
     if (!startupError) return
@@ -164,7 +164,7 @@ export function useOpenClawGatewayController({
     }
   }, [openClawVersion, startupError, t])
 
-  const handleDismissStartupError = useCallback(() => setStartupError(null), [])
+  const handleDismissStartupError = useCallback(() => setStartupError(null), [setStartupError])
 
   const handleStop = useCallback(async () => {
     try {
@@ -206,7 +206,7 @@ export function useOpenClawGatewayController({
     } finally {
       setLaunching(false)
     }
-  }, [gatewayPort, openDashboard])
+  }, [gatewayPort, openDashboard, setStartupError])
 
   return {
     canStop: !!owned,
