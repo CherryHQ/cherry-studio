@@ -838,3 +838,24 @@ describe('tool-schema validation mentioning MCP tool ids (#26754)', () => {
     expect(classifyErrorCategory({ text })).toBe('unknown')
   })
 })
+
+describe('agent-session busy rejections (#26463)', () => {
+  it.each([
+    'Invalid request: another turn is already in progress',
+    'RequestError code -32600 (Invalid request: another turn is already in progress) data.code = turn.agent_busy',
+    '{"code":"turn.agent_busy","message":"another turn is already in progress"}',
+    'Codex session is unavailable or busy',
+    'The session is still busy. Wait for the current work to finish, then try again.',
+    'This conversation is still generating. Wait for it to finish and try again.'
+  ])('classifies busy without a structured status: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('busy')
+  })
+
+  it('wins over the generic stream bucket', () => {
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid request: another turn is already in progress\nstream interrupted'
+      })
+    ).toBe('busy')
+  })
+})

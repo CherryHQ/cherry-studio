@@ -316,6 +316,16 @@ export function useAgentChatRuntimeState({
   })
   const latestUiMessagesRef = useRef(uiMessages)
   latestUiMessagesRef.current = uiMessages
+  // Exact failed inputs keyed by recovery toast id. Retry resubmits the stored
+  // payload so a stale history (or duplicate text with different attachments)
+  // can never redirect Retry to an older row.
+  const failedInputsRef = useRef(new Map<string, AgentTurnInput>())
+  // Authoritative persisted skeletons delivered by admission acknowledgements,
+  // keyed by message id. A busy terminal event carries the persisted user row id
+  // (`parentId`), but that row may not have reached renderer history yet when the
+  // post-admission refresh is slow or fails. Resolving Retry from the ack instead
+  // of failing keeps the busy recovery available (#26463).
+  const ackReservedRef = useRef(new Map<string, CherryUIMessage>())
 
   useLayoutEffect(() => {
     if (!sessionMessagesEnabled || reservedMessages.length === 0) return
@@ -348,13 +358,67 @@ export function useAgentChatRuntimeState({
     buildStreamRequest,
     onAccepted: async (ack, input) => {
       errorToastsRef.current?.track(ack.activeExecutions, ack.reservedMessages)
-      if (input.editTarget || input.options?.body?.resendUnsentMessageId) await revalidate()
-      else if (ack.reservedMessages?.length) await refreshReservedMessages(ack.reservedMessages.map(({ id }) => id))
+      // Cache the authoritative persisted skeletons before the history refresh:
+      // a slow or failed refresh must not leave a later busy Retry without the
+      // exact persisted input it needs.
+      if (ack.reservedMessages?.length) {
+        for (const reserved of ack.reservedMessages) {
+          if (reserved?.id) ackReservedRef.current.set(reserved.id, reserved)
+        }
+        while (ackReservedRef.current.size > 50) {
+          const oldest = ackReservedRef.current.keys().next().value
+          if (!oldest) break
+          ackReservedRef.current.delete(oldest)
+        }
+      }
+      // Post-admission refresh only converges local caches. A refresh failure must
+      // not masquerade as a submit failure: the turn is already admitted, and
+      // routing it through submit recovery would offer Retry for an input Main
+      // already accepted (risking a duplicate user row on resubmit).
+      try {
+        if (input.editTarget || input.options?.body?.resendUnsentMessageId) await revalidate()
+        else if (ack.reservedMessages?.length) await refreshReservedMessages(ack.reservedMessages.map(({ id }) => id))
+      } catch (error) {
+        logger.warn('Could not refresh session history after an accepted turn', { error })
+      }
     },
-    onError: (error, input) =>
-      input.editTarget
-        ? reportEditError(error, input.editTarget.messageId)
-        : errorToastsRef.current?.report(error, modelId),
+    onError: (error, input) => {
+      if (input.editTarget) {
+        reportEditError(error, input.editTarget.messageId)
+        return
+      }
+      // Busy rejections need `message.metadata.parentId` for the Retry guard.
+      // The turn controller only hands us the failed input, so anchor the toast
+      // to the latest matching user row when the text positively identifies it.
+      // A file-only send (empty text) never guesses: it keeps a retry backed by
+      // the exact stored payload instead of risking a wrong row. Retry itself
+      // resubmits the stored input, so stale history cannot redirect it.
+      const users = latestUiMessagesRef.current.filter((item) => item.role === 'user')
+      const inputText = (input.text ?? '').trim()
+      const match = inputText
+        ? [...users].reverse().find((item) => {
+            const itemText = (item.parts ?? [])
+              .filter((part) => part.type === 'text')
+              .map((part) => (part as { text?: unknown }).text)
+              .join('\n')
+              .trim()
+            return itemText === inputText
+          })
+        : undefined
+      const recoveryId = `busy-retry:${match?.id ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`}`
+      failedInputsRef.current.set(recoveryId, input)
+      if (failedInputsRef.current.size > 20) {
+        const oldest = failedInputsRef.current.keys().next().value
+        if (oldest) failedInputsRef.current.delete(oldest)
+      }
+      const recoveryMessage = {
+        id: recoveryId,
+        role: 'assistant',
+        parts: [],
+        metadata: { parentId: match?.id ?? recoveryId }
+      } as unknown as CherryUIMessage
+      void errorToastsRef.current?.report(error, modelId, recoveryMessage)
+    },
     openStream: async (request, input) => {
       if (!input.editTarget || request.trigger !== 'submit-message') return ipcApi.request('ai.stream.open', request)
       return ipcApi.request('ai.agent.session.edit_resend', {
@@ -609,7 +673,61 @@ export function useAgentChatRuntimeState({
 
   const providerQuotaExhausted = useMemo(() => endsWithProviderQuotaError(displayMessages), [displayMessages])
 
+  // Busy rejections (`turn.agent_busy`) surface with a Retry action. Retry
+  // resubmits the exact failed payload captured at failure time so attachments
+  // survive and stale history (or duplicate text) cannot redirect it (#26463).
+  const retryFailedAgentMessage = useCallback(
+    async (message: CherryUIMessage, _modelId: UniqueModelId): Promise<void> => {
+      void _modelId
+      const stored = failedInputsRef.current.get(message.id)
+      const storedParts = stored ? getAgentTurnParts(stored) : undefined
+      const storedText = (stored?.text ?? '').trim()
+      if (stored && storedParts && storedParts.length > 0) {
+        const hasNonText = storedParts.some((part) => part.type !== 'text')
+        if (storedText || hasNonText) {
+          const accepted = await send({
+            text: storedText,
+            options: {
+              ...stored.options,
+              body: { ...stored.options?.body, userMessageParts: storedParts } as unknown as AgentSendOptions['body']
+            }
+          })
+          if (!accepted) throw new Error('Retry was not accepted: session still busy')
+          // Keep the exact payload cached until Main admits the retry: a blocked
+          // retry (`send` returns false without `onError`, e.g. write quiesce) or a
+          // still-busy one must leave the stored input in place so the next click
+          // resubmits the same parts instead of falling back to an approximate row.
+          failedInputsRef.current.delete(message.id)
+          return
+        }
+      }
+      const parentId = message.metadata?.parentId
+      const userMessage = parentId ? latestUiMessagesRef.current.find((item) => item.id === parentId) : undefined
+      // The terminal busy event anchors Retry to the persisted user row id, but the
+      // row may not have reached renderer history yet. Fall back to the exact
+      // persisted skeleton from the admission acknowledgement (#26463).
+      const reservedMessage = !userMessage && parentId ? ackReservedRef.current.get(parentId) : undefined
+      const sourceMessage = userMessage ?? reservedMessage
+      if (!sourceMessage) throw new Error('Original message not found for retry')
+      const parts = sourceMessage.parts ?? []
+      const text = parts
+        .filter((part) => part.type === 'text' && typeof (part as { text?: unknown }).text === 'string')
+        .map((part) => (part as { text: string }).text)
+        .join('\n')
+        .trim()
+      const hasNonTextPart = parts.some((part) => part.type !== 'text')
+      if (parts.length === 0 || (!text && !hasNonTextPart)) throw new Error('Original message not found for retry')
+      const accepted = await send({
+        text,
+        options: { body: { userMessageParts: parts } as unknown as AgentSendOptions['body'] }
+      })
+      if (!accepted) throw new Error('Retry was not accepted: session still busy')
+    },
+    [send]
+  )
+
   const errorToasts = useConversationErrorToasts(streamTopicId, {
+    retry: retryFailedAgentMessage,
     trimContext: canCompact
       ? async () => {
           if (isPending || editBusy) return false
