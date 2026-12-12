@@ -348,6 +348,9 @@ const McpServersList: FC = () => {
         <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
           {filteredMcpServers.length > 0 ? (
             <Sortable
+              className={
+                '[&>[data-index]:focus-visible]:inset-ring-2 [&>[data-index]:focus-visible]:inset-ring-ring'
+              }
               items={filteredMcpServers}
               itemKey="id"
               onSortEnd={onSortEnd}
@@ -359,6 +362,7 @@ const McpServersList: FC = () => {
               restrictions={{ scrollableAncestor: true }}
               useDragOverlay
               showGhost
+              renderSeparator={() => <SettingDivider className={settingsFlatDividerClassName} />}
               renderItem={(server) => (
                 <McpServerCard server={server} onEdit={() => navigate({ to: `/settings/mcp/settings/${server.id}` })} />
               )}

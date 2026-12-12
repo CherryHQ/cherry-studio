@@ -319,23 +319,21 @@ export function PromptSettings() {
                 dragHandle
                 gap={0}
                 restrictions={{ scrollableAncestor: true }}
+                renderSeparator={() => <SettingDivider className={settingsFlatDividerClassName} />}
                 renderItem={(prompt, _index, state) => (
-                  <div>
-                    <PromptRow
-                      prompt={prompt}
-                      bindings={bindingsByPrompt.get(prompt.id) ?? []}
-                      bindingsError={bindingsError}
-                      dragHandleProps={state.dragHandleProps}
-                      isLoadingBindings={isLoadingAllBindings}
-                      isLoadingTargets={isLoadingAssistants || isLoadingAgents}
-                      onEdit={() => setPromptDialog({ prompt })}
-                      onDelete={() => setDeleteTarget(prompt)}
-                      onRetry={handleRetryBindingData}
-                      targets={targetOptions}
-                      targetsError={assistantsError ?? agentsError}
-                    />
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                  </div>
+                  <PromptRow
+                    prompt={prompt}
+                    bindings={bindingsByPrompt.get(prompt.id) ?? []}
+                    bindingsError={bindingsError}
+                    dragHandleProps={state.dragHandleProps}
+                    isLoadingBindings={isLoadingAllBindings}
+                    isLoadingTargets={isLoadingAssistants || isLoadingAgents}
+                    onEdit={() => setPromptDialog({ prompt })}
+                    onDelete={() => setDeleteTarget(prompt)}
+                    onRetry={handleRetryBindingData}
+                    targets={targetOptions}
+                    targetsError={assistantsError ?? agentsError}
+                  />
                 )}
               />
             </SettingGroup>

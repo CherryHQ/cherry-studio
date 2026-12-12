@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { KeyboardSensor, PointerSensor, useDragDropManager } from '@dnd-kit/react'
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -515,6 +515,38 @@ describe('Sortable', () => {
   })
 
   describe('rendering', () => {
+    it('keeps separators between rows outside both drag copies and the drag activator', async () => {
+      const onDragStateChange = vi.fn()
+      const { container } = render(
+        <ReorderableList
+          items={items}
+          getId={(item) => item.id}
+          onReorder={() => {}}
+          onDragStateChange={onDragStateChange}
+          renderItem={renderRow}
+          renderSeparator={() => <hr />}
+        />
+      )
+
+      const row = screen.getByTestId('row-a')
+      await pressAndMove(row)
+      await waitFor(() => expect(screen.getAllByTestId('row-a')).toHaveLength(2))
+
+      const source = row.closest<HTMLElement>('[data-index]')!
+      expect(row.parentElement).toHaveStyle({ opacity: '0.25' })
+      expect(within(source).queryByRole('separator')).not.toBeInTheDocument()
+      const separators = within(container).getAllByRole('separator')
+      expect(separators).toHaveLength(2)
+      // Any separator in the portaled overlay would be outside the list container.
+      expect(screen.getAllByRole('separator')).toEqual(separators)
+      await stopDrag(true)
+      onDragStateChange.mockClear()
+
+      await pressAndMove(separators[0])
+      pointer(document, 'pointerup')
+      expect(onDragStateChange).not.toHaveBeenCalled()
+    })
+
     it('marks only the overlay copy with overlay:true while dragging', async () => {
       const states: Array<{ dragging: boolean; overlay: boolean }> = []
       render(
