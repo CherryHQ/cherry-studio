@@ -182,6 +182,26 @@ describe('resolveMediaExecutionConfig', () => {
     expect(config.asr).toEqual({ modelId: APPLE_ASR_MODEL_ID, language: 'en-US' })
   })
 
+  it('leaves vision unavailable when the saved Vision Model provider is disabled', async () => {
+    state.preferences.set('feature.file_processing.default_video_vision_model', 'openai::gpt-4o')
+    vi.mocked(modelService.getByKey).mockReturnValue({
+      id: 'openai::gpt-4o',
+      providerId: 'openai',
+      apiModelId: 'gpt-4o',
+      name: 'GPT-4o',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as never)
+    vi.mocked(providerService.getByProviderId).mockReturnValue({ id: 'openai', isEnabled: false } as never)
+    state.resolveEffectiveEndpoint.mockReturnValue({ endpointType: 'openai-chat-completions', baseUrl: 'https://x' })
+
+    const config = await resolveMediaExecutionConfig()
+
+    expect(config.vision).toBeNull()
+  })
+
   it('resolves the vision credential only on first use and refreshes pricing per invocation', async () => {
     state.preferences.set('feature.file_processing.default_video_vision_model', 'openai::gpt-4o')
     vi.mocked(modelService.getByKey).mockReturnValue({
@@ -224,6 +244,7 @@ describe('resolveMediaExecutionConfig', () => {
     const provider = {
       id: 'openai',
       name: 'OpenAI',
+      isEnabled: true,
       reportsActualCost: true,
       reportedCostCurrency: 'USD',
       settings: { billing }

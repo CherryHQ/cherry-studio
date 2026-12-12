@@ -120,7 +120,8 @@ function resolveVisionExecutionConfig(): MediaVisionExecutionConfig | null {
     const { providerId, modelId } = parseUniqueModelId(parsed.data)
     const model = modelService.getByKey(providerId, modelId)
     const provider = providerService.getByProviderId(providerId)
-    if (!isVideoVisionSelectableModel(model, provider)) return null
+    // Default Models lists enabled providers only, so a disabled one must not receive frames either.
+    if (!provider.isEnabled || !isVideoVisionSelectableModel(model, provider)) return null
     const endpoint = resolveEffectiveEndpoint(provider, model)
     const createServing = async (): Promise<MediaVisionServing> => {
       const { sdkConfig, credentialReceipt } = await resolveSdkConfig(provider, model, endpoint)
