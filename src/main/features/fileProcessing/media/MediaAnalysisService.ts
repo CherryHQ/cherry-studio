@@ -435,10 +435,12 @@ function assignSummaries(
 ): void {
   const parsed = new Map<number, string>()
   for (const line of text.split('\n')) {
-    const match = /^[\s*_>#-]*FRAME_(\d+)[\s*_]*:[\s*_]*(.+?)\s*$/i.exec(line)
-    // Label emphasis such as `**FRAME_0:**` leaves only markup; that is no description.
-    const summary = match?.[2]?.replace(/^[\s*_]+|[\s*_]+$/g, '')
-    if (match && summary && /[\p{L}\p{N}]/u.test(summary)) parsed.set(Number(match[1]), summary)
+    const match = /^[\s>#-]*([*_]*)\s*FRAME_(\d+)[\s*_]*:[\s*_]*(.+?)\s*$/i.exec(line)
+    if (!match) continue
+    // Only label markup is dropped: emphasis opened before the label may close the line, the rest stays verbatim.
+    const [, emphasis, timestampMs, text] = match
+    const summary = emphasis && text.endsWith(emphasis) ? text.slice(0, -emphasis.length).trimEnd() : text
+    if (/[\p{L}\p{N}]/u.test(summary)) parsed.set(Number(timestampMs), summary)
   }
   // A reply that names none of its frames was not understood; leave them for a retry.
   if (!batch.some((frame) => parsed.has(frame.timestampMs))) return

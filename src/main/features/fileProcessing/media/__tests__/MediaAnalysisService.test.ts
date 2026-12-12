@@ -1066,6 +1066,25 @@ describe('MediaAnalysisService', () => {
       expect(analysis.warnings).not.toContain('vision_failed')
     })
 
+    it('keeps markup characters that belong to a frame description', async () => {
+      runtime.config = {
+        ...runtime.config,
+        budget: { maxFrames: 2, targetIntervalMs: 1_000, maxEdgePx: 640, jpegQuality: 70 }
+      }
+      runtime.generateText.mockImplementation(async () => ({
+        text: requestedFrames(0)
+          .map((frame) => `${frame}: The displayed glob is build_*`)
+          .join('\n')
+      }))
+
+      const analysis = await service.analyze(file)
+
+      expect(analysis.visuals?.map((frame) => frame.summary)).toEqual([
+        'The displayed glob is build_*',
+        'The displayed glob is build_*'
+      ])
+    })
+
     it('asks again when a reply names none of its frames', async () => {
       const answer = async () => ({
         text: requestedFrames(runtime.generateText.mock.calls.length - 1)
