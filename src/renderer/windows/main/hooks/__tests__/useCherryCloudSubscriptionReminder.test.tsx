@@ -3,7 +3,6 @@ import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { preferenceService } from '@data/PreferenceService'
 import { toast } from '@renderer/services/toast'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type {
@@ -97,7 +96,6 @@ beforeEach(() => {
   status = signedIn('account-1')
   plans = unpaid()
   defaultModelId = null
-  ;(preferenceService as unknown as { _resetMockState: () => void })._resetMockState()
   vi.mocked(window.api.ipcApi.on).mockImplementation((event, listener) => {
     if (event === 'cherry_cloud.account_changed') listeners.add(listener)
     return () => {
@@ -191,53 +189,35 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await act(async () => Promise.resolve())
     expect(toast.success).not.toHaveBeenCalled()
   })
-  it('moves defaults left on Cherry models to the catalog default when a plan becomes active', async () => {
-    await preferenceService.setMultiple({
-      'chat.default_model_id': null,
-      'feature.quick_assistant.model_id': 'cherryai::qwen',
-      'feature.translate.model_id': 'openai::gpt-4o'
-    })
-    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
-    await waitFor(() =>
-      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
-    )
-    await act(async () => Promise.resolve())
-    defaultModelId = 'cherryai-subscription::auto'
-    plans = paid('Plus')
-    await returnFromBrowser()
+  it.each([
+    [true, 1],
+    [false, 0]
+  ])(
+    'asks main to adopt the catalog default on activation and names it only when a default changed (%s)',
+    async (adopted, notices) => {
+      const fallback = request.getMockImplementation()!
+      request.mockImplementation(async (route, input) =>
+        route === 'cherry_cloud.default_model.adopt' ? { ok: true, data: adopted } : fallback(route, input)
+      )
+      renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+      await waitFor(() =>
+        expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+      )
+      await act(async () => Promise.resolve())
+      defaultModelId = 'cherryai-subscription::auto'
+      plans = paid('Plus')
+      await returnFromBrowser()
 
-    await waitFor(() =>
-      expect(preferenceService.setMultiple).toHaveBeenLastCalledWith({
-        'chat.default_model_id': 'cherryai-subscription::auto',
-        'feature.quick_assistant.model_id': 'cherryai-subscription::auto'
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
+      expect(request).toHaveBeenCalledWith('cherry_cloud.default_model.adopt', {
+        modelId: 'cherryai-subscription::auto'
       })
-    )
-    expect(await preferenceService.get('feature.translate.model_id')).toBe('openai::gpt-4o')
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('默认模型已切换为')))
-  })
-  it('fills an unset translate model and keeps an unset quick assistant model following the chat default', async () => {
-    await preferenceService.setMultiple({
-      'chat.default_model_id': 'cherryai::qwen',
-      'feature.quick_assistant.model_id': null,
-      'feature.translate.model_id': null
-    })
-    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
-    await waitFor(() =>
-      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
-    )
-    await act(async () => Promise.resolve())
-    defaultModelId = 'cherryai-subscription::auto'
-    plans = paid('Plus')
-    await returnFromBrowser()
-
-    await waitFor(() =>
-      expect(preferenceService.setMultiple).toHaveBeenLastCalledWith({
-        'chat.default_model_id': 'cherryai-subscription::auto',
-        'feature.translate.model_id': 'cherryai-subscription::auto'
-      })
-    )
-    expect(await preferenceService.get('feature.quick_assistant.model_id')).toBeNull()
-  })
+      await act(async () => Promise.resolve())
+      expect(
+        vi.mocked(toast.info).mock.calls.filter(([text]) => String(text).includes('默认模型已切换为'))
+      ).toHaveLength(notices)
+    }
+  )
   it('leaves defaults alone when the account was already paid at sign-in', async () => {
     defaultModelId = 'cherryai-subscription::auto'
     plans = paid('Plus')
@@ -247,7 +227,7 @@ describe('useCherryCloudSubscriptionReminder', () => {
     )
     await returnFromBrowser()
     await act(async () => Promise.resolve())
-    expect(preferenceService.setMultiple).not.toHaveBeenCalled()
+    expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.default_model.adopt')).toBe(false)
     expect(toast.info).not.toHaveBeenCalled()
   })
 })

@@ -217,7 +217,12 @@ export const cherryCloudRequestSchemas = {
   }),
   'cherry_cloud.public_plans.get': defineRoute({ input: z.void(), output: cherryCloudPublicPlanCatalogSchema }),
   'cherry_cloud.amd_status.get': defineRoute({ input: z.void(), output: cherryCloudAmdStatusSchema.nullable() }),
-  'cherry_cloud.notifications.active.get': defineRoute({ input: z.void(), output: z.boolean() })
+  'cherry_cloud.notifications.active.get': defineRoute({ input: z.void(), output: z.boolean() }),
+  /** Moves defaults still on Cherry-provided models to the catalog default; resolves whether any changed. */
+  'cherry_cloud.default_model.adopt': defineRoute({
+    input: z.strictObject({ modelId: UniqueModelIdSchema }),
+    output: z.boolean()
+  })
 }
 
 export type CherryCloudEventSchemas = {
