@@ -14,6 +14,7 @@ vi.mock('@main/data/services/utils/registryDataPaths', () => ({
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
 import type * as ProviderRegistryModule from '@main/data/services/ProviderRegistryService'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { isNonChatModel } from '@shared/utils/model'
 
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
@@ -1125,6 +1126,100 @@ describe('listModels — openRouterFetcher image models', () => {
     const { models } = await listModels(provider)
 
     expect(models.map((model) => model.apiModelId)).toEqual(['anthropic/claude-sonnet-4'])
+  })
+
+  const openRouterModelsApiUrls = {
+    default: 'https://openrouter.ai/api/v1/models',
+    embedding: 'https://openrouter.ai/api/v1/embeddings/models',
+    image: 'https://openrouter.ai/api/v1/images/models',
+    reranker: 'https://openrouter.ai/api/v1/models?output_modalities=rerank'
+  }
+
+  it('filters decision-only models from an OpenRouter preset instance using a custom URL', async () => {
+    const provider = makeProvider({
+      id: '550e8400-e29b-41d4-a716-446655440000',
+      presetProviderId: 'openrouter',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'http://127.0.0.1:43210/v1',
+          modelsApiUrls: openRouterModelsApiUrls
+        }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'typesafe/jev-router' },
+          { id: 'typesafe/jev-1.13' },
+          { id: '~typesafe/jev-latest' },
+          { id: 'TYPESAFE/JEV-1.13' },
+          { id: '~TYPESAFE/JEV-LATEST' },
+          { id: 'typesafe/jev-text-chat' }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(aiSdkGetFromApiMock.mock.calls.map(([call]) => call.url)).toEqual(['http://127.0.0.1:43210/v1/models'])
+    expect(models.map((model) => model.apiModelId)).toEqual(['typesafe/jev-router', 'typesafe/jev-text-chat'])
+    expect(models.every((model) => model.providerId === provider.id)).toBe(true)
+    expect(models.every((model) => !isNonChatModel(makeModel(model)))).toBe(true)
+  })
+
+  it('filters decision-only models from a single catalog for an OpenRouter preset instance using the official URL', async () => {
+    const provider = makeProvider({
+      id: '550e8400-e29b-41d4-a716-446655440001',
+      presetProviderId: 'openrouter',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://openrouter.ai/api/v1/',
+          modelsApiUrls: openRouterModelsApiUrls
+        }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'typesafe/jev-router' },
+          { id: 'typesafe/jev-1.13' },
+          { id: '~typesafe/jev-latest' },
+          { id: 'anthropic/claude-sonnet-4' }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(aiSdkGetFromApiMock.mock.calls.map(([call]) => call.url)).toEqual(['https://openrouter.ai/api/v1/models'])
+    expect(models.map((model) => model.apiModelId)).toEqual(['typesafe/jev-router', 'anthropic/claude-sonnet-4'])
+    expect(models.every((model) => !isNonChatModel(makeModel(model)))).toBe(true)
+  })
+
+  it('preserves all Jev models for a custom provider without the OpenRouter preset', async () => {
+    const provider = makeProvider({
+      id: '550e8400-e29b-41d4-a716-446655440002',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://127.0.0.1:43210/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [{ id: 'typesafe/jev-router' }, { id: 'typesafe/jev-1.13' }, { id: '~typesafe/jev-latest' }]
+      }
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(aiSdkGetFromApiMock.mock.calls.map(([call]) => call.url)).toEqual(['http://127.0.0.1:43210/v1/models'])
+    expect(models.map((model) => model.apiModelId)).toEqual([
+      'typesafe/jev-router',
+      'typesafe/jev-1.13',
+      '~typesafe/jev-latest'
+    ])
   })
 
   it('unions the rerank catalog and marks rerank-only models', async () => {
