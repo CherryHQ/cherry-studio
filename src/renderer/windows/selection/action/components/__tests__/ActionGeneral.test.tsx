@@ -66,13 +66,13 @@ vi.mock('@data/hooks/usePreference', () => ({
   }
 }))
 
-vi.mock('@renderer/hooks/useAssistant', () => ({
-  useAssistant: (id: string) => {
-    if (!id) return { assistant: undefined, isLoading: false }
+vi.mock('@renderer/hooks/agent/useAgent', () => ({
+  useAgent: (id: string | null) => {
+    if (!id) return { agent: undefined, isLoading: false }
     if (id === state.quickAssistantId) {
-      return { assistant: state.fallbackAssistant, isLoading: state.isFallbackLoading }
+      return { agent: state.fallbackAssistant, isLoading: state.isFallbackLoading }
     }
-    return { assistant: state.assistant, isLoading: state.isChosenLoading }
+    return { agent: state.assistant, isLoading: state.isChosenLoading }
   }
 }))
 

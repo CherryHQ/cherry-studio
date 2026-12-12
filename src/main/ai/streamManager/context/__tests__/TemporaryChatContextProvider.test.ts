@@ -22,6 +22,11 @@ vi.mock('@main/data/services/TemporaryChatService', () => ({
   }
 }))
 
+const getAgentMock = vi.fn()
+vi.mock('@data/services/AgentService', () => ({
+  agentService: { getAgent: getAgentMock }
+}))
+
 const getAssistantByIdMock = vi.fn()
 vi.mock('@data/services/AssistantService', () => ({
   assistantDataService: { getById: getAssistantByIdMock }
@@ -68,6 +73,8 @@ describe('TemporaryChatContextProvider', () => {
     listMessagesMock.mockReset()
     retainAvatarMock.mockReset()
     getAssistantByIdMock.mockReset()
+    getAgentMock.mockReset()
+    getAgentMock.mockReturnValue(null)
     getByKeyMock.mockReset()
     MockMainPreferenceServiceUtils.resetMocks()
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', 'openai::gpt-4o')
@@ -360,5 +367,107 @@ describe('TemporaryChatContextProvider', () => {
       hasLiveStream: false
     })
     expect(assistantPrepared.models[0].request.runtime).toBeUndefined()
+  })
+
+  it('resolves unified agents ahead of legacy assistants, wiring snapshot, context window, and ephemeral-pi-durable', async () => {
+    const fileId = '019606a0-0000-7000-8000-00000000aa99'
+    getTopicMock.mockReturnValue({ id: '1', assistantId: 'agent-1' })
+    getAgentMock.mockReturnValue({
+      id: 'agent-1',
+      name: 'Unified Writer',
+      type: 'pi-durable',
+      model: 'openai::gpt-4o',
+      instructions: 'Be concise.',
+      mcps: [],
+      knowledgeBaseIds: [],
+      avatarFileId: fileId,
+      configuration: {
+        avatar: '✍️',
+        enable_temperature: true,
+        temperature: 0.4,
+        enable_max_tokens: true,
+        max_tokens: 512,
+        reasoning_effort: 'low',
+        service_tier: 'flex',
+        reasoning_summary: 'auto',
+        language: 'French',
+        context_settings: { maxMessages: 6 }
+      }
+    })
+
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+
+    expect(getAssistantByIdMock).not.toHaveBeenCalled()
+    expect(retainAvatarMock).toHaveBeenCalledWith('1', fileId)
+    expect(listMessagesMock).toHaveBeenCalledWith('1', 6)
+    expect(prepared.models[0].modelId).toBe('openai::gpt-4o')
+    expect(prepared.models[0].request).toMatchObject({
+      assistantId: 'agent-1',
+      reasoningEffort: 'low',
+      serviceTier: 'flex',
+      runtime: {
+        kind: 'ephemeral-pi-durable',
+        instructions: 'Be concise.',
+        temperature: 0.4,
+        maxOutputTokens: 512,
+        reasoningSummary: 'auto',
+        effectiveLanguage: 'French'
+      }
+    })
+    const persist = prepared.listeners[1] as InstanceType<typeof PersistenceListener>
+    expect(persist.backendKind).toBe('temp')
+  })
+
+  it('falls back to chat.default_model_id when a unified agent has model: null', async () => {
+    getTopicMock.mockReturnValue({ id: '1', assistantId: 'agent-no-model' })
+    getAgentMock.mockReturnValue({
+      id: 'agent-no-model',
+      name: 'Defaulted Agent',
+      type: 'pi-durable',
+      model: null,
+      mcps: [],
+      knowledgeBaseIds: []
+    })
+
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+
+    expect(prepared.models[0].modelId).toBe('openai::gpt-4o')
+    expect(prepared.models[0].request.runtime).toMatchObject({ kind: 'ephemeral-pi-durable' })
+  })
+
+  it('disables ephemeral-pi-durable and forwards mcpToolIds, knowledgeBaseIds, and callOverrides when an agent has tools/KB/mcp_mode=auto', async () => {
+    getTopicMock.mockReturnValue({ id: '1', assistantId: 'agent-tooled' })
+    getAgentMock.mockReturnValue({
+      id: 'agent-tooled',
+      name: 'Tooled Agent',
+      type: 'pi-durable',
+      model: 'openai::gpt-4o',
+      mcps: ['mcp-1'],
+      knowledgeBaseIds: ['kb-agent-1'],
+      configuration: {
+        mcp_mode: 'auto',
+        enable_temperature: true,
+        temperature: 0.2,
+        enable_top_p: true,
+        top_p: 0.9,
+        reasoning_summary: 'detailed'
+      }
+    })
+
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+
+    expect(prepared.models[0].request.runtime).toBeUndefined()
+    expect(prepared.models[0].request.mcpToolIds).toEqual(['mcp-1'])
+    expect(prepared.models[0].request.knowledgeBaseIds).toEqual(['kb-agent-1'])
+    expect(prepared.models[0].request.callOverrides).toEqual({
+      temperature: 0.2,
+      topP: 0.9
+    })
   })
 })

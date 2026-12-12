@@ -7,7 +7,7 @@ import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import CopyButton from '@renderer/components/CopyButton'
-import { useAssistant } from '@renderer/hooks/useAssistant'
+import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useStreamCommands } from '@renderer/hooks/useStreamCommands'
 import { useTemporaryTopic } from '@renderer/hooks/useTemporaryTopic'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
@@ -47,10 +47,10 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
   const [quickAssistantId] = usePreference('feature.quick_assistant.assistant_id')
   const assistantId =
     !action.isBuiltIn && action.runner === SELECTION_ACTION_RUNNER.ASSISTANT ? action.assistantId : undefined
-  const { assistant: chosenAssistant, isLoading: isChosenLoading } = useAssistant(assistantId ?? '')
+  const { agent: chosenAssistant, isLoading: isChosenLoading } = useAgent(assistantId ?? null)
   const shouldUseFallback = action.isBuiltIn && !!quickAssistantId
-  const { assistant: fallbackAssistant, isLoading: isFallbackLoading } = useAssistant(
-    shouldUseFallback ? quickAssistantId : ''
+  const { agent: fallbackAssistant, isLoading: isFallbackLoading } = useAgent(
+    shouldUseFallback ? quickAssistantId : null
   )
   const chosenAssistantId = chosenAssistant?.id ?? fallbackAssistant?.id
   const waitingForConfiguredAssistant =

@@ -22,6 +22,8 @@ type TestModel = {
 
 const state = vi.hoisted(() => ({
   quickAssistantId: '',
+  agent: undefined as { id: string; name: string; model: string | null } | undefined,
+  agentModel: undefined as TestModel | undefined,
   defaultModel: {
     id: 'cherryai::qwen',
     modelId: 'qwen',
@@ -42,6 +44,7 @@ const state = vi.hoisted(() => ({
   listSend: undefined as ((text: string) => Promise<boolean>) | undefined,
   stopChat: vi.fn(),
   resetTemporaryTopic: vi.fn(),
+  temporaryTopicOptions: [] as Array<{ enabled?: boolean; assistantId?: string }>,
   temporaryTopicId: 'temp-topic',
   bindVoiceTarget: vi.fn(),
   unbindVoiceTarget: vi.fn(),
@@ -94,20 +97,29 @@ vi.mock('@renderer/utils/platform', () => ({
   }
 }))
 
-vi.mock('@renderer/hooks/useAssistant', () => ({
-  useAssistant: () => ({ assistant: undefined, model: undefined })
+vi.mock('@renderer/hooks/agent/useAgent', () => ({
+  useAgent: (id: string | null) => ({
+    agent: id && state.agent?.id === id ? state.agent : undefined,
+    isLoading: false
+  })
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
-  useDefaultModel: () => ({ defaultModel: state.defaultModel, quickModel: state.quickModel })
+  useDefaultModel: () => ({ defaultModel: state.defaultModel, quickModel: state.quickModel }),
+  useModelById: (id: string | null | undefined) => ({
+    model: id && state.agentModel?.id === id ? state.agentModel : undefined
+  })
 }))
 
 vi.mock('@renderer/hooks/useTemporaryTopic', () => ({
-  useTemporaryTopic: () => ({
-    topicId: state.temporaryTopicId,
-    ready: Boolean(state.temporaryTopicId),
-    reset: state.resetTemporaryTopic
-  })
+  useTemporaryTopic: (options: { enabled?: boolean; assistantId?: string }) => {
+    state.temporaryTopicOptions.push(options)
+    return {
+      topicId: state.temporaryTopicId,
+      ready: Boolean(state.temporaryTopicId),
+      reset: state.resetTemporaryTopic
+    }
+  }
 }))
 
 vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
@@ -308,6 +320,9 @@ describe('finalizeReply', () => {
 describe('QuickAssistantView', () => {
   beforeEach(() => {
     state.quickAssistantId = ''
+    state.agent = undefined
+    state.agentModel = undefined
+    state.temporaryTopicOptions = []
     state.quickModel = {
       id: 'anthropic::claude-sonnet',
       modelId: 'claude-sonnet',
@@ -672,5 +687,21 @@ describe('QuickAssistantView', () => {
 
     expect(state.autoReadConsume).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Read result aloud' })).not.toBeInTheDocument()
+  })
+
+  it('resolves the configured agent in assistant mode and leases its temporary conversation', () => {
+    state.quickAssistantId = 'agent-1'
+    state.agent = { id: 'agent-1', name: 'Research Agent', model: 'anthropic::claude-sonnet' }
+    state.agentModel = state.quickModel
+    render(<QuickAssistantView draggable={false} />)
+
+    const input = screen.getByTestId('quick-input')
+    expect(input).toHaveAttribute('placeholder', 'Ask Research Agent')
+    expect(state.temporaryTopicOptions.at(-1)).toEqual({ enabled: true, assistantId: 'agent-1' })
+
+    fireEvent.change(input, { target: { value: 'hello agent' } })
+    fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+
+    expect(state.sendMessage).toHaveBeenCalledWith({ text: 'hello agent' }, undefined)
   })
 })
