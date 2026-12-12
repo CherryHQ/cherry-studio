@@ -12,6 +12,7 @@ import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, 
 import { withUserDenialFeedback } from '@shared/ai/toolDenialFeedback'
 
 import { isSignedGeminiWhitespace } from './geminiTextSignature'
+import { PRE_RETRIEVED_KB_TRANSPORT } from './knowledgeRetrieval'
 import { ALL_MEDIA, type MediaCapabilities, routeToolResultMedia, stripUnsupportedMedia } from './messageCapabilities'
 import { renderPersistedToolOutputs } from './persistedOutputRendering'
 
@@ -371,6 +372,13 @@ export async function toModelMessages(
   // blank-reasoning filter for other adapters, which can reject those blocks.
   const replayable = shaped.map((message) => {
     const parts = message.parts.filter((part) => {
+      if (
+        message.role === 'assistant' &&
+        part.type === 'tool-kb_search' &&
+        part.callProviderMetadata?.cherry?.transport === PRE_RETRIEVED_KB_TRANSPORT
+      ) {
+        return false
+      }
       if (message.role === 'assistant' && part.type === 'text') {
         return (
           part.text.trim().length > 0 ||
