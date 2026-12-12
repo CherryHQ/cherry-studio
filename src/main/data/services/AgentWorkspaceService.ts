@@ -12,8 +12,10 @@ import { jobScheduleTable } from '@data/db/schemas/job'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
+import { artifactService } from '@data/services/ArtifactService'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { applyMoves, insertWithOrderKey } from '@data/services/utils/orderKey'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -74,6 +76,7 @@ export class AgentWorkspaceService {
       )
       .run()
     if (result.changes !== 1) throw new Error('System workspace changed during relocation')
+    artifactService.rebaseWorkspaceArtifactsTx(tx, id, oldPath)
   }
 
   listStorageClaims(): { path: string; type: string }[] {
@@ -333,6 +336,7 @@ export class AgentWorkspaceService {
       .all()
     if (!row) throw DataApiErrorFactory.notFound('Workspace', id)
     pinService.purgeForEntityTx(tx, 'workspace', id)
+    pluginStorageService.purgeForEntityTx(tx, 'workspace', id)
   }
 
   /**

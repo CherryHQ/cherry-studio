@@ -1,9 +1,22 @@
-import type * as DndKitUtilities from '@dnd-kit/utilities'
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
+import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { type ReactNode, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type * as ReactI18next from 'react-i18next'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import type * as CherryStudioUi from '@cherrystudio/ui'
+
+await vi.hoisted(async () => {
+  const mockedUi = await import('@cherrystudio/ui')
+  const actual = await vi.importActual<typeof CherryStudioUi>('@cherrystudio/ui')
+
+  vi.doMock('@cherrystudio/ui', () => ({
+    ...mockedUi,
+    Tooltip: actual.Tooltip
+  }))
+})
 
 type VirtualizerOptionsMock = {
   count: number
@@ -29,14 +42,6 @@ const virtualMocks = vi.hoisted(() => ({
   scrollToIndex: vi.fn()
 }))
 
-const dndMocks = vi.hoisted(() => ({
-  droppableData: new Map<string, unknown>(),
-  onDragEnd: undefined as undefined | ((event: any) => void),
-  onDragOver: undefined as undefined | ((event: any) => void),
-  onDragStart: undefined as undefined | ((event: any) => void),
-  sortableData: new Map<string, unknown>()
-}))
-
 // Return i18n keys verbatim so assertions on component-rendered copy (e.g. the default error
 // fallback) are deterministic regardless of the ambient i18next language. Readable labels in this
 // file are supplied as props, not via t(), so this only affects internal t() calls.
@@ -50,72 +55,6 @@ vi.mock('@tanstack/react-virtual', () => ({
   defaultRangeExtractor: vi.fn((range) =>
     Array.from({ length: range.endIndex - range.startIndex + 1 }, (_, i) => range.startIndex + i)
   )
-}))
-
-vi.mock('@dnd-kit/core', () => {
-  const React = require('react')
-  return {
-    DndContext: ({
-      children,
-      onDragEnd,
-      onDragOver,
-      onDragStart
-    }: {
-      children: ReactNode
-      onDragEnd?: any
-      onDragOver?: any
-      onDragStart?: any
-    }) => {
-      dndMocks.onDragEnd = onDragEnd
-      dndMocks.onDragOver = onDragOver
-      dndMocks.onDragStart = onDragStart
-      return React.createElement('div', { 'data-testid': 'dnd-context' }, children)
-    },
-    DragOverlay: ({ children }: { children: ReactNode }) =>
-      React.createElement('div', { 'data-testid': 'drag-overlay' }, children),
-    KeyboardSensor: vi.fn(),
-    PointerSensor: vi.fn(),
-    useDroppable: ({ data, id }: { data: unknown; id: string }) => {
-      dndMocks.droppableData.set(id, data)
-      return { isOver: false, setNodeRef: vi.fn() }
-    },
-    useSensor: vi.fn((sensor, options) => ({ sensor, options })),
-    useSensors: vi.fn((...sensors) => sensors)
-  }
-})
-
-vi.mock('@dnd-kit/sortable', () => {
-  const React = require('react')
-  return {
-    SortableContext: ({ children }: { children: ReactNode }) =>
-      React.createElement('div', { 'data-testid': 'sortable-context' }, children),
-    sortableKeyboardCoordinates: vi.fn(),
-    useSortable: ({ data, id }: { data?: unknown; id: string }) => {
-      if (data) {
-        dndMocks.sortableData.set(id, data)
-      }
-
-      return {
-        attributes: { 'data-sortable-id': id },
-        listeners: {},
-        setActivatorNodeRef: vi.fn(),
-        setNodeRef: vi.fn(),
-        transform: null,
-        transition: undefined,
-        isDragging: false
-      }
-    },
-    verticalListSortingStrategy: vi.fn(() => null)
-  }
-})
-
-vi.mock('@dnd-kit/utilities', async (importOriginal) => ({
-  ...(await importOriginal<typeof DndKitUtilities>()),
-  CSS: {
-    Transform: {
-      toString: () => undefined
-    }
-  }
 }))
 
 import type * as Commands from '@renderer/components/command'
@@ -136,12 +75,9 @@ import {
 } from '../ResourceList'
 import type { ResourceListContextValue, ResourceListItemBase } from '../ResourceListContext'
 
+beforeAll(installDndDomStubs)
+
 afterEach(() => {
-  dndMocks.droppableData.clear()
-  dndMocks.onDragEnd = undefined
-  dndMocks.onDragOver = undefined
-  dndMocks.onDragStart = undefined
-  dndMocks.sortableData.clear()
   virtualMocks.scrollToIndex.mockClear()
   vi.useRealTimers()
 })
@@ -165,6 +101,80 @@ const ITEMS: TestItem[] = [
   { id: 'beta', name: 'Beta', kind: 'session', pinned: true, updatedAt: 3 },
   { id: 'gamma', name: 'Gamma', kind: 'topic', pinned: true, updatedAt: 2 }
 ]
+
+const CLIPPED_GROUP_PREFIX = 'qa_custom_group_prefix_0123456789abcdef0123456789abcdef0123456_'
+
+function withGroupLabelWidths(test: (scrollWidths: Map<string, number>, resize: () => void) => void) {
+  const ResizeObserverStub = globalThis.ResizeObserver
+  const measurements = new Set<() => void>()
+  const scrollWidths = new Map<string, number>()
+  const widthProperties = ['clientWidth', 'scrollWidth'] as const
+  const descriptors = widthProperties.map((name) => Object.getOwnPropertyDescriptor(HTMLElement.prototype, name))
+
+  globalThis.ResizeObserver = class extends ResizeObserverStub {
+    private measure: () => void
+
+    constructor(callback: ResizeObserverCallback) {
+      super(callback)
+      this.measure = () => callback([], this)
+    }
+
+    override observe(target: Element) {
+      if (target.matches('span') && scrollWidths.has(target.textContent ?? '')) measurements.add(this.measure)
+    }
+
+    override disconnect() {
+      measurements.delete(this.measure)
+    }
+  }
+
+  // The label span is replaced when it gains a tooltip, so both nodes need the same layout.
+  Object.defineProperties(HTMLElement.prototype, {
+    clientWidth: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.tagName === 'SPAN' && scrollWidths.has(this.textContent ?? '') ? 100 : 0
+      }
+    },
+    scrollWidth: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.tagName === 'SPAN' ? (scrollWidths.get(this.textContent ?? '') ?? 0) : 0
+      }
+    }
+  })
+
+  vi.useFakeTimers()
+  try {
+    test(scrollWidths, () => act(() => measurements.forEach((measure) => measure())))
+  } finally {
+    globalThis.ResizeObserver = ResizeObserverStub
+    widthProperties.forEach((name, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, name)
+    })
+    vi.useRealTimers()
+  }
+}
+
+function hoverGroupLabel(label: string, delay = 500) {
+  const trigger = screen.getByText(label, { selector: 'span' })
+  fireEvent.pointerMove(trigger, { pointerType: 'mouse' })
+  act(() => {
+    vi.advanceTimersByTime(delay)
+  })
+  return trigger
+}
+
+function leaveGroupLabel(trigger: Element) {
+  fireEvent.pointerLeave(trigger, { pointerType: 'mouse', relatedTarget: document.body })
+  // Moving outside the trigger and popup clears Radix's pointer grace area.
+  fireEvent.pointerMove(document.body, { pointerType: 'mouse', clientX: 300, clientY: 300 })
+  act(() => {
+    vi.advanceTimersByTime(150)
+  })
+}
 
 /**
  * On a header that switches away when clicked, the fold control is its own button beside the label,
@@ -196,21 +206,8 @@ function Inspector() {
   )
 }
 
-function sortableData(id: string) {
-  const data = dndMocks.sortableData.get(id)
-  if (!data) {
-    throw new Error(`Expected sortable data for ${id}`)
-  }
-  return { current: data }
-}
-
-function droppableData(id: string) {
-  const data = dndMocks.droppableData.get(id)
-  if (!data) {
-    throw new Error(`Expected droppable data for ${id}`)
-  }
-  return { current: data }
-}
+// A draggable row wrapper carries the drag-and-drop accessibility attributes.
+const draggableRowOf = (element: Element) => element.closest('[aria-roledescription]')
 
 type SectionedItem = ResourceListItemBase & { group: string; section: string }
 
@@ -245,18 +242,9 @@ function renderSectionedGroupDrag(sectionOnly = false) {
   return onReorder
 }
 
-function previewGroupDrag(activeId: string, overId: string) {
-  const event = {
-    active: {
-      data: sortableData(activeId),
-      id: activeId,
-      rect: { current: { initial: { height: 32, width: 180 }, translated: null } }
-    },
-    over: { data: sortableData(overId), id: overId }
-  }
-  act(() => dndMocks.onDragStart?.(event))
-  act(() => dndMocks.onDragOver?.(event))
-  return event
+async function previewGroupDrag(activeId: string, overId: string, side: 'before' | 'after') {
+  await startRowDrag(activeId)
+  await hoverRow(overId, side)
 }
 
 describe('ResourceList', () => {
@@ -426,6 +414,108 @@ describe('ResourceList', () => {
     await user.click(screen.getByRole('button', { name: 'Empty Assistant' }))
 
     expect(screen.queryByText('No conversations')).not.toBeInTheDocument()
+  })
+
+  it('reveals the full clipped group name on hover in toggle and non-collapsible headers', () => {
+    withGroupLabelWidths((scrollWidths, resize) => {
+      const labelA = `${CLIPPED_GROUP_PREFIX}A`
+      const labelB = `${CLIPPED_GROUP_PREFIX}B`
+      const edgeLabel = 'Edge Group'
+      const groupSeeds = [
+        { id: 'a', label: labelA },
+        { id: 'b', label: labelB },
+        { id: 'edge', label: edgeLabel }
+      ]
+      for (const { label } of groupSeeds) scrollWidths.set(label, 100)
+
+      const Provider = ResourceList.Provider<TestItem>
+      render(
+        <Provider
+          items={[]}
+          groupSeeds={groupSeeds}
+          groupBy={() => null}
+          groupHeaderClickBehavior={(group) => (group.id === 'b' ? 'none' : 'toggle')}>
+          <ResourceList.Frame>
+            <ResourceList.Body<TestItem> renderItem={() => null} />
+          </ResourceList.Frame>
+        </Provider>
+      )
+
+      const toggleButton = screen.getByRole('button', { name: labelA })
+      scrollWidths.set(labelA, 300).set(labelB, 300).set(edgeLabel, 102)
+      resize()
+      expect(screen.getByRole('button', { name: labelA })).toBe(toggleButton)
+      expect(screen.queryByRole('button', { name: labelB })).not.toBeInTheDocument()
+
+      for (const label of [labelA, labelB, edgeLabel]) {
+        const trigger = hoverGroupLabel(label)
+        expect(screen.getByRole('tooltip').textContent).toBe(label)
+        leaveGroupLabel(trigger)
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      }
+
+      expect(toggleButton).toHaveAttribute('aria-expanded', 'true')
+      const trigger = hoverGroupLabel(labelA)
+      expect(screen.getByRole('tooltip').textContent).toBe(labelA)
+      fireEvent.click(trigger)
+      act(() => {
+        vi.advanceTimersByTime(150)
+      })
+      expect(toggleButton).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    })
+  })
+
+  it('keeps fitting labels quiet and preserves an explicit group header tooltip', () => {
+    withGroupLabelWidths((scrollWidths) => {
+      const shortLabel = 'Short Group'
+      const nearFitLabel = 'A longer group name that still fits'
+      const explicitLabel = 'Unlinked Group'
+      const explanation = 'Historical sessions without an agent'
+      const labelA = `${CLIPPED_GROUP_PREFIX}A`
+      const renamedLabel = `${CLIPPED_GROUP_PREFIX}B`
+      scrollWidths.set(shortLabel, 100).set(nearFitLabel, 101).set(explicitLabel, 300)
+      scrollWidths.set(labelA, 300).set(renamedLabel, 300)
+
+      const Provider = ResourceList.Provider<TestItem>
+      const renderGroups = (label: string) => (
+        <Provider
+          items={[]}
+          groupBy={() => null}
+          groupSeeds={[
+            { id: 'short', label: shortLabel },
+            { id: 'near-fit', label: nearFitLabel },
+            { id: 'explicit', label: explicitLabel },
+            { id: 'rename', label }
+          ]}
+          getGroupHeaderTooltip={(group) => (group.id === 'explicit' ? explanation : undefined)}>
+          <ResourceList.Frame>
+            <ResourceList.Body<TestItem> renderItem={() => null} />
+          </ResourceList.Frame>
+        </Provider>
+      )
+      const { rerender } = render(renderGroups(labelA))
+
+      for (const label of [shortLabel, nearFitLabel]) {
+        const trigger = hoverGroupLabel(label, 600)
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+        leaveGroupLabel(trigger)
+      }
+
+      hoverGroupLabel(explicitLabel)
+      const explicitTooltip = screen.getByRole('tooltip')
+      expect(explicitTooltip.textContent).toBe(explanation)
+      leaveGroupLabel(screen.getByRole('button', { name: explicitLabel }).closest('[aria-describedby]')!)
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+      const originalTrigger = hoverGroupLabel(labelA)
+      expect(screen.getByRole('tooltip').textContent).toBe(labelA)
+      leaveGroupLabel(originalTrigger)
+
+      rerender(renderGroups(renamedLabel))
+      hoverGroupLabel(renamedLabel)
+      expect(screen.getByRole('tooltip').textContent).toBe(renamedLabel)
+    })
   })
 
   it('keeps seeded groups before item-derived groups and toggles empty select-first groups', () => {
@@ -871,6 +961,7 @@ describe('ResourceList', () => {
 
   it('keeps inline rename open while an IME is composing so the pinyin buffer is never committed', () => {
     const onRenameItem = vi.fn()
+    const onBubbledKeyDown = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
 
     function Row({ item }: { item: TestItem }) {
@@ -891,31 +982,96 @@ describe('ResourceList', () => {
     }
 
     render(
-      <Provider items={ITEMS} onRenameItem={onRenameItem}>
-        <ResourceList.Frame>
-          <ResourceList.VirtualItems<TestItem> renderItem={(item) => <Row item={item} />} />
-        </ResourceList.Frame>
-      </Provider>
+      <div onKeyDown={onBubbledKeyDown}>
+        <Provider items={ITEMS} onRenameItem={onRenameItem}>
+          <ResourceList.Frame>
+            <ResourceList.VirtualItems<TestItem> renderItem={(item) => <Row item={item} />} />
+          </ResourceList.Frame>
+        </Provider>
+      </div>
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Rename Alpha' }))
     const input = screen.getByLabelText('Rename Alpha')
+    onBubbledKeyDown.mockClear()
 
     // Confirming a CJK candidate types Enter while the input still holds the raw pinyin.
     fireEvent.change(input, { target: { value: "dui'bi" } })
     expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(true)
     expect(onRenameItem).not.toHaveBeenCalled()
+    // A composing Space picks the IME candidate; it must not bubble to the
+    // sortable keyboard sensor either, or it starts a stuck keyboard drag (#18700).
+    expect(fireEvent.keyDown(input, { key: ' ', isComposing: true })).toBe(true)
+    expect(onRenameItem).not.toHaveBeenCalled()
+    expect(onBubbledKeyDown).not.toHaveBeenCalled()
     // Legacy fallback: browsers that don't expose isComposing report keyCode 229.
     expect(fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })).toBe(true)
     expect(onRenameItem).not.toHaveBeenCalled()
+    expect(onBubbledKeyDown).not.toHaveBeenCalled()
     // Escape only dismisses the candidate window mid-composition; the rename stays open.
     fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
     expect(screen.getByLabelText('Rename Alpha')).toBeInTheDocument()
+    expect(onBubbledKeyDown).not.toHaveBeenCalled()
 
     // Composition ends, the composed text lands in the input, and Enter commits it.
     fireEvent.change(input, { target: { value: '对比' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onRenameItem).toHaveBeenCalledWith('alpha', '对比')
+  })
+
+  it('disables sortable drags while a row is being renamed', async () => {
+    const onReorder = vi.fn()
+    const canDragItem = vi.fn(() => true)
+    const Provider = ResourceList.Provider<TestItem>
+
+    function RenameProbe() {
+      const { actions } = useResourceList<TestItem>()
+      return (
+        <button type="button" onClick={() => actions.startRename('alpha')}>
+          Start rename
+        </button>
+      )
+    }
+
+    function Row({ item }: { item: TestItem }) {
+      return (
+        <ResourceList.Item item={item}>
+          <ResourceList.RenameField item={item} aria-label={`Rename ${item.name}`} />
+          <span>{item.name}</span>
+        </ResourceList.Item>
+      )
+    }
+
+    render(
+      <Provider
+        items={ITEMS}
+        canDragItem={canDragItem}
+        dragCapabilities={{ items: true, itemCrossGroup: true, itemSameGroup: true }}
+        onReorder={onReorder}>
+        <ResourceList.Frame>
+          <RenameProbe />
+          <ResourceList.VirtualDraggableItems<TestItem> renderItem={(item) => <Row item={item} />} />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    // Baseline: rows drag before the rename starts.
+    await dragRow({ source: 'item:beta', target: 'item:alpha', side: 'before' })
+    expect(onReorder).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start rename' }))
+    expect(screen.getByLabelText('Rename Alpha')).toBeInTheDocument()
+
+    // Neither the renaming row nor a sibling may start a drag (#18700).
+    await expect(startRowDrag('item:alpha')).rejects.toThrow()
+    await expect(startRowDrag('item:beta')).rejects.toThrow()
+    expect(onReorder).toHaveBeenCalledTimes(1)
+
+    // Once the rename ends the rows drag again.
+    fireEvent.keyDown(screen.getByLabelText('Rename Alpha'), { key: 'Escape' })
+    expect(screen.queryByLabelText('Rename Alpha')).not.toBeInTheDocument()
+    await dragRow({ source: 'item:beta', target: 'item:alpha', side: 'before' })
+    expect(onReorder).toHaveBeenCalledTimes(2)
   })
 
   it('cancels inline rename with Escape without committing the draft name', () => {
@@ -1067,7 +1223,7 @@ describe('ResourceList', () => {
     }
   })
 
-  it('combines virtualization and drag reorder for large resource lists', () => {
+  it('combines virtualization and drag reorder for large resource lists', async () => {
     const onReorder = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
 
@@ -1085,10 +1241,7 @@ describe('ResourceList', () => {
       </Provider>
     )
 
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:beta'), id: 'item:beta' },
-      over: { data: sortableData('item:alpha'), id: 'item:alpha' }
-    })
+    await dragRow({ source: 'item:beta', target: 'item:alpha', side: 'before' })
     expect(onReorder).toHaveBeenCalledWith(
       expect.objectContaining({
         activeId: 'beta',
@@ -1102,7 +1255,7 @@ describe('ResourceList', () => {
     )
   })
 
-  it('maps grouped virtual item and group drops through resource reorder payloads', () => {
+  it('maps grouped virtual item and group drops through resource reorder payloads', async () => {
     const onReorder = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
 
@@ -1124,10 +1277,7 @@ describe('ResourceList', () => {
       </Provider>
     )
 
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:beta'), id: 'item:beta' },
-      over: { data: sortableData('item:alpha'), id: 'item:alpha' }
-    })
+    await dragRow({ source: 'item:beta', target: 'item:alpha', side: 'before' })
     expect(onReorder).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
@@ -1142,10 +1292,7 @@ describe('ResourceList', () => {
       })
     )
 
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:alpha'), id: 'item:alpha' },
-      over: { data: sortableData('item:gamma'), id: 'item:gamma' }
-    })
+    await dragRow({ source: 'item:alpha', target: 'item:gamma', side: 'after' })
     expect(onReorder).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
@@ -1160,16 +1307,15 @@ describe('ResourceList', () => {
       })
     )
 
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:beta'), id: 'item:beta' },
-      over: { data: droppableData('group:topic'), id: 'group:topic' }
-    })
+    await dragRow({ source: 'item:beta', target: 'group:topic', side: 'before' })
+    // A drop on the header appends after the group's last item.
     expect(onReorder).toHaveBeenNthCalledWith(
       3,
       expect.objectContaining({
         activeId: 'beta',
-        overId: 'topic',
-        overType: 'group',
+        overId: 'gamma',
+        overType: 'item',
+        position: 'after',
         sourceGroupId: 'session',
         sourceIndex: 1,
         targetGroupId: 'topic',
@@ -1179,7 +1325,62 @@ describe('ResourceList', () => {
     )
   })
 
-  it('allows section drops only when the group guards explicitly opt in', () => {
+  it('drags a group from its header buttons but not from a header action', async () => {
+    const Provider = ResourceList.Provider<TestItem>
+    render(
+      <Provider
+        items={ITEMS}
+        dragCapabilities={{ groups: true, items: false }}
+        canDragGroup={() => true}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        groupHeaderClickBehavior="select-first-then-toggle"
+        getGroupHeaderAction={() => <button type="button">New in group</button>}
+        onReorder={vi.fn()}>
+        <ResourceList.Frame>
+          <ResourceList.VirtualDraggableItems<TestItem>
+            renderItem={(item) => (
+              <ResourceList.Item item={item}>
+                <span>{item.name}</span>
+              </ResourceList.Item>
+            )}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+    await waitFor(() => expect(draggableRowOf(screen.getByText('session'))).not.toBeNull())
+    const header = draggableRowOf(screen.getByText('session'))!
+    vi.useFakeTimers()
+    const startsDrag = async (target: Element) => {
+      const dispatch = (node: Element | Document, type: string, clientY: number) =>
+        act(() => {
+          node.dispatchEvent(
+            new PointerEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              isPrimary: true,
+              button: 0,
+              pointerType: 'mouse',
+              clientX: 10,
+              clientY
+            })
+          )
+        })
+      dispatch(target, 'pointerdown', 10)
+      dispatch(document, 'pointermove', 40)
+      await act(() => vi.advanceTimersByTimeAsync(10))
+      const dragging = header.hasAttribute('data-dragging')
+      dispatch(document, 'pointerup', 40)
+      await act(() => vi.advanceTimersByTimeAsync(10))
+      return dragging
+    }
+
+    expect(await startsDrag(header.querySelector('[aria-current], button[data-dnd-row-control]')!)).toBe(true)
+    expect(await startsDrag(header.querySelector('button[aria-hidden="true"]')!)).toBe(true)
+    expect(await startsDrag(screen.getAllByRole('button', { name: 'New in group' })[0])).toBe(false)
+    expect(await startsDrag(header.querySelector('button[aria-expanded]')!)).toBe(false)
+  })
+
+  it('allows section drops only when the group guards explicitly opt in', async () => {
     const onReorder = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
 
@@ -1207,22 +1408,8 @@ describe('ResourceList', () => {
       </Provider>
     )
 
-    expect(dndMocks.sortableData.has('group:section:session')).toBe(true)
-    expect(dndMocks.sortableData.has('group:section:topic')).toBe(true)
-    expect(dndMocks.sortableData.has('group:inner:session')).toBe(false)
-
-    const dragEvent = {
-      active: {
-        data: sortableData('group:section:session'),
-        id: 'group:section:session',
-        rect: { current: { initial: { height: 32, width: 180 }, translated: null } }
-      },
-      over: { data: sortableData('group:section:topic'), id: 'group:section:topic' }
-    }
-    act(() => {
-      dndMocks.onDragStart?.(dragEvent)
-      dndMocks.onDragOver?.(dragEvent)
-    })
+    await expect(startRowDrag('group:inner:session')).rejects.toThrow('cannot be dragged')
+    await previewGroupDrag('group:section:session', 'group:section:topic', 'after')
 
     const targetGroupRow = screen
       .getByRole('button', { name: 'topic' })
@@ -1230,7 +1417,7 @@ describe('ResourceList', () => {
     expect(targetGroupRow?.querySelector('[data-drop-indicator="after"]')).toBeInTheDocument()
     expect(document.querySelectorAll('[data-drop-indicator]')).toHaveLength(1)
 
-    act(() => dndMocks.onDragEnd?.(dragEvent))
+    await dropRow()
 
     expect(onReorder).toHaveBeenCalledWith({
       type: 'group',
@@ -1242,32 +1429,29 @@ describe('ResourceList', () => {
     })
   })
 
-  it('shows an inner-group insertion preview with visible sections when moving downward', () => {
+  it('shows an inner-group insertion preview with visible sections when moving downward', async () => {
     const onReorder = renderSectionedGroupDrag()
-    const event = previewGroupDrag('group:inner:a', 'group:inner:b')
+    await previewGroupDrag('group:inner:a', 'group:inner:b', 'after')
 
     const indicators = document.querySelectorAll('[data-drop-indicator]')
     expect(indicators).toHaveLength(1)
     expect(indicators[0]).toHaveAttribute('data-drop-indicator', 'after')
-    expect(indicators[0].parentElement).toBe(screen.getByText('Item B1').closest('[data-sortable-id="item:b1"]'))
-    for (const [label, id] of [
-      ['B', 'inner:b'],
-      ['C', 'inner:c']
-    ]) {
-      const header = screen.getByRole('button', { name: label }).closest(`[data-sortable-id="group:${id}"]`)
+    expect(indicators[0].parentElement).toContainElement(screen.getByRole('option', { name: 'Item B1' }))
+    for (const label of ['B', 'C']) {
+      const header = draggableRowOf(screen.getByText(label))
       expect(header).toBeInTheDocument()
       expect(header?.querySelector('[data-drop-indicator]')).not.toBeInTheDocument()
     }
     expect(
-      screen.getByText('Item C1').closest('[data-sortable-id]')?.querySelector('[data-drop-indicator]')
-    ).not.toBeInTheDocument()
+      screen.getByRole('option', { name: 'Item C1' }).parentElement?.querySelector('[data-drop-indicator]')
+    ).toBeNull()
     for (const label of ['X', 'Y']) {
       const header = screen.getByRole('button', { name: label }).closest('[data-drop-blocked="true"]')
       expect(header).toBeInTheDocument()
       expect(header?.querySelector('[data-drop-indicator]')).not.toBeInTheDocument()
     }
 
-    act(() => dndMocks.onDragEnd?.(event))
+    await dropRow()
     expect(onReorder).toHaveBeenCalledExactlyOnceWith({
       type: 'group',
       activeGroupId: 'inner:a',
@@ -1279,18 +1463,16 @@ describe('ResourceList', () => {
     expect(document.querySelectorAll('[data-drop-indicator]')).toHaveLength(0)
   })
 
-  it('shows an inner-group insertion preview with visible sections when moving upward', () => {
+  it('shows an inner-group insertion preview with visible sections when moving upward', async () => {
     const onReorder = renderSectionedGroupDrag()
-    const event = previewGroupDrag('group:inner:c', 'group:inner:b')
+    await previewGroupDrag('group:inner:c', 'group:inner:b', 'before')
 
     const indicators = document.querySelectorAll('[data-drop-indicator]')
     expect(indicators).toHaveLength(1)
     expect(indicators[0]).toHaveAttribute('data-drop-indicator', 'before')
-    expect(indicators[0].parentElement).toBe(
-      screen.getByRole('button', { name: 'B' }).closest('[data-sortable-id="group:inner:b"]')
-    )
+    expect(indicators[0].parentElement).toBe(draggableRowOf(screen.getByText('B')))
 
-    act(() => dndMocks.onDragEnd?.(event))
+    await dropRow()
     expect(onReorder).toHaveBeenCalledExactlyOnceWith({
       type: 'group',
       activeGroupId: 'inner:c',
@@ -1302,27 +1484,25 @@ describe('ResourceList', () => {
     expect(document.querySelectorAll('[data-drop-indicator]')).toHaveLength(0)
   })
 
-  it('keeps opted-in section insertion previews on the whole section extent', () => {
+  it('keeps opted-in section insertion previews on the whole section extent', async () => {
     renderSectionedGroupDrag(true)
-    const downward = previewGroupDrag('group:section:x', 'group:section:y')
+    await previewGroupDrag('group:section:x', 'group:section:y', 'after')
     let indicators = document.querySelectorAll('[data-drop-indicator]')
     expect(indicators).toHaveLength(1)
     expect(indicators[0]).toHaveAttribute('data-drop-indicator', 'after')
-    expect(indicators[0].parentElement).toBe(screen.getByText('Item D1').closest('[data-sortable-id="item:d1"]'))
-    act(() => dndMocks.onDragEnd?.(downward))
+    expect(indicators[0].parentElement).toContainElement(screen.getByRole('option', { name: 'Item D1' }))
+    await dropRow()
 
-    const upward = previewGroupDrag('group:section:y', 'group:section:x')
+    await previewGroupDrag('group:section:y', 'group:section:x', 'before')
     indicators = document.querySelectorAll('[data-drop-indicator]')
     expect(indicators).toHaveLength(1)
     expect(indicators[0]).toHaveAttribute('data-drop-indicator', 'before')
-    expect(indicators[0].parentElement).toBe(
-      screen.getByRole('button', { name: 'X' }).closest('[data-sortable-id="group:section:x"]')
-    )
-    act(() => dndMocks.onDragEnd?.(upward))
+    expect(indicators[0].parentElement).toBe(draggableRowOf(screen.getByText('X')))
+    await dropRow()
     expect(document.querySelectorAll('[data-drop-indicator]')).toHaveLength(0)
   })
 
-  it('keeps grouped virtual items stable during drag over and reorders only on drop', () => {
+  it('keeps grouped virtual items stable during drag over and reorders only on drop', async () => {
     const onReorder = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
 
@@ -1345,20 +1525,15 @@ describe('ResourceList', () => {
       </Provider>
     )
 
-    dndMocks.onDragOver?.({
-      active: { data: sortableData('item:alpha'), id: 'item:alpha' },
-      over: { data: sortableData('item:gamma'), id: 'item:gamma' }
-    })
+    await startRowDrag('item:alpha')
+    await hoverRow('item:gamma', 'after')
 
     expect(onReorder).not.toHaveBeenCalled()
     expect(JSON.parse(screen.getByTestId('inspector').textContent ?? '{}')).toMatchObject({
       names: ['Alpha', 'Beta', 'Gamma']
     })
 
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:alpha'), id: 'item:alpha' },
-      over: { data: sortableData('item:gamma'), id: 'item:gamma' }
-    })
+    await dropRow()
 
     expect(onReorder).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1372,7 +1547,7 @@ describe('ResourceList', () => {
     )
   })
 
-  it('maps group drops with hidden items to the last visible item insertion point', () => {
+  it('maps group drops with hidden items to the last visible item insertion point', async () => {
     const onReorder = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
     const items: TestItem[] = [
@@ -1400,14 +1575,7 @@ describe('ResourceList', () => {
       </Provider>
     )
 
-    dndMocks.onDragOver?.({
-      active: { data: sortableData('item:alpha'), id: 'item:alpha' },
-      over: { data: droppableData('group:topic'), id: 'group:topic' }
-    })
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:alpha'), id: 'item:alpha' },
-      over: { data: droppableData('group:topic'), id: 'group:topic' }
-    })
+    await dragRow({ source: 'item:alpha', target: 'group:topic', side: 'before' })
 
     expect(onReorder).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1421,7 +1589,7 @@ describe('ResourceList', () => {
     )
   })
 
-  it('does not reorder grouped virtual items when the resource drop guard rejects the drop', () => {
+  it('does not reorder grouped virtual items when the resource drop guard rejects the drop', async () => {
     const canDropItem = vi.fn(() => false)
     const onReorder = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
@@ -1445,10 +1613,7 @@ describe('ResourceList', () => {
       </Provider>
     )
 
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:alpha'), id: 'item:alpha' },
-      over: { data: sortableData('item:gamma'), id: 'item:gamma' }
-    })
+    await dragRow({ source: 'item:alpha', target: 'item:gamma', side: 'after' })
 
     expect(canDropItem).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1728,6 +1893,74 @@ describe('ResourceList', () => {
     fireEvent.contextMenu(screen.getByRole('button', { name: 'topic' }))
     fireEvent.click(screen.getByRole('button', { name: 'Run topic' }))
     await waitFor(() => expect(onAction).toHaveBeenCalledWith('topic'))
+  })
+
+  it('defers getGroupHeaderContextMenu evaluation until a group header is right-clicked', () => {
+    const getGroupHeaderContextMenu = vi.fn(() => [
+      { type: 'item' as const, id: 'lazy-group-menu', label: 'Lazy Group Menu', onSelect: () => {} }
+    ])
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <Provider
+        items={ITEMS}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        getGroupHeaderContextMenu={getGroupHeaderContextMenu}>
+        <ResourceList.Frame>
+          <ResourceList.VirtualItems<TestItem>
+            renderItem={(item) => (
+              <ResourceList.Item item={item}>
+                <span>{item.name}</span>
+              </ResourceList.Item>
+            )}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    expect(getGroupHeaderContextMenu).not.toHaveBeenCalled()
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'session' }))
+    expect(getGroupHeaderContextMenu).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }))
+    expect(screen.getByText('Lazy Group Menu')).toBeInTheDocument()
+  })
+
+  it('skips wrapping non-menu group headers when hasGroupHeaderContextMenu returns false', () => {
+    const outerContextMenu = vi.fn()
+    const getGroupHeaderContextMenu = vi.fn((group: { id: string; label: string }) => [
+      { type: 'item' as const, id: 'entity-menu', label: `Manage ${group.label}`, onSelect: () => {} }
+    ])
+    const Provider = ResourceList.Provider<TestItem>
+
+    render(
+      <div onContextMenu={outerContextMenu}>
+        <Provider
+          items={ITEMS}
+          groupBy={(item) => ({ id: item.kind, label: item.kind })}
+          hasGroupHeaderContextMenu={(group) => group.id === 'session'}
+          getGroupHeaderContextMenu={getGroupHeaderContextMenu}>
+          <ResourceList.Frame>
+            <ResourceList.VirtualItems<TestItem>
+              renderItem={(item) => (
+                <ResourceList.Item item={item}>
+                  <span>{item.name}</span>
+                </ResourceList.Item>
+              )}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      </div>
+    )
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'topic' }))
+    expect(getGroupHeaderContextMenu).not.toHaveBeenCalled()
+    expect(outerContextMenu).toHaveBeenCalledOnce()
+
+    outerContextMenu.mockClear()
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'session' }))
+    expect(getGroupHeaderContextMenu).toHaveBeenCalledWith(expect.objectContaining({ id: 'session' }))
+    expect(outerContextMenu).not.toHaveBeenCalled()
+    expect(screen.getByText('Manage session')).toBeInTheDocument()
   })
 
   it('loads each group in configured increments and collapses it to the default count', () => {

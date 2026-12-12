@@ -6,6 +6,71 @@
 
 - Include a package-local MIT license file and correct the README license link.
 
+## 2.6.4
+
+### Patch Changes
+
+- Updated dependencies [[`f2f3188`](https://github.com/CherryHQ/cherry-studio/commit/f2f3188b0227311fa7d748f89d2bd05501ee7de6)]:
+  - @cherrystudio/ai-sdk-provider@0.1.15
+
+## 2.6.3
+
+### Patch Changes
+
+- Updated dependencies [[`7b8ddea`](https://github.com/CherryHQ/cherry-studio/commit/7b8ddea46be0ae4a2ab5a7b2f6e2731e1fe18b9f)]:
+  - @cherrystudio/ai-sdk-provider@0.1.14
+
+## 2.6.2
+
+### Patch Changes
+
+- [#25803](https://github.com/CherryHQ/cherry-studio/pull/25803) [`b6c2ea8`](https://github.com/CherryHQ/cherry-studio/commit/b6c2ea87ed5c2244e2727c10ead19031492f3c94) Thanks [@LWWZH](https://github.com/LWWZH)! - Fixed Work Chat showing a generic request-failed error when the input exceeds the model's maximum length; it now shows the actionable conversation-too-long guidance.
+
+## 2.6.1
+
+### Patch Changes
+
+- Updated dependencies [[`740b341`](https://github.com/CherryHQ/cherry-studio/commit/740b341497b48fc0ce400ea812cbd7fad3ba1550)]:
+  - @cherrystudio/ai-sdk-provider@0.1.13
+
+## 2.6.0
+
+### Minor Changes
+
+- [#25634](https://github.com/CherryHQ/cherry-studio/pull/25634) [`7157ffe`](https://github.com/CherryHQ/cherry-studio/commit/7157ffea44449cdec59ce899c0dbc3546be42eae) Thanks [@DeJeune](https://github.com/DeJeune)! - Allow context middleware to estimate the outgoing history for compression decisions while preserving provider-reported usage.
+
+## 2.5.3
+
+### Patch Changes
+
+- [#25413](https://github.com/CherryHQ/cherry-studio/pull/25413) [`5c2c798`](https://github.com/CherryHQ/cherry-studio/commit/5c2c798395f0c3f87e1efc00d757ea095b20b5b4) Thanks [@DeJeune](https://github.com/DeJeune)! - Update the DeepSeek AI SDK provider to 2.0.79 to support replaying reasoning content in follow-up requests.
+
+## 2.5.2
+
+### Patch Changes
+
+- [#24913](https://github.com/CherryHQ/cherry-studio/pull/24913) [`8692e8f`](https://github.com/CherryHQ/cherry-studio/commit/8692e8f8755b9ad10187453a5e4f689b5dc1d2dc) Thanks [@DeJeune](https://github.com/DeJeune)! - Apply an optional caller model wrapper after provider middleware for single-step streaming and generation requests.
+
+## 2.5.1
+
+### Patch Changes
+
+- [#24830](https://github.com/CherryHQ/cherry-studio/pull/24830) [`01f35cb`](https://github.com/CherryHQ/cherry-studio/commit/01f35cb5716191a81402969c8b59c8c0c8b5d3a3) Thanks [@kovsu](https://github.com/kovsu)! - Recognize llama.cpp's "exceeds the available context size" error as a context overflow.
+
+## 2.5.0
+
+### Minor Changes
+
+- [#24410](https://github.com/CherryHQ/cherry-studio/pull/24410) [`1885c63`](https://github.com/CherryHQ/cherry-studio/commit/1885c63d7bdf66dd6d6f535dbcb32ee5661a6e7f) Thanks [@DeJeune](https://github.com/DeJeune)! - Export a shared matcher for provider context-overflow messages.
+
+## 2.4.9
+
+### Patch Changes
+
+- [#24234](https://github.com/CherryHQ/cherry-studio/pull/24234) [`2e65759`](https://github.com/CherryHQ/cherry-studio/commit/2e6575901a59e6edb5748a2df18713f48635f658) Thanks [@DeJeune](https://github.com/DeJeune)! - Standardize public libraries on MIT and include package-local license files.
+- Updated dependencies [[`2e65759`](https://github.com/CherryHQ/cherry-studio/commit/2e6575901a59e6edb5748a2df18713f48635f658)]:
+  - @cherrystudio/ai-sdk-provider@0.1.12
+
 ## 2.4.8
 
 ### Patch Changes

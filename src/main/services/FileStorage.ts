@@ -1,12 +1,3 @@
-import * as fs from 'fs'
-import { writeFileSync } from 'fs'
-import { readFile } from 'fs/promises'
-import * as path from 'path'
-
-import type { OpenDialogOptions, OpenDialogReturnValue, SaveDialogOptions, SaveDialogReturnValue } from 'electron'
-import { BrowserWindow, dialog, shell } from 'electron'
-import { v4 as uuidv4 } from 'uuid'
-
 /**
  * @deprecated LEGACY v1 CODE — being migrated to `FileManager`
  * (`src/main/services/file/FileManager.ts`). This file will be DELETED once
@@ -16,24 +7,35 @@ import { v4 as uuidv4 } from 'uuid'
  * functionality through `FileManager` instead. Existing consumers should be
  * migrated off this module as part of the ongoing migration.
  */
-/* eslint-disable filepath-brand/no-as-filepath -- v1 raw-path regime: every
+/* oxlint-disable filepath-brand/no-as-filepath -- v1 raw-path regime: every
  * public method here takes a bare `string` path straight from legacy IPC or an
  * Electron dialog, with no validation layer of its own. Introducing
  * `AbsoluteFilePathSchema.parse()` would add new throw sites to a module that is
  * already `@deprecated` and slated for deletion, changing v1 behavior instead of
  * migrating it. The casts only feed `getFileType` (extension reads). */
+import * as fs from 'fs'
+import { writeFileSync } from 'fs'
+import { readFile } from 'fs/promises'
+import * as path from 'path'
+
+import { Mutex } from 'async-mutex'
+import type { OpenDialogOptions, OpenDialogReturnValue, SaveDialogOptions, SaveDialogReturnValue } from 'electron'
+import { BrowserWindow, dialog, shell } from 'electron'
+import { v4 as uuidv4 } from 'uuid'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { assertOutsideManagedStorageMutation } from '@main/services/file'
-import { validateNotesDirectory as validateNotesDirectoryPath } from '@main/services/notesDirectory'
 import { getFileType } from '@main/utils/file'
 import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding, sanitizeFilename } from '@main/utils/legacyFile'
+import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { documentExts } from '@shared/utils/file'
+import { decodeMarkdownNote, isMarkdownNote, type MarkdownNoteFallbackEncodingMap } from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('FileStorage')
 
@@ -48,6 +50,8 @@ function resolveSaveDialogParent(event: Electron.IpcMainInvokeEvent): Electron.B
 }
 
 class FileStorage {
+  private readonly noteImportWriteLock = new Mutex()
+
   // TODO(v2): Lazy getter is a workaround, not a fix.
   //
   // The real problem is that `FileStorage` is exported as a top-level
@@ -57,7 +61,7 @@ class FileStorage {
   // (via both `ipc.ts` and the `ApiGatewayService → ApiGateway → routes
   // → KnowledgeService` chain), BEFORE `application.bootstrap()` runs
   // and builds the path registry. The previous shape used field
-  // initializers (`private storageDir = application.getPath(...)`),
+  // initializers (`private tempDir = application.getPath(...)`),
   // which threw "PATHS not initialized" at module-load time.
   //
   // Lazy getters defer the path lookup until first *access*, by which
@@ -74,27 +78,11 @@ class FileStorage {
   // these getters can become plain field initializers (or move into
   // `onInit`). Until then, keep them as getters — do NOT "simplify"
   // them back to fields.
-  private get storageDir(): string {
-    return application.getPath('feature.files.data')
-  }
-
-  /**
-   * Resolves an id that arrived from the renderer to a path inside the storage
-   * directory. `path.join` would happily normalize `..`, so an unvalidated id
-   * could read or delete any file the app can reach.
-   */
-  private resolveStoredPath(id: string): string {
-    const root = path.resolve(this.storageDir)
-    const resolved = path.resolve(root, id)
-    if (resolved === root || !resolved.startsWith(root + path.sep)) {
-      throw new Error(`Invalid stored file id: ${id}`)
-    }
-    return resolved
-  }
-
   private get tempDir(): string {
     return application.getPath('app.temp')
   }
+
+  private lastSelectedDir: string | undefined
 
   public selectFile = async (
     _: Electron.IpcMainInvokeEvent,
@@ -105,12 +93,17 @@ class FileStorage {
     }
 
     const dialogOptions = { ...defaultOptions, ...options }
+    if (!dialogOptions.defaultPath && this.lastSelectedDir) {
+      dialogOptions.defaultPath = this.lastSelectedDir
+    }
 
     const result = await dialog.showOpenDialog(dialogOptions)
 
     if (result.canceled || result.filePaths.length === 0) {
       return null
     }
+
+    this.lastSelectedDir = path.dirname(result.filePaths[0])
 
     const fileMetadataPromises = result.filePaths.map(async (filePath) => {
       const stats = fs.statSync(filePath)
@@ -131,27 +124,6 @@ class FileStorage {
     })
 
     return Promise.all(fileMetadataPromises)
-  }
-
-  public getFile = async (_: Electron.IpcMainInvokeEvent, filePath: string): Promise<FileMetadata | null> => {
-    if (!fs.existsSync(filePath)) {
-      return null
-    }
-
-    const stats = fs.statSync(filePath)
-    const fileType = await getFileType(filePath as AbsoluteFilePath)
-
-    return {
-      id: uuidv4(),
-      origin_name: path.basename(filePath),
-      name: path.basename(filePath),
-      path: filePath,
-      created_at: stats.birthtime.toISOString(),
-      size: stats.size,
-      ext: path.extname(filePath),
-      type: fileType,
-      count: 1
-    }
   }
 
   // Trash is unavailable in some environments (e.g. Flatpak); fall back to permanent removal.
@@ -301,7 +273,7 @@ class FileStorage {
    * @returns Promise resolving to the extracted text content
    * @throws Error if file reading fails
    */
-  private async readFileCore(filePath: string, detectEncoding: boolean = false): Promise<string> {
+  private async readFileCore(filePath: string): Promise<string> {
     const fileExtension = path.extname(filePath).toLowerCase()
 
     if (documentExts.includes(fileExtension)) {
@@ -311,12 +283,14 @@ class FileStorage {
           // document read here; returning the promise would settle it outside.
           return await extractLegacyDocText(filePath)
         }
+        if (fileExtension === '.xls') {
+          const text = await tryExtractLegacyXlsText(await readFile(filePath))
+          if (text !== null) return text
+        }
 
         // Delayed loading: officeparser (and the pdf stack it drags in) stays out of the boot path.
         const { default: officeParser } = await import('officeparser')
-        const data = await officeParser.parseOfficeAsync(filePath, {
-          tempFilesLocation: this.tempDir
-        })
+        const data = await officeParser.parseOfficeAsync(filePath)
         return data
       } catch (error) {
         logger.error('Failed to read document file:', error as Error)
@@ -325,11 +299,7 @@ class FileStorage {
     }
 
     try {
-      if (detectEncoding) {
-        return readTextFileWithAutoEncoding(filePath)
-      } else {
-        return await fs.promises.readFile(filePath, 'utf-8')
-      }
+      return await readTextFileWithAutoEncoding(filePath)
     } catch (error) {
       logger.error('Failed to read text file:', error as Error)
       throw new Error(`Failed to read file: ${filePath}.`)
@@ -337,40 +307,23 @@ class FileStorage {
   }
 
   /**
-   * Reads and extracts content from an external file path.
-   *
-   * Similar to readFile, but operates on external file paths instead of stored files.
-   * Supports the same file formats including complex documents and text files.
-   *
-   * @param _ - Electron IPC invoke event (unused)
-   * @param filePath - Absolute path to the external file
-   * @param detectEncoding - Whether to auto-detect text file encoding (default: false)
-   * @returns Promise resolving to the extracted text content of the file
-   * @throws Error if file does not exist or reading fails
-   *
-   * @example
-   * // Read an external DOCX file
-   * const content = await readExternalFile(event, "/path/to/document.docx");
-   *
-   * @example
-   * // Read an external text file with encoding detection
-   * const content = await readExternalFile(event, "/path/to/text.txt", true);
+   * Text of the file at `filePath`: extracted from office and PDF documents, otherwise read as
+   * text in its detected encoding.
    */
-  public readExternalFile = async (
-    _: Electron.IpcMainInvokeEvent,
-    filePath: string,
-    detectEncoding: boolean = false
-  ): Promise<string> => {
+  public extractText = async (filePath: string): Promise<string> => {
     if (!fs.existsSync(filePath)) {
       throw new Error(`File does not exist: ${filePath}`)
     }
 
-    return this.readFileCore(filePath, detectEncoding)
+    return this.readFileCore(filePath)
   }
 
   public createTempFile = async (_: Electron.IpcMainInvokeEvent, fileName: string): Promise<string> => {
+    const tempDir = this.tempDir
+    await assertOutsideManagedStorageMutation(tempDir)
+    await fs.promises.mkdir(tempDir, { recursive: true })
     // `fileName` is renderer-supplied; basename it so a value like `../../evil` can't escape tempDir.
-    return path.join(this.tempDir, `temp_file_${uuidv4()}_${path.basename(fileName)}`)
+    return path.join(tempDir, `temp_file_${uuidv4()}_${path.basename(fileName)}`)
   }
 
   public writeFile = async (
@@ -412,13 +365,6 @@ class FileStorage {
     }
   }
 
-  public binaryImage = async (_: Electron.IpcMainInvokeEvent, id: string): Promise<{ data: Buffer; mime: string }> => {
-    const filePath = this.resolveStoredPath(id)
-    const data = await fs.promises.readFile(filePath)
-    const mime = `image/${path.extname(filePath).slice(1)}`
-    return { data, mime }
-  }
-
   public open = async (
     _: Electron.IpcMainInvokeEvent,
     options: OpenDialogOptions
@@ -451,10 +397,6 @@ class FileStorage {
       logger.error('[IPC - Error] An error occurred opening the file:', err as Error)
       return null
     }
-  }
-
-  public validateNotesDirectory = async (_: Electron.IpcMainInvokeEvent, dirPath: string): Promise<boolean> => {
-    return validateNotesDirectoryPath(dirPath)
   }
 
   public save = async (
@@ -511,25 +453,6 @@ class FileStorage {
     return false
   }
 
-  public selectFolder = async (_: Electron.IpcMainInvokeEvent, options: OpenDialogOptions): Promise<string | null> => {
-    try {
-      const result: OpenDialogReturnValue = await dialog.showOpenDialog({
-        title: t('dialog.select_folder'),
-        properties: ['openDirectory'],
-        ...options
-      })
-
-      if (!result.canceled && result.filePaths.length > 0) {
-        return result.filePaths[0]
-      }
-
-      return null
-    } catch (err) {
-      logger.error('[IPC - Error] An error occurred selecting the folder:', err as Error)
-      return null
-    }
-  }
-
   /**
    * Batch upload markdown files from native File objects
    * This handles all I/O operations in the Main process to avoid blocking Renderer
@@ -537,7 +460,8 @@ class FileStorage {
   public batchUploadMarkdownFiles = async (
     _: Electron.IpcMainInvokeEvent,
     filePaths: string[],
-    targetPath: string
+    targetPath: string,
+    fallbackEncodings?: MarkdownNoteFallbackEncodingMap
   ): Promise<{
     fileCount: number
     folderCount: number
@@ -549,26 +473,25 @@ class FileStorage {
 
       const basePath = path.resolve(targetPath)
       await assertOutsideManagedStorageMutation(basePath)
-      const MARKDOWN_EXTS = ['.md', '.markdown']
+      const markdownEntries: Array<{ filePath: string; sourceIndex: number }> = []
+      for (const [sourceIndex, filePath] of filePaths.entries()) {
+        if (isMarkdownNote(path.basename(filePath))) {
+          markdownEntries.push({ filePath, sourceIndex })
+        }
+      }
 
-      // Filter markdown files
-      const markdownFiles = filePaths.filter((filePath) => {
-        const ext = path.extname(filePath).toLowerCase()
-        return MARKDOWN_EXTS.includes(ext)
-      })
+      const skippedFiles = filePaths.length - markdownEntries.length
 
-      const skippedFiles = filePaths.length - markdownFiles.length
-
-      if (markdownFiles.length === 0) {
+      if (markdownEntries.length === 0) {
         return { fileCount: 0, folderCount: 0, skippedFiles, failedFiles: 0 }
       }
 
       // Collect unique folders needed
       const foldersSet = new Set<string>()
-      const fileOperations: Array<{ sourcePath: string; targetPath: string }> = []
+      const fileOperations: Array<{ sourceIndex: number; sourcePath: string; targetDir: string; name: string }> = []
       let failedFiles = 0
 
-      for (const filePath of markdownFiles) {
+      for (const { filePath, sourceIndex } of markdownEntries) {
         try {
           // Get relative path if file is from a directory upload
           const fileName = path.basename(filePath)
@@ -594,16 +517,12 @@ class FileStorage {
           }
 
           // Determine final file name
-          const nameWithoutExt = fileName.endsWith('.md')
-            ? fileName.slice(0, -3)
-            : fileName.endsWith('.markdown')
-              ? fileName.slice(0, -9)
-              : fileName
-
-          const { safeName } = await this.fileNameGuard(_, targetDir, nameWithoutExt, true)
-          const finalPath = path.join(targetDir, safeName + '.md')
-
-          fileOperations.push({ sourcePath: filePath, targetPath: finalPath })
+          fileOperations.push({
+            sourceIndex,
+            sourcePath: filePath,
+            targetDir,
+            name: fileName.slice(0, fileName.lastIndexOf('.'))
+          })
         } catch (error) {
           failedFiles += 1
           logger.error('Failed to prepare file operation:', error as Error, { filePath })
@@ -632,9 +551,14 @@ class FileStorage {
         const results = await Promise.allSettled(
           batch.map(async (op) => {
             // Read from source and write to target in Main process
-            const content = await fs.promises.readFile(op.sourcePath, 'utf-8')
-            await fs.promises.writeFile(op.targetPath, content, 'utf-8')
-            return true
+            const content = decodeMarkdownNote(
+              await fs.promises.readFile(op.sourcePath),
+              fallbackEncodings?.[op.sourceIndex]
+            )
+            await this.noteImportWriteLock.runExclusive(async () => {
+              const { safeName } = await this.fileNameGuard(_, op.targetDir, op.name, true)
+              await fs.promises.writeFile(path.join(op.targetDir, safeName + '.md'), content, { flag: 'wx' })
+            })
           })
         )
 

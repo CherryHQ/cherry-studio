@@ -92,11 +92,12 @@ export type DirectoryTreeOptions = z.infer<typeof DirectoryTreeOptionsSchema>
  * explicit `file.tree.rename` route — used by callers that already know they
  * just performed a rename (e.g. Notes after `file.rename`). When emitted,
  * the renderer applies it via the `TreeNode.path` setter, preserving node
- * identity through the rename. The chokidar `unlink`/`add` events that
- * arrive shortly after are suppressed by a per-builder dedup window so they
- * don't double-apply.
+ * identity through the rename. The builder's path map makes the chokidar
+ * `unlink`/`add` echo leave membership unchanged. Later observations on
+ * either path are processed normally.
  */
 export type TreeMutationEvent =
+  | { readonly type: 'status'; readonly coverage: 'stale' | 'unavailable' }
   | {
       readonly type: 'added'
       readonly path: string

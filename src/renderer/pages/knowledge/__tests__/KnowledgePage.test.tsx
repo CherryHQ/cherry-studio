@@ -90,7 +90,7 @@ vi.mock('@renderer/components/Navbar', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const actual = (await importOriginal()) as Record<string, unknown>
+  const actual = await importOriginal<Record<string, unknown>>()
   const React = await import('react')
 
   return {
@@ -404,7 +404,7 @@ vi.mock('../components/AddKnowledgeItemDialog', () => {
   }
 })
 
-vi.mock('../components/CreateKnowledgeBaseDialog', () => {
+vi.mock('@renderer/components/knowledge/CreateKnowledgeBaseDialog', () => {
   mockCreateBaseDialogModuleLoad()
   return {
     default: ({
@@ -2014,15 +2014,16 @@ describe('KnowledgePage', () => {
       const directory = new File(['folder'], 'FolderDropFixture')
       const plain = new File(['text'], 'plain.md')
       const select = vi.fn()
-      const selectFolder = vi.fn().mockResolvedValue('/picked/NewFolder')
       Object.assign(window.api.file, {
         select,
-        selectFolder,
         getPathForFile: (file: File) => `/host/${file.name}`
       })
       let firstAdd = true
       const request = vi.mocked(window.api.ipcApi.request)
       request.mockImplementation(async (route) => {
+        if (route === 'file.select_folder') {
+          return { ok: true, data: '/picked/NewFolder' }
+        }
         if (route === 'file.get_metadata') {
           return {
             ok: true,
@@ -2065,7 +2066,7 @@ describe('KnowledgePage', () => {
         })
       )
       expect(select).not.toHaveBeenCalled()
-      expect(selectFolder).not.toHaveBeenCalled()
+      expect(request).not.toHaveBeenCalledWith('file.select_folder', expect.anything())
       if (outcome === 'conflict cancel') {
         await user.click(await screen.findByRole('button', { name: '取消' }))
       }

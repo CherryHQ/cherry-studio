@@ -7,32 +7,36 @@ import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { agentInlineResultPresentationRegistry } from '../tools/agent'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
+import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
+import { getCanonicalToolName } from '../tools/toolResponse'
+import { isHiddenPart, isVisibleAgentPlan } from './messagePartPresentation'
+
+export { isHiddenPart, isTimelineMarkerPart } from './messagePartPresentation'
 
 export interface PartEntry {
   part: CherryMessagePart
   index: number
+  partId?: string
 }
 
-export interface LiveProcessLayoutItem {
+export interface ProcessLayoutItem {
   kind: 'process'
-  /** Original index of the first visible entry in this process history. */
-  key: number
+  key: string | number
   entries: readonly PartEntry[]
 }
 
-export interface LivePartLayoutItem {
+export interface InlinePartLayoutItem {
   kind: 'part'
-  key: number
+  key: string | number
   entry: PartEntry
 }
 
-export type LiveMessagePartLayoutItem = LiveProcessLayoutItem | LivePartLayoutItem
+export type MessagePartLayoutItem = ProcessLayoutItem | InlinePartLayoutItem
 
 export interface CompletedMessagePartLayout {
-  historyEntries: readonly PartEntry[]
-  resultEntries: readonly PartEntry[]
+  items: readonly MessagePartLayoutItem[]
   reportEntries: readonly PartEntry[]
 }
 
@@ -40,21 +44,10 @@ interface MessagePartLayoutOptions {
   keepIntermediateAssistantText?: boolean
 }
 
-const HIDDEN_PART_TYPES = new Set([
-  'step-start',
-  'source-url',
-  'source-document',
-  'data-citation',
-  'data-agent-task-event',
-  'data-knowledge-scope',
-  'data-clear'
-])
+export type MessagePartRole = 'hidden' | 'report' | 'subagent-message' | 'process' | 'inline' | 'content'
+export type PartHistoryKind = 'barrier' | 'process' | 'images' | 'video' | 'content'
 
-const ASSOCIATED_RESULT_PART_TYPES = new Set(['data-error', 'file', 'data-video'])
-
-export function isHiddenPart(part: CherryMessagePart): boolean {
-  return HIDDEN_PART_TYPES.has(part.type)
-}
+const ASSOCIATED_RESULT_PART_TYPES = new Set(['data-error', 'data-imported-status', 'file', 'data-video'])
 
 function isIgnorableEmptyContentPart(part: CherryMessagePart): boolean {
   if (part.type === 'text') return isEmptyContentPart(part)
@@ -75,14 +68,14 @@ function hasVisibleComposerToken(part: CherryMessagePart): boolean {
   })
 }
 
-function isEmptyContentPart(part: CherryMessagePart): boolean {
+export function isEmptyContentPart(part: CherryMessagePart): boolean {
   // Narrow on `part.type` itself; an aliased copy would not discriminate the
   // union, which is what previously forced a `part as { text?: string }` cast.
   if (part.type !== 'text' && part.type !== 'reasoning') return false
   return !part.text?.trim() && !hasVisibleComposerToken(part)
 }
 
-function isEllipsisOnlyTextPart(part: CherryMessagePart): boolean {
+export function isEllipsisOnlyTextPart(part: CherryMessagePart): part is Extract<CherryMessagePart, { type: 'text' }> {
   if (part.type !== 'text') return false
   return /^(?:\.{3}|…)$/.test(part.text?.trim() ?? '')
 }
@@ -135,14 +128,15 @@ function isReportToolPart(part: CherryMessagePart): boolean {
 }
 
 function isAskUserQuestionPart(part: CherryMessagePart): boolean {
-  return isToolUIPart(part) && isAskUserQuestionToolName(getPartToolName(part))
+  return isToolUIPart(part) && isAskUserQuestionToolName(getCanonicalToolName(part))
 }
 
 function isInlineResultToolPart(part: CherryMessagePart): boolean {
   return (
     isChannelAuthQrPart(part) ||
     agentInlineResultPresentationRegistry.isResultPart(part) ||
-    isGeneratedImageResultPart(part)
+    isGeneratedImageResultPart(part) ||
+    isGenUiResultPart(part)
   )
 }
 
@@ -156,77 +150,113 @@ export function isProcessToolPart(part: CherryMessagePart): boolean {
   return !isAskUserQuestionPart(part) && !isInlineResultToolPart(part)
 }
 
-function isVisibleProcessPart(part: CherryMessagePart): boolean {
-  return isVisibleReasoningPart(part) || isProcessToolPart(part)
+export function isSubagentSessionMessagePart(part: CherryMessagePart): boolean {
+  return (part.type === 'text' || part.type === 'file') && Boolean(readCherryMeta(part)?.subagentMessage)
 }
 
-/**
- * Projects an active message into stable, ordered layout items.
- *
- * Hidden transport markers are discarded without splitting process history.
- * Within each region bounded by an interactive or side-channel tool, visible
- * content through the last reasoning/tool part belongs to one process item.
- * By default, only the trailing content remains outside as the current result
- * candidate. The opt-in layout also keeps intermediate text outside.
- */
+function isVisibleProcessPart(part: CherryMessagePart): boolean {
+  return (
+    isVisibleReasoningPart(part) ||
+    isProcessToolPart(part) ||
+    isSubagentSessionMessagePart(part) ||
+    (part.type === 'file' && readCherryMeta(part)?.reasoning === true) ||
+    (part.type === 'data-agent-plan' && isVisibleAgentPlan(part.data))
+  )
+}
+
+export function isInlineLayoutPart(part: CherryMessagePart): boolean {
+  if (isToolUIPart(part)) return !isProcessToolPart(part)
+  if (isSubagentSessionMessagePart(part)) return false
+  return part.type === 'data-agent-session-fork' || (part.type !== 'text' && isSubstantiveAnswerPart(part))
+}
+
+/** Single source of truth for classifying how a message part participates in timeline layout. */
+export function classifyMessagePart(
+  part: CherryMessagePart,
+  options?: { keepIntermediateAssistantText?: boolean }
+): MessagePartRole {
+  if (isHiddenPart(part)) return 'hidden'
+  if (isReportToolPart(part)) return 'report'
+  if (isSubagentSessionMessagePart(part)) return 'subagent-message'
+  if (isVisibleProcessPart(part)) return 'process'
+  if (isInlineLayoutPart(part) || (options?.keepIntermediateAssistantText && part.type === 'text')) return 'inline'
+  return 'content'
+}
+
+export function getPartHistoryKind(part: CherryMessagePart, isReport = isReportToolPart(part)): PartHistoryKind {
+  if (isReport) return 'barrier'
+  if (part.type === 'reasoning' || isProcessToolPart(part)) return 'process'
+  if (part.type === 'file' && typeof part.mediaType === 'string' && part.mediaType.startsWith('image/')) return 'images'
+  if (part.type === 'data-video') return 'video'
+  return 'content'
+}
+
+function findInlineResultIntroductions(entries: readonly PartEntry[]): Set<PartEntry> {
+  const introductions = new Set<PartEntry>()
+  let precedesInlineResult = false
+  for (let position = entries.length - 1; position >= 0; position--) {
+    const entry = entries[position]
+    if (entry.part.type !== 'text') {
+      precedesInlineResult = isInlineResultToolPart(entry.part)
+    } else if (precedesInlineResult) {
+      introductions.add(entry)
+    }
+  }
+  return introductions
+}
+
+function projectOrderedMessageParts(
+  entries: readonly PartEntry[],
+  keepIntermediateAssistantText: boolean,
+  inlineResultIntroductions: ReadonlySet<PartEntry>,
+  visibleAnswer?: { start: number; end: number }
+): MessagePartLayoutItem[] {
+  const lastProcessIndex = entries.findLastIndex(({ part }) => isVisibleProcessPart(part))
+  const items: MessagePartLayoutItem[] = []
+  let process: PartEntry[] = []
+  let inlineValue = false
+  const flush = () => {
+    if (!process.length) return
+    const first = process[0]
+    items.push({ kind: 'process', key: first.partId ?? first.index, entries: process })
+    process = []
+  }
+
+  for (const [position, entry] of entries.entries()) {
+    const { part } = entry
+    const associated = inlineValue && isAssociatedResultPart(part)
+    inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
+    const role = classifyMessagePart(part, { keepIntermediateAssistantText })
+    if (
+      (position > lastProcessIndex && !(part.type === 'data-error' && process.length)) ||
+      (visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end) ||
+      associated ||
+      role === 'inline' ||
+      role === 'report' ||
+      inlineResultIntroductions.has(entry)
+    ) {
+      flush()
+      items.push({ kind: 'part', key: entry.partId ?? entry.index, entry })
+    } else {
+      process.push(entry)
+    }
+  }
+  flush()
+  return items
+}
+
 export function projectLiveMessageParts(
   entries: readonly PartEntry[],
   { keepIntermediateAssistantText = false }: MessagePartLayoutOptions = {}
-): LiveMessagePartLayoutItem[] {
-  const items: LiveMessagePartLayoutItem[] = []
-  let regionEntries: PartEntry[] = []
-
-  const flushRegion = () => {
-    let lastProcessPosition = -1
-    for (let position = regionEntries.length - 1; position >= 0; position--) {
-      if (isVisibleProcessPart(regionEntries[position].part)) {
-        lastProcessPosition = position
-        break
-      }
-    }
-
-    if (lastProcessPosition >= 0) {
-      const processEntries = regionEntries.slice(0, lastProcessPosition + 1)
-      if (keepIntermediateAssistantText) {
-        const foldedEntries = processEntries.filter((entry) => entry.part.type !== 'text')
-        for (const entry of processEntries) {
-          if (entry.part.type === 'text') {
-            items.push({ kind: 'part', key: entry.index, entry })
-          } else if (entry === foldedEntries[0]) {
-            items.push({ kind: 'process', key: entry.index, entries: foldedEntries })
-          }
-        }
-      } else {
-        items.push({ kind: 'process', key: processEntries[0].index, entries: processEntries })
-      }
-    }
-
-    const resultStart = lastProcessPosition + 1
-    for (let position = resultStart; position < regionEntries.length; position++) {
-      const entry = regionEntries[position]
-      items.push({ kind: 'part', key: entry.index, entry })
-    }
-
-    regionEntries = []
-  }
-
-  for (let position = 0; position < entries.length; position++) {
-    const entry = entries[position]
-    if (isIgnorableEmptyContentPart(entry.part)) continue
-    if (isHiddenPart(entry.part)) continue
-    if (isProcessFillerText(entries, position, true)) continue
-
-    if (isToolUIPart(entry.part) && !isVisibleProcessPart(entry.part)) {
-      flushRegion()
-      items.push({ kind: 'part', key: entry.index, entry })
-      continue
-    }
-
-    regionEntries.push(entry)
-  }
-
-  flushRegion()
-  return items
+): MessagePartLayoutItem[] {
+  const content = entries.filter((entry, position) => {
+    const addressedStream = entry.partId && entry.part.type === 'text' && entry.part.state === 'streaming'
+    return (
+      !isHiddenPart(entry.part) &&
+      (addressedStream || (!isIgnorableEmptyContentPart(entry.part) && !isProcessFillerText(entries, position, true)))
+    )
+  })
+  return projectOrderedMessageParts(content, keepIntermediateAssistantText, findInlineResultIntroductions(content))
 }
 
 /**
@@ -272,6 +302,7 @@ export function isSubstantiveAnswerPart(part: CherryMessagePart): boolean {
     case 'data-conversation-reset':
       return true
     case 'text':
+      if (readCherryMeta(part)?.subagentMessage) return false
       return !!part.text?.trim() || hasVisibleComposerToken(part)
     case 'data-code':
     case 'data-compact':
@@ -283,6 +314,10 @@ export function isSubstantiveAnswerPart(part: CherryMessagePart): boolean {
 }
 
 function isAssociatedResultPart(part: CherryMessagePart): boolean {
+  if (part.type === 'file') {
+    const meta = readCherryMeta(part)
+    if (meta?.reasoning === true || meta?.subagentMessage) return false
+  }
   return ASSOCIATED_RESULT_PART_TYPES.has(part.type)
 }
 
@@ -294,104 +329,39 @@ export function isResultPart(part: CherryMessagePart): boolean {
   return isSubstantiveAnswerPart(part) || isAssociatedResultPart(part)
 }
 
-/**
- * Projects a terminal message into completed history, final result, and report
- * artifact side-channel entries. Active messages must use
- * {@link projectLiveMessageParts}; this function intentionally performs no
- * streaming-state inference.
- */
 export function projectCompletedMessageParts(
   entries: readonly PartEntry[],
   { keepIntermediateAssistantText = false }: MessagePartLayoutOptions = {}
 ): CompletedMessagePartLayout {
+  const visibleEntries = entries.filter(
+    ({ part }, position) =>
+      !isHiddenPart(part) && !isEmptyContentPart(part) && !isProcessFillerText(entries, position, false)
+  )
+  // Report tools still break adjacency even though completed layout renders them separately.
+  const inlineResultIntroductions = findInlineResultIntroductions(visibleEntries)
   const reportEntries: PartEntry[] = []
-  const forkEntries: PartEntry[] = []
-  const contentEntries: PartEntry[] = []
-
-  for (let position = 0; position < entries.length; position++) {
-    const entry = entries[position]
-    if (entry.part.type === 'data-agent-session-fork') {
-      forkEntries.push(entry)
-    } else if (isReportToolPart(entry.part)) {
-      reportEntries.push(entry)
-    } else if (!isEmptyContentPart(entry.part) && !isProcessFillerText(entries, position, false)) {
-      contentEntries.push(entry)
-    }
+  const content = visibleEntries.filter((entry) => {
+    if (!isReportToolPart(entry.part)) return true
+    reportEntries.push(entry)
+    return false
+  })
+  const lastNonReasoningPosition = content.findLastIndex(
+    ({ part }) => part.type !== 'reasoning' && part.type !== 'data-agent-session-fork'
+  )
+  const lastNonReasoningPart = content[lastNonReasoningPosition]?.part
+  let visibleAnswer: { start: number; end: number } | undefined
+  if (lastNonReasoningPart?.type === 'text' && isSubstantiveAnswerPart(lastNonReasoningPart)) {
+    let start = lastNonReasoningPosition
+    while (content[start - 1]?.part.type === 'text' && !isSubagentSessionMessagePart(content[start - 1].part)) start--
+    visibleAnswer = { start, end: lastNonReasoningPosition }
+  } else if (lastNonReasoningPart && isSubagentSessionMessagePart(lastNonReasoningPart)) {
+    // Keep trailing subagent summaries visible outside the process fold when no main answer follows.
+    let start = lastNonReasoningPosition
+    while (start > 0 && isSubagentSessionMessagePart(content[start - 1].part)) start--
+    visibleAnswer = { start, end: lastNonReasoningPosition }
   }
-
-  let lastAnswerPosition = -1
-  for (let position = contentEntries.length - 1; position >= 0; position--) {
-    if (isSubstantiveAnswerPart(contentEntries[position].part)) {
-      lastAnswerPosition = position
-      break
-    }
-  }
-
-  let resultStart = -1
-  let resultEnd = -1
-  if (lastAnswerPosition >= 0) {
-    let lastRegularToolPosition = -1
-    for (let position = lastAnswerPosition - 1; position >= 0; position--) {
-      if (isProcessToolPart(contentEntries[position].part)) {
-        lastRegularToolPosition = position
-        break
-      }
-    }
-
-    const hasAskUserQuestionAfterLastRegularTool = contentEntries
-      .slice(lastRegularToolPosition + 1, lastAnswerPosition)
-      .some((entry) => isAskUserQuestionPart(entry.part))
-
-    if (hasAskUserQuestionAfterLastRegularTool) {
-      resultStart = lastRegularToolPosition + 1
-    } else {
-      resultStart = lastAnswerPosition
-      while (
-        resultStart > 0 &&
-        (isSubstantiveAnswerPart(contentEntries[resultStart - 1].part) ||
-          isAssociatedResultPart(contentEntries[resultStart - 1].part) ||
-          isHiddenPart(contentEntries[resultStart - 1].part))
-      ) {
-        resultStart--
-      }
-    }
-
-    resultEnd = lastAnswerPosition + 1
-    while (
-      resultEnd < contentEntries.length &&
-      (isAssociatedResultPart(contentEntries[resultEnd].part) || isHiddenPart(contentEntries[resultEnd].part))
-    ) {
-      resultEnd++
-    }
-  } else {
-    // Value-only responses (generated files, media, or terminal errors) have
-    // no prose answer to anchor them. Keep only the final uninterrupted value
-    // tail outside process history; an ending tool/reasoning part seals it.
-    let tailPosition = contentEntries.length - 1
-    while (tailPosition >= 0 && isHiddenPart(contentEntries[tailPosition].part)) tailPosition--
-    if (tailPosition >= 0 && isAssociatedResultPart(contentEntries[tailPosition].part)) {
-      resultEnd = contentEntries.length
-      resultStart = tailPosition
-      while (
-        resultStart > 0 &&
-        (isAssociatedResultPart(contentEntries[resultStart - 1].part) ||
-          isHiddenPart(contentEntries[resultStart - 1].part))
-      ) {
-        resultStart--
-      }
-    }
-  }
-
-  const isDirectResult = (entry: PartEntry, position: number) =>
-    isInlineResultToolPart(entry.part) ||
-    (keepIntermediateAssistantText && entry.part.type === 'text' && isSubstantiveAnswerPart(entry.part)) ||
-    (position >= resultStart &&
-      position < resultEnd &&
-      (isSubstantiveAnswerPart(entry.part) || isAssociatedResultPart(entry.part) || isHiddenPart(entry.part)))
-
   return {
-    historyEntries: contentEntries.filter((entry, position) => !isDirectResult(entry, position)),
-    resultEntries: [...contentEntries.filter(isDirectResult), ...forkEntries],
+    items: projectOrderedMessageParts(content, keepIntermediateAssistantText, inlineResultIntroductions, visibleAnswer),
     reportEntries
   }
 }

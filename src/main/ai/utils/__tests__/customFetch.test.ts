@@ -1,6 +1,13 @@
 import { net, session } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  beginProviderExchangeAttempt,
+  applyHttpTrace,
+  finishProviderExchangeAttempt,
+  readFailedHttpTrace
+} from '../../observability'
+import { clearHttpTracePayloads } from '../../observability/httpTracePayloads'
 import {
   customFetch,
   HTTP_TRACE_FINAL_BODY_SLOT,
@@ -15,6 +22,8 @@ describe('customFetch', () => {
     vi.mocked(net.fetch).mockReset()
   })
 
+  afterEach(clearHttpTracePayloads)
+
   it('delegates to net.fetch so the request uses the proxy-aware network stack', async () => {
     const response = new Response('ok')
     vi.mocked(net.fetch).mockResolvedValue(response)
@@ -24,6 +33,138 @@ describe('customFetch', () => {
 
     expect(net.fetch).toHaveBeenCalledWith('https://api.test/v1/chat', { ...init, redirect: 'manual' })
     expect(result).toBe(response)
+  })
+
+  it('associates final provider payloads with the failed execution across parallel turns', async () => {
+    const settings = () => ({
+      fetch: ((input, init) => {
+        const body = JSON.parse(String(init?.body))
+        return customFetch(input, { ...init, body: JSON.stringify({ ...body, transformed: true }) })
+      }) as typeof fetch
+    })
+    vi.mocked(net.fetch).mockImplementation(async (_input, init) => {
+      const { marker } = JSON.parse(String(init?.body))
+      return new Response(`data: ${JSON.stringify({ marker, access_token: 'private' })}\n\n`)
+    })
+    const topicId = 'parallel-topic'
+    const failed = beginProviderExchangeAttempt(topicId, 'failed', 1)
+    const successful = beginProviderExchangeAttempt(topicId, 'successful', 2)
+    const failedFetch = settings()
+    const successfulFetch = settings()
+    applyHttpTrace(failedFetch, { topicId, attempt: failed })
+    applyHttpTrace(successfulFetch, { topicId, attempt: successful })
+
+    const [failedText, successfulText] = await Promise.all(
+      [failedFetch, successfulFetch].map(async (settings, marker) => {
+        const response = await settings.fetch('https://api.test/v1/chat', {
+          method: 'POST',
+          body: JSON.stringify({ marker, max_tokens: 100 })
+        })
+        return response.text()
+      })
+    )
+    expect(failedText).toContain('"marker":0')
+    expect(successfulText).toContain('"marker":1')
+    expect(readFailedHttpTrace(topicId, 'failed', failed.reference)).toBeUndefined()
+    finishProviderExchangeAttempt(failed, true)
+    finishProviderExchangeAttempt(successful, false)
+
+    expect(readFailedHttpTrace(topicId, 'successful', successful.reference)).toBeUndefined()
+    expect(readFailedHttpTrace('other-topic', 'failed', failed.reference)).toBeUndefined()
+    expect(readFailedHttpTrace(topicId, 'failed', failed.reference)).toEqual({
+      spans: [
+        {
+          traceId: expect.any(String),
+          id: expect.any(String),
+          name: 'http.request',
+          statusCode: 200,
+          request: { status: 'complete', body: '{"marker":0,"max_tokens":100,"transformed":true}' },
+          response: { status: 'complete', body: 'data: {"marker":0,"access_token":"<redacted>"}\n\n' }
+        }
+      ]
+    })
+  })
+
+  it('keeps an interrupted response partial and forwards cancellation to the provider stream', async () => {
+    const chunk = new TextEncoder().encode('data: {"delta":"received"}\n\n')
+    let cancelled = false
+    vi.mocked(net.fetch).mockResolvedValue(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(chunk)
+          },
+          cancel() {
+            cancelled = true
+          }
+        })
+      )
+    )
+    const attempt = beginProviderExchangeAttempt('partial-topic', 'failed', 1)
+    const settings = { fetch: customFetch }
+    applyHttpTrace(settings, { topicId: 'partial-topic', attempt })
+    const response = await settings.fetch('https://api.test/v1/chat', { method: 'POST', body: '{}' })
+    const reader = response.body!.getReader()
+    expect((await reader.read()).value).toEqual(chunk)
+    await reader.cancel()
+    expect(cancelled).toBe(true)
+    finishProviderExchangeAttempt(attempt, true)
+    expect(readFailedHttpTrace('partial-topic', 'failed', attempt.reference)?.spans[0]?.response).toEqual({
+      status: 'partial',
+      body: 'data: {"delta":"received"}\n\n'
+    })
+  })
+
+  it('retains all exchanges in a failed turn and captures large request and response bodies in full', async () => {
+    const full = 'x'.repeat(96 * 1024)
+    const topicId = 'long-turn'
+    const attempt = beginProviderExchangeAttempt(topicId, 'failed', 1)
+    const settings = { fetch: customFetch }
+    applyHttpTrace(settings, { topicId, attempt })
+
+    for (let index = 0; index < 9; index++) {
+      const responseBody = index === 0 ? full : String(index)
+      vi.mocked(net.fetch).mockResolvedValueOnce(new Response(responseBody))
+      const response = await settings.fetch('https://api.test/v1/chat', {
+        method: 'POST',
+        body: JSON.stringify({ prompt: responseBody })
+      })
+      expect(await response.text()).toBe(responseBody)
+    }
+    finishProviderExchangeAttempt(attempt, true)
+
+    const spans = readFailedHttpTrace(topicId, 'failed', attempt.reference)?.spans
+    expect(spans).toHaveLength(9)
+    expect(spans?.[0].request).toEqual({ status: 'complete', body: JSON.stringify({ prompt: full }) })
+    expect(spans?.[0].response).toEqual({ status: 'complete', body: full })
+  })
+
+  it('retains earlier failures across later requests and time while discarding a retried execution', async () => {
+    vi.useFakeTimers()
+    try {
+      const topicId = 'retention-topic'
+      const references = new Map<string, string>()
+      for (const messageId of ['older', 'retried', ...Array.from({ length: 17 }, (_, index) => `later-${index}`)]) {
+        vi.mocked(net.fetch).mockResolvedValue(new Response('{"error":"fixture"}', { status: 400 }))
+        const attempt = beginProviderExchangeAttempt(topicId, messageId, 1)
+        references.set(messageId, attempt.reference)
+        const settings = { fetch: customFetch }
+        applyHttpTrace(settings, { topicId, attempt })
+        await (await settings.fetch('https://api.test/v1/chat', { method: 'POST', body: '{}' })).text()
+        finishProviderExchangeAttempt(attempt, true)
+      }
+
+      const retry = beginProviderExchangeAttempt(topicId, 'retried', 2)
+      expect(readFailedHttpTrace(topicId, 'retried', references.get('retried')!)).toBeUndefined()
+      finishProviderExchangeAttempt(retry, false)
+      expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)?.spans[0]?.statusCode).toBe(400)
+      vi.advanceTimersByTime(48 * 60 * 60 * 1000)
+      expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)?.spans[0]?.statusCode).toBe(400)
+      clearHttpTracePayloads()
+      expect(readFailedHttpTrace(topicId, 'older', references.get('older')!)).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('converts a URL input to a string, which net.fetch requires', async () => {

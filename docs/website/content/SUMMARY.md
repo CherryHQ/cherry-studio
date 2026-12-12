@@ -63,6 +63,7 @@
   * [智能体入门](advanced-basic/agent.md)
   * [智能体工作区](advanced-basic/agent-workspace/README.md)
     * [创建智能体与模型分工](advanced-basic/agent-workspace/create-agent.md)
+    * [接入本地智能体](advanced-basic/agent-workspace/local-agents.md)
     * [工作目录、任务与文件](advanced-basic/agent-workspace/workspaces-tasks-files.md)
     * [模型分工与智能体绘画](advanced-basic/agent-workspace/models-image.md)
     * [内置工具、知识库、技能与 MCP](advanced-basic/agent-workspace/tools-knowledge-skills-mcp.md)
@@ -74,7 +75,7 @@
   * [自动化与外部触达](advanced-basic/automation/README.md)
     * [频道](advanced-basic/automation/channels.md)
     * [定时任务、心跳与运行记录](advanced-basic/automation/scheduled-heartbeat.md)
-  * [编码搭档（Code CLI）](advanced-basic/developer-tools/code-cli.md)
+  * [智能体服务（Code CLI）](advanced-basic/developer-tools/code-cli.md)
 * **配置与数据**
   * [模型服务](pre-basic/providers/README.md)
     * [模型服务设置](pre-basic/settings/providers.md)
@@ -115,7 +116,7 @@
     * **模型**
       * [默认模型设置](pre-basic/settings/default-models.md)
       * [本地模型](pre-basic/settings/local-models.md)
-      * [API 网关](advanced-basic/developer-tools/api-gateway.md)
+      * [统一网关](advanced-basic/developer-tools/api-gateway.md)
     * **工具与联网**
       * [联网模式](pre-basic/websearch/README.md)
         * [免费联网模式](pre-basic/websearch/free-search.md)
@@ -123,7 +124,7 @@
         * [火山引擎接入联网](pre-basic/websearch/volcengine.md)
         * [Tavily 联网登录注册教程](pre-basic/websearch/tavily.md)
         * [SearXNG 本地部署与配置](pre-basic/websearch/searxng.md)
-      * [文档处理](pre-basic/settings/doc-process.md)
+      * [文档解析](pre-basic/settings/doc-process.md)
       * [OCR](pre-basic/settings/ocr.md)
     * **外观与效率**
       * [外观](pre-basic/settings/display.md)
@@ -133,6 +134,7 @@
       * [通知](pre-basic/settings/notification.md)
       * [用量统计](pre-basic/settings/usage.md)
       * [快捷键设置](pre-basic/settings/key-shortcut.md)
+      * [设备互联](pre-basic/settings/device-connections.md)
     * **系统**
       * [系统](pre-basic/settings/general.md)
       * [环境依赖](pre-basic/settings/env-dependencies.md)
@@ -161,23 +163,24 @@
     * [文本榜单](other/model_rank/text.md)
     * [搜索榜单](other/model_rank/search.md)
     * [视觉榜单](other/model_rank/vision.md)
+    * [文档榜单](other/model_rank/document.md)
     * [代码 / Web 开发榜单](other/model_rank/code-webdev.md)
     * [文生图榜单](other/model_rank/text-to-image.md)
+    * [单图编辑榜单](other/model_rank/image-edit-single.md)
+    * [文生视频榜单](other/model_rank/text-to-video.md)
 * **故障排查**
   * [常见问题](question-contact/questions.md)
   * [知识库排错](knowledge-base/troubleshooting.md)
   * [MCP 排错](advanced-basic/extensions/mcp/troubleshooting.md)
   * [调用链与开发者模式](advanced-basic/developer-tools/trace.md)
   * [如何高效提问](question-contact/ask.md)
-  * [问题反馈与功能建议](question-contact/suggestions.md)
+  * [问题反馈](question-contact/suggestions.md)
 * **开发者与贡献**
   * [开发与诊断](advanced-basic/developer-tools/README.md)
   * [贡献代码](contribution/code.md)
   * [贡献文档](contribution/docs.md)
 * **关于**
   * [商务合作](contact-us/questions.md)
-  * [隐私政策](about/privacypolicy.md)
-  * [开源协议](contact-us/questions/license.md)
 
 ## 移动版
 
@@ -185,8 +188,11 @@
   * [移动版概览](mobile/README.md)
   * [下载与安装](mobile/installation.md)
   * [快速开始](mobile/quick-start.md)
+  * [账号与组织空间](mobile/accounts-and-organizations.md)
 * **日常使用**
   * [对话与文件](mobile/chat-and-files.md)
+  * [多模型回复与对话分支](mobile/conversation-branches.md)
+  * [语音与音频转写](mobile/voice.md)
   * [回复与技能文档翻译](mobile/translation.md)
   * [文件库与共享工作区](mobile/file-library.md)
   * [生成与修改文件](mobile/file-generation.md)
@@ -197,7 +203,9 @@
 * **智能体与自动化**
   * [智能体与工具](mobile/agents-and-tools.md)
   * [技能：安装与复用任务流程](mobile/skills.md)
-  * [在手机使用电脑智能体](mobile/remote-chat.md)
+  * [电脑智能体与定时任务结果](mobile/remote-chat.md)
+  * [UU 远程桌面](mobile/remote-desktop.md)
+  * [SSH 远程服务器](mobile/ssh.md)
   * [让 AI 使用工具](mobile/using-tools.md)
   * [日历与提醒事项](mobile/calendar-and-reminders.md)
   * [位置与健康记录](mobile/location-and-health.md)
@@ -207,10 +215,12 @@
   * [添加、编辑与管理模型](mobile/model-management.md)
   * [模型信息与列表更新](mobile/model-updates.md)
   * [从电脑导入配置](mobile/desktop-sync.md)
+  * [导入 DeepSeek 对话](mobile/deepseek-import.md)
   * [备份与恢复](mobile/backup-and-restore.md)
   * [数据、隐私与权限](mobile/data-privacy.md)
   * [设置、用量与后台回复](mobile/settings-and-usage.md)
 * **故障排查**
+  * [错误检查与 AI 诊断](mobile/diagnostics.md)
   * [常见问题](mobile/troubleshooting.md)
 * **开发者与贡献**
   * [参与移动版文档](mobile/development.md)

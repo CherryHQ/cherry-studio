@@ -1,15 +1,14 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-
-import AdmZip from 'adm-zip'
-import StreamZip from 'node-stream-zip'
+import { buffer } from 'node:stream/consumers'
 
 import { loggerService } from '@logger'
 import { isOutsidePath, openReadableFileSnapshot } from '@main/utils/file'
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import {
+  assertDirectoryWithinLimits,
   assertNoFoldedPathCollisions as assertNoFoldedPathCollisionsShared,
-  assertZipEntriesWithin
+  extractSafeZip
 } from '@main/utils/zipSafety'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
@@ -38,7 +37,7 @@ export const MAX_ARCHIVE_ENTRIES = 50_000
 export async function exportSkillArchive(skillDir: string): Promise<Uint8Array> {
   const root = await fs.promises.realpath(skillDir)
   if (!(await findSkillMdPath(root))) throw new Error('Missing SKILL.md')
-  const zip = new AdmZip()
+  const entries: { name: string; data: Buffer; mode: number }[] = []
   let size = 0
   let count = 0
   const walk = async (directory: string): Promise<void> => {
@@ -62,12 +61,11 @@ export async function exportSkillArchive(skillDir: string): Promise<Uint8Array> 
             if (size > MAX_SKILL_SIZE) throw new Error('Skill exceeds the export size limit')
             chunks.push(bytes)
           }
-          zip.addFile(
-            path.relative(root, filename).split(path.sep).join('/'),
-            Buffer.concat(chunks),
-            '',
-            (await fs.promises.stat(real)).mode
-          )
+          entries.push({
+            name: path.relative(root, filename).split(path.sep).join('/'),
+            data: Buffer.concat(chunks),
+            mode: (await fs.promises.stat(real)).mode
+          })
         } finally {
           await snapshot.close()
         }
@@ -77,7 +75,11 @@ export async function exportSkillArchive(skillDir: string): Promise<Uint8Array> 
     }
   }
   await walk(root)
-  return new Promise<Buffer>((resolve, reject) => zip.toBuffer(resolve, reject))
+  const { ZipArchive } = await import('archiver')
+  const archive = new ZipArchive()
+  for (const entry of entries) archive.append(entry.data, { name: entry.name, mode: entry.mode })
+  const [, archived] = await Promise.all([archive.finalize(), buffer(archive)])
+  return archived
 }
 
 export async function validateZipFile(zipFilePath: string): Promise<void> {
@@ -98,32 +100,11 @@ export const assertNoFoldedPathCollisions = (paths: readonly string[]): void =>
   assertNoFoldedPathCollisionsShared(paths, 'Skill')
 
 export async function extractZip(zipFilePath: string, destDir: string): Promise<void> {
-  const zip = new StreamZip.async({ file: zipFilePath })
-
-  try {
-    const entries = Object.values(await zip.entries())
-    const entryNames = entries.map((entry) => entry.name)
-    assertZipEntriesWithin(entryNames, destDir)
-    assertNoFoldedPathCollisions(entryNames)
-    // Measure the whole archive before rejecting it. Stopping at the entry that crosses a ceiling
-    // reports the running counter — always the limit plus one entry — so an archive many times
-    // over the limit reads as barely over it, and the user cannot tell why the install failed.
-    // The central directory is already parsed and in memory here, so the full scan costs no I/O.
-    const totalSize = entries.reduce((sum, entry) => sum + entry.size, 0)
-
-    if (totalSize > MAX_ARCHIVE_SIZE) {
-      throw new Error(
-        `Skill archive expands to ${totalSize} bytes when extracted, over the ${MAX_ARCHIVE_SIZE}-byte limit`
-      )
-    }
-    if (entries.length > MAX_ARCHIVE_ENTRIES) {
-      throw new Error(`Skill archive contains ${entries.length} entries, over the ${MAX_ARCHIVE_ENTRIES}-entry limit`)
-    }
-
-    await zip.extract(null, destDir)
-  } finally {
-    await zip.close()
-  }
+  await extractSafeZip(zipFilePath, destDir, {
+    maxArchiveBytes: MAX_ARCHIVE_SIZE,
+    maxEntries: MAX_ARCHIVE_ENTRIES,
+    subject: 'Skill'
+  })
 }
 
 /**
@@ -133,31 +114,11 @@ export async function extractZip(zipFilePath: string, destDir: string): Promise<
  * that crosses a ceiling would report the limit plus one file instead of the real total.
  */
 export async function assertSkillDirectoryWithinLimits(skillDir: string): Promise<void> {
-  let totalSize = 0
-  let fileCount = 0
-
-  const walk = async (directory: string): Promise<void> => {
-    for (const entry of await fs.promises.readdir(directory, { withFileTypes: true })) {
-      const entryPath = path.join(directory, entry.name)
-      if (entry.isDirectory()) {
-        await walk(entryPath)
-        continue
-      }
-      if (!entry.isFile()) continue
-
-      fileCount += 1
-      totalSize += (await fs.promises.stat(entryPath)).size
-    }
-  }
-
-  await walk(skillDir)
-
-  if (totalSize > MAX_SKILL_SIZE) {
-    throw new Error(`Skill holds ${totalSize} bytes, over the ${MAX_SKILL_SIZE}-byte limit`)
-  }
-  if (fileCount > MAX_SKILL_FILES) {
-    throw new Error(`Skill holds ${fileCount} files, over the ${MAX_SKILL_FILES}-file limit`)
-  }
+  await assertDirectoryWithinLimits(skillDir, {
+    maxBytes: MAX_SKILL_SIZE,
+    maxFiles: MAX_SKILL_FILES,
+    subject: 'Skill'
+  })
 }
 
 /**

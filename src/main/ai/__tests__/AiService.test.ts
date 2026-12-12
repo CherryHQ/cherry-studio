@@ -1,24 +1,41 @@
+import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { Readable } from 'node:stream'
+
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import type { CreateMessageRequestParamsBase } from '@modelcontextprotocol/client'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { modelMessageSchema } from 'ai'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { generateImage, generateText, modelMessageSchema, NoImageGeneratedError, streamText } from 'ai'
+import { net } from 'electron'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { t } from '@main/i18n'
+import type * as ImageDownloadModule from '@main/utils/downloadAsBase64'
+import { sanitizeSeedreamImageParams, validateSeedreamImageParams } from '@shared/ai/seedreamImageContract'
+import { FileEntrySchema } from '@shared/data/types/file'
 import { createUniqueModelId, ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
+import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryableWrap'
+import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
 import type { AiStreamRequest } from '../types/requests'
 import type * as CustomFetchModule from '../utils/customFetch'
+import { normalizeImageEditInputs } from '../utils/normalizeImageEditInputs'
 import { makeModel } from './fixtures/model'
 import { makeProvider } from './fixtures/provider'
 
 type AiServicePrivate = {
+  generateTextWithMode: (...args: never[]) => Promise<unknown>
   buildAgentParamsFor: (...args: never[]) => Promise<unknown>
   resolveTransportFor: (...args: never[]) => Promise<unknown>
   trackUsage: (...args: never[]) => void
@@ -30,6 +47,7 @@ const mockCreateAgent = vi.fn()
 const mockRerank = vi.fn()
 const mockEmbedMany = vi.fn()
 const mockDownloadImageAsBase64 = vi.fn()
+const mockDownloadPublicImageAsBase64 = vi.fn()
 const mockApplicationGet = vi.fn()
 const mockAssistantGetById = vi.fn()
 const mockMessageGetById = vi.fn()
@@ -39,10 +57,7 @@ const mockProviderGetByProviderId = vi.fn()
 const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
-const mockCreateRetryableWrap = vi.fn((options?: unknown): ((model: unknown) => unknown) | undefined => {
-  void options
-  return undefined
-})
+const mockCreateRetryableWrap = vi.fn<typeof createRetryableWrap>(() => undefined)
 const mockBuildFallbackModels = vi.fn((options?: unknown) => {
   void options
   return [] as unknown[]
@@ -51,7 +66,7 @@ const mockBuildApiKeyFallbackModels = vi.fn((options?: unknown) => {
   void options
   return [] as unknown[]
 })
-const mockReadRetryPolicy = vi.fn(() => ({
+const mockReadRetryPolicy = vi.fn<typeof readRetryPolicy>(() => ({
   enabled: true,
   maxAttempts: 3,
   backoffEnabled: true,
@@ -64,6 +79,7 @@ const mockIsRegistryProvider = vi.fn()
 const mockListModelsFromProvider = vi.fn()
 const mockInstallBuiltinSkills = vi.fn()
 const mockReconcileSkills = vi.fn()
+const mockSyncExternalExports = vi.fn()
 const mockRegisterBuiltinTools = vi.fn()
 const mockInstallProviderUserAgentInterceptor = vi.fn(() => vi.fn())
 const mockRecordRequest = vi.fn()
@@ -95,7 +111,8 @@ vi.mock('@main/utils/builtinSkills', () => ({
 
 vi.mock('../skills/SkillService', () => ({
   skillService: {
-    reconcileSkills: (...args: unknown[]) => mockReconcileSkills(...args)
+    reconcileSkills: (...args: unknown[]) => mockReconcileSkills(...args),
+    syncExternalExports: (...args: unknown[]) => mockSyncExternalExports(...args)
   }
 }))
 
@@ -154,7 +171,8 @@ vi.mock('../provider/listModels', async (importOriginal) => {
   }
 })
 vi.mock('@main/utils/downloadAsBase64', () => ({
-  downloadImageAsBase64: (...args: unknown[]) => mockDownloadImageAsBase64(...args)
+  downloadImageAsBase64: (...args: unknown[]) => mockDownloadImageAsBase64(...args),
+  downloadPublicImageAsBase64: (...args: unknown[]) => mockDownloadPublicImageAsBase64(...args)
 }))
 
 vi.mock('@main/data/services/MessageService', () => ({
@@ -215,7 +233,7 @@ vi.mock('@cherrystudio/ai-core', () => ({
 }))
 
 vi.mock('@main/data/services/AiUsageRecordService', async (importActual) => {
-  const actual = (await importActual()) as object
+  const actual = await importActual<object>()
   return {
     ...actual,
     aiUsageRecordService: {
@@ -224,8 +242,9 @@ vi.mock('@main/data/services/AiUsageRecordService', async (importActual) => {
   }
 })
 
-vi.mock('../runtime/aiSdk/retry/createRetryableWrap', () => ({
-  createRetryableWrap: (options: unknown) => mockCreateRetryableWrap(options)
+vi.mock(import('../runtime/aiSdk/retry/createRetryableWrap'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  createRetryableWrap: mockCreateRetryableWrap
 }))
 
 vi.mock('../runtime/aiSdk/retry/buildFallbackModels', () => ({
@@ -236,13 +255,15 @@ vi.mock('../runtime/aiSdk/retry/buildApiKeyFallbackModels', () => ({
   buildApiKeyFallbackModels: (options: unknown) => mockBuildApiKeyFallbackModels(options)
 }))
 
-vi.mock('../runtime/aiSdk/retry/retryPolicy', () => ({
+vi.mock(import('../runtime/aiSdk/retry/retryPolicy'), async (importOriginal) => ({
+  ...(await importOriginal()),
   readRetryPolicy: () => mockReadRetryPolicy()
 }))
 
 const { listModels: listModelsFromProviderActual } =
   await vi.importActual<typeof ListModelsModule>('../provider/listModels')
-const { AiService, imageInputEntryParams, resolveRequiredNativeFileSupport } = await import('../AiService')
+const { AiService, imageInputEntryParams, resolveGeneratedImageMediaType, resolveRequiredNativeFileSupport } =
+  await import('../AiService')
 const { messageService } = await import('@main/data/services/MessageService')
 
 /**
@@ -588,12 +609,10 @@ describe('AiService', () => {
     const service = createService()
     const source = {
       kind: 'messages' as const,
-      stream: new ReadableStream({
-        start(controller) {
-          controller.enqueue({ type: 'message', parts: [{ type: 'text', text: 'Native answer' }] })
-          controller.close()
-        }
-      })
+      onPart: () => ({ dispose() {} }),
+      onMessageReconciled: () => ({ dispose() {} }),
+      readParts: () => [{ partId: 'answer', payload: { type: 'text', text: 'Native answer' } }],
+      stream: new ReadableStream({ start: (controller) => controller.close() })
     }
     mockApplicationGet.mockReturnValue({ openTurnStream: () => source })
     const result = await service.streamText({
@@ -602,9 +621,9 @@ describe('AiService', () => {
       runtime: { kind: 'agent-session', sessionId: 'session-1', turnId: 'turn-1' },
       requestOptions: { signal: new AbortController().signal }
     })
-    expect(result.kind).toBe('messages')
+    if (result.kind !== 'messages') throw new Error('Expected Agent content')
+    expect(result.readParts()).toEqual(source.readParts())
     const reader = result.stream.getReader()
-    expect((await reader.read()).value).toEqual({ type: 'message', parts: [{ type: 'text', text: 'Native answer' }] })
     expect((await reader.read()).done).toBe(true)
   })
 
@@ -850,6 +869,290 @@ describe('AiService', () => {
     expect(result).toEqual({ files: [fileEntry] })
   })
 
+  it.each([
+    { providerId: 'google', hasUrl: true, message: 'The image was generated, but it could not be downloaded.' },
+    { providerId: 'google', hasUrl: false, message: 'No image generated.' },
+    { providerId: 'test-provider', hasUrl: true, message: 'No image generated.' }
+  ])(
+    'reports the correct empty image outcome for $providerId (URL: $hasUrl)',
+    async ({ providerId, hasUrl, message }) => {
+      const service = createService()
+      mockApplicationGet.mockImplementation(
+        (name: string) => defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+      )
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: { providerId, providerSettings: {}, modelId: 'test-model' }
+      })
+      mockDownloadPublicImageAsBase64.mockResolvedValue(null)
+      mockDownloadImageAsBase64.mockResolvedValue(null)
+      mockGenerateImage.mockImplementation(async (_provider, _settings, options) => {
+        if (hasUrl) {
+          const files = await options.experimental_download([
+            { url: new URL('https://example.com/generated.png'), isUrlSupportedByModel: false }
+          ])
+          expect(files).toEqual([null])
+        }
+        throw new NoImageGeneratedError({ responses: [] })
+      })
+
+      await expect(
+        service.generateImage({
+          uniqueModelId: 'test-provider::test-model',
+          cleanupPolicy: 'delete_when_unreferenced',
+          prompt: 'draw a cat',
+          paramValues: {}
+        })
+      ).rejects.toThrow(message)
+    }
+  )
+
+  describe('OpenAI-compatible generated image downloads', () => {
+    const baseURL = 'https://provider.example.com/v1'
+    const assetUrl = `${baseURL}/images/result.png`
+    const apiKey = 'fixture-serving-key'
+    const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5ZkAAAAASUVORK5CYII='
+    const fileEntry = { id: 'generated-image' }
+    const createInternalEntry = vi.fn().mockResolvedValue(fileEntry)
+    const mockNetFetch = vi.mocked(net.fetch)
+    const mockNetRequest = vi.mocked(net.request)
+    const respondToDownload = vi.fn<
+      (options: Electron.ClientRequestConstructorOptions) => {
+        status: number
+        location?: string
+        bytes?: Buffer
+        stream?: Readable
+      }
+    >()
+
+    beforeEach(async () => {
+      const downloads = await vi.importActual<typeof ImageDownloadModule>('@main/utils/downloadAsBase64')
+      mockDownloadImageAsBase64.mockImplementation(downloads.downloadImageAsBase64)
+      mockGenerateImage.mockImplementation(
+        (_provider, settings, options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }) =>
+          generateImage({
+            ...options,
+            model: createOpenAICompatible({ ...settings, fetch: net.fetch }).imageModel(options.model)
+          })
+      )
+      mockApplicationGet.mockImplementation((name: string) =>
+        name === 'FileManager'
+          ? { createInternalEntry }
+          : defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+      )
+      mockNetRequest.mockImplementation((options) => {
+        const request = new EventEmitter()
+        return Object.assign(request, {
+          abort: () => {
+            queueMicrotask(() => {
+              request.emit('error', new Error('Request aborted'))
+              request.emit('close')
+            })
+          },
+          end: () => {
+            const { status, location, bytes, stream } = respondToDownload(
+              options as Electron.ClientRequestConstructorOptions
+            )
+            if (location) {
+              request.emit('redirect', status, 'GET', location)
+            } else {
+              const response = Object.assign(stream ?? Readable.from(bytes ? [bytes] : []), {
+                statusCode: status,
+                headers: bytes ? { 'content-type': 'image/png' } : {}
+              })
+              request.emit('response', response)
+            }
+          }
+        }) as unknown as Electron.ClientRequest
+      })
+    })
+
+    afterEach(() => {
+      mockNetFetch.mockReset()
+      mockNetRequest.mockReset()
+      respondToDownload.mockReset()
+      mockDownloadImageAsBase64.mockReset()
+      mockGenerateImage.mockReset()
+    })
+
+    function generate(
+      item: { url: string; b64_json?: string },
+      options: { baseURL?: string; signal?: AbortSignal } = {}
+    ) {
+      const endpoint = options.baseURL ?? baseURL
+      const service = createService()
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: {
+          providerId: 'openai-compatible',
+          providerSettings: { name: 'test-provider', baseURL: endpoint, apiKey },
+          modelId: 'test-model'
+        }
+      })
+      mockNetFetch.mockImplementationOnce(async (url, init) => {
+        expect(url).toBe(`${endpoint}/images/generations`)
+        expect(init?.method).toBe('POST')
+        expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${apiKey}`)
+        return Response.json({ data: [item] })
+      })
+      return service.generateImage({
+        uniqueModelId: 'test-provider::test-model',
+        cleanupPolicy: 'delete_when_unreferenced',
+        prompt: 'draw a cat',
+        paramValues: {},
+        requestOptions: { signal: options.signal }
+      })
+    }
+
+    const imageResponse = { status: 200, bytes: Buffer.from(base64, 'base64') }
+
+    it.each([
+      { target: assetUrl, authorization: `Bearer ${apiKey}` },
+      { target: 'https://cdn.example.com/result.png', authorization: null },
+      { target: 'http://provider.example.com/v1/images/result.png', authorization: null },
+      { target: 'https://provider.example.com:8443/v1/images/result.png', authorization: null }
+    ])(
+      'persists the downloaded image with origin-scoped credentials for $target',
+      async ({ target, authorization }) => {
+        const pending = generate({ url: target })
+        respondToDownload.mockImplementationOnce(({ url, credentials, headers }) =>
+          url === target &&
+          credentials === 'omit' &&
+          new Headers(headers as HeadersInit).get('authorization') === authorization
+            ? imageResponse
+            : { status: 401 }
+        )
+
+        await expect(pending).resolves.toEqual({ files: [fileEntry] })
+        expect(createInternalEntry).toHaveBeenCalledWith({
+          source: 'base64',
+          data: `data:image/png;base64,${base64}`,
+          cleanupPolicy: 'delete_when_unreferenced'
+        })
+      }
+    )
+
+    it('drops the bearer token when the provider redirects the download to a CDN', async () => {
+      const cdnUrl = 'https://cdn.example.com/result.png'
+      const pending = generate({ url: assetUrl })
+      respondToDownload
+        .mockImplementationOnce(({ url, redirect, headers }) =>
+          url === assetUrl && redirect === 'manual' && headers?.Authorization === `Bearer ${apiKey}`
+            ? { status: 302, location: cdnUrl }
+            : { status: 401 }
+        )
+        .mockImplementationOnce(({ url, credentials, headers }) =>
+          url === cdnUrl && credentials === 'omit' && !headers?.Authorization ? imageResponse : { status: 401 }
+        )
+
+      await expect(pending).resolves.toEqual({ files: [fileEntry] })
+    })
+
+    it('reports the download host and HTTP status without exposing the response body', async () => {
+      const pending = generate({ url: assetUrl })
+      respondToDownload.mockReturnValueOnce({ status: 401, bytes: Buffer.from(apiKey) })
+
+      await expect(pending).rejects.toHaveProperty(
+        'message',
+        expect.stringContaining(t('paintings.image_download_failed'))
+      )
+      await expect(pending).rejects.toHaveProperty('message', expect.stringContaining('provider.example.com'))
+      await expect(pending).rejects.toHaveProperty('message', expect.stringContaining('HTTP 401'))
+      await expect(pending).rejects.toHaveProperty('message', expect.not.stringContaining(apiKey))
+      expect(createInternalEntry).not.toHaveBeenCalled()
+    })
+
+    it('does not follow a 401 response with a location or persist the login image', async () => {
+      respondToDownload
+        .mockReturnValueOnce({ status: 401, location: 'https://provider.example.com/login.svg' })
+        .mockReturnValueOnce({
+          status: 200,
+          stream: Readable.from([Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')])
+        })
+
+      await expect(generate({ url: assetUrl })).rejects.toHaveProperty('message', expect.stringContaining('HTTP 401'))
+
+      expect(mockNetRequest).toHaveBeenCalledTimes(1)
+      expect(mockNetRequest).toHaveBeenCalledWith(expect.objectContaining({ url: assetUrl }))
+      expect(createInternalEntry).not.toHaveBeenCalled()
+    })
+
+    it('settles cancellation during image body reading without persisting or reporting a download failure', async () => {
+      const controller = new AbortController()
+      const bodyStarted = Promise.withResolvers<void>()
+      const stream = new Readable({ read: () => bodyStarted.resolve() })
+      stream.push(Buffer.from(base64, 'base64').subarray(0, 8))
+      respondToDownload.mockReturnValueOnce({ status: 200, stream })
+      const pending = generate({ url: assetUrl }, { signal: controller.signal })
+      const rejected = expect(pending).rejects.toHaveProperty(
+        'message',
+        expect.not.stringContaining(t('paintings.image_download_failed'))
+      )
+
+      await bodyStarted.promise
+      expect(stream.readableEnded).toBe(false)
+      controller.abort()
+
+      await rejected
+      expect(stream.destroyed).toBe(true)
+      expect(createInternalEntry).not.toHaveBeenCalled()
+    }, 1000)
+
+    it('settles an aborted image response without waiting for end or close', async () => {
+      const bodyStarted = Promise.withResolvers<void>()
+      const stream = new Readable({ read: () => bodyStarted.resolve() })
+      stream.push(Buffer.from(base64, 'base64').subarray(0, 8))
+      respondToDownload.mockReturnValueOnce({ status: 200, stream })
+      const pending = generate({ url: assetUrl })
+      const rejected = expect(pending).rejects.toThrow(t('paintings.image_download_failed'))
+
+      await bodyStarted.promise
+      expect(stream.readableEnded).toBe(false)
+      stream.emit('aborted')
+
+      await rejected
+      expect(stream.destroyed).toBe(true)
+      expect(createInternalEntry).not.toHaveBeenCalled()
+    }, 1000)
+
+    it.each(['http://127.0.0.1/result.png', 'http://192.168.1.5/result.png'])(
+      'rejects a private first-hop image URL even with a matching provider endpoint: %s',
+      async (target) => {
+        await expect(generate({ url: target }, { baseURL: `${new URL(target).origin}/v1` })).rejects.toThrow(
+          t('paintings.image_download_failed')
+        )
+
+        expect(mockNetRequest).not.toHaveBeenCalled()
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each(['http://127.0.0.1/result.png', 'http://192.168.1.5/result.png'])(
+      'rejects a private redirect target even with a matching provider endpoint: %s',
+      async (target) => {
+        respondToDownload.mockReturnValueOnce({ status: 302, location: target })
+
+        await expect(generate({ url: assetUrl }, { baseURL: `${new URL(target).origin}/v1` })).rejects.toThrow(
+          t('paintings.image_download_failed')
+        )
+
+        expect(mockNetRequest).toHaveBeenCalledTimes(1)
+        expect(mockNetRequest).toHaveBeenCalledWith(expect.objectContaining({ url: assetUrl }))
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      }
+    )
+
+    it('persists b64_json without a download even when the response includes a URL', async () => {
+      await expect(generate({ url: assetUrl, b64_json: base64 })).resolves.toEqual({ files: [fileEntry] })
+
+      expect(mockNetFetch).toHaveBeenCalledTimes(1)
+      expect(mockNetRequest).not.toHaveBeenCalled()
+      expect(createInternalEntry).toHaveBeenCalledWith({
+        source: 'base64',
+        data: `data:image/png;base64,${base64}`,
+        cleanupPolicy: 'delete_when_unreferenced'
+      })
+    })
+  })
+
   it('honors an explicit retry override for direct image requests', async () => {
     const service = createService()
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
@@ -909,6 +1212,767 @@ describe('AiService', () => {
     expect(mockGenerateImage.mock.calls[1]?.[2] as Record<string, unknown>).not.toHaveProperty('size')
   })
 
+  it('delivers New API Google image parameters to the Google namespace', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: { providerId: 'newapi', providerOptionsKey: 'google', providerSettings: {}, modelId: 'nano-banana-2' }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+    await service.generateImage({
+      uniqueModelId: 'newapi::nano-banana-2',
+      cleanupPolicy: 'manual',
+      prompt: 'a banana',
+      paramValues: { aspectRatio: '16:9', imageResolution: '2K' }
+    })
+    expect(mockGenerateImage.mock.calls[0][2].providerOptions).toEqual({
+      google: { imageConfig: { aspectRatio: '16:9', imageSize: '2K' } }
+    })
+  })
+
+  describe('Nano Banana 3 through the real @ai-sdk/google image model', () => {
+    type ImagePart = {
+      inlineData?: { mimeType: string; data: string }
+      imageMetadata?: { referenceType: string }
+    }
+
+    const svgBase64 = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString(
+      'base64'
+    )
+    const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNQckkDAAFYAM0g3NOsAAAAAElFTkSuQmCC'
+    const requests: Array<{ url: string; method: string | undefined; body: any }> = []
+    const fileEntry = FileEntrySchema.parse({
+      id: '019b0000-0000-7000-8000-000000000001',
+      origin: 'internal',
+      ext: 'png',
+      name: 'img',
+      size: 90,
+      cleanupPolicy: 'manual',
+      contentHash: null,
+      createdAt: 0,
+      updatedAt: 0
+    })
+    const createInternalEntry = vi
+      .fn<(params: { data: string }) => Promise<typeof fileEntry>>()
+      .mockResolvedValue(fileEntry)
+
+    const dataUrl = `data:image/png;base64,${pngBase64}`
+    const maskedEdit = { mode: 'edit' as const, inputImages: [dataUrl], mask: dataUrl }
+
+    function transparentPng(width: number, height: number) {
+      return sharp({ create: { width, height, channels: 4, background: '#22446600' } })
+        .png()
+        .toBuffer()
+    }
+
+    async function createPngBase64(width: number, height: number) {
+      const png = await sharp({ create: { width, height, channels: 3, background: 'white' } })
+        .png()
+        .toBuffer()
+      return png.toString('base64')
+    }
+
+    function useGoogleResponse(parts: unknown[]) {
+      mockGenerateImage.mockImplementation(
+        (_provider, _settings, options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }) =>
+          generateImage({
+            ...options,
+            model: createGoogleGenerativeAI({
+              apiKey: 'test-key',
+              fetch: async (input, init) => {
+                requests.push({ url: String(input), method: init?.method, body: JSON.parse(String(init?.body)) })
+                return Response.json({ candidates: [{ content: { parts } }] })
+              }
+            }).image(options.model)
+          })
+      )
+    }
+
+    function setupRecordedGoogleRequest() {
+      const fetch = vi.fn<FetchFunction>(async (input, init) => {
+        expect(typeof init?.body).toBe('string')
+        const body = init?.body as string
+        recordedBytes.push(Buffer.byteLength(body, 'utf8'))
+        requests.push({ url: String(input), method: init?.method, body: JSON.parse(body) })
+        return Response.json({
+          candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }] } }]
+        })
+      })
+      const recordedBytes: number[] = []
+      const modelId = 'gemini-nano-banana-3'
+      const { generate, resolveTransport } = setupImageModel(modelId)
+      resolveTransport.mockImplementation(async () => ({
+        sdkConfig: { providerId: 'google', providerOptionsKey: 'google', providerSettings: { fetch }, modelId }
+      }))
+      mockGenerateImage.mockImplementation(
+        (
+          _provider,
+          settings: { fetch: FetchFunction },
+          options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }
+        ) =>
+          generateImage({
+            ...options,
+            model: createGoogleGenerativeAI({ apiKey: 'test-key', fetch: settings.fetch }).image(options.model)
+          })
+      )
+      return { generate, fetch, recordedBytes }
+    }
+
+    function noisyImage(width: number, channels: 3 | 4) {
+      const pixels = Buffer.alloc(width * width * channels)
+      let state = 54321
+      for (let offset = 0; offset < pixels.length; offset += channels) {
+        state ^= state << 13
+        state ^= state >>> 17
+        state ^= state << 5
+        pixels[offset] = state & 255
+        pixels[offset + 1] = (state >>> 8) & 255
+        pixels[offset + 2] = (state >>> 16) & 255
+        if (channels === 4) pixels[offset + 3] = 224
+      }
+      return sharp(pixels, { raw: { width, height: width, channels } })
+    }
+
+    function setupImageModel(modelId: string, providerId = 'google', providerOptionsKey = providerId) {
+      const uniqueModelId = createUniqueModelId(providerId, modelId)
+      mockModelGetByKey.mockReturnValue(makeModel({ id: uniqueModelId, providerId, apiModelId: modelId }))
+      const service = createService()
+      const resolveTransport = vi
+        .spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor')
+        .mockResolvedValue({
+          sdkConfig: { providerId, providerOptionsKey, providerSettings: {}, modelId }
+        })
+      return {
+        resolveTransport,
+        generate: (request: Partial<Parameters<InstanceType<typeof AiService>['generateImage']>[0]>) =>
+          service.generateImage({
+            uniqueModelId,
+            cleanupPolicy: 'manual',
+            prompt: 'a banana',
+            paramValues: {},
+            ...request
+          })
+      }
+    }
+
+    beforeEach(() => {
+      requests.length = 0
+      createInternalEntry.mockClear()
+      mockApplicationGet.mockImplementation((name: string) => {
+        if (name === 'FileManager') return { createInternalEntry }
+        if (name === 'PreferenceService') return defaultServiceInstances.PreferenceService
+        return undefined
+      })
+    })
+
+    function generateWithGoogle(
+      modelId: string,
+      request: Partial<Parameters<InstanceType<typeof AiService>['generateImage']>[0]>
+    ) {
+      return setupImageModel(modelId).generate(request)
+    }
+
+    afterEach(() => {
+      mockGenerateImage.mockReset()
+    })
+
+    it('sends an opaque BASE_IMAGE for a masked NB3 edit and preserves the reference and MASK bytes', async () => {
+      const base = await transparentPng(512, 512)
+      const reference = (await transparentPng(32, 32)).toString('base64')
+      const maskPixels = Buffer.alloc(512 * 512, 255).fill(0, 0, (512 * 512) / 2)
+      const mask = (
+        await sharp(maskPixels, { raw: { width: 512, height: 512, channels: 1 } })
+          .png()
+          .toBuffer()
+      ).toString('base64')
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      const result = await setupImageModel('gemini-nano-banana-3').generate({
+        inputImages: [`data:image/png;base64,${base.toString('base64')}`, `data:image/png;base64,${reference}`],
+        mask: `data:image/png;base64,${mask}`
+      })
+
+      expect(requests).toHaveLength(1)
+      const parts: ImagePart[] = requests[0].body.contents[0].parts
+      const basePart = parts.find((part) => part.imageMetadata?.referenceType === 'BASE_IMAGE')
+      expect(basePart?.inlineData?.mimeType).toBe('image/png')
+      const output = sharp(Buffer.from(basePart?.inlineData?.data ?? '', 'base64'))
+      expect(await output.metadata()).toMatchObject({
+        format: 'png',
+        width: 512,
+        height: 512,
+        channels: 3,
+        hasAlpha: false
+      })
+      const pixels = await output.raw().toBuffer()
+      expect([...pixels.subarray(0, 3)]).toEqual([255, 255, 255])
+      const referencePart = parts.find((part) => part.inlineData && !part.imageMetadata)
+      expect(referencePart?.inlineData?.data).toBe(reference)
+      const maskPart = parts.find((part) => part.imageMetadata?.referenceType === 'MASK')
+      expect(maskPart?.inlineData).toEqual({ mimeType: 'image/png', data: mask })
+      expect(createInternalEntry).toHaveBeenCalledWith({
+        source: 'base64',
+        data: `data:image/png;base64,${pngBase64}`,
+        cleanupPolicy: 'manual'
+      })
+      expect(result.files).toEqual([fileEntry])
+    })
+
+    it('aligns the flattened WebP BASE_IMAGE with the MASK in a masked NB3 edit', async () => {
+      const width = 200
+      const height = 160
+      const rgba = Buffer.alloc(width * height * 4)
+      const maskPixels = Buffer.alloc(width * height)
+      for (let y = 0; y < height; y++) {
+        const rowStart = y * width
+        const top = y < height / 2
+        rgba.fill(Buffer.from(top ? [255, 0, 0, 128] : [0, 0, 255, 128]), rowStart * 4, (rowStart + width / 2) * 4)
+        rgba.fill(
+          Buffer.from(top ? [0, 255, 0, 128] : [255, 255, 0, 128]),
+          (rowStart + width / 2) * 4,
+          (rowStart + width) * 4
+        )
+        if (top) maskPixels.fill(255, rowStart, rowStart + width / 2)
+      }
+      const base = await sharp(rgba, { raw: { width, height, channels: 4 } })
+        .withMetadata({ orientation: 6 })
+        .webp({ lossless: true })
+        .toBuffer()
+      const mask = await sharp(maskPixels, { raw: { width, height, channels: 1 } })
+        .png()
+        .toBuffer()
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-3').generate({
+        mode: 'edit',
+        inputImages: [`data:image/webp;base64,${base.toString('base64')}`],
+        mask: `data:image/png;base64,${mask.toString('base64')}`
+      })
+
+      expect(requests).toHaveLength(1)
+      const parts: ImagePart[] = requests[0].body.contents[0].parts
+      const basePart = parts.find((part) => part.imageMetadata?.referenceType === 'BASE_IMAGE')
+      expect(basePart?.inlineData?.mimeType).toBe('image/png')
+      const output = sharp(Buffer.from(basePart?.inlineData?.data ?? '', 'base64'))
+      const metadata = await output.metadata()
+      expect(metadata).toMatchObject({ format: 'png', width, height, channels: 3, hasAlpha: false })
+      expect(metadata.exif).toBeUndefined()
+      expect(metadata.orientation).toBeUndefined()
+
+      const maskPart = parts.find((part) => part.imageMetadata?.referenceType === 'MASK')
+      const outputMask = sharp(Buffer.from(maskPart?.inlineData?.data ?? '', 'base64'))
+      expect(await outputMask.metadata()).toMatchObject({ width, height })
+      const outputMaskPixels = await outputMask.greyscale().raw().toBuffer()
+      const editable = 40 * width + 50
+      expect(outputMaskPixels[editable]).toBe(255)
+      expect(outputMaskPixels[40 * width + 150]).toBe(0)
+      const outputPixels = await output.raw().toBuffer()
+      expect([
+        [255, 127, 127],
+        [255, 128, 128]
+      ]).toContainEqual([...outputPixels.subarray(editable * 3, editable * 3 + 3)])
+    })
+
+    it('sends the 2800×2800 masked WebP edit within the Google inline request cap', async ({ annotate }) => {
+      const base = (await noisyImage(2800, 4).webp({ quality: 95 }).toBuffer()).toString('base64')
+      const mask = (
+        await sharp(Buffer.alloc(2800 * 2800, 255).fill(0, 0, 2800 * 1400), {
+          raw: { width: 2800, height: 2800, channels: 1 }
+        })
+          .png()
+          .toBuffer()
+      ).toString('base64')
+      const { generate, recordedBytes } = setupRecordedGoogleRequest()
+
+      const result = await generate({
+        inputImages: [`data:image/webp;base64,${base}`, dataUrl],
+        mask: `data:image/png;base64,${mask}`
+      })
+
+      expect(result.files).toEqual([fileEntry])
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toMatchObject({ method: 'POST', url: expect.stringMatching(/:generateContent(?:$|\?)/) })
+      await annotate(`Google POST body: ${recordedBytes[0]} UTF-8 bytes`)
+      expect(recordedBytes[0]).toBeLessThanOrEqual(20_000_000)
+      const parts: ImagePart[] = requests[0].body.contents[0].parts
+      const basePart = parts.find((part) => part.imageMetadata?.referenceType === 'BASE_IMAGE')
+      expect(basePart?.inlineData?.mimeType).toBe('image/jpeg')
+      expect(await sharp(Buffer.from(basePart?.inlineData?.data ?? '', 'base64')).metadata()).toMatchObject({
+        format: 'jpeg',
+        width: 2800,
+        height: 2800,
+        channels: 3,
+        hasAlpha: false
+      })
+      expect(parts.find((part) => part.inlineData && !part.imageMetadata)?.inlineData?.data).toBe(pngBase64)
+      expect(parts.find((part) => part.imageMetadata?.referenceType === 'MASK')?.inlineData?.data).toBe(mask)
+    }, 30_000)
+
+    it('counts HDR and PNG references together with the escaped multibyte prompt', async () => {
+      const base = (await noisyImage(2000, 3).png().toBuffer()).toString('base64')
+      const reference = (await noisyImage(950, 3).png().toBuffer()).toString('base64')
+      const hdr = `data:image/jpeg;base64,${readFileSync(new URL('../utils/__tests__/fixtures/hdr.jpg', import.meta.url)).toString('base64')}`
+      const [normalizedHdr] = await normalizeImageEditInputs([hdr])
+      const prompt = '蒙版"\\\n'.repeat(40_000)
+      const { generate, recordedBytes } = setupRecordedGoogleRequest()
+      const inputImages = [`data:image/png;base64,${base}`, `data:image/png;base64,${reference}`, hdr]
+      expect(Buffer.byteLength(base, 'utf8')).toBeLessThan(20_000_000)
+
+      await generate({ ...maskedEdit, inputImages })
+      expect(recordedBytes[0]).toBeLessThanOrEqual(20_000_000)
+      const parts: ImagePart[] = requests[0].body.contents[0].parts
+      expect(parts.find((part) => part.imageMetadata?.referenceType === 'BASE_IMAGE')?.inlineData?.data).toBe(base)
+      await generate({ ...maskedEdit, inputImages, prompt })
+      expect(recordedBytes[1]).toBeLessThanOrEqual(20_000_000)
+      expect(requests[1].body.contents[0].parts).toContainEqual({ text: prompt })
+      const promptParts: ImagePart[] = requests[1].body.contents[0].parts
+      expect(promptParts.find((part) => part.imageMetadata?.referenceType === 'BASE_IMAGE')?.inlineData?.mimeType).toBe(
+        'image/jpeg'
+      )
+      expect(
+        promptParts.filter((part) => part.inlineData && !part.imageMetadata).map((part) => part.inlineData?.data)
+      ).toEqual([reference, normalizedHdr.split(',')[1]])
+      expect(promptParts.find((part) => part.imageMetadata?.referenceType === 'MASK')?.inlineData?.data).toBe(pngBase64)
+    }, 30_000)
+
+    it('rejects locally when sibling image bytes leave no room for the base image', async () => {
+      const reference = (await noisyImage(2300, 3).png().toBuffer()).toString('base64')
+      const { generate, fetch } = setupRecordedGoogleRequest()
+
+      await expect(
+        generate({ ...maskedEdit, inputImages: [dataUrl, `data:image/png;base64,${reference}`] })
+      ).rejects.toThrow(t('paintings.generate_failed'))
+      expect(fetch).not.toHaveBeenCalled()
+    }, 30_000)
+
+    it('preserves the transparent NB3 input when no mask is supplied', async () => {
+      const base = (await transparentPng(32, 32)).toString('base64')
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-3').generate({ inputImages: [`data:image/png;base64,${base}`] })
+
+      expect(requests).toHaveLength(1)
+      const parts: ImagePart[] = requests[0].body.contents[0].parts
+      expect(parts.find((part) => part.inlineData)?.inlineData?.data).toBe(base)
+    })
+
+    it('preserves the transparent base image for a masked non-NB3 edit', async () => {
+      const base = `data:image/png;base64,${(await transparentPng(32, 32)).toString('base64')}`
+      const mask = `data:image/png;base64,${pngBase64}`
+      mockGenerateImage.mockResolvedValue({ images: [] })
+
+      await setupImageModel('gpt-image-1', 'openai').generate({ inputImages: [base], mask })
+
+      expect(mockGenerateImage).toHaveBeenCalledWith(
+        'openai',
+        {},
+        expect.objectContaining({ prompt: { text: 'a banana', images: [base], mask } })
+      )
+    })
+
+    it('rejects an unreadable masked NB3 base image before resolving credentials or sending it', async () => {
+      const { generate, resolveTransport } = setupImageModel('gemini-nano-banana-3')
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await expect(
+        generate({ inputImages: ['data:image/png;base64,AAAA'], mask: `data:image/png;base64,${pngBase64}` })
+      ).rejects.toThrow()
+
+      expect(resolveTransport).not.toHaveBeenCalled()
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { imageResolution: '4K' },
+      { imageResolution: '8K' },
+      { imageResolution: ' 8k ' },
+      { imageResolution: '2K', size: '4K' }
+    ])('rejects a masked Google request with %j before sending a POST', async (paramValues) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await expect(
+        setupImageModel('gemini-nano-banana-3').generate({ ...maskedEdit, mode: undefined, paramValues })
+      ).rejects.toMatchObject({ code: 'REMOTE_ERROR', message: t('paintings.mask.resolution_unsupported') })
+      expect(requests).toHaveLength(0)
+    })
+
+    it.each([
+      [{ imageResolution: '1K' }, '1K'],
+      [{ imageResolution: '2K' }, '2K'],
+      [{ imageResolution: '4K', size: '2K' }, '2K'],
+      [{ imageResolution: '2K', resolution: '4K' }, '2K'],
+      [{ resolution: '4K' }, undefined]
+    ] as const)('sends a masked Google request with %j as imageSize %s', async (paramValues, imageSize) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-3').generate({ ...maskedEdit, paramValues })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].method).toBe('POST')
+      expect(requests[0].body.generationConfig.imageConfig?.imageSize).toBe(imageSize)
+      expect(requests[0].body.contents[0].parts).toEqual([
+        { text: 'a banana' },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 }, imageMetadata: { referenceType: 'BASE_IMAGE' } },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 }, imageMetadata: { referenceType: 'MASK' } }
+      ])
+    })
+
+    it.each([
+      ['4K', undefined],
+      ['4K', [dataUrl]],
+      ['8K', undefined],
+      ['8K', [dataUrl]]
+    ] as const)('sends an unmasked Google request at %s with input images %j', async (imageResolution, inputImages) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-3').generate({
+        inputImages: inputImages && [...inputImages],
+        paramValues: { imageResolution }
+      })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].method).toBe('POST')
+      expect(requests[0].body.generationConfig.imageConfig.imageSize).toBe(imageResolution)
+      for (const part of requests[0].body.contents[0].parts) {
+        expect(part).not.toHaveProperty('imageMetadata')
+      }
+    })
+
+    it.each([
+      ['cherryin', { resolution: '4K' }],
+      ['cherryin-chat', { resolution: '4K' }],
+      ['aihubmix', { resolution: '4K' }],
+      ['gateway', { imageResolution: '4K' }],
+      ['dmxapi', { imageResolution: '4K', size: '2K' }],
+      ['newapi', { imageResolution: '2K', size: '4K' }]
+    ] as const)('rejects masked edits on %s for %j before calling the provider', async (providerId, paramValues) => {
+      mockGenerateImage.mockResolvedValue({ images: [] })
+
+      await expect(
+        setupImageModel('gemini-nano-banana-3', providerId, providerId === 'newapi' ? 'google' : providerId).generate({
+          ...maskedEdit,
+          paramValues
+        })
+      ).rejects.toMatchObject({ code: 'REMOTE_ERROR', message: t('paintings.mask.resolution_unsupported') })
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['cherryin', { imageResolution: '2K', resolution: '4K' }],
+      ['cherryin', { imageResolution: 'auto', resolution: '4K' }],
+      ['cherryin-chat', { imageResolution: '2K', resolution: '4K' }],
+      ['cherryin-chat', { imageResolution: 'auto', resolution: '4K' }],
+      ['aihubmix', { imageResolution: '2K', resolution: '4K' }],
+      ['aihubmix', { imageResolution: 'auto', resolution: '4K' }],
+      ['gateway', { resolution: '4K' }],
+      ['google-vertex', { imageResolution: '4K' }]
+    ] as const)('passes masked edits on %s through for %j', async (providerId, paramValues) => {
+      mockGenerateImage.mockResolvedValue({ images: [] })
+
+      await setupImageModel('gemini-nano-banana-3', providerId).generate({ ...maskedEdit, paramValues })
+
+      expect(mockGenerateImage).toHaveBeenCalledExactlyOnceWith(
+        providerId,
+        { fetch: expect.any(Function) },
+        expect.objectContaining({ prompt: { text: 'a banana', images: [dataUrl], mask: dataUrl } })
+      )
+    })
+
+    it('sends upscale as an UPSCALE task with only the source image and no aspectRatio', async () => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+      const source = (await transparentPng(2048, 2048)).toString('base64')
+
+      await setupImageModel('gemini-nano-banana-3').generate({
+        mode: 'upscale',
+        prompt: 'ignored for upscale',
+        inputImages: [`data:image/png;base64,${source}`],
+        paramValues: { aspectRatio: '16:9', imageResolution: '8K' }
+      })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body.contents).toEqual([
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: source } }] }
+      ])
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({ imageSize: '8K', task: 'UPSCALE' })
+    })
+
+    it.each([
+      [512, 512],
+      [2048, 1024],
+      [2049, 1000]
+    ])('rejects %i×%i 8K upscale inputs before sending a Google request', async (width, height) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+      const input = await createPngBase64(width, height)
+      await expect
+        .soft(
+          generateWithGoogle('gemini-nano-banana-3', {
+            mode: 'upscale',
+            inputImages: [`data:image/png;base64,${input}`],
+            paramValues: { imageResolution: '8K' }
+          })
+        )
+        .rejects.toMatchObject({
+          name: 'PaintingGenerateError',
+          code: 'REMOTE_ERROR',
+          message: t('paintings.upscale.requires_2k_for_8k')
+        })
+      expect(requests).toHaveLength(0)
+    })
+
+    it.each([
+      { label: 'remote URL', inputImages: ['https://example.com/512x512.png'] },
+      { label: 'corrupted PNG', inputImages: ['data:image/png;base64,AAAA'] },
+      { label: 'corrupted JPEG', inputImages: ['data:image/jpeg;base64,/9j/'] },
+      { label: 'empty inputs', inputImages: [] },
+      { label: 'missing inputs', inputImages: undefined }
+    ])('rejects unverifiable 8K upscale input ($label) before running the SDK', async ({ inputImages }) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+      await expect
+        .soft(
+          generateWithGoogle('gemini-nano-banana-3', {
+            mode: 'upscale',
+            inputImages,
+            paramValues: { imageResolution: '8K' }
+          })
+        )
+        .rejects.toMatchObject({
+          name: 'PaintingGenerateError',
+          code: 'REMOTE_ERROR',
+          message: t('paintings.upscale.unverifiable_size_for_8k')
+        })
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+      expect(requests).toHaveLength(0)
+    })
+
+    it.each([
+      { label: 'long-side exemption', width: 4096, height: 512, params: { imageResolution: '8K' } },
+      { label: '2K tier', width: 512, height: 512, params: { imageResolution: '2K' } },
+      { label: '4K tier', width: 512, height: 512, params: { imageResolution: '4K' } },
+      { label: 'stale resolution field', width: 512, height: 512, params: { imageResolution: '2K', resolution: '8K' } }
+    ])('sends a Google upscale request for $label', async ({ width, height, params }) => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+      const input = await createPngBase64(width, height)
+      await generateWithGoogle('gemini-nano-banana-3', {
+        mode: 'upscale',
+        inputImages: [`data:image/png;base64,${input}`],
+        paramValues: params
+      })
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({
+        imageSize: params.imageResolution,
+        task: 'UPSCALE'
+      })
+    })
+
+    it('uses the AiHubMix resolution alias only when imageResolution is absent', async () => {
+      const service = createService()
+      const modelId = 'gemini-nano-banana-3'
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: { providerId: 'aihubmix', providerSettings: {}, modelId }
+      })
+      mockGenerateImage.mockResolvedValue({ images: [] })
+      const input = await createPngBase64(512, 512)
+      const request: Parameters<typeof service.generateImage>[0] = {
+        uniqueModelId: createUniqueModelId('aihubmix', modelId),
+        cleanupPolicy: 'manual',
+        prompt: '',
+        mode: 'upscale',
+        inputImages: [`data:image/png;base64,${input}`],
+        paramValues: { resolution: '8K' }
+      }
+      await expect(service.generateImage(request)).rejects.toMatchObject({
+        name: 'PaintingGenerateError',
+        code: 'REMOTE_ERROR',
+        message: t('paintings.upscale.requires_2k_for_8k')
+      })
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+
+      const paramValues = { imageResolution: '2K', resolution: '8K' }
+      await service.generateImage({ ...request, paramValues })
+      expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+      expect(mockGenerateImage.mock.calls[0][2].providerOptions.aihubmix).toEqual(paramValues)
+    })
+
+    it('allows a small input for an 8K Google edit request', async () => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+      const input = await createPngBase64(512, 512)
+      await generateWithGoogle('gemini-nano-banana-3', {
+        mode: 'edit',
+        inputImages: [`data:image/png;base64,${input}`],
+        paramValues: { imageResolution: '8K' }
+      })
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({ imageSize: '8K' })
+    })
+
+    it('keeps the prompt and aspectRatio for upscale on non-NB3 Gemini image models', async () => {
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-2.1').generate({
+        mode: 'upscale',
+        prompt: 'upscale this',
+        inputImages: [`data:image/png;base64,${pngBase64}`],
+        paramValues: { aspectRatio: '16:9' }
+      })
+
+      expect(requests[0].body.contents[0].parts[0]).toEqual({ text: 'upscale this' })
+      expect(requests[0].body.generationConfig.imageConfig).toEqual({ aspectRatio: '16:9' })
+    })
+
+    it('persists the SVG layer as image/svg+xml next to the PNG for svg output', async () => {
+      useGoogleResponse([
+        { text: 'layers' },
+        { inlineData: { mimeType: 'image/svg+xml', data: svgBase64 } },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 } }
+      ])
+
+      await setupImageModel('gemini-nano-banana-3').generate({
+        paramValues: { outputFormat: 'svg', background: 'transparent' }
+      })
+
+      expect(requests[0].body.generationConfig).toEqual(
+        expect.objectContaining({
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { background: 'TRANSPARENT', task: 'SVG_LAYERING' }
+        })
+      )
+      expect(createInternalEntry.mock.calls.map(([params]) => params.data)).toEqual([
+        `data:image/svg+xml;base64,${svgBase64}`,
+        `data:image/png;base64,${pngBase64}`
+      ])
+    })
+
+    it.each(['svg', 'SVG'])('rejects a mask with %s output before sending a Google request', async (outputFormat) => {
+      const pngDataUrl = `data:image/png;base64,${pngBase64}`
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await expect
+        .soft(
+          setupImageModel('gemini-nano-banana-3').generate({
+            mode: 'edit',
+            inputImages: [pngDataUrl],
+            mask: pngDataUrl,
+            paramValues: { outputFormat }
+          })
+        )
+        .rejects.toMatchObject({
+          code: 'REMOTE_ERROR',
+          message: `${t('paintings.generate_failed')} (MASK + SVG_LAYERING)`
+        })
+
+      expect.soft(requests, JSON.stringify(requests[0]?.body)).toHaveLength(0)
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+    })
+
+    it('sends a masked edit with auto output as BASE_IMAGE and MASK reference parts', async () => {
+      const pngDataUrl = `data:image/png;base64,${pngBase64}`
+      useGoogleResponse([{ inlineData: { mimeType: 'image/png', data: pngBase64 } }])
+
+      await setupImageModel('gemini-nano-banana-3').generate({
+        mode: 'edit',
+        inputImages: [pngDataUrl],
+        mask: pngDataUrl,
+        paramValues: { outputFormat: 'auto' }
+      })
+
+      expect(requests).toHaveLength(1)
+      const { contents, generationConfig } = requests[0].body
+      expect(contents[0].parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ imageMetadata: { referenceType: 'BASE_IMAGE' } }),
+          expect.objectContaining({ imageMetadata: { referenceType: 'MASK' } })
+        ])
+      )
+      expect(generationConfig.responseModalities).toEqual(['IMAGE'])
+      expect(generationConfig.imageConfig?.task).toBeUndefined()
+    })
+
+    it('sends an unmasked PNG edit with SVG output and persists both layers', async () => {
+      useGoogleResponse([
+        { text: 'layers' },
+        { inlineData: { mimeType: 'image/svg+xml', data: svgBase64 } },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 } }
+      ])
+
+      await setupImageModel('gemini-nano-banana-3').generate({
+        mode: 'edit',
+        inputImages: [`data:image/png;base64,${pngBase64}`],
+        paramValues: { outputFormat: 'svg' }
+      })
+
+      expect(requests).toHaveLength(1)
+      const { contents, generationConfig } = requests[0].body
+      expect(contents[0].parts).toEqual([
+        { text: 'a banana' },
+        { inlineData: { mimeType: 'image/png', data: pngBase64 } }
+      ])
+      expect(generationConfig).toMatchObject({
+        responseModalities: ['TEXT', 'IMAGE'],
+        imageConfig: { task: 'SVG_LAYERING' }
+      })
+      expect(createInternalEntry.mock.calls.map(([params]) => params.data)).toEqual([
+        `data:image/svg+xml;base64,${svgBase64}`,
+        `data:image/png;base64,${pngBase64}`
+      ])
+    })
+  })
+
+  describe('resolveGeneratedImageMediaType', () => {
+    const encode = (text: string) => Buffer.from(text).toString('base64')
+
+    it.each([
+      ['a bare <svg> root', encode('<svg xmlns="http://www.w3.org/2000/svg"/>'), undefined],
+      ['an XML prolog before <svg>', encode('<?xml version="1.0"?>\n<svg></svg>'), 'image/png'],
+      ['leading whitespace', encode('\n  <svg></svg>'), 'image/png']
+    ])('detects SVG from %s', (_label, base64, declared) => {
+      expect(resolveGeneratedImageMediaType(base64, declared)).toBe('image/svg+xml')
+    })
+
+    it('keeps PNG bytes and non-PNG declared types untouched', () => {
+      expect(resolveGeneratedImageMediaType('iVBORw0KGgo=', 'image/png')).toBe('image/png')
+      expect(resolveGeneratedImageMediaType('iVBORw0KGgo=')).toBe('image/png')
+      expect(resolveGeneratedImageMediaType(encode('<?xml version="1.0"?><note/>'), undefined)).toBe('image/png')
+      expect(resolveGeneratedImageMediaType(encode('<svg/>'), 'image/webp')).toBe('image/webp')
+    })
+  })
+
+  it('retains New API diffusion options for an OpenAI image route', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: { providerId: 'newapi', providerOptionsKey: 'newapi', providerSettings: {}, modelId: 'qwen-image' }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+    await service.generateImage({
+      uniqueModelId: 'newapi::qwen-image',
+      cleanupPolicy: 'manual',
+      prompt: 'a banana',
+      paramValues: {
+        negativePrompt: 'blurry',
+        numInferenceSteps: 25,
+        seed: 0,
+        guidanceScale: 0,
+        cfg: 0,
+        promptEnhancement: false
+      }
+    })
+    expect(mockGenerateImage.mock.calls[0][2].providerOptions).toEqual({
+      newapi: {
+        negative_prompt: 'blurry',
+        num_inference_steps: 25,
+        seed: 0,
+        guidance_scale: 0,
+        cfg: 0,
+        prompt_enhancement: false
+      }
+    })
+  })
+
   it('routes silicon through the WireProfile engine, producing the same providerOptions.silicon', async () => {
     const service = createService()
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
@@ -946,6 +2010,339 @@ describe('AiService', () => {
         }
       })
     )
+  })
+
+  it('delivers openai-compatible image vendor parameters under providerOptionsKey instead of the adapter id', async () => {
+    const customProviderId = 'custom-aihubmix'
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: {
+        providerId: 'openai-compatible',
+        providerOptionsKey: customProviderId,
+        providerSettings: {},
+        modelId: 'gpt-image-2-6-sunburst'
+      }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+
+    await service.generateImage({
+      uniqueModelId: `${customProviderId}::gpt-image-2-6-sunburst`,
+      cleanupPolicy: 'manual',
+      prompt: 'a sunburst',
+      paramValues: { quality: 'low', size: '1024x1536', complexity: 'low' }
+    })
+
+    const callOptions = mockGenerateImage.mock.calls[0]?.[2] as {
+      size?: string
+      providerOptions?: Record<string, Record<string, unknown>>
+    }
+    expect(callOptions.size).toBe('1024x1536')
+    expect(callOptions.providerOptions?.[customProviderId]).toEqual({
+      quality: 'low',
+      complexity: 'low'
+    })
+    expect(callOptions.providerOptions).not.toHaveProperty('openai-compatible')
+  })
+
+  describe('Seedream 5.5 request gate', () => {
+    const target = 'doubao-seedream-5-5'
+    const polluted = {
+      numImages: 4,
+      sequentialImageGeneration: 'auto',
+      maxImages: 4,
+      stream: true,
+      webSearch: true,
+      tools: [{ type: 'web_search' }]
+    }
+    const defaults = { imageResolution: '1K', outputFormat: 'jpeg', background: 'auto', addWatermark: false }
+
+    function setup(providerId: string, modelId = target, presetProviderId?: string) {
+      const service = createService()
+      const uniqueModelId: `${string}::${string}` = `${providerId}::${modelId}`
+      mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: providerId, presetProviderId }))
+      mockModelGetByKey.mockReturnValue(makeModel({ id: uniqueModelId, providerId, apiModelId: modelId }))
+      const resolve = vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: { providerId, providerSettings: {}, modelId }
+      })
+      const enqueueTx = vi.fn().mockReturnValue({
+        id: 'seedream-job',
+        finished: Promise.resolve({ status: 'completed', output: { files: [] } })
+      })
+      mockApplicationGet.mockImplementation((name: string) => {
+        if (name === 'JobManager') return { enqueueTx }
+        if (name === 'DbService') return { withWriteTx: (fn: (tx: unknown) => unknown) => fn({}) }
+        return defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+      })
+      mockGetImageGenerationSupport.mockReturnValue(undefined)
+      mockGenerateImage.mockResolvedValue({ images: [] })
+      const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected HTTP request'))
+      return { service, uniqueModelId, resolve, enqueueTx, fetch }
+    }
+
+    afterEach(() => vi.restoreAllMocks())
+
+    it.each(['doubao', 'ppio'])('strips injected fields and sends one image through %s', async (providerId) => {
+      const { service, uniqueModelId, enqueueTx } = setup(providerId)
+      const input = Object.freeze({ ...polluted })
+      await service.generateImage({
+        uniqueModelId,
+        prompt: 'a fox',
+        cleanupPolicy: 'manual',
+        paramValues: input
+      })
+      if (providerId === 'ppio') {
+        expect(enqueueTx).toHaveBeenCalledTimes(1)
+        expect(enqueueTx.mock.calls[0][2]).toMatchObject({ n: 1, providerParams: defaults })
+        expect(enqueueTx.mock.calls[0][2].providerParams).toEqual(defaults)
+        expect(mockGenerateImage).not.toHaveBeenCalled()
+      } else {
+        expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+        expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
+          n: 1,
+          providerOptions: { bytedance: { size: '1K', watermark: false, background: 'auto', outputFormat: 'jpeg' } }
+        })
+        expect(mockGenerateImage.mock.calls[0][2].providerOptions.bytedance).toEqual({
+          size: '1K',
+          watermark: false,
+          background: 'auto',
+          outputFormat: 'jpeg'
+        })
+        expect(enqueueTx).not.toHaveBeenCalled()
+      }
+      expect(input).toEqual(polluted)
+    })
+
+    it.each(['doubao', 'ppio'])('applies defaults to an empty request through %s', async (providerId) => {
+      const { service, uniqueModelId, enqueueTx } = setup(providerId)
+      await service.generateImage({ uniqueModelId, prompt: 'a fox', cleanupPolicy: 'manual', paramValues: {} })
+      if (providerId === 'ppio') {
+        expect(enqueueTx.mock.calls[0][2]).toMatchObject({ n: 1, providerParams: defaults })
+      } else {
+        expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
+          n: 1,
+          providerOptions: { bytedance: { size: '1K', watermark: false } }
+        })
+      }
+    })
+
+    it('preserves explicit dimensions and a disabled watermark without a tier override', async () => {
+      const { service, uniqueModelId } = setup('doubao')
+      await service.generateImage({
+        uniqueModelId,
+        prompt: 'a fox',
+        cleanupPolicy: 'manual',
+        paramValues: { size: '2140x2160', addWatermark: false, background: 'transparent', outputFormat: 'png' }
+      })
+      expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({
+        n: 1,
+        size: '2140x2160',
+        providerOptions: { bytedance: { watermark: false, background: 'transparent', outputFormat: 'png' } }
+      })
+      expect(mockGenerateImage.mock.calls[0][2].providerOptions.bytedance).not.toHaveProperty('size')
+    })
+
+    it.each(['doubao', 'ppio'])(
+      'rejects invalid dimensions before normalization or dispatch through %s',
+      async (providerId) => {
+        const { service, uniqueModelId, enqueueTx, resolve, fetch } = setup(providerId)
+        for (const paramValues of [
+          { size: '2150x2160' },
+          { size: '959x960' },
+          { size: '0x960' },
+          { size: '960x960', imageResolution: '1K' },
+          { imageResolution: 'custom', customSize_width: 960 }
+        ]) {
+          await expect(
+            service.generateImage({
+              uniqueModelId,
+              prompt: 'a fox',
+              cleanupPolicy: 'manual',
+              paramValues,
+              inputImages: ['https://example.com/reference.png']
+            })
+          ).rejects.toThrow(/Seedream 5.5 size must/)
+        }
+        expect(resolve).not.toHaveBeenCalled()
+        expect(enqueueTx).not.toHaveBeenCalled()
+        expect(mockGenerateImage).not.toHaveBeenCalled()
+        expect(fetch).not.toHaveBeenCalled()
+        expect(mockDownloadImageAsBase64).not.toHaveBeenCalled()
+      }
+    )
+
+    it('rejects transparent JPEG with a readable message', async () => {
+      const { service, uniqueModelId, enqueueTx, resolve } = setup('doubao')
+      await expect(
+        service.generateImage({
+          uniqueModelId,
+          prompt: 'a fox',
+          cleanupPolicy: 'manual',
+          paramValues: { background: 'transparent', outputFormat: 'jpeg' }
+        })
+      ).rejects.toThrow('Seedream 5.5 transparent background requires PNG output')
+      expect(enqueueTx).not.toHaveBeenCalled()
+      expect(resolve).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['dmxapi', undefined],
+      ['user-provider-uuid', 'dmxapi']
+    ])('refuses DMXAPI instance %s before any HTTP or enqueue', async (providerId, preset) => {
+      const { service, uniqueModelId, enqueueTx, resolve, fetch } = setup(providerId, target, preset)
+      await expect(
+        service.generateImage({
+          uniqueModelId,
+          prompt: 'a fox',
+          cleanupPolicy: 'manual',
+          paramValues: {},
+          inputImages: ['https://example.com/reference.png']
+        })
+      ).rejects.toThrow('Seedream 5.5 is not supported through DMXAPI pending protocol verification')
+      expect(enqueueTx).not.toHaveBeenCalled()
+      expect(resolve).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+      expect(mockDownloadImageAsBase64).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['dmxapi', undefined],
+      ['user-provider-uuid', 'dmxapi']
+    ])('rejects target health checks through DMXAPI %s before HTTP', async (providerId, preset) => {
+      const { service, uniqueModelId, fetch } = setup(providerId, target, preset)
+      mockModelGetByKey.mockReturnValue(
+        makeModel({
+          id: uniqueModelId,
+          providerId,
+          apiModelId: target,
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+        })
+      )
+      const submit = vi.fn(async () => {
+        await fetch('https://example.test/probe')
+        return {}
+      })
+      mockResolveImageTransport.mockReturnValue({ submit })
+      await expect(service.checkModel({ uniqueModelId, apiKeyOverride: 'selected-key' })).rejects.toThrow(
+        'Seedream 5.5 is not supported through DMXAPI pending protocol verification'
+      )
+      expect(fetch).toHaveBeenCalledTimes(0)
+      expect(submit).not.toHaveBeenCalled()
+    })
+
+    it('preserves non-target DMXAPI health checks and the selected API key', async () => {
+      const modelId = 'doubao-seedream-5-0-lite'
+      const { service, uniqueModelId } = setup('dmxapi', modelId)
+      mockModelGetByKey.mockReturnValue(
+        makeModel({
+          id: uniqueModelId,
+          providerId: 'dmxapi',
+          apiModelId: modelId,
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+        })
+      )
+      const submit = vi.fn().mockResolvedValue({ imageUrls: ['https://example.test/img.png'] })
+      mockResolveImageTransport.mockReturnValue({ submit })
+      await expect(service.checkModel({ uniqueModelId, apiKeyOverride: 'selected-key' })).resolves.toEqual({
+        latency: expect.any(Number)
+      })
+      expect(mockProviderResolveApiKey).toHaveBeenCalledWith('dmxapi', 'selected-key')
+      expect(submit).toHaveBeenCalledWith(expect.objectContaining({ modelId, n: 1, providerParams: {} }))
+    })
+
+    it('rejects transparent webp before reference download or provider resolution', async () => {
+      const { service, uniqueModelId, fetch, resolve, enqueueTx } = setup('doubao')
+      await expect(
+        service.generateImage({
+          uniqueModelId,
+          prompt: 'fox',
+          cleanupPolicy: 'manual',
+          paramValues: { background: 'transparent', outputFormat: 'webp' },
+          inputImages: ['https://example.test/ref.png']
+        })
+      ).rejects.toThrow('Seedream 5.5 transparent background requires PNG output')
+      expect(fetch).not.toHaveBeenCalled()
+      expect(resolve).not.toHaveBeenCalled()
+      expect(enqueueTx).not.toHaveBeenCalled()
+      expect(mockGenerateImage).not.toHaveBeenCalled()
+      expect(mockDownloadImageAsBase64).not.toHaveBeenCalled()
+    })
+
+    it('uses the canonical preset ID when the API SKU differs', async () => {
+      const { service, uniqueModelId } = setup('doubao', 'gateway-sku')
+      mockModelGetByKey.mockReturnValue(
+        makeModel({ id: uniqueModelId, providerId: 'doubao', presetModelId: target, apiModelId: 'gateway-sku' })
+      )
+      await service.generateImage({
+        uniqueModelId,
+        prompt: 'a fox',
+        cleanupPolicy: 'manual',
+        paramValues: { numImages: 4 }
+      })
+      expect(mockGenerateImage.mock.calls[0][2].n).toBe(1)
+    })
+
+    it('uses the resolved assistant model even without a caller model id', async () => {
+      const { service, uniqueModelId } = setup('doubao')
+      mockAssistantGetById.mockReturnValue({ id: 'seedream-assistant', modelId: uniqueModelId })
+      await service.generateImage({
+        assistantId: 'seedream-assistant',
+        prompt: 'a fox',
+        cleanupPolicy: 'manual',
+        paramValues: { numImages: 4 }
+      })
+      expect(mockGenerateImage.mock.calls[0][2]).toMatchObject({ n: 1, providerOptions: { bytedance: { size: '1K' } } })
+    })
+
+    it.each([
+      ['doubao', 'doubao-seedream-5-0-lite'],
+      ['doubao', 'doubao-seedream-4-0'],
+      ['other-provider', 'other-image-model'],
+      ['doubao-seedream-5-5', 'unrelated-model'],
+      ['ppio', 'doubao-seedream-5-0-lite']
+    ])('preserves non-target parameters for %s / %s', async (providerId, modelId) => {
+      const { service, uniqueModelId, enqueueTx } = setup(providerId, modelId)
+      await service.generateImage({
+        uniqueModelId,
+        prompt: 'a fox',
+        cleanupPolicy: 'manual',
+        paramValues: polluted
+      })
+      if (providerId === 'ppio') {
+        expect(enqueueTx.mock.calls[0][2]).toMatchObject({
+          n: 4,
+          providerParams: {
+            sequentialImageGeneration: 'auto',
+            maxImages: 4,
+            stream: true,
+            webSearch: true,
+            tools: [{ type: 'web_search' }]
+          }
+        })
+      } else {
+        const options = mockGenerateImage.mock.calls[0][2]
+        expect(options.n).toBe(4)
+        expect(options.providerOptions[providerId === 'doubao' ? 'bytedance' : providerId]).toEqual({
+          sequentialImageGeneration: 'auto',
+          maxImages: 4,
+          stream: true,
+          webSearch: true,
+          tools: [{ type: 'web_search' }]
+        })
+      }
+    })
+
+    it.each([
+      { imageResolution: '1K', size: '960x960' },
+      { imageResolution: '2K', customSize_width: 960, customSize_height: 960 },
+      { imageResolution: 'custom', customSize_width: 960 }
+    ])('does not sanitize invalid size sources into an accepted request', (params) => {
+      expect(validateSeedreamImageParams(params)).toBe('size')
+      expect(validateSeedreamImageParams(sanitizeSeedreamImageParams(params))).toBe('size')
+    })
   })
 
   // The direct (non-job) image path observes the actual ImageModel doGenerate
@@ -1071,6 +2468,58 @@ describe('AiService', () => {
     })
   })
 
+  it.each([
+    ['dedicated base URL', 'https://embedding.fixture.invalid/v1'],
+    ['shared base URL', undefined]
+  ] as const)('uses the declared embeddings route when Responses is listed first (%s)', async (_, embeddingBaseUrl) => {
+    const sharedBaseUrl = 'https://chat.fixture.invalid/v1'
+    const expectedUrl = `${embeddingBaseUrl ?? sharedBaseUrl}/embeddings`
+    const provider = makeProvider({
+      id: 'fixture',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: sharedBaseUrl },
+        ...(embeddingBaseUrl && { [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: { baseUrl: embeddingBaseUrl } })
+      }
+    })
+    const model = makeModel({
+      id: 'fixture::dual-mode-model',
+      providerId: provider.id,
+      apiModelId: 'dual-mode-model',
+      capabilities: [MODEL_CAPABILITY.EMBEDDING],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    mockModelGetByKey.mockReturnValue(model)
+    mockProviderGetByProviderId.mockReturnValue(provider)
+    const { customFetch } = await import('../utils/customFetch')
+    vi.mocked(customFetch).mockImplementationOnce(async (input) =>
+      String(input) === expectedUrl
+        ? Response.json({ data: [{ embedding: [0.2, 0.3] }], usage: { prompt_tokens: 3 } })
+        : Response.json({ error: { message: 'Route not found' } }, { status: 404 })
+    )
+    mockEmbedMany.mockImplementationOnce(
+      async (
+        providerId: string,
+        settings: Parameters<typeof createOpenAICompatible>[0],
+        { model, values }: { model: string; values: string[] }
+      ) => {
+        expect(providerId).toBe('openai-compatible')
+        return createOpenAICompatible(settings).embeddingModel(model).doEmbed({ values })
+      }
+    )
+
+    await mockApplicationGet.withImplementation(
+      (name: string) => (name === 'PreferenceService' ? defaultServiceInstances.PreferenceService : undefined),
+      async () => {
+        const result = await createService().embedMany({ uniqueModelId: model.id, values: ['knowledge query'] })
+        expect(result.embeddings).toEqual([[0.2, 0.3]])
+      }
+    )
+    const [url, request] = vi.mocked(customFetch).mock.lastCall!
+    expect(String(url)).toBe(expectedUrl)
+    expect(JSON.parse(request?.body as string)).toMatchObject({ model: 'dual-mode-model', input: ['knowledge query'] })
+  })
+
   // `embedMany`'s usage-record write had zero coverage before this: neither the payload
   // shape (modality/token count) nor the failure-must-not-disrupt-the-request
   // contract was tested.
@@ -1160,9 +2609,34 @@ describe('AiService.onInit', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockApplicationGet.mockImplementation((name: string) =>
-      name === 'JobManager' ? { registerHandler: vi.fn() } : undefined
+      name === 'JobManager'
+        ? { registerHandler: vi.fn() }
+        : name === 'PreferenceService'
+          ? defaultServiceInstances.PreferenceService
+          : undefined
     )
+    mockSyncExternalExports.mockResolvedValue(undefined)
     mockReconcileSkills.mockResolvedValue(undefined)
+  })
+
+  it('subscribes to export preference changes and catches sync failures', async () => {
+    MockMainPreferenceServiceUtils.resetMocks()
+    mockInstallBuiltinSkills.mockResolvedValue(undefined)
+    mockSyncExternalExports.mockRejectedValueOnce(new Error('sync failed'))
+    const service = createService()
+    await service._doInit()
+    expect(defaultServiceInstances.PreferenceService.subscribeChange).toHaveBeenCalledWith(
+      'agent.skills.external_export.enabled',
+      expect.any(Function)
+    )
+    MockMainPreferenceServiceUtils.setPreferenceValue('agent.skills.external_export.enabled', false)
+    await vi.waitFor(() => expect(mockSyncExternalExports).toHaveBeenCalledOnce())
+    await vi.waitFor(() =>
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        'Failed to sync external skill exports after preference change',
+        { error: expect.any(Error) }
+      )
+    )
   })
 
   it('logs and continues to reconcile when installBuiltinSkills rejects', async () => {
@@ -1723,7 +3197,7 @@ describe('AiService tool approval', () => {
     })
     mockCreateAgent.mockResolvedValue({ generate: mockAgentGenerate })
     mockBuildApiKeyFallbackModels.mockReturnValueOnce([keyFallback]).mockReturnValueOnce([keyFallback])
-    mockCreateRetryableWrap.mockReturnValue((model: unknown) => model)
+    mockCreateRetryableWrap.mockReturnValue((model) => model)
     mockReadRetryPolicy.mockReturnValue({
       enabled: false,
       maxAttempts: 3,
@@ -1785,7 +3259,7 @@ describe('AiService tool approval', () => {
     const service = createService()
     const primaryRepair = vi.fn().mockResolvedValue(null)
     const fallbackRepair = vi.fn().mockResolvedValue(null)
-    mockCreateRetryableWrap.mockReturnValueOnce((model: unknown) => model)
+    mockCreateRetryableWrap.mockReturnValueOnce((model) => model)
     vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },
       credentialReceipt: { attribution: 'explicit', id: 'key-a', masked: 'sk-a****aaaa' },
@@ -1802,10 +3276,7 @@ describe('AiService tool approval', () => {
 
     await service.generateText({ uniqueModelId: 'test-provider::test-model', prompt: 'hello' } as never)
 
-    const retryOptions = mockCreateRetryableWrap.mock.calls[0][0] as {
-      onFallbackActivated: (fallback: { repairToolCall: typeof fallbackRepair }) => void
-      onPrimaryActivated: () => void
-    }
+    const retryOptions = mockCreateRetryableWrap.mock.calls[0][0]
     const agentOptions = mockCreateAgent.mock.calls[0][0] as {
       agentSettings: { experimental_repairToolCall: (options: never) => Promise<null> }
     }
@@ -1813,11 +3284,14 @@ describe('AiService tool approval', () => {
     await repair({} as never)
     expect(primaryRepair).toHaveBeenCalledOnce()
 
-    retryOptions.onFallbackActivated({ repairToolCall: fallbackRepair })
+    const fallbackModel = createOpenAICompatible({ name: 'test-fallback', baseURL: 'https://fixture.invalid' })(
+      'fallback'
+    )
+    retryOptions.onFallbackActivated!({ model: fallbackModel, repairToolCall: fallbackRepair })
     await repair({} as never)
     expect(fallbackRepair).toHaveBeenCalledOnce()
 
-    retryOptions.onPrimaryActivated()
+    retryOptions.onPrimaryActivated!()
     await repair({} as never)
     expect(primaryRepair).toHaveBeenCalledTimes(2)
   })
@@ -1920,7 +3394,9 @@ describe('AiService tool approval', () => {
 
       const service = createService()
       const embedSpy = vi.spyOn(service, 'embedMany').mockResolvedValue({ embeddings: [[1]] })
-      const generateSpy = vi.spyOn(service, 'generateText').mockResolvedValue({ text: 'ok', finishReason: 'stop' })
+      const generateSpy = vi
+        .spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode')
+        .mockResolvedValue({ text: 'ok', finishReason: 'stop' })
       mockModelGetByKey.mockReturnValue({
         ...listedModel,
         capabilities: [MODEL_CAPABILITY.EMBEDDING]
@@ -1929,15 +3405,58 @@ describe('AiService tool approval', () => {
       await service.checkModel({ uniqueModelId: 'new-api::deepseek-v4-flash' })
 
       expect(embedSpy).not.toHaveBeenCalled()
-      expect(generateSpy).toHaveBeenCalledWith(expect.objectContaining({ system: 'test', prompt: 'hi' }))
+      expect(generateSpy).toHaveBeenCalledWith(expect.objectContaining({ system: 'test', prompt: 'hi' }), [], 'stream')
     } finally {
       vi.mocked(customFetch).mockReset()
     }
   })
 
+  it.each([
+    { preset: false, supportsStreaming: false },
+    { preset: false, supportsStreaming: true },
+    { preset: true, supportsStreaming: false },
+    { preset: true, supportsStreaming: true }
+  ])('uses a compatible reasoning setting for a chat probe (%j)', async ({ preset, supportsStreaming }) => {
+    const service = createService()
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({
+      id: 'self-hosted',
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { baseUrl: 'https://provider.test/v1' } },
+      ...(preset && { presetProviderId: 'openai' })
+    })
+    mockProviderGetByProviderId.mockReturnValueOnce(provider)
+    mockIsRegistryProvider.mockImplementationOnce((id) => id === 'openai')
+    const uniqueModelId = createUniqueModelId(provider.id, 'qwen3.8-27b')
+    mockModelGetByKey.mockReturnValueOnce(
+      makeModel({
+        id: uniqueModelId,
+        providerId: provider.id,
+        apiModelId: 'qwen3.8-27b',
+        supportsStreaming,
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: { selectableEfforts: ['none', 'low', 'medium', 'xhigh'] }
+      })
+    )
+    const runProbe = async ({ reasoningEffort }: Parameters<typeof service.generateText>[0]) => {
+      if (!preset && reasoningEffort === 'none') throw new Error('Unexpected reasoning effort none')
+      expect(reasoningEffort).toBe(preset ? 'none' : undefined)
+      return { text: 'ok', finishReason: 'stop' } as const
+    }
+    if (supportsStreaming) {
+      vi.spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode').mockImplementation(runProbe)
+    } else {
+      vi.spyOn(service, 'generateText').mockImplementation(runProbe)
+    }
+
+    await expect(service.checkModel({ uniqueModelId })).resolves.toEqual({ latency: expect.any(Number) })
+  })
+
   it('passes the selected API key override into text health checks', async () => {
     const service = createService()
-    const generateSpy = vi.spyOn(service, 'generateText').mockResolvedValue({ text: 'ok', finishReason: 'stop' })
+    const generateSpy = vi
+      .spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode')
+      .mockResolvedValue({ text: 'ok', finishReason: 'stop' })
     mockModelGetByKey.mockReturnValue({
       id: 'test-provider::test-model',
       providerId: 'test-provider',
@@ -1959,8 +3478,85 @@ describe('AiService tool approval', () => {
         apiKeyOverride: 'sk-selected',
         system: 'test',
         prompt: 'hi'
-      })
+      }),
+      [],
+      'stream'
     )
+  })
+
+  it.each([true, false])('completes the supported wire protocol (supportsStreaming=%s)', async (supportsStreaming) => {
+    const service = createService()
+    const model = makeModel({ supportsStreaming })
+    mockModelGetByKey.mockReturnValue(model)
+    const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(init?.body as string)
+      expect(body.stream === true).toBe(supportsStreaming)
+      expect(body.model).toBe('gpt-4')
+      return new Response(
+        supportsStreaming
+          ? 'data: {"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+          : '{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}'
+      )
+    })
+    const sdkModel = createOpenAICompatible({ name: 'probe', baseURL: 'https://probe.invalid/v1', fetch }).chatModel(
+      'gpt-4'
+    )
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'gpt-4' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: makeProvider(),
+      model,
+      tools: undefined,
+      plugins: [],
+      system: 'test',
+      options: { maxRetries: 0 },
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false }
+    })
+    mockCreateAgent.mockResolvedValue({
+      generate: (options: Parameters<typeof generateText>[0]) => generateText({ ...options, model: sdkModel }),
+      stream: (options: Parameters<typeof streamText>[0]) =>
+        streamText({ ...options, model: sdkModel, onError: () => {} })
+    })
+    await expect(service.checkModel({ uniqueModelId: model.id, requestOptions: { maxRetries: 0 } })).resolves.toEqual({
+      latency: expect.any(Number)
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts the streaming probe at the total deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const service = createService()
+      let probeSignal: AbortSignal | undefined
+      vi.spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode').mockImplementation((input) => {
+        probeSignal = (input as { requestOptions: { signal: AbortSignal } }).requestOptions.signal
+        return new Promise((_, reject) =>
+          probeSignal!.addEventListener('abort', () => reject(probeSignal!.reason), { once: true })
+        )
+      })
+      const result = expect(service.checkModel({ uniqueModelId: 'test-provider::test-model' })).rejects.toThrow(
+        'Check model timeout'
+      )
+      await vi.advanceTimersByTimeAsync(15000)
+      await result
+      expect(probeSignal?.aborted).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('closes the probe transport after a streaming failure', async () => {
+    const service = createService()
+    let probeSignal: AbortSignal | undefined
+    const error = new Error('upstream stream error')
+    vi.spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode').mockImplementation((input) => {
+      probeSignal = (input as { requestOptions: { signal: AbortSignal } }).requestOptions.signal
+      return Promise.reject(error)
+    })
+    await expect(service.checkModel({ uniqueModelId: 'test-provider::test-model' })).rejects.toBe(error)
+    expect(probeSignal?.aborted).toBe(true)
   })
 
   it('checks embedding models with the normal embedding path', async () => {
@@ -2009,7 +3605,9 @@ describe('AiService tool approval', () => {
   it('checks chat models that can also generate images through text generation', async () => {
     const service = createService()
     const imageSpy = vi.spyOn(service, 'generateImage').mockResolvedValue({ files: [] })
-    const generateSpy = vi.spyOn(service, 'generateText').mockResolvedValue({ text: 'ok', finishReason: 'stop' })
+    const generateSpy = vi
+      .spyOn(service as unknown as AiServicePrivate, 'generateTextWithMode')
+      .mockResolvedValue({ text: 'ok', finishReason: 'stop' })
     mockModelGetByKey.mockReturnValue({
       id: 'test-provider::test-multimodal',
       providerId: 'test-provider',
@@ -2898,5 +4496,41 @@ describe('AiService.listModels', () => {
 
     mockListModelsFromProvider.mockRejectedValue(new Error('Unauthorized'))
     await expect(service.listModels({ providerId: 'ppio', throwOnError: true })).rejects.toThrow('Unauthorized')
+  })
+
+  it('aborts all in-flight one-shot requests when the service stops', async () => {
+    const service = createService()
+    const observedSignals: AbortSignal[] = []
+    const generateSpy = vi.spyOn(service, 'generateText').mockImplementation(
+      (req) =>
+        new Promise((_resolve, reject) => {
+          const signal = req.requestOptions?.signal
+          if (signal) {
+            observedSignals.push(signal)
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+          }
+        })
+    )
+
+    const p1 = service.runTextRequest('req-1', {
+      uniqueModelId: 'openai::gpt-4o',
+      conversation: { id: 'shutdown-test' },
+      prompt: 'hi'
+    })
+    const p2 = service.runTextRequest('req-2', {
+      uniqueModelId: 'openai::gpt-4o',
+      conversation: { id: 'shutdown-test' },
+      prompt: 'hi'
+    })
+
+    expect(generateSpy).toHaveBeenCalledTimes(2)
+    expect(observedSignals).toHaveLength(2)
+    expect(observedSignals.every((s) => !s.aborted)).toBe(true)
+
+    await service._doStop()
+
+    expect(observedSignals.every((s) => s.aborted)).toBe(true)
+    await expect(p1).rejects.toThrow('aborted')
+    await expect(p2).rejects.toThrow('aborted')
   })
 })

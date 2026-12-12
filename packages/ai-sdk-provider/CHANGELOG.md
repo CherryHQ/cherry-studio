@@ -6,6 +6,30 @@
 
 - Include a package-local MIT license file.
 
+## 0.1.15
+
+### Patch Changes
+
+- [#26944](https://github.com/CherryHQ/cherry-studio/pull/26944) [`f2f3188`](https://github.com/CherryHQ/cherry-studio/commit/f2f3188b0227311fa7d748f89d2bd05501ee7de6) Thanks [@DeJeune](https://github.com/DeJeune)! - Support Nano Banana 3 image options on CherryIN Gemini image models: 8K resolution, transparent or opaque backgrounds, upscale and SVG layering tasks.
+
+## 0.1.14
+
+### Patch Changes
+
+- [#26701](https://github.com/CherryHQ/cherry-studio/pull/26701) [`7b8ddea`](https://github.com/CherryHQ/cherry-studio/commit/7b8ddea46be0ae4a2ab5a7b2f6e2731e1fe18b9f) Thanks [@kangfenmao](https://github.com/kangfenmao)! - Route Gemini Nano Banana image requests through `generateContent` and preserve the full model ID when CherryIN uses its default chat endpoint.
+
+## 0.1.13
+
+### Patch Changes
+
+- [#25726](https://github.com/CherryHQ/cherry-studio/pull/25726) [`740b341`](https://github.com/CherryHQ/cherry-studio/commit/740b341497b48fc0ce400ea812cbd7fad3ba1550) Thanks [@DeJeune](https://github.com/DeJeune)! - Recognize OpenAI-prefixed reasoning model aliases when serializing Chat Completions output limits on compatible gateways.
+
+## 0.1.12
+
+### Patch Changes
+
+- [#24234](https://github.com/CherryHQ/cherry-studio/pull/24234) [`2e65759`](https://github.com/CherryHQ/cherry-studio/commit/2e6575901a59e6edb5748a2df18713f48635f658) Thanks [@DeJeune](https://github.com/DeJeune)! - Standardize public libraries on MIT and include package-local license files.
+
 ## 0.1.11
 
 ### Patch Changes

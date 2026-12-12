@@ -21,6 +21,7 @@ function captureRequest() {
       function?: { name: string; strict?: boolean }
       input_schema?: unknown
       input_examples?: unknown
+      eager_input_streaming?: boolean
       functionDeclarations?: unknown
     }[]
   }
@@ -34,6 +35,101 @@ function captureRequest() {
   }
   return { requests, fetch }
 }
+
+describe('CherryIN image routing', () => {
+  it('uses generateContent with the full Nano Banana 2.1 ID on the default chat endpoint', async () => {
+    const { requests, fetch } = captureRequest()
+    const provider = createCherryIn({
+      apiKey: 'test-key',
+      endpointType: 'openai',
+      geminiBaseURL: 'https://open.cherryin.ai/v1beta',
+      fetch
+    })
+    const model = provider.imageModel('google/gemini-nano-banana-2.1')
+    const prompt = 'A red apple on a white table.'
+
+    await expect(
+      model.doGenerate({
+        prompt,
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {}
+      })
+    ).rejects.toMatchObject({ statusCode: 400 })
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toBe('https://open.cherryin.ai/v1beta/models/google/gemini-nano-banana-2.1:generateContent')
+    expect(requests[0].body.contents).toEqual([{ role: 'user', parts: [{ text: prompt }] }])
+  })
+
+  describe('Nano Banana 3 imageConfig', () => {
+    const createNanoBanana3 = () => {
+      const capture = captureRequest()
+      const provider = createCherryIn({
+        apiKey: 'test-key',
+        endpointType: 'openai',
+        geminiBaseURL: 'https://open.cherryin.ai/v1beta',
+        fetch: capture.fetch
+      })
+      return { ...capture, model: provider.imageModel('google/gemini-nano-banana-3') }
+    }
+    const baseOptions = {
+      prompt: 'a banana',
+      n: 1,
+      size: undefined,
+      aspectRatio: undefined,
+      seed: undefined,
+      files: undefined,
+      mask: undefined
+    }
+    const generationConfigOf = (body: unknown) =>
+      (body as { generationConfig: Record<string, unknown> }).generationConfig
+
+    it('forwards 8K, background and svg output from the cherryin bag', async () => {
+      const { requests, model } = createNanoBanana3()
+
+      await expect(
+        model.doGenerate({
+          ...baseOptions,
+          aspectRatio: '16:9',
+          providerOptions: { cherryin: { imageResolution: '8K', background: 'transparent', outputFormat: 'svg' } }
+        })
+      ).rejects.toMatchObject({ statusCode: 400 })
+
+      expect(generationConfigOf(requests[0].body)).toEqual(
+        expect.objectContaining({
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { aspectRatio: '16:9', imageSize: '8K', background: 'TRANSPARENT', task: 'SVG_LAYERING' }
+        })
+      )
+    })
+
+    it('omits the prompt and aspectRatio for an UPSCALE task', async () => {
+      const { requests, model } = createNanoBanana3()
+
+      await expect(
+        model.doGenerate({
+          ...baseOptions,
+          aspectRatio: '1:1',
+          files: [{ type: 'file', mediaType: 'image/png', data: 'QkFTRQ==' }],
+          providerOptions: {
+            google: { imageConfig: { aspectRatio: '1:1', task: 'UPSCALE' } },
+            cherryin: { imageResolution: '4K' }
+          }
+        })
+      ).rejects.toMatchObject({ statusCode: 400 })
+
+      expect(requests[0].body.contents).toEqual([
+        { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: 'QkFTRQ==' } }] }
+      ])
+      expect(generationConfigOf(requests[0].body).imageConfig).toEqual({ imageSize: '4K', task: 'UPSCALE' })
+    })
+  })
+})
 
 function successfulAnthropicFetch(): typeof globalThis.fetch {
   return async (_input, init) => {
@@ -78,6 +174,39 @@ function callOptions(tool = exampleTool()): LanguageModelV3CallOptions {
 }
 
 const advancedBeta = 'advanced-tool-use-2025-11-20'
+
+describe('CherryIN Anthropic tool streaming', () => {
+  it.each(['anthropic/claude-sonnet-4.5', 'claude-sonnet-4-5-20250929'])(
+    'omits default and explicitly enabled eager streaming for %s',
+    async (modelId) => {
+      const { requests, fetch } = captureRequest()
+      const model = createCherryIn({ apiKey: 'test-key', endpointType: 'anthropic', fetch })(modelId)
+      const tool = exampleTool()
+      const optedIn = { ...tool, name: 'opted_in', providerOptions: { anthropic: { eagerInputStreaming: true } } }
+      const options = {
+        ...callOptions(),
+        tools: [tool, optedIn],
+        providerOptions: { anthropic: { toolStreaming: true }, cherryin: { toolStreaming: true } }
+      }
+      await expect(model.doStream(options)).rejects.toThrow()
+      await expect(model.doGenerate(options)).rejects.toThrow()
+
+      expect(requests.map(({ body }) => body.tools.map(({ eager_input_streaming }) => eager_input_streaming))).toEqual([
+        [undefined, undefined],
+        [undefined, undefined]
+      ])
+      expect(requests[0].body.tools[1].input_schema).toMatchObject(tool.inputSchema)
+      expect(optedIn.providerOptions.anthropic.eagerInputStreaming).toBe(true)
+    }
+  )
+
+  it('preserves eager streaming for another Sonnet version', async () => {
+    const { requests, fetch } = captureRequest()
+    const model = createCherryIn({ apiKey: 'test-key', fetch })('anthropic/claude-sonnet-4.6')
+    await expect(model.doStream(callOptions())).rejects.toThrow()
+    expect(requests[0].body.tools[0].eager_input_streaming).toBe(true)
+  })
+})
 
 describe('CherryIN Anthropic tool input examples', () => {
   it('omits unsupported Anthropic tool fields while preserving schema and metadata', async () => {
@@ -181,6 +310,7 @@ describe('CherryIN Anthropic tool input examples', () => {
     const options = callOptions(tool)
     options.tools!.push(clean)
     options.providerOptions = { anthropic: { thinking: { type: 'disabled' } } }
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const before = structuredClone(options)
     const tools = options.tools
     const spy = vi.spyOn(AnthropicMessagesLanguageModel.prototype, 'doGenerate')
@@ -225,6 +355,7 @@ describe('CherryIN Anthropic tool input examples', () => {
   it('keeps shared examples available for a subsequent official Anthropic call', async () => {
     const { requests, fetch } = captureRequest()
     const options = callOptions()
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const before = structuredClone(options)
     await expect(
       createCherryIn({ apiKey: 'test-key', endpointType: 'anthropic', fetch })('claude-haiku-5.5').doGenerate(options)
@@ -249,6 +380,7 @@ describe('CherryIN Anthropic tool input examples', () => {
     } as const
     const options = callOptions()
     options.tools!.push(providerTool)
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const before = structuredClone(options)
     const spy = vi.spyOn(AnthropicMessagesLanguageModel.prototype, 'doGenerate')
     try {
@@ -421,6 +553,7 @@ describe('CherryIN Anthropic strict tools', () => {
     delete tool.inputExamples
     tool.strict = true
     const options = callOptions(tool)
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const before = structuredClone(options)
     await expect(
       createCherryIn({ apiKey: 'test-key', endpointType: 'anthropic', fetch })('claude-fable-5').doGenerate(options)

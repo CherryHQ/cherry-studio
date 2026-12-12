@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-11-11T17:13:52.261Z
- * Total icons: 174
+ * Generated at: 2026-11-28T21:51:04.000Z
+ * Total icons: 177
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -42,6 +42,7 @@ import { ClaudeCodeIcon } from './claude-code'
 import { CloudflareIcon } from './cloudflare'
 import { CohereIcon } from './cohere'
 import { ComfyuiIcon } from './comfyui/comfyui'
+import { CommandcodeIcon } from './commandcode/commandcode'
 import { ComposioIcon } from './composio'
 import { CozeIcon } from './coze'
 import { DangbeiIcon } from './dangbei'
@@ -142,6 +143,7 @@ import { QueritIcon } from './querit'
 import { QwenIcon } from './qwen'
 import { QwencloudIcon } from './qwencloud/qwencloud'
 import { RadeonCloudIcon } from './radeon-cloud'
+import { RapidMlxIcon } from './rapid-mlx/rapid-mlx'
 import { RecraftIcon } from './recraft'
 import { RelaceIcon } from './relace'
 import { RiverflowIcon } from './riverflow'
@@ -220,6 +222,7 @@ export const PROVIDER_ICON_CATALOG = {
   cloudflare: CloudflareIcon,
   cohere: CohereIcon,
   comfyui: ComfyuiIcon,
+  commandcode: CommandcodeIcon,
   composio: ComposioIcon,
   coze: CozeIcon,
   dangbei: DangbeiIcon,
@@ -319,6 +322,7 @@ export const PROVIDER_ICON_CATALOG = {
   qwen: QwenIcon,
   qwencloud: QwencloudIcon,
   'radeon-cloud': RadeonCloudIcon,
+  'rapid-mlx': RapidMlxIcon,
   recraft: RecraftIcon,
   relace: RelaceIcon,
   riverflow: RiverflowIcon,

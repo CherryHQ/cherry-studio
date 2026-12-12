@@ -1,4 +1,15 @@
-import { ImageDown, ImageUp, Palette, RefreshCcw, RotateCcwSquare, RotateCwSquare, ZoomIn, ZoomOut } from 'lucide-react'
+import {
+  Download,
+  FileCode2,
+  ImageDown,
+  ImageUp,
+  Palette,
+  RefreshCcw,
+  RotateCcwSquare,
+  RotateCwSquare,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react'
 import {
   type FC,
   type MouseEvent as ReactMouseEvent,
@@ -17,7 +28,10 @@ import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherr
 import { loggerService } from '@logger'
 import CopyButton from '@renderer/components/CopyButton'
 import ImageViewer from '@renderer/components/ImageViewer'
+import { useModels } from '@renderer/hooks/useModel'
+import { toast } from '@renderer/services/toast'
 
+import { usePaintingFileDisplayUrl } from '../hooks/usePaintingFileDisplayUrl'
 import { usePaintingSizeInfo } from '../hooks/usePaintingSizeInfo'
 import type { PaintingData } from '../model/types/paintingData'
 import { paintingClasses } from '../paintingPrimitives'
@@ -29,7 +43,7 @@ import {
   nextImageScaleFromWheel
 } from '../utils/artboardImageScale'
 import { computeImageNaturalSize } from '../utils/computeImageNaturalSize'
-import { getPaintingFileUrl } from '../utils/paintingFileUrl'
+import { isSvgPaintingFile, paintingFileFormatLabel, readPaintingSvgSource } from '../utils/paintingSvgFile'
 import PaintingImageSkeleton from './PaintingImageSkeleton'
 
 const logger = loggerService.withContext('paintings/Artboard')
@@ -63,6 +77,7 @@ export interface ArtboardProps {
   painting: PaintingData
   isLoading: boolean
   imageCover?: ReactNode
+  outputModel?: { providerId: string; model?: string }
 }
 
 /**
@@ -70,8 +85,23 @@ export interface ArtboardProps {
  * skeleton/image box (see call sites) so it stretches to match that box's
  * width rather than the full artboard.
  */
-const ArtboardPromptBar: FC<{ prompt: string; sizeLabel?: string }> = ({ prompt, sizeLabel }) => {
+const ArtboardPromptBar: FC<{
+  prompt: string
+  sizeLabel?: string
+  outputModel?: ArtboardProps['outputModel']
+  outputSize: { width: number; height: number } | null
+}> = ({ prompt, sizeLabel, outputModel, outputSize }) => {
   const { t } = useTranslation()
+  const { models } = useModels()
+  const modelName = outputModel?.model
+    ? (models.find((model) => model.providerId === outputModel.providerId && model.apiModelId === outputModel.model)
+        ?.name ?? outputModel.model)
+    : undefined
+  const returnedSize = outputSize ? `${outputSize.width}×${outputSize.height}` : undefined
+  const showsRequested = returnedSize !== undefined && sizeLabel !== undefined && sizeLabel !== returnedSize
+  const metadataLabel = returnedSize
+    ? `${modelName ? `${modelName} · ` : ''}${showsRequested ? `${sizeLabel} → ` : ''}${returnedSize}`
+    : sizeLabel
   const [isPromptPopoverOpen, setPromptPopoverOpen] = useState(false)
   const promptPopoverCloseTimerRef = useRef<number | null>(null)
   const promptPopoverTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -120,79 +150,83 @@ const ArtboardPromptBar: FC<{ prompt: string; sizeLabel?: string }> = ({ prompt,
   return (
     <div className="mb-2 flex w-full min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
       <div className="max-w-xs min-w-0 flex-1 overflow-hidden">
-        <Popover
-          open={isPromptPopoverOpen}
-          onOpenChange={(open) => {
-            cancelPromptPopoverClose()
-            if (open && promptPopoverOpenReasonRef.current !== 'keyboard') {
-              promptPopoverOpenReasonRef.current = 'pointer'
-            }
-            setPromptPopoverOpen(open)
-          }}>
-          <PopoverTrigger asChild>
-            <button
-              ref={promptPopoverTriggerRef}
-              type="button"
+        {prompt && (
+          <Popover
+            open={isPromptPopoverOpen}
+            onOpenChange={(open) => {
+              cancelPromptPopoverClose()
+              if (open && promptPopoverOpenReasonRef.current !== 'keyboard') {
+                promptPopoverOpenReasonRef.current = 'pointer'
+              }
+              setPromptPopoverOpen(open)
+            }}>
+            <PopoverTrigger asChild>
+              <button
+                ref={promptPopoverTriggerRef}
+                type="button"
+                onPointerEnter={(event) => {
+                  if (event.pointerType !== 'touch') openPromptPopoverFromPointer()
+                }}
+                onPointerLeave={(event) => {
+                  if (event.pointerType !== 'touch') schedulePromptPopoverClose()
+                }}
+                onBlur={schedulePromptPopoverClose}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  openPromptPopover('keyboard')
+                }}
+                className="flex w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm text-left text-inherit outline-none focus-visible:bg-accent focus-visible:text-foreground">
+                <Palette className="size-3.5 shrink-0" aria-hidden />
+                {/* CSS `truncate` clips to the available width responsively — the full
+                  prompt stays in the DOM (and in the popover) instead of a fixed-length
+                  JS slice that shows the same ~10 chars on a wide artboard. */}
+                <span className="truncate">{prompt}</span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              ref={promptPopoverContentRef}
+              surface="bare"
+              side="bottom"
+              sideOffset={2}
               onPointerEnter={(event) => {
                 if (event.pointerType !== 'touch') openPromptPopoverFromPointer()
               }}
               onPointerLeave={(event) => {
                 if (event.pointerType !== 'touch') schedulePromptPopoverClose()
               }}
-              onBlur={schedulePromptPopoverClose}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                event.preventDefault()
-                event.stopPropagation()
-                openPromptPopover('keyboard')
+              onFocusCapture={cancelPromptPopoverClose}
+              onBlurCapture={schedulePromptPopoverClose}
+              onOpenAutoFocus={(event) => {
+                if (promptPopoverOpenReasonRef.current !== 'keyboard') {
+                  event.preventDefault()
+                }
               }}
-              className="flex w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm text-left text-inherit outline-none focus-visible:bg-accent focus-visible:text-foreground">
-              <Palette className="size-3.5 shrink-0" aria-hidden />
-              {/* CSS `truncate` clips to the available width responsively — the full
-                  prompt stays in the DOM (and in the popover) instead of a fixed-length
-                  JS slice that shows the same ~10 chars on a wide artboard. */}
-              <span className="truncate">{prompt}</span>
-            </button>
-          </PopoverTrigger>
-          <PopoverContent
-            ref={promptPopoverContentRef}
-            side="bottom"
-            sideOffset={2}
-            onPointerEnter={(event) => {
-              if (event.pointerType !== 'touch') openPromptPopoverFromPointer()
-            }}
-            onPointerLeave={(event) => {
-              if (event.pointerType !== 'touch') schedulePromptPopoverClose()
-            }}
-            onFocusCapture={cancelPromptPopoverClose}
-            onBlurCapture={schedulePromptPopoverClose}
-            onOpenAutoFocus={(event) => {
-              if (promptPopoverOpenReasonRef.current !== 'keyboard') {
-                event.preventDefault()
-              }
-            }}
-            onCloseAutoFocus={(event) => {
-              if (promptPopoverOpenReasonRef.current !== 'keyboard') {
-                event.preventDefault()
-              }
-            }}
-            role="dialog"
-            aria-label={t('common.prompt')}
-            className="max-h-80 w-fit max-w-md overflow-y-auto rounded-md border-0 bg-neutral-900 p-2 text-xs leading-relaxed text-neutral-50 shadow-md">
-            <CopyButton
-              textToCopy={prompt}
-              aria-label={t('common.copy')}
-              successFeedback="icon"
-              size={14}
-              color="inherit"
-              hoverColor="inherit"
-              className="float-right ml-0.5 size-5 justify-center rounded-md text-neutral-50 hover:bg-neutral-50/10 hover:text-neutral-50 focus-visible:bg-neutral-50/10 focus-visible:text-neutral-50 focus-visible:outline-none [&_svg]:stroke-neutral-50! [&_svg]:text-neutral-50!"
-            />
-            <span className="break-words whitespace-pre-wrap select-text">{prompt}</span>
-          </PopoverContent>
-        </Popover>
+              onCloseAutoFocus={(event) => {
+                if (promptPopoverOpenReasonRef.current !== 'keyboard') {
+                  event.preventDefault()
+                }
+              }}
+              role="dialog"
+              aria-label={t('common.prompt')}>
+              <div className="max-h-80 w-fit max-w-md overflow-y-auto rounded-md bg-neutral-900 p-2 text-xs leading-relaxed text-neutral-50 shadow-md">
+                <CopyButton
+                  textToCopy={prompt}
+                  aria-label={t('common.copy')}
+                  successFeedback="icon"
+                  size={14}
+                  color="inherit"
+                  hoverColor="inherit"
+                  className="float-right ml-0.5 size-5 justify-center rounded-md text-neutral-50 hover:bg-neutral-50/10 hover:text-neutral-50 focus-visible:bg-neutral-50/10 focus-visible:text-neutral-50 focus-visible:outline-none [&_svg]:stroke-neutral-50! [&_svg]:text-neutral-50!"
+                />
+                <span className="break-words whitespace-pre-wrap select-text">{prompt}</span>
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
       </div>
-      {sizeLabel && <span className="shrink-0">{sizeLabel}</span>}
+      {metadataLabel && <span className="shrink-0">{metadataLabel}</span>}
     </div>
   )
 }
@@ -219,7 +253,7 @@ const ArtboardToolButton: FC<{
   )
 }
 
-const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover }) => {
+const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputModel }) => {
   const { t } = useTranslation()
   const [currentImageIndex, setCurrentImageIndex] = useState(0)
   const [imageScale, setImageScale] = useState(DEFAULT_IMAGE_SCALE)
@@ -243,7 +277,34 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover }) => {
   const { sizeLabel } = usePaintingSizeInfo(painting)
   // TODO(#15353): swap for `cherrystudio://file/internal/${id}.${ext}` once the
   // custom-protocol handler is registered and paintings consume `FileEntry` directly.
-  const currentImageUrl = currentFile ? getPaintingFileUrl(currentFile) : undefined
+  const currentImageUrl = usePaintingFileDisplayUrl(currentFile)
+  const currentIsSvg = isSvgPaintingFile(currentFile)
+  // Layered SVG output arrives with a PNG preview; label each so switching is obvious.
+  const hasMixedFormats = new Set(painting.files.map((file) => paintingFileFormatLabel(file))).size > 1
+  const formatBadge = currentIsSvg || hasMixedFormats ? paintingFileFormatLabel(currentFile) : undefined
+
+  const downloadSvg = useCallback(async () => {
+    if (!currentFile) return
+    try {
+      const source = await readPaintingSvgSource(currentFile)
+      const baseName = (currentFile.origin_name || currentFile.name).replace(/\.svg$/i, '')
+      await window.api.file.save(`${baseName}.svg`, source, { filters: [{ name: 'SVG', extensions: ['svg'] }] })
+    } catch (error) {
+      logger.error('Failed to download SVG painting output', error as Error)
+      toast.error(t('message.download.failed'))
+    }
+  }, [currentFile, t])
+
+  const copySvgSource = useCallback(async () => {
+    if (!currentFile) return
+    try {
+      await navigator.clipboard.writeText(await readPaintingSvgSource(currentFile))
+      toast.success(t('message.copied'))
+    } catch (error) {
+      logger.error('Failed to copy SVG painting source', error as Error)
+      toast.error(t('message.copy.failed'))
+    }
+  }, [currentFile, t])
 
   const onPrevImage = useCallback(() => {
     setCurrentImageIndex((index) => (index > 0 ? index - 1 : Math.max(0, painting.files.length - 1)))
@@ -520,7 +581,15 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover }) => {
     setRevealState(null)
   }, [])
 
-  const promptBar = painting.prompt ? <ArtboardPromptBar prompt={painting.prompt} sizeLabel={sizeLabel} /> : undefined
+  const promptBar =
+    painting.prompt || outputModel?.model || displayedNaturalSize ? (
+      <ArtboardPromptBar
+        prompt={painting.prompt}
+        sizeLabel={sizeLabel}
+        outputModel={outputModel}
+        outputSize={displayedNaturalSize}
+      />
+    ) : undefined
 
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col p-2">
@@ -618,9 +687,29 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover }) => {
               <ArtboardToolButton label={t('preview.reset')} onClick={resetImageTransform}>
                 <RefreshCcw className="size-4" />
               </ArtboardToolButton>
+              {currentIsSvg && (
+                <>
+                  <span className="my-0.5 h-px w-4 bg-border-subtle" aria-hidden />
+                  <ArtboardToolButton label={t('paintings.svg.download')} onClick={() => void downloadSvg()}>
+                    <Download className="size-4" />
+                  </ArtboardToolButton>
+                  <ArtboardToolButton label={t('paintings.svg.copy_source')} onClick={() => void copySvgSource()}>
+                    <FileCode2 className="size-4" />
+                  </ArtboardToolButton>
+                </>
+              )}
             </div>
-            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full bg-foreground/60 px-2 py-1 text-xs text-background">
-              {displayedImageIndex + 1} / {painting.files.length}
+            <div className="absolute bottom-2.5 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-foreground/60 px-2 py-1 text-xs text-background">
+              <span>
+                {displayedImageIndex + 1} / {painting.files.length}
+              </span>
+              {formatBadge && (
+                <span
+                  data-testid="artboard-format-badge"
+                  className="rounded-sm border border-background/60 px-1 text-[10px] leading-4 font-semibold tracking-wide">
+                  {formatBadge}
+                </span>
+              )}
             </div>
           </div>
         ) : imageCover ? (

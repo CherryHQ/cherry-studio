@@ -10,6 +10,8 @@ import {
   McpResourceTemplateSchema,
   McpServerInstructionsSchema
 } from '@shared/types/mcp'
+import { McpAppMessageReferenceSchema } from '@shared/types/mcpApp'
+import { McpSkillEntrySchema } from '@shared/types/mcpSkills'
 
 import { defineRoute } from '../define'
 
@@ -18,20 +20,22 @@ import { defineRoute } from '../define'
  *   - `mcp.protocol_install.*` — one-shot external install preview handoff
  *   - `mcp.server.*` — server lifecycle + per-server queries (all serverId-scoped)
  *   - `mcp.tool.*`   — in-flight tool-call control
- *   - `mcp.package.*`— .dxt/.mcpb package upload
- * plus three push events. Handlers span three services (McpRuntimeService /
- * McpCatalogService / McpPackageService); see handlers/mcp.ts.
+ * plus three push events. Handlers delegate to McpRuntimeService / McpCatalogService
+ * (.dxt/.mcpb package uploads now route through plugin.install.preview_archive).
  *
- * `server.read_resource_preview` is typed, since its shape exists for the composer alone. Upload inputs carry the file as an ArrayBuffer
- * (structured-clone safe); the renderer does `file.arrayBuffer()` at the call site now.
+ * `server.read_resource_preview` is typed, since its shape exists for the composer alone.
  */
 const serverId = z.object({ serverId: z.string() })
 const serverIdNonEmpty = z.object({ serverId: z.string().min(1) })
-const uploadInput = z.object({ buffer: z.instanceof(ArrayBuffer), fileName: z.string() })
 const protocolInstallRequestId = z.object({ requestId: z.uuid() })
 const interactionDecision = z.enum(['accept', 'decline', 'cancel'])
 
 export const mcpRequestSchemas = {
+  'mcp.app.open': defineRoute({
+    input: McpAppMessageReferenceSchema.extend({ requestId: z.uuid() }),
+    output: z.object({ id: z.uuid(), src: z.string(), partition: z.string(), origins: z.array(z.string()) })
+  }),
+  'mcp.app.close': defineRoute({ input: z.object({ id: z.uuid() }), output: z.void() }),
   'mcp.catalog.observe': defineRoute({ input: serverIdNonEmpty.extend({ requestId: z.uuid() }), output: z.void() }),
   'mcp.resource.observe': defineRoute({
     input: serverIdNonEmpty.extend({ requestId: z.uuid(), uri: z.string().min(1).max(8192) }),
@@ -43,6 +47,10 @@ export const mcpRequestSchemas = {
   'mcp.server.stop': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.cancel_authorization': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.refresh_tools': defineRoute({ input: serverId, output: z.void() }),
+  'mcp.server.list_skills': defineRoute({
+    input: serverIdNonEmpty.extend({ requestId: z.uuid(), includeDisabled: z.boolean().optional() }),
+    output: McpSkillEntrySchema.array()
+  }),
   'mcp.server.list_prompts': defineRoute({ input: serverIdNonEmpty, output: McpPromptSchema.array() }),
   'mcp.server.list_resources': defineRoute({ input: serverIdNonEmpty, output: McpResourceSchema.array() }),
   'mcp.server.list_resource_templates': defineRoute({
@@ -110,15 +118,11 @@ export const mcpRequestSchemas = {
     }),
     output: z.boolean()
   }),
-  'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() }),
-  // Package upload. Output kept as `z.any()` (McpPackageUploadResult, whose `data.manifest`
-  // type lives in src/main): matches the legacy preload's `Promise<any>` and avoids hoisting
-  // the manifest type into @shared for this transport migration.
-  'mcp.package.upload_dxt': defineRoute({ input: uploadInput, output: z.any() }),
-  'mcp.package.upload_mcpb': defineRoute({ input: uploadInput, output: z.any() })
+  'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() })
 }
 
 export type McpEventSchemas = {
+  'mcp.app.state_changed': { id: string; state: 'ready' | 'size' | 'closed' | 'error'; height?: number }
   'mcp.catalog.changed': { serverId: string; kind: 'prompts' | 'resources' }
   'mcp.resource.changed': {
     requestId: string

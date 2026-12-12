@@ -2,6 +2,7 @@ import * as z from 'zod'
 
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { PosixRelativeFilePathSchema, resolvePosixRelativeSegments, sanitizeFilename } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { GroupIdSchema } from './group'
 
@@ -165,6 +166,7 @@ export const DEFAULT_KNOWLEDGE_BASE_CHUNK_SIZE = 1024
 export const DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP = 200
 export const DEFAULT_KNOWLEDGE_CHUNK_STRATEGY: KnowledgeChunkStrategy = 'structured'
 export const DEFAULT_KNOWLEDGE_CHUNK_SEPARATOR = '\\n\\n'
+export const DEFAULT_KNOWLEDGE_BASE_DOCUMENT_COUNT = 10
 export const KNOWLEDGE_RUNTIME_ITEMS_MAX = 100
 export const KNOWLEDGE_NOTE_CONTENT_MAX = 1_000_000
 
@@ -860,7 +862,8 @@ const SNAPSHOT_TITLE_MAX = 80
 export function deriveNoteSnapshotSlug(source: string): string {
   // Trim after truncating: `sanitizeFilename` only strips *trailing* whitespace, and it turns a tab
   // landing on the cut into an `_` first, so an 80-char cut would otherwise keep a stray separator.
-  const sanitized = sanitizeFilename(getKnowledgeNoteFirstLine(source).slice(0, SNAPSHOT_TITLE_MAX).trim())
+  const title = getKnowledgeNoteFirstLine(source)
+  const sanitized = sanitizeFilename(title.slice(0, clampSurrogateBoundary(title, SNAPSHOT_TITLE_MAX)).trim())
   if (sanitized && sanitized !== 'untitled') {
     return sanitized
   }

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { isSameMcpServerCandidate } from '@renderer/utils/mcpDiscovery'
+import { isExportableMcpServer } from '@renderer/utils/mcpTransfer'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpServerLogEntry } from '@shared/types/mcp'
 
-import { resolveMcpPackageIconUrl } from '../mcpPackage'
 import { formatMcpLogs, toCreateMcpServerDto, toUpdateMcpServerDto } from '../utils'
 
 describe('McpSettings utils', () => {
@@ -66,6 +66,7 @@ describe('McpSettings utils', () => {
       name: 'Fetch',
       createdAt: '2026-06-01T00:00:00.000Z',
       updatedAt: '2026-06-01T00:00:00.000Z',
+      sourcePluginId: 'acme-tools',
       isActive: true
     })
 
@@ -75,23 +76,38 @@ describe('McpSettings utils', () => {
     })
   })
 
-  it('preserves absolute package icon URLs and paths', () => {
-    expect(resolveMcpPackageIconUrl('https://example.com/icon.png', '/tmp/server')).toBe('https://example.com/icon.png')
-    expect(resolveMcpPackageIconUrl('http://example.com/icon.png', '/tmp/server')).toBe('http://example.com/icon.png')
-    expect(resolveMcpPackageIconUrl('file:///tmp/icon.png', '/tmp/server')).toBe('file:///tmp/icon.png')
-    expect(resolveMcpPackageIconUrl('/tmp/icon.png', '/tmp/server')).toBe('/tmp/icon.png')
-    expect(resolveMcpPackageIconUrl('C:\\tmp\\icon.png', 'C:\\server')).toBe('C:\\tmp\\icon.png')
-  })
+  it('excludes plugin-managed MCP servers from JSON export', () => {
+    expect(
+      isExportableMcpServer({
+        id: 'srv-manual',
+        name: 'Manual',
+        type: 'stdio',
+        command: 'npx',
+        isActive: true
+      })
+    ).toBe(true)
 
-  it('resolves relative package icon paths against the extraction directory', () => {
-    expect(resolveMcpPackageIconUrl('assets/icon.png', '/tmp/server')).toBe('/tmp/server/assets/icon.png')
-    expect(resolveMcpPackageIconUrl('assets/icon.png', '/tmp/server/')).toBe('/tmp/server/assets/icon.png')
-  })
+    expect(
+      isExportableMcpServer({
+        id: 'srv-plugin-id',
+        name: 'Plugin by ID',
+        type: 'stdio',
+        command: 'npx',
+        sourcePluginId: 'acme-tools',
+        isActive: true
+      })
+    ).toBe(false)
 
-  it('rejects relative package icon paths that escape the extraction directory', () => {
-    expect(resolveMcpPackageIconUrl('../secret.png', '/tmp/server')).toBeUndefined()
-    expect(resolveMcpPackageIconUrl('assets/../../secret.png', '/tmp/server')).toBeUndefined()
-    expect(resolveMcpPackageIconUrl('%2e%2e/secret.png', '/tmp/server')).toBeUndefined()
+    expect(
+      isExportableMcpServer({
+        id: 'srv-plugin-source',
+        name: 'Plugin by installSource',
+        type: 'stdio',
+        command: 'npx',
+        installSource: 'plugin',
+        isActive: true
+      })
+    ).toBe(false)
   })
 
   it('formats MCP logs into the copy-payload contract', () => {

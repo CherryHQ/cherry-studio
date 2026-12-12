@@ -12,11 +12,24 @@ const commitInputApiKeyNowMock = vi.fn()
 const radioGroupPropsSpy = vi.fn()
 
 vi.mock('@cherrystudio/ui', () => ({
+  HelpTooltip: () => null,
+
   Button: ({ children, onClick, ...props }: any) => (
     <button type="button" onClick={onClick} {...props}>
       {children}
     </button>
   ),
+  ControlRow: ({ as = 'label', control, slotClassName, children, ...props }: any) => {
+    const Comp = as === 'div' ? 'div' : 'label'
+    return (
+      <Comp data-slot="control-row" {...props}>
+        <span data-slot="control-slot" className={slotClassName}>
+          {control}
+        </span>
+        {children}
+      </Comp>
+    )
+  },
   Input: (props: any) => <input {...props} />,
   Label: ({ children, ...props }: any) => <label {...props}>{children}</label>,
   // RadioGroup props are captured via spy so tests can drive onValueChange

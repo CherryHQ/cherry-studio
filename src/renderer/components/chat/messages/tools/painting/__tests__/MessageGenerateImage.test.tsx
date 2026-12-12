@@ -21,6 +21,7 @@ vi.mock('@shared/utils/file', async (importOriginal) => ({
   toSafeFileUrl: (path: string) => `file://${path}`
 }))
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMessageListTopicId: () => undefined,
   useOptionalMessageListActions: () => mocks.messageListActions
 }))
 vi.mock('@renderer/components/ImageViewer', () => ({
@@ -66,7 +67,12 @@ describe('MessageGenerateImageToolTitle', () => {
   beforeEach(() => {
     mocks.messageListActions = undefined
     mocks.getPhysicalPath.mockReset().mockResolvedValue('/data/f1.png')
-    ;(window as unknown as { api: unknown }).api = { file: { getPhysicalPath: mocks.getPhysicalPath } }
+    ;(window as unknown as { api: unknown }).api = {
+      ipcApi: {
+        request: async (route: string, input: unknown) =>
+          route === 'file.get_physical_path' ? { ok: true, data: await mocks.getPhysicalPath(input) } : undefined
+      }
+    }
   })
 
   it('renders the generated images resolved to file URLs', async () => {
@@ -142,6 +148,26 @@ describe('MessageGenerateImageToolTitle', () => {
     )
 
     expect(screen.getByTestId('image-viewer')).toHaveTextContent('data:image/png;base64,iVBORw0KGgo=')
+    expect(mocks.getPhysicalPath).not.toHaveBeenCalled()
+  })
+
+  it('renders resource-backed image previews without FileEntry or inline base64 reads', () => {
+    const uri = 'cherry-media://tool-result/topic/message/call/0'
+    render(
+      <MessageGenerateImageToolTitle
+        toolResponse={mcpToolResponse({
+          content: [
+            {
+              type: 'resource_link',
+              uri,
+              name: 'image',
+              mimeType: 'image/png'
+            }
+          ]
+        })}
+      />
+    )
+    expect(screen.getByTestId('image-viewer')).toHaveAttribute('data-src', uri)
     expect(mocks.getPhysicalPath).not.toHaveBeenCalled()
   })
 

@@ -313,13 +313,11 @@ export type ExternalFileEntry = z.infer<typeof ExternalEntrySchema>
 // ─── Dangling State (presence of the backing file) ───
 
 /**
- * External entry presence state, tracked by file_module's DanglingCache.
+ * Backing-file presence state. External entries are tracked by `DanglingCache`.
  *
- * - `'present'`: recently observed to exist (watcher event / successful stat / ops observation)
- * - `'missing'`: recently observed to be absent (watcher unlink / stat ENOENT)
- * - `'unknown'`: no watcher coverage and no recent stat — cache miss
- *
- * Internal entries are always `'present'`.
+ * FileManager's `getDanglingState` and `batchGetDanglingStates` probe internal entries
+ * on demand. A successful stat returns `'present'`, `ENOENT` or `ENOTDIR` returns
+ * `'missing'`, and other stat errors return `'unknown'`.
  *
  * Not persisted in DB. Queried at runtime via File IPC
  * `getDanglingState` / `batchGetDanglingStates` — DataApi never exposes dangling

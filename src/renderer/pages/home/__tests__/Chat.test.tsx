@@ -23,10 +23,10 @@ const commandHandlers = vi.hoisted(() => new Map<string, () => void | Promise<vo
 const eventEmitMock = vi.hoisted(() => vi.fn())
 const clearTopicMessagesMock = vi.hoisted(() => vi.fn(async () => undefined))
 const activeTabMock = vi.hoisted(() => ({ current: true }))
-const citationBrowserMocks = vi.hoisted(() => ({ ensure: vi.fn(), tryOpen: vi.fn() }))
+const citationBrowserMocks = vi.hoisted(() => ({ openPage: vi.fn(), tryOpen: vi.fn() }))
 
 vi.mock('@renderer/services/AgentBrowserRuntimeService', () => ({
-  topicBrowserRuntimeService: { ensure: citationBrowserMocks.ensure }
+  topicBrowserRuntimeService: { openPage: citationBrowserMocks.openPage }
 }))
 
 vi.mock('@renderer/components/chat/panes/Shell', async (importOriginal) => ({
@@ -172,13 +172,22 @@ vi.mock('react-hotkeys-hook', () => ({
   useHotkeys: vi.fn()
 }))
 
+const mockChatContentLifecycle = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }))
+
 vi.mock('../ChatContent', async () => {
+  const { useEffect } = await import('react')
   const { useChatLayoutMode } = await vi.importActual<typeof ChatLayoutModeContextModule>(
     '@renderer/components/chat/layout/ChatLayoutModeContext'
   )
 
   function MockChatContent(props: any) {
     chatContentProps.current = props
+    useEffect(() => {
+      mockChatContentLifecycle.mounts += 1
+      return () => {
+        mockChatContentLifecycle.unmounts += 1
+      }
+    }, [])
     const { railGutterPx, setRailGutterPx } = useChatLayoutMode()
 
     return (
@@ -257,7 +266,7 @@ describe('Chat', () => {
       panel.props.openBrowserUrl('https://example.com/reference')
     })
 
-    expect(citationBrowserMocks.ensure).toHaveBeenCalledExactlyOnceWith(topic.id, 'https://example.com/reference')
+    expect(citationBrowserMocks.openPage).toHaveBeenCalledExactlyOnceWith(topic.id, 'https://example.com/reference')
     expect(citationBrowserMocks.tryOpen).toHaveBeenCalledExactlyOnceWith('browser', { userInitiated: true })
     expect(conversationShellProps.current.sidePanel.props.children.props.open).toBe(false)
   })
@@ -280,5 +289,18 @@ describe('Chat', () => {
     render(<Chat activeTopic={topic} />)
 
     expect(commandHandlers.has('topic.clear_messages')).toBe(false)
+  })
+
+  it('keeps ChatContent mounted in-place when activeTopic switches', () => {
+    mockChatContentLifecycle.mounts = 0
+    mockChatContentLifecycle.unmounts = 0
+
+    const view = render(<Chat activeTopic={topic} />)
+    expect(mockChatContentLifecycle).toEqual({ mounts: 1, unmounts: 0 })
+    expect(chatContentProps.current.topic.id).toBe('topic-1')
+
+    view.rerender(<Chat activeTopic={{ ...topic, id: 'topic-2' }} />)
+    expect(mockChatContentLifecycle).toEqual({ mounts: 1, unmounts: 0 })
+    expect(chatContentProps.current.topic.id).toBe('topic-2')
   })
 })

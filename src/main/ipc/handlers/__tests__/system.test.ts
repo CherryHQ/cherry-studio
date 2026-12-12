@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
   getDeviceTypeMock,
+  getHostnameMock,
   getCountryMock,
   getFontsMock,
   isTrustedMock,
@@ -17,6 +18,7 @@ const {
   openScreenCaptureSettingsMock
 } = vi.hoisted(() => ({
   getDeviceTypeMock: vi.fn(),
+  getHostnameMock: vi.fn(),
   getCountryMock: vi.fn(),
   getFontsMock: vi.fn(),
   isTrustedMock: vi.fn(),
@@ -31,7 +33,7 @@ const {
   openScreenCaptureSettingsMock: vi.fn()
 }))
 
-vi.mock('@main/utils/system', () => ({ getDeviceType: getDeviceTypeMock }))
+vi.mock('@main/utils/system', () => ({ getDeviceType: getDeviceTypeMock, getHostname: getHostnameMock }))
 vi.mock('@main/services/RegionService', () => ({ regionService: { getCountry: getCountryMock } }))
 vi.mock('@main/services/file', () => ({ openRequestPath: openRequestPathMock }))
 vi.mock('@main/utils/externalUrlSafety', () => ({ isSafeExternalUrl: isSafeMock }))
@@ -80,6 +82,13 @@ beforeEach(() => {
 })
 
 describe('systemHandlers', () => {
+  it('get_hostname answers with the machine host name, not the device type', async () => {
+    getDeviceTypeMock.mockReturnValue('mac')
+    getHostnameMock.mockReturnValue('studio-mbp')
+
+    expect(await systemHandlers['system.get_hostname'](undefined, ctx('w1'))).toBe('studio-mbp')
+  })
+
   it('get_native_theme returns Electron resolved theme', async () => {
     expect(await systemHandlers['system.get_native_theme'](undefined, ctx('w1'))).toBe('light')
 
@@ -167,7 +176,9 @@ describe('systemHandlers', () => {
   it('shell.open_path delegates to the file entry point that validates the path', async () => {
     await systemHandlers['system.shell.open_path']('/tmp/foo', ctx('w1'))
 
-    expect(openRequestPathMock).toHaveBeenCalledWith('/tmp/foo')
+    expect(openRequestPathMock).toHaveBeenCalledExactlyOnceWith('/tmp/foo', undefined, {
+      channel: 'system.shell.open_path'
+    })
     expect(openPathMock).not.toHaveBeenCalled()
   })
 

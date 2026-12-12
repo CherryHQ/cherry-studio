@@ -1,12 +1,14 @@
-import type * as DndKitUtilities from '@dnd-kit/utilities'
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
+import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
+import type * as CherryStudioUi from '@cherrystudio/ui'
+import type * as TopicMenuActionsHook from '@renderer/components/chat/actions/useTopicMenuActions'
 import type * as SessionHoverPreviewModule from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import type * as UseCacheModule from '@renderer/data/hooks/useCache'
-import type * as TopicMenuActionsHook from '@renderer/hooks/chat/useTopicMenuActions'
 import { type AssistantTopicsSource, deriveAssistantTopicsView } from '@renderer/hooks/resourceViewSources'
 import type * as TabHooks from '@renderer/hooks/tab'
 import type * as UseGroupsHook from '@renderer/hooks/useGroups'
@@ -19,6 +21,34 @@ import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { trashErrorCodes } from '@shared/ipc/errors/trash'
+
+await vi.hoisted(async () => {
+  const mockedUi = await import('@cherrystudio/ui')
+  const actual = await vi.importActual<typeof CherryStudioUi>('@cherrystudio/ui')
+
+  vi.doMock('@cherrystudio/ui', () => ({
+    ...mockedUi,
+    Dialog: actual.Dialog,
+    DialogContent: actual.DialogContent,
+    DialogFooter: actual.DialogFooter,
+    DialogHeader: actual.DialogHeader,
+    DialogTitle: actual.DialogTitle,
+    FieldError: actual.FieldError,
+    Input: actual.Input,
+    DropdownMenu: actual.DropdownMenu,
+    DropdownMenuContent: actual.DropdownMenuContent,
+    DropdownMenuItem: actual.DropdownMenuItem,
+    DropdownMenuPortal: actual.DropdownMenuPortal,
+    DropdownMenuRadioGroup: actual.DropdownMenuRadioGroup,
+    DropdownMenuRadioItem: actual.DropdownMenuRadioItem,
+    DropdownMenuSeparator: actual.DropdownMenuSeparator,
+    DropdownMenuSub: actual.DropdownMenuSub,
+    DropdownMenuSubContent: actual.DropdownMenuSubContent,
+    DropdownMenuSubTrigger: actual.DropdownMenuSubTrigger,
+    DropdownMenuTrigger: actual.DropdownMenuTrigger,
+    MenuItem: actual.MenuItem
+  }))
+})
 
 // Metadata tests isolate the preview; its real hover lifecycle has dedicated coverage.
 vi.mock('@renderer/components/chat/resourceList/SessionHoverPreview', async (importOriginal) => ({
@@ -57,72 +87,11 @@ const virtualMocks = vi.hoisted(() => ({
   scrollToIndex: vi.fn()
 }))
 
-const dndMocks = vi.hoisted(() => ({
-  droppableData: new Map<string, unknown>(),
-  onDragEnd: undefined as undefined | ((event: any) => void),
-  onDragOver: undefined as undefined | ((event: any) => void),
-  sortableData: new Map<string, unknown>()
-}))
-
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: virtualMocks.useVirtualizer,
   defaultRangeExtractor: vi.fn((range) =>
     Array.from({ length: range.endIndex - range.startIndex + 1 }, (_, i) => range.startIndex + i)
   )
-}))
-
-vi.mock('@dnd-kit/core', () => {
-  const React = require('react')
-  return {
-    DndContext: ({ children, onDragEnd, onDragOver }: { children: ReactNode; onDragEnd?: any; onDragOver?: any }) => {
-      dndMocks.onDragEnd = onDragEnd
-      dndMocks.onDragOver = onDragOver
-      return React.createElement('div', { 'data-testid': 'dnd-context' }, children)
-    },
-    DragOverlay: ({ children }: { children: ReactNode }) =>
-      React.createElement('div', { 'data-testid': 'drag-overlay' }, children),
-    KeyboardSensor: vi.fn(),
-    PointerSensor: vi.fn(),
-    useDroppable: ({ data, id }: { data: unknown; id: string }) => {
-      dndMocks.droppableData.set(id, data)
-      return { isOver: false, setNodeRef: vi.fn() }
-    },
-    useSensor: vi.fn((sensor, options) => ({ sensor, options })),
-    useSensors: vi.fn((...sensors) => sensors)
-  }
-})
-
-vi.mock('@dnd-kit/sortable', () => {
-  const React = require('react')
-  return {
-    SortableContext: ({ children }: { children: ReactNode }) =>
-      React.createElement('div', { 'data-testid': 'sortable-context' }, children),
-    useSortable: ({ data, id }: { data?: unknown; id: string }) => {
-      if (data) {
-        dndMocks.sortableData.set(id, data)
-      }
-
-      return {
-        attributes: { 'data-sortable-id': id },
-        listeners: {},
-        setActivatorNodeRef: vi.fn(),
-        setNodeRef: vi.fn(),
-        transform: null,
-        transition: undefined,
-        isDragging: false
-      }
-    },
-    verticalListSortingStrategy: vi.fn(() => null)
-  }
-})
-
-vi.mock('@dnd-kit/utilities', async (importOriginal) => ({
-  ...(await importOriginal<typeof DndKitUtilities>()),
-  CSS: {
-    Transform: {
-      toString: () => undefined
-    }
-  }
 }))
 
 const notesSettingsMocks = vi.hoisted(() => ({
@@ -132,7 +101,25 @@ const notesSettingsMocks = vi.hoisted(() => ({
 vi.mock('@renderer/hooks/useNotesSettings', () => notesSettingsMocks)
 
 const groupReorderMocks = vi.hoisted(() => ({
-  reorderGroup: vi.fn().mockResolvedValue(undefined)
+  reorderGroup: vi.fn().mockResolvedValue(undefined),
+  topicGroups: [] as Array<{
+    id: string
+    entityType: 'topic'
+    name: string
+    orderKey: string
+    createdAt: string
+    updatedAt: string
+  }>,
+  createGroup: vi.fn().mockResolvedValue({
+    id: 'group-topic-created',
+    entityType: 'topic',
+    name: 'New Topic Group',
+    orderKey: 'z0',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  }),
+  updateGroup: vi.fn().mockResolvedValue(undefined),
+  deleteGroup: vi.fn().mockResolvedValue(undefined)
 }))
 
 vi.mock('@renderer/hooks/useGroups', async () => {
@@ -221,7 +208,8 @@ const topicRenameMocks = vi.hoisted(() => ({
 
 const pinMutationMocks = vi.hoisted(() => ({
   createPin: vi.fn(),
-  deletePin: vi.fn()
+  deletePin: vi.fn(),
+  reorderPin: vi.fn().mockResolvedValue(undefined)
 }))
 
 const assistantMutationMocks = vi.hoisted(() => ({
@@ -258,8 +246,10 @@ const topicRowRenderMocks = vi.hoisted(() => ({
   counts: new Map<string, number>()
 }))
 
-vi.mock('@renderer/hooks/chat/useTopicMenuActions', async () => {
-  const actual = await vi.importActual<typeof TopicMenuActionsHook>('@renderer/hooks/chat/useTopicMenuActions')
+vi.mock('@renderer/components/chat/actions/useTopicMenuActions', async () => {
+  const actual = await vi.importActual<typeof TopicMenuActionsHook>(
+    '@renderer/components/chat/actions/useTopicMenuActions'
+  )
 
   return {
     ...actual,
@@ -395,7 +385,24 @@ vi.mock('react-i18next', () => ({
         if (key === 'selector.common.pinned_title') return 'Pinned'
         if (key === 'chat.topics.title') return 'Conversations'
         if (key === 'chat.topics.list') return 'Conversation List'
-        if (key === 'chat.topics.display.title') return 'Display mode'
+        if (key === 'chat.topics.display.title') return 'Group by'
+        if (key === 'chat.list.options') return 'List options'
+        if (key === 'chat.list.custom_groups.section_title') return 'Custom Groups'
+        if (key === 'chat.list.custom_groups.move_to') return 'Move to Group'
+        if (key === 'chat.list.custom_groups.remove_from_group') return 'Remove from Group'
+        if (key === 'chat.list.custom_groups.rename') return 'Rename'
+        if (key === 'chat.list.custom_groups.rename_title') return 'Rename Group'
+        if (key === 'chat.list.custom_groups.delete') return 'Delete Group'
+        if (key === 'chat.list.custom_groups.delete_confirm_title') return 'Delete Group?'
+        if (key === 'chat.list.custom_groups.delete_confirm_description')
+          return 'Conversations in this group will not be deleted.'
+        if (key === 'chat.list.custom_groups.error.assign_failed_after_create')
+          return `Group "${options?.name ?? ''}" created, assign failed`
+        if (key === 'common.group.name_max_length') return `Group name must be ${options?.max} characters or fewer`
+        if (key === 'chat.list.custom_groups.error.rename_failed') return 'Failed to rename group'
+        if (key === 'common.group.create') return 'New Group'
+        if (key === 'common.add') return 'Add'
+        if (key === 'assistants.groups.create') return 'New Group'
         if (key === 'chat.topics.display.time') return 'Time'
         if (key === 'chat.topics.display.assistant') return 'Assistant'
         if (key === 'chat.topics.draft') return 'Draft'
@@ -844,24 +851,23 @@ function getTopicRow(topicName: string) {
   return row as HTMLElement
 }
 
+function getTopicArchiveAction(row: HTMLElement) {
+  fireEvent.contextMenu(row)
+  const contextMenu = row.closest('[data-testid="context-menu"]')
+  const menuContent = contextMenu?.querySelector('[data-testid="context-menu-content"]')
+  return within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' })
+}
+
+// The drag overlay renders a copy of the dragged row outside the list.
+function listedRowTexts() {
+  return screen
+    .getAllByTestId('topic-list-row')
+    .filter((row) => !row.closest('[data-dnd-overlay]'))
+    .map((row) => row.textContent ?? '')
+}
+
 function deleteTopicRow(row: HTMLElement) {
-  fireEvent.click(within(row).getByRole('button', { name: 'Archive' }))
-}
-
-function sortableData(id: string) {
-  const data = dndMocks.sortableData.get(id)
-  if (!data) {
-    throw new Error(`Expected sortable data for ${id}`)
-  }
-  return { current: data }
-}
-
-function droppableData(id: string) {
-  const data = dndMocks.droppableData.get(id)
-  if (!data) {
-    throw new Error(`Expected droppable data for ${id}`)
-  }
-  return { current: data }
+  fireEvent.click(getTopicArchiveAction(row))
 }
 
 const topicStreamStatusCacheKey = (topicId: string) => `topic.stream.statuses.${topicId}` as never
@@ -916,6 +922,8 @@ function groupChevron(groupHeaderButton: HTMLElement): HTMLElement {
 }
 
 describe('Topics', () => {
+  beforeAll(installDndDomStubs)
+
   beforeEach(() => {
     vi.clearAllMocks()
     topicDataMocks.deleteTopic.mockReset().mockResolvedValue(undefined)
@@ -935,6 +943,7 @@ describe('Topics', () => {
     MockUsePreferenceUtils.setMultiplePreferenceValues({
       'assistant.icon_type': 'emoji',
       'assistant.tab.sort_type': 'list',
+      'chat.topics.sort': { by: 'orderKey' },
       'topic.tab.display_mode': 'assistant',
       'topic.tab.position': 'left',
       'data.export.menus.docx': true,
@@ -950,6 +959,7 @@ describe('Topics', () => {
     })
     pinMutationMocks.createPin.mockResolvedValue(createTopicPin())
     pinMutationMocks.deletePin.mockResolvedValue(undefined)
+    pinMutationMocks.reorderPin.mockResolvedValue(undefined)
     assistantMutationMocks.deleteAssistant.mockResolvedValue({ deleted: true, deletedTopicIds: [] })
     assistantMutationMocks.restoreAssistant.mockResolvedValue(undefined)
     assistantQueryMocks.refetchAssistants.mockResolvedValue(undefined)
@@ -965,12 +975,29 @@ describe('Topics', () => {
     tabsContextMocks.setActiveTab.mockClear()
     tabsContextMocks.tabs = []
     windowFrameMocks.mode = 'embedded'
+    groupReorderMocks.topicGroups = []
+    groupReorderMocks.reorderGroup.mockClear()
+    groupReorderMocks.createGroup.mockClear()
+    groupReorderMocks.updateGroup.mockClear()
+    groupReorderMocks.deleteGroup.mockClear()
     mockUseMutation.mockImplementation((method, path) => {
       if (method === 'POST' && path === '/pins') {
         return { trigger: pinMutationMocks.createPin, isLoading: false, error: undefined }
       }
       if (method === 'DELETE' && path === '/pins/:id') {
         return { trigger: pinMutationMocks.deletePin, isLoading: false, error: undefined }
+      }
+      if (method === 'PATCH' && path === '/pins/:id/order') {
+        return { trigger: pinMutationMocks.reorderPin, isLoading: false, error: undefined }
+      }
+      if (method === 'POST' && path === '/groups') {
+        return { trigger: groupReorderMocks.createGroup, isLoading: false, error: undefined }
+      }
+      if (method === 'PATCH' && path === '/groups/:id') {
+        return { trigger: groupReorderMocks.updateGroup, isLoading: false, error: undefined }
+      }
+      if (method === 'DELETE' && path === '/groups/:id') {
+        return { trigger: groupReorderMocks.deleteGroup, isLoading: false, error: undefined }
       }
       if (method === 'DELETE' && path === '/assistants/:id') {
         return { trigger: assistantMutationMocks.deleteAssistant, isLoading: false, error: undefined }
@@ -1032,25 +1059,29 @@ describe('Topics', () => {
         }
       }
       if (path === '/groups') {
+        const entityType = options?.query?.entityType
         return {
-          data: [
-            {
-              id: 'group-work',
-              entityType: 'assistant',
-              name: 'Work',
-              orderKey: 'a',
-              createdAt: '2026-01-01T00:00:00.000Z',
-              updatedAt: '2026-01-01T00:00:00.000Z'
-            },
-            {
-              id: 'group-home',
-              entityType: 'assistant',
-              name: 'Home',
-              orderKey: 'b',
-              createdAt: '2026-01-01T00:00:00.000Z',
-              updatedAt: '2026-01-01T00:00:00.000Z'
-            }
-          ],
+          data:
+            entityType === 'topic'
+              ? groupReorderMocks.topicGroups
+              : [
+                  {
+                    id: 'group-work',
+                    entityType: 'assistant',
+                    name: 'Work',
+                    orderKey: 'a',
+                    createdAt: '2026-01-01T00:00:00.000Z',
+                    updatedAt: '2026-01-01T00:00:00.000Z'
+                  },
+                  {
+                    id: 'group-home',
+                    entityType: 'assistant',
+                    name: 'Home',
+                    orderKey: 'b',
+                    createdAt: '2026-01-01T00:00:00.000Z',
+                    updatedAt: '2026-01-01T00:00:00.000Z'
+                  }
+                ],
           isLoading: false,
           isRefreshing: false,
           error: undefined,
@@ -1123,10 +1154,6 @@ describe('Topics', () => {
       reset: vi.fn(),
       mutate: vi.fn()
     })
-    dndMocks.onDragEnd = undefined
-    dndMocks.onDragOver = undefined
-    dndMocks.droppableData.clear()
-    dndMocks.sortableData.clear()
   })
 
   afterEach(() => {
@@ -1458,14 +1485,7 @@ describe('Topics', () => {
     expect(rowIndex('Alpha topic')).toBeLessThan(rowIndex('Gamma topic'))
     expect(rowIndex('Gamma topic')).toBeLessThan(rowIndex('Delta archive'))
 
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('item:topic-c'),
-        id: 'item:topic-c',
-        rect: { current: { initial: null, translated: { top: 10, height: 20 } } }
-      },
-      over: { data: sortableData('item:topic-a'), id: 'item:topic-a', rect: { top: 80, height: 20 } }
-    })
+    await dragRow({ source: 'item:topic-c', target: 'item:topic-a', side: 'before' })
 
     await vi.waitFor(() =>
       expect(topicDataMocks.moveTopic).toHaveBeenCalledWith('topic-c', {
@@ -2210,14 +2230,11 @@ describe('Topics', () => {
     expect(toast.info).toHaveBeenCalledWith('Already in Recycle Bin')
   })
 
-  it('archives a topic from its inline action', async () => {
+  it('does not offer one-click archiving in the topic row', () => {
     const { getByText } = renderTopicList()
 
     const topicRow = getByText('Gamma topic').closest('[role="option"]')
-    const deleteButton = within(topicRow as HTMLElement).getByRole('button', { name: 'Archive' })
-    fireEvent.click(deleteButton)
-
-    await vi.waitFor(() => expect(topicDataMocks.deleteTopic).toHaveBeenCalledWith('topic-c'))
+    expect(within(topicRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
   })
 
   it('selects the same assistant neighbouring topic after deleting the active topic in the right panel', async () => {
@@ -2575,10 +2592,8 @@ describe('Topics', () => {
     })
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(
-      within(assistantHeader as HTMLElement).getByRole('button', { name: 'Delete all assistant conversations' })
-    )
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete all assistant conversations' }))
     await vi.waitFor(() => expect(topicDataMocks.deleteTopicsByAssistantId).toHaveBeenCalledWith('assistant-1'))
 
     // Mid-delete switch to another topic of the same (deleted) set — it dies with the batch.
@@ -2693,14 +2708,12 @@ describe('Topics', () => {
     let topicRow = getTopicRow('Gamma topic')
     let indicatorRoot = topicRow.querySelector('[data-testid="topic-stream-indicator"]')
     expect(indicatorRoot).toHaveAccessibleName('Running')
-    const runningDeleteButton = within(topicRow).getByRole('button', { name: 'Archive' })
+    const runningDeleteButton = getTopicArchiveAction(topicRow)
     expect(runningDeleteButton).toBeDisabled()
     fireEvent.click(runningDeleteButton)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(topicDataMocks.deleteTopic).not.toHaveBeenCalled()
-    // The delete button always renders now (revealed on hover); assert only
-    // that the row is not in the delete-confirm state.
-
+    expect(topicRow.querySelector('[data-deleting="true"]')).not.toBeInTheDocument()
     expect(topicStreamStatusMocks.markSeen).not.toHaveBeenCalled()
 
     setTopicStreamCacheStatus('topic-c', 'done')
@@ -2711,9 +2724,8 @@ describe('Topics', () => {
     topicRow = getTopicRow('Gamma topic')
     indicatorRoot = topicRow.querySelector('[data-testid="topic-stream-indicator"]')
     expect(indicatorRoot).toHaveAccessibleName('Done')
-    expect(within(topicRow).getByRole('button', { name: 'Archive' })).toBeEnabled()
-    // The delete button always renders now (revealed on hover); assert only
-    // that the row is not in the delete-confirm state.
+    expect(getTopicArchiveAction(topicRow)).toBeEnabled()
+    expect(topicRow.querySelector('[data-deleting="true"]')).not.toBeInTheDocument()
 
     fireEvent.click(topicRow)
     expect(setActiveTopic).toHaveBeenCalledWith(expect.objectContaining({ id: 'topic-c' }))
@@ -2945,12 +2957,10 @@ describe('Topics', () => {
     expect(getByRowText('Alpha topic 1')).toBeInTheDocument()
     expect(getByRowText('Beta topic 1')).toBeInTheDocument()
 
-    // The assistant header exposes history and bulk expand/collapse actions from the filter menu.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
+    const displayModeMenu = screen.getByRole('menu')
 
-    fireEvent.click(screen.getByLabelText('Display mode'))
-    const displayModeMenu = getByRowText('Display mode').closest('[data-testid="menu-list"]')
-
-    fireEvent.click(within(displayModeMenu as HTMLElement).getByRole('button', { name: 'Collapse all' }))
+    fireEvent.click(within(displayModeMenu).getByRole('menuitem', { name: 'Collapse all' }))
 
     expect(getTopicGroupExpansionCache().assistant).toEqual([
       'topic:assistant:assistant-1',
@@ -2958,7 +2968,7 @@ describe('Topics', () => {
     ])
   })
 
-  it('collapses assistant groups across multiple group sections when any group is expanded', () => {
+  it('collapses assistant groups across multiple group sections when any group is expanded', async () => {
     MockUsePreferenceUtils.setMultiplePreferenceValues({
       'assistant.tab.sort_type': 'tags',
       'topic.tab.display_mode': 'assistant'
@@ -2978,8 +2988,8 @@ describe('Topics', () => {
       'aria-expanded',
       'true'
     )
-    fireEvent.click(screen.getByLabelText('Display mode'))
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Collapse all' }))
 
     expect(getTopicGroupExpansionCache().assistant).toEqual([
       'topic:assistant:assistant-1',
@@ -2987,20 +2997,25 @@ describe('Topics', () => {
     ])
   })
 
-  it('selects the pinned topic first from an assistant group while history records are active', () => {
+  it('selects the first topic from an assistant group while pinned topics stay in Pinned', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
     setTopicGroupExpansionCache({
       ...createExpandedTopicGroupExpansionFixture(),
       assistant: ['topic:assistant:assistant-1']
     })
     const { setActiveTopic } = renderTopicList({
-      activeTopic: createRendererTopic({ id: 'topic-a', assistantId: 'assistant-1', name: 'Alpha topic' }),
+      activeTopic: createRendererTopic({
+        id: 'topic-b',
+        assistantId: 'assistant-1',
+        name: 'Beta pinned',
+        pinned: true
+      }),
       historyRecordsActive: true
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Alpha Assistant' }))
 
-    expect(setActiveTopic).toHaveBeenCalledWith(expect.objectContaining({ id: 'topic-b' }))
+    expect(setActiveTopic).toHaveBeenCalledWith(expect.objectContaining({ id: 'topic-a' }))
   })
 
   it('keeps the pinned group first and lets each group collapse independently', () => {
@@ -3044,18 +3059,19 @@ describe('Topics', () => {
   it('renders the topic header display mode and history actions in the shared menu', async () => {
     const { onOpenHistoryRecords } = renderTopicList()
 
-    fireEvent.click(screen.getByLabelText('Display mode'))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
 
-    const displayModeMenu = getByRowText('Display mode').closest('[data-testid="menu-list"]')
-    fireEvent.click(within(displayModeMenu as HTMLElement).getByRole('button', { name: 'Time' }))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('menuitem', { name: /^Group by/ }))
+    await user.keyboard('{ArrowRight}{Enter}')
     await vi.waitFor(() => {
       expect(MockUsePreferenceUtils.getPreferenceValue('topic.tab.display_mode' as never)).toBe('time')
     })
 
-    fireEvent.click(screen.getByLabelText('Display mode'))
-    const reopenedDisplayModeMenu = getByRowText('Display mode').closest('[data-testid="menu-list"]')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
+    const reopenedDisplayModeMenu = screen.getByRole('menu')
 
-    fireEvent.click(within(reopenedDisplayModeMenu as HTMLElement).getByRole('button', { name: 'History' }))
+    fireEvent.click(within(reopenedDisplayModeMenu).getByRole('menuitem', { name: 'History' }))
     expect(onOpenHistoryRecords).toHaveBeenCalledTimes(1)
   })
 
@@ -3087,11 +3103,13 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    fireEvent.click(screen.getByLabelText('Display mode'))
-    const displayModeMenu = getByRowText('Display mode').closest('[data-testid="menu-list"]')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
+    const displayModeMenu = screen.getByRole('menu')
     expect(displayModeMenu).not.toBeNull()
 
-    fireEvent.click(within(displayModeMenu as HTMLElement).getByRole('button', { name: 'Assistant' }))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('menuitem', { name: /^Group by/ }))
+    await user.keyboard('{ArrowRight}{ArrowDown}{Enter}')
 
     await vi.waitFor(() => {
       expect(MockUsePreferenceUtils.getPreferenceValue('topic.tab.display_mode' as never)).toBe('assistant')
@@ -3400,7 +3418,7 @@ describe('Topics', () => {
     expect(assistantHeader).toBeInTheDocument()
 
     const moreButton = within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' })
-    fireEvent.click(moreButton)
+    await userEvent.setup().click(moreButton)
 
     const animationFrameCallbacks: FrameRequestCallback[] = []
     const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
@@ -3408,7 +3426,7 @@ describe('Topics', () => {
       return animationFrameCallbacks.length
     })
 
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'Edit Assistant' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit Assistant' }))
 
     await act(async () => {
       for (const callback of animationFrameCallbacks.splice(0)) {
@@ -3425,16 +3443,16 @@ describe('Topics', () => {
     )
     requestAnimationFrameSpy.mockRestore()
 
-    fireEvent.click(moreButton)
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'Pin Assistant' }))
+    await userEvent.setup().click(moreButton)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pin Assistant' }))
     await vi.waitFor(() =>
       expect(pinMutationMocks.createPin).toHaveBeenCalledWith({
         body: { entityType: 'assistant', entityId: 'assistant-1' }
       })
     )
 
-    fireEvent.click(moreButton)
-    const deleteAssistantChatsButton = within(assistantHeader as HTMLElement).getByRole('button', {
+    await userEvent.setup().click(moreButton)
+    const deleteAssistantChatsButton = screen.getByRole('menuitem', {
       name: 'Delete all assistant conversations'
     })
     topicDataMocks.deleteTopicsByAssistantId.mockResolvedValueOnce({
@@ -3471,14 +3489,15 @@ describe('Topics', () => {
     fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'chat.conversation.new' }))
     expect(onNewTopic).toHaveBeenCalledWith({ assistantId: 'assistant-1' })
 
-    fireEvent.click(moreButton)
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'Model' }))
+    await userEvent.setup().click(moreButton)
+    await userEvent.setup().click(screen.getByRole('menuitem', { name: 'Assistant icon' }))
+    await userEvent.setup().click(screen.getByRole('menuitem', { name: 'Model' }))
     await vi.waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('assistant.icon_type' as never)).toBe('model')
     )
 
-    fireEvent.click(moreButton)
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'Show in groups' }))
+    await userEvent.setup().click(moreButton)
+    await userEvent.setup().click(screen.getByRole('menuitem', { name: 'Show in groups' }))
     await vi.waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('assistant.tab.sort_type' as never)).toBe('tags')
     )
@@ -3494,10 +3513,8 @@ describe('Topics', () => {
     renderTopicList()
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(
-      within(assistantHeader as HTMLElement).getByRole('button', { name: 'Delete all assistant conversations' })
-    )
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete all assistant conversations' }))
 
     await vi.waitFor(() => expect(recycleBinFeedbackMocks.showRecycleBinBatchUndo).toHaveBeenCalledTimes(1))
     expect(recycleBinFeedbackMocks.showRecycleBinBatchUndo).toHaveBeenCalledWith({
@@ -3513,10 +3530,8 @@ describe('Topics', () => {
     renderTopicList()
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(
-      within(assistantHeader as HTMLElement).getByRole('button', { name: 'Delete all assistant conversations' })
-    )
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete all assistant conversations' }))
 
     await vi.waitFor(() => expect(toast.info).toHaveBeenCalledExactlyOnceWith('Already in Recycle Bin'))
     expect(topicDataMocks.refreshTopics).toHaveBeenCalledOnce()
@@ -3533,12 +3548,12 @@ describe('Topics', () => {
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
     const moreButton = within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' })
-    fireEvent.click(moreButton)
+    await userEvent.setup().click(moreButton)
 
-    const addButton = within(assistantHeader as HTMLElement).getByRole('button', { name: 'Add to sidebar' })
+    const addButton = screen.getByRole('menuitem', { name: 'Add to sidebar' })
     fireEvent.click(addButton)
-    fireEvent.click(moreButton)
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'Add to sidebar' }))
+    await userEvent.setup().click(moreButton)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add to sidebar' }))
 
     await vi.waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('ui.sidebar_shortcut' as never)).toEqual([
@@ -3557,9 +3572,9 @@ describe('Topics', () => {
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
     const moreButton = within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' })
-    fireEvent.click(moreButton)
+    await userEvent.setup().click(moreButton)
 
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'Remove from sidebar' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from sidebar' }))
 
     await vi.waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('ui.sidebar_shortcut' as never)).toEqual([])
@@ -3576,9 +3591,9 @@ describe('Topics', () => {
     expect(assistantHeader).toBeInTheDocument()
 
     const moreButton = within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' })
-    fireEvent.click(moreButton)
-    expect(within(assistantHeader as HTMLElement).getByRole('button', { name: /Delete Permanently/ })).toBeEnabled()
-    const deleteAssistantButton = within(assistantHeader as HTMLElement).getByRole('button', {
+    await userEvent.setup().click(moreButton)
+    expect(screen.getByRole('menuitem', { name: /Delete Permanently/ })).toBeEnabled()
+    const deleteAssistantButton = screen.getByRole('menuitem', {
       name: 'Archive'
     })
 
@@ -3632,8 +3647,8 @@ describe('Topics', () => {
     renderTopicList({ onActiveAssistantDeleted })
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'Archive' }))
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }))
 
     await vi.waitFor(() =>
       expect(assistantMutationMocks.deleteAssistant).toHaveBeenCalledWith({
@@ -3668,8 +3683,8 @@ describe('Topics', () => {
     renderTopicList({ onActiveAssistantDeleted })
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'Archive' }))
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }))
 
     await vi.waitFor(() => expect(recycleBinFeedbackMocks.showRecycleBinUndo).toHaveBeenCalledTimes(1))
     expect(toast.error).not.toHaveBeenCalled()
@@ -3681,8 +3696,8 @@ describe('Topics', () => {
     renderTopicList({ onActiveAssistantDeleted })
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete Permanently/ }))
 
     await vi.waitFor(() => expect(permanentDeletePopupMocks.show).toHaveBeenCalledOnce())
     expect(ipcMocks.request).not.toHaveBeenCalledWith('trash.assistant.delete_permanently', expect.anything())
@@ -3694,8 +3709,8 @@ describe('Topics', () => {
         return true
       }
     )
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete Permanently/ }))
 
     await vi.waitFor(() =>
       expect(ipcMocks.request).toHaveBeenCalledWith('trash.assistant.delete_permanently', {
@@ -3736,8 +3751,8 @@ describe('Topics', () => {
     renderTopicList({ onActiveAssistantDeleted })
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete Permanently/ }))
 
     await vi.waitFor(() =>
       expect(ipcMocks.request).toHaveBeenCalledWith('trash.assistant.delete_permanently', {
@@ -3757,9 +3772,9 @@ describe('Topics', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
     const { rerenderTopicList } = renderTopicList({ onActiveAssistantDeleted })
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    const openPermanentDelete = () => {
-      fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-      fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
+    const openPermanentDelete = async () => {
+      await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: /Delete Permanently/ }))
     }
 
     let failure: unknown
@@ -3778,7 +3793,7 @@ describe('Topics', () => {
         return true
       }
     )
-    openPermanentDelete()
+    await openPermanentDelete()
     await vi.waitFor(() =>
       expect(failure).toEqual(
         expect.objectContaining({
@@ -3804,7 +3819,7 @@ describe('Topics', () => {
         return true
       }
     )
-    openPermanentDelete()
+    await openPermanentDelete()
     await vi.waitFor(() =>
       expect(ipcMocks.request).toHaveBeenCalledWith('trash.assistant.delete_permanently', {
         assistantId: 'assistant-1',
@@ -3842,8 +3857,8 @@ describe('Topics', () => {
     renderTopicList()
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete Permanently/ }))
 
     await vi.waitFor(() =>
       expect(tabsContextMocks.closeConversationTabs).toHaveBeenCalledWith('assistants', ['topic-a'])
@@ -3864,8 +3879,8 @@ describe('Topics', () => {
     renderTopicList()
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete Permanently/ }))
     await vi.waitFor(() => expect(confirm).toEqual(expect.any(Function)))
 
     setTopicStreamCacheStatus('topic-a', 'pending')
@@ -3896,8 +3911,8 @@ describe('Topics', () => {
     renderTopicList()
 
     const assistantHeader = screen.getByRole('button', { name: 'Alpha Assistant' }).closest('div')
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'Archive' }))
+    await userEvent.setup().click(within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }))
 
     await vi.waitFor(() => expect(toast.info).toHaveBeenCalledExactlyOnceWith('Already in Recycle Bin'))
     expect(assistantQueryMocks.refetchAssistants).toHaveBeenCalledOnce()
@@ -3921,17 +3936,15 @@ describe('Topics', () => {
     const betaHeader = screen.getByRole('button', { name: 'Beta Assistant' }).closest('div')
     expect(alphaHeader).toBeInTheDocument()
     expect(betaHeader).toBeInTheDocument()
-    fireEvent.click(within(alphaHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(
-      within(alphaHeader as HTMLElement).getByRole('button', { name: 'Delete all assistant conversations' })
-    )
+    await userEvent.setup().click(within(alphaHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete all assistant conversations' }))
 
     await vi.waitFor(() => expect(topicDataMocks.deleteTopicsByAssistantId).toHaveBeenCalledTimes(1))
-    fireEvent.click(within(betaHeader as HTMLElement).getByRole('button', { name: 'More' }))
-    const betaDeleteButton = within(betaHeader as HTMLElement).getByRole('button', {
+    await userEvent.setup().click(within(betaHeader as HTMLElement).getByRole('button', { name: 'More' }))
+    const betaDeleteButton = screen.getByRole('menuitem', {
       name: 'Delete all assistant conversations'
     })
-    await vi.waitFor(() => expect(betaDeleteButton).toBeDisabled())
+    await vi.waitFor(() => expect(betaDeleteButton).toHaveAttribute('aria-disabled', 'true'))
     fireEvent.click(betaDeleteButton)
 
     expect(popup.confirm).not.toHaveBeenCalled()
@@ -3983,7 +3996,7 @@ describe('Topics', () => {
     )
   })
 
-  it('keeps assistant management in the topic options menu and suppresses conversation selection while active', () => {
+  it('keeps assistant management in the topic options menu and suppresses conversation selection while active', async () => {
     const onSelect = vi.fn()
     renderTopicList({
       activeTopic: createRendererTopic({ id: 'topic-a', name: 'Alpha topic' }),
@@ -3993,11 +4006,11 @@ describe('Topics', () => {
 
     expect(getTopicRow('Alpha topic')).not.toHaveAttribute('data-selected')
 
-    fireEvent.click(screen.getByLabelText('Display mode'))
-    const displayModeMenu = getByRowText('Display mode').closest('[data-testid="menu-list"]')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
+    const displayModeMenu = screen.getByRole('menu')
     expect(displayModeMenu).not.toBeNull()
 
-    fireEvent.click(within(displayModeMenu as HTMLElement).getByRole('button', { name: 'Manage Assistants' }))
+    fireEvent.click(within(displayModeMenu).getByRole('menuitem', { name: 'Manage Assistants' }))
 
     expect(onSelect).toHaveBeenCalledTimes(1)
   })
@@ -4043,10 +4056,8 @@ describe('Topics', () => {
     expect(assistantHeader).toBeInTheDocument()
 
     const moreButton = within(assistantHeader as HTMLElement).getByRole('button', { name: 'More' })
-    fireEvent.click(moreButton)
-    fireEvent.click(
-      within(assistantHeader as HTMLElement).getByRole('button', { name: 'Delete all assistant conversations' })
-    )
+    await userEvent.setup().click(moreButton)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete all assistant conversations' }))
 
     expect(topicDataMocks.deleteTopic).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(topicDataMocks.deleteTopicsByAssistantId).toHaveBeenCalledWith('assistant-1'))
@@ -4089,15 +4100,10 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('group:topic:assistant:assistant-1'),
-        id: 'group:topic:assistant:assistant-1'
-      },
-      over: {
-        data: sortableData('group:topic:assistant:assistant-2'),
-        id: 'group:topic:assistant:assistant-2'
-      }
+    await dragRow({
+      source: 'group:topic:assistant:assistant-1',
+      target: 'group:topic:assistant:assistant-2',
+      side: 'after'
     })
 
     await vi.waitFor(() => {
@@ -4112,7 +4118,7 @@ describe('Topics', () => {
     expect(patchSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('rejects assistant section drops across different group ids in group mode', () => {
+  it('rejects assistant section drops across different group ids in group mode', async () => {
     const patchSpy = vi.spyOn(dataApiService, 'patch').mockResolvedValue(undefined)
     MockUsePreferenceUtils.setMultiplePreferenceValues({
       'assistant.tab.sort_type': 'tags',
@@ -4121,15 +4127,10 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('group:topic:assistant:assistant-1'),
-        id: 'group:topic:assistant:assistant-1'
-      },
-      over: {
-        data: sortableData('group:topic:assistant:assistant-2'),
-        id: 'group:topic:assistant:assistant-2'
-      }
+    await dragRow({
+      source: 'group:topic:assistant:assistant-1',
+      target: 'group:topic:assistant:assistant-2',
+      side: 'after'
     })
 
     expect(patchSpy).not.toHaveBeenCalled()
@@ -4146,10 +4147,7 @@ describe('Topics', () => {
     const workSectionId = 'group:topic:section:assistant-group:group-work'
     const homeSectionId = 'group:topic:section:assistant-group:group-home'
 
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData(workSectionId), id: workSectionId },
-      over: { data: sortableData(homeSectionId), id: homeSectionId }
-    })
+    await dragRow({ source: workSectionId, target: homeSectionId, side: 'after' })
 
     await vi.waitFor(() =>
       expect(groupReorderMocks.reorderGroup).toHaveBeenCalledWith('group-work', { after: 'group-home' })
@@ -4162,15 +4160,10 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('group:topic:assistant:assistant-1'),
-        id: 'group:topic:assistant:assistant-1'
-      },
-      over: {
-        data: sortableData('group:topic:assistant:assistant-2'),
-        id: 'group:topic:assistant:assistant-2'
-      }
+    await dragRow({
+      source: 'group:topic:assistant:assistant-1',
+      target: 'group:topic:assistant:assistant-2',
+      side: 'after'
     })
 
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to reorder assistants: order failed'))
@@ -4256,15 +4249,10 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('group:topic:assistant:assistant-default'),
-        id: 'group:topic:assistant:assistant-default'
-      },
-      over: {
-        data: sortableData('group:topic:assistant:assistant-2'),
-        id: 'group:topic:assistant:assistant-2'
-      }
+    await dragRow({
+      source: 'group:topic:assistant:assistant-default',
+      target: 'group:topic:assistant:assistant-2',
+      side: 'after'
     })
 
     await vi.waitFor(() =>
@@ -4275,7 +4263,7 @@ describe('Topics', () => {
     expect(patchSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('does not allow the unknown group to participate in assistant group reorder', () => {
+  it('does not allow the unknown group to participate in assistant group reorder', async () => {
     const patchSpy = vi.spyOn(dataApiService, 'patch').mockResolvedValue(undefined)
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
     mockUseInfiniteQuery.mockReturnValue({
@@ -4305,15 +4293,10 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('group:topic:assistant:assistant-1'),
-        id: 'group:topic:assistant:assistant-1'
-      },
-      over: {
-        data: droppableData('group:topic:assistant:unknown'),
-        id: 'group:topic:assistant:unknown'
-      }
+    await dragRow({
+      source: 'group:topic:assistant:assistant-1',
+      target: 'group:topic:assistant:unknown',
+      side: 'after'
     })
 
     expect(patchSpy).not.toHaveBeenCalled()
@@ -4361,15 +4344,7 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    expect(screen.getByTestId('dnd-context')).toBeInTheDocument()
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('item:topic-d'),
-        id: 'item:topic-d',
-        rect: { current: { initial: null, translated: { top: 10, height: 20 } } }
-      },
-      over: { data: sortableData('item:topic-c'), id: 'item:topic-c', rect: { top: 80, height: 20 } }
-    })
+    await dragRow({ source: 'item:topic-d', target: 'item:topic-c', side: 'before' })
 
     await vi.waitFor(() => {
       const rowTexts = screen.getAllByTestId('topic-list-row').map((row) => row.textContent ?? '')
@@ -4411,14 +4386,7 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('item:topic-c'),
-        id: 'item:topic-c',
-        rect: { current: { initial: null, translated: { top: 10, height: 20 } } }
-      },
-      over: { data: sortableData('item:topic-a'), id: 'item:topic-a', rect: { top: 80, height: 20 } }
-    })
+    await dragRow({ source: 'item:topic-c', target: 'item:topic-a', side: 'before' })
 
     await vi.waitFor(() => {
       const rowTexts = screen.getAllByTestId('topic-list-row').map((row) => row.textContent ?? '')
@@ -4438,48 +4406,72 @@ describe('Topics', () => {
     expect(topicDataMocks.moveTopic).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps assistant grouped topics stable during cross-group drag hover', () => {
+  it('keeps topic order and persists nothing when dropped on its own assistant header', async () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
-
     renderTopicList()
+    const originalRows = listedRowTexts()
 
-    const beforeHoverRows = screen.getAllByTestId('topic-list-row').map((row) => row.textContent ?? '')
-
-    act(() => {
-      dndMocks.onDragOver?.({
-        active: {
-          data: sortableData('item:topic-a'),
-          id: 'item:topic-a',
-          rect: { current: { initial: null, translated: { top: 100, height: 20 } } }
-        },
-        over: { data: sortableData('item:topic-d'), id: 'item:topic-d', rect: { top: 10, height: 20 } }
-      })
-    })
+    await dragRow({ source: 'item:topic-c', target: 'group:topic:assistant:assistant-2', side: 'before' })
 
     expect(topicDataMocks.moveTopic).not.toHaveBeenCalled()
-    expect(screen.getAllByTestId('topic-list-row').map((row) => row.textContent ?? '')).toEqual(beforeHoverRows)
+    expect(listedRowTexts()).toEqual(originalRows)
   })
 
-  it('keeps assistant grouped topics stable during same-group drag hover', () => {
+  it('appends a topic dropped on another assistant header using the last topic anchor', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
+    renderTopicList({
+      assistantTopicsSource: createAssistantTopicsSource([
+        createApiTopic(),
+        createApiTopic({ id: 'topic-c', name: 'Gamma topic', assistantId: 'assistant-2', orderKey: 'c' }),
+        createApiTopic({ id: 'topic-d', name: 'Delta archive', assistantId: 'assistant-2', orderKey: 'd' })
+      ])
+    })
+
+    await dragRow({ source: 'item:topic-a', target: 'group:topic:assistant:assistant-2', side: 'before' })
+
+    await vi.waitFor(() =>
+      expect(topicDataMocks.moveTopic).toHaveBeenCalledExactlyOnceWith('topic-a', {
+        assistantId: 'assistant-2',
+        anchor: { after: 'topic-d' }
+      })
+    )
+    const targetHeader = getByRowText('Beta Assistant')
+    for (const name of ['Gamma topic', 'Delta archive', 'Alpha topic']) {
+      const row = getTopicRow(name)
+      expect(targetHeader.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    }
+    const rows = listedRowTexts()
+    expect(rows.findIndex((text) => text.includes('Delta archive'))).toBeLessThan(
+      rows.findIndex((text) => text.includes('Alpha topic'))
+    )
+  })
+
+  it('keeps assistant grouped topics stable during cross-group drag hover', async () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
 
     renderTopicList()
 
-    const beforeHoverRows = screen.getAllByTestId('topic-list-row').map((row) => row.textContent ?? '')
+    const beforeHoverRows = listedRowTexts()
 
-    act(() => {
-      dndMocks.onDragOver?.({
-        active: {
-          data: sortableData('item:topic-d'),
-          id: 'item:topic-d',
-          rect: { current: { initial: null, translated: { top: 10, height: 20 } } }
-        },
-        over: { data: sortableData('item:topic-c'), id: 'item:topic-c', rect: { top: 80, height: 20 } }
-      })
-    })
+    await startRowDrag('item:topic-a')
+    await hoverRow('item:topic-d', 'after')
 
     expect(topicDataMocks.moveTopic).not.toHaveBeenCalled()
-    expect(screen.getAllByTestId('topic-list-row').map((row) => row.textContent ?? '')).toEqual(beforeHoverRows)
+    expect(listedRowTexts()).toEqual(beforeHoverRows)
+  })
+
+  it('keeps assistant grouped topics stable during same-group drag hover', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
+
+    renderTopicList()
+
+    const beforeHoverRows = listedRowTexts()
+
+    await startRowDrag('item:topic-d')
+    await hoverRow('item:topic-c', 'before')
+
+    expect(topicDataMocks.moveTopic).not.toHaveBeenCalled()
+    expect(listedRowTexts()).toEqual(beforeHoverRows)
   })
 
   it('persists same-group drops using the last insertion line position', async () => {
@@ -4487,25 +4479,9 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    act(() => {
-      dndMocks.onDragOver?.({
-        active: {
-          data: sortableData('item:topic-d'),
-          id: 'item:topic-d',
-          rect: { current: { initial: null, translated: { top: 10, height: 20 } } }
-        },
-        over: { data: sortableData('item:topic-c'), id: 'item:topic-c', rect: { top: 80, height: 20 } }
-      })
-    })
-
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('item:topic-d'),
-        id: 'item:topic-d',
-        rect: { current: { initial: null, translated: { top: 100, height: 20 } } }
-      },
-      over: { data: sortableData('item:topic-c'), id: 'item:topic-c', rect: { top: 10, height: 20 } }
-    })
+    await startRowDrag('item:topic-d')
+    await hoverRow('item:topic-c', 'before')
+    await dropRow()
 
     await vi.waitFor(() => {
       const rowTexts = screen.getAllByTestId('topic-list-row').map((row) => row.textContent ?? '')
@@ -4527,14 +4503,7 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('item:topic-a'),
-        id: 'item:topic-a',
-        rect: { current: { initial: null, translated: { top: 100, height: 20 } } }
-      },
-      over: { data: sortableData('item:topic-d'), id: 'item:topic-d', rect: { top: 10, height: 20 } }
-    })
+    await dragRow({ source: 'item:topic-a', target: 'item:topic-d', side: 'after' })
 
     await vi.waitFor(() => {
       const rowTexts = screen.getAllByTestId('topic-list-row').map((row) => row.textContent ?? '')
@@ -4564,14 +4533,7 @@ describe('Topics', () => {
 
     const beforeDropRows = screen.getAllByTestId('topic-list-row').map((row) => row.textContent ?? '')
 
-    dndMocks.onDragEnd?.({
-      active: {
-        data: sortableData('item:topic-a'),
-        id: 'item:topic-a',
-        rect: { current: { initial: null, translated: { top: 100, height: 20 } } }
-      },
-      over: { data: sortableData('item:topic-d'), id: 'item:topic-d', rect: { top: 10, height: 20 } }
-    })
+    await dragRow({ source: 'item:topic-a', target: 'item:topic-d', side: 'after' })
 
     await vi.waitFor(() => expect(topicDataMocks.moveTopic).toHaveBeenCalledTimes(1))
     // The failed move clears the optimistic overlay, snapping rows back to server order.
@@ -4580,7 +4542,7 @@ describe('Topics', () => {
     )
   })
 
-  it('does not drop topics into the unlinked assistant group for empty assistant ids', () => {
+  it('does not drop topics into the unlinked assistant group for empty assistant ids', async () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
     mockUseQuery.mockImplementation((path) => {
       if (path === '/pins') {
@@ -4644,10 +4606,7 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:topic-a'), id: 'item:topic-a' },
-      over: { data: sortableData('item:topic-c'), id: 'item:topic-c' }
-    })
+    await dragRow({ source: 'item:topic-a', target: 'item:topic-c', side: 'after' })
 
     expect(topicDataMocks.moveTopic).not.toHaveBeenCalled()
   })
@@ -4680,10 +4639,7 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:topic-e'), id: 'item:topic-e' },
-      over: { data: sortableData('item:topic-a'), id: 'item:topic-a' }
-    })
+    await dragRow({ source: 'item:topic-e', target: 'item:topic-a', side: 'after' })
 
     await vi.waitFor(() =>
       expect(topicDataMocks.moveTopic).toHaveBeenCalledWith('topic-e', {
@@ -4693,7 +4649,7 @@ describe('Topics', () => {
     )
   })
 
-  it('does not drop topics into pinned or unlinked assistant groups', () => {
+  it('does not drop topics into pinned or unlinked assistant groups', async () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
     mockUseInfiniteQuery.mockReturnValue({
       pages: [
@@ -4722,14 +4678,8 @@ describe('Topics', () => {
 
     renderTopicList()
 
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:topic-a'), id: 'item:topic-a' },
-      over: { data: sortableData('item:topic-b'), id: 'item:topic-b' }
-    })
-    dndMocks.onDragEnd?.({
-      active: { data: sortableData('item:topic-a'), id: 'item:topic-a' },
-      over: { data: sortableData('item:topic-e'), id: 'item:topic-e' }
-    })
+    await dragRow({ source: 'item:topic-a', target: 'item:topic-b', side: 'after' })
+    await dragRow({ source: 'item:topic-a', target: 'item:topic-e', side: 'after' })
 
     expect(topicDataMocks.moveTopic).not.toHaveBeenCalled()
   })
@@ -4747,5 +4697,679 @@ describe('Topics', () => {
     fireEvent.click(retryButton)
 
     expect(assistantTopicsSource.refetch).toHaveBeenCalled()
+  })
+
+  describe('custom groups', () => {
+    const TOPIC_GROUP_A = {
+      id: 'topic-group-a',
+      entityType: 'topic' as const,
+      name: 'Focus Group',
+      orderKey: 'a0',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    }
+    const TOPIC_GROUP_B = {
+      id: 'topic-group-b',
+      entityType: 'topic' as const,
+      name: 'Later Group',
+      orderKey: 'a1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    }
+
+    it.each(['time', 'assistant'] as const)(
+      'renders custom groups (including empty ones) below Pinned and above regular groups exclusively in %s mode',
+      (mode) => {
+        MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, mode)
+        groupReorderMocks.topicGroups = [TOPIC_GROUP_A, TOPIC_GROUP_B]
+        mockUseInfiniteQuery.mockReturnValue({
+          pages: [
+            {
+              items: [
+                createApiTopic({
+                  id: 'topic-b',
+                  name: 'Beta pinned',
+                  assistantId: 'assistant-1',
+                  groupId: TOPIC_GROUP_A.id,
+                  orderKey: 'a0'
+                }),
+                createApiTopic({
+                  id: 'topic-grouped',
+                  name: 'Grouped topic',
+                  assistantId: 'assistant-1',
+                  groupId: TOPIC_GROUP_A.id,
+                  orderKey: 'a1'
+                }),
+                createApiTopic({
+                  id: 'topic-regular',
+                  name: 'Regular topic',
+                  assistantId: 'assistant-1',
+                  orderKey: 'a2'
+                })
+              ]
+            }
+          ],
+          isLoading: false,
+          isRefreshing: false,
+          error: undefined,
+          hasNext: false,
+          loadNext: vi.fn(),
+          refresh: vi.fn(),
+          reset: vi.fn(),
+          mutate: vi.fn()
+        })
+
+        renderTopicList()
+
+        const pinnedItem = getByRowText('Beta pinned')
+        const focusHeader = screen.getByRole('button', { name: 'Focus Group' })
+        const groupedItem = getByRowText('Grouped topic')
+        const emptyHeader = screen.getByRole('button', { name: 'Later Group' })
+        const regularItem = getByRowText('Regular topic')
+
+        expect(pinnedItem.compareDocumentPosition(focusHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(focusHeader.compareDocumentPosition(groupedItem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(groupedItem.compareDocumentPosition(emptyHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(emptyHeader.compareDocumentPosition(regularItem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(
+          screen.getAllByTestId('topic-list-row').filter((row) => row.textContent?.includes('Grouped topic'))
+        ).toHaveLength(1)
+      }
+    )
+
+    it('keeps custom group rename open on invalid input and write failure, then saves on retry', async () => {
+      const user = userEvent.setup()
+      const groupId = '103e4567-e89b-42d3-a456-426614174000'
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
+      groupReorderMocks.topicGroups = [{ ...TOPIC_GROUP_A, id: groupId }]
+      renderTopicList()
+
+      const groupHeader = screen
+        .getAllByRole('button', { name: 'Focus Group' })
+        .find((element) => element.hasAttribute('aria-expanded'))!
+        .closest('div')!
+      await user.click(within(groupHeader).getByRole('button', { name: 'More' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Rename Group' })
+      const input = within(dialog).getByRole('textbox')
+      const save = within(dialog).getByRole('button', { name: 'Save' })
+      const validName = 'A'.repeat(64)
+      const longName = validName + 'A'
+      await user.clear(input)
+      await user.paste(longName)
+      await user.click(save)
+      expect(groupReorderMocks.updateGroup).toHaveBeenCalledTimes(0)
+      await user.click(save)
+      expect(groupReorderMocks.updateGroup).toHaveBeenCalledTimes(0)
+      await user.click(input)
+      await user.keyboard('{Enter}')
+
+      expect(groupReorderMocks.updateGroup).toHaveBeenCalledTimes(0)
+      expect(dialog).toBeInTheDocument()
+      expect(input).toHaveValue(longName)
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('Group name must be 64 characters or fewer')
+      expect(toast.error).not.toHaveBeenCalled()
+
+      groupReorderMocks.updateGroup.mockRejectedValueOnce(new Error(`Validation failed in PATCH /groups/${groupId}`))
+      await user.keyboard('{End}{Backspace}')
+      await user.click(save)
+
+      const request = { params: { id: groupId }, body: { name: validName } }
+      expect(groupReorderMocks.updateGroup).toHaveBeenCalledExactlyOnceWith(request)
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to rename group')
+      expect(dialog).toBeInTheDocument()
+      expect(input).toHaveValue(validName)
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+
+      await user.click(save)
+
+      expect(groupReorderMocks.updateGroup).toHaveBeenNthCalledWith(2, request)
+      await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    })
+
+    it('creates, renames, deletes custom groups, and moves topics via context menu', async () => {
+      const user = userEvent.setup()
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
+      groupReorderMocks.topicGroups = [TOPIC_GROUP_A]
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          {
+            items: [
+              createApiTopic({
+                id: 'topic-grouped',
+                name: 'Grouped topic',
+                assistantId: 'assistant-1',
+                groupId: TOPIC_GROUP_A.id,
+                orderKey: 'a0'
+              }),
+              createApiTopic({
+                id: 'topic-regular',
+                name: 'Regular topic',
+                assistantId: 'assistant-1',
+                orderKey: 'a1'
+              })
+            ]
+          }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      renderTopicList()
+
+      // Create via List options menu
+      await user.click(screen.getByRole('button', { name: 'List options' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'New Group' }))
+      const createDialog = await screen.findByRole('dialog')
+      const createInput = within(createDialog).getByRole('textbox')
+      fireEvent.change(createInput, { target: { value: 'Ideas' } })
+      fireEvent.submit(createInput.closest('form')!)
+      await waitFor(() =>
+        expect(groupReorderMocks.createGroup).toHaveBeenCalledWith({
+          body: { entityType: 'topic', name: 'Ideas' }
+        })
+      )
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+      // Rename custom group from header More menu
+      const customGroupHeader = screen
+        .getAllByRole('button', { name: 'Focus Group' })
+        .find((el) => el.hasAttribute('aria-expanded'))!
+        .closest('div')!
+      await user.click(within(customGroupHeader).getByRole('button', { name: 'More' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+      const renameDialog = await screen.findByRole('dialog')
+      const renameInput = within(renameDialog).getByRole('textbox')
+      await waitFor(() => expect(renameInput).toHaveValue('Focus Group'))
+      fireEvent.change(renameInput, { target: { value: 'Renamed Focus' } })
+      fireEvent.submit(renameInput.closest('form')!)
+      await waitFor(() =>
+        expect(groupReorderMocks.updateGroup).toHaveBeenCalledWith({
+          params: { id: TOPIC_GROUP_A.id },
+          body: { name: 'Renamed Focus' }
+        })
+      )
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+      // Delete custom group from header More menu
+      await user.click(within(customGroupHeader).getByRole('button', { name: 'More' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete Group' }))
+      await waitFor(() =>
+        expect(groupReorderMocks.deleteGroup).toHaveBeenCalledWith({
+          params: { id: TOPIC_GROUP_A.id }
+        })
+      )
+      await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('Deleted'))
+
+      // Context menu Move to Group on regular topic + Remove from Group on grouped topic + New Group
+      fireEvent.contextMenu(getByRowText('Regular topic'))
+      const regularMenu = getByRowText('Regular topic').closest('[data-testid="context-menu"]')
+      const regularMenuContent = regularMenu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+      fireEvent.click(within(regularMenuContent).getByText('Focus Group'))
+      await waitFor(() =>
+        expect(topicDataMocks.updateTopic).toHaveBeenCalledWith('topic-regular', { groupId: TOPIC_GROUP_A.id })
+      )
+
+      fireEvent.contextMenu(getByRowText('Grouped topic'))
+      const groupedMenu = getByRowText('Grouped topic').closest('[data-testid="context-menu"]')
+      const groupedMenuContent = groupedMenu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+      fireEvent.click(within(groupedMenuContent).getByText('Remove from Group'))
+      await waitFor(() => expect(topicDataMocks.updateTopic).toHaveBeenCalledWith('topic-grouped', { groupId: null }))
+
+      // Context menu New Group creates group then assigns topic
+      groupReorderMocks.createGroup.mockResolvedValueOnce({
+        ...TOPIC_GROUP_B,
+        id: 'created-topic-group',
+        name: 'Sprint Group'
+      })
+      fireEvent.contextMenu(getByRowText('Regular topic'))
+      const createSubMenuContent = getByRowText('Regular topic')
+        .closest('[data-testid="context-menu"]')
+        ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+      fireEvent.click(within(createSubMenuContent).getByText('New Group'))
+      const assignDialog = await screen.findByRole('dialog')
+      const assignInput = within(assignDialog).getByRole('textbox')
+      await user.clear(assignInput)
+      await user.type(assignInput, 'Sprint Group')
+      fireEvent.submit(assignInput.closest('form')!)
+      await waitFor(() =>
+        expect(topicDataMocks.updateTopic).toHaveBeenCalledWith('topic-regular', { groupId: 'created-topic-group' })
+      )
+    })
+
+    it('supports custom group item DnD, empty custom group drops, header reorder, and time-mode pinned reorder', async () => {
+      MockUsePreferenceUtils.setMultiplePreferenceValues({
+        'topic.tab.display_mode': 'time',
+        'chat.topics.sort': { by: 'lastActivityAt', direction: 'desc' }
+      })
+      groupReorderMocks.topicGroups = [TOPIC_GROUP_A, TOPIC_GROUP_B]
+      const nowIso = new Date(2026, 0, 3, 10).toISOString()
+      const earlierIso = new Date(2025, 11, 1, 10).toISOString()
+
+      const baseQueryImpl = mockUseQuery.getMockImplementation()
+      mockUseQuery.mockImplementation((path, options) => {
+        if (path === '/pins' && options?.query?.entityType === 'topic') {
+          return {
+            data: [
+              { id: 'pin-1', entityId: 'topic-pin-1', entityType: 'topic', orderKey: 'a0' },
+              { id: 'pin-2', entityId: 'topic-pin-2', entityType: 'topic', orderKey: 'a1' }
+            ],
+            isLoading: false,
+            isRefreshing: false,
+            error: undefined,
+            refetch: vi.fn().mockResolvedValue(undefined),
+            mutate: vi.fn().mockResolvedValue(undefined)
+          }
+        }
+        return baseQueryImpl!(path, options)
+      })
+
+      // Custom A -> Custom B (when Group B has an item)
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          {
+            items: [
+              createApiTopic({
+                id: 'topic-a1',
+                name: 'Custom A1',
+                assistantId: 'assistant-1',
+                groupId: TOPIC_GROUP_A.id,
+                lastActivityAt: nowIso,
+                orderKey: 'a0'
+              }),
+              createApiTopic({
+                id: 'topic-b1',
+                name: 'Custom B1',
+                assistantId: 'assistant-1',
+                groupId: TOPIC_GROUP_B.id,
+                lastActivityAt: nowIso,
+                orderKey: 'a1'
+              }),
+              createApiTopic({
+                id: 'topic-reg',
+                name: 'Regular Topic',
+                assistantId: 'assistant-1',
+                lastActivityAt: nowIso,
+                orderKey: 'a2'
+              }),
+              createApiTopic({
+                id: 'topic-earlier-sep',
+                name: 'Earlier Sep',
+                assistantId: 'assistant-1',
+                lastActivityAt: earlierIso,
+                orderKey: 'a3'
+              })
+            ]
+          }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      const view = renderTopicList()
+
+      // Custom A1 -> Custom B1
+      await dragRow({
+        source: 'item:topic-a1',
+        target: 'item:topic-b1',
+        side: 'after'
+      })
+      await waitFor(() =>
+        expect(topicDataMocks.moveTopic).toHaveBeenCalledWith('topic-a1', {
+          assistantId: undefined,
+          groupId: TOPIC_GROUP_B.id,
+          anchor: { after: 'topic-b1' }
+        })
+      )
+      view.unmount()
+      topicDataMocks.moveTopic.mockClear()
+
+      // Re-mount cleanly so optimistic move from the previous mock call doesn't linger
+      const view2 = renderTopicList()
+
+      // Custom A1 -> Regular item (clears groupId: null)
+      await dragRow({
+        source: 'item:topic-a1',
+        target: 'item:topic-reg',
+        side: 'before'
+      })
+      await waitFor(() =>
+        expect(topicDataMocks.moveTopic).toHaveBeenCalledWith('topic-a1', {
+          assistantId: undefined,
+          groupId: null,
+          anchor: { before: 'topic-reg' }
+        })
+      )
+
+      // Custom group header reorder
+      await dragRow({
+        source: `group:topic:custom:${TOPIC_GROUP_A.id}`,
+        target: `group:topic:custom:${TOPIC_GROUP_B.id}`,
+        side: 'after'
+      })
+      await waitFor(() =>
+        expect(groupReorderMocks.reorderGroup).toHaveBeenCalledWith(TOPIC_GROUP_A.id, { after: TOPIC_GROUP_B.id })
+      )
+      view2.unmount()
+      topicDataMocks.moveTopic.mockClear()
+
+      // Regular -> empty custom group B & Pinned <-> pinned reorder in time mode despite lastActivityAt sort
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          {
+            items: [
+              createApiTopic({
+                id: 'topic-pin-1',
+                name: 'Pinned One',
+                assistantId: 'assistant-1',
+                lastActivityAt: nowIso,
+                orderKey: 'a0'
+              }),
+              createApiTopic({
+                id: 'topic-pin-2',
+                name: 'Pinned Two',
+                assistantId: 'assistant-1',
+                lastActivityAt: nowIso,
+                orderKey: 'a1'
+              }),
+              createApiTopic({
+                id: 'topic-reg',
+                name: 'Regular Topic',
+                assistantId: 'assistant-1',
+                lastActivityAt: nowIso,
+                orderKey: 'a2'
+              }),
+              createApiTopic({
+                id: 'topic-earlier-sep',
+                name: 'Earlier Sep',
+                assistantId: 'assistant-1',
+                lastActivityAt: earlierIso,
+                orderKey: 'a3'
+              })
+            ]
+          }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      renderTopicList()
+
+      // Regular -> empty custom group B
+      await dragRow({
+        source: 'item:topic-reg',
+        target: `group:topic:custom:${TOPIC_GROUP_B.id}`,
+        side: 'after'
+      })
+      await waitFor(() =>
+        expect(topicDataMocks.moveTopic).toHaveBeenCalledWith('topic-reg', {
+          assistantId: undefined,
+          groupId: TOPIC_GROUP_B.id,
+          anchor: { position: 'last' }
+        })
+      )
+
+      // Pinned <-> pinned reorder in time mode despite lastActivityAt sort
+      await dragRow({
+        source: 'item:topic-pin-1',
+        target: 'item:topic-pin-2',
+        side: 'after'
+      })
+      await waitFor(() =>
+        expect(pinMutationMocks.reorderPin).toHaveBeenCalledWith({
+          params: { id: 'pin-1' },
+          body: { after: 'pin-2' }
+        })
+      )
+    })
+
+    it('preserves collapsed custom group state when switching from time back to assistant view', async () => {
+      const user = userEvent.setup()
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'assistant')
+      groupReorderMocks.topicGroups = [TOPIC_GROUP_A]
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          {
+            items: [
+              createApiTopic({
+                id: 'topic-a1',
+                name: 'Custom A1',
+                assistantId: 'assistant-1',
+                groupId: TOPIC_GROUP_A.id,
+                orderKey: 'a0'
+              }),
+              createApiTopic({
+                id: 'topic-reg',
+                name: 'Regular Topic',
+                assistantId: 'assistant-1',
+                orderKey: 'a1'
+              })
+            ]
+          }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      renderTopicList({
+        activeTopic: createRendererTopic({ id: 'topic-reg', name: 'Regular Topic', assistantId: 'assistant-1' })
+      })
+
+      const focusBtn = screen.getByRole('button', { name: 'Focus Group' })
+      expect(focusBtn).toHaveAttribute('aria-expanded', 'true')
+      fireEvent.click(focusBtn)
+      expect(getTopicGroupExpansionCache().assistant).toContain(`topic:custom:${TOPIC_GROUP_A.id}`)
+
+      await user.click(screen.getByRole('button', { name: 'List options' }))
+      await user.hover(await screen.findByRole('menuitem', { name: /Group by/ }))
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Time' }))
+
+      await user.click(screen.getByRole('button', { name: 'List options' }))
+      await user.hover(await screen.findByRole('menuitem', { name: /Group by/ }))
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Assistant' }))
+
+      expect(getTopicGroupExpansionCache().assistant).toContain(`topic:custom:${TOPIC_GROUP_A.id}`)
+    })
+
+    it('rejects dropping a custom-group topic into a mismatched time bucket while allowing its own resolved bucket', async () => {
+      MockUsePreferenceUtils.setMultiplePreferenceValues({
+        'topic.tab.display_mode': 'time',
+        'chat.topics.sort': { by: 'lastActivityAt', direction: 'desc' }
+      })
+      groupReorderMocks.topicGroups = [TOPIC_GROUP_A]
+      const nowIso = new Date().toISOString()
+      const earlierIso = new Date(2025, 1, 1, 10).toISOString()
+
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          {
+            items: [
+              createApiTopic({
+                id: 'topic-today-custom',
+                name: 'Today Custom',
+                assistantId: 'assistant-1',
+                groupId: TOPIC_GROUP_A.id,
+                lastActivityAt: nowIso,
+                orderKey: 'a0'
+              }),
+              createApiTopic({
+                id: 'topic-today-reg',
+                name: 'Today Regular',
+                assistantId: 'assistant-1',
+                lastActivityAt: nowIso,
+                orderKey: 'a1'
+              }),
+              createApiTopic({
+                id: 'topic-earlier-reg',
+                name: 'Earlier Regular',
+                assistantId: 'assistant-1',
+                lastActivityAt: earlierIso,
+                orderKey: 'a2'
+              })
+            ]
+          }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      renderTopicList()
+
+      await dragRow({
+        source: 'item:topic-today-custom',
+        target: 'item:topic-earlier-reg',
+        side: 'before'
+      })
+      expect(topicDataMocks.moveTopic).not.toHaveBeenCalled()
+
+      await dragRow({
+        source: 'item:topic-today-custom',
+        target: 'item:topic-today-reg',
+        side: 'after'
+      })
+      await waitFor(() =>
+        expect(topicDataMocks.moveTopic).toHaveBeenCalledWith('topic-today-custom', {
+          assistantId: undefined,
+          groupId: null,
+          anchor: { after: 'topic-today-reg' }
+        })
+      )
+    })
+
+    it('keeps topics visible when the custom groups query errors and retries groups on Retry', () => {
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
+      const refetchGroups = vi.fn().mockResolvedValue(undefined)
+      const baseQueryImpl = mockUseQuery.getMockImplementation()
+      mockUseQuery.mockImplementation((path, options) => {
+        if (path === '/groups' && options?.query?.entityType === 'topic') {
+          return {
+            data: [],
+            isLoading: false,
+            isRefreshing: false,
+            error: new Error('groups failed'),
+            refetch: refetchGroups,
+            mutate: vi.fn().mockResolvedValue(undefined)
+          }
+        }
+        return baseQueryImpl!(path, options)
+      })
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [{ items: [createApiTopic({ id: 'topic-1', name: 'Visible Topic', assistantId: 'assistant-1' })] }],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      renderTopicList()
+
+      expect(getByRowText('Visible Topic')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+      expect(refetchGroups).toHaveBeenCalled()
+    })
+
+    it('omits empty custom group headers in an empty filtered right panel', () => {
+      groupReorderMocks.topicGroups = [TOPIC_GROUP_A]
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          {
+            items: [
+              createApiTopic({
+                id: 'topic-1',
+                name: 'Assistant 1 Custom',
+                assistantId: 'assistant-1',
+                groupId: TOPIC_GROUP_A.id
+              })
+            ]
+          }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+
+      renderTopicList({ assistantIdFilter: 'assistant-2', presentation: 'right-panel' })
+
+      expect(screen.queryByRole('button', { name: 'Focus Group' })).not.toBeInTheDocument()
+      expect(screen.getByText('No conversations')).toBeInTheDocument()
+    })
+
+    it('warns instead of showing Saved when New Group creates the group but topic assignment fails', async () => {
+      const user = userEvent.setup()
+      MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode' as never, 'time')
+      mockUseInfiniteQuery.mockReturnValue({
+        pages: [
+          { items: [createApiTopic({ id: 'topic-regular', name: 'Regular topic', assistantId: 'assistant-1' })] }
+        ],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        hasNext: false,
+        loadNext: vi.fn(),
+        refresh: vi.fn(),
+        reset: vi.fn(),
+        mutate: vi.fn()
+      })
+      groupReorderMocks.createGroup.mockResolvedValueOnce({
+        ...TOPIC_GROUP_B,
+        id: 'created-topic-group',
+        name: 'Sprint Group'
+      })
+      topicDataMocks.updateTopic.mockRejectedValueOnce(new Error('assign failed'))
+
+      renderTopicList()
+
+      fireEvent.contextMenu(getByRowText('Regular topic'))
+      const menuContent = getByRowText('Regular topic')
+        .closest('[data-testid="context-menu"]')
+        ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+      fireEvent.click(within(menuContent).getByText('New Group'))
+      const dialog = await screen.findByRole('dialog')
+      const input = within(dialog).getByRole('textbox')
+      await user.type(input, 'Sprint Group')
+      fireEvent.submit(input.closest('form')!)
+
+      await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('Group "Sprint Group" created, assign failed'))
+      expect(toast.success).not.toHaveBeenCalledWith('Saved')
+    })
   })
 })

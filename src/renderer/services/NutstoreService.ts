@@ -1,12 +1,13 @@
-import { type CreateDirectoryOptions } from 'webdav'
-
 /**
  * @deprecated v2 replacement pending. Like BackupService, this currently uses the retained v1
  * compatibility engine for real archives.
  */
+import { type CreateDirectoryOptions } from 'webdav'
+
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import i18n from '@renderer/i18n/resolver'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import type { WebDavConfig } from '@shared/types/backup'
@@ -31,7 +32,7 @@ async function getNutstoreToken(showMessage = true) {
 }
 
 async function createNutstoreConfig(nutstoreToken: string): Promise<WebDavConfig | null> {
-  const result = await window.api.nutstore.decryptToken(nutstoreToken)
+  const result = await ipcApi.request('nutstore.decrypt_token', nutstoreToken)
   if (!result) {
     logger.warn('Invalid nutstore token')
     return null

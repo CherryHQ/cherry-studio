@@ -5,15 +5,18 @@ import { createInterface } from 'node:readline'
 
 import { SpanStatusCode } from '@opentelemetry/api'
 import type { ReadableSpan, TimedEvent } from '@opentelemetry/sdk-trace-base'
+import { LRUCache } from 'lru-cache'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { Attributes, AttributeValue, SpanEntity } from '@shared/data/types/trace'
 import type { TraceDataCursor, TraceDataResult } from '@shared/data/types/trace'
-import { IpcChannel } from '@shared/IpcChannel'
 
+import { HTTP_TRACE_PRIVATE_DETAILS } from '../constants'
 import { convertSpanToSpanEntity } from '../core/spanConvert'
+import { clearHttpTracePayloads, readFailedHttpTrace as readHttpTracePayloads } from '../httpTracePayloads'
+import { estimateTraceValueBytes } from './traceSize'
 import { TraceSpanStore } from './TraceSpanStore'
 import type { TraceStore } from './TraceStore'
 
@@ -37,6 +40,25 @@ const MAX_PENDING_EVENT_BYTES = 16 * 1024 * 1024
 // oldest spans first. Soft cap: the spans a flush is currently writing are always kept, so a file
 // can exceed the budget by one flush and is trimmed back on the next.
 const MAX_TRACE_FILE_BYTES = 8 * 1024 * 1024
+
+function metadataOnly(span: SpanEntity): SpanEntity {
+  const attributes: Attributes = {}
+  for (const key of [
+    'http.method',
+    'http.status',
+    'gen_ai.operation.name',
+    'gen_ai.provider.name',
+    'gen_ai.request.model',
+    'gen_ai.response.model',
+    'cs.tool_calls',
+    'cs.agent_turn_id',
+    'cs.trace.dropped_spans'
+  ]) {
+    const value = span.attributes?.[key]
+    if (typeof value === 'string' || typeof value === 'number') attributes[key] = value
+  }
+  return { ...span, attributes, events: undefined, links: undefined }
+}
 
 // Byte proxy for a buffered event. `.length` counts UTF-16 units, not exact bytes, but it tracks
 // event size closely enough to bound the buffer; must be deterministic so add/remove accounting stays
@@ -124,6 +146,11 @@ function encodeTraceSegment(value: string): string {
 @ServicePhase(Phase.WhenReady)
 export class TraceStorageService extends BaseService implements TraceStore, Activatable {
   private readonly store = new TraceSpanStore()
+  private readonly developerHttpDetails = new LRUCache<string, Attributes>({
+    max: 32,
+    ttl: 24 * 60 * 60 * 1000,
+    ttlAutopurge: true
+  })
   // Orphan OTLP log events keyed by the span id they reference, awaiting that span's arrival.
   private readonly pendingEvents = new Map<string, TimedEvent[]>()
   // Running estimate of bytes retained across all pendingEvents, kept in sync on buffer/evict/drain.
@@ -134,41 +161,16 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
   // so store eviction and flush clearing need no bookkeeping here. A miss just re-measures once.
   private readonly spanEventBytes = new WeakMap<SpanEntity, number>()
 
-  protected async onInit() {
-    this.registerIpcHandlers()
-  }
-
-  /**
-   * Activate only when developer_mode is enabled at startup.
-   * Runtime preference changes take effect after restart — no runtime activate/deactivate.
-   */
   protected async onReady() {
-    const enabled = application.get('PreferenceService').get('app.developer_mode.enabled')
-    logger.info(
-      `Developer mode is ${enabled ? 'enabled' : 'disabled'}, trace storage ${enabled ? 'activated' : 'skipped'}`
-    )
-    if (enabled) {
-      await this.activate()
-    }
+    await this.activate()
   }
 
   async onActivate() {
     // Keep activation cheap. Trace directories are created lazily on first file write.
   }
 
-  /**
-   * Only called during app shutdown (auto-deactivation in _doStop).
-   * Runtime deactivation is not supported — developer_mode changes require restart.
-   */
   async onDeactivate() {
-    this.store.clear()
-    this.clearPendingEvents()
-  }
-
-  private registerIpcHandlers() {
-    this.ipcHandle(IpcChannel.TRACE_GET_DATA, (_, topicId: string, traceId: string, cursor?: TraceDataCursor) =>
-      this.getTraceData(topicId, traceId, cursor)
-    )
+    this.clear()
   }
 
   createSpan: (span: ReadableSpan) => void = (span: ReadableSpan) => {
@@ -189,14 +191,18 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     if (!spanEntity) {
       // Missing on end means the start span was evicted or never recorded (e.g. flush race);
       // the captured end status/body would otherwise be lost silently.
-      logger.warn('endSpan: span not found in store', { spanId })
+      this.saveEntity(convertSpanToSpanEntity(span))
       return
     }
 
     this.applyTraceMeta(spanEntity)
     spanEntity.endTime = span.endTime ? span.endTime[0] * 1e3 + Math.floor(span.endTime[1] / 1e6) : null
     spanEntity.status = SpanStatusCode[span.status.code]
-    spanEntity.attributes = span.attributes ? ({ ...span.attributes } as Attributes) : {}
+    const dropped = spanEntity.attributes?.['cs.trace.dropped_spans']
+    spanEntity.attributes = {
+      ...span.attributes,
+      ...(dropped !== undefined && { 'cs.trace.dropped_spans': dropped })
+    }
     this.setRetainedEvents(spanEntity, span.events)
     spanEntity.links = span.links
     spanEntity.isEnd = true
@@ -207,11 +213,12 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
   clear: () => void = () => {
     this.store.clear()
     this.clearPendingEvents()
+    clearHttpTracePayloads()
+    this.developerHttpDetails.clear()
   }
 
   async cleanLocalData() {
-    this.store.clear()
-    this.clearPendingEvents()
+    this.clear()
     try {
       await fs.rm(this.traceRootDir(), { recursive: true, force: true })
     } catch (err) {
@@ -289,12 +296,17 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     if (!incoming.events || incoming.events.length === 0) return
     const existing = Array.isArray(span.events) ? span.events : []
     const before = this.spanEventBytes.get(span) ?? sumEventBytes(existing)
-    const trimmed = capSpanEvents([...existing, ...incoming.events], before + incoming.bytes)
+    const combined = [...existing, ...incoming.events]
+    const trimmed = capSpanEvents(combined, before + incoming.bytes)
     span.events = trimmed.events
     this.spanEventBytes.set(span, trimmed.bytes)
     // The span object is already stored and was mutated in place, so report the size delta rather
     // than re-inserting it — setSpan would re-measure the whole span on every log event.
-    this.store.touchSpan(span.id, trimmed.bytes - before)
+    const removed = combined.slice(0, combined.length - trimmed.events.length)
+    const delta =
+      incoming.events.reduce((sum, event) => sum + estimateTraceValueBytes(event), 0) -
+      removed.reduce((sum, event) => sum + estimateTraceValueBytes(event), 0)
+    this.store.touchSpan(span.id, delta)
   }
 
   private setRetainedEvents(span: SpanEntity, events: TimedEvent[] | undefined): void {
@@ -364,6 +376,26 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     return mergeSpansById(history, live)
   }
 
+  async readFailedHttpTrace(topicId: string, messageId: string, reference: string) {
+    const captured = readHttpTracePayloads(topicId, messageId, reference)
+    if (!captured) return undefined
+
+    const traceIds = new Set(captured.spans.map((span) => span.traceId))
+    const metadata = new Map<string, SpanEntity>()
+    for (const traceId of traceIds) {
+      for (const span of await this.getSpans(topicId, traceId).catch(() => [])) {
+        metadata.set(`${span.traceId}:${span.id}`, span)
+      }
+    }
+    return {
+      ...captured,
+      spans: captured.spans.map((payload) => {
+        const span = metadata.get(`${payload.traceId}:${payload.id}`)
+        return span ? { ...metadataOnly(span), ...payload } : payload
+      })
+    }
+  }
+
   /**
    * Cursor-based viewer read. History is sent only when its file changes; otherwise the renderer
    * receives live spans changed since its last store revision. This keeps the hot poll path from
@@ -379,7 +411,7 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
       return {
         cursor: { historyVersion, liveRevision: liveChanges.revision },
         reset: false,
-        spans: liveChanges.spans
+        spans: this.projectDeveloperHttpDetails(liveChanges.spans)
       }
     }
 
@@ -390,8 +422,17 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     return {
       cursor: { historyVersion, liveRevision: liveSnapshot.revision },
       reset: true,
-      spans: mergeSpansById(history, liveSnapshot.spans)
+      spans: this.projectDeveloperHttpDetails(mergeSpansById(history, liveSnapshot.spans))
     }
+  }
+
+  private projectDeveloperHttpDetails(spans: SpanEntity[]): SpanEntity[] {
+    const enabled = application.get('PreferenceService').get('app.developer_mode.enabled')
+    return spans.map((span) => {
+      if (!enabled) return span.attributes?.[HTTP_TRACE_PRIVATE_DETAILS] ? metadataOnly(span) : span
+      const attributes = this.developerHttpDetails.get(span.id)
+      return attributes ? { ...span, attributes: { ...attributes, ...span.attributes } } : span
+    })
   }
 
   private addEntity(entity: SpanEntity): void {
@@ -515,6 +556,9 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     const spans = this.store.getSpans({ topicId, traceId })
     if (spans.length === 0) return
     await this.writeTraceFile(spans, topicId, traceId)
+    for (const span of spans) {
+      if (span.attributes?.[HTTP_TRACE_PRIVATE_DETAILS]) this.developerHttpDetails.set(span.id, span.attributes)
+    }
     // Clear exactly what we wrote — not the whole traceId. Spans of this trace that have no
     // topicId yet (and were therefore filtered out of the file) survive in memory to be flushed
     // once their topicId is registered, instead of being destroyed unwritten.
@@ -522,6 +566,7 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
   }
 
   private async writeTraceFile(spans: SpanEntity[], topicId: string, traceId: string) {
+    const developerMode = application.get('PreferenceService').get('app.developer_mode.enabled')
     const dirPath = this.traceTopicDir(topicId)
     // Owner-only perms: trace JSONL holds raw prompts/API bodies (dev-gated
     // plaintext by design) and userData can be world-readable on Linux (0755).
@@ -530,7 +575,13 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
     const replacements = new Map(
       spans
         .filter((span) => span.topicId === topicId && span.traceId === traceId)
-        .map((span) => [span.id, span] as const)
+        .map(
+          (span) =>
+            [
+              span.id,
+              developerMode && !span.attributes?.[HTTP_TRACE_PRIVATE_DETAILS] ? span : metadataOnly(span)
+            ] as const
+        )
     )
     // Pre-encoding history was written to the raw path; carry it forward so the upgrade keeps it.
     const legacyPath = this.legacyTraceFilePath(topicId, traceId)

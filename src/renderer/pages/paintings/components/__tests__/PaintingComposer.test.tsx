@@ -1,13 +1,13 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
-import { FILE_TYPE } from '@renderer/types/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { FileEntry } from '@shared/data/types/file'
-import type { AbsoluteFilePath } from '@shared/types/file'
+import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
 import type { PaintingData } from '../../model/types/paintingData'
+import type { ImageNaturalSize } from '../../utils/computeImageNaturalSize'
 
 // Keep t() returning raw keys: the renderer setup now initializes real i18n, but
 // these assertions match the params button on its stable `common.settings` key.
@@ -18,6 +18,7 @@ vi.mock('react-i18next', () => ({
 
 const captured = { surfaceProps: undefined as ComposerSurfaceProps | undefined }
 const mockUseImageGenerationSupport = vi.hoisted(() => vi.fn())
+const mockComputeImageNaturalSize = vi.hoisted(() => vi.fn<(src: string) => Promise<ImageNaturalSize | null>>())
 const mockMaterializeInputs = vi.hoisted(() => vi.fn())
 const mockIsEditImageModel = vi.hoisted(() => vi.fn(() => false))
 // The composer's live draft attachments. Mutable because the image-required gate
@@ -44,6 +45,7 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => ({
     captured.surfaceProps = props
     return (
       <div>
+        {props.topContent}
         <textarea
           aria-label="prompt"
           value={props.text}
@@ -106,14 +108,40 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useModels: () => ({
-    models: [{ providerId: 'openai', apiModelId: 'gpt-image-1', name: 'GPT Image', type: ['image_gen'] }]
+    models: [
+      { providerId: 'openai', apiModelId: 'gpt-image-1', name: 'GPT Image', type: ['image_gen'] },
+      { providerId: 'gemini', apiModelId: 'gemini-nano-banana-3', name: 'Nano Banana 3', type: ['image_gen'] }
+    ]
   })
 }))
 
 vi.mock('@shared/utils/model', () => ({ isEditImageModel: mockIsEditImageModel }))
 
 vi.mock('../PaintingImageGallery', () => ({
-  PaintingImageGallery: () => <div data-testid="painting-image-gallery" />,
+  PaintingImageGallery: ({
+    maskEditable,
+    hasMask,
+    onEditMask,
+    onClearMask
+  }: {
+    maskEditable?: boolean
+    hasMask?: boolean
+    onEditMask?: () => void
+    onClearMask?: () => void
+  }) => (
+    <div data-testid="painting-image-gallery">
+      {maskEditable && (
+        <button type="button" onClick={onEditMask}>
+          {hasMask ? 'paintings.mask.active' : 'paintings.mask.edit'}
+        </button>
+      )}
+      {maskEditable && hasMask && (
+        <button type="button" onClick={onClearMask}>
+          paintings.mask.clear
+        </button>
+      )}
+    </div>
+  ),
   PaintingImageAddButton: () => <button type="button" data-testid="painting-image-add" />
 }))
 
@@ -129,8 +157,14 @@ vi.mock('../PaintingModelSelector', () => ({
   default: () => <div data-testid="painting-model-selector" />
 }))
 
+vi.mock('../../utils/computeImageNaturalSize', () => ({
+  computeImageNaturalSize: mockComputeImageNaturalSize
+}))
+
 vi.mock('../PaintingSettings', () => ({
-  default: () => <div data-testid="painting-settings" />
+  default: ({ upscale8kDisabled }: { upscale8kDisabled?: boolean }) => (
+    <div data-testid="painting-settings" data-upscale8k-disabled={upscale8kDisabled ?? false} />
+  )
 }))
 
 // Imported after mocks are registered.
@@ -365,9 +399,9 @@ describe('PaintingComposer', () => {
     expect(paramsButton()).toHaveTextContent('1536×1024')
   })
 
-  it('previews registry defaults when nothing is stored', () => {
+  it('previews automatic size when nothing is stored', () => {
     renderComposer({ painting: makePainting({ params: {} }) })
-    expect(paramsButton()).toHaveTextContent('1024×1024')
+    expect(paramsButton()).toHaveTextContent('paintings.image_size_options.auto')
   })
 
   it('localizes the selected size through the shared option label instead of the raw enum', () => {
@@ -396,7 +430,7 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ params: { numImages: 6, quality: 'low', background: 'auto' } }) })
     const button = paramsButton()
     expect(button).toHaveTextContent('6')
-    expect(button).toHaveTextContent('1024×1024')
+    expect(button).toHaveTextContent('paintings.image_size_options.auto')
     // i18next has no instance in tests, so option labels fall back to their keys.
     expect(button).toHaveTextContent('paintings.quality_options.low')
     expect(button).toHaveTextContent('paintings.background_options.auto')
@@ -413,7 +447,7 @@ describe('PaintingComposer', () => {
     renderComposer({ painting: makePainting({ params: { size: true, numImages: '2.5' } }) })
     const summaryParts = paramsButton().textContent?.split(' · ') ?? []
 
-    expect(summaryParts).toContain('1024×1024')
+    expect(summaryParts).toContain('paintings.image_size_options.auto')
     expect(summaryParts).toContain('1')
     expect(summaryParts).not.toContain('true')
     expect(summaryParts).not.toContain('2.5')
@@ -517,4 +551,279 @@ it('uses the adapter that mounts while the preset manager is already open', () =
   expect(adapter.replaceRange).not.toHaveBeenCalled()
   expect(onPromptChange).not.toHaveBeenCalled()
   expect(onGenerate).not.toHaveBeenCalled()
+})
+
+// Painting-specific composition: the editor itself is covered by PaintingMaskEditorDialog.test.tsx.
+vi.mock('../PaintingMaskEditorDialog', () => ({
+  PaintingMaskEditorDialog: ({
+    open,
+    imageUrl,
+    onApply
+  }: {
+    open: boolean
+    imageUrl: string
+    onApply: (maskDataUrl: string) => void
+  }) =>
+    open ? (
+      <div role="dialog" aria-label="mask editor" data-image-url={imageUrl}>
+        <button type="button" onClick={() => onApply('data:image/png;base64,TUFTSw==')}>
+          Apply mask
+        </button>
+      </div>
+    ) : null
+}))
+
+describe('PaintingComposer Nano Banana 3 controls', () => {
+  const generateAndUpscaleSupport = {
+    modes: {
+      generate: {
+        supports: {
+          aspectRatio: { type: 'enum', options: ['ASPECT_1_1', 'ASPECT_16_9'], default: 'ASPECT_1_1' },
+          imageResolution: { type: 'enum', render: 'chips', options: ['1K', '2K', '4K', '8K'], default: '1K' }
+        }
+      },
+      upscale: {
+        requirePrompt: false,
+        supports: { imageResolution: { type: 'enum', render: 'chips', options: ['2K', '4K', '8K'], default: '2K' } }
+      }
+    }
+  }
+  const maskDataUrl = 'data:image/png;base64,TUFTSw=='
+
+  beforeEach(() => {
+    mockComputeImageNaturalSize.mockReset()
+    mockComputeImageNaturalSize.mockResolvedValue(null)
+    captured.surfaceProps = undefined
+    composerState.files = []
+    mockUseImageGenerationSupport.mockReset()
+    mockUseImageGenerationSupport.mockReturnValue(generateAndUpscaleSupport)
+    mockIsEditImageModel.mockReset()
+    mockIsEditImageModel.mockReturnValue(true)
+  })
+
+  it('switches to upscale, seeding its resolution and dropping the mask', () => {
+    const onConfigChange = vi.fn()
+    renderComposer({
+      painting: makePainting({ params: { aspectRatio: 'ASPECT_16_9', imageResolution: '1K' }, maskDataUrl }),
+      onConfigChange
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'paintings.mode.upscale' }))
+
+    expect(onConfigChange).toHaveBeenCalledWith({
+      mode: 'upscale',
+      // 1K is not an upscale target; the generate-only aspect ratio is kept for toggling back.
+      params: { aspectRatio: 'ASPECT_16_9', imageResolution: '2K' },
+      maskDataUrl: undefined
+    })
+  })
+
+  it('offers no mode switch to models without an upscale mode', () => {
+    mockUseImageGenerationSupport.mockReturnValue(imageGenerationSupportWithFields)
+    renderComposer()
+
+    expect(screen.queryByRole('button', { name: 'paintings.mode.upscale' })).not.toBeInTheDocument()
+  })
+
+  it('requires an image but no prompt while upscaling', () => {
+    const { rerenderPainting } = renderComposer({ painting: makePainting({ mode: 'upscale', prompt: '' }) })
+
+    expect(captured.surfaceProps?.sendDisabled).toBe(true)
+    expect(captured.surfaceProps?.sendBlockedReason).toBe('paintings.upscale.image_required')
+    expect(captured.surfaceProps?.placeholder).toBe('paintings.upscale.prompt_placeholder')
+
+    composerState.files = [imageAttachment('photo')]
+    rerenderPainting(makePainting({ mode: 'upscale', prompt: '' }))
+
+    expect(captured.surfaceProps?.sendDisabled).toBe(false)
+    expect(captured.surfaceProps?.sendBlockedReason).toBeUndefined()
+  })
+
+  function makeNanoBananaUpscale(overrides: Partial<PaintingData> = {}) {
+    return makePainting({
+      providerId: 'gemini',
+      model: 'gemini-nano-banana-3',
+      mode: 'upscale',
+      params: { imageResolution: '8K' },
+      ...overrides
+    })
+  }
+
+  async function openSettings() {
+    fireEvent.click(screen.getByRole('button', { name: /common\.settings/ }))
+    return screen.findByTestId('painting-settings')
+  }
+
+  it('blocks sending the selected 8K tier with a small input and lifts the block at 2K', async () => {
+    composerState.files = [imageAttachment('small')]
+    mockComputeImageNaturalSize.mockResolvedValue({ naturalWidth: 512, naturalHeight: 512 })
+    const draft = makeNanoBananaUpscale()
+    const { rerenderPainting } = renderComposer({ painting: draft })
+    const settings = await openSettings()
+    await waitFor(() => expect(captured.surfaceProps?.sendDisabled).toBe(true))
+    expect(captured.surfaceProps?.sendBlockedReason).toBe('paintings.upscale.requires_2k_for_8k')
+    expect(settings).toHaveAttribute('data-upscale8k-disabled', 'true')
+
+    rerenderPainting({ ...draft, params: { imageResolution: '2K' } })
+    expect(captured.surfaceProps?.sendDisabled).toBe(false)
+    expect(captured.surfaceProps?.sendBlockedReason).toBeUndefined()
+    expect(mockComputeImageNaturalSize).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows 2K when an inactive resolution field still contains 8K', async () => {
+    composerState.files = [imageAttachment('small')]
+    mockComputeImageNaturalSize.mockResolvedValue({ naturalWidth: 512, naturalHeight: 512 })
+    renderComposer({ painting: makeNanoBananaUpscale({ params: { imageResolution: '2K', resolution: '8K' } }) })
+    const settings = await openSettings()
+    await waitFor(() => expect(settings).toHaveAttribute('data-upscale8k-disabled', 'true'))
+    expect(captured.surfaceProps?.sendDisabled).toBe(false)
+    expect(captured.surfaceProps?.sendBlockedReason).toBeUndefined()
+  })
+
+  it('discards a small image result that finishes after its large replacement', async () => {
+    const small = Promise.withResolvers<ImageNaturalSize>()
+    const large = Promise.withResolvers<ImageNaturalSize>()
+    mockComputeImageNaturalSize.mockImplementation((src) =>
+      src.endsWith('/small.png') ? small.promise : large.promise
+    )
+    composerState.files = [imageAttachment('small')]
+    const draft = makeNanoBananaUpscale()
+    const { rerenderPainting } = renderComposer({ painting: draft })
+    const settings = await openSettings()
+    composerState.files = [imageAttachment('large')]
+    rerenderPainting(draft)
+    expect(mockComputeImageNaturalSize).toHaveBeenNthCalledWith(1, expect.stringMatching(/small\.png$/))
+    expect(mockComputeImageNaturalSize).toHaveBeenNthCalledWith(2, expect.stringMatching(/large\.png$/))
+    await act(async () => large.resolve({ naturalWidth: 2048, naturalHeight: 2048 }))
+    await act(async () => small.resolve({ naturalWidth: 512, naturalHeight: 512 }))
+
+    expect(captured.surfaceProps?.sendDisabled).toBe(false)
+    expect(settings).toHaveAttribute('data-upscale8k-disabled', 'false')
+  })
+
+  it.each([
+    [2048, 2048],
+    [4096, 512]
+  ])('allows %i×%i input at 8K', async (naturalWidth, naturalHeight) => {
+    composerState.files = [imageAttachment('large')]
+    const decoded = Promise.withResolvers<ImageNaturalSize>()
+    mockComputeImageNaturalSize.mockReturnValue(decoded.promise)
+    renderComposer({ painting: makeNanoBananaUpscale() })
+    const settings = await openSettings()
+    await act(async () => decoded.resolve({ naturalWidth, naturalHeight }))
+    expect(captured.surfaceProps?.sendDisabled).toBe(false)
+    expect(settings).toHaveAttribute('data-upscale8k-disabled', 'false')
+  })
+
+  it('clears the small input gate on switching to Generate with 8K selected', async () => {
+    composerState.files = [imageAttachment('small')]
+    mockComputeImageNaturalSize.mockResolvedValue({ naturalWidth: 512, naturalHeight: 512 })
+    const draft = makeNanoBananaUpscale()
+    const { rerenderPainting } = renderComposer({ painting: draft })
+    const settings = await openSettings()
+    await waitFor(() => expect(settings).toHaveAttribute('data-upscale8k-disabled', 'true'))
+    rerenderPainting({ ...draft, mode: 'generate', prompt: 'a banana' })
+    expect(captured.surfaceProps?.sendDisabled).toBe(false)
+    expect(settings).toHaveAttribute('data-upscale8k-disabled', 'false')
+  })
+
+  it('opens the mask editor on the first reference image and stores the applied mask', () => {
+    composerState.files = [imageAttachment('base'), imageAttachment('style')]
+    const onConfigChange = vi.fn()
+    renderComposer({
+      painting: makePainting({ providerId: 'gemini', model: 'gemini-nano-banana-3' }),
+      onConfigChange
+    })
+
+    const maskButton = screen.getByRole('button', { name: 'paintings.mask.edit' })
+    expect(screen.getByTestId('painting-image-gallery')).toContainElement(maskButton)
+    fireEvent.click(maskButton)
+    expect(screen.getByRole('dialog', { name: 'mask editor' })).toHaveAttribute(
+      'data-image-url',
+      'file:///tmp/base.png'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Apply mask' }))
+
+    expect(onConfigChange).toHaveBeenCalledWith({ maskDataUrl })
+  })
+
+  it('hides the mask editor without a reference image, while upscaling, or on other models', () => {
+    renderComposer({ painting: makePainting({ providerId: 'gemini', model: 'gemini-nano-banana-3' }) })
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+    cleanup()
+
+    composerState.files = [imageAttachment('base')]
+    const { rerenderPainting } = renderComposer({
+      painting: makePainting({ providerId: 'gemini', model: 'gemini-nano-banana-3', mode: 'upscale' })
+    })
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+
+    rerenderPainting(makePainting({ providerId: 'gemini', model: 'gemini-2.5-flash-image' }))
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+  })
+
+  it('shows an applied mask with a quick remove action', () => {
+    composerState.files = [imageAttachment('base')]
+    const onConfigChange = vi.fn()
+    renderComposer({
+      painting: makePainting({ providerId: 'gemini', model: 'gemini-nano-banana-3', maskDataUrl }),
+      onConfigChange
+    })
+
+    expect(screen.getByRole('button', { name: 'paintings.mask.active' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'paintings.mask.clear' }))
+
+    expect(onConfigChange).toHaveBeenCalledWith({ maskDataUrl: undefined })
+  })
+
+  it.each(['svg', 'SVG'])('blocks masked edits with %s output and allows either recovery', (outputFormat) => {
+    composerState.files = [imageAttachment('base')]
+    const onConfigChange = vi.fn()
+    const painting = makePainting({
+      providerId: 'gemini',
+      model: 'gemini-nano-banana-3',
+      prompt: 'make layers',
+      maskDataUrl,
+      params: { outputFormat }
+    })
+    const { onGenerate, rerenderPainting } = renderComposer({ painting, onConfigChange })
+    const send = screen.getByRole('button', { name: 'send' })
+
+    expect.soft(send).toBeDisabled()
+    expect.soft(captured.surfaceProps?.sendDisabled).toBe(true)
+    expect.soft(captured.surfaceProps?.sendBlockedReason).toBe('paintings.mask.svg_conflict')
+    fireEvent.click(send)
+    expect.soft(onGenerate).not.toHaveBeenCalled()
+    expect.soft(onConfigChange).not.toHaveBeenCalled()
+    onGenerate.mockClear()
+
+    rerenderPainting({ ...painting, maskDataUrl: undefined, params: { outputFormat: 'svg' } })
+    expect(send).not.toBeDisabled()
+    expect(captured.surfaceProps?.sendBlockedReason).toBeUndefined()
+    fireEvent.click(send)
+    expect(onGenerate).toHaveBeenCalledOnce()
+    onGenerate.mockClear()
+
+    rerenderPainting({ ...painting, params: { outputFormat: 'auto' } })
+    expect(send).not.toBeDisabled()
+    expect(captured.surfaceProps?.sendBlockedReason).toBeUndefined()
+    fireEvent.click(send)
+    expect(onGenerate).toHaveBeenCalledOnce()
+  })
+
+  it('drops the mask once its base image is replaced or removed', () => {
+    composerState.files = [imageAttachment('base')]
+    const onConfigChange = vi.fn()
+    const painting = makePainting({ providerId: 'gemini', model: 'gemini-nano-banana-3', maskDataUrl })
+    const { rerenderPainting } = renderComposer({ painting, onConfigChange })
+    expect(onConfigChange).not.toHaveBeenCalled()
+
+    composerState.files = [imageAttachment('base'), imageAttachment('extra')]
+    rerenderPainting(painting)
+    expect(onConfigChange).not.toHaveBeenCalled()
+
+    composerState.files = [imageAttachment('other')]
+    rerenderPainting(painting)
+    expect(onConfigChange).toHaveBeenCalledWith({ maskDataUrl: undefined })
+  })
 })

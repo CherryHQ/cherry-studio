@@ -1,7 +1,7 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,6 +16,7 @@ import type { SiteMiniApp } from '@shared/data/types/miniApp'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  openSettingsTab: vi.fn(),
   pinnedMiniApps: [] as any[],
   openedMiniApps: [] as any[],
   reorderMiniAppsByStatus: vi.fn(() => Promise.resolve()),
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@cherrystudio/ui', () => ({
+  Button: MockCherrystudioUI.Button,
   ScrollArea: MockCherrystudioUI.ScrollArea,
   Sortable: ({ items, itemKey, renderItem, ...props }: any) => {
     mocks.sortableCalls.push({ items, itemKey, renderItem, ...props })
@@ -117,6 +119,8 @@ vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
   })
 }))
 
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettingsTab }))
+
 vi.mock('@renderer/services/toast', () => ({
   toast: {
     error: mocks.toastError
@@ -140,6 +144,7 @@ vi.mock('react-i18next', () => ({
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
           'code.title': 'Code',
+          'launchpad.api_gateway': 'Unified Gateway',
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
           'launchpad.apps': 'Apps',
@@ -152,7 +157,8 @@ vi.mock('react-i18next', () => ({
           'openclaw.title': 'OpenClaw',
           'paintings.title': 'Paintings',
           'title.launchpad': 'Launchpad',
-          'translate.title': 'Translate'
+          'translate.title': 'Translate',
+          'settings.usage.title': 'Usage'
         }[key] ??
         options?.defaultValue ??
         key
@@ -198,6 +204,18 @@ describe('LaunchpadPage', () => {
     mocks.setSidebarFavorites.mockResolvedValue(undefined)
     mocks.setAppOrder.mockResolvedValue(undefined)
     mocks.reorderMiniAppsByStatus.mockResolvedValue(undefined)
+  })
+
+  it('opens the unified gateway from its launchpad tile', async () => {
+    render(<LaunchpadPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Unified Gateway' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
+  })
+
+  it('opens the usage page from its launchpad tile', async () => {
+    render(<LaunchpadPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Usage' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/usage' })
   })
 
   it('opens the marketplace from its launchpad tile', async () => {
@@ -260,6 +278,16 @@ describe('LaunchpadPage', () => {
     expect(mocks.setSidebarFavorites).not.toHaveBeenCalled()
   })
 
+  it('opens Agent Services settings from CodeMate without replacing the launchpad tab', async () => {
+    const user = userEvent.setup()
+    render(<LaunchpadPage />)
+
+    await user.click(screen.getByRole('button', { name: 'Code' }))
+
+    expect(mocks.openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/local-agents')
+    expect(mocks.navigate).not.toHaveBeenCalled()
+  })
+
   it.each([
     { label: 'Knowledge', path: '/app/knowledge' },
     { label: 'Scheduled Tasks', path: '/app/scheduled-tasks' }
@@ -298,6 +326,18 @@ describe('LaunchpadPage', () => {
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/chat' })
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/agents' })
+  })
+
+  it('opens the mini apps list from its section heading', async () => {
+    const user = userEvent.setup()
+    mocks.pinnedMiniApps = [createMiniApp('calculator')]
+
+    render(<LaunchpadPage />)
+
+    const heading = screen.getByRole('heading', { name: 'Mini Apps' })
+    await user.click(within(heading).getByRole('button', { name: 'Mini Apps' }))
+
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/mini-app' })
   })
 
   it('navigates concrete mini apps inside the current launchpad tab', async () => {
@@ -440,6 +480,21 @@ describe('LaunchpadPage', () => {
     // Launchpad membership is driven by pinned status, not by what is merely opened.
     expect(screen.getByRole('button', { name: 'Calculator' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Scratch' })).not.toBeInTheDocument()
+  })
+
+  it('keeps a lone pinned mini app in the first Apps column instead of centering it across the row', () => {
+    const calculator = createMiniApp('calculator', { orderKey: 'a' })
+    mocks.pinnedMiniApps = [calculator]
+    mocks.openedMiniApps = [calculator]
+
+    render(<LaunchpadPage />)
+
+    // jsdom does no layout, so assert the track rule: `auto-fit` collapses empty tracks and lets a single
+    // tile's 1fr track span the whole row, while `auto-fill` keeps the Apps columns.
+    const miniAppGrid = screen.getByRole('button', { name: 'Calculator' }).closest('[class*="grid-cols-"]')
+    expect(miniAppGrid).not.toBeNull()
+    expect(miniAppGrid?.className).toContain('repeat(auto-fill,')
+    expect(miniAppGrid?.className).not.toContain('auto-fit')
   })
 
   it('hides the mini apps section when only opened-but-unpinned apps exist', () => {

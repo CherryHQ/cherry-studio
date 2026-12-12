@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -13,17 +13,26 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
+import { t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
 import {
   dedupePathSegments,
   getBinaryIsolatedHomeEnv,
   getBinaryShimsDir,
-  mergeBinaryExecutionEnv
+  mergeBinaryExecutionEnv,
+  mergePathSuffixes
 } from '@main/utils/binaryEnv'
-import { getBinaryName } from '@main/utils/binaryResolver'
-import { findCommandInShellEnv, findExecutable, findMiseExecutable } from '@main/utils/commandResolver'
-import { isOutsidePath } from '@main/utils/file'
-import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
+import { getBinaryName, isManagedBinaryPath } from '@main/utils/binaryResolver'
+import {
+  findAllCommandsInEnv,
+  findCommandInShellEnv,
+  findExecutable,
+  findMiseExecutable
+} from '@main/utils/commandResolver'
+import { isOutsidePath, isSameOrInside } from '@main/utils/file'
+import { CHINA_PIP_INDEXES, OFFICIAL_PIP_INDEX, CHINA_NPM_REGISTRY } from '@main/utils/packageRegistry'
+import { getInteractiveShellEnv, getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
+import { LOCAL_CLI_AGENT_PRESETS } from '@shared/ai/localAgent'
 import type { CustomToolDefinition } from '@shared/data/preference/preferenceTypes'
 import {
   BINARY_INSTALL_PREFERENCE_KEY,
@@ -33,7 +42,7 @@ import {
   TOOL_KEY_RE,
   validateBinaryToolDefinition
 } from '@shared/data/presets/binaryTools'
-import { CODE_CLI_TOOL_PRESETS } from '@shared/data/presets/codeCliTools'
+import { CODE_CLI_TOOL_PRESETS, CODE_CLI_TOOL_PRESET_BY_EXECUTABLE } from '@shared/data/presets/codeCliTools'
 import type {
   BinaryApplication,
   BinaryAvailability,
@@ -51,7 +60,9 @@ import { claudeNpmRegistries, resolveClaudeNpmPackage } from './claudeNpm'
 import { sanitizedCommandError } from './commandError'
 import { installToolDependencies } from './pipDependencies'
 import { provideManagedPython } from './pythonRuntime'
+import { SYSTEM_TOOL_LOCATIONS } from './systemToolLocations'
 import { measureToolInstalledSize } from './toolInstalledSize'
+import { readWindowsExecutableBitness } from './windowsExecutable'
 
 const logger = loggerService.withContext('BinaryManager')
 
@@ -97,17 +108,6 @@ const RUNTIME_DEPS: Record<string, `${RuntimeInterpreter}@${string}`> = { npm: '
 const MISE_COMMAND_TIMEOUT_MS = 120_000
 const MISE_INSTALL_TIMEOUT_MS = 15 * 60_000
 
-// Tried in order for China users who have not chosen an index themselves. A
-// mirror that has not synced a freshly published release fails the install
-// outright, and mirror lag is neither rare nor short: Tsinghua's PyPI sync has
-// stalled for over a day at a time, and the university mirrors that pull from
-// it stall with it. Tencent syncs independently, and pypi.org is the backstop.
-const CHINA_PIP_INDEXES = [
-  'https://pypi.tuna.tsinghua.edu.cn/simple',
-  'https://mirrors.cloud.tencent.com/pypi/simple'
-] as const
-const OFFICIAL_PIP_INDEX = 'https://pypi.org/simple'
-
 const REGISTRY_CACHE_TTL_MS = 10 * 60 * 1000
 // `mise latest` for github: backends hits the rate-limited GitHub releases API,
 // so lookups stay off the boot path and run with a small concurrency bound.
@@ -123,6 +123,15 @@ const MISE_REQUIRED_PEERS = new Map(
     preset.requiredPeer ? [[preset.miseTool, preset.requiredPeer] as const] : []
   )
 )
+
+// Asset-name tokens for a 64-bit Windows build. `(?i)` is a Rust inline flag —
+// the pattern is compiled by mise, never by JS.
+const WINDOWS_64BIT_ASSET_TOKENS: Record<'x64' | 'arm64', readonly string[]> = {
+  x64: ['win64', 'x64', 'amd64', 'x86_64', 'x86-64', '64bit', '64-bit'],
+  arm64: ['win-arm64', 'arm64', 'aarch64']
+}
+const windows64BitAssetPattern = (arch: 'x64' | 'arm64') =>
+  `(?i)(?:^|[^a-z0-9])(?:${WINDOWS_64BIT_ASSET_TOKENS[arch].join('|')})(?:[^a-z0-9]|$)`
 
 // Main-owned session state. Renderer windows receive operations only through
 // snapshots, so this belongs to CacheService's internal tier rather than its
@@ -192,7 +201,7 @@ function pipIndexEnv(index: string): Record<string, string> {
 
 /** Comparable base name for a shim or bin file — Windows carries an extension and ignores case. */
 function toShimStem(file: string): string {
-  return isWin ? path.basename(file, path.extname(file)).toLowerCase() : file
+  return isWin ? file.toLowerCase().replace(/\.(?:exe|cmd|bat)$/u, '') : file
 }
 
 /** Whether a shim file is present and executable, by the platform's rules. */
@@ -242,9 +251,12 @@ type FixedToolDefinition = {
   tool: string
   npmAllowBuilds?: readonly string[]
   pipDependencies?: readonly string[]
+  /** Version prefix the latest-version query is scoped to (`<tool>@<prefix>`). */
+  latestVersionPrefix?: string
 }
-type InstallableToolDefinition = CustomToolDefinition & Pick<FixedToolDefinition, 'npmAllowBuilds' | 'pipDependencies'>
-type MiseInstallEntry = { version?: string; active?: boolean; install_path?: string }
+type InstallableToolDefinition = CustomToolDefinition &
+  Pick<FixedToolDefinition, 'npmAllowBuilds' | 'pipDependencies' | 'latestVersionPrefix'>
+type MiseInstallEntry = { version?: string; active?: boolean; install_path?: string; installed?: boolean }
 
 // One build's env and the facts derived from it, so no caller can pair them
 // with another build's — see the `isolatedEnv` field comment.
@@ -282,6 +294,38 @@ function addNpmAllowBuildsOption(tool: string, packages?: readonly string[]): st
   return tool.endsWith(']') ? `${tool.slice(0, -1)},${option}]` : `${tool}[${option}]`
 }
 
+const hasExecutableCandidateShim = async (shimPath: string): Promise<boolean> => {
+  if (!fs.existsSync(shimPath)) return false
+  try {
+    await fsp.access(shimPath, isWin ? fs.constants.F_OK : fs.constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const agentCommands = new Set([
+  ...CODE_CLI_TOOL_PRESETS.map((preset) => preset.executable),
+  ...LOCAL_CLI_AGENT_PRESETS.flatMap((preset) => [
+    preset.executable,
+    ...(preset.aliases ?? []),
+    ...(preset.terminalCli ? [preset.terminalCli.executable] : [])
+  ])
+])
+
+async function findCommandShim(
+  name: string,
+  isRunnable: (file: string) => Promise<boolean>
+): Promise<string | undefined> {
+  const filenames =
+    isWin && agentCommands.has(name) ? [getBinaryName(name), name + '.cmd', name + '.bat'] : [getBinaryName(name)]
+  for (const filename of filenames) {
+    const shim = path.join(getBinaryShimsDir(), filename)
+    if (await isRunnable(shim)) return shim
+  }
+  return undefined
+}
+
 const FIXED_CATALOG: ReadonlyMap<string, FixedToolDefinition> = new Map<string, FixedToolDefinition>([
   ...PRESETS_BINARY_TOOLS.map((preset): [string, FixedToolDefinition] => [
     preset.name,
@@ -297,7 +341,8 @@ const FIXED_CATALOG: ReadonlyMap<string, FixedToolDefinition> = new Map<string, 
     {
       name: preset.executable,
       tool: preset.miseTool,
-      ...(preset.npmAllowBuilds?.length ? { npmAllowBuilds: preset.npmAllowBuilds } : {})
+      ...(preset.npmAllowBuilds?.length ? { npmAllowBuilds: preset.npmAllowBuilds } : {}),
+      ...(preset.latestVersionPrefix ? { latestVersionPrefix: preset.latestVersionPrefix } : {})
     }
   ])
 ])
@@ -456,21 +501,65 @@ export class BinaryManager extends BaseService {
    * Probe which tools resolve on the user's login-shell PATH outside Cherry's
    * managed and bundled directories.
    */
-  private async probeSystem(names: string[]): Promise<Record<string, string>> {
+  private async probeSystem(
+    names: string[],
+    runnableFallbacks = new Set<string>(),
+    interactiveEnv?: Record<string, string>
+  ): Promise<Record<string, string>> {
     if (names.length === 0) return {}
-    const shellEnv = await getRawShellEnv()
-    const cherryDirs = [application.getPath('cherry.bin'), application.getPath('feature.binary.data')]
+    const rawShellEnv = interactiveEnv ?? (await getRawShellEnv())
+    const cherryDirs = [
+      application.getPath('app.root'),
+      application.getPath('cherry.bin'),
+      application.getPath('feature.binary.data')
+    ]
+    const stripPathQuotes = (value: string) => (isWin ? value.trim().replace(/^"(.*)"$/u, '$1') : value.trim())
+    const excluded = Object.entries(rawShellEnv)
+      .filter(([key]) => key.toLowerCase() === 'path')
+      .flatMap(([, value]) => value.split(isWin ? ';' : path.delimiter))
+      .filter((entry) => {
+        const candidate = stripPathQuotes(entry)
+        return candidate && cherryDirs.some((root) => isSameOrInside(candidate, root))
+      })
+    const shellEnv = mergePathSuffixes(rawShellEnv, [], excluded)
 
     const entries = await Promise.all(
       names.map(async (name): Promise<[string, string] | null> => {
-        const resolved = isWin
-          ? findExecutable(name, { extensions: ['.exe', '.cmd', '.bat'], env: shellEnv })
-          : await findCommandInShellEnv(name, shellEnv)
-        if (!resolved || cherryDirs.some((dir) => !isOutsidePath(path.relative(dir, resolved)))) return null
-        return [name, resolved]
+        let env = shellEnv
+        const skipped = new Set<string>()
+        for (;;) {
+          const resolved = isWin
+            ? findExecutable(name, { extensions: ['.exe', '.cmd', '.bat'], env })
+            : await findCommandInShellEnv(name, env)
+          if (!resolved || skipped.has(resolved)) break
+          if (!agentCommands.has(name)) {
+            return cherryDirs.some((dir) => isSameOrInside(resolved, dir)) ? null : [name, resolved]
+          }
+          if (!(await isManagedBinaryPath(resolved, cherryDirs))) return [name, resolved]
+          skipped.add(resolved)
+          env = mergePathSuffixes(env, [], [path.dirname(resolved)])
+        }
+        if (SYSTEM_TOOL_LOCATIONS[name]) {
+          const installed = application.getPath(SYSTEM_TOOL_LOCATIONS[name])
+          if ((await hasExecutableCandidateShim(installed)) && !(await isManagedBinaryPath(installed, cherryDirs))) {
+            return [name, installed]
+          }
+        }
+        return null
       })
     )
-    return Object.fromEntries(entries.filter((entry): entry is [string, string] => entry !== null))
+    const found = Object.fromEntries(entries.filter((entry): entry is [string, string] => entry !== null))
+    const missing = names.filter((name) => !found[name])
+    if (!isWin && !interactiveEnv && missing.length > 0) {
+      try {
+        return { ...found, ...(await this.probeSystem(missing, runnableFallbacks, await getInteractiveShellEnv())) }
+      } catch (error) {
+        // Without an unknown availability state, unresolved tools must remain a query error.
+        if (missing.some((name) => !runnableFallbacks.has(name))) throw error
+        logger.warn('Interactive discovery failed; keeping verified runnable tools', { error })
+      }
+    }
+    return found
   }
 
   private async listMiseInstalls(signal?: AbortSignal): Promise<Record<string, MiseInstallEntry[]>> {
@@ -553,7 +642,6 @@ export class BinaryManager extends BaseService {
       if (isRuntimeDependency(spec)) names.add(name)
     }
     const bundled = this.probeBundled()
-    const shimsDir = getBinaryShimsDir()
 
     // The application fact is independent of runnable availability. When the
     // backend cannot answer, every name is `unknown` with the reason — never a
@@ -567,29 +655,15 @@ export class BinaryManager extends BaseService {
 
     type DerivedTool = { application?: BinaryApplication; mise?: { path: string; version?: string } }
 
-    const hasExecutableCandidateShim = async (shimPath: string): Promise<boolean> => {
-      if (!fs.existsSync(shimPath)) return false
-      try {
-        await fsp.access(shimPath, isWin ? fs.constants.F_OK : fs.constants.X_OK)
-        return true
-      } catch {
-        return false
-      }
-    }
-
     // The batched listing proves backend application identity; `mise which`
     // additionally proves every exposed shim still resolves a runnable target.
     const derive = async (name: string): Promise<DerivedTool> => {
       const tool = candidates.get(name)
       if (!tool) return {}
 
-      const shimPath = path.join(shimsDir, getBinaryName(name))
       if (backendUnknown) {
-        if (
-          this.miseBin &&
-          (await hasExecutableCandidateShim(shimPath)) &&
-          (await this.resolveManagedBinaryPath(name))
-        ) {
+        const shimPath = this.miseBin && (await findCommandShim(name, hasExecutableCandidateShim))
+        if (shimPath && (await this.resolveManagedBinaryPath(name))) {
           return { application: backendUnknown, mise: { path: shimPath } }
         }
         return { application: backendUnknown }
@@ -629,7 +703,8 @@ export class BinaryManager extends BaseService {
         }
       }
 
-      if (!(await hasExecutableCandidateShim(shimPath))) return { application: { status: 'absent' } }
+      const shimPath = await findCommandShim(name, hasExecutableCandidateShim)
+      if (!shimPath) return { application: { status: 'absent' } }
       if (await this.resolveManagedBinaryPath(name)) {
         return { application: { status: 'conflict' }, mise: { path: shimPath } }
       }
@@ -639,26 +714,32 @@ export class BinaryManager extends BaseService {
     }
 
     const derived = new Map(await Promise.all([...names].map(async (name) => [name, await derive(name)] as const)))
-    const system = await this.probeSystem([...names].filter((name) => !derived.get(name)?.mise && !(name in bundled)))
+    const system = await this.probeSystem(
+      [...names].filter((name) => agentCommands.has(name) || (!derived.get(name)?.mise && !(name in bundled))),
+      new Set([...names].filter((name) => derived.get(name)?.mise || name in bundled))
+    )
     const snapshots: Record<string, BinaryToolSnapshot> = {}
     for (const name of names) {
       const derivedTool = derived.get(name)!
       const mise = derivedTool.mise
-      const availability: BinaryAvailability = mise
-        ? {
-            source: 'mise',
-            path: mise.path,
-            ...(mise.version ? { version: mise.version } : {})
-          }
-        : name in bundled
-          ? {
-              source: 'bundled',
-              path: application.getPath('cherry.bin', getBinaryName(name)),
-              ...(bundled[name] ? { version: bundled[name] } : {})
-            }
-          : system[name]
-            ? { source: 'system', path: system[name] }
-            : { source: 'none' }
+      const availability: BinaryAvailability =
+        agentCommands.has(name) && system[name]
+          ? { source: 'system', path: system[name] }
+          : mise
+            ? {
+                source: 'mise',
+                path: mise.path,
+                ...(mise.version ? { version: mise.version } : {})
+              }
+            : name in bundled
+              ? {
+                  source: 'bundled',
+                  path: application.getPath('cherry.bin', getBinaryName(name)),
+                  ...(bundled[name] ? { version: bundled[name] } : {})
+                }
+              : system[name]
+                ? { source: 'system', path: system[name] }
+                : { source: 'none' }
       const operation = operations[name]
       // External availability satisfies only untargeted failures; targeted
       // failures must remain visible so Retry repeats the requested version.
@@ -678,6 +759,11 @@ export class BinaryManager extends BaseService {
       }
     }
     return snapshots
+  }
+
+  public async tryClearDownloadCaches<T>(clear: () => Promise<T>): Promise<T | null> {
+    if (this.isShuttingDown || this.mutationMutex.isLocked()) return null
+    return this.mutationMutex.runExclusive(clear)
   }
 
   public async getToolInstalledSizes(names: string[]): Promise<BinaryToolInstalledSizes> {
@@ -896,6 +982,7 @@ export class BinaryManager extends BaseService {
       const tool = definitions.get(name)?.tool
       return (
         tool !== undefined &&
+        !agentCommands.has(name) &&
         !(name in bundled) &&
         !shimNames.has(toShimStem(name)) &&
         installedFor(tool)?.some((entry) => entry.active) === true
@@ -1037,17 +1124,7 @@ export class BinaryManager extends BaseService {
       }
     }
 
-    try {
-      const result = execFileSync('which', [binaryName], { encoding: 'utf-8', timeout: 5000 })
-      const systemPath = result.trim().split(/\r?\n/)[0]
-      if (systemPath && fs.existsSync(systemPath)) {
-        return systemPath
-      }
-    } catch {
-      // not on PATH
-    }
-
-    return null
+    return (await findAllCommandsInEnv(binaryName, process.env))[0] ?? null
   }
 
   // Intentionally isolates HOME/XDG to prevent mise from reading user-level
@@ -1114,7 +1191,7 @@ export class BinaryManager extends BaseService {
     let usesDefaultChinaPipIndex = false
     if (inChina) {
       if (!env['NPM_CONFIG_REGISTRY']) {
-        env['NPM_CONFIG_REGISTRY'] = 'https://registry.npmmirror.com'
+        env['NPM_CONFIG_REGISTRY'] = CHINA_NPM_REGISTRY
       }
       if (!env['PIP_INDEX_URL']) {
         env['PIP_INDEX_URL'] = CHINA_PIP_INDEXES[0]
@@ -1307,12 +1384,13 @@ export class BinaryManager extends BaseService {
    */
   private async resolveRunnableShim(name: string, tool: string): Promise<{ path: string; canonical: string } | null> {
     const shimsDir = getBinaryShimsDir()
-    const ownShim = path.join(shimsDir, getBinaryName(name))
-    if (await isExecutableShim(ownShim)) {
+    const shim = await findCommandShim(name, isExecutableShim)
+    if (shim) {
       const canonical = await this.resolveManagedBinaryPath(name)
-      return canonical ? { path: ownShim, canonical } : null
+      return canonical ? { path: shim, canonical } : null
     }
-
+    // Agents launch a specific command. Only generic tools may be represented by a sibling binary.
+    if (agentCommands.has(name)) return null
     const shims = new Map<string, string>()
     try {
       for (const entry of await fsp.readdir(shimsDir)) shims.set(toShimStem(entry), path.join(shimsDir, entry))
@@ -1331,6 +1409,11 @@ export class BinaryManager extends BaseService {
     return null
   }
 
+  private parseMiseEntries(stdout: string): MiseInstallEntry[] {
+    const parsed = JSON.parse(stdout) as MiseInstallEntry[] | Record<string, MiseInstallEntry[]>
+    return (Array.isArray(parsed) ? parsed : Object.values(parsed)).flat()
+  }
+
   /** Whether a resolved target belongs to the recipe's own active install. */
   private async isWithinInstall(entry: MiseInstallEntry, canonical: string): Promise<boolean> {
     // When mise omits install_path there is nothing to attribute against, so the
@@ -1343,22 +1426,22 @@ export class BinaryManager extends BaseService {
     }
   }
 
-  /**
-   * Whether a recipe is applied AND runnable: an active install entry, a proven
-   * shim, and a target inside that entry's install. The per-recipe counterpart of
-   * the snapshot derivation, which reads the same facts from its batched listing.
-   */
-  private async isRecipeRunnable(name: string, tool: string): Promise<boolean> {
+  /** Reports which installation check failed, using the same facts as the tool snapshot. */
+  private async getRecipeRunnabilityFailure(name: string, tool: string): Promise<string | undefined> {
     const { stdout } = await this.runMise(['ls', '--json', tool])
-    const entries = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat()
+    const entries = this.parseMiseEntries(stdout)
     const activeEntry = entries.find((entry) => entry.active)
-    if (!activeEntry) return false
+    if (!activeEntry) return t('binary.verification.no_active_installation')
+
     const runnable = await this.resolveRunnableShim(name, tool)
-    return (
-      runnable !== null &&
-      (await this.isWithinInstall(activeEntry, runnable.canonical)) &&
-      this.hasRequiredRuntimeDependencies(tool, runnable.canonical)
-    )
+    if (!runnable) return t('binary.verification.no_runnable_shim')
+    if (!(await this.isWithinInstall(activeEntry, runnable.canonical))) {
+      return t('binary.verification.unverified_installation')
+    }
+    if (!this.hasRequiredRuntimeDependencies(tool, runnable.canonical)) {
+      return t('binary.verification.missing_runtime_dependency')
+    }
+    return undefined
   }
 
   /**
@@ -1488,7 +1571,7 @@ export class BinaryManager extends BaseService {
     dependencies: readonly string[]
   ): Promise<void> {
     const { stdout } = await this.runMise(['ls', '--json', definition.tool])
-    const entries = Object.values(JSON.parse(stdout) as Record<string, MiseInstallEntry[]>).flat()
+    const entries = this.parseMiseEntries(stdout)
     const installPath = entries.find((entry) => entry.active)?.install_path
     if (!installPath) throw new Error(`mise did not report an active install path for ${definition.name}`)
 
@@ -1574,7 +1657,13 @@ export class BinaryManager extends BaseService {
         }
       }
     }
-    const toolSpec = `${addNpmAllowBuildsOption(definition.tool, definition.npmAllowBuilds)}@${requested}`
+    // A tool pinned to a version line resolves "latest" inside that line. The
+    // github backend orders releases by creation date, so an unprefixed
+    // "latest" would resolve to whichever release was published last — a patch
+    // of an older line can outrank the newer line's prerelease.
+    const resolvedRequest =
+      requested === 'latest' && definition.latestVersionPrefix ? definition.latestVersionPrefix : requested
+    const toolSpec = `${addNpmAllowBuildsOption(definition.tool, definition.npmAllowBuilds)}@${resolvedRequest}`
     const includePrerelease = MISE_PRERELEASE_TOOLS.has(definition.tool)
     const shellOutNpm = MISE_NPM_SHELL_OUT_TOOLS.has(definition.tool)
     const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : []
@@ -1609,14 +1698,205 @@ export class BinaryManager extends BaseService {
       })
     }
     await this.runMise(['reshim'])
+    await this.prefer64BitWindowsAsset(definition, requested, includePrerelease, releaseAgeArgs)
     return this.getInstalledVersion(definition.tool, requested)
+  }
+
+  /**
+   * mise reads win32/win64 as OS tokens only, so a release shipping both scores
+   * them equally and the tie-break installs the 32-bit build (#24608).
+   */
+  private async prefer64BitWindowsAsset(
+    definition: InstallableToolDefinition,
+    requested: string,
+    includePrerelease: boolean,
+    releaseAgeArgs: string[]
+  ): Promise<void> {
+    try {
+      const arch = process.arch
+      if (!isWin || (arch !== 'x64' && arch !== 'arm64')) return
+      if (!definition.tool.startsWith('github:') || definition.tool.includes('[')) return
+
+      let runnable: { path: string; canonical: string } | null
+      try {
+        runnable = await this.resolveRunnableShim(definition.name, definition.tool)
+      } catch {
+        return
+      }
+      if (!runnable) return
+
+      let bitness: 32 | 64 | null
+      try {
+        bitness = await readWindowsExecutableBitness(runnable.canonical)
+      } catch {
+        return
+      }
+      if (bitness !== 32) return
+
+      let version = requested
+      try {
+        version = (await this.getInstalledVersion(definition.tool, requested)) || requested
+      } catch {
+        // Version lookup must not invalidate the successful initial install.
+      }
+
+      const backup = await this.backupMiseInstall(definition.tool, version)
+      if (!backup) {
+        logger.warn('Skipped the 64-bit Windows asset retry because the current install could not be staged locally', {
+          name: definition.name,
+          tool: definition.tool,
+          version
+        })
+        return
+      }
+      const narrowedSpec = `${definition.tool}[matching_regex=${windows64BitAssetPattern(arch)}]@${version}`
+      try {
+        await this.runMise(['use', '-g', '--force', ...releaseAgeArgs, narrowedSpec], {
+          timeoutMs: MISE_INSTALL_TIMEOUT_MS,
+          includePrerelease
+        })
+        await this.runMise(['reshim'])
+      } catch {
+        let restored = false
+        try {
+          await fsp.mkdir(backup.installPath, { recursive: true })
+          await fsp.cp(backup.copyPath, backup.installPath, { recursive: true })
+          if (!backup.hadMarker) await fsp.rm(backup.markerPath, { force: true })
+          await this.runMise(['reshim'])
+          const { stdout } = await this.runMise(['ls', '--json', definition.tool])
+          const entries = this.parseMiseEntries(stdout)
+          restored =
+            entries.some((entry) => entry.version === version && entry.installed !== false) &&
+            !!(await this.resolveRunnableShim(definition.name, definition.tool))
+        } catch (error) {
+          logger.warn('Failed to restore the local mise installation', { name: definition.name, error })
+        }
+        if (restored) {
+          await this.removeMiseBackup(backup.tempDir)
+          logger.warn('Release ships no matching 64-bit Windows asset; keeping the installed build', {
+            name: definition.name,
+            tool: definition.tool,
+            version
+          })
+          return
+        }
+        // Restore the plain selection when either reinstalling or reshim fails.
+        try {
+          await this.runMise(['use', '-g', '--force', ...releaseAgeArgs, `${definition.tool}@${version}`], {
+            timeoutMs: MISE_INSTALL_TIMEOUT_MS,
+            includePrerelease
+          })
+          await this.runMise(['reshim'])
+        } catch (restoreError) {
+          logger.warn(
+            'Failed to restore the original tool spec; the narrowed asset selection may still be configured',
+            {
+              name: definition.name,
+              tool: definition.tool,
+              version,
+              error: this.errorMessage(restoreError)
+            }
+          )
+          return
+        }
+        await this.removeMiseBackup(backup.tempDir)
+        logger.warn('Release ships no matching 64-bit Windows asset; keeping the installed build', {
+          name: definition.name,
+          tool: definition.tool,
+          version
+        })
+        return
+      }
+
+      await this.removeMiseBackup(backup.tempDir)
+      let verified = false
+      try {
+        const rechecked = await this.resolveRunnableShim(definition.name, definition.tool)
+        verified = rechecked !== null && (await readWindowsExecutableBitness(rechecked.canonical)) === 64
+      } catch {
+        verified = false
+      }
+      if (verified) {
+        logger.info('Reinstalled the managed tool from the 64-bit Windows asset', {
+          name: definition.name,
+          tool: definition.tool,
+          version
+        })
+      } else {
+        logger.warn('Tool still does not run a 64-bit executable after the reinstall', {
+          name: definition.name,
+          tool: definition.tool,
+          version
+        })
+      }
+    } catch (error) {
+      try {
+        logger.warn('Failed to prefer a 64-bit Windows asset; keeping the successful install', {
+          name: definition.name,
+          tool: definition.tool,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      } catch {
+        // Logging failures must also leave the successful install intact.
+      }
+    }
+  }
+
+  private async backupMiseInstall(
+    tool: string,
+    version: string
+  ): Promise<
+    { installPath: string; copyPath: string; tempDir: string; markerPath: string; hadMarker: boolean } | undefined
+  > {
+    let tempDir: string | undefined
+    try {
+      const { stdout } = await this.runMise(['ls', '--json', tool])
+      const match = this.parseMiseEntries(stdout).find((entry) => entry.version === version)
+      const installPath = match?.install_path
+      if (!installPath) return undefined
+      const short = path.basename(path.dirname(installPath))
+      if (short === 'installs') return undefined
+      const versionPathname = path.basename(installPath)
+      const markerPath = path.join(
+        application.getPath('feature.binary.data'),
+        'cache',
+        short,
+        versionPathname,
+        'incomplete'
+      )
+      let hadMarker = true
+      try {
+        await fsp.access(markerPath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        hadMarker = false
+      }
+      tempDir = await fsp.mkdtemp(path.join(application.getPath('app.temp'), 'mise-backup-'))
+      const copyPath = path.join(tempDir, 'install')
+      await fsp.cp(installPath, copyPath, { recursive: true })
+      return { installPath, copyPath, tempDir, markerPath, hadMarker }
+    } catch (error) {
+      logger.warn('Failed to stage the mise installation backup', { tool, version, error })
+      if (tempDir) await this.removeMiseBackup(tempDir)
+      return undefined
+    }
+  }
+
+  private async removeMiseBackup(tempDir: string): Promise<void> {
+    try {
+      await fsp.rm(tempDir, { recursive: true, force: true })
+    } catch (error) {
+      try {
+        logger.warn('Failed to remove mise installation backup', { tempDir, error })
+      } catch {
+        // Cleanup must remain best-effort even if logging fails.
+      }
+    }
   }
 
   private async getInstalledVersion(tool: string, requested?: string): Promise<string> {
     const { stdout } = await this.runMise(['ls', '--json', tool])
-    const entries = Object.values(
-      JSON.parse(stdout) as Record<string, Array<{ version?: string; active?: boolean }>>
-    ).flat()
+    const entries = this.parseMiseEntries(stdout)
     const requestedVersion = requested ? semverValid(requested) : null
     const matching = requestedVersion
       ? entries.find((entry) => semverValid(entry.version) === requestedVersion)
@@ -1807,9 +2087,8 @@ export class BinaryManager extends BaseService {
     // installWithMise resolves the installed version as verification that mise
     // actually applied the request; the value itself is not consumed.
     await this.installWithMise(definition, targetVersion, definitions)
-    if (!(await this.isRecipeRunnable(definition.name, definition.tool))) {
-      throw new Error(`Tool installed but not runnable: ${definition.name}`)
-    }
+    const failure = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
+    if (failure) throw new Error(t('binary.verification.after_install', { name: definition.name, reason: failure }))
 
     // Only explicit updates clean versions no longer referenced by mise.
     if (targetVersion) {
@@ -1823,8 +2102,9 @@ export class BinaryManager extends BaseService {
         return
       }
       await this.runMise(['reshim'])
-      if (!(await this.isRecipeRunnable(definition.name, definition.tool))) {
-        throw new Error(`Tool not runnable after pruning obsolete versions: ${definition.name}`)
+      const failureAfterPruning = await this.getRecipeRunnabilityFailure(definition.name, definition.tool)
+      if (failureAfterPruning) {
+        throw new Error(t('binary.verification.after_prune', { name: definition.name, reason: failureAfterPruning }))
       }
     }
   }
@@ -1842,6 +2122,9 @@ export class BinaryManager extends BaseService {
    */
   installByName(request: BinaryInstallByNameRequest): Promise<void> {
     const { name, targetVersion } = request
+    if (CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]) {
+      return Promise.reject(new Error('Code Mate CLIs must use the system installer'))
+    }
     if (targetVersion && !TOOL_KEY_RE.test(targetVersion)) {
       return Promise.reject(new Error(`Invalid tool version: ${targetVersion}`))
     }
@@ -2190,7 +2473,10 @@ export class BinaryManager extends BaseService {
     // registry, with a fixed name winning over a stale same-name custom entry.
     // A recipe is never treated as installed from Preference alone — only the live
     // application fact decides which recipes are eligible below.
-    const candidates = new Map<string, CustomToolDefinition>()
+    // The fixed catalog carries the code-owned acquisition facts a custom
+    // definition cannot express (the version line its latest-version query is
+    // scoped to), so both shapes live in the map.
+    const candidates = new Map<string, CustomToolDefinition | FixedToolDefinition>()
     for (const [name, definition] of FIXED_CATALOG) candidates.set(name, definition)
     for (const entry of this.getCustomDefinitions()) if (!candidates.has(entry.name)) candidates.set(entry.name, entry)
 
@@ -2204,7 +2490,11 @@ export class BinaryManager extends BaseService {
     const workers = Array.from({ length: Math.min(LATEST_VERSIONS_CONCURRENCY, applied.length) }, async () => {
       while (cursor < applied.length) {
         const name = applied[cursor++]
-        const { tool } = candidates.get(name)!
+        const candidate = candidates.get(name)!
+        const { tool } = candidate
+        // Only the code-owned fixed catalog pins a version line; a custom
+        // definition carries no such fact.
+        const latestVersionPrefix = 'latestVersionPrefix' in candidate ? candidate.latestVersionPrefix : undefined
         try {
           if (tool === 'claude' && isWin && process.arch === 'arm64') {
             const registries = claudeNpmRegistries((await this.getIsolatedEnv()).env.NPM_CONFIG_REGISTRY)
@@ -2220,7 +2510,10 @@ export class BinaryManager extends BaseService {
           }
           const includePrerelease = MISE_PRERELEASE_TOOLS.has(tool)
           const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : []
-          const { stdout } = await this.runMise(['latest', ...releaseAgeArgs, tool], { includePrerelease })
+          const { stdout } = await this.runMise(
+            ['latest', ...releaseAgeArgs, latestVersionPrefix ? `${tool}@${latestVersionPrefix}` : tool],
+            { includePrerelease }
+          )
           const version = stdout.trim().split(/\r?\n/)[0]?.trim()
           if (version) result[name] = version
         } catch (err) {

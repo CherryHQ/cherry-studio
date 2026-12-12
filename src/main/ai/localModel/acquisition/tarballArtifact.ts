@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { CHINA_NPM_REGISTRY, OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
 
 import type { ArtifactPlatformFiles, SharedArtifact } from '../catalog/types'
 import { currentPlatformKey } from '../catalog/types'
@@ -20,8 +21,8 @@ const logger = loggerService.withContext('sharedArtifactAcquisition')
  * choice only — the digest makes it irrelevant which one served the bytes.
  */
 const NPM_REGISTRIES = {
-  npmjs: 'https://registry.npmjs.org',
-  npmmirror: 'https://registry.npmmirror.com'
+  npmjs: OFFICIAL_NPM_REGISTRY,
+  npmmirror: CHINA_NPM_REGISTRY
 } as const
 
 export type ArtifactRegistryId = keyof typeof NPM_REGISTRIES

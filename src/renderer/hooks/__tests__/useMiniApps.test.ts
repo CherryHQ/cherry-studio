@@ -171,7 +171,7 @@ describe('useMiniApps', () => {
       ])
     })
 
-    it('forces the CN-only catalog in the CN edition without overwriting the shared preference', () => {
+    it('honors the Global region preference in the CN edition', () => {
       vi.stubGlobal('__APP_EDITION__', 'cn')
       MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'Global')
       const apps = [createGlobalApp('g', { status: 'enabled' }), createCnOnlyApp('c', { status: 'enabled' })]
@@ -179,30 +179,34 @@ describe('useMiniApps', () => {
 
       const { result } = renderHook(() => useMiniApps())
 
-      expect(result.current.miniApps.map((app) => app.appId)).toEqual(['c'])
+      expect(result.current.miniApps.map((app) => app.appId)).toEqual(['g'])
       expect(result.current.allApps.map((app) => app.appId)).toEqual(['g', 'c'])
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.mini_app.region')).toBe('Global')
     })
 
-    it('hides Global-only pinned apps from CN edition launcher surfaces', () => {
+    it('keeps pinned apps from both regions in the CN edition', () => {
       vi.stubGlobal('__APP_EDITION__', 'cn')
       const apps = [createGlobalApp('g', { status: 'pinned' }), createCnOnlyApp('c', { status: 'pinned' })]
       MockUseDataApiUtils.mockQueryData('/mini-apps', paginated(apps))
 
       const { result } = renderHook(() => useMiniApps())
 
-      expect(result.current.pinned.map((app) => app.appId)).toEqual(['c'])
+      expect(result.current.pinned.map((app) => app.appId)).toEqual(['g', 'c'])
       expect(result.current.allApps.map((app) => app.appId)).toEqual(['g', 'c'])
     })
 
-    it('does not detect the IP region in the CN edition', () => {
+    it('uses the detected IP region in the CN edition', async () => {
       vi.stubGlobal('__APP_EDITION__', 'cn')
       MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'auto')
       MockUseCacheUtils.setCacheValue('mini_app.detected_region', null)
 
-      renderHook(() => useMiniApps())
+      mockIpCountry('US')
+      MockUseDataApiUtils.mockQueryData('/mini-apps', paginated([createGlobalApp('coze'), createCnOnlyApp('coze-cn')]))
+      const { result, rerender } = renderHook(() => useMiniApps())
 
-      expect(mocks.request).not.toHaveBeenCalledWith('system.get_ip_country')
+      await waitFor(() => expect(MockUseCacheUtils.getCacheValue('mini_app.detected_region')).toBe('Global'))
+      rerender()
+      expect(result.current.miniApps.map((app) => app.appId)).toEqual(['coze'])
     })
 
     it('should only show Global apps when region is Global', () => {
@@ -560,32 +564,16 @@ describe('useMiniApps', () => {
       MockUseCacheUtils.setCacheValue('mini_app.detected_region', null)
       MockUseDataApiUtils.mockQueryData('/mini-apps', paginated([]))
 
-      mockIpCountry('CN')
-
+      const detection = Promise.withResolvers<string>()
+      mocks.request.mockReturnValueOnce(detection.promise)
       renderHook(() => useMiniApps())
 
-      // Wait for the async detection to complete
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50))
+        detection.resolve('CN')
+        await detection.promise
       })
 
       expect(MockUseCacheUtils.getCacheValue('mini_app.detected_region')).toBe('CN')
-    })
-
-    it('should call setDetectedRegion with Global when IP resolves to US', async () => {
-      MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'auto')
-      MockUseCacheUtils.setCacheValue('mini_app.detected_region', null)
-      MockUseDataApiUtils.mockQueryData('/mini-apps', paginated([]))
-
-      mockIpCountry('US')
-
-      renderHook(() => useMiniApps())
-
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50))
-      })
-
-      expect(MockUseCacheUtils.getCacheValue('mini_app.detected_region')).toBe('Global')
     })
 
     it('caches the CN fallback after IP detection rejects', async () => {
@@ -641,7 +629,7 @@ describe('useMiniApps', () => {
       expect(mocks.request.mock.calls.filter(([route]) => route === 'system.get_ip_country')).toHaveLength(2)
     })
 
-    it('should not call detectUserRegion when region is explicitly set', async () => {
+    it('should not call detectUserRegion when region is explicitly set', () => {
       MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'Global')
       MockUseCacheUtils.setCacheValue('mini_app.detected_region', null)
       MockUseDataApiUtils.mockQueryData('/mini-apps', paginated([]))
@@ -649,10 +637,6 @@ describe('useMiniApps', () => {
       mockIpCountry('US')
 
       renderHook(() => useMiniApps())
-
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50))
-      })
 
       // IP detection should not be called when region is explicitly set
       expect(mocks.request).not.toHaveBeenCalledWith('system.get_ip_country')

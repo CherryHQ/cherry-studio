@@ -10,11 +10,12 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
 import { runPathMutationExclusive } from '@main/services/file'
-import { isPathInside } from '@main/utils/file'
+import { isOutsidePath, isPathInside } from '@main/utils/file'
 import { directoryExists } from '@main/utils/legacyFile'
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import { getShellEnv } from '@main/utils/shellEnv'
 import type { InstalledSkill, ListSkillsQuery } from '@shared/data/api/schemas/skills'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { SkillCatalogEntry } from '@shared/types/skill'
 import type {
@@ -44,8 +45,9 @@ import {
   resolveSkillDirectory,
   validateZipFile
 } from './skillArchive'
+import { isSkillExternallyExportable } from './skillExportPolicy'
 import { SkillImportError } from './SkillImportError'
-import { SkillInstaller } from './SkillInstaller'
+import { type PreparedSkillInstall, SkillInstaller } from './SkillInstaller'
 import { createTempDir, normalizeFolderKey, safeRemoveDirectory, sanitizeFolderName } from './skillPaths'
 import { fetchRemoteSkill } from './skillRemoteSource'
 import { buildSystemSkillSources } from './systemSkillSources'
@@ -54,6 +56,17 @@ const logger = loggerService.withContext('SkillService')
 
 const SKILLS_PLUGIN_MANIFEST = `${JSON.stringify({ name: 'cherry-studio-skills' }, null, 2)}\n`
 const BUILTIN_VERSION_FILE = '.version'
+
+export interface PreparedPluginSkillsSync {
+  readonly skills: InstalledSkill[]
+  commit(): Promise<void>
+  rollback(): Promise<void>
+}
+
+export function resolvePluginSkillFolderName(pluginId: string, skillFolderName: string): string {
+  const baseName = skillFolderName === pluginId ? pluginId : `${pluginId}--${skillFolderName}`
+  return sanitizeFolderName(baseName)
+}
 
 type SkillRemoteUpdateErrorCode = (typeof skillErrorCodes)[keyof typeof skillErrorCodes]
 
@@ -74,7 +87,7 @@ export class SkillRemoteUpdateError extends Error {
  * library. They are mirrored into `CLAUDE_CONFIG_DIR/skills` (where the Claude Agent
  * SDK discovers them) at install / uninstall / startup reconcile — see `linkMirror` /
  * `reconcileSkills`. Per-session the SDK is given only a name whitelist
- * (`buildSkillWhitelist`), so the mirror is never mutated at session-build time.
+ * (`buildClaudeSkillScope`), so the mirror is never mutated at session-build time.
  *
  * Skill library metadata lives in `agent_global_skill`. Per-agent enablement
  * state lives in the `agent_skill` join table.
@@ -86,6 +99,7 @@ export class SkillService {
   private readonly mutationLock = new Mutex()
   // Dedupes concurrent reconcile-on-open triggers onto a single run.
   private reconcileInFlight: Promise<void> | null = null
+  private pendingPreparedPluginSyncs = 0
   private readonly marketplaceInstalls = new Map<string, Promise<MarketplaceInstallResult>>()
 
   constructor() {
@@ -149,20 +163,12 @@ export class SkillService {
     return agentGlobalSkillService.getByFolderName(folderName)
   }
 
-  /**
-   * Resolve the absolute path a skill with the given name would live at under
-   * the global Skills storage root.
-   */
-  getSkillDirectory(name: string): string {
-    return this.getSkillStoragePath(sanitizeFolderName(name))
-  }
-
   /** Resolve the app-owned directory for an installed skill. */
   getInstalledSkillDirectory(skill: Pick<InstalledSkill, 'folderName' | 'source' | 'sourceUrl'>): string {
     const rootPath = path.resolve(application.getPath('feature.agents.skills'))
     const skillPath = path.resolve(rootPath, skill.folderName)
     const relativePath = path.relative(rootPath, skillPath)
-    if (!relativePath || relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+    if (!relativePath || isOutsidePath(relativePath)) {
       throw new Error(`Invalid managed Skill folder: ${skill.folderName}`)
     }
     return skillPath
@@ -208,6 +214,12 @@ export class SkillService {
       if (!skill) {
         throw new Error(`Skill not found: ${skillId}`)
       }
+      if (skill.sourcePluginId) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION_FAILED,
+          `Skill "${skill.name}" is managed by plugin "${skill.sourcePluginId}" and must be uninstalled from Plugins settings`
+        )
+      }
       await this.uninstallLocked(skill)
     })
   }
@@ -224,6 +236,302 @@ export class SkillService {
       }
       await this.uninstallLocked(skill)
       return true
+    })
+  }
+
+  /**
+   * Pre-validate and stage plugin-bundled skills without finalizing DB deletions or backup cleanups
+   * until `commit()` is called, allowing multi-step plugin installs to roll back cleanly on failure.
+   */
+  async preparePluginSkillsSync(
+    pluginId: string,
+    skills: ReadonlyArray<{
+      readonly folderName: string
+      readonly sourceDir: string
+      readonly sourceUrl: string | null
+    }>,
+    enabled: boolean
+  ): Promise<PreparedPluginSkillsSync> {
+    return this.mutationLock.runExclusive(async () => {
+      const previous = agentGlobalSkillService.listBySourcePluginId(pluginId)
+      const seenFolderKeys = new Map<string, string>()
+
+      type ValidatedPlanItem = {
+        readonly skill: (typeof skills)[number]
+        readonly existing: InstalledSkill | null
+        readonly destFolderName: string
+        readonly destPath: string
+        readonly metadata: Awaited<ReturnType<typeof parseSkillMetadata>>
+        readonly contentHash: string
+      }
+
+      const plan: ValidatedPlanItem[] = []
+
+      // Phase 1: Validate collisions, foreign ownership, metadata, and hashes BEFORE any disk or DB write.
+      for (const skill of skills) {
+        const desiredFolderName = resolvePluginSkillFolderName(pluginId, skill.folderName)
+        const folderKey = normalizeFolderKey(desiredFolderName)
+        const collidingInput = seenFolderKeys.get(folderKey)
+        if (collidingInput !== undefined) {
+          throw new Error(
+            `Plugin "${pluginId}" has colliding managed skill folder "${desiredFolderName}" for "${collidingInput}" and "${skill.folderName}".`
+          )
+        }
+        seenFolderKeys.set(folderKey, skill.folderName)
+
+        const existing = this.findCatalogSkillCaseInsensitive(desiredFolderName)
+        if (existing && existing.sourcePluginId !== pluginId) {
+          throw new Error(
+            `Skill folder "${desiredFolderName}" is already owned by another source (${existing.source}); refusing to overwrite it for plugin "${pluginId}".`
+          )
+        }
+
+        const destFolderName = existing?.folderName ?? desiredFolderName
+        const storageEntry = await this.findStorageFolderCaseInsensitive(destFolderName)
+        if (!existing && storageEntry) {
+          throw new Error(
+            `Skill folder "${destFolderName}" conflicts with an existing library directory "${storageEntry}".`
+          )
+        }
+
+        const metadata = await parseSkillMetadata(skill.sourceDir, skill.folderName, 'skills')
+        const contentHash = await this.installer.computeContentHash(skill.sourceDir)
+        const destPath = this.getSkillStoragePath(destFolderName)
+
+        plan.push({ skill, existing, destFolderName, destPath, metadata, contentHash })
+      }
+
+      type StagedItem = {
+        readonly destFolderName: string
+        readonly prepared: PreparedSkillInstall
+        readonly previousSnapshot: InstalledSkill | null
+        readonly skillId: string
+      }
+
+      const stagedItems: StagedItem[] = []
+      const insertedRecords: Array<{ id: string; destFolderName: string }> = []
+      const updatedRecords: Array<{ id: string; destFolderName: string; previous: InstalledSkill }> = []
+      let dbApplied = false
+
+      const rollbackStaged = async () => {
+        for (const rec of insertedRecords) {
+          await this.unlinkMirror(rec.destFolderName).catch(() => false)
+        }
+        if (dbApplied) {
+          application.get('DbService').withWriteTx((tx) => {
+            for (const rec of insertedRecords) {
+              agentGlobalSkillService.deleteByIdTx(tx, rec.id)
+            }
+            for (const rec of updatedRecords) {
+              agentGlobalSkillService.updateTx(tx, rec.id, {
+                name: rec.previous.name,
+                description: rec.previous.description,
+                author: rec.previous.author,
+                version: rec.previous.version,
+                tags: rec.previous.sourceTags ?? [],
+                contentHash: rec.previous.contentHash,
+                source: rec.previous.source,
+                sourceUrl: rec.previous.sourceUrl,
+                sourcePluginId: rec.previous.sourcePluginId ?? null,
+                namespace: rec.previous.namespace,
+                isEnabled: rec.previous.isGlobalEnabled
+              })
+            }
+          })
+        }
+        for (let i = stagedItems.length - 1; i >= 0; i -= 1) {
+          await stagedItems[i].prepared.rollback().catch((err) => {
+            logger.warn('Failed to roll back staged plugin skill folder', {
+              pluginId,
+              folderName: stagedItems[i].destFolderName,
+              error: err
+            })
+          })
+        }
+        for (const rec of updatedRecords) {
+          await this.linkMirror(rec.destFolderName).catch(() => false)
+        }
+      }
+
+      // Hold off reconcile interrupted-install recovery while this prepared handle is awaiting commit/rollback.
+      this.pendingPreparedPluginSyncs += 1
+      let activePendingRef = true
+      const releasePendingRef = () => {
+        if (!activePendingRef) return
+        activePendingRef = false
+        this.pendingPreparedPluginSyncs = Math.max(0, this.pendingPreparedPluginSyncs - 1)
+      }
+
+      const results: InstalledSkill[] = []
+      const syncedIds = new Set<string>()
+
+      try {
+        for (const item of plan) {
+          await fs.promises.mkdir(path.dirname(item.destPath), { recursive: true })
+          const prepared = await this.installer.prepareInstall(item.skill.sourceDir, item.destPath)
+          stagedItems.push({
+            destFolderName: item.destFolderName,
+            prepared,
+            previousSnapshot: item.existing,
+            skillId: item.existing?.id ?? ''
+          })
+          await this.normalizeSkillMdCasing(item.destPath)
+        }
+
+        application.get('DbService').withWriteTx((tx) => {
+          for (const item of plan) {
+            const tags = item.metadata.tags ?? []
+            if (item.existing) {
+              updatedRecords.push({
+                id: item.existing.id,
+                destFolderName: item.destFolderName,
+                previous: item.existing
+              })
+              agentGlobalSkillService.updateTx(tx, item.existing.id, {
+                name: item.metadata.name,
+                description: item.metadata.description ?? null,
+                author: item.metadata.author ?? null,
+                version: item.metadata.version ?? null,
+                tags,
+                contentHash: item.contentHash,
+                source: 'plugin',
+                sourceUrl: item.skill.sourceUrl,
+                sourcePluginId: pluginId,
+                namespace: pluginId,
+                isEnabled: enabled
+              })
+              const updated = agentGlobalSkillService.getByIdTx(tx, item.existing.id)
+              if (updated) {
+                syncedIds.add(updated.id)
+                results.push(updated)
+              }
+            } else {
+              const row = agentGlobalSkillService.insertTx(tx, {
+                name: item.metadata.name,
+                description: item.metadata.description ?? null,
+                folderName: item.destFolderName,
+                source: 'plugin',
+                sourceUrl: item.skill.sourceUrl,
+                sourcePluginId: pluginId,
+                namespace: pluginId,
+                author: item.metadata.author ?? null,
+                version: item.metadata.version ?? null,
+                tags,
+                contentHash: item.contentHash,
+                isEnabled: enabled
+              })
+              insertedRecords.push({ id: row.id, destFolderName: item.destFolderName })
+              const inserted = agentGlobalSkillService.getByIdTx(tx, row.id)
+              if (!inserted) {
+                throw new Error(`Failed to project plugin skill: ${item.metadata.name}`)
+              }
+              syncedIds.add(inserted.id)
+              results.push(inserted)
+            }
+          }
+          dbApplied = true
+        })
+
+        for (const item of plan) {
+          await this.linkMirror(item.destFolderName, { throwOnError: true })
+        }
+      } catch (error) {
+        try {
+          await rollbackStaged()
+        } finally {
+          releasePendingRef()
+        }
+        throw error
+      }
+
+      let settled = false
+      const staleSkills = previous.filter((stale) => !syncedIds.has(stale.id))
+
+      return {
+        skills: results,
+        commit: async () => {
+          await this.mutationLock.runExclusive(async () => {
+            if (settled) return
+            settled = true
+            try {
+              for (const item of stagedItems) {
+                await item.prepared.commit()
+              }
+              for (const stale of staleSkills) {
+                await this.uninstallLocked(stale)
+                agentGlobalSkillService.notifySkillMembershipChange(stale.id)
+              }
+              for (const rec of updatedRecords) {
+                agentGlobalSkillService.notifySkillProjectionChange(rec.id)
+              }
+              for (const rec of insertedRecords) {
+                agentGlobalSkillService.notifySkillMembershipChange(rec.id)
+              }
+              logger.info('Synced plugin skills', { pluginId, count: results.length, enabled })
+            } finally {
+              releasePendingRef()
+            }
+          })
+        },
+        rollback: async () => {
+          await this.mutationLock.runExclusive(async () => {
+            if (settled) return
+            settled = true
+            try {
+              await rollbackStaged()
+            } finally {
+              releasePendingRef()
+            }
+          })
+        }
+      }
+    })
+  }
+
+  /**
+   * Project a plugin package's bundled skills into the managed skill library.
+   * Updates existing skills owned by `pluginId` in-place to preserve `agent_skill`
+   * join rows, and removes stale skills previously projected by the same plugin.
+   */
+  async syncPluginSkills(
+    pluginId: string,
+    skills: ReadonlyArray<{
+      readonly folderName: string
+      readonly sourceDir: string
+      readonly sourceUrl: string | null
+    }>,
+    enabled: boolean
+  ): Promise<InstalledSkill[]> {
+    const prepared = await this.preparePluginSkillsSync(pluginId, skills, enabled)
+    try {
+      await prepared.commit()
+      return prepared.skills
+    } catch (error) {
+      await prepared.rollback()
+      throw error
+    }
+  }
+
+  /** Enable or disable all skills projected by a plugin package. */
+  async setPluginSkillsEnabled(pluginId: string, enabled: boolean): Promise<void> {
+    await this.mutationLock.runExclusive(async () => {
+      const skills = agentGlobalSkillService.listBySourcePluginId(pluginId)
+      for (const skill of skills) {
+        agentGlobalSkillService.updateGlobalEnabled(skill.id, enabled)
+      }
+      logger.info('Updated plugin skills enabled state', { pluginId, count: skills.length, enabled })
+    })
+  }
+
+  /** Remove all skills projected by a plugin package. */
+  async removePluginSkills(pluginId: string): Promise<void> {
+    await this.mutationLock.runExclusive(async () => {
+      const skills = agentGlobalSkillService.listBySourcePluginId(pluginId)
+      for (const skill of skills) {
+        await this.uninstallLocked(skill)
+        agentGlobalSkillService.notifySkillMembershipChange(skill.id)
+      }
+      logger.info('Removed plugin skills', { pluginId, count: skills.length })
     })
   }
 
@@ -617,10 +925,20 @@ export class SkillService {
     const metadata = await parseSkillMetadata(skillDir, path.basename(skillDir), 'skills')
 
     const skillsRoot = path.resolve(application.getPath('feature.agents.skills'))
-    const isInPlace = path.resolve(path.dirname(skillDir)) === skillsRoot
+    const sourceParent = path.resolve(path.dirname(skillDir))
+    const resolvedSkillsRoot =
+      source === 'local' && sourceParent !== skillsRoot
+        ? await fs.promises.realpath(skillsRoot).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return skillsRoot
+            throw error
+          })
+        : skillsRoot
+    const isInPlace = sourceParent === resolvedSkillsRoot
     const folderName = isInPlace ? path.basename(skillDir) : sanitizeFolderName(metadata.filename)
 
     const existing = this.findCatalogSkillCaseInsensitive(folderName)
+    const reimportingLocal =
+      source === 'local' && isInPlace && existing?.source === 'local' && existing.folderName === folderName
     if (existing) {
       // Only the same source + exact origin may replace a folder. The narrow legacy skills.sh path
       // upgrades a prior repo-root URL after an explicit reinstall resolves the same folder.
@@ -628,7 +946,7 @@ export class SkillService {
         existing.source === source &&
         ((existing.sourceUrl ?? null) === (sourceUrl ?? null) ||
           this.isLegacySkillsShReinstall(existing, sourceUrl, folderName))
-      if (!sameOrigin) {
+      if (!sameOrigin && !reimportingLocal) {
         throw new Error(
           `Folder name "${folderName}" is already used by a ${existing.source} skill; ` +
             `refusing to overwrite it with a ${source} install.`
@@ -652,7 +970,7 @@ export class SkillService {
 
     const contentHash = await this.installer.computeContentHash(skillDir)
     const destFolderName = existing?.folderName ?? folderName
-    const destPath = this.getSkillStoragePath(destFolderName)
+    const destPath = isInPlace && destFolderName === folderName ? skillDir : this.getSkillStoragePath(destFolderName)
 
     await fs.promises.mkdir(path.dirname(destPath), { recursive: true })
     await this.installer.install(skillDir, destPath)
@@ -873,6 +1191,9 @@ export class SkillService {
   }
 
   private async setExportEnabled(folderName: string, enabled: boolean): Promise<void> {
+    const appEnabled = application.get('PreferenceService').get('agent.skills.external_export.enabled') !== false
+    const skill = enabled && appEnabled ? agentGlobalSkillService.getByFolderName(folderName) : null
+    const shouldExport = enabled && appEnabled && skill !== null && isSkillExternallyExportable(skill)
     const root = path.resolve(application.getPath('external.agents.skills'))
     const target = path.resolve(root, folderName)
     if (!isPathInside(target, root) || target === root) throw new Error(`Invalid skill export: ${folderName}`)
@@ -887,16 +1208,81 @@ export class SkillService {
       const owned =
         stat.isSymbolicLink() && path.resolve(path.dirname(target), await fs.promises.readlink(target)) === source
       if (!owned) {
-        if (enabled) throw new Error(`Skill export conflicts with an existing user entry: ${target}`)
+        if (shouldExport) throw new Error(`Skill export conflicts with an existing user entry: ${target}`)
         return
       }
-      if (!enabled) await fs.promises.unlink(target)
+      if (!shouldExport) await fs.promises.unlink(target)
       return
     }
-    if (enabled) {
+    if (shouldExport) {
       await fs.promises.mkdir(root, { recursive: true })
       await fs.promises.symlink(source, target, isWin ? 'junction' : 'dir')
     }
+  }
+
+  private async pruneExternalExports(): Promise<void> {
+    const root = path.resolve(application.getPath('external.agents.skills'))
+    let entries: string[]
+    try {
+      entries = await fs.promises.readdir(root)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+    const failures: unknown[] = []
+    for (const name of entries) {
+      const target = path.join(root, name)
+      try {
+        const stat = await fs.promises.lstat(target)
+        if (
+          stat.isSymbolicLink() &&
+          path.resolve(path.dirname(target), await fs.promises.readlink(target)) ===
+            path.resolve(this.getMirrorRoot(), name)
+        ) {
+          await fs.promises.unlink(target)
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failures.push(error)
+      }
+    }
+    if (failures.length)
+      throw new AggregateError(
+        failures,
+        `Failed to prune ${failures.length} external skill exports: ${String(failures[0])}`
+      )
+  }
+
+  /** Project the export directory to match the current preference + per-skill choices. */
+  async syncExternalExports(): Promise<void> {
+    await this.mutationLock.runExclusive(async () => {
+      const enabled = application.get('PreferenceService').get('agent.skills.external_export.enabled') !== false
+      const skills = agentGlobalSkillService.listAll()
+      const failures: unknown[] = []
+      for (const skill of skills) {
+        try {
+          if (enabled) {
+            if (!(await this.linkMirror(skill.folderName, { throwOnError: true })))
+              throw new Error(`Failed to mirror skill: ${skill.folderName}`)
+          } else {
+            await this.setExportEnabled(skill.folderName, false)
+          }
+        } catch (error) {
+          failures.push(error)
+        }
+      }
+      if (!enabled) {
+        try {
+          await this.pruneExternalExports()
+        } catch (error) {
+          failures.push(...(error instanceof AggregateError ? error.errors : [error]))
+        }
+      }
+      if (failures.length)
+        throw new AggregateError(
+          failures,
+          `Failed to sync ${failures.length} external skill exports: ${String(failures[0])}`
+        )
+    })
   }
 
   /**
@@ -957,7 +1343,9 @@ export class SkillService {
     this.reconcileInFlight = this.mutationLock
       .runExclusive(async () => {
         const storageRoot = application.getPath('feature.agents.skills')
-        await this.installer.recoverInterruptedInstalls(storageRoot)
+        if (this.pendingPreparedPluginSyncs === 0) {
+          await this.installer.recoverInterruptedInstalls(storageRoot)
+        }
         try {
           await this.ensureSkillPluginManifest()
         } catch (error) {
@@ -1416,7 +1804,7 @@ export class SkillService {
     try {
       entries = await fs.promises.readdir(root, { withFileTypes: true })
     } catch {
-      return
+      entries = []
     }
 
     for (const entry of entries) {
@@ -1427,6 +1815,13 @@ export class SkillService {
       // This is an app-owned one-way projection. Unknown entries are either stale POSIX symlinks,
       // stale Windows directory copies, or out-of-band writes; none belong in the SDK discovery root.
       await this.unlinkMirror(folderName)
+    }
+    if (application.get('PreferenceService').get('agent.skills.external_export.enabled') === false) {
+      try {
+        await this.pruneExternalExports()
+      } catch (error) {
+        logger.warn('Failed to prune external skill exports', { error })
+      }
     }
   }
 

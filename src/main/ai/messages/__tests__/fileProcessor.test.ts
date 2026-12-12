@@ -1,11 +1,26 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import sharp from 'sharp'
+import type * as SharpModule from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { FileUIPart } from '@shared/data/types/message'
+
+const sharpCalls = vi.hoisted(() => ({ count: 0 }))
+vi.mock('sharp', async (importOriginal) => {
+  const actual = (await importOriginal<typeof SharpModule>()).default
+  // A proxy keeps `sharp.prototype` spies working while counting decoder instances.
+  const counted = new Proxy(actual, {
+    apply: (target, self, args) => {
+      sharpCalls.count++
+      return Reflect.apply(target, self, args)
+    }
+  })
+  return { default: counted }
+})
 
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() }) }
@@ -53,6 +68,23 @@ describe('materializeNativeFilePart — file:// inline', () => {
       filePart({ url: `file://${imgPath}`, mediaType: 'image/png', filename: 'pixel.png' })
     )
     expect(out?.url.startsWith('data:image/png;base64,')).toBe(true)
+  })
+
+  it('sends the oriented primary image as a standalone JPEG when a .jpg contains MPO data', async () => {
+    const mpo = await fs.readFile(new URL('./fixtures/two-images.mpo', import.meta.url))
+    const mislabeled = path.join(tmpDir, 'photo.jpg')
+    await fs.writeFile(mislabeled, mpo)
+
+    const part = await materializeNativeFilePart(
+      filePart({ url: pathToFileURL(mislabeled).href, mediaType: 'image/jpeg', filename: 'photo.jpg' })
+    )
+
+    expect(part?.mediaType).toBe('image/jpeg')
+    expect(part?.url).toMatch(/^data:image\/jpeg;base64,/)
+    const bytes = Buffer.from(part!.url.split(',')[1], 'base64')
+    expect(bytes.includes('MPF\0')).toBe(false)
+    expect(await sharp(bytes).metadata()).toMatchObject({ format: 'jpeg', width: 48, height: 120 })
+    expect(await fs.readFile(mislabeled)).toEqual(mpo)
   })
 
   it('normalizes a bare-extension mediaType (.png) from the on-disk file', async () => {
@@ -158,6 +190,7 @@ describe('attachment image padding', () => {
   ])('pads %i×%i without changing its pixels', async (width, height, outWidth, outHeight, left, top) => {
     const bytes = await input(width, height)
     const part = partFor(bytes)
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const snapshot = structuredClone(part)
     const result = await materializeNativeFilePart(part)
     const output = Buffer.from(result!.url.split(',')[1], 'base64')
@@ -258,5 +291,29 @@ describe('attachment image padding', () => {
     } finally {
       await fs.rm(directory, { recursive: true, force: true })
     }
+  })
+})
+
+describe('materializeNativeFilePart — repeated history images', () => {
+  it('decodes each image once and repeats the same valid, padded and rejected decisions', async () => {
+    const image = (edge: number) =>
+      sharp({ create: { width: edge, height: edge, channels: 3, background: '#808080' } })
+        .png()
+        .toBuffer()
+    const parts = [...(await Promise.all([image(3), image(48)])).map((bytes) => bytes.toString('base64')), 'AAAB'].map(
+      (payload) => filePart({ url: `data:image/png;base64,${payload}`, mediaType: 'image/png' })
+    )
+    const first = await Promise.all(parts.map((part) => materializeNativeFilePart(part)))
+    const decodes = sharpCalls.count
+    const again = await Promise.all(parts.map((part) => materializeNativeFilePart({ ...part })))
+
+    expect(sharpCalls.count).toBe(decodes)
+    expect(again).toEqual(first)
+    expect(await sharp(Buffer.from(first[0]!.url.split(',')[1], 'base64')).metadata()).toMatchObject({
+      width: 15,
+      height: 15
+    })
+    expect(first[1]).toEqual(parts[1])
+    expect(first[2]).toBeNull()
   })
 })

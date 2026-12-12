@@ -1,5 +1,9 @@
+import crypto from 'node:crypto'
+
 import {
   isInputRequiredResult,
+  SdkError,
+  SdkErrorCode,
   SdkHttpError,
   SseError,
   UnauthorizedError,
@@ -18,13 +22,13 @@ import {
   ElicitResultSchema
 } from '@modelcontextprotocol/core'
 import { app } from 'electron'
-import { nanoid } from 'nanoid'
 import { v4 as uuidv4 } from 'uuid'
 import * as z from 'zod'
 
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { logAiFailure } from '@main/ai/errorReporting'
 import { createBuiltinMcpEndpoint, resolveBuiltinExternalMcpServer } from '@main/ai/mcp/servers/factory'
 import { TraceMethod, withSpanFunc } from '@main/ai/observability'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -36,8 +40,11 @@ import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { McpPrompt, McpResource, McpServerLogEntry } from '@shared/types/mcp'
+import type { McpAppReference } from '@shared/types/mcpApp'
+import type { McpSkillEntry } from '@shared/types/mcpSkills'
 import type { BuiltinMcpServerName } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
@@ -47,8 +54,10 @@ import { createInProcessMcpConnection } from './connections/InProcessMcpConnecti
 import type { McpConnection, McpConnectionEvents, McpInteractionContext } from './connections/McpConnection'
 import type { McpForwardMethod, McpForwardOptions, McpForwardResult } from './connections/McpConnection'
 import type { McpResourceObservationState } from './connections/McpConnection'
+import { classifyMcpFailure, McpConfigurationError } from './failureFacts'
 import { isMcpCancellation } from './mcpAbort'
-import type { McpPackageService } from './McpPackageService'
+import { getMcpAppResourceUri, isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
+import { mcpPackageService } from './McpPackageService'
 import { resolveMcpRequestOptions } from './mcpRequestOptions'
 import { mcpTransportKind } from './mcpTransportKind'
 import { McpOAuthCoordinator } from './oauth/McpOAuthCoordinator'
@@ -60,6 +69,8 @@ type CallToolArgs = {
   serverId: string
   name: string
   args: unknown
+  audience?: McpToolAudience
+  onAppResult?: (reference: McpAppReference) => void
   callId?: string
   /** Caller-isolation key (for example, topicId). */
   scope?: string
@@ -105,7 +116,6 @@ const InteractionElicitRequestSchema = ElicitRequestSchema.extend({
   params: z.union([ElicitRequestFormParamsSchema, ElicitRequestURLParamsSchema.partial({ elicitationId: true })])
 })
 
-const NonEmptyStringSchema = z.string().min(1)
 export const McpCallToolPayloadSchema = z.object({
   serverId: z.string().min(1),
   name: z.string().min(1),
@@ -116,7 +126,6 @@ export const McpGetResourcePayloadSchema = z.object({
   serverId: z.string().min(1),
   uri: z.string().min(1)
 })
-export const McpStringArgSchema = NonEmptyStringSchema
 
 const logger = loggerService.withContext('McpRuntimeService')
 const mcpStatusCacheKey = (serverId: string): SharedCacheKey => `mcp.status.${serverId}`
@@ -223,7 +232,7 @@ async function clampToolResultImages(
 
 @Injectable('McpRuntimeService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['WindowManager', 'McpPackageService', 'BrowserSessionService'])
+@DependsOn(['WindowManager', 'BrowserSessionService'])
 export class McpRuntimeService extends BaseService {
   private connections = new Map<string, McpConnection>()
   private pendingConnections = new Map<string, Promise<McpConnection>>()
@@ -233,6 +242,8 @@ export class McpRuntimeService extends BaseService {
   private pendingProbes = new Map<string, Promise<McpConnection | undefined>>()
   // Keyed by server key, so a config change starts fresh; restart/stop/remove clear it.
   private connectFailures = new Map<string, ConnectFailure>()
+  // An explicit auto entry records an attempted fallback that has yet to succeed.
+  private readonly connectionVersionModes = new Map<string, 'auto' | 'legacy'>()
   private removedServerIds = new Set<string>()
   private pendingRemovals = new Map<string, Promise<void>>()
   private activeToolCalls = new Map<string, Set<ActiveToolCall>>()
@@ -249,12 +260,27 @@ export class McpRuntimeService extends BaseService {
   private readonly _onResourceUpdated = new Emitter<{ serverId: string; uri: string }>()
   readonly onResourceUpdated = this._onResourceUpdated.event
   private readonly resourceObservers = new Map<string, () => Promise<void>>()
-  private get mcpPackageService(): McpPackageService {
-    return application.get('McpPackageService')
-  }
 
   protected async onInit(): Promise<void> {
     this.stopping = false
+    this.registerDisposable(
+      mcpServerService.onChanged((serverId) => {
+        const server = mcpServerService.findByIdOrName(serverId)
+        const keys = [
+          ...this.connections.keys(),
+          ...this.pendingConnections.keys(),
+          ...this.connectionVersionModes.keys()
+        ]
+        if (
+          server?.isActive &&
+          !keys.some((key) => this.isServerKeyForId(key, serverId) && key !== this.getServerKey(server))
+        )
+          return
+        void this.closeConnectionsForServer(serverId).catch((error) => {
+          logger.warn('Failed to close changed MCP server connection', { serverId, error })
+        })
+      })
+    )
   }
 
   protected async onStop(): Promise<void> {
@@ -272,8 +298,10 @@ export class McpRuntimeService extends BaseService {
     this.pendingConnectionControllers.clear()
     this.pendingProbes.clear()
     this.connectFailures.clear()
+    this.connectionVersionModes.clear()
     this.connections.clear()
     this.serverLogs.clear()
+    mcpPackageService.cleanup()
   }
 
   protected async onDestroy(): Promise<void> {
@@ -305,14 +333,26 @@ export class McpRuntimeService extends BaseService {
   }
 
   public getServerKey(server: McpServer): string {
+    const fingerprint = crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          type: server.type,
+          baseUrl: server.baseUrl,
+          command: server.command,
+          args: Array.isArray(server.args) ? server.args : [],
+          registryUrl: server.registryUrl,
+          dxtPath: server.dxtPath,
+          cwd: server.cwd || server.dxtPath,
+          env: server.env,
+          headers: server.headers
+        })
+      )
+      .digest('hex')
+
     return JSON.stringify({
-      baseUrl: server.baseUrl,
-      command: server.command,
-      args: Array.isArray(server.args) ? server.args : [],
-      registryUrl: server.registryUrl,
-      env: server.env,
-      headers: server.headers,
-      id: server.id
+      id: server.id,
+      fingerprint
     })
   }
 
@@ -341,19 +381,19 @@ export class McpRuntimeService extends BaseService {
       toolsChanged: (error, tools) => {
         if (!current()) return
         if (error) {
-          getServerLogger(server).warn('Failed to refresh changed tools', { error })
+          this.logFailure(server, 'mcp.tools.refresh', error)
           return
         }
         if (tools) this._onToolListChanged.fire({ serverId: server.id, tools })
       },
       promptsChanged: (error) => {
         if (!current()) return
-        if (error) getServerLogger(server).warn('Failed to refresh changed prompts', { error })
+        if (error) this.logFailure(server, 'mcp.prompts.refresh', error)
         else this._onCatalogChanged.fire({ serverId: server.id, kind: 'prompts' })
       },
       resourcesChanged: (error) => {
         if (!current()) return
-        if (error) getServerLogger(server).warn('Failed to refresh changed resources', { error })
+        if (error) this.logFailure(server, 'mcp.resources.refresh', error)
         else this._onCatalogChanged.fire({ serverId: server.id, kind: 'resources' })
       },
       resourceUpdated: (uri) => {
@@ -376,11 +416,14 @@ export class McpRuntimeService extends BaseService {
   private async createConnection(
     server: McpServer,
     requestContext?: McpInteractionContext | null,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    legacyCandidateGeneration?: symbol
   ): Promise<McpConnection> {
     const connectTimeoutMs = Math.max((server.timeout ?? 0) * 1000, MCP_CONNECT_TIMEOUT_FLOOR_MS)
-    const generation = Symbol()
-    this.connectionGenerations.set(this.getServerKey(server), generation)
+    const serverKey = this.getServerKey(server)
+    const generation = legacyCandidateGeneration ?? Symbol()
+    // Keep the current connection's events active while the candidate is being verified.
+    if (!legacyCandidateGeneration) this.connectionGenerations.set(serverKey, generation)
     const events = this.connectionEvents(server, generation)
 
     if (mcpTransportKind(server) === 'inMemory') {
@@ -406,6 +449,7 @@ export class McpRuntimeService extends BaseService {
       appVersion: app.getVersion(),
       events,
       connectTimeoutMs,
+      versionMode: legacyCandidateGeneration ? 'legacy' : (this.connectionVersionModes.get(serverKey) ?? 'auto'),
       log: {
         info: (message, data) => getServerLogger(server).info(message, { data }),
         warn: (message, data) => getServerLogger(server).warn(message, { data }),
@@ -421,6 +465,37 @@ export class McpRuntimeService extends BaseService {
     })
   }
 
+  private logFailure(server: McpServer, operation: string, error: unknown, signal?: AbortSignal): void {
+    const failure = classifyMcpFailure(
+      error,
+      mcpTransportKind(server) !== 'inMemory',
+      signal ? isMcpCancellation(error, signal) : false
+    )
+    logAiFailure(
+      getServerLogger(server),
+      failure.outcome === 'cancelled' ? 'MCP operation cancelled' : 'MCP operation failed',
+      error,
+      operation,
+      failure,
+      {},
+      failure.outcome === 'cancelled' ? 'debug' : 'error'
+    )
+  }
+
+  private async runRequest<T>(
+    server: McpServer,
+    operation: string,
+    run: () => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    try {
+      return await run()
+    } catch (error) {
+      this.logFailure(server, operation, error, signal)
+      throw error
+    }
+  }
+
   private async getOrCreateConnection(
     server: McpServer,
     requestContext?: McpInteractionContext | null,
@@ -431,7 +506,7 @@ export class McpRuntimeService extends BaseService {
     if (this.removedServerIds.has(server.id)) throw new Error(`MCP server ${server.name} has been removed`)
     if (!server.isActive) {
       this.setServerStatus(server.id, 'disabled')
-      throw new Error(`MCP server ${server.name} is disabled`)
+      throw new McpConfigurationError(`MCP server ${server.name} is disabled`)
     }
 
     const serverKey = this.getServerKey(server)
@@ -496,6 +571,7 @@ export class McpRuntimeService extends BaseService {
         if (!cancelled && !this.stopping && !this.removedServerIds.has(server.id)) {
           this.recordConnectionFailure(server, error, interactive)
         }
+        this.logFailure(server, 'mcp.connect', error, controller.signal)
         this.setServerStatus(server.id, 'error', error)
         this.emitServerLog(server, {
           timestamp: Date.now(),
@@ -547,11 +623,11 @@ export class McpRuntimeService extends BaseService {
         await existing.health()
       } catch (error) {
         assertCurrent()
-        getServerLogger(server).warn('Existing MCP connection failed health check', { error })
+        this.logFailure(server, 'mcp.health', error)
         this.recordConnectionFailure(server, error, false)
         this.setServerStatus(server.id, 'error', error)
         await this.closeConnection(serverKey, existing).catch((closeError) => {
-          getServerLogger(server).warn('Failed to close unhealthy MCP connection', { error: closeError })
+          this.logFailure(server, 'mcp.close', closeError)
         })
         throw error
       }
@@ -567,12 +643,104 @@ export class McpRuntimeService extends BaseService {
   }
 
   public async listTools(serverId: string, cacheMode: CacheMode = 'use'): Promise<Tool[]> {
+    return this.listToolsWithContext(serverId, null, cacheMode)
+  }
+
+  private async tryLegacyTools(
+    server: McpServer,
+    connection: McpConnection,
+    requestContext: McpInteractionContext | null,
+    cacheMode: CacheMode
+  ): Promise<Tool[] | undefined> {
+    const serverKey = this.getServerKey(server)
+    if (this.stopping || this.connections.get(serverKey) !== connection || !this.connectionGenerations.has(serverKey))
+      return undefined
+    const pending = this.pendingConnections.get(serverKey)
+    if (pending) {
+      const replacement = await pending.catch(() => undefined)
+      if (replacement && replacement !== connection && this.connections.get(serverKey) === replacement) {
+        const tools = await replacement.listTools(cacheMode)
+        if (this.connections.get(serverKey) === replacement) return tools
+      }
+      return undefined
+    }
+    if (this.connectionVersionModes.has(serverKey)) return undefined
+    this.connectionVersionModes.set(serverKey, 'auto')
+
+    const controller = new AbortController()
+    const generation = Symbol()
+    this.pendingConnectionControllers.set(serverKey, controller)
+    let tools: Tool[] | undefined
+    const fallback = (async () => {
+      let candidate: McpConnection | undefined
+      try {
+        candidate = await this.createConnection(server, requestContext, controller.signal, generation)
+        controller.signal.throwIfAborted()
+        if (!candidate.serverCapabilities?.tools) throw new Error('Legacy MCP server does not advertise tools')
+        const listed = await candidate.listTools(cacheMode, controller.signal)
+        controller.signal.throwIfAborted()
+        if (this.connections.get(serverKey) !== connection) {
+          throw new DOMException('MCP connection replaced', 'AbortError')
+        }
+        tools = listed
+      } catch (error) {
+        await candidate?.close().catch((closeError) => this.logFailure(server, 'mcp.close', closeError))
+        controller.signal.throwIfAborted()
+        if (this.connections.get(serverKey) !== connection) throw error
+        getServerLogger(server).warn('Legacy MCP tool listing fallback failed', { error })
+        return connection
+      }
+
+      this.connectionGenerations.set(serverKey, generation)
+      this.connectionVersionModes.set(serverKey, 'legacy')
+      this.connections.set(serverKey, candidate)
+      this.pendingProbes.delete(serverKey)
+      this.setServerStatus(server.id, 'connected')
+      await connection.close().catch((error) => this.logFailure(server, 'mcp.close', error))
+      controller.signal.throwIfAborted()
+      return candidate
+    })().finally(() => {
+      if (this.pendingConnections.get(serverKey) === fallback) this.pendingConnections.delete(serverKey)
+      if (this.pendingConnectionControllers.get(serverKey) === controller) {
+        this.pendingConnectionControllers.delete(serverKey)
+      }
+    })
+    this.pendingConnections.set(serverKey, fallback)
+
+    const current = await fallback.catch(() => undefined)
+    return !controller.signal.aborted && this.connections.get(serverKey) === current ? tools : undefined
+  }
+
+  /** Same as `listTools`, but the caller can open the OAuth sign-in browser window. */
+  public async listToolsWithContext(
+    serverId: string,
+    requestContext: McpInteractionContext | null,
+    cacheMode: CacheMode = 'use'
+  ): Promise<Tool[]> {
     const server = this.getServerById(serverId)
-    const connection = await this.getOrCreateConnection(server, null)
-    const tools = await connection.listTools(cacheMode)
-    if (this.connections.get(this.getServerKey(server)) !== connection)
-      throw new DOMException('MCP connection replaced', 'AbortError')
-    return tools
+    return this.runRequest(server, 'mcp.tools.list', async () => {
+      const serverKey = this.getServerKey(server)
+      const connection = await this.getOrCreateConnection(server, requestContext)
+      let tools: Tool[]
+      try {
+        tools = await connection.listTools(cacheMode)
+      } catch (error) {
+        if (
+          SdkError.isInstance(error) &&
+          error.code === SdkErrorCode.InvalidResult &&
+          mcpTransportKind(server) !== 'inMemory' &&
+          this.connections.get(serverKey) === connection &&
+          connection.era === 'modern'
+        ) {
+          const fallbackTools = await this.tryLegacyTools(server, connection, requestContext, cacheMode)
+          if (fallbackTools) return fallbackTools
+        }
+        throw error
+      }
+      if (this.connections.get(serverKey) !== connection)
+        throw new DOMException('MCP connection replaced', 'AbortError')
+      return tools
+    })
   }
 
   public async observeResource(serverId: string, uri: string, onState: (state: McpResourceObservationState) => void) {
@@ -697,6 +865,8 @@ export class McpRuntimeService extends BaseService {
     server,
     name,
     args,
+    audience,
+    onAppResult,
     callId,
     scope,
     signal,
@@ -723,13 +893,13 @@ export class McpRuntimeService extends BaseService {
             try {
               normalizedArgs = JSON.parse(normalizedArgs)
             } catch (error) {
-              throw new Error(`Invalid JSON tool arguments for ${name}: ${(error as Error).message}`)
+              throw new McpConfigurationError(`Invalid JSON tool arguments for ${name}: ${(error as Error).message}`)
             }
           }
         }
 
         if (isMcpToolDisabledBySource(this.getLatestSourcePolicy(server), { name })) {
-          throw new Error(`MCP tool is disabled: ${name}`)
+          throw new McpConfigurationError(`MCP tool is disabled: ${name}`)
         }
 
         getServerLogger(server, { tool: name, callId: toolCallId }).debug('Calling tool', {
@@ -737,6 +907,15 @@ export class McpRuntimeService extends BaseService {
         })
         const host = this.resolveInteractionContext(server.id, { ...interactionContext, requestId: toolCallId })
         const connection = await this.getOrCreateConnection(server, host ?? null, effectiveSignal)
+        let appResourceUri: string | undefined
+        if (audience) {
+          const definition = (await connection.listTools('use', effectiveSignal)).find((tool) => tool.name === name)
+          if (!definition || !isMcpToolVisibleTo(definition, audience)) {
+            throw new McpConfigurationError(`MCP tool is unavailable to the ${audience}: ${name}`)
+          }
+          if (onAppResult) appResourceUri = getMcpAppResourceUri(definition)
+          effectiveSignal.throwIfAborted()
+        }
         const policy = resolveMcpRequestOptions(server)
         const response = await connection.callTool(name, normalizedArgs, {
           signal: effectiveSignal,
@@ -757,14 +936,24 @@ export class McpRuntimeService extends BaseService {
             }
           }
         })
-        if (response.isError) return response
+        if (response.isError) {
+          getServerLogger(server).warn('MCP tool returned an error', {
+            operation: 'mcp.tools.call',
+            failure: { source: 'tool', kind: 'expected', reason: 'tool_result_error', outcome: 'failed' }
+          })
+          return response
+        }
+        if (appResourceUri) {
+          onAppResult?.({
+            serverId: server.id,
+            toolName: name,
+            serverKey: this.getServerKey(server),
+            resourceUri: appResourceUri
+          })
+        }
         return clampToolResultImages(response, getServerLogger(server, { tool: name, callId: toolCallId }))
       } catch (error) {
-        if (isMcpCancellation(error, effectiveSignal)) {
-          getServerLogger(server, { tool: name, callId: toolCallId }).debug('Tool call aborted')
-        } else {
-          getServerLogger(server, { tool: name, callId: toolCallId }).error('Error calling tool', error as Error)
-        }
+        this.logFailure(server, 'mcp.tools.call', error, effectiveSignal)
         throw error
       } finally {
         const registered = this.activeToolCalls.get(registrationKey)
@@ -798,24 +987,30 @@ export class McpRuntimeService extends BaseService {
       method === 'tools/call' &&
       isMcpToolDisabledBySource(this.getLatestSourcePolicy(server), { name: String(params.name) })
     ) {
-      throw new Error(`MCP tool is disabled: ${String(params.name)}`)
+      const error = new McpConfigurationError(`MCP tool is disabled: ${String(params.name)}`)
+      this.logFailure(server, 'mcp.forward', error)
+      throw error
     }
     const policy = resolveMcpRequestOptions(server)
-    const result = await (
-      await this.getOrCreateConnection(server, null, options.signal)
-    ).forwardRequest(method, params, {
-      ...options,
-      toolDefinition:
-        method === 'tools/call'
-          ? application
-              .get('McpCatalogService')
-              .listTools(server.id, { includeDisabled: true })
-              .find((tool) => tool.name === params.name)
-          : undefined,
-      timeoutMs: policy.timeout,
-      resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
-      maxTotalTimeoutMs: policy.maxTotalTimeout
-    })
+    const result = await this.runRequest(
+      server,
+      'mcp.forward',
+      async () =>
+        (await this.getOrCreateConnection(server, null, options.signal)).forwardRequest(method, params, {
+          ...options,
+          toolDefinition:
+            method === 'tools/call'
+              ? application
+                  .get('McpCatalogService')
+                  .listTools(server.id, { includeDisabled: true })
+                  .find((tool) => tool.name === params.name)
+              : undefined,
+          timeoutMs: policy.timeout,
+          resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
+          maxTotalTimeoutMs: policy.maxTotalTimeout
+        }),
+      options.signal
+    )
     if (method === 'tools/call' && !isInputRequiredResult(result) && 'content' in result) {
       return clampToolResultImages(result as CallToolResult, getServerLogger(server))
     }
@@ -828,12 +1023,12 @@ export class McpRuntimeService extends BaseService {
       const prompts = await (await this.getOrCreateConnection(server, null)).listPrompts(cacheMode)
       return prompts.map((prompt) => ({
         ...prompt,
-        id: `p${nanoid()}`,
+        id: `p${crypto.randomUUID()}`,
         serverId: server.id,
         serverName: server.name
       }))
     } catch (error) {
-      getServerLogger(server).error('Failed to list prompts', error as Error)
+      this.logFailure(server, 'mcp.prompts.list', error)
       return []
     }
   }
@@ -855,18 +1050,66 @@ export class McpRuntimeService extends BaseService {
     const server = this.getServerById(serverId)
     const policy = resolveMcpRequestOptions(server)
     const host = this.resolveInteractionContext(server.id, interactionContext)
-    return (await this.getOrCreateConnection(server, host ?? null, signal)).getPrompt(name, args, {
-      signal: signal ?? new AbortController().signal,
-      timeoutMs: policy.timeout,
-      resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
-      maxTotalTimeoutMs: policy.maxTotalTimeout,
-      interactionContext: host
-    })
+    return this.runRequest(
+      server,
+      'mcp.prompts.get',
+      async () =>
+        (await this.getOrCreateConnection(server, host ?? null, signal)).getPrompt(name, args, {
+          signal: signal ?? new AbortController().signal,
+          timeoutMs: policy.timeout,
+          resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
+          maxTotalTimeoutMs: policy.maxTotalTimeout,
+          interactionContext: host
+        }),
+      signal
+    )
+  }
+
+  private async withSkillConnection<T>(
+    serverId: string,
+    signal: AbortSignal | undefined,
+    run: (connection: McpConnection, signal: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    const server = this.getServerById(serverId)
+    if (!server.isActive) throw new Error('MCP server is disabled')
+    const key = this.getServerKey(server)
+    const connection = await this.getOrCreateConnection(server, null, signal)
+    const requestSignal = signal ?? new AbortController().signal
+    requestSignal.throwIfAborted()
+    const result = await run(connection, requestSignal)
+    requestSignal.throwIfAborted()
+    const current = this.getServerById(serverId)
+    if (!current.isActive || this.getServerKey(current) !== key || this.connections.get(key) !== connection)
+      throw new Error('MCP skill request was invalidated')
+    return result
+  }
+
+  public async listSkills(serverId: string, signal?: AbortSignal): Promise<McpSkillEntry[]> {
+    const server = this.getServerById(serverId)
+    return this.withSkillConnection(serverId, signal, async (connection, requestSignal) =>
+      (await connection.listSkills({ signal: requestSignal, timeoutMs: resolveMcpRequestOptions(server).timeout })).map(
+        (skill) => ({ ...skill, serverId, serverName: server.name })
+      )
+    )
+  }
+
+  public async getSkill(serverId: string, uri: string, signal?: AbortSignal): Promise<McpSkillEntry> {
+    const server = this.getServerById(serverId)
+    return this.withSkillConnection(serverId, signal, async (connection, requestSignal) => ({
+      ...(await connection.getSkill(uri, {
+        signal: requestSignal,
+        timeoutMs: resolveMcpRequestOptions(server).timeout
+      })),
+      serverId,
+      serverName: server.name
+    }))
   }
 
   public async listResourceTemplates(serverId: string, cacheMode: CacheMode = 'use') {
     const server = this.getServerById(serverId)
-    const templates = await (await this.getOrCreateConnection(server, null)).listResourceTemplates(cacheMode)
+    const templates = await this.runRequest(server, 'mcp.resources.templates', async () =>
+      (await this.getOrCreateConnection(server, null)).listResourceTemplates(cacheMode)
+    )
     return templates.map((template) => ({ ...template, serverId: server.id, serverName: server.name }))
   }
 
@@ -880,7 +1123,7 @@ export class McpRuntimeService extends BaseService {
         serverName: server.name
       }))
     } catch (error) {
-      getServerLogger(server).error('Failed to list resources', error as Error)
+      this.logFailure(server, 'mcp.resources.list', error)
       throw error
     }
   }
@@ -902,15 +1145,20 @@ export class McpRuntimeService extends BaseService {
     const server = this.getServerById(serverId)
     const policy = resolveMcpRequestOptions(server)
     const host = this.resolveInteractionContext(server.id, interactionContext)
-    const result = await (
-      await this.getOrCreateConnection(server, host ?? null, signal)
-    ).readResource(uri, cacheMode, {
-      signal: signal ?? new AbortController().signal,
-      timeoutMs: policy.timeout,
-      resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
-      maxTotalTimeoutMs: policy.maxTotalTimeout,
-      interactionContext: host
-    })
+    const requestSignal = signal ?? new AbortController().signal
+    const result = await this.runRequest(
+      server,
+      'mcp.resources.read',
+      async () =>
+        (await this.getOrCreateConnection(server, host ?? null, requestSignal)).readResource(uri, cacheMode, {
+          signal: requestSignal,
+          timeoutMs: policy.timeout,
+          resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
+          maxTotalTimeoutMs: policy.maxTotalTimeout,
+          interactionContext: host
+        }),
+      requestSignal
+    )
     return {
       contents: result.contents.map((content) => ({
         ...content,
@@ -1173,6 +1421,9 @@ export class McpRuntimeService extends BaseService {
     for (const key of this.connectFailures.keys()) {
       if (this.isServerKeyForId(key, serverId)) this.connectFailures.delete(key)
     }
+    for (const key of this.connectionVersionModes.keys()) {
+      if (this.isServerKeyForId(key, serverId)) this.connectionVersionModes.delete(key)
+    }
     const pendingKeys = [...this.pendingConnections.keys()].filter((key) => this.isServerKeyForId(key, serverId))
     for (const key of pendingKeys) {
       this.connectionGenerations.delete(key)
@@ -1182,7 +1433,7 @@ export class McpRuntimeService extends BaseService {
       const pending = this.pendingConnections.get(key)
       return pending ? [pending.catch(() => undefined)] : []
     })
-    await Promise.all(pendingConnections)
+    if (pendingConnections.length) await Promise.all(pendingConnections)
     const keys = new Set([...this.connections.keys(), ...this.pendingConnectionClosures.keys()])
     await Promise.all(
       [...keys].filter((key) => this.isServerKeyForId(key, serverId)).map((key) => this.closeConnection(key))
@@ -1204,15 +1455,24 @@ export class McpRuntimeService extends BaseService {
       await this.getOrCreateConnection(server)
       await application.get('McpCatalogService').refreshTools(server.id)
     } catch (error) {
+      this.logFailure(server, 'mcp.restart', error)
       this.setServerStatus(server.id, 'error', error)
       throw error
     }
   }
 
-  public async removeServer(serverId: string): Promise<void> {
+  public async removeServer(serverId: string, options?: { readonly allowPluginManaged?: boolean }): Promise<void> {
+    const server = this.getServerById(serverId)
+    if (server.sourcePluginId && !options?.allowPluginManaged) {
+      throw new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        `MCP server "${server.name}" is managed by plugin "${server.sourcePluginId}" and must be removed by uninstalling the plugin`
+      )
+    }
+
     const inFlight = this.pendingRemovals.get(serverId)
     if (inFlight) return inFlight
-    const removal = this.doRemoveServer(serverId).finally(() => this.pendingRemovals.delete(serverId))
+    const removal = this.doRemoveServer(serverId, options).finally(() => this.pendingRemovals.delete(serverId))
     this.pendingRemovals.set(serverId, removal)
     return removal
   }
@@ -1229,8 +1489,28 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
-  private async doRemoveServer(serverId: string): Promise<void> {
+  /**
+   * Clean up connections, caches, and OAuth/DXT state for a server whose
+   * database row has already been deleted inside an enclosing transaction.
+   */
+  public async cleanupRemovedServer(server: McpServer): Promise<void> {
+    this.removedServerIds.add(server.id)
+    try {
+      await this.closeConnectionsForServer(server.id)
+    } finally {
+      await this.cleanupPostRemovalCaches(server, true)
+    }
+    await this.cleanupServerExternalState(server)
+  }
+
+  private async doRemoveServer(serverId: string, options?: { readonly allowPluginManaged?: boolean }): Promise<void> {
     const server = this.getServerById(serverId)
+    if (server.sourcePluginId && !options?.allowPluginManaged) {
+      throw new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        `MCP server "${server.name}" is managed by plugin "${server.sourcePluginId}" and must be removed by uninstalling the plugin`
+      )
+    }
     this.removedServerIds.add(serverId)
     let rowDeleted = false
     try {
@@ -1241,19 +1521,27 @@ export class McpRuntimeService extends BaseService {
       if (this.serverRowMayExist(serverId)) this.removedServerIds.delete(serverId)
       throw error
     } finally {
-      try {
-        application.get('McpCatalogService').clearSharedToolsCache(server.id)
-      } catch (error) {
-        getServerLogger(server).error('Post-removal tools cache cleanup failed', error as Error)
-      }
-      try {
-        if (rowDeleted) application.get('CacheService').deleteShared(mcpStatusCacheKey(server.id))
-        else this.setServerStatus(server.id, 'disabled')
-      } catch (error) {
-        getServerLogger(server).error('Post-removal status cleanup failed', error as Error)
-      }
+      await this.cleanupPostRemovalCaches(server, rowDeleted)
     }
 
+    await this.cleanupServerExternalState(server)
+  }
+
+  private async cleanupPostRemovalCaches(server: McpServer, rowDeleted: boolean): Promise<void> {
+    try {
+      application.get('McpCatalogService').clearSharedToolsCache(server.id)
+    } catch (error) {
+      getServerLogger(server).error('Post-removal tools cache cleanup failed', error as Error)
+    }
+    try {
+      if (rowDeleted) application.get('CacheService').deleteShared(mcpStatusCacheKey(server.id))
+      else this.setServerStatus(server.id, 'disabled')
+    } catch (error) {
+      getServerLogger(server).error('Post-removal status cleanup failed', error as Error)
+    }
+  }
+
+  private async cleanupServerExternalState(server: McpServer): Promise<void> {
     if (server.baseUrl) {
       try {
         const { items } = mcpServerService.list({})
@@ -1265,6 +1553,24 @@ export class McpRuntimeService extends BaseService {
       }
     }
 
-    if (server.dxtPath) this.mcpPackageService.cleanupPackageServer(server.name)
+    if (server.dxtPath) {
+      try {
+        const targetDir = mcpPackageService.resolveCleanupDir(server.name, server.dxtPath)
+        if (targetDir) {
+          const targetKey = mcpPackageService.normalizePackageDirKey(targetDir)
+          const { items } = mcpServerService.list({})
+          const stillReferenced = items.some((item) => {
+            if (item.id === server.id) return false
+            const itemDir = mcpPackageService.resolveCleanupDir(item.name, item.dxtPath)
+            return itemDir !== null && mcpPackageService.normalizePackageDirKey(itemDir) === targetKey
+          })
+          if (!stillReferenced) {
+            mcpPackageService.cleanupPackageServer(server.name, server.dxtPath)
+          }
+        }
+      } catch (error) {
+        getServerLogger(server).error('Failed to clean package server directory', error as Error)
+      }
+    }
   }
 }

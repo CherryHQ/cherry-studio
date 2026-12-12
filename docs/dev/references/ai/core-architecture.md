@@ -65,9 +65,9 @@ Model requests: existing provider registry / gateway / AI SDK paths remain uncha
    owns tool execution and continuation; SDK message rules, provider adapters,
    middleware, tracing, and usage capture remain shared.
 8. The returned `AiStreamSource` selects one consumer. `chunks` uses `pipeStreamLoop`
-   and `readUIMessageStream`; `messages` uses `pipeMessageStream` to forward authoritative
-   bodies already composed with host display state. Listeners receive `onMessage` snapshots, and
-   persistence uses that same final view. Pi, Pi Durable, and Claude select
+   and `readUIMessageStream`; `messages` uses `pipeMessageStream` to relay changes accepted
+   by the Agent owner. Message readers and terminal persistence can materialize a view of its
+   current parts. Pi Durable and Claude select
    `messages`; Chat retains its chunk source.
 9. On terminal (`done` / `error` / `aborted` / `awaiting-approval`):
    - `PersistenceListener` writes the final assistant message.
@@ -99,7 +99,7 @@ overlay-vs-persist conditional write.
 | Subsystem | Reference |
 |---|---|
 | Active-stream registry, listeners, persistence backends, reconnect, abort, grace-period eviction | [Stream Manager](./stream-manager.md) |
-| Agent-session host plus Claude Code and Pi runtime drivers | [Agent Session Runtime](./agent-session-runtime.md) |
+| Agent-session host plus Claude Code and Pi Durable runtime drivers | [Agent Session Runtime](./agent-session-runtime.md) |
 | `Agent.stream` single-pass loop, hooks model, error/abort | [Agent Loop](./agent-loop.md) |
 | `buildAgentParams`, `RequestFeature` composition, `INTERNAL_FEATURES` order | [Params Pipeline](./params-pipeline.md) |
 | Tool registry, MCP sync, meta-tools (`tool_search` / `tool_inspect` / `tool_invoke` / `tool_exec`), defer exposition | [Tool Registry](./tool-registry.md) |
@@ -133,7 +133,7 @@ overlay-vs-persist conditional write.
 ```
 src/main/ai/
 ├── AiService.ts                  ← provider operations, built-in tool init, approval decisions
-├── runtime/                      ← aiSdk plus claudeCode / pi agent-session drivers
+├── runtime/                      ← aiSdk plus claudeCode / piDurable agent-session drivers
 ├── agentSession/                 ← agent-session topic host
 ├── agents/                       ← AgentJobsService, AgentTaskJobHandler, runAgentTask, prompt, heartbeat
 ├── channels/                     ← ChannelManager + IM adapters (discord/feishu/qq/slack/telegram/wechat) + security/
@@ -152,7 +152,8 @@ src/main/ai/
 
 src/main/ipc/handlers/ai.ts        ← IpcApi transport adapters
 src/renderer/services/aiTransport/ ← MessageProjectionService, StreamDispatchService, overlays
-src/renderer/hooks/               ← useChatWithHistory, useToolApprovalBridge, useTopicStreamStatus
+src/renderer/hooks/               ← useChatWithHistory, useTopicStreamStatus
+src/renderer/pages/home/hooks/    ← useToolApprovalBridge
 packages/aiCore/                  ← @cherrystudio/ai-core (Agent + plugins + provider extensions)
 packages/provider-registry/       ← provider catalog, registry-utils (adapterFamily inference)
 ```

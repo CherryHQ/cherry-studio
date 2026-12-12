@@ -1,12 +1,17 @@
+import type * as NodeFsPromises from 'node:fs/promises'
 import type * as NodeModule from 'node:module'
+import type * as NodeOs from 'node:os'
 import path from 'node:path'
 import type * as NodePath from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as LifecycleModule from '@main/core/lifecycle'
+import { LOCAL_CLI_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE } from '@shared/data/presets/codeCliTools'
 
 const mockCreateRequire = vi.hoisted(() => vi.fn())
+const mockBitness = vi.hoisted(() => vi.fn(async (): Promise<32 | 64 | null> => null))
 const { manifestRef, mockExecFileAsync, mockFs, mockFsp, mockPreferenceService, platformMock } = vi.hoisted(() => ({
   manifestRef: { value: [] as Array<{ name: string; tool: string; requestedVersion?: string }> },
   platformMock: { isWin: false, isMac: false },
@@ -26,6 +31,9 @@ const { manifestRef, mockExecFileAsync, mockFs, mockFsp, mockPreferenceService, 
   },
   mockFsp: {
     mkdir: vi.fn(async () => {}),
+    mkdtemp: vi.fn<(prefix: string) => Promise<string>>(async () => '/tmp/mise-backup-test'),
+    cp: vi.fn<(src: string, dest: string, options: { recursive: boolean }) => Promise<void>>(async () => {}),
+    rm: vi.fn<(file: string, options: { recursive: boolean; force: boolean }) => Promise<void>>(async () => {}),
     copyFile: vi.fn(async () => {}),
     chmod: vi.fn(async () => {}),
     writeFile: vi.fn(async () => {}),
@@ -81,18 +89,20 @@ vi.mock('node:fs', () => ({ default: mockFs }))
 
 vi.mock('node:fs/promises', () => ({ default: mockFsp }))
 
+vi.mock('@main/services/binaryManager/windowsExecutable', () => ({
+  readWindowsExecutableBitness: mockBitness
+}))
+
 vi.mock('node:os', () => ({
   default: { tmpdir: () => '/tmp' }
 }))
 
 vi.mock('node:child_process', () => ({
-  execFile: vi.fn(),
-  execFileSync: vi.fn(() => {
-    throw new Error('not found')
-  })
+  execFile: vi.fn()
 }))
 
 vi.mock('electron', () => ({
+  app: { getLocale: () => 'en-US' },
   BrowserWindow: { getAllWindows: vi.fn(() => []) }
 }))
 
@@ -101,11 +111,13 @@ vi.mock('@main/services/RegionService', () => ({
 }))
 
 vi.mock('@main/utils/shellEnv', () => ({
+  getInteractiveShellEnv: vi.fn(async () => ({ PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) })),
   getRawShellEnv: vi.fn(async () => ({ PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) })),
   refreshShellEnv: vi.fn(async () => ({ PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) }))
 }))
 
 vi.mock('@main/utils/commandResolver', () => ({
+  findAllCommandsInEnv: vi.fn(async () => []),
   findCommandInShellEnv: vi.fn(async () => null),
   findExecutable: vi.fn(() => null),
   findMiseExecutable: vi.fn(async () => null)
@@ -118,10 +130,12 @@ vi.mock('node:util', async (importOriginal) => {
 
 const { BinaryManager, validateBinaryToolDefinition } = await import('../BinaryManager')
 const { application } = await import('@application')
-const { findCommandInShellEnv, findExecutable, findMiseExecutable } = await import('@main/utils/commandResolver')
+const { findAllCommandsInEnv, findCommandInShellEnv, findExecutable, findMiseExecutable } =
+  await import('@main/utils/commandResolver')
 const { regionService } = await import('@main/services/RegionService')
-const { getRawShellEnv, refreshShellEnv } = await import('@main/utils/shellEnv')
+const { getInteractiveShellEnv, getRawShellEnv, refreshShellEnv } = await import('@main/utils/shellEnv')
 const { MockMainCacheServiceUtils } = await import('@test-mocks/main/CacheService')
+const { mockMainLoggerService } = await import('@test-mocks/MainLoggerService')
 const { getBinaryExecutionEnv, getBinaryIsolatedHomeEnv } = await import('@main/utils/binaryEnv')
 
 const NODE_RUNTIME_BIN = path.join('/mock/mise/installs/node', '22.23.2', 'bin')
@@ -136,6 +150,7 @@ const DEFAULT_INSTALL_PREFERENCES = {
 
 const mockInstallPreferences = (values = DEFAULT_INSTALL_PREFERENCES) => {
   mockPreferenceService.get.mockImplementation((key: string) => {
+    if (key === 'app.language') return 'en-US'
     if (key === 'feature.binary.tools') return manifestRef.value
     if (key === 'feature.binary.install_settings') return values
     return []
@@ -183,6 +198,7 @@ describe('BinaryManager', () => {
     vi.mocked(getRawShellEnv)
       .mockReset()
       .mockResolvedValue({ PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) })
+    vi.mocked(getInteractiveShellEnv).mockReset().mockResolvedValue({ PATH: '/usr/local/bin:/usr/bin' })
     vi.mocked(refreshShellEnv)
       .mockReset()
       .mockResolvedValue({ PATH: ['/usr/local/bin', '/usr/bin'].join(path.delimiter) })
@@ -201,6 +217,43 @@ describe('BinaryManager', () => {
     await (service as any).normalizationPromise
   }
 
+  it('discovers an interactive-only CLI without changing an existing system selection', async () => {
+    vi.mocked(getInteractiveShellEnv).mockResolvedValue({ PATH: '/usr/local/bin:/usr/bin:/fnm/bin' })
+    vi.mocked(findCommandInShellEnv).mockImplementation(async (name, env) => {
+      if (name === 'claude') return env?.PATH?.includes('/fnm/bin') ? '/fnm/bin/claude' : '/usr/local/bin/claude'
+      return env?.PATH?.includes('/fnm/bin') ? '/fnm/bin/codex' : null
+    })
+    const service = new BinaryManager()
+    expect(await (service as any).probeSystem(['claude', 'codex'])).toEqual({
+      claude: '/usr/local/bin/claude',
+      codex: '/fnm/bin/codex'
+    })
+  })
+
+  it('does not turn a failed fallback into absence and keeps already-discoverable tools usable', async () => {
+    vi.mocked(getInteractiveShellEnv).mockRejectedValue(new Error('interactive startup timed out'))
+    vi.mocked(findCommandInShellEnv).mockImplementation(async (name) =>
+      name === 'claude' ? '/usr/local/bin/claude' : null
+    )
+    const service = new BinaryManager()
+    await expect((service as any).probeSystem(['claude', 'codex'])).rejects.toThrow('interactive startup timed out')
+    expect(await (service as any).probeSystem(['claude'])).toEqual({ claude: '/usr/local/bin/claude' })
+  })
+
+  it('preserves verified system and managed tools when interactive discovery fails', async () => {
+    vi.mocked(getInteractiveShellEnv).mockRejectedValue(new Error('interactive startup timed out'))
+    vi.mocked(findCommandInShellEnv).mockImplementation(async (name) =>
+      name === 'claude' ? '/usr/local/bin/claude' : null
+    )
+    const service = new BinaryManager()
+    expect(await (service as any).probeSystem(['claude', 'codex'], new Set(['codex']))).toEqual({
+      claude: '/usr/local/bin/claude'
+    })
+    await expect((service as any).probeSystem(['claude', 'codex', 'qwen'], new Set(['codex']))).rejects.toThrow(
+      'interactive startup timed out'
+    )
+  })
+
   it('uses the bounded asynchronous Windows resolver to find a system mise executable', async () => {
     platformMock.isWin = true
     const misePath = 'D:\\开发工具\\mise\\mise.exe'
@@ -211,6 +264,23 @@ describe('BinaryManager', () => {
     await expect((service as any).findMiseBin()).resolves.toBe(misePath)
     expect(findMiseExecutable).toHaveBeenCalledOnce()
     expect(findExecutable).not.toHaveBeenCalled()
+  })
+
+  it('finds a system mise on PATH when the bundled binary is missing', async () => {
+    const misePath = '/usr/local/bin/mise'
+    vi.mocked(findAllCommandsInEnv).mockImplementation(async (name) => (name === 'mise' ? [misePath] : []))
+
+    const service = new BinaryManager()
+
+    await expect((service as any).findMiseBin()).resolves.toBe(misePath)
+  })
+
+  it('reports no mise when the PATH lookup finds nothing', async () => {
+    vi.mocked(findAllCommandsInEnv).mockResolvedValue([])
+
+    const service = new BinaryManager()
+
+    await expect((service as any).findMiseBin()).resolves.toBeNull()
   })
 
   it('initializes with binary management disabled when the Windows mise lookup fails', async () => {
@@ -831,6 +901,29 @@ describe('BinaryManager', () => {
       expect(snapshots.fd.availability).toEqual({ source: 'system', path: '/usr/local/bin/fd' })
     })
 
+    it('keeps a runnable managed CLI snapshot when interactive discovery fails', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = {}
+      mockFs.existsSync.mockReturnValue(true)
+      vi.mocked(getInteractiveShellEnv).mockRejectedValue(new Error('interactive startup timed out'))
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return { stdout: JSON.stringify({ codex: [{ version: '1.0.0', active: true }] }), stderr: '' }
+        }
+        if (args[0] === 'which') return { stdout: '/mock/mise/installs/codex/1.0.0/bin/codex\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      const snapshots = await service.getToolSnapshots(['codex'])
+      expect(snapshots.codex.availability).toEqual({
+        source: 'mise',
+        path: path.join('/mock/feature.binary.data', 'shims', 'codex'),
+        version: '1.0.0'
+      })
+      expect(snapshots.codex.application).toEqual({ status: 'applied', version: '1.0.0' })
+    })
+
     it('matches a fixed pipx recipe when mise omits its installation options', async () => {
       const service = new BinaryManager()
       ;(service as any).miseBin = '/mock/mise'
@@ -855,6 +948,114 @@ describe('BinaryManager', () => {
         },
         application: { status: 'applied', version: '0.19.0' }
       })
+    })
+
+    it.each([false, true])(
+      'does not mistake application dependencies for a system CLI (system installed: %s)',
+      async (installed) => {
+        const service = new BinaryManager()
+        ;(service as any).miseBin = '/mock/mise'
+        const bundledBin = path.join(application.getPath('app.root'), 'node_modules', '.bin')
+        const systemBin = '/usr/local/bin'
+        vi.mocked(getRawShellEnv).mockResolvedValue({ PATH: [bundledBin, systemBin].join(path.delimiter) })
+        vi.mocked(findCommandInShellEnv).mockImplementation(async (name, env) =>
+          name !== 'pi'
+            ? null
+            : env.PATH.split(path.delimiter).includes(bundledBin)
+              ? path.join(bundledBin, 'pi')
+              : installed && env.PATH.split(path.delimiter).includes(systemBin)
+                ? path.join(systemBin, 'pi')
+                : null
+        )
+        const { pi } = await service.getToolSnapshots(['pi'])
+        expect(pi.availability).toEqual(
+          installed ? { source: 'system', path: path.join(systemBin, 'pi') } : { source: 'none' }
+        )
+      }
+    )
+
+    it('uses the Windows command wrapper for a managed Agent command', async () => {
+      platformMock.isWin = true
+      const name = 'pi'
+      const tool = CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]?.miseTool ?? name
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = {}
+      const shim = path.join('/mock/feature.binary.data', 'shims', name + '.cmd')
+      mockFs.existsSync.mockImplementation((...args: unknown[]) => args[0] === shim)
+      ;(mockFsp.access as any).mockImplementation(async (file: string) => {
+        if (file.endsWith('.exe')) throw new Error('ENOENT')
+      })
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => ({
+        stdout:
+          args[0] === 'ls' ? JSON.stringify({ [tool]: [{ version: '1.0.0', active: true }] }) : '/mock/bin/' + name,
+        stderr: ''
+      }))
+      expect((await service.getToolSnapshots([name]))[name].availability).toMatchObject({ source: 'mise', path: shim })
+    })
+
+    it.each([
+      ...new Set(
+        LOCAL_CLI_AGENT_PRESETS.flatMap((preset) => [
+          preset.executable,
+          ...(preset.aliases ?? []),
+          ...(preset.terminalCli?.executable ? [preset.terminalCli?.executable] : [])
+        ])
+      )
+    ])('requires the actual %s command and discovers a matching system install', async (name) => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = {}
+      const oldHelpers: Record<string, string> = {
+        codex: 'codex-code-mode-host',
+        mcode: 'mcode-tools',
+        hermes: 'hermes-agent',
+        qoderclicn: 'qodercn'
+      }
+      const helper = oldHelpers[name] ?? name + '-helper'
+      const tool = CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]?.miseTool ?? name
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => ({
+        stdout:
+          args[0] === 'ls'
+            ? JSON.stringify({ [tool]: [{ version: '1.0.0', active: true }] })
+            : args[0] === 'bin-paths'
+              ? JSON.stringify([{ name: helper }])
+              : '/mock/bin/' + args[1],
+        stderr: ''
+      }))
+      const shim = path.join('/mock/feature.binary.data', 'shims', name)
+      ;(mockFsp.access as any).mockImplementation(async (file: string) => {
+        if (file === shim) throw new Error('ENOENT')
+      })
+      ;(mockFsp.readdir as any).mockResolvedValue([helper])
+      expect((await service.getToolSnapshots([name]))[name].availability).toEqual({ source: 'none' })
+
+      mockFsp.access.mockResolvedValue(undefined)
+      vi.mocked(findCommandInShellEnv).mockResolvedValue('/usr/local/bin/' + name)
+      expect((await service.getToolSnapshots([name]))[name].availability).toEqual({
+        source: 'system',
+        path: '/usr/local/bin/' + name
+      })
+    })
+
+    it('uses a system CLI over a legacy managed copy while preserving cleanup metadata', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = {}
+      mockFs.existsSync.mockReturnValue(true)
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => ({
+        stdout:
+          args[0] === 'ls'
+            ? JSON.stringify({ codex: [{ version: '1.0.0', active: true }] })
+            : '/mock/mise/installs/codex/1.0.0/bin/codex\n',
+        stderr: ''
+      }))
+      vi.mocked(findCommandInShellEnv).mockImplementation(async (name: string) =>
+        name === 'codex' ? '/usr/local/bin/codex' : null
+      )
+      const { codex } = await service.getToolSnapshots(['codex'])
+      expect(codex.availability).toEqual({ source: 'system', path: '/usr/local/bin/codex' })
+      expect(codex.application).toEqual({ status: 'applied', version: '1.0.0' })
     })
 
     it('matches a non-runtime fixed recipe when mise reports its core-prefixed identity', async () => {
@@ -1407,7 +1608,7 @@ describe('BinaryManager', () => {
       const service = new BinaryManager()
       await (service as any).onInit()
 
-      expect(mockExecFileAsync).not.toHaveBeenCalled()
+      expect(mockExecFileAsync.mock.calls.filter(([command]) => command !== 'which')).toEqual([])
     })
   })
 
@@ -1925,6 +2126,29 @@ describe('BinaryManager', () => {
       expect(latestCall?.[2].env).not.toHaveProperty('MISE_NPM_SHELL_OUT')
     })
 
+    it('queries the Qwen Code 1.x line so the release-only 1.0 preview is found', async () => {
+      const service = makeService()
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({ 'github:QwenLM/qwen-code': [{ version: '1.0.0-preview.1', active: true }] }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') return { stdout: '/mock/mise/shims/qwen\n', stderr: '' }
+        if (args[0] === 'latest') return { stdout: '1.0.0-preview.1\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await expect(service.getLatestVersions(true)).resolves.toMatchObject({ qwen: '1.0.0-preview.1' })
+
+      // The github backend orders releases by creation date, so the query is
+      // pinned to the 1.x line instead of resolving to the newest release.
+      const latestCall = mockExecFileAsync.mock.calls.find((call: any[]) => call[1][0] === 'latest')
+      expect(latestCall?.[1]).toEqual(['latest', '--minimum-release-age', '0s', 'github:QwenLM/qwen-code@1'])
+      expect(latestCall?.[2].env).toMatchObject({ MISE_PRERELEASES: '1' })
+    })
+
     it('includes an applied custom tool under its manifest name', async () => {
       const service = makeService()
       manifestRef.value = [{ name: 'mytool', tool: 'npm:mytool' }]
@@ -2077,7 +2301,6 @@ describe('BinaryManager', () => {
       expect((new BinaryManager() as any).resolveFixedDefinition('mytool')).toBeUndefined()
     })
   })
-
   describe('applyDefinition (extracted install/claim primitive)', () => {
     it('claims a ready runtime at its live version without persisting', async () => {
       const service = new BinaryManager()
@@ -2221,7 +2444,7 @@ describe('BinaryManager', () => {
 
       await expect(
         (service as any).applyDefinition({ name: 'rust', tool: 'core:rust' }, undefined, [])
-      ).rejects.toThrow('not runnable')
+      ).rejects.toThrow('Could not verify that the resolved executable belongs to the active mise installation')
     })
 
     it('rejects when mise reports the installed version but no active entry', async () => {
@@ -2235,7 +2458,7 @@ describe('BinaryManager', () => {
       })
 
       await expect((service as any).applyDefinition({ name: 'fd', tool: 'fd' }, undefined, [])).rejects.toThrow(
-        'not runnable'
+        'mise did not report an active installation'
       )
     })
 
@@ -2251,7 +2474,7 @@ describe('BinaryManager', () => {
       })
 
       await expect((service as any).applyDefinition({ name: 'fd', tool: 'fd' }, undefined, [])).rejects.toThrow(
-        'not runnable'
+        'No executable shim could be resolved to a runnable target'
       )
     })
 
@@ -2271,6 +2494,18 @@ describe('BinaryManager', () => {
 
       expect(mockExecFileAsync.mock.calls.map((call: any[]) => call[1])).toContainEqual(['prune', 'fd'])
     })
+  })
+
+  it('skips download-cache cleanup while a tool mutation holds the lock', async () => {
+    const service = new BinaryManager()
+    const clear = async () => 'download cache cleared'
+    const release = await (service as any).mutationMutex.acquire()
+    try {
+      await expect(service.tryClearDownloadCaches(clear)).resolves.toBeNull()
+    } finally {
+      release()
+    }
+    await expect(service.tryClearDownloadCaches(clear)).resolves.toBe('download cache cleared')
   })
 
   describe('installByName (name-only fixed/custom install)', () => {
@@ -2318,6 +2553,73 @@ describe('BinaryManager', () => {
       expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.binary.tools', expect.anything())
       expect(manifestRef.value).toEqual([])
     })
+
+    it.each([
+      ['inactive', 'fd', 'fd', 'mise 未报告有效安装'],
+      ['shim', 'fd', 'fd', '无法将任何可执行垫片解析为可运行的目标'],
+      ['ownership', 'fd', 'fd', '无法验证解析出的可执行文件属于当前有效的 mise 安装'],
+      ['dependency', 'mydsh', 'npm:@deepseek-ai/dsh', '缺少必需的运行时依赖'],
+      ['prune', 'fd', 'fd', 'mise 未报告有效安装']
+    ])(
+      'localizes the %s verification failure returned and retained for the dependency card',
+      async (failure, name, tool, reason) => {
+        const service = makeService()
+        let pruned = false
+        const getPreference = mockPreferenceService.get.getMockImplementation()!
+        mockPreferenceService.get.mockImplementation((key: string) =>
+          key === 'app.language' ? 'zh-CN' : getPreference(key)
+        )
+        mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+          if (args[0] === 'prune') pruned = true
+          if (args[0] === 'latest') return { stdout: '22.23.2\n', stderr: '' }
+          if (args[0] === 'which' && (args[1] === 'node' || args[1] === 'npm')) {
+            return { stdout: `/mock/runtime/bin/${args[1]}\n`, stderr: '' }
+          }
+          if (args[0] === 'ls' && args.length === 2) return { stdout: '{}', stderr: '' }
+          if (args[0] === 'ls')
+            return {
+              stdout: JSON.stringify({
+                [tool]: [
+                  { version: '10.0.0', active: failure !== 'inactive' && !pruned, install_path: '/mock/managed' }
+                ]
+              }),
+              stderr: ''
+            }
+          if (args[0] === 'which')
+            return {
+              stdout:
+                failure === 'shim'
+                  ? ''
+                  : failure === 'ownership'
+                    ? `/other/bin/${name}\n`
+                    : `/mock/managed/bin/${name}\n`,
+              stderr: ''
+            }
+          return { stdout: '', stderr: '' }
+        })
+        mockCreateRequire.mockReturnValue({
+          resolve: (request: string) => {
+            if (request === '@deepseek-ai/dsh-scope') throw new Error('MODULE_NOT_FOUND')
+            return '/mock/managed/agent-loop.js'
+          }
+        })
+        if (failure === 'dependency') manifestRef.value = [{ name, tool }]
+        const message =
+          failure === 'prune'
+            ? `清理旧版本后工具无法运行：${name}。${reason}`
+            : `工具已安装但无法运行：${name}。${reason}`
+        const request = { name, ...(failure === 'prune' ? { targetVersion: '10.0.0' } : {}) }
+
+        await expect(service.installByName(request)).rejects.toThrow(message)
+
+        expect((await service.getToolSnapshots([name]))[name].operation).toEqual({
+          status: 'failed',
+          action: 'install',
+          error: message,
+          ...(failure === 'prune' ? { targetVersion: '10.0.0' } : {})
+        })
+      }
+    )
 
     it('converges as a no-op when a mid-session system install appears in the refreshed env', async () => {
       const service = makeService()
@@ -2409,25 +2711,32 @@ describe('BinaryManager', () => {
       expect(manifestRef.value).toEqual([])
     })
 
-    it('retains the update target on a failed one-shot update so Retry repeats it', async () => {
+    it('retains the native diagnostic and update target in another app language so Retry repeats it', async () => {
       const service = makeService()
+      const diagnostic = 'network is down\nmise request failed: connection refused'
+      const getPreference = mockPreferenceService.get.getMockImplementation()!
+      mockPreferenceService.get.mockImplementation((key: string) =>
+        key === 'app.language' ? 'zh-CN' : getPreference(key)
+      )
       mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
         // fd is applied at 10.0.0; the requested 11.0.0 update never lands.
         if (args[0] === 'ls')
           return { stdout: JSON.stringify({ fd: [{ version: '10.0.0', active: true }] }), stderr: '' }
         if (args[0] === 'which') return { stdout: '/mock/mise/shims/fd\n', stderr: '' }
-        if (args[0] === 'use') throw new Error('network is down')
+        if (args[0] === 'use') {
+          throw Object.assign(new Error('network is down'), { stderr: 'mise request failed: connection refused' })
+        }
         return { stdout: '', stderr: '' }
       })
 
-      await expect(service.installByName({ name: 'fd', targetVersion: '11.0.0' })).rejects.toThrow('network is down')
+      await expect(service.installByName({ name: 'fd', targetVersion: '11.0.0' })).rejects.toThrow(diagnostic)
 
       // Without the retained target, a name-only Retry would hit the applied
       // no-op and silently clear the failure without re-attempting the update.
       expect((await service.getToolSnapshots(['fd'])).fd.operation).toEqual({
         status: 'failed',
         action: 'install',
-        error: 'network is down',
+        error: diagnostic,
         targetVersion: '11.0.0'
       })
     })
@@ -2687,107 +2996,510 @@ describe('BinaryManager', () => {
       expect(miseArgs()).not.toContainEqual(['use', '-g', 'core:node@20.0.0', 'npm:mytool@latest'])
     })
 
-    it('pins an exact healthy Node and puts its npm ahead of ambient PATH for DeepSeek Harness', async () => {
-      const service = makeService()
-      let installed = false
-      ;(service as any).isolatedEnv = {
-        env: { PATH: ['/mock/mise/shims', '/usr/bin'].join(path.delimiter) },
-        usesDefaultChinaPipIndex: false
-      }
+    it('refuses managed installation of Code Mate CLIs', async () => {
+      await expect(makeService().installByName({ name: 'dsh' })).rejects.toThrow('system installer')
+      expect(miseArgs()).toEqual([])
+    })
+  })
+
+  describe('prefer64BitWindowsAsset (64-bit asset on 64-bit Windows, #24608)', () => {
+    const DWG_TOOL = 'github:LibreDWG/libredwg'
+    const X64_SPEC = `${DWG_TOOL}[matching_regex=(?i)(?:^|[^a-z0-9])(?:win64|x64|amd64|x86_64|x86-64|64bit|64-bit)(?:[^a-z0-9]|$)]@0.14`
+    const ARM64_SPEC = `${DWG_TOOL}[matching_regex=(?i)(?:^|[^a-z0-9])(?:win-arm64|arm64|aarch64)(?:[^a-z0-9]|$)]@0.14`
+    const makeService = () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      vi.spyOn(service as any, 'resolveRunnableShim').mockResolvedValue({
+        path: 'C:/shims/dwg2dxf.exe',
+        canonical: 'C:/mise/installs/dwg2dxf/dwg2dxf.exe'
+      })
+      return service
+    }
+    const miseArgs = () => mockExecFileAsync.mock.calls.map((call: any[]) => call[1])
+    const miseUseCommands = () => miseArgs().filter((args: string[]) => args[0] === 'use')
+    const stubGithubToolchain = (failure?: 'use' | 'reshim' | 'restore', missingPath = false) => {
+      let reshims = 0
       mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
-        if (args[0] === 'latest') return { stdout: '22.23.2\n', stderr: '' }
-        if (args[0] === 'ls' && args.length === 2) {
+        if (args[0] === 'ls' && args.length === 2) return { stdout: JSON.stringify({}), stderr: '' }
+        if (args[0] === 'ls')
           return {
-            stdout: JSON.stringify(
-              installed ? { 'npm:@deepseek-ai/dsh': [{ version: '0.1.0-rc.6', active: true }] } : {}
-            ),
+            stdout: JSON.stringify([
+              ...(missingPath ? [] : [{ version: '0.14', install_path: '/install/installs/libre-dwg-tool/0.14' }]),
+              { version: '0.14', active: true },
+              ...(missingPath ? [] : [{ version: 'latest', install_path: '/install/installs/libre-dwg-tool/0.14' }])
+            ]),
             stderr: ''
           }
-        }
-        if (args[0] === 'ls') {
-          return {
-            stdout: JSON.stringify({ 'npm:@deepseek-ai/dsh': [{ version: '0.1.0-rc.6', active: true }] }),
-            stderr: ''
+        if (args[0] === 'use' && args[2] === '--force') {
+          if (failure === 'restore' || (failure === 'use' && args.at(-1) === X64_SPEC)) {
+            throw new Error('no matching asset')
           }
         }
-        if (args.includes('npm:@deepseek-ai/dsh@latest')) installed = true
-        if (args[0] === 'which' && args[1] === 'node') {
-          return { stdout: `${path.join(NODE_RUNTIME_BIN, 'node')}\n`, stderr: '' }
-        }
-        if (args[0] === 'which' && args[1] === 'npm') {
-          return { stdout: `${path.join(NODE_RUNTIME_BIN, 'npm')}\n`, stderr: '' }
-        }
-        if (args[0] === 'which') return { stdout: '/mock/mise/shims/dsh\n', stderr: '' }
+        if (args[0] === 'reshim' && ++reshims === 2 && failure === 'reshim') throw new Error('reshim failed')
         return { stdout: '', stderr: '' }
       })
-
-      await service.installByName({ name: 'dsh' })
-
-      const useCalls = mockExecFileAsync.mock.calls.filter((call: any[]) => call[1][0] === 'use')
-      expect(useCalls.map((call: any[]) => call[1])).toEqual([
-        ['use', '-g', '--pin', 'node@22.23.2'],
-        ['use', '-g', '--minimum-release-age', '0s', 'npm:@deepseek-ai/dsh@latest']
+    }
+    const installGithubTool = (service: InstanceType<typeof BinaryManager>, tool = DWG_TOOL, requested = 'latest') => {
+      manifestRef.value = [{ name: 'dwg2dxf', tool, requestedVersion: requested }]
+      return service.installByName({ name: 'dwg2dxf' })
+    }
+    const expectRestored = () => {
+      expect(miseUseCommands()).toEqual([
+        ['use', '-g', `${DWG_TOOL}@latest`],
+        ['use', '-g', '--force', X64_SPEC],
+        ['use', '-g', '--force', `${DWG_TOOL}@0.14`]
       ])
-      expect(mockExecFileAsync.mock.calls.map((call: any[]) => call[1])).toContainEqual([
-        'latest',
-        '--minimum-release-age',
-        '0s',
-        'node@22'
-      ])
-      expect(useCalls[0]?.[2].env).not.toHaveProperty('MISE_NPM_SHELL_OUT')
-      expect(useCalls[1]?.[2].env).toMatchObject({
-        PATH: [NODE_RUNTIME_BIN, '/mock/mise/shims', '/usr/bin'].join(path.delimiter),
-        MISE_PRERELEASES: '1',
-        MISE_NPM_SHELL_OUT: '1',
-        MISE_NPM_PACKAGE_MANAGER: 'npm'
+      const restoreIndex = miseArgs().findIndex((args) => args.at(-1) === `${DWG_TOOL}@0.14` && args[2] === '--force')
+      expect(miseArgs()[restoreIndex + 1]).toEqual(['reshim'])
+    }
+
+    const originalArch = Object.getOwnPropertyDescriptor(process, 'arch')!
+    beforeEach(() => {
+      platformMock.isWin = true
+      mockBitness.mockReset().mockResolvedValue(null)
+      Object.defineProperty(process, 'arch', { value: 'x64', configurable: true })
+      mockFsp.cp.mockImplementation(async (source) => {
+        if (String(source).includes('mise-backup-test')) throw new Error('local restore failed')
       })
-      expect(mockExecFileAsync.mock.calls.map((call: any[]) => call[1])).not.toContainEqual([
-        'install',
-        '--force',
-        'node@22.23.2'
+      stubGithubToolchain()
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+      mockFsp.mkdtemp.mockReset().mockResolvedValue('/tmp/mise-backup-test')
+      mockFsp.cp.mockReset().mockResolvedValue(undefined)
+      mockFsp.rm.mockReset().mockResolvedValue(undefined)
+      mockFsp.mkdir.mockReset().mockResolvedValue(undefined)
+      platformMock.isWin = false
+      mockExecFileAsync.mockReset()
+      mockBitness.mockReset().mockResolvedValue(null)
+      mockMainLoggerService.warn.mockReset()
+      mockMainLoggerService.info.mockReset()
+      Object.defineProperty(process, 'arch', originalArch)
+    })
+
+    it.each(['latest', '0'])(
+      'pins the narrowed reinstall to the installed version for request %s',
+      async (requested) => {
+        const service = makeService()
+        mockBitness.mockResolvedValueOnce(32).mockResolvedValueOnce(64)
+
+        await expect(installGithubTool(service, DWG_TOOL, requested)).resolves.toBeUndefined()
+
+        expect(miseUseCommands()).toEqual([
+          ['use', '-g', `${DWG_TOOL}@${requested}`],
+          ['use', '-g', '--force', X64_SPEC]
+        ])
+        const narrowedIndex = miseArgs().findIndex((args) => args.at(-1) === X64_SPEC)
+        expect(miseArgs()[narrowedIndex + 1]).toEqual(['reshim'])
+      }
+    )
+
+    it('uses only the arm64 asset tokens on arm64', async () => {
+      Object.defineProperty(process, 'arch', { value: 'arm64', configurable: true })
+      mockBitness.mockResolvedValueOnce(32).mockResolvedValueOnce(64)
+
+      await expect(installGithubTool(makeService())).resolves.toBeUndefined()
+
+      expect(miseUseCommands()).toEqual([
+        ['use', '-g', `${DWG_TOOL}@latest`],
+        ['use', '-g', '--force', ARM64_SPEC]
       ])
     })
 
-    it('repairs an applied DeepSeek Harness whose required scope package is missing', async () => {
-      const service = makeService()
-      let reinstalled = false
-      ;(service as any).isolatedEnv = {
-        env: { PATH: ['/mock/mise/shims', '/usr/bin'].join(path.delimiter) },
-        usesDefaultChinaPipIndex: false
-      }
-      mockCreateRequire.mockImplementation(() => ({
-        resolve: (request: string) => {
-          if (request === '@deepseek-ai/dsh-agent-loop') return '/mock/dsh-agent-loop/lib/index.js'
-          if (request === '@deepseek-ai/dsh-scope' && !reinstalled) {
-            throw Object.assign(new Error(`Cannot find package ${request}`), { code: 'MODULE_NOT_FOUND' })
-          }
-          if (request === '@deepseek-ai/dsh-scope') return '/mock/dsh-scope/lib/index.js'
-          throw new Error(`Unexpected package resolution: ${request}`)
-        }
-      }))
+    it('restores the pinned plain spec once when the narrowed install rejects', async () => {
+      stubGithubToolchain('use')
+      mockBitness.mockResolvedValueOnce(32)
+
+      await expect(installGithubTool(makeService())).resolves.toBeUndefined()
+
+      expectRestored()
+    })
+
+    it('restores deleted installation files locally when the narrowed install fails', async () => {
+      const realFs = await vi.importActual<typeof NodeFsPromises>('node:fs/promises')
+      const realOs = await vi.importActual<typeof NodeOs>('node:os')
+      const root = await realFs.mkdtemp(path.join(realOs.tmpdir(), 'mise-rollback-test-'))
+      const installPath = path.join(root, 'installs', 'libre-dwg-tool', '0.14')
+      const file = path.join(installPath, 'original.exe')
+      await realFs.mkdir(installPath, { recursive: true })
+      await realFs.writeFile(file, 'original executable')
+      const getPath = vi.mocked(application.getPath).getMockImplementation()!
+      vi.mocked(application.getPath).mockImplementation((key, filename) =>
+        key === 'app.temp' ? root : getPath(key, filename)
+      )
+      mockFsp.mkdtemp.mockImplementation(realFs.mkdtemp)
+      mockFsp.cp.mockImplementation(realFs.cp)
+      mockFsp.mkdir.mockImplementation(realFs.mkdir as typeof mockFsp.mkdir)
+      mockFsp.rm.mockImplementation(realFs.rm)
+      mockBitness.mockResolvedValueOnce(32)
       mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
-        if (args[0] === 'latest') return { stdout: '22.23.2\n', stderr: '' }
         if (args[0] === 'ls') {
+          const exists = await realFs.access(file).then(
+            () => true,
+            () => false
+          )
           return {
-            stdout: JSON.stringify({ 'npm:@deepseek-ai/dsh': [{ version: '0.1.1-rc.2', active: true }] }),
+            stdout: JSON.stringify({
+              [DWG_TOOL]: exists ? [{ version: '0.14', active: true, install_path: installPath }] : []
+            }),
             stderr: ''
           }
         }
-        if (args.includes('npm:@deepseek-ai/dsh@latest')) reinstalled = true
-        if (args[0] === 'which' && args[1] === 'node') {
-          return { stdout: `${path.join(NODE_RUNTIME_BIN, 'node')}\n`, stderr: '' }
+        if (args[0] === 'use' && args[2] === '--force') {
+          await realFs.rm(installPath, { recursive: true, force: true })
+          throw new Error('download unavailable')
         }
-        if (args[0] === 'which' && args[1] === 'npm') {
-          return { stdout: `${path.join(NODE_RUNTIME_BIN, 'npm')}\n`, stderr: '' }
-        }
-        if (args[0] === 'which') return { stdout: '/mock/dsh/lib/bin.js\n', stderr: '' }
         return { stdout: '', stderr: '' }
       })
+      try {
+        const service = makeService()
+        const install = (service as any).installWithMise({ name: 'dwg2dxf', tool: DWG_TOOL }, undefined, [])
+        await expect(install).resolves.toBe('0.14')
+        expect(await realFs.readFile(file, 'utf8')).toBe('original executable')
+        expect(miseUseCommands()).toEqual([
+          ['use', '-g', `${DWG_TOOL}@latest`],
+          ['use', '-g', '--force', X64_SPEC]
+        ])
+        expect(miseArgs().filter((args: string[]) => args[0] === 'reshim')).toHaveLength(2)
+        await expect((service as any).getInstalledVersion(DWG_TOOL)).resolves.toBe('0.14')
+      } finally {
+        vi.mocked(application.getPath).mockImplementation(getPath)
+        await realFs.rm(root, { recursive: true, force: true })
+      }
+    })
 
-      await expect(service.installByName({ name: 'dsh' })).resolves.toBeUndefined()
+    it.each([false, true])(
+      'restores the install with an external marker (present before retry: %s)',
+      async (hadMarker) => {
+        const realFs = await vi.importActual<typeof NodeFsPromises>('node:fs/promises')
+        const realOs = await vi.importActual<typeof NodeOs>('node:os')
+        const root = await realFs.mkdtemp(path.join(realOs.tmpdir(), 'mise-marker-test-'))
+        const installPath = path.join(root, 'installs', 'libre-dwg-tool', '0.14')
+        const file = path.join(installPath, 'original.exe')
+        const marker = path.join(root, 'cache', 'libre-dwg-tool', '0.14', 'incomplete')
+        await realFs.mkdir(installPath, { recursive: true })
+        await realFs.mkdir(path.dirname(marker), { recursive: true })
+        await realFs.writeFile(file, 'original executable')
+        if (hadMarker) await realFs.writeFile(marker, '')
+        const getPath = vi.mocked(application.getPath).getMockImplementation()!
+        vi.mocked(application.getPath).mockImplementation((key, filename) =>
+          key === 'app.temp' || key === 'feature.binary.data' ? root : getPath(key, filename)
+        )
+        mockFsp.mkdtemp.mockImplementation(realFs.mkdtemp)
+        mockFsp.cp.mockImplementation(realFs.cp)
+        mockFsp.mkdir.mockImplementation(realFs.mkdir as typeof mockFsp.mkdir)
+        mockFsp.rm.mockImplementation(realFs.rm)
+        mockFsp.access.mockImplementation(realFs.access as typeof mockFsp.access)
+        mockBitness.mockResolvedValueOnce(32)
+        mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+          if (args[0] === 'ls') {
+            const exists = await realFs.access(file).then(
+              () => true,
+              () => false
+            )
+            return {
+              stdout: JSON.stringify({
+                LibreDWGTool: exists ? [{ version: '0.14', active: true, install_path: installPath }] : []
+              }),
+              stderr: ''
+            }
+          }
+          if (args[0] === 'use' && args[2] === '--force') {
+            await realFs.rm(installPath, { recursive: true, force: true })
+            await realFs.writeFile(marker, '')
+            throw new Error('install timed out')
+          }
+          return { stdout: '', stderr: '' }
+        })
+        try {
+          const service = makeService()
+          await expect(
+            (service as any).installWithMise({ name: 'dwg2dxf', tool: DWG_TOOL }, undefined, [])
+          ).resolves.toBe('0.14')
+          expect(await realFs.readFile(file, 'utf8')).toBe('original executable')
+          expect(
+            await realFs.access(marker).then(
+              () => true,
+              () => false
+            )
+          ).toBe(hadMarker)
+          expect(miseArgs().filter((args: string[]) => args[0] === 'reshim')).toHaveLength(2)
+          expect(miseUseCommands()).toEqual([
+            ['use', '-g', `${DWG_TOOL}@latest`],
+            ['use', '-g', '--force', X64_SPEC]
+          ])
+          await expect((service as any).getInstalledVersion(DWG_TOOL)).resolves.toBe('0.14')
+        } finally {
+          vi.mocked(application.getPath).mockImplementation(getPath)
+          mockFsp.access.mockReset().mockResolvedValue(undefined)
+          await realFs.rm(root, { recursive: true, force: true })
+        }
+      }
+    )
 
-      expect(reinstalled).toBe(true)
-      expect(miseArgs()).toContainEqual(['use', '-g', '--minimum-release-age', '0s', 'npm:@deepseek-ai/dsh@latest'])
+    it.each(['array', 'object'] as const)(
+      'stages and restores the install after a failed retry with %s-shaped listing',
+      async (shape) => {
+        const realFs = await vi.importActual<typeof NodeFsPromises>('node:fs/promises')
+        const realOs = await vi.importActual<typeof NodeOs>('node:os')
+        const root = await realFs.mkdtemp(path.join(realOs.tmpdir(), 'mise-listing-test-'))
+        const installPath = path.join(root, 'installs', 'libre-dwg-tool', '0.14')
+        const file = path.join(installPath, 'original.exe')
+        const marker = path.join(root, 'cache', 'libre-dwg-tool', '0.14', 'incomplete')
+        await realFs.mkdir(installPath, { recursive: true })
+        await realFs.mkdir(path.dirname(marker), { recursive: true })
+        await realFs.writeFile(file, 'original executable')
+        const getPath = vi.mocked(application.getPath).getMockImplementation()!
+        vi.mocked(application.getPath).mockImplementation((key, filename) =>
+          key === 'app.temp' || key === 'feature.binary.data' ? root : getPath(key, filename)
+        )
+        mockFsp.mkdtemp.mockImplementation(realFs.mkdtemp)
+        mockFsp.cp.mockImplementation(realFs.cp)
+        mockFsp.mkdir.mockImplementation(realFs.mkdir as typeof mockFsp.mkdir)
+        mockFsp.rm.mockImplementation(realFs.rm)
+        mockFsp.access.mockImplementation(realFs.access as typeof mockFsp.access)
+        mockBitness.mockResolvedValueOnce(32)
+        let staged = false
+        mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+          if (args[0] === 'ls' && args.length === 2) return { stdout: '{}', stderr: '' }
+          if (args[0] === 'ls') {
+            const entries = [{ version: '0.14', active: true, installed: true, install_path: installPath }]
+            return { stdout: JSON.stringify(shape === 'array' ? entries : { [DWG_TOOL]: entries }), stderr: '' }
+          }
+          if (args.at(-1) === X64_SPEC) {
+            const backups = (await realFs.readdir(root)).filter((name) => name.startsWith('mise-backup-'))
+            staged =
+              backups.length === 1 &&
+              (await realFs.readFile(path.join(root, backups[0], 'install', 'original.exe'), 'utf8')) ===
+                'original executable'
+            await realFs.rm(installPath, { recursive: true, force: true })
+            await realFs.writeFile(marker, '')
+            throw new Error('install timed out')
+          }
+          return { stdout: '', stderr: '' }
+        })
+        try {
+          await expect(
+            (makeService() as any).installWithMise({ name: 'dwg2dxf', tool: DWG_TOOL }, undefined, [])
+          ).resolves.toBe('0.14')
+          expect(staged).toBe(true)
+          expect(await realFs.readFile(file, 'utf8')).toBe('original executable')
+          await expect(realFs.access(marker)).rejects.toMatchObject({ code: 'ENOENT' })
+          expect(miseUseCommands()).toEqual([
+            ['use', '-g', `${DWG_TOOL}@latest`],
+            ['use', '-g', '--force', X64_SPEC]
+          ])
+        } finally {
+          vi.mocked(application.getPath).mockImplementation(getPath)
+          mockFsp.access.mockReset().mockResolvedValue(undefined)
+          await realFs.rm(root, { recursive: true, force: true })
+        }
+      }
+    )
+
+    it('removes the backup once the plain-spec restoration succeeds', async () => {
+      stubGithubToolchain('use')
+      mockFsp.cp.mockResolvedValue(undefined)
+      mockBitness.mockResolvedValueOnce(32)
+      const service = makeService()
+      vi.mocked((service as any).resolveRunnableShim)
+        .mockResolvedValueOnce({ path: 'shim', canonical: 'exe' })
+        .mockResolvedValueOnce(null)
+
+      await expect(installGithubTool(service)).resolves.toBeUndefined()
+
+      expectRestored()
+      expect(mockFsp.rm.mock.calls.filter(([target]) => target === '/tmp/mise-backup-test')).toEqual([
+        ['/tmp/mise-backup-test', { recursive: true, force: true }]
+      ])
+    })
+
+    it('skips the 64-bit retry when the install path is missing', async () => {
+      stubGithubToolchain('use', true)
+      mockBitness.mockResolvedValueOnce(32)
+      const install = (makeService() as any).installWithMise({ name: 'dwg2dxf', tool: DWG_TOOL }, undefined, [])
+      await expect(install).resolves.toBe('0.14')
+      expect(miseUseCommands()).toEqual([['use', '-g', `${DWG_TOOL}@latest`]])
+    })
+
+    it('skips the 64-bit retry when the backup copy fails', async () => {
+      mockFsp.cp.mockRejectedValueOnce(new Error('copy failed'))
+      mockBitness.mockResolvedValueOnce(32)
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls' && args.length === 2) return { stdout: JSON.stringify({}), stderr: '' }
+        if (args[0] === 'ls')
+          return {
+            stdout: JSON.stringify({
+              [DWG_TOOL]: [{ version: '0.14', active: true, install_path: '/install/installs/libre-dwg-tool/0.14' }]
+            }),
+            stderr: ''
+          }
+        if (args.at(-1) === X64_SPEC) throw new Error('download unavailable')
+        return { stdout: '', stderr: '' }
+      })
+      const install = (makeService() as any).installWithMise({ name: 'dwg2dxf', tool: DWG_TOOL }, undefined, [])
+      await expect(install).resolves.toBe('0.14')
+      expect(mockFsp.cp).toHaveBeenCalledOnce()
+      expect(miseUseCommands()).toEqual([['use', '-g', `${DWG_TOOL}@latest`]])
+    })
+
+    it('restores the pinned plain spec when the narrowed install succeeds but reshim rejects', async () => {
+      stubGithubToolchain('reshim')
+      mockBitness.mockResolvedValueOnce(32)
+
+      await expect(installGithubTool(makeService())).resolves.toBeUndefined()
+
+      expectRestored()
+    })
+
+    it('warns that the narrowed selection may remain when restoration fails', async () => {
+      stubGithubToolchain('restore')
+      mockBitness.mockResolvedValueOnce(32)
+
+      await expect(installGithubTool(makeService())).resolves.toBeUndefined()
+
+      expect(miseUseCommands()).toEqual([
+        ['use', '-g', `${DWG_TOOL}@latest`],
+        ['use', '-g', '--force', X64_SPEC],
+        ['use', '-g', '--force', `${DWG_TOOL}@0.14`]
+      ])
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        expect.stringContaining('the narrowed asset selection may still be configured'),
+        expect.objectContaining({ name: 'dwg2dxf', tool: DWG_TOOL, version: '0.14' })
+      )
+    })
+
+    it.each([[], ['--minimum-release-age', '0s']])(
+      'preserves the original release-age arguments %j',
+      async (...releaseAgeArgs) => {
+        const service = makeService()
+        stubGithubToolchain('use')
+        mockBitness.mockResolvedValueOnce(32)
+
+        await expect(
+          (service as any).prefer64BitWindowsAsset(
+            { name: 'dwg2dxf', tool: DWG_TOOL },
+            'latest',
+            releaseAgeArgs.length > 0,
+            releaseAgeArgs
+          )
+        ).resolves.toBeUndefined()
+
+        expect(miseUseCommands()).toEqual([
+          ['use', '-g', '--force', ...releaseAgeArgs, X64_SPEC],
+          ['use', '-g', '--force', ...releaseAgeArgs, `${DWG_TOOL}@0.14`]
+        ])
+      }
+    )
+
+    it.each([64, null] as const)('leaves an executable of bitness %s untouched', async (bitness) => {
+      mockBitness.mockResolvedValueOnce(bitness)
+
+      await expect(installGithubTool(makeService())).resolves.toBeUndefined()
+
+      expect(miseUseCommands()).toEqual([['use', '-g', `${DWG_TOOL}@latest`]])
+    })
+
+    it.each(['npm:foo', `${DWG_TOOL}[matching_regex=custom]`])('leaves recipe %s untouched', async (tool) => {
+      mockBitness.mockResolvedValueOnce(32)
+
+      await expect(installGithubTool(makeService(), tool)).resolves.toBeUndefined()
+
+      expect(miseUseCommands()).toEqual([['use', '-g', ...(tool === 'npm:foo' ? ['node@22'] : []), `${tool}@latest`]])
+    })
+
+    it.each(['null', 'throw'])('leaves the install successful when shim resolution returns %s', async (result) => {
+      const service = makeService()
+      const resolve = vi.mocked((service as any).resolveRunnableShim)
+      if (result === 'null') resolve.mockResolvedValueOnce(null)
+      else resolve.mockRejectedValueOnce(new Error('shim unavailable'))
+
+      await expect(installGithubTool(service)).resolves.toBeUndefined()
+
+      expect(miseUseCommands()).toEqual([['use', '-g', `${DWG_TOOL}@latest`]])
+    })
+
+    it('leaves the install successful when bitness lookup throws', async () => {
+      mockBitness.mockRejectedValue(new Error('unreadable'))
+
+      await expect(installGithubTool(makeService())).resolves.toBeUndefined()
+
+      expect(miseUseCommands()).toEqual([['use', '-g', `${DWG_TOOL}@latest`]])
+    })
+
+    it('warns and leaves the install successful when verification still reports 32-bit', async () => {
+      mockBitness.mockResolvedValue(32)
+
+      await expect(installGithubTool(makeService())).resolves.toBeUndefined()
+
+      expect(miseUseCommands()).toEqual([
+        ['use', '-g', `${DWG_TOOL}@latest`],
+        ['use', '-g', '--force', X64_SPEC]
+      ])
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        'Tool still does not run a 64-bit executable after the reinstall',
+        { name: 'dwg2dxf', tool: DWG_TOOL, version: '0.14' }
+      )
+    })
+
+    it.each(['throw', 'empty'])('falls back to the request when version resolution is %s', async (result) => {
+      const service = makeService()
+      const version = vi.spyOn(service as any, 'getInstalledVersion')
+      if (result === 'throw') version.mockRejectedValueOnce(new Error('version unavailable'))
+      else version.mockResolvedValueOnce('')
+      stubGithubToolchain('restore')
+      mockBitness.mockResolvedValueOnce(32)
+
+      await expect(installGithubTool(service)).resolves.toBeUndefined()
+
+      expect(miseUseCommands()).toEqual([
+        ['use', '-g', `${DWG_TOOL}@latest`],
+        ['use', '-g', '--force', X64_SPEC.replace('@0.14', '@latest')],
+        ['use', '-g', '--force', `${DWG_TOOL}@latest`]
+      ])
+    })
+
+    it.each(['info', 'warn', 'errorMessage'])('fails open when %s throws inside the add-on', async (source) => {
+      const service = makeService()
+      mockBitness.mockResolvedValueOnce(32).mockResolvedValueOnce(64)
+      if (source === 'errorMessage') {
+        stubGithubToolchain('restore')
+        vi.spyOn(service as any, 'errorMessage').mockImplementation(() => {
+          throw new Error('format failed')
+        })
+      } else {
+        if (source === 'warn') stubGithubToolchain('use')
+        mockMainLoggerService[source].mockImplementationOnce(() => {
+          throw new Error('logging failed')
+        })
+      }
+
+      await expect(installGithubTool(service)).resolves.toBeUndefined()
+
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        'Failed to prefer a 64-bit Windows asset; keeping the successful install',
+        { name: 'dwg2dxf', tool: DWG_TOOL, error: source === 'errorMessage' ? 'format failed' : 'logging failed' }
+      )
+    })
+
+    it('fails open even when the outer warning throws', async () => {
+      mockBitness.mockResolvedValue(32)
+      mockMainLoggerService.warn.mockImplementation(() => {
+        throw new Error('logging unavailable')
+      })
+
+      await expect(installGithubTool(makeService())).resolves.toBeUndefined()
+    })
+
+    it.each(['ia32', 'non-Windows'])('skips the fix on %s', async (host) => {
+      if (host === 'ia32') Object.defineProperty(process, 'arch', { value: 'ia32', configurable: true })
+      else platformMock.isWin = false
+      mockBitness.mockResolvedValueOnce(32)
+
+      await expect(installGithubTool(makeService())).resolves.toBeUndefined()
+
+      expect(miseUseCommands()).toEqual([['use', '-g', `${DWG_TOOL}@latest`]])
     })
   })
 
