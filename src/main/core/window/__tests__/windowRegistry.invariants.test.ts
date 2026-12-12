@@ -37,15 +37,17 @@ describe('WINDOW_TYPE_REGISTRY behavior invariants', () => {
   })
 })
 
-// Trusted application windows retain the full preload environment.
-// Untrusted webviews use their own sandboxed bundle outside this registry.
 describe('WINDOW_TYPE_REGISTRY preload invariants', () => {
+  it('isolates the database upgrade panel from the shared preload', () => {
+    const panel = WINDOW_TYPE_REGISTRY[WindowType.DatabaseUpgrade]
+    expect(panel?.preload).toBe('databaseUpgrade.js')
+    expect(panel?.windowOptions.webPreferences?.sandbox).toBe(true)
+  })
+
   it('every window using the shared preload disables the sandbox', () => {
     for (const entry of Object.values(WINDOW_TYPE_REGISTRY)) {
       if (!entry) continue
-      // `preload: ''` opts out of a preload entirely and may stay sandboxed; omitting the
-      // field means the default 'preload.js', which may not.
-      if (entry.preload === '') continue
+      if ((entry.preload ?? 'preload.js') !== 'preload.js') continue
       expect(entry.windowOptions.webPreferences?.sandbox, `WindowType '${entry.type}'`).toBe(false)
     }
   })

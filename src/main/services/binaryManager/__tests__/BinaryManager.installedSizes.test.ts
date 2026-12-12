@@ -19,11 +19,13 @@ import { binaryRequestSchemas } from '@shared/ipc/schemas/binary'
 import { BinaryManager } from '../BinaryManager'
 
 vi.mock('@main/utils/commandResolver', () => ({
+  findAllCommandsInEnv: vi.fn(async () => []),
   findCommandInShellEnv: vi.fn(async () => null),
   findExecutable: vi.fn(() => null),
   findMiseExecutable: vi.fn(async () => null)
 }))
 vi.mock('@main/utils/shellEnv', () => ({
+  getInteractiveShellEnv: vi.fn(async () => ({})),
   getRawShellEnv: vi.fn(async () => ({})),
   refreshShellEnv: vi.fn(async () => ({}))
 }))

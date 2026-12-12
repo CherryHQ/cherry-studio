@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-local-document-ocr-empty-result.md
+2026-12-01-local-document-ocr-empty-result.md: 6a2f655374e6b59b807f70e71d3ef1c8b2b722b4
+2026-12-01-local-document-ocr-empty-result.zh.md: 535e2244448d5d84021d32b1261da15a214df4df

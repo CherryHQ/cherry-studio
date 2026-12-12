@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-09-launchpad-usage-entry.md
+2026-12-09-launchpad-usage-entry.md: f95ddae8524e4c2719f2593e3185653912fef1f7
+2026-12-09-launchpad-usage-entry.zh.md: 561245eb067939ba44141f82d41f887c592068f2

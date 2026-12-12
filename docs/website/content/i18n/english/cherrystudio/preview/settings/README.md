@@ -13,7 +13,7 @@ Cherry Studio's settings panel covers everything from **model configuration and 
 | Model Provider | [Model Service Configuration](../../../pre-basic/providers/README.md) | Adding providers, API keys, API host, rotating multiple keys |
 | Default Model | [Default Model Settings](default-models.md) | Global default models for chat, naming, translation and more |
 | Local Models | [Local Models](../../../pre-basic/settings/local-models.md) | Built-in embedding and OCR models that run offline |
-| API Gateway | [API Gateway](../../../advanced-basic/developer-tools/api-gateway.md) | Exposes a local OpenAI-compatible API |
+| Unified Gateway | [Unified Gateway](../../../advanced-basic/developer-tools/api-gateway.md) | Exposes a local OpenAI-compatible API |
 
 ### Tools
 
@@ -24,7 +24,7 @@ Cherry Studio's settings panel covers everything from **model configuration and 
 | Prompts | — | Not documented yet |
 | Browser | — | Not documented yet |
 | Web Search | [Web Search Mode](../../../websearch/README.md) | Free web search, Tavily, Volcengine, SearXNG and more |
-| Document Processing | [Document Processing](../../../pre-basic/settings/doc-process.md) | Structured parsing of PDFs and complex layouts (MinerU, etc.) |
+| Doc Parsing | [Doc Parsing](../../../pre-basic/settings/doc-process.md) | Structured parsing of PDFs and complex layouts (MinerU, etc.) |
 | OCR | [OCR](../../../pre-basic/settings/ocr.md) | Text recognition engines for images and scans |
 
 ### Preferences
@@ -43,7 +43,7 @@ Cherry Studio's settings panel covers everything from **model configuration and 
 | Setting | Doc | What it covers |
 | --- | --- | --- |
 | Channels | [Channels](../../../advanced-basic/automation/channels.md) | Connecting Agents to Telegram, Slack and more |
-| Device Connections | — | Not documented yet |
+| Device Connections | [Device Connections](../../../pre-basic/settings/device-connections.md) | Pairing phones via Cherry Relay, LAN / VPN or a self-hosted Relay |
 | Scheduled Tasks | [Scheduled Tasks](../../../advanced-basic/automation/scheduled-heartbeat.md) | Running Agents on a cron schedule |
 | Keyboard Shortcuts | [Shortcut Settings](key-shortcut.md) | Changing, enabling and disabling every shortcut |
 | Quick Assistant | [Quick Assistant](../kuai-jie-zhu-shou.md) | A global floating mini chat window |
