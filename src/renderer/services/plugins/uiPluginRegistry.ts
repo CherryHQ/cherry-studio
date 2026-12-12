@@ -1,8 +1,14 @@
+import { isPlainObject } from 'es-toolkit/compat'
 import i18n, { type i18n as I18nInstance } from 'i18next'
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { Disposable } from '@cherrystudio/plugin-sdk'
+import {
+  assertValidPluginId,
+  type Disposable,
+  isValidPluginSettingKey,
+  PLUGIN_SETTINGS_KEY_PREFIX
+} from '@cherrystudio/plugin-sdk'
 import {
   getPluginI18nNamespace,
   normalizePluginLocale,
@@ -12,6 +18,7 @@ import {
 } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
 
 import { getBuiltinUiPlugins } from './registerBuiltinUiPlugins'
 
@@ -28,6 +35,29 @@ export function clearPluginUiPersistCache(pluginId: string): void {
     delete next[pluginId]
     return next
   })
+}
+
+export async function importLegacyPluginSettings(): Promise<void> {
+  const buckets = cacheService.getPersist('plugin.ui_persist_cache')
+  if (!isPlainObject(buckets)) return
+
+  for (const [pluginId, bucket] of Object.entries(buckets)) {
+    if (!isPlainObject(bucket)) continue
+    const entries: { key: string; value: unknown }[] = []
+    for (const [cacheKey, value] of Object.entries(bucket)) {
+      if (!cacheKey.startsWith(PLUGIN_SETTINGS_KEY_PREFIX)) continue
+      const key = cacheKey.slice(PLUGIN_SETTINGS_KEY_PREFIX.length)
+      if (isValidPluginSettingKey(key)) entries.push({ key, value })
+    }
+    if (entries.length === 0) continue
+
+    try {
+      assertValidPluginId(pluginId)
+      await ipcApi.request('plugin.settings.import_legacy', { pluginId, entries })
+    } catch {
+      loggerService.withContext('PluginSettings').warn('Could not import legacy plugin settings', { pluginId })
+    }
+  }
 }
 
 function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nBundle }): PluginI18nBundle {

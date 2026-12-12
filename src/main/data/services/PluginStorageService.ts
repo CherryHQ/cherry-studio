@@ -3,7 +3,12 @@ import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { chunk } from 'es-toolkit'
 
 import { application } from '@application'
-import { MAX_PLUGIN_STORAGE_KEY_LENGTH, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import {
+  MAX_PLUGIN_STORAGE_KEY_LENGTH,
+  PLUGIN_SETTINGS_KEY_PREFIX,
+  PluginError,
+  PluginErrorCode
+} from '@cherrystudio/plugin-sdk'
 import type { PluginEntityWriteIntent, PluginStorageBatchOp, PluginStoredRecord } from '@cherrystudio/plugin-sdk/server'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -27,6 +32,7 @@ const MAX_PLUGIN_STORAGE_JSON_DEPTH = 64
 const SQLITE_INARRAY_CHUNK = 500
 const KV_REVISION_SEQ_KEY = 'plugin-storage:kv-revision-seq'
 const ENTITY_REVISION_SEQ_KEY = 'plugin-storage:entity-revision-seq'
+const LEGACY_SETTINGS_MARKER_PREFIX = 'plugin-storage:legacy-settings:'
 
 const WRITE_INTENT_ENTITY_TYPE: Record<PluginEntityWriteIntent['target'], EntityType> = {
   'created-session': 'session',
@@ -253,6 +259,39 @@ export class PluginStorageService {
     assertBoundedIdentifier('key', key)
     const valueJson = serializeJsonValue(value)
     return this.setKvSerializedTx(tx, pluginId, key, valueJson)
+  }
+
+  importLegacySettings(pluginId: string, entries: readonly { key: string; value: unknown }[]): void {
+    const markerKey = LEGACY_SETTINGS_MARKER_PREFIX + pluginId
+    this.dbService.withWriteTx((tx) => {
+      if (tx.select({ key: appStateTable.key }).from(appStateTable).where(eq(appStateTable.key, markerKey)).get())
+        return
+
+      for (const { key, value } of entries) {
+        const storageKey = PLUGIN_SETTINGS_KEY_PREFIX + key
+        const existing = tx
+          .select({ key: pluginKvTable.key })
+          .from(pluginKvTable)
+          .where(and(eq(pluginKvTable.pluginId, pluginId), eq(pluginKvTable.key, storageKey)))
+          .get()
+        if (existing) continue
+
+        // Validate before writing so storage errors abort the whole import.
+        try {
+          serializeJsonValue(value)
+        } catch (error) {
+          if (!(error instanceof PluginError)) throw error
+          logger.warn('Skipped invalid legacy plugin setting', { pluginId, key })
+          continue
+        }
+        this.setKvTx(tx, pluginId, storageKey, value)
+      }
+      this.markLegacySettingsHandledTx(tx, markerKey)
+    })
+  }
+
+  private markLegacySettingsHandledTx(tx: DbOrTx, markerKey: string): void {
+    tx.insert(appStateTable).values({ key: markerKey, value: true }).onConflictDoNothing().run()
   }
 
   private allocateNextRevisionTx(tx: DbOrTx, seqKey: string): number {
@@ -919,7 +958,10 @@ export class PluginStorageService {
 
   purgeForPlugin(pluginId: string, options?: { readonly includeSecrets?: boolean }): void {
     assertBoundedIdentifier('pluginId', pluginId)
-    this.dbService.withWriteTx((tx) => this.purgeForPluginTx(tx, pluginId, options))
+    this.dbService.withWriteTx((tx) => {
+      this.purgeForPluginTx(tx, pluginId, options)
+      this.markLegacySettingsHandledTx(tx, LEGACY_SETTINGS_MARKER_PREFIX + pluginId)
+    })
   }
 
   // -- Main-only isolated secrets --
