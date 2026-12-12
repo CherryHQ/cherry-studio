@@ -9,10 +9,18 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { defineCollectorHook, definePolicyHook, type ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
+import {
+  defineCollectorHook,
+  definePolicyHook,
+  defineSandboxedServerPlugin,
+  type ServerPluginModule
+} from '@cherrystudio/plugin-sdk/server'
 import { SandboxManager } from '@cherrystudio/sandbox'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
+import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { createScopedProxyDispatcher } from '@main/services/proxy/NodeProxyBackend'
 import { NodeProxyController } from '@main/services/proxy/NodeProxyController'
 import { SandboxService } from '@main/services/SandboxService'
@@ -27,7 +35,7 @@ const bundleDir = path.resolve('out/sandbox-plugin')
 
 const SHARED_FIXTURE_SOURCE = `
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { definePolicyHook, defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
+import { defineCollectorHook, definePolicyHook, defineServerPlugin, implement, oc } from '@cherrystudio/plugin-sdk/server'
 
 const anySchema = {
   '~standard': {
@@ -38,13 +46,21 @@ const anySchema = {
 }
 
 export const parityPolicyHook = definePolicyHook('parity.policy')
+export const parityCollectorHook = defineCollectorHook('parity.collector')
 
 const contract = {
   greet: oc.input(anySchema),
+  version: oc.input(anySchema),
   streamTicks: oc.input(anySchema),
+  streamStructuredError: oc.input(anySchema),
   failStructured: oc.input(anySchema),
   waitAbort: oc.input(anySchema),
   storageRoundtrip: oc.input(anySchema),
+  cacheRoundtrip: oc.input(anySchema),
+  sqlUnification: oc.input(anySchema),
+  readEntity: oc.input(anySchema),
+  assertKvRev: oc.input(anySchema),
+  fetchMatrix: oc.input(anySchema),
   netFetch: oc.input(anySchema),
   netStream: oc.input(anySchema)
 }
@@ -60,11 +76,19 @@ export default defineServerPlugin({
           reply: \`hello:\${input.name}\`,
           gen: context.generation
         })),
+        version: osContract.version.handler(async () => ctx.version),
         streamTicks: osContract.streamTicks.handler(async function* ({ input, context }) {
           for (let i = 0; i < Number(input.count ?? 3); i++) {
             if (context.signal.aborted) return
             yield { seq: i, tag: input.tag ?? 't' }
           }
+        }),
+        streamStructuredError: osContract.streamStructuredError.handler(async function* () {
+          yield { step: 1 }
+          throw new PluginError(PluginErrorCode.RATE_LIMITED, 'stream quota hit', {
+            outcome: 'response-received',
+            data: { retryAfterMs: 250 }
+          })
         }),
         failStructured: osContract.failStructured.handler(async () => {
           throw new PluginError(PluginErrorCode.CONFLICT, 'structured conflict error', {
@@ -85,6 +109,7 @@ export default defineServerPlugin({
           if (!ctx.storage) return { unsupported: true }
           await ctx.storage.kv.set('k1', { n: input.n })
           const got = await ctx.storage.kv.get('k1')
+          let conflictCode = null
           let conflictMessage = null
           try {
             await ctx.storage.batch([
@@ -92,10 +117,97 @@ export default defineServerPlugin({
               { op: 'assertKvRevision', key: 'k1', expectedRevision: 999 }
             ])
           } catch (err) {
+            conflictCode = err && err.code ? err.code : null
             conflictMessage = err && err.message ? err.message : String(err)
           }
           const k2 = await ctx.storage.kv.get('k2')
-          return { gotValue: got?.value, conflictMessage, k2Exists: k2 !== null && k2 !== undefined }
+          return { gotValue: got?.value, conflictCode, conflictMessage, k2Exists: k2 !== null && k2 !== undefined }
+        }),
+        cacheRoundtrip: osContract.cacheRoundtrip.handler(async ({ input }) => {
+          const missMem = await ctx.memoryCache.get('missing-mem')
+          const missPersist = await ctx.persistCache.get('missing-persist')
+          let setErrorCode = null
+          try {
+            await ctx.memoryCache.set('mem-k', input.value)
+            await ctx.persistCache.set('persist-k', { v: input.value })
+          } catch (err) {
+            setErrorCode = err && err.code ? err.code : 'ERROR'
+          }
+          return {
+            missMemIsUndefined: missMem === undefined,
+            missMemIsNull: missMem === null,
+            missPersistIsUndefined: missPersist === undefined,
+            memVal: await ctx.memoryCache.get('mem-k'),
+            persistVal: await ctx.persistCache.get('persist-k'),
+            setErrorCode
+          }
+        }),
+        sqlUnification: osContract.sqlUnification.handler(async ({ input }) => {
+          const setting = await ctx.storage.kv.get('settings.theme')
+          await ctx.storage.entity.set('session', input.sessionId, 'notes', 'summary', { text: 'hello' })
+          const entityRec = await ctx.storage.entity.get('session', input.sessionId, 'notes', 'summary')
+          return { settingValue: setting?.value, entityValue: entityRec?.value }
+        }),
+        readEntity: osContract.readEntity.handler(async ({ input }) => {
+          const rec = await ctx.storage.entity.get('session', input.sessionId, 'notes', 'summary')
+          return { exists: rec !== undefined }
+        }),
+        assertKvRev: osContract.assertKvRev.handler(async ({ input }) => {
+          try {
+            await ctx.storage.batch([
+              { op: 'assertKvRevision', key: input.key, expectedRevision: input.expectedRevision },
+              { op: 'setKv', key: input.key + ':committed', value: true }
+            ])
+            return { ok: true }
+          } catch (err) {
+            return { ok: false, code: err && err.code ? err.code : 'UNKNOWN', message: String(err?.message ?? err) }
+          }
+        }),
+        fetchMatrix: osContract.fetchMatrix.handler(async ({ input }) => {
+          const form = new FormData()
+          form.append('field', 'hello-multipart')
+          const formRes = await fetch(input.baseUrl + '/echo-headers', { method: 'POST', body: form })
+          const formJson = await formRes.json()
+
+          const params = new URLSearchParams({ a: '1', b: 'two' })
+          const paramsRes = await fetch(input.baseUrl + '/echo-headers', { method: 'POST', body: params })
+          const paramsJson = await paramsRes.json()
+
+          const blob = new Blob(['blob-payload'], { type: 'application/vnd.cherry+test' })
+          const blobRes = await fetch(input.baseUrl + '/echo-headers', { method: 'POST', body: blob })
+          const blobJson = await blobRes.json()
+
+          const callerBytes = new Uint8Array([7, 8, 9, 10])
+          const binRes = await fetch(input.baseUrl + '/echo-headers', { method: 'POST', body: callerBytes })
+          const binJson = await binRes.json()
+
+          const oneMib = new Uint8Array(1024 * 1024)
+          oneMib[0] = 65
+          oneMib[oneMib.length - 1] = 90
+          const uploadRes = await fetch(input.baseUrl + '/echo-length', { method: 'POST', body: oneMib })
+          const uploadJson = await uploadRes.json()
+
+          const bigRes = await fetch(input.baseUrl + '/big-4_5mb', { method: 'GET' })
+          const bigBuf = new Uint8Array(await bigRes.arrayBuffer())
+
+          const headRes = await fetch(input.baseUrl + '/head-large', { method: 'HEAD' })
+
+          return {
+            formCt: formJson.contentType,
+            formBody: formJson.body,
+            paramsCt: paramsJson.contentType,
+            paramsBody: paramsJson.body,
+            blobCt: blobJson.contentType,
+            blobBody: blobJson.body,
+            callerBytesLengthAfterFetch: callerBytes.byteLength,
+            callerBytesFirstAfterFetch: callerBytes[0],
+            binBodyLen: binJson.byteLength,
+            oneMibServerBytes: uploadJson.byteLength,
+            bigDownloadBytes: bigBuf.byteLength,
+            headStatus: headRes.status,
+            headBodyNull: headRes.body === null,
+            headContentLength: headRes.headers.get('content-length')
+          }
         }),
         netFetch: osContract.netFetch.handler(async ({ input }) => {
           const res = await fetch(input.url, { method: 'POST', body: input.body })
@@ -112,9 +224,23 @@ export default defineServerPlugin({
       if (input.deny) return { action: 'deny', reason: 'blocked-by-parity-hook' }
       return { action: 'allow' }
     })
+    ctx.hooks.tap(parityCollectorHook, async (input) => ({ tag: 'c1', q: input.q }))
+    ctx.hooks.tap(parityCollectorHook, async (input) => ({ tag: 'c2', q: input.q }))
   }
 })
 `
+
+// Compiled SDK contract check for TypeScript plugins using defineSandboxedServerPlugin.
+const _compiledSdkContractCheck = defineSandboxedServerPlugin({
+  id: 'compiled.sdk.check',
+  version: '1.0.0',
+  async setup(ctx) {
+    const missing = await ctx.memoryCache.get<string>('absent-key')
+    await ctx.persistCache.set('ready', { missing: missing === undefined })
+    await ctx.storage.kv.set('compiled', true)
+  }
+})
+void _compiledSdkContractCheck
 
 async function startHttpServer(
   handler: (req: IncomingMessage, res: ServerResponse) => void
@@ -151,6 +277,7 @@ describe.skipIf(!hostSupport.supported)('Bucket 0 vs Bucket 1 Sandboxed Parity (
   async function setupSandboxedHarness(options?: {
     networkOrigin?: string
     idleTimeoutMs?: number
+    idleCheckIntervalMs?: number
     maxCrashesInWindow?: number
   }) {
     const baseDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'cherry-parity-')))
@@ -196,6 +323,7 @@ describe.skipIf(!hostSupport.supported)('Bucket 0 vs Bucket 1 Sandboxed Parity (
     const registryService = new PluginRegistryService({
       hostService,
       idleTimeoutMs: options?.idleTimeoutMs ?? 50,
+      ...(options?.idleCheckIntervalMs !== undefined ? { idleCheckIntervalMs: options.idleCheckIntervalMs } : {}),
       lifecycleConfig: {
         retireWaitMs: 300,
         crashWindowMs: 60_000,
@@ -264,11 +392,39 @@ describe.skipIf(!hostSupport.supported)('Bucket 0 vs Bucket 1 Sandboxed Parity (
         res.end('stream-part-2')
         return
       }
+      if (req.url === '/head-large' && req.method === 'HEAD') {
+        res.writeHead(200, { 'content-length': '10000000' })
+        res.end()
+        return
+      }
+      if (req.url === '/big-4_5mb') {
+        const size = Math.floor(4.5 * 1024 * 1024)
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(size) })
+        res.end(Buffer.alloc(size, 0x7a))
+        return
+      }
       const chunks: Buffer[] = []
       req.on('data', (c: Buffer) => chunks.push(c))
       req.on('end', () => {
+        const buf = Buffer.concat(chunks)
+        if (req.url === '/echo-headers') {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(
+            JSON.stringify({
+              contentType: req.headers['content-type'] ?? null,
+              body: buf.toString('utf8'),
+              byteLength: buf.byteLength
+            })
+          )
+          return
+        }
+        if (req.url === '/echo-length') {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ byteLength: buf.byteLength }))
+          return
+        }
         res.writeHead(200, { 'content-type': 'text/plain' })
-        res.end(`http-echo:${Buffer.concat(chunks).toString('utf8')}`)
+        res.end(`http-echo:${buf.toString('utf8')}`)
       })
     })
     cleanups.push(() => server.close())
@@ -325,6 +481,29 @@ describe.skipIf(!hostSupport.supported)('Bucket 0 vs Bucket 1 Sandboxed Parity (
       .runPolicy(definePolicyHook('parity.policy'), { deny: true }, (id, gen) =>
         bucket0Registry.makeHookContext(id, gen)
       )
+    const b0Collect = await bucket0Registry
+      .getHooks()
+      .runCollector(defineCollectorHook('parity.collector'), { q: 'hi' }, (id, gen) =>
+        bucket0Registry.makeHookContext(id, gen)
+      )
+    const b0ErrChunks: unknown[] = []
+    let b0StreamError: unknown
+    try {
+      for await (const chunk of bucket0Registry.invokeRpcStream({
+        pluginId: 'fixture.parity',
+        path: ['streamStructuredError'],
+        input: {}
+      })) {
+        b0ErrChunks.push(chunk)
+      }
+    } catch (err) {
+      b0StreamError = err
+    }
+    const b0Storage = await bucket0Registry.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['storageRoundtrip'],
+      input: { n: 42 }
+    })
     await bucket0Registry._doStop()
     BaseService.resetInstances()
 
@@ -405,20 +584,102 @@ describe.skipIf(!hostSupport.supported)('Bucket 0 vs Bucket 1 Sandboxed Parity (
       )
     expect(b1HookAllow).toEqual(b0HookAllow)
     expect(b1HookDeny).toEqual(b0HookDeny)
+    const b1Collect = await harness.registryService
+      .getHooks()
+      .runCollector(defineCollectorHook('parity.collector'), { q: 'hi' }, (id, gen) =>
+        harness.registryService.makeHookContext(id, gen)
+      )
+    expect(b1Collect).toEqual(b0Collect)
+    expect(b1Collect).toHaveLength(2)
 
-    // Storage roundtrip & CAS rollback inside Bucket 1
+    const b1ErrChunks: unknown[] = []
+    let b1StreamError: unknown
+    try {
+      for await (const chunk of harness.registryService.invokeRpcStream({
+        pluginId: 'fixture.parity',
+        path: ['streamStructuredError'],
+        input: {}
+      })) {
+        b1ErrChunks.push(chunk)
+      }
+    } catch (err) {
+      b1StreamError = err
+    }
+    expect(b1ErrChunks).toEqual(b0ErrChunks)
+    expect(b1StreamError).toMatchObject({
+      code: (b0StreamError as { code: unknown }).code,
+      data: (b0StreamError as { data: unknown }).data,
+      outcome: (b0StreamError as { outcome: unknown }).outcome
+    })
+
+    // Cache miss returns undefined (not null) & roundtrip works across memoryCache/persistCache
     expect(
       await harness.registryService.invokeRpc({
         pluginId: 'fixture.parity',
-        path: ['storageRoundtrip'],
-        input: { n: 42 }
+        path: ['cacheRoundtrip'],
+        input: { value: 'cached-v1' }
       })
     ).toEqual({
       ok: true,
       data: {
+        missMemIsUndefined: true,
+        missMemIsNull: false,
+        missPersistIsUndefined: true,
+        memVal: 'cached-v1',
+        persistVal: { v: 'cached-v1' },
+        setErrorCode: null
+      }
+    })
+
+    // Storage roundtrip & CAS rollback parity between Bucket 0 and Bucket 1
+    const b1Storage = await harness.registryService.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['storageRoundtrip'],
+      input: { n: 42 }
+    })
+    expect(b0Storage).toEqual({
+      ok: true,
+      data: {
         gotValue: { n: 42 },
+        conflictCode: 'CONFLICT',
         conflictMessage: expect.stringContaining('KV revision conflict'),
         k2Exists: false
+      }
+    })
+    expect(b1Storage).toEqual({
+      ok: true,
+      data: {
+        gotValue: { n: 42 },
+        conflictCode: 'CONFLICT',
+        conflictMessage: expect.stringContaining('KV revision conflict'),
+        k2Exists: false
+      }
+    })
+
+    // Worker Fetch matrix: FormData, URLSearchParams, typed Blob, non-detaching Uint8Array,
+    // 1 MiB binary upload, 4.5 MiB binary download, and HEAD > 5 MiB with null body
+    const matrixRes = await harness.registryService.invokeRpc({
+      pluginId: 'fixture.parity',
+      path: ['fetchMatrix'],
+      input: { baseUrl: server.url }
+    })
+    expect(matrixRes).toEqual({
+      ok: true,
+      data: {
+        formCt: expect.stringContaining('multipart/form-data; boundary='),
+        formBody: expect.stringContaining('hello-multipart'),
+        paramsCt: 'application/x-www-form-urlencoded;charset=UTF-8',
+        paramsBody: 'a=1&b=two',
+        blobCt: 'application/vnd.cherry+test',
+        blobBody: 'blob-payload',
+        callerBytesLengthAfterFetch: 4,
+        callerBytesFirstAfterFetch: 7,
+        binBodyLen: 4,
+        oneMibServerBytes: 1024 * 1024,
+        bigDownloadBytes: Math.floor(4.5 * 1024 * 1024),
+        headStatus: 200,
+        headBodyNull: true,
+        headContentLength: '10000000'
       }
     })
 
@@ -580,5 +841,111 @@ export default defineServerPlugin({
     expect(uninstalled.installState).toBe('uninstalled')
     expect(uninstalled.runtimeState).toBe('disposed')
     expect(pluginStorageService.getKv('fixture.parity', 'k1')).toBeUndefined()
+  })
+
+  it('unifies SQLite storage across settings IPC, entity cascade, stale-revision rejection, policy update, and timer-driven idle reclamation', async () => {
+    const harness = await setupSandboxedHarness({ idleTimeoutMs: 50, idleCheckIntervalMs: 25 })
+
+    await harness.registryService.registerSandboxedPlugin({
+      id: 'fixture.parity',
+      version: '1.0.0',
+      entryPath: 'index.mjs',
+      policy: { capabilityGrants: PHASE1_CAPABILITY_METHODS, networkGrants: [] }
+    })
+
+    // 1. SQLite unification (inv_94d403d81dd41067#f1): settings IPC write -> sandbox read;
+    // entity purge cascade -> sandbox sees gone; delete & recreate -> stale rev 1 rejected.
+    const db = application.get('DbService').getDb()
+    db.insert(agentWorkspaceTable)
+      .values({ id: 'ws-sand-1', name: 'Workspace', path: '/tmp/ws-sand-1', type: 'user', orderKey: 'a0' })
+      .onConflictDoNothing()
+      .run()
+    db.insert(agentSessionTable)
+      .values({ id: 'sess-sand-1', workspaceId: 'ws-sand-1', name: 'Session', orderKey: 'a0' })
+      .onConflictDoNothing()
+      .run()
+
+    await pluginHandlers['plugin.settings.set']({ pluginId: 'fixture.parity', key: 'theme', value: 'midnight' }, {
+      senderId: 'win-1',
+      signal: new AbortController().signal
+    } as any)
+
+    expect(
+      await harness.registryService.invokeRpc({
+        pluginId: 'fixture.parity',
+        path: ['sqlUnification'],
+        input: { sessionId: 'sess-sand-1' }
+      })
+    ).toEqual({
+      ok: true,
+      data: {
+        settingValue: 'midnight',
+        entityValue: { text: 'hello' }
+      }
+    })
+
+    application.get('DbService').withWriteTx((tx) => {
+      pluginStorageService.purgeForEntityTx(tx, 'session', 'sess-sand-1')
+    })
+    expect(
+      await harness.registryService.invokeRpc({
+        pluginId: 'fixture.parity',
+        path: ['readEntity'],
+        input: { sessionId: 'sess-sand-1' }
+      })
+    ).toEqual({ ok: true, data: { exists: false } })
+
+    const r1 = pluginStorageService.setKv('fixture.parity', 'rev-key', 'first')
+    pluginStorageService.deleteKv('fixture.parity', 'rev-key')
+    const r2 = pluginStorageService.setKv('fixture.parity', 'rev-key', 'recreated')
+    expect(r2.revision).toBeGreaterThan(r1.revision)
+    expect(
+      await harness.registryService.invokeRpc({
+        pluginId: 'fixture.parity',
+        path: ['assertKvRev'],
+        input: { key: 'rev-key', expectedRevision: r1.revision }
+      })
+    ).toMatchObject({
+      ok: true,
+      data: { ok: false, code: 'CONFLICT' }
+    })
+
+    // 2. Sandbox updatePlugin({ policy, version }) without explicit target (inv_fabb04f1fa426d88#f1)
+    const narrowedGrants = PHASE1_CAPABILITY_METHODS.filter((m) => m !== 'cap.cache.set')
+    const updated = await harness.registryService.updatePlugin('fixture.parity', {
+      version: '2.0.0',
+      policy: { capabilityGrants: narrowedGrants, networkGrants: [] }
+    })
+    expect(updated.version).toBe('2.0.0')
+    expect(
+      await harness.registryService.invokeRpc({
+        pluginId: 'fixture.parity',
+        path: ['version'],
+        input: {}
+      })
+    ).toEqual({ ok: true, data: '2.0.0' })
+    expect(
+      await harness.registryService.invokeRpc({
+        pluginId: 'fixture.parity',
+        path: ['cacheRoundtrip'],
+        input: { value: 'denied-after-update' }
+      })
+    ).toMatchObject({
+      ok: true,
+      data: { setErrorCode: 'PERMISSION_DENIED' }
+    })
+
+    // 3. Automatic timer-driven idle reclamation (inv_b825ee92ad2c1ade#f1): reaches 0 workers & 0 processes
+    // strictly from scheduled intervals without calling reclaimIdlePlugins() manually.
+    await vi.waitFor(
+      () => {
+        expect(harness.registryService.getPlugin('fixture.parity')?.runtimeState).toBe('dormant')
+        expect(harness.hostService.getSandboxStatus()).toMatchObject({
+          bucket1Running: false,
+          bucket1WorkerCount: 0
+        })
+      },
+      { timeout: 5000, interval: 25 }
+    )
   })
 })

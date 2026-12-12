@@ -211,4 +211,74 @@ describe('PluginCustomCaSettings', () => {
       title: 'settings.plugins.custom_ca.max_files:{"max":16}'
     })
   })
+
+  it('preserves concurrent removal when confirming a pending certificate addition', async () => {
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.plugins.custom_ca.enabled': true,
+      'feature.plugins.custom_ca.cert_paths': ['/etc/ssl/ca-a.pem'],
+      'feature.plugins.custom_ca.pinned_fingerprints': ['AA:11']
+    })
+
+    let releaseFirstWrite!: () => void
+    const firstWriteBlocked = new Promise<void>((resolve) => {
+      releaseFirstWrite = resolve
+    })
+    let firstWrite = true
+    mockUsePreference.mockImplementation(((key: PreferenceKeyType) => {
+      const [initial] = defaultPreferenceImplementation(key)
+      const [value, setValue] = useState(initial)
+      return [
+        value,
+        async (next: unknown) => {
+          if (firstWrite) {
+            firstWrite = false
+            await firstWriteBlocked
+          }
+          MockUsePreferenceUtils.setPreferenceValue(key, next)
+          setValue(next)
+        }
+      ]
+    }) as typeof defaultPreferenceImplementation)
+
+    ipcRequestMock.mockImplementation(async (_channel: string, req: { filePath: string }) => ({
+      filePath: req.filePath,
+      certificates: [
+        {
+          subject: req.filePath.includes('ca-a') ? 'CN=CA A' : 'CN=CA B',
+          issuer: 'CN=Root',
+          validTo: 'Dec 31 23:59:59 2030 GMT',
+          fingerprint256: req.filePath.includes('ca-a') ? 'AA:11' : 'BB:22',
+          isCa: true
+        }
+      ]
+    }))
+
+    render(<PluginCustomCaSettings />)
+    await waitFor(() => {
+      expect(screen.getByText(/CN=CA A/)).toBeInTheDocument()
+    })
+
+    fileSelectMock.mockResolvedValueOnce([{ path: '/etc/ssl/ca-b.pem' }])
+    fireEvent.click(screen.getByRole('button', { name: 'settings.plugins.custom_ca.add' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'settings.plugins.custom_ca.confirm_add' })).toBeInTheDocument()
+    })
+
+    // Trigger removal of ca-a while confirm of ca-b is queued immediately behind it before writes finish
+    fireEvent.click(
+      screen.getByRole('button', { name: 'settings.plugins.custom_ca.remove:{"path":"/etc/ssl/ca-a.pem"}' })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'settings.plugins.custom_ca.confirm_add' }))
+
+    releaseFirstWrite()
+
+    await waitFor(() => {
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.cert_paths')).toEqual([
+        '/etc/ssl/ca-b.pem'
+      ])
+    })
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.plugins.custom_ca.pinned_fingerprints')).toEqual([
+      'BB:22'
+    ])
+  })
 })

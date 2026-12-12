@@ -1,5 +1,8 @@
 import { lookup, promises as dnsPromises, type LookupAddress } from 'node:dns'
+import https from 'node:https'
 import { BlockList, isIP } from 'node:net'
+import type { Duplex } from 'node:stream'
+import tls from 'node:tls'
 
 import ipaddr from 'ipaddr.js'
 import { RequestError, Server } from 'proxy-chain'
@@ -50,6 +53,26 @@ export function redactProxyUrl(raw: string): string {
 
 export interface SandboxProxyOptions {
   upstreamProxyUrl?: string
+  upstreamProxyCa?: readonly string[]
+}
+
+class UpstreamHttpsProxyAgent extends https.Agent {
+  constructor(
+    private readonly proxyHostname: string,
+    agentOptions: https.AgentOptions
+  ) {
+    super(agentOptions)
+  }
+
+  override createConnection(options: https.RequestOptions, callback?: (err: Error | null, stream: Duplex) => void) {
+    const nextOptions: https.RequestOptions = { ...options }
+    if (isIP(this.proxyHostname)) {
+      delete nextOptions.servername
+    } else {
+      nextOptions.servername = this.proxyHostname
+    }
+    return super.createConnection(nextOptions, callback)
+  }
 }
 
 /** Each lease owns its proxy; only explicitly granted host/port pairs are forwarded. */
@@ -60,6 +83,14 @@ export async function createProxy(
 ) {
   const allowed = new Set(targets.map(({ host, port }) => `${normalizeHost(host)}:${port}`))
   const upstreamProxyUrl = options?.upstreamProxyUrl
+  const upstreamProxyHostname = upstreamProxyUrl ? normalizeHost(new URL(upstreamProxyUrl).hostname) : ''
+  const upstreamHttpsAgent =
+    upstreamProxyUrl?.startsWith('https:') && options?.upstreamProxyCa?.length
+      ? new UpstreamHttpsProxyAgent(upstreamProxyHostname, {
+          ca: Array.from(new Set([...tls.rootCertificates, ...options.upstreamProxyCa])),
+          rejectUnauthorized: true
+        })
+      : undefined
   const server = new Server({
     host: '127.0.0.1',
     port: 0,
@@ -79,7 +110,10 @@ export async function createProxy(
             // Proxy-only corporate DNS may not resolve locally; allow upstream resolution on ENOTFOUND/EAI_AGAIN.
           }
         }
-        return { upstreamProxyUrl }
+        return {
+          upstreamProxyUrl,
+          ...(upstreamHttpsAgent ? { httpsAgent: upstreamHttpsAgent } : {})
+        }
       }
       return {
         // Private destinations require an explicit IP grant, never a DNS alias.
@@ -111,5 +145,11 @@ export async function createProxy(
     if (!closing) onFailure()
   })
   await server.listen()
-  return { url: `http://127.0.0.1:${server.port}`, close: () => (closing ??= server.close(true)) }
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    close: () =>
+      (closing ??= server.close(true).finally(() => {
+        upstreamHttpsAgent?.destroy()
+      }))
+  }
 }

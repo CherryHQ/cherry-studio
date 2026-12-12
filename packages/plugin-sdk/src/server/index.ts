@@ -191,6 +191,23 @@ export interface PluginCacheHandle {
   clear(): void
 }
 
+export interface AsyncPluginCacheHandle {
+  get<T = unknown>(key: string): Promise<T | undefined>
+  set<T>(key: string, value: T, opts?: { readonly ttlMs?: number }): Promise<void>
+  delete(key: string): Promise<void>
+  clear(): Promise<void>
+}
+
+export interface PluginNetworkFetchInit extends RequestInit {
+  readonly connectionId?: string
+  readonly stream?: boolean
+}
+
+export interface PluginNetworkHandle {
+  fetch(input: string | URL | Request, init?: PluginNetworkFetchInit): Promise<Response>
+  stream(input: string | URL | Request, init?: PluginNetworkFetchInit): Promise<Response>
+}
+
 /**
  * Host entity kinds that plugins can attach durable state to.
  * Derived directly from `@cherrystudio/protocol/domain/entity` so SDK and host cannot drift.
@@ -322,7 +339,28 @@ export interface ServerPluginModule {
   ) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>
 }
 
+export interface SandboxedServerPluginContext extends Omit<
+  ServerPluginContext,
+  'memoryCache' | 'persistCache' | 'secrets' | 'paths'
+> {
+  readonly memoryCache: AsyncPluginCacheHandle
+  readonly persistCache: AsyncPluginCacheHandle
+  readonly network: PluginNetworkHandle
+}
+
+export interface SandboxedServerPluginModule {
+  readonly id: string
+  readonly version?: string
+  readonly setup?: (
+    ctx: SandboxedServerPluginContext
+  ) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>
+}
+
 export function defineServerPlugin(mod: ServerPluginModule): ServerPluginModule {
+  return mod
+}
+
+export function defineSandboxedServerPlugin(mod: SandboxedServerPluginModule): SandboxedServerPluginModule {
   return mod
 }
 

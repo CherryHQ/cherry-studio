@@ -37,7 +37,12 @@ export interface SandboxSpec {
   mounts?: readonly { source: string; target: string; access: 'read' | 'read-write' }[]
   network:
     | { mode: 'deny' }
-    | { mode: 'proxy'; targets: readonly { host: string; port: number }[]; upstreamProxyUrl?: string }
+    | {
+        mode: 'proxy'
+        targets: readonly { host: string; port: number }[]
+        upstreamProxyUrl?: string
+        upstreamProxyCa?: readonly string[]
+      }
     | { mode: 'unrestricted' }
   channel: 'none' | 'dedicated' | 'stdio'
   limits: SandboxLimits

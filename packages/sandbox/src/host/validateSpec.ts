@@ -81,6 +81,18 @@ export function validateSpec(spec: SandboxSpec): SandboxSpec {
       )
         invalid()
     }
+    if (spec.network.upstreamProxyCa !== undefined) {
+      if (
+        !Array.isArray(spec.network.upstreamProxyCa) ||
+        spec.network.upstreamProxyCa.length === 0 ||
+        spec.network.upstreamProxyCa.length > 512 ||
+        spec.network.upstreamProxyCa.some(
+          (pem) =>
+            !string(pem) || pem.length === 0 || pem.length > 65536 || !pem.includes('-----BEGIN CERTIFICATE-----')
+        )
+      )
+        invalid()
+    }
   }
   for (const key of [
     'startupTimeoutMs',
@@ -118,7 +130,10 @@ export function validateSpec(spec: SandboxSpec): SandboxSpec {
         ? {
             mode: 'proxy',
             targets: spec.network.targets.map(({ host, port }) => ({ host, port })),
-            ...(spec.network.upstreamProxyUrl !== undefined ? { upstreamProxyUrl: spec.network.upstreamProxyUrl } : {})
+            ...(spec.network.upstreamProxyUrl !== undefined ? { upstreamProxyUrl: spec.network.upstreamProxyUrl } : {}),
+            ...(spec.network.upstreamProxyCa !== undefined
+              ? { upstreamProxyCa: [...spec.network.upstreamProxyCa] }
+              : {})
           }
         : { mode: spec.network.mode },
     channel: spec.channel,

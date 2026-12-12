@@ -28,11 +28,52 @@ export function PluginCustomCaSettings() {
     () => (Array.isArray(rawPinnedFingerprints) ? rawPinnedFingerprints : []),
     [rawPinnedFingerprints]
   )
+  const certPathsRef = useRef<readonly string[]>(certPaths)
+  const pinnedFingerprintsRef = useRef<readonly string[]>(pinnedFingerprints)
+  const pendingMutationsRef = useRef(0)
+  const mutationQueueRef = useRef<Promise<void>>(Promise.resolve())
   const [inspections, setInspections] = useState<Record<string, InspectedEntryState>>({})
   const inspectionsRef = useRef(inspections)
   inspectionsRef.current = inspections
   const [pendingInspection, setPendingInspection] = useState<PluginCustomCaInspection | null>(null)
   const [selecting, setSelecting] = useState(false)
+
+  useEffect(() => {
+    if (pendingMutationsRef.current === 0) {
+      certPathsRef.current = certPaths
+      pinnedFingerprintsRef.current = pinnedFingerprints
+    }
+  }, [certPaths, pinnedFingerprints])
+
+  const enqueueMutation = (
+    mutator: (current: {
+      readonly paths: readonly string[]
+      readonly pinned: readonly string[]
+    }) => { readonly paths: readonly string[]; readonly pinned: readonly string[] } | null
+  ): Promise<void> => {
+    pendingMutationsRef.current += 1
+    const run = async () => {
+      const prevPaths = certPathsRef.current
+      const prevPinned = pinnedFingerprintsRef.current
+      const next = mutator({ paths: prevPaths, pinned: prevPinned })
+      if (!next) return
+      certPathsRef.current = next.paths
+      pinnedFingerprintsRef.current = next.pinned
+      try {
+        await setPinnedFingerprints([...next.pinned])
+        await setCertPaths([...next.paths])
+      } catch (err) {
+        certPathsRef.current = prevPaths
+        pinnedFingerprintsRef.current = prevPinned
+        throw err
+      }
+    }
+    const nextPromise = mutationQueueRef.current.then(run, run)
+    mutationQueueRef.current = nextPromise.finally(() => {
+      pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1)
+    })
+    return nextPromise
+  }
 
   useEffect(() => {
     if (!enabled || certPaths.length === 0) return
@@ -61,7 +102,7 @@ export function PluginCustomCaSettings() {
   }, [enabled, certPaths])
 
   const handleAddCertificate = async () => {
-    if (certPaths.length >= MAX_CUSTOM_CA_FILES) {
+    if (certPathsRef.current.length >= MAX_CUSTOM_CA_FILES) {
       toast.error({
         title: t('settings.plugins.custom_ca.max_files', { max: MAX_CUSTOM_CA_FILES })
       })
@@ -74,7 +115,7 @@ export function PluginCustomCaSettings() {
         filters: [{ name: t('settings.plugins.custom_ca.file_filter'), extensions: ['pem', 'crt', 'cer'] }]
       })
       const filePath = selected?.[0]?.path?.trim()
-      if (!filePath || certPaths.includes(filePath)) return
+      if (!filePath || certPathsRef.current.includes(filePath)) return
 
       const inspection = await ipcApi.request('plugin.tls.inspect_ca_file', { filePath })
       setPendingInspection(inspection)
@@ -89,22 +130,28 @@ export function PluginCustomCaSettings() {
   }
 
   const handleConfirmPendingCertificate = async () => {
-    if (!pendingInspection) return
-    const { filePath, certificates } = pendingInspection
-    if (!certPaths.includes(filePath) && certPaths.length >= MAX_CUSTOM_CA_FILES) {
+    const inspectionToConfirm = pendingInspection
+    if (!inspectionToConfirm) return
+    const { filePath, certificates } = inspectionToConfirm
+    let limitExceeded = false
+    setInspections((prev) => ({ ...prev, [filePath]: { inspection: inspectionToConfirm } }))
+    setPendingInspection(null)
+
+    await enqueueMutation(({ paths, pinned }) => {
+      if (!paths.includes(filePath) && paths.length >= MAX_CUSTOM_CA_FILES) {
+        limitExceeded = true
+        return null
+      }
+      const nextPaths = paths.includes(filePath) ? paths : [...paths, filePath]
+      const nextPinned = Array.from(new Set([...pinned, ...certificates.map((cert) => cert.fingerprint256)]))
+      return { paths: nextPaths, pinned: nextPinned }
+    })
+
+    if (limitExceeded) {
       toast.error({
         title: t('settings.plugins.custom_ca.max_files', { max: MAX_CUSTOM_CA_FILES })
       })
-      setPendingInspection(null)
-      return
     }
-
-    const nextPaths = certPaths.includes(filePath) ? certPaths : [...certPaths, filePath]
-    const nextPinned = Array.from(new Set([...pinnedFingerprints, ...certificates.map((cert) => cert.fingerprint256)]))
-    setInspections((prev) => ({ ...prev, [filePath]: { inspection: pendingInspection } }))
-    await setPinnedFingerprints(nextPinned)
-    await setCertPaths(nextPaths)
-    setPendingInspection(null)
   }
 
   const handleCancelPendingCertificate = () => {
@@ -112,28 +159,30 @@ export function PluginCustomCaSettings() {
   }
 
   const handleRemoveCertificate = async (targetPath: string) => {
-    const nextPaths = certPaths.filter((item) => item !== targetPath)
-    const removedFps = new Set(
-      inspectionsRef.current[targetPath]?.inspection?.certificates.map((c) => c.fingerprint256)
-    )
-    const keptOtherFps = new Set<string>()
-    for (const remainingPath of nextPaths) {
-      const certs = inspectionsRef.current[remainingPath]?.inspection?.certificates ?? []
-      for (const cert of certs) {
-        keptOtherFps.add(cert.fingerprint256)
+    await enqueueMutation(({ paths, pinned }) => {
+      const nextPaths = paths.filter((item) => item !== targetPath)
+      const removedFps = new Set(
+        inspectionsRef.current[targetPath]?.inspection?.certificates.map((c) => c.fingerprint256)
+      )
+      const keptOtherFps = new Set<string>()
+      for (const remainingPath of nextPaths) {
+        const certs = inspectionsRef.current[remainingPath]?.inspection?.certificates ?? []
+        for (const cert of certs) {
+          keptOtherFps.add(cert.fingerprint256)
+        }
       }
-    }
-    const nextPinned =
-      nextPaths.length === 0 ? [] : pinnedFingerprints.filter((fp) => !removedFps.has(fp) || keptOtherFps.has(fp))
-    await setPinnedFingerprints(nextPinned)
-    await setCertPaths(nextPaths)
+      const nextPinned =
+        nextPaths.length === 0 ? [] : pinned.filter((fp) => !removedFps.has(fp) || keptOtherFps.has(fp))
+      return { paths: nextPaths, pinned: nextPinned }
+    })
   }
 
   const handleClearCertificates = async () => {
     setPendingInspection(null)
-    if (certPaths.length === 0 && pinnedFingerprints.length === 0) return
-    await setPinnedFingerprints([])
-    await setCertPaths([])
+    await enqueueMutation(({ paths, pinned }) => {
+      if (paths.length === 0 && pinned.length === 0) return null
+      return { paths: [], pinned: [] }
+    })
   }
 
   return (

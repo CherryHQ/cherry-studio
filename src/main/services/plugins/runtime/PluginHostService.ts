@@ -536,7 +536,10 @@ export class PluginHostService extends BaseService {
       network = {
         mode: 'proxy',
         targets: target.network.targets,
-        ...(upstreamProxyUrl !== undefined ? { upstreamProxyUrl } : {})
+        ...(upstreamProxyUrl !== undefined ? { upstreamProxyUrl } : {}),
+        ...(upstreamProxyUrl !== undefined && tlsPolicy.mode === 'append-custom-ca'
+          ? { upstreamProxyCa: tlsPolicy.rootCAs }
+          : {})
       }
     }
 

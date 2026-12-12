@@ -7,7 +7,7 @@ import { isMainThread, workerData } from 'node:worker_threads'
 import * as pluginSdkShared from '@cherrystudio/plugin-sdk'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import * as pluginSdkServer from '@cherrystudio/plugin-sdk/server'
-import type { ServerPluginContext, ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
+import type { SandboxedServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 
 import { PortRpcClient } from './portRpc'
 import { WORKER_RPC_METHODS, type WorkerBootstrapData } from './protocol'
@@ -196,9 +196,12 @@ function bootstrapWorker(): void {
       }
 
       const imported = (await import(pathToFileURL(realEntryPath).href)) as Record<string, unknown>
-      const pluginMod = (imported.default ?? imported) as Partial<ServerPluginModule> | undefined
+      const pluginMod = (imported.default ?? imported) as Partial<SandboxedServerPluginModule> | undefined
       if (!pluginMod || typeof pluginMod !== 'object') {
-        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin entry must export a ServerPluginModule')
+        throw new PluginError(
+          PluginErrorCode.INVALID_ARGUMENT,
+          'Plugin entry must export a SandboxedServerPluginModule'
+        )
       }
       if (pluginMod.id !== undefined && pluginMod.id !== data.pluginId) {
         throw new PluginError(
@@ -208,7 +211,7 @@ function bootstrapWorker(): void {
       }
 
       if (typeof pluginMod.setup === 'function') {
-        const teardown = await pluginMod.setup(remoteCtx.context as unknown as ServerPluginContext)
+        const teardown = await pluginMod.setup(remoteCtx.context)
         if (typeof teardown === 'function') {
           remoteCtx.context.onDispose(teardown)
         }

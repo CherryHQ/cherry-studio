@@ -12,7 +12,7 @@ import { application } from '@application'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { CallBackServer } from '@main/ai/mcp/oauth/callback'
-import { BaseService } from '@main/core/lifecycle'
+import { BaseService, Conditional, Injectable, Phase, ServiceContainer, ServicePhase, when } from '@main/core/lifecycle'
 import { createScopedProxyDispatcher } from '@main/services/proxy/NodeProxyBackend'
 
 import {
@@ -325,6 +325,30 @@ describe('hostBoundaryResolvers & PluginHostService wiring', () => {
     const collectedWithoutDevtools = collectHostInternalLoopbackPorts()
     expect(collectedWithoutDevtools.has(23333)).toBe(true)
     expect(collectedWithoutDevtools.has(38997)).toBe(false)
+
+    // Verify with a REAL ServiceContainer holding a @Conditional MainNetworkDevtoolsService:
+    // container.get() rejects conditional services even when active, while getOptional() succeeds.
+    vi.restoreAllMocks()
+    ServiceContainer.reset()
+    try {
+      @Injectable('MainNetworkDevtoolsService')
+      @ServicePhase(Phase.Background)
+      @Conditional(when(() => true, 'active devtools test condition'))
+      class FakeConditionalDevtoolsService extends BaseService {
+        getListeningPort(): number | null {
+          return 41997
+        }
+      }
+
+      const realContainer = ServiceContainer.getInstance()
+      realContainer.register(FakeConditionalDevtoolsService)
+      vi.spyOn(application, 'getOptional').mockImplementation((name: string) => realContainer.getOptional(name))
+      expect(() => realContainer.get('MainNetworkDevtoolsService')).toThrow(/is conditional/i)
+      expect(realContainer.getOptional('MainNetworkDevtoolsService')).toBeInstanceOf(FakeConditionalDevtoolsService)
+      expect(collectHostInternalLoopbackPorts().has(41997)).toBe(true)
+    } finally {
+      ServiceContainer.reset()
+    }
 
     const host = new PluginHostService({
       storageDir: path.join(dir, 'storage'),

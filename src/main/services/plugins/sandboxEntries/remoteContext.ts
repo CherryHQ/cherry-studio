@@ -1,13 +1,20 @@
 import { type Disposable, DisposableStore, PluginError, PluginErrorCode, toDisposable } from '@cherrystudio/plugin-sdk'
 import {
   type AnyRouter,
+  type AsyncPluginCacheHandle,
   type CallContext,
   type HookHandler,
   type HookMode,
   type HookToken,
   ORPCError,
+  type PluginEntityType,
+  type PluginNetworkFetchInit,
+  type PluginNetworkHandle,
   PluginRpcRouterRegistry,
-  type ServerPluginContext,
+  type PluginStorageBatchOp,
+  type PluginStorageHandle,
+  type PluginStoredRecord,
+  type SandboxedServerPluginContext,
   type ServerPluginLogger
 } from '@cherrystudio/plugin-sdk/server'
 
@@ -16,77 +23,12 @@ import { isCapabilityEnvelope, isStreamErrorFrame, type RegisteredHookTap, STDIO
 
 const MAX_FETCH_REQUEST_BODY_BYTES = 1024 * 1024 // 1 MiB matching PluginNetworkBroker
 
-export interface AsyncPluginCacheHandle {
-  get<T = unknown>(key: string): Promise<T | undefined>
-  set<T>(key: string, value: T, opts?: { readonly ttlMs?: number }): Promise<void>
-  delete(key: string): Promise<void>
-  clear(): Promise<void>
-}
-
-export interface RemotePluginStoredRecord<T = unknown> {
-  readonly value: T
-  readonly revision: number
-  readonly updatedAt: number
-}
-
-export interface RemotePluginStorageHandle {
-  readonly kv: {
-    get<T = unknown>(key: string): Promise<RemotePluginStoredRecord<T> | undefined>
-    set<T>(key: string, value: T): Promise<{ readonly revision: number }>
-    delete(key: string): Promise<void>
-    list(prefix?: string): Promise<readonly { readonly key: string; readonly record: RemotePluginStoredRecord }[]>
-  }
-  readonly entity: {
-    get<T = unknown>(
-      entityType: string,
-      entityId: string,
-      namespace: string,
-      key: string
-    ): Promise<RemotePluginStoredRecord<T> | undefined>
-    set<T>(
-      entityType: string,
-      entityId: string,
-      namespace: string,
-      key: string,
-      value: T
-    ): Promise<{ readonly revision: number }>
-    delete(entityType: string, entityId: string, namespace: string, key: string): Promise<void>
-    listByEntity(
-      entityType: string,
-      entityId: string,
-      namespace?: string
-    ): Promise<
-      readonly { readonly namespace: string; readonly key: string; readonly record: RemotePluginStoredRecord }[]
-    >
-    listByEntities(
-      entityType: string,
-      entityIds: readonly string[],
-      namespace: string,
-      key?: string
-    ): Promise<Readonly<Record<string, readonly { readonly key: string; readonly record: RemotePluginStoredRecord }[]>>>
-  }
-  batch(ops: readonly Record<string, unknown>[]): Promise<void>
-}
-
-export interface RemoteFetchInit extends RequestInit {
-  readonly connectionId?: string
-  readonly stream?: boolean
-}
-
-export interface RemotePluginNetworkHandle {
-  fetch(input: string | URL | Request, init?: RemoteFetchInit): Promise<Response>
-  stream(input: string | URL | Request, init?: RemoteFetchInit): Promise<Response>
-}
-
-export interface RemoteServerPluginContext extends Omit<
-  ServerPluginContext,
-  'memoryCache' | 'persistCache' | 'storage' | 'secrets' | 'paths'
-> {
-  readonly memoryCache: AsyncPluginCacheHandle
-  readonly persistCache: AsyncPluginCacheHandle
-  readonly storage: RemotePluginStorageHandle
-  readonly network: RemotePluginNetworkHandle
-}
+export type { AsyncPluginCacheHandle }
+export type RemotePluginStoredRecord<T = unknown> = PluginStoredRecord<T>
+export type RemotePluginStorageHandle = PluginStorageHandle
+export type RemoteFetchInit = PluginNetworkFetchInit
+export type RemotePluginNetworkHandle = PluginNetworkHandle
+export type RemoteServerPluginContext = SandboxedServerPluginContext
 
 export interface RemotePluginContextRuntime {
   readonly context: RemoteServerPluginContext
@@ -232,6 +174,10 @@ function serializeHeaders(input: HeadersInit | undefined, requestHeaders?: Heade
   return out
 }
 
+function hasContentTypeHeader(headers: Record<string, string>): boolean {
+  return Object.keys(headers).some((key) => key.toLowerCase() === 'content-type')
+}
+
 async function serializeBody(
   body: BodyInit | null | undefined,
   requestInput: Request | undefined,
@@ -279,6 +225,9 @@ async function serializeBody(
     return encodeBinaryBody(new Uint8Array(body.buffer, body.byteOffset, body.byteLength))
   }
   if (body instanceof URLSearchParams) {
+    if (!hasContentTypeHeader(headers)) {
+      headers['content-type'] = 'application/x-www-form-urlencoded;charset=UTF-8'
+    }
     const serialized = body.toString()
     assertUploadWithinCap(Buffer.byteLength(serialized, 'utf8'))
     return serialized
@@ -286,6 +235,9 @@ async function serializeBody(
   if (typeof (body as Blob).arrayBuffer === 'function') {
     const blob = body as Blob
     assertUploadWithinCap(blob.size)
+    if (blob.type && !hasContentTypeHeader(headers)) {
+      headers['content-type'] = blob.type
+    }
     return encodeBinaryBody(new Uint8Array(await blob.arrayBuffer()))
   }
   const bytes = await readBoundedReadableStream(body as ReadableStream<Uint8Array>, signal)
@@ -396,7 +348,10 @@ export function createRemotePluginContext(options: {
   }
 
   const createCacheHandle = (tier: 'memory' | 'persist'): AsyncPluginCacheHandle => ({
-    get: <T = unknown>(key: string) => callCapability<T | undefined>(STDIO_RPC_METHODS.CAP_CACHE_GET, { tier, key }),
+    get: async <T = unknown>(key: string) => {
+      const res = await callCapability<T | null | undefined>(STDIO_RPC_METHODS.CAP_CACHE_GET, { tier, key })
+      return res ?? undefined
+    },
     set: <T>(key: string, value: T, opts?: { readonly ttlMs?: number }) =>
       callCapability<void>(STDIO_RPC_METHODS.CAP_CACHE_SET, {
         tier,
@@ -427,7 +382,7 @@ export function createRemotePluginContext(options: {
         )
     },
     entity: {
-      get: async <T = unknown>(entityType: string, entityId: string, namespace: string, key: string) => {
+      get: async <T = unknown>(entityType: PluginEntityType, entityId: string, namespace: string, key: string) => {
         const res = await callCapability<RemotePluginStoredRecord<T> | null | undefined>(
           STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_GET,
           {
@@ -439,7 +394,7 @@ export function createRemotePluginContext(options: {
         )
         return res ?? undefined
       },
-      set: <T>(entityType: string, entityId: string, namespace: string, key: string, value: T) =>
+      set: <T>(entityType: PluginEntityType, entityId: string, namespace: string, key: string, value: T) =>
         callCapability<{ readonly revision: number }>(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_SET, {
           entityType,
           entityId,
@@ -447,14 +402,14 @@ export function createRemotePluginContext(options: {
           key,
           value
         }),
-      delete: (entityType: string, entityId: string, namespace: string, key: string) =>
+      delete: (entityType: PluginEntityType, entityId: string, namespace: string, key: string) =>
         callCapability<void>(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_DELETE, {
           entityType,
           entityId,
           namespace,
           key
         }),
-      listByEntity: (entityType: string, entityId: string, namespace?: string) =>
+      listByEntity: (entityType: PluginEntityType, entityId: string, namespace?: string) =>
         callCapability<
           readonly { readonly namespace: string; readonly key: string; readonly record: RemotePluginStoredRecord }[]
         >(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_LIST_BY_ENTITY, {
@@ -462,7 +417,7 @@ export function createRemotePluginContext(options: {
           entityId,
           ...(namespace !== undefined ? { namespace } : {})
         }),
-      listByEntities: (entityType: string, entityIds: readonly string[], namespace: string, key?: string) =>
+      listByEntities: (entityType: PluginEntityType, entityIds: readonly string[], namespace: string, key?: string) =>
         callCapability<
           Readonly<Record<string, readonly { readonly key: string; readonly record: RemotePluginStoredRecord }[]>>
         >(STDIO_RPC_METHODS.CAP_STORAGE_ENTITY_LIST_BY_ENTITIES, {
@@ -472,7 +427,7 @@ export function createRemotePluginContext(options: {
           ...(key !== undefined ? { key } : {})
         })
     },
-    batch: (ops: readonly Record<string, unknown>[]) =>
+    batch: (ops: readonly PluginStorageBatchOp[]) =>
       callCapability<void>(STDIO_RPC_METHODS.CAP_STORAGE_BATCH, { ops: [...ops] })
   }
 

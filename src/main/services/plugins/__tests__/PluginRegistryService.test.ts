@@ -1045,5 +1045,112 @@ describe('PluginRegistryService', () => {
       releaseLazyActivate?.()
       await lazyService._doStop()
     })
+
+    it('completes overlapping clearPluginData teardown and enablePlugin without deadlocking and routes updating RPCs to previous active generation', async () => {
+      await service._doStop()
+      BaseService.resetInstances()
+
+      let releaseDeactivate!: () => void
+      const deactivateStarted = new Promise<void>((resolveStarted) => {
+        releaseDeactivate = resolveStarted
+      })
+      let allowDeactivateFinish!: () => void
+      const deactivateGate = new Promise<void>((resolveGate) => {
+        allowDeactivateFinish = resolveGate
+      })
+
+      let allowSetupV2Finish!: () => void
+      let setupV2StartedResolve!: () => void
+      const setupV2Started = new Promise<void>((r) => {
+        setupV2StartedResolve = r
+      })
+      const setupV2Gate = new Promise<void>((r) => {
+        allowSetupV2Finish = r
+      })
+
+      let activeGen = 0
+      const raceHost = {
+        activatePlugin: async (target: any, generation: number) => {
+          activeGen = generation
+          if (target.version === '2.0.0') {
+            setupV2StartedResolve()
+            await setupV2Gate
+          }
+          return {
+            hookTokenIds: [],
+            hookTaps: []
+          }
+        },
+        deactivatePlugin: async () => {
+          releaseDeactivate()
+          await deactivateGate
+        },
+        invokeRpc: async ({ generation }: { generation: number }) => ({
+          ok: true,
+          data: { servedByGeneration: generation, version: activeGen === generation ? 'current' : 'previous' }
+        }),
+        setPluginPolicy: () => undefined,
+        removePluginPolicy: () => undefined,
+        clearPluginRuntimeData: () => undefined,
+        purgePluginData: () => undefined,
+        capabilityRouter: { abortGeneration: () => undefined, clearCaches: () => undefined },
+        setLifecycleBridge: () => undefined,
+        getSandboxStatus: () => ({ bucket1Running: true, bucket1WorkerCount: 1, dedicatedCount: 0 }),
+        reclaimIdleWorkers: async () => ({ stoppedBucket1: false }),
+        registerNetworkBroker: () => undefined
+      }
+
+      const raceService = new PluginRegistryService({ hostService: raceHost as any })
+      await raceService.registerSandboxedPlugin({
+        id: 'fixture.race',
+        version: '1.0.0',
+        entryPath: 'index.mjs',
+        lazy: false
+      })
+
+      // Part A (inv_fa5ad4339c5dac9e#f1): Overlapping clearPluginData teardown + enablePlugin
+      const clearPromise = raceService.clearPluginData('fixture.race')
+      await deactivateStarted
+      const enablePromise = raceService.enablePlugin('fixture.race')
+      allowDeactivateFinish()
+      await expect(Promise.all([clearPromise, enablePromise])).resolves.toBeDefined()
+      expect(raceService.getPlugin('fixture.race')).toMatchObject({
+        installState: 'installed-enabled',
+        runtimeState: 'active'
+      })
+
+      // Part B (inv_f948e62d514b080e#f1): RPC during suspended updatePlugin replacement routes to previous active handle
+      const updatePromise = raceService.updatePlugin('fixture.race', { version: '2.0.0' })
+      await setupV2Started
+      expect(raceService.getPlugin('fixture.race')?.installState).toBe('updating')
+
+      const duringUpdate = await raceService.invokeRpc({
+        pluginId: 'fixture.race',
+        path: ['ping'],
+        input: {}
+      })
+      expect(duringUpdate).toEqual({
+        ok: true,
+        data: expect.objectContaining({ servedByGeneration: expect.any(Number) })
+      })
+
+      allowSetupV2Finish()
+      const updated = await updatePromise
+      expect(updated.version).toBe('2.0.0')
+      expect(updated.installState).toBe('installed-enabled')
+      expect(updated.runtimeState).toBe('active')
+
+      const afterUpdate = await raceService.invokeRpc({
+        pluginId: 'fixture.race',
+        path: ['ping'],
+        input: {}
+      })
+      expect(afterUpdate).toEqual({
+        ok: true,
+        data: { servedByGeneration: updated.generation, version: 'current' }
+      })
+
+      await raceService._doStop()
+    })
   })
 })

@@ -64,6 +64,11 @@ function inventory(directory) {
   for (const part of ['main', 'preload', 'renderer', 'utility-process', 'sandbox-plugin']) {
     if (!entries.some(([name]) => name.startsWith(`${part}/`))) throw new Error(`Missing bundle output: ${part}`)
   }
+  for (const entryFile of ['sandbox-plugin/extHostSupervisor.mjs', 'sandbox-plugin/pluginWorkerBootstrap.mjs']) {
+    if (!entries.some(([name]) => name === entryFile)) {
+      throw new Error(`Missing sandbox-plugin entry: ${entryFile}`)
+    }
+  }
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)))
 }
 
@@ -125,6 +130,12 @@ function hasUsableUnitOutput(unit) {
   if (!fs.existsSync(workDir)) return false
   const stat = fs.lstatSync(workDir)
   if (!stat.isDirectory()) return false
+  if (unit.name === 'sandbox-plugin') {
+    return (
+      fs.existsSync(path.join(workDir, 'extHostSupervisor.mjs')) &&
+      fs.existsSync(path.join(workDir, 'pluginWorkerBootstrap.mjs'))
+    )
+  }
   return fs.readdirSync(workDir).length > 0
 }
 

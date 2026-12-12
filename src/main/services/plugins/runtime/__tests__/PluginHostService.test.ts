@@ -450,6 +450,12 @@ describe('PluginHostService', () => {
     expect(capturedSpecs[1].command.env.NODE_EXTRA_CA_CERTS).toBe(bundleFile)
     expect(capturedSpecs[1].command.env.SSL_CERT_FILE).toBe(bundleFile)
     expect(capturedSpecs[1].command.env.REQUESTS_CA_BUNDLE).toBe(bundleFile)
+    expect(capturedSpecs[1].network).toEqual({
+      mode: 'proxy',
+      targets: [{ host: 'api.example.com', port: 443 }],
+      upstreamProxyUrl: 'http://user:secretpass@127.0.0.1:8888',
+      upstreamProxyCa: ['---PEM---']
+    })
 
     // 3. Windows / Linux POLICY_UNSUPPORTED fails closed cleanly
     simulateUnsupportedProxyPlatform = true
