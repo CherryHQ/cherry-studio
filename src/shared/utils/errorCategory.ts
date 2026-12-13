@@ -41,14 +41,23 @@ export function isErrorCategory(value: unknown): value is ErrorCategory {
  * Recover an HTTP status from free text. Only for sources without a structured status
  * (CLI stderr, stored job errors); callers holding a real status field must pass that instead.
  * The number must sit in HTTP syntax (`HTTP 429`, `API Error: 403`, `Request rejected (429)`,
- * `API error (401)`, or a leading `403:`), so durations are ignored.
+ * `API error (401)`, a leading `403:` or a leading `Error code: 400`), so durations are ignored.
  */
 export function extractHttpStatus(text: string): number | undefined {
   const match =
-    /(?:\bHTTP(?:\/\d+(?:\.\d+)?)?\s+|\bAPI Error:\s*)([45]\d{2})\b|\b(?:Request rejected|API error) \(([45]\d{2})\)|^\s*([45]\d{2}):/i.exec(
+    /(?:\bHTTP(?:\/\d+(?:\.\d+)?)?\s+|\bAPI Error:\s*)([45]\d{2})\b|\b(?:Request rejected|API error) \(([45]\d{2})\)|^\s*(?:([45]\d{2}):|Error code:\s*([45]\d{2})(?=\s|:|$))/i.exec(
       text
     )
-  return match ? Number(match[1] ?? match[2] ?? match[3]) : undefined
+  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4]) : undefined
+}
+
+/** Recover only a provider-request 400 prefix, never a status mentioned inside its diagnostic. */
+export function extractProviderRequestStatus(text: string): 400 | undefined {
+  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:Request rejected|API error) \(400\))/i.test(
+    text
+  )
+    ? 400
+    : undefined
 }
 
 // Groq's entitlement response links to billing; the host confines this exception
@@ -329,8 +338,8 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('content_policy_violation') ||
     /safety(?![_ ]?settings?\b)/.test(msg) ||
     // Bare `safety_settings` / `safety settings` usually names a rejected request field;
-    // match only the standalone response-block declaration (with optional request id).
-    /\bresponse was blocked due to safety[_ ]settings\.?(?:$|"\s*[,}]| \(request id:)/m.test(msg) ||
+    // match only explicit request/response block declarations (optional reason or request id).
+    /\b(?:request|response) was blocked due to safety[_ ]settings(?:\.?(?:$|"\s*[,}]| \(request id:)|:)/m.test(msg) ||
     msg.includes('prohibited_content') ||
     msg.includes('responsible_ai') ||
     msg.includes('output_blocked') ||
@@ -503,7 +512,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'parse'
   }
 
-  // A provider's validation type marks a rejected request when no structured status survived
-  // (`Unexpected role "tool"` — #24238), so it must not fall through to the stream-interruption label.
-  return status === 400 || (status === undefined && msg.includes('invalid_request_error')) ? 'bad_request' : 'unknown'
+  // Recover only a provider-request marker; HTTP codes inside a validation diagnostic name other resources.
+  // Without structured status, the provider's invalid_request_error type remains a request rejection.
+  const recoveredStatus = status ?? extractProviderRequestStatus(text ?? '')
+  return recoveredStatus === 400 || (recoveredStatus === undefined && msg.includes('invalid_request_error'))
+    ? 'bad_request'
+    : 'unknown'
 }

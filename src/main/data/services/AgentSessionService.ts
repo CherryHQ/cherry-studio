@@ -25,6 +25,7 @@ import { getDataService } from '@data/services/dataServiceRegistry'
 import { groupService } from '@data/services/GroupService'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { providerService } from '@data/services/ProviderService'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
@@ -34,7 +35,7 @@ import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type {
@@ -877,6 +878,7 @@ export class AgentSessionService {
                 isNull(sessionsTable.deletedAt),
                 workspaceFilter,
                 dto.excludeSessionId ? notInArray(sessionsTable.id, [dto.excludeSessionId]) : undefined,
+                isNull(sessionsTable.model),
                 isNull(sessionsTable.localModel),
                 eq(sessionsTable.isNameManuallyEdited, false),
                 sql`trim(${sessionsTable.name}) = ''`,
@@ -1775,16 +1777,19 @@ export class AgentSessionService {
     if (rows.length === 0) return []
 
     const purgedIds = rows.map((row) => row.session.id)
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, purgedIds)
+    const allPurgedIds = Array.from(new Set([...purgedIds, ...descendantIds]))
     const systemWorkspaceIds = rows
       .filter((row) => row.session.ownerSessionId === null && row.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM)
       .map((row) => row.workspace.id)
     for (const idChunk of chunk(purgedIds, SQLITE_INARRAY_CHUNK)) {
       tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
     }
-    deleteImportedHistoryTx(tx, purgedIds)
-    pinService.purgeForEntitiesTx(tx, 'session', purgedIds)
+    deleteImportedHistoryTx(tx, allPurgedIds)
+    pinService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allPurgedIds)
     for (const workspaceId of systemWorkspaceIds) agentWorkspaceService.deleteByIdTx(tx, workspaceId)
-    return purgedIds
+    return allPurgedIds
   }
 
   deleteWorkspaceCascade(workspaceId: string): DeleteAgentSessionsResult {
@@ -1827,15 +1832,22 @@ export class AgentSessionService {
   }
 
   deleteByWorkspaceTx(tx: DbOrTx, workspaceId: string): string[] {
-    const deletedSessions = tx
-      .delete(sessionsTable)
+    const workspaceSessionIds = tx
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
       .where(eq(sessionsTable.workspaceId, workspaceId))
-      .returning({ id: sessionsTable.id })
       .all()
-    const sessionIds = deletedSessions.map((session) => session.id)
-    deleteImportedHistoryTx(tx, sessionIds)
-    pinService.purgeForEntitiesTx(tx, 'session', sessionIds)
-    return sessionIds
+      .map((session) => session.id)
+    if (workspaceSessionIds.length === 0) return []
+
+    // Collect pre-delete session IDs and descendants before DELETE because FK cascades can omit child rows from RETURNING.
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, workspaceSessionIds)
+    const allSessionIds = Array.from(new Set([...workspaceSessionIds, ...descendantIds]))
+    tx.delete(sessionsTable).where(eq(sessionsTable.workspaceId, workspaceId)).run()
+    deleteImportedHistoryTx(tx, allSessionIds)
+    pinService.purgeForEntitiesTx(tx, 'session', allSessionIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allSessionIds)
+    return allSessionIds
   }
 
   deleteByAgentId(agentId: string, options: { permanent?: boolean } = {}): DeleteAgentSessionsResult {
@@ -2043,22 +2055,56 @@ export class AgentSessionService {
       .flatMap((row) => (row.taskScheduleId ? [row.taskScheduleId] : []))
   }
 
+  private collectDescendantSessionIdsTx(tx: DbOrTx, seedIds: readonly string[]): string[] {
+    const rootSet = new Set(seedIds)
+    const descendants = new Set<string>()
+    let frontier = Array.from(rootSet)
+    while (frontier.length > 0) {
+      const nextFrontier: string[] = []
+      for (const idChunk of chunk(frontier, SQLITE_INARRAY_CHUNK)) {
+        const children = tx
+          .select({ id: sessionsTable.id })
+          .from(sessionsTable)
+          .where(inArray(sessionsTable.ownerSessionId, idChunk))
+          .all()
+        for (const child of children) {
+          if (!rootSet.has(child.id) && !descendants.has(child.id)) {
+            descendants.add(child.id)
+            nextFrontier.push(child.id)
+          }
+        }
+      }
+      frontier = nextFrontier
+    }
+    return Array.from(descendants)
+  }
+
   private deleteByIdsTx(tx: DbOrTx, ids: string[]): string[] {
     const uniqueIds = Array.from(new Set(ids))
     if (uniqueIds.length === 0) return []
 
-    const deletedIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
+    // Collect pre-delete session IDs and descendants because SQLite FK cascades can delete children before RETURNING runs.
+    const existingRootIds = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       tx
-        .delete(sessionsTable)
+        .select({ id: sessionsTable.id })
+        .from(sessionsTable)
         .where(inArray(sessionsTable.id, idChunk))
-        .returning({ id: sessionsTable.id })
         .all()
         .map((row) => row.id)
     )
-    deleteImportedHistoryTx(tx, deletedIds)
+    if (existingRootIds.length === 0) return []
 
-    pinService.purgeForEntitiesTx(tx, 'session', deletedIds)
-    return deletedIds
+    const descendantIds = this.collectDescendantSessionIdsTx(tx, existingRootIds)
+    const allDeletedIds = Array.from(new Set([...existingRootIds, ...descendantIds]))
+
+    for (const idChunk of chunk(existingRootIds, SQLITE_INARRAY_CHUNK)) {
+      tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
+    }
+    deleteImportedHistoryTx(tx, allDeletedIds)
+
+    pinService.purgeForEntitiesTx(tx, 'session', allDeletedIds)
+    pluginStorageService.purgeForEntitiesTx(tx, 'session', allDeletedIds)
+    return allDeletedIds
   }
 
   /** Atomically update a session's custom group and/or global order. */
@@ -2104,10 +2150,25 @@ export class AgentSessionService {
         tx.update(sessionsTable).set({ groupId: dto.groupId }).where(eq(sessionsTable.id, id)).run()
       }
 
-      applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
-        pkColumn: sessionsTable.id,
-        scope: isNull(sessionsTable.deletedAt)
-      })
+      try {
+        applyMoves(tx, sessionsTable, [{ id, anchor: dto.order }], {
+          pkColumn: sessionsTable.id,
+          scope: isNull(sessionsTable.deletedAt)
+        })
+      } catch (error) {
+        if (error instanceof DataApiError) throw error
+        if (
+          error instanceof Error &&
+          error.name === 'Error' &&
+          !('code' in error) &&
+          /^(?:invalid (?:integer part of )?order key|trailing zero$|cannot (?:in|de)crement any more$|[^\n]+ >= [^\n]+$)/.test(
+            error.message
+          )
+        ) {
+          throw DataApiErrorFactory.dataInconsistent('Session', error.message)
+        }
+        throw error
+      }
     })
 
     notifyDataApiDataChange(agentSessionReadModelEffects([id], 'projection'))

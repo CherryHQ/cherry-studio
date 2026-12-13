@@ -215,14 +215,15 @@ submission packaging for either engine.
 Coordinator duties around the selected engine:
 
 0. Run the **Product Demand gate** (`SKILL.md` § Review Stages, stage 1)
-   before implementation review, using `PR_BODY`, the diff, and authoritative
-   decision artifacts they reference. Apply its no-impact,
-   established-direction, and open-decision states exactly; the PR body alone
-   demonstrates author intent, not product approval. Only an open decision may
-   prompt in an interactive run or use record-only behavior in an explicitly
-   automated run; carry the latter's impact, direction, and open product
-   questions into the Step 4 report and, when submitting, the review body as
-   awaiting human confirmation.
+   before implementation review, evaluating user-facing semantics against
+   `engineering-principles.md` (§ Experience First) alongside `PR_BODY`, the
+   diff, and any recorded decision artifacts. Do not treat obvious UX or
+   bug-fix details as open product decisions. Only a genuine unresolved product
+   trade-off may prompt in an interactive run or be carried concisely into the
+   Step 4 local report for an explicitly automated run—**never** emit
+   third-party "awaiting product owner confirmation" / "请由产品负责人确认"
+   role-play boilerplate in submitted GitHub review bodies (speak directly as
+   the reviewer only when asking the PR author a concrete question).
    This coordinator gate satisfies stage 1 for the selected engine; do not run
    it a second time inside local-review or teams-review.
 1. Read `PR_BODY` to understand the stated motivation and include it in
@@ -324,9 +325,10 @@ Present results to user:
 - When `LIMITED_SINGLE_AGENT = true`: explicitly disclose that a non-small PR
   received single-agent review without independent adversarial verification
   because the runtime has no subagent capability.
-- In an automated session with an open product decision: include the Product
-  Demand summary — impact, direction, and points needing human confirmation —
-  explicitly marked as awaiting a product decision, never as approved.
+- In an automated session with a genuine unresolved product trade-off: include a
+  concise summary of the trade-off in the local report for the caller (never
+  marked as approved, and omitted from public GitHub review bodies unless
+  asking the PR author a direct question).
 - Checklist candidates: include any valid recurring-pattern candidates as
   `proposed`; regular PR review never accepts, inserts, or claims to persist
   checklist rules.

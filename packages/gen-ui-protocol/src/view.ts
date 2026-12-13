@@ -29,6 +29,12 @@ export function buildGenUiView(input: unknown): GenUiView | undefined {
   const listed = new Set([...read.values()].flatMap((element) => element.children))
   const elements = new Map<string, GenUiElement>()
   const placed = new Set<string>()
+  const removeSubtree = (id: string): void => {
+    const removed = elements.get(id)
+    if (!removed) return
+    elements.delete(id)
+    for (const child of removed.children) removeSubtree(child)
+  }
   // The IDs that take a reference's place. Each element renders once, which also breaks cycles.
   const place = (id: string): string[] => {
     const entry = read.get(id)
@@ -36,8 +42,14 @@ export function buildGenUiView(input: unknown): GenUiView | undefined {
     placed.add(id)
     const children = entry.children.flatMap(place)
     if (!entry.element) return children
-    const own =
-      entry.element.type === 'Tabs' ? children.filter((child) => elements.get(child)?.type === 'Tab') : children
+    let own = children
+    if (entry.element.type === 'Tabs') {
+      own = []
+      for (const child of children) {
+        if (elements.get(child)?.type === 'Tab') own.push(child)
+        else removeSubtree(child)
+      }
+    }
     elements.set(id, { ...entry.element, children: own })
     return [id]
   }

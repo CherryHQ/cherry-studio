@@ -55,11 +55,12 @@ Report-only (default): Scope → Product gate → Review → Filter → Report
 ```
 
 The **Product gate** is stage 1 of `SKILL.md` § Review Stages, run by the
-coordinator before dispatching any reviewer. Apply its semantic-impact and
-decision-evidence rules without collapsing the no-impact,
-established-direction, and open-decision states. Only an open product decision
-may prompt in an interactive run or use record-only behavior in an explicitly
-automated run; carry the latter's product-impact summary into the Report.
+coordinator before dispatching any reviewer (evaluating user-facing behavior
+against `engineering-principles.md` § Experience First alongside any recorded
+decision). Preserve its three states without collapsing them: no product impact,
+aligned/clear, and conflict or genuine unresolved trade-off. Only a genuine
+unresolved trade-off may prompt in an interactive run or carry a concise
+trade-off summary into the local Report for an explicitly automated run.
 Reviewers cover stages 2–5.
 
 - **Filter** routes issues per `judgment-matrix.md` § Handling by Risk Level,
@@ -404,10 +405,9 @@ fixer edit.
 ## Phase 5: Report
 
 Summary:
-- Product Demand summary when the product decision remains open and the
-  session was automated: impact, direction, and points needing human
-  confirmation, explicitly marked as awaiting a product decision — never as
-  approved
+- Genuine unresolved product trade-off summary when one remains in an automated
+  session, recorded concisely for the caller (never as approved, and without
+  third-party role-play boilerplate)
 - Consumer review decisions per surface, when the diff added or expanded shared surface
 - Issues found / fixed (authorized fix only) / reported / failed
 - Reported issues listed with risk, `file:line`, and at-altitude fix guidance
