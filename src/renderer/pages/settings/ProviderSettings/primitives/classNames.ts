@@ -39,7 +39,7 @@ export const actionClasses = {
 } as const
 
 const providerListItemFrame =
-  'relative flex h-8 w-full items-center justify-between rounded-[10px] border border-transparent py-0 pr-2.5 pl-0.5 text-left shadow-none outline-none transition-[color,border-color] focus-visible:ring-0'
+  'relative flex h-8 w-full items-center justify-between rounded-lg border-0 py-0 pr-2.5 pl-0.5 text-left shadow-none outline-none transition-colors focus-visible:bg-resource-list-row-hover focus-visible:inset-ring-1 focus-visible:inset-ring-ring'
 
 /** Provider list rows + detached menus. */
 export const providerListClasses = {
@@ -48,26 +48,27 @@ export const providerListClasses = {
     'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground disabled:pointer-events-none disabled:opacity-30',
   searchInlineAddButton:
     'flex size-[22px] shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent/40 disabled:pointer-events-none disabled:opacity-30',
-  searchRow: 'flex items-center gap-1.5 px-2.5 pt-2.5',
-  searchWrap: 'flex h-8 items-center gap-1 rounded-[10px] border border-input bg-background py-1 pl-2.5 pr-1',
+  searchRow: 'flex h-(--navbar-height) shrink-0 items-center gap-1.5 px-2',
+  searchWrap:
+    'flex h-8 items-center gap-1 rounded-lg border border-input bg-background py-1 pl-2.5 pr-1 focus-within:border-ring',
   searchIcon: 'mr-0.5 size-3.5 shrink-0 text-muted-foreground',
   searchInput:
-    'min-w-0 flex-1 bg-transparent text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground',
+    'min-w-0 flex-1 bg-transparent text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground',
   searchClearButton:
     'flex size-[22px] shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground disabled:pointer-events-none disabled:opacity-30',
-  scrollViewport: 'px-2.5 pt-2',
+  scrollViewport: 'px-1.5 pb-2',
   sectionStack: 'flex flex-col gap-2',
   section: 'space-y-2',
   sectionHeader: 'pb-0.5 pl-2 pr-2 pt-1.5',
   sectionHeaderAfterEnabled: 'pt-2',
   sectionLabel: 'mb-0.5 text-xs leading-[1.2] text-foreground-tertiary',
   emptyState: 'flex h-full min-h-40 items-center justify-center px-3 text-center text-foreground-tertiary text-[14px]',
-  addFooter: 'shrink-0 px-2.5 pt-2 pb-2.5',
+  addFooter: 'shrink-0 px-2 pb-2',
   addButton:
     'flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-2.5 py-0 text-xs text-foreground shadow-none transition-colors hover:border-border-strong hover:bg-accent/50 disabled:pointer-events-none disabled:opacity-40',
   item: providerListItemFrame,
-  itemSelected: 'bg-muted',
-  itemIdle: 'hover:bg-muted',
+  itemSelected: 'bg-resource-list-row-selected text-resource-list-row-selected-foreground',
+  itemIdle: 'hover:bg-resource-list-row-hover',
   itemMain: 'flex min-w-0 flex-1 items-center gap-0',
   itemIdentity: 'flex min-w-0 flex-1 items-center gap-2.5',
   itemDragHandle:
@@ -76,15 +77,14 @@ export const providerListClasses = {
     SETTINGS_LIST_ICON_FRAME_CLASS,
     '[&_[data-slot=avatar-fallback]]:rounded-[inherit] [&_[data-slot=avatar-image]]:rounded-[inherit]'
   ),
-  itemLabel:
-    'min-w-0 truncate text-sm leading-[1.35] text-foreground font-normal group-data-[selected=true]/row:font-medium',
+  itemLabel: 'min-w-0 truncate text-[13px] leading-5 font-normal group-data-[selected=true]/row:font-medium',
   itemTrailingSlot: 'relative -mr-1 ml-1 flex shrink-0 items-center justify-center',
   itemTrailingSlotAction: 'size-5',
   itemTrailingSlotIndicatorOnly: 'size-2',
   itemMenuContent: 'w-fit min-w-32 rounded-xl p-1.5',
   itemMenuEntry: 'h-8 rounded-lg px-2.5 text-sm',
-  groupHeader: cn(providerListItemFrame, 'group/row pr-2.5 hover:bg-muted'),
-  groupHeaderHasSelected: 'bg-muted',
+  groupHeader: cn(providerListItemFrame, 'group/row pr-2.5 hover:bg-resource-list-row-hover'),
+  groupHeaderHasSelected: 'bg-resource-list-row-selected',
   groupTrailing: 'relative ml-2 flex size-3 shrink-0 items-center justify-center',
   groupChevron: 'shrink-0 text-muted-foreground transition-transform duration-150',
   groupChevronOpen: 'rotate-90',
@@ -92,7 +92,7 @@ export const providerListClasses = {
     'absolute opacity-0 transition-[opacity,transform] group-hover/row:opacity-100 group-focus-within/row:opacity-100',
   groupEnabledDot:
     'pointer-events-none absolute size-1.5 rounded-full bg-success transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0',
-  groupBody: 'mt-1 flex flex-col gap-2 pl-3.5',
+  groupBody: 'mt-1 flex flex-col gap-1 pl-3.5',
   itemMoreActions:
     'absolute top-1/2 right-0 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[color,opacity,background-color] hover:bg-accent/40 hover:text-foreground group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100',
   /** Enabled-state dot — shown when `provider.isEnabled` is true; hidden on row hover or focus so the kebab takes the slot. */

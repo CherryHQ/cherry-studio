@@ -4,7 +4,6 @@ import { MenuItem, MenuList, ScrollArea } from '@cherrystudio/ui'
 
 import {
   settingsSubmenuItemClassName,
-  settingsSubmenuItemLabelClassName,
   settingsSubmenuListClassName,
   settingsSubmenuScrollClassName
 } from './settingsStyles'
@@ -22,7 +21,5 @@ export function SettingsSubmenu({ label, children }: { label: string; children: 
 type SettingsSubmenuItemProps = Omit<ComponentProps<typeof MenuItem>, 'className' | 'labelClassName'>
 
 export function SettingsSubmenuItem(props: SettingsSubmenuItemProps) {
-  return (
-    <MenuItem {...props} className={settingsSubmenuItemClassName} labelClassName={settingsSubmenuItemLabelClassName} />
-  )
+  return <MenuItem {...props} className={settingsSubmenuItemClassName} />
 }

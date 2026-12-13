@@ -143,7 +143,7 @@ export default function ProviderListContent({
       }}
       onReorderError={onReorderError}
       className="w-full"
-      gap="0.5rem"
+      gap="0.25rem"
       restrictions={{ scrollableAncestor: true }}
       renderItem={renderItem}
     />
@@ -207,7 +207,7 @@ export default function ProviderListContent({
         onSortEnd={handleSortEnd}
         collisionDetection="closest-center"
         className="w-full"
-        gap="0.5rem"
+        gap="0.25rem"
         restrictions={{ scrollableAncestor: true }}
         renderItem={(item, state) => {
           if (item.kind === 'single') {

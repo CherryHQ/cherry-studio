@@ -123,7 +123,7 @@ export default function ProviderListGroup({
             }}
             onReorderError={onReorderError}
             className="w-full"
-            gap="0.5rem"
+            gap="0.25rem"
             restrictions={{ scrollableAncestor: true }}
             renderItem={renderItem}
           />

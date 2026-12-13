@@ -1,4 +1,4 @@
-export const settingsFlatGroupClassName = 'mt-12 border-t-0 px-4 pt-0'
+export const settingsFlatGroupClassName = 'mt-9 border-t-0 px-4 pt-0'
 export const settingsFlatDividerClassName = 'my-2 bg-border/70'
 export const settingsFlatFieldClassName = 'w-56 max-w-full min-w-0'
 
