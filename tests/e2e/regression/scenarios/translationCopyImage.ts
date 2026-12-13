@@ -220,7 +220,9 @@ export async function runTranslationCopyImageScenario(page: Page, testInfo: Test
     const firstRequest = await firstRequestPromise
     firstRequest.complete(TRANSLATED_MARKDOWN)
 
-    await expect(outputContent.locator('strong', { hasText: 'Key takeaway' })).toBeVisible({ timeout: 30_000 })
+    await expect(outputContent.locator('[data-streamdown="strong"]', { hasText: 'Key takeaway' })).toBeVisible({
+      timeout: 30_000
+    })
     await expect(outputContent.locator('li')).toHaveCount(2)
     await expect(outputContent.locator('.katex')).toBeVisible()
     await expect(copyImageButton).toBeEnabled()
@@ -242,7 +244,7 @@ export async function runTranslationCopyImageScenario(page: Page, testInfo: Test
     await setMarkdownPreview(false)
     await expect(outputContent).toContainText('**Key takeaway**')
     await expect(outputContent).toContainText('$E = mc^2$')
-    await expect(outputContent.locator('strong')).toHaveCount(0)
+    await expect(outputContent.locator('[data-streamdown="strong"]')).toHaveCount(0)
     await expect(outputContent.locator('.katex')).toHaveCount(0)
 
     await clearClipboard(page)
@@ -256,7 +258,7 @@ export async function runTranslationCopyImageScenario(page: Page, testInfo: Test
 
     // Restore Markdown preview before streaming & dark theme checks.
     await setMarkdownPreview(true)
-    await expect(outputContent.locator('strong', { hasText: 'Key takeaway' })).toBeVisible()
+    await expect(outputContent.locator('[data-streamdown="strong"]', { hasText: 'Key takeaway' })).toBeVisible()
 
     // Step 5: Unfinished streaming state disables Copy as image and does not write to clipboard.
     await clearClipboard(page)
@@ -271,7 +273,9 @@ export async function runTranslationCopyImageScenario(page: Page, testInfo: Test
     expect((await readClipboardImage(page)).isEmpty).toBe(true)
 
     streamRequest.complete('\n\n**Completed** with $a^2 + b^2 = c^2$.')
-    await expect(outputContent.locator('strong', { hasText: 'Completed' })).toBeVisible({ timeout: 30_000 })
+    await expect(outputContent.locator('[data-streamdown="strong"]', { hasText: 'Completed' })).toBeVisible({
+      timeout: 30_000
+    })
     await expect(copyImageButton).toBeEnabled()
 
     // Step 6: Rapid double click only triggers one success toast and produces a complete PNG.

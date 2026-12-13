@@ -220,17 +220,22 @@ export async function mcpConversation(app: RegressionApp, page: Page, testInfo: 
         )
       ).toBe(true)
       const messageView = page.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]`)
-      const card = messageView
-        .getByRole('button')
-        .filter({ hasText: index === 0 ? 'View web page' : 'Extension failed' })
+      const cardText = index === 0 ? 'View web page' : 'Extension failed'
+      const card = messageView.getByRole('button').filter({ hasText: cardText }).first()
       await messageView.getByTestId('completed-process-trigger').click()
+      await expect(card).toBeVisible()
       await card.click()
-      await messageView
+      const toolCard = messageView
         .getByRole('button')
         .filter({ hasText: `${name} : fetch` })
         .last()
-        .click()
-      await expect(messageView).toContainText(url)
+      await expect(toolCard).toBeVisible()
+      await toolCard.click()
+      if (index === 0) {
+        await expect(messageView).toContainText('Example Domain')
+      } else {
+        await expect(messageView.getByRole('button').filter({ hasText: 'Extension failed' }).first()).toBeVisible()
+      }
       await screenshot(`MP-135 ${index === 0 ? 'tool result in answer' : '404 error returned'}`)
     }
   } finally {

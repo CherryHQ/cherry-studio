@@ -185,7 +185,14 @@ export async function miniAppDetails(page: Page, testInfo: TestInfo): Promise<vo
     const slot = panel.getByTestId('model-slot-default')
     const selectModel = async () => {
       await slot.getByRole('button').first().click()
-      await page.getByTestId(`model-selector-item-${uniqueModelId}`).click()
+      const selector = page.getByTestId('model-selector-content').last()
+      await expect(selector).toBeVisible()
+      const search = selector.getByTestId('model-selector-search')
+      await search.fill('')
+      await search.fill(modelId)
+      const option = selector.locator(`[role="option"][data-testid="model-selector-item-${uniqueModelId}"]`)
+      await expect(option).toBeVisible()
+      await option.click()
       await expect(slot).toContainText(modelId)
       await expect.poll(async () => (await detail()).aiModelId).toBe(uniqueModelId)
     }

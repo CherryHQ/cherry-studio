@@ -31,6 +31,7 @@ interface OpenAIMessage {
 interface OpenAIRequest {
   messages: OpenAIMessage[]
   tools?: OpenAIToolDef[]
+  stream?: boolean
 }
 
 function messageText(content: unknown): string {
@@ -219,17 +220,61 @@ export async function agentKnowledgeManage(app: RegressionApp, page: Page, testI
       }
     }
 
-    res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(
-      JSON.stringify({
-        id: `mp157-${requestCounter}`,
-        object: 'chat.completion',
-        created: Math.floor(Date.now() / 1000),
-        model: modelId,
-        choices: [{ index: 0, message, finish_reason: finishReason }],
-        usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 }
-      })
-    )
+    if (body.stream !== false) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
+      res.flushHeaders()
+      const chunk = (choices: unknown[], usage?: Record<string, number>) => {
+        res.write(
+          `data: ${JSON.stringify({
+            id: `mp157-${requestCounter}`,
+            object: 'chat.completion.chunk',
+            created: Math.floor(Date.now() / 1000),
+            model: modelId,
+            choices,
+            ...(usage ? { usage } : {})
+          })}\n\n`
+        )
+      }
+      chunk([{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }])
+      const toolCalls = message.tool_calls as OpenAIMessage['tool_calls']
+      if (toolCalls && toolCalls.length > 0) {
+        chunk([
+          {
+            index: 0,
+            delta: {
+              tool_calls: toolCalls.map((call, index) => ({
+                index,
+                id: call.id,
+                type: 'function',
+                function: { name: call.function?.name ?? '', arguments: call.function?.arguments ?? '{}' }
+              }))
+            },
+            finish_reason: null
+          }
+        ])
+      }
+      if (typeof message.content === 'string' && message.content.length > 0) {
+        chunk([{ index: 0, delta: { content: message.content }, finish_reason: null }])
+      }
+      chunk([{ index: 0, delta: {}, finish_reason: finishReason }])
+      chunk([], { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 })
+      res.end('data: [DONE]\n\n')
+      return
+    }
+
+    if (body.stream === false) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          id: `mp157-${requestCounter}`,
+          object: 'chat.completion',
+          created: Math.floor(Date.now() / 1000),
+          model: modelId,
+          choices: [{ index: 0, message, finish_reason: finishReason }],
+          usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 }
+        })
+      )
+    }
   })
 
   server.listen(0, '127.0.0.1')
