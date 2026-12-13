@@ -1189,9 +1189,9 @@ required service tier.`
     expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/profile')
   })
 
-  it('keeps the stream diagnosis for a sign-in refusal that carries no identity', () => {
+  it('shows a neutral diagnosis and the original sign-in refusal without identity', () => {
     mocks.actions = { navigateErrorTarget: vi.fn() }
-    mocks.translations.set('error.diagnosis.stream', enUS['error.diagnosis.stream'])
+    mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
 
     render(
       <ErrorBlock
@@ -1206,7 +1206,7 @@ required service tier.`
       />
     )
 
-    expect(screen.getByText(enUS['error.diagnosis.stream'])).toBeInTheDocument()
+    expect(screen.getByText(enUS['error.diagnosis.unknown'])).toBeInTheDocument()
     expect(screen.getByText('Sign in to Cherry AI to use this model')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
