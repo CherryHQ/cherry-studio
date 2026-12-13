@@ -10,7 +10,7 @@ Cherry needs extensible UI positions, packaged pages, Agent capabilities and pro
 
 This is a design proposal, not a description of shipped plugin support. The product direction is fixed: Pi Durable is the only built-in Agent runtime; Pi and Claude Code execute through Local Agent CLI integration; third-party backend plugins execute inside `@cherrystudio/sandbox` (`packages/sandbox`), while third-party UI views execute inside isolated Electron guest views. Plugins may supply external CLI adapters, protocol parsing and previews. Migration of existing implementations has not been performed by this document.
 
-The [runtime contract](2026-10-17-agent-runtime-contract.md) continues to own native identity, input admission, observation and lifecycle. This proposal adds plugin composition, dual-host isolation and the target built-in/CLI split; it does not replace those behavioral contracts. The [MiniApp authoring proposal](../feature/2026-11-13-cherry-miniapp-skill.md) continues to own its authoring workflow. Existing MiniApp identities, data and grants must survive unification.
+The [runtime contract](2026-10-17-agent-runtime-contract.md) continues to own native identity, input admission, observation and lifecycle. This proposal adds plugin composition, dual-host isolation and the target built-in/CLI split; it does not replace those behavioral contracts. The [MiniApp authoring proposal](../../implemented/feature/2026-11-13-cherry-miniapp-skill.md) continues to own its authoring workflow. Existing MiniApp identities, data and grants must survive unification.
 
 ## Proposal
 

@@ -10,7 +10,7 @@ Cherry 需要可扩展的 UI 位置、打包页面、智能体能力和提供商
 
 本文是设计提案，不是已交付插件能力的说明。产品方向已经确定：Pi Durable 是唯一内置智能体运行时；Pi 和 Claude Code 通过 Local Agent CLI 接入；第三方后端插件在 `@cherrystudio/sandbox`（`packages/sandbox`）内执行，第三方 UI 视图在隔离的 Electron guest 视图内执行。插件可以提供外部 CLI 适配、协议解析和预览。本文没有完成现有实现的迁移。
 
-[运行时契约](2026-10-17-agent-runtime-contract.md) 继续拥有原生身份、输入接纳、观察与生命周期。本文增加插件组合、双宿主隔离以及目标内置/CLI 划分，不替换这些行为契约。[MiniApp 创作提案](../feature/2026-11-13-cherry-miniapp-skill.md) 继续拥有其创作流程。统一过程必须保留现有 MiniApp 身份、数据和授权。
+[运行时契约](2026-10-17-agent-runtime-contract.md) 继续拥有原生身份、输入接纳、观察与生命周期。本文增加插件组合、双宿主隔离以及目标内置/CLI 划分，不替换这些行为契约。[MiniApp 创作提案](../../implemented/feature/2026-11-13-cherry-miniapp-skill.md) 继续拥有其创作流程。统一过程必须保留现有 MiniApp 身份、数据和授权。
 
 ## Proposal
 
