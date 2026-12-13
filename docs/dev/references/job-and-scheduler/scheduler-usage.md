@@ -33,7 +33,7 @@ You get: persistent schedule row in `jobScheduleTable`; recovery on next process
 
 Yes → **SchedulerService**. Call `scheduler.registerSchedule(id, trigger, callback)`. Returns a `Disposable`.
 
-You get: cron / interval / once triggers in one API; croner's pause/resume/triggerNow for cron schedules; correct timezone via Intl; auto-unrefed timers; no SQLite touches; no persistence.
+You get: cron / interval / once triggers in one API; pause/resume/triggerNow for cron schedules; correct timezone via Intl; auto-unrefed timers; no SQLite touches; no persistence.
 
 Re-register in your service's `onReady` — SchedulerService does not persist anything.
 
@@ -58,7 +58,9 @@ This is a **conscious design boundary**, not a deficiency. The rationale: Schedu
 
 ## Trigger lifetime semantics
 
-`SchedulerService.getNextRun(id)` returns the next automatic fire for every trigger kind. Cron delegates to Croner, once returns its configured epoch until the timer self-cleans, and interval returns the due time of the chained timeout. While an interval callback is still running, its next timeout cannot be installed yet; the query predicts the due time as `now + interval`, which becomes concrete when the callback settles.
+A cron trigger holds one or more expressions in `exprs` and fires whenever any of them is due. Expressions due at the same moment fire once, and `limit` counts fires across all of them. The schedule has one timer, which waits at most 30 seconds before it reads the wall clock again, as Croner does: timers measure elapsed time on a clock that can stop during system sleep. After a wake, a schedule whose due times passed fires once and then waits for its next due time; JobManager drops that late fire for a `skip-missed` schedule. A due time reached while the schedule is paused, or while its previous callback still runs, is skipped and does not count toward `limit`.
+
+`SchedulerService.getNextRun(id)` returns the next automatic fire for every trigger kind. Cron returns the earliest next run across its expressions, which Croner computes, or `null` once its `limit` is spent; once returns its configured epoch until the timer self-cleans, and interval returns the due time of the chained timeout. While an interval callback is still running, its next timeout cannot be installed yet; the query predicts the due time as `now + interval`, which becomes concrete when the callback settles.
 
 The three triggers (`cron` / `interval` / `once`) differ in how their entry survives across a callback. Both subtleties are observable from inside the callback.
 

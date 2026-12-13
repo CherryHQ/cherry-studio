@@ -70,7 +70,7 @@ type TaskDetail = TaskSummary & {
 
 内部字段改名由映射吸收，公开名称保持不变。内部新增枚举成员必须在编译时要求明确投影方式。同类型的语义变化仍需审查，类型检查不能证明其兼容性。
 
-`TaskTrigger` 固定现有 cron/interval/once 含义，但不重导出内部 schema：cron 包含 `expr`、可选 `timezone` 和 `limit`；interval 包含 `ms` 和可选 `anchor`；once 的 `at` 使用 Unix 毫秒。配置中省略的默认项继续省略；客户端展示配置并使用 `nextRunAt`，不自行执行调度。cron 缺少时区表示主机调度器的时区，不是手机时区。
+`TaskTrigger` 固定现有 cron/interval/once 含义，但不重导出内部 schema：cron 包含 `expr`、可选 `timezone` 和 `limit`，有多条 cron 规则的任务以第一条规则作为 `expr`，`nextRunAt` 则覆盖所有规则；interval 包含 `ms` 和可选 `anchor`；once 的 `at` 使用 Unix 毫秒。配置中省略的默认项继续省略；客户端展示配置并使用 `nextRunAt`，不自行执行调度。cron 缺少时区表示主机调度器的时区，不是手机时区。
 
 列表包含 `trigger` 和 `updatedAt`，客户端无需逐项获取详情即可展示调度规则与业务更新时间。`updatedAt` 沿用任务现有时间戳，不是独立的 API revision，也不承诺只有用户编辑才会改变它。
 

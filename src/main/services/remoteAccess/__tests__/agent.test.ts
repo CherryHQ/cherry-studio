@@ -507,7 +507,7 @@ describe('remote agent access', () => {
     const task = jobScheduleService.create({
       type: 'agent.task',
       name: 'Daily report',
-      trigger: { kind: 'cron', expr: '0 9 * * *' },
+      trigger: { kind: 'cron', exprs: ['0 9 * * *'] },
       jobInputTemplate: { agentId: 'agent-1', prompt, timeoutMinutes, workspace: { type: 'system' } },
       catchUpPolicy: { kind: 'skip-missed' }
     })

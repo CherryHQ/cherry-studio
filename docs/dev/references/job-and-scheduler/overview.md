@@ -23,7 +23,7 @@ Two independent main-process lifecycle services:
 
 ### Persistent automatic calendar
 
-`jobScheduleTable.nextRun` means the next **automatic** fire, not the most recent request to run. JobManager persists SchedulerService's value as soon as a cron, interval, or once trigger is armed and advances it after natural fires. Pausing, replacing a trigger before re-arm, or consuming a once trigger clears it; resuming computes a new value. `triggerJobScheduleNow*` is an extra run and updates only `lastRun`, preserving the automatic calendar.
+`jobScheduleTable.nextRun` means the next **automatic** fire, not the most recent request to run. JobManager persists SchedulerService's value as soon as a cron, interval, or once trigger is armed and advances it after natural fires. For a cron with several expressions it is the earliest next run across them, so startup catch-up needs no knowledge of the rules. Pausing, replacing a trigger before re-arm, or consuming a once trigger clears it; resuming computes a new value. `triggerJobScheduleNow*` is an extra run and updates only `lastRun`, preserving the automatic calendar.
 
 For chained intervals, SchedulerService installs the next timeout after the callback settles. A query made from the tail of that callback predicts `now + interval`; the installed timeout follows immediately after the final synchronous persistence write.
 
@@ -72,7 +72,7 @@ Startup recovery is JobManager's deferred sweep that reconciles the DB-driven st
 3. The flow runs four IO steps in order:
    1. `runStartupRecovery(handlers, isOwnedByCurrentLaunch)` — resets non-terminal rows per handler recovery strategy (`retry` / `singleton`), or per the job's own `recovery` when it was enqueued with one; `cancelRequested=true` overrides every strategy. It acts only on the previous launch's leftovers: `JobManager.onInit` records the non-terminal rows before any service can enqueue, and of those, rows the current process is **already executing** (`JobManager.inFlightExecuted`) are excluded too. A job enqueued during the quiet window is therefore never reset, re-dispatched, or cancelled, whether it is running, queued, or waiting out a retry backoff when the sweep fires (#16291). `abandon` leftovers never reach it (see below).
    2. **Resurrect queues** — walks distinct `(queue, type)` pairs over non-terminal rows and ensures a `DispatchQueue` exists for each. Without this step `dispatchAll` would iterate an empty `queues` map and pending rows would wait until the next `enqueue`.
-   3. **Catch-up THEN arm** — calls `detectAndDispatchOverdue(schedules)` *before* `armSchedule(schedule)` for every enabled schedule. The order is load-bearing: if we armed first, a cron with `protect: true` could fire its natural calendar concurrently with a catch-up enqueue (`protect` only blocks overlapping callbacks, not external callers). Sequencing catch-up first guarantees the make-up enqueue lands before croner's first natural fire.
+   3. **Catch-up THEN arm** — calls `detectAndDispatchOverdue(schedules)` *before* `armSchedule(schedule)` for every enabled schedule. The order is load-bearing: if we armed first, a cron could fire its natural calendar concurrently with a catch-up enqueue (SchedulerService only skips fires that overlap its own callbacks, not external callers). Sequencing catch-up first guarantees the make-up enqueue lands before the first natural cron fire.
    4. `dispatchAll()` kicks every per-queue pump so pending rows reset by step 1 start running immediately rather than waiting on the next enqueue.
 
 **Abandoned leftovers are cancelled at registration**
@@ -121,17 +121,17 @@ await createSnapshot()
 
 | Rule | Detail |
 |---|---|
-| No `resume()` | Release = dispose your own hold. Holds are refcounted; the last dispose runs the compensation pass: any outstanding recovery settles FIRST — an internal release barrier keeps autonomous fires/claims frozen until it does (interval chains and croner timers would otherwise resume the moment the holds are gone and race the flow's stale-snapshot catch-up) — then delayed promotion + dispatch, suppressed-once re-arm, croner resume. A lost hold fails closed — paused until relaunch. |
+| No `resume()` | Release = dispose your own hold. Holds are refcounted; the last dispose runs the compensation pass: any outstanding recovery settles FIRST — an internal release barrier keeps autonomous fires/claims frozen until it does (interval chains and cron timers would otherwise resume the moment the holds are gone and race the flow's stale-snapshot catch-up) — then delayed promotion + dispatch, suppressed-once re-arm, cron resume. A lost hold fails closed — paused until relaunch. |
 | Drain precondition | Caller must hold a live pause hold. Without one the verdict is a point-in-time snapshot (warn, no throw) and MUST NOT gate a DB snapshot. |
 | Clean verdict | `stragglerIds` empty **and** `startupRecoveryPending === false`. The deferred startup recovery is a JM-internal writer that is not a job, so it gets its own verdict field — never fake ids in `stragglerIds`. `true` means the flow is still blocked inside a step; a flow that short-circuited at a step boundary writes nothing more and reports `false` (the remainder is release's debt). |
 | Timeout | `drainInFlight` never rejects. Stragglers are **not** aborted — an abort settles them as `cancelled` into the snapshot and they would never re-run after a restore; left `running`, startup recovery applies the handler strategy. Orchestrator rule: any drain timeout → abort the restore attempt. |
 | No error surface | No API throws because of a pause; there is no pause-related error code. |
 
-**Blocked while paused** (autonomous writes): dispatch claims (entry check + post-mutex re-check), schedule fire callbacks (crons are additionally paused at the croner layer so `limit` quotas survive the window), GC / delayed-promotion ticks, delayed/retry promotion fires, and new startup-recovery steps — a started step (one schedule's `onMissed` + catch-up enqueue, atomic) runs to completion and is awaited by drain.
+**Blocked while paused** (autonomous writes): dispatch claims (entry check + post-mutex re-check), schedule fire callbacks (crons are additionally paused in SchedulerService so `limit` quotas survive the window), GC / delayed-promotion ticks, delayed/retry promotion fires, and new startup-recovery steps — a started step (one schedule's `onMissed` + catch-up enqueue, atomic) runs to completion and is awaited by drain.
 
 **Allowed while paused** (request-driven): `enqueue` / `enqueueTx` (rows land at rest and the snapshot captures them), `cancel` / `cancelMany`, schedule mutations, and `triggerJobScheduleNow*` — forced onto its direct-enqueue fallback (row lands `pending` and only `lastRun` changes; `true` still means "row persisted").
 
-Missed cron fires are skipped, not caught up (croner semantics). A suppressed `once` fire is re-armed on release from the recorded id set — exactly once; never rebuild by scanning "enabled ∧ missing scheduler entry", which also matches historical completed one-shots.
+Missed cron fires are skipped, not caught up: a paused cron drops its due times. A suppressed `once` fire is re-armed on release from the recorded id set — exactly once; never rebuild by scanning "enabled ∧ missing scheduler entry", which also matches historical completed one-shots.
 
 ## Why dispatch is DB-driven
 

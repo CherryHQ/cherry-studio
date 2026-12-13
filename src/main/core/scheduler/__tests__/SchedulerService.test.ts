@@ -5,10 +5,10 @@
  *
  * Uses real croner for cron tests with a far-future expression so callbacks
  * do not fire during the test; interval/once tests use real setTimeout with
- * very short delays.
+ * very short delays. The cron rule tests drive fake timers and a fake clock.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
@@ -148,7 +148,7 @@ describe('once trigger', () => {
 describe('cron trigger', () => {
   it('triggerNow returns true for cron and false for non-cron', async () => {
     let fired = 0
-    scheduler.registerSchedule('c1', { kind: 'cron', expr: '0 0 1 1 *' }, () => {
+    scheduler.registerSchedule('c1', { kind: 'cron', exprs: ['0 0 1 1 *'] }, () => {
       fired++
     })
     const result = await scheduler.triggerNow('c1')
@@ -165,7 +165,7 @@ describe('cron trigger', () => {
 
   it('pause + resume on cron — pause prevents triggerNow from firing? No — triggerNow is manual; verify pause sets paused state', async () => {
     let fired = 0
-    scheduler.registerSchedule('c2', { kind: 'cron', expr: '0 0 1 1 *' }, () => {
+    scheduler.registerSchedule('c2', { kind: 'cron', exprs: ['0 0 1 1 *'] }, () => {
       fired++
     })
     // pause should not throw and the schedule remains registered.
@@ -184,7 +184,7 @@ describe('cron trigger', () => {
   })
 
   it('getNextRun returns a Date for cron', () => {
-    scheduler.registerSchedule('c3', { kind: 'cron', expr: '0 0 1 1 *' }, () => undefined)
+    scheduler.registerSchedule('c3', { kind: 'cron', exprs: ['0 0 1 1 *'] }, () => undefined)
     const next = scheduler.getNextRun('c3')
     expect(next).not.toBeNull()
     expect(next).toBeInstanceOf(Date)
@@ -192,5 +192,123 @@ describe('cron trigger', () => {
 
   it('getNextRun returns null for unknown ids', () => {
     expect(scheduler.getNextRun('nope')).toBeNull()
+  })
+})
+
+describe('cron rules', () => {
+  const DAY = 24 * 60 * 60_000
+  // 2030-01-01 is a Tuesday.
+  const at = (time: string, day = 0) => new Date(`2030-01-01T${time}Z`).getTime() + day * DAY
+  const advanceTo = (time: number) => vi.advanceTimersByTimeAsync(time - Date.now())
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(at('08:00:00'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('runs at every rule and reports the earliest pending run', async () => {
+    const fires: number[] = []
+    scheduler.registerSchedule('r1', { kind: 'cron', exprs: ['30 18 * * *', '0 9 * * *'], timezone: 'UTC' }, () => {
+      fires.push(Date.now())
+    })
+    expect(scheduler.getNextRun('r1')?.getTime()).toBe(at('09:00:00'))
+
+    await advanceTo(at('09:00:00'))
+    expect(fires).toEqual([at('09:00:00')])
+    expect(scheduler.getNextRun('r1')?.getTime()).toBe(at('18:30:00'))
+
+    await advanceTo(at('18:30:00'))
+    expect(fires).toEqual([at('09:00:00'), at('18:30:00')])
+    expect(scheduler.getNextRun('r1')?.getTime()).toBe(at('09:00:00', 1))
+  })
+
+  it('runs once when several rules are due at the same moment', async () => {
+    let fires = 0
+    scheduler.registerSchedule('r2', { kind: 'cron', exprs: ['0 9 * * *', '0 9 * * 2'], timezone: 'UTC' }, () => {
+      fires++
+    })
+    await advanceTo(at('09:01:00'))
+    expect(fires).toBe(1)
+  })
+
+  it('runs once soon after a sleep that passed several due times, then waits for the next one', async () => {
+    let fires = 0
+    scheduler.registerSchedule('r3', { kind: 'cron', exprs: ['0 9 * * *', '0 12 * * *'], timezone: 'UTC' }, () => {
+      fires++
+    })
+    // The wall clock moves past both due times while no timer elapses, as in system sleep.
+    vi.setSystemTime(at('20:00:00'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(fires).toBe(1)
+    expect(scheduler.getNextRun('r3')?.getTime()).toBe(at('09:00:00', 1))
+  })
+
+  it("skips every rule's due times while paused and does not replay them on resume", async () => {
+    let fires = 0
+    scheduler.registerSchedule('r4', { kind: 'cron', exprs: ['0 9 * * *', '0 12 * * *'], timezone: 'UTC' }, () => {
+      fires++
+    })
+    await advanceTo(at('09:00:00'))
+    expect(fires).toBe(1)
+
+    scheduler.pause('r4')
+    await advanceTo(at('13:00:00', 1))
+    scheduler.resume('r4')
+    await advanceTo(at('14:00:00', 1))
+    expect(fires).toBe(1)
+  })
+
+  it('counts limit across rules, excluding paused due times and manual runs', async () => {
+    let fires = 0
+    scheduler.registerSchedule(
+      'r5',
+      { kind: 'cron', exprs: ['0 9 * * *', '30 18 * * *'], timezone: 'UTC', limit: 2 },
+      () => {
+        fires++
+      }
+    )
+    scheduler.pause('r5')
+    expect(await scheduler.triggerNow('r5')).toBe(true)
+    await advanceTo(at('10:00:00'))
+    expect(fires).toBe(1)
+
+    scheduler.resume('r5')
+    await advanceTo(at('09:00:00', 1))
+    expect(fires).toBe(3)
+    expect(scheduler.getNextRun('r5')).toBeNull()
+
+    await advanceTo(at('09:00:00', 2))
+    expect(fires).toBe(3)
+  })
+
+  it('skips a due time reached while the previous run is still in flight', async () => {
+    let fires = 0
+    let finish = () => {}
+    scheduler.registerSchedule('r6', { kind: 'cron', exprs: ['0 9 * * *', '1 9 * * *'], timezone: 'UTC' }, () => {
+      fires++
+      return new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    })
+    await advanceTo(at('09:02:00'))
+    expect(fires).toBe(1)
+
+    finish()
+    await advanceTo(at('09:00:00', 1))
+    expect(fires).toBe(2)
+  })
+
+  it('validates every rule and names the one that fails', () => {
+    expect(() => scheduler.validateTrigger({ kind: 'cron', exprs: [] })).toThrow(RangeError)
+    expect(() => scheduler.validateTrigger({ kind: 'cron', exprs: ['0 9 * * *', '0 0 31 2 *'] })).toThrow(
+      '"0 0 31 2 *" has no future occurrence'
+    )
+    expect(() => scheduler.validateTrigger({ kind: 'cron', exprs: ['0 9 * * *', '61 * * * *'] })).toThrow(
+      '"61 * * * *"'
+    )
   })
 })

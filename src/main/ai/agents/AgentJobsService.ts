@@ -152,7 +152,7 @@ export class AgentJobsService extends BaseService {
     if (jobs.getJobSchedule(AGENT_TASK_RUN_RETENTION_JOB)) return
     jobs.registerJobSchedule({
       type: AGENT_TASK_RUN_RETENTION_JOB,
-      trigger: { kind: 'cron', expr: '30 3 * * *' },
+      trigger: { kind: 'cron', exprs: ['30 3 * * *'] },
       jobInputTemplate: {},
       catchUpPolicy: { kind: 'after-startup', minutes: 5 }
     })

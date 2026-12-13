@@ -30,7 +30,7 @@ function scheduledTask(overrides: Partial<ScheduledTaskDetail> = {}): ScheduledT
     agentId: 'agent-1',
     name: 'Gold price',
     prompt: 'Check the gold price',
-    trigger: { kind: 'cron', expr: '0 21 * * *' },
+    trigger: { kind: 'cron', exprs: ['0 21 * * *'] },
     timeoutMinutes: 2,
     workspace: { type: 'system' },
     reuseSession: false,

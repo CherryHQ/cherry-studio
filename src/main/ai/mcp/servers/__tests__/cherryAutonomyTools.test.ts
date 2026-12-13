@@ -891,7 +891,7 @@ describe('cherry-tools autonomy tools', () => {
       expect(mockCreateTask).toHaveBeenCalledWith('agent_1', {
         name: 'Daily standup',
         prompt: 'Run standup check',
-        trigger: { kind: 'cron', expr: '0 9 * * 1-5' },
+        trigger: { kind: 'cron', exprs: ['0 9 * * 1-5'] },
         workspace: WORKSPACE_SOURCE,
         timeoutMinutes: undefined,
         channelIds: undefined,
