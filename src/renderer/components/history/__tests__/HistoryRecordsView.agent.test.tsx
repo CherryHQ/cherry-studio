@@ -189,10 +189,6 @@ vi.mock('@renderer/components/popups/PromptPopup', () => ({
   default: { show: hookMocks.promptShow }
 }))
 
-vi.mock('@renderer/components/SaveToKnowledgePopup', () => ({
-  default: { showForTopic: vi.fn() }
-}))
-
 // The confirm-and-run dialog itself is covered by its own unit test; here we just let it run
 // the gated action (as if the user confirmed).
 const { confirmActionShow } = vi.hoisted(() => ({
@@ -208,19 +204,10 @@ vi.mock('@renderer/components/chat/DeleteConversationOwnerConfirmDialog', () => 
   permanentDeletePopup: permanentDeletePopupMocks
 }))
 
-vi.mock('@renderer/services/copy', () => ({
-  copyTopicAsMarkdown: vi.fn(),
-  copyTopicAsPlainText: vi.fn()
-}))
-
 vi.mock('@renderer/services/ExportService', () => ({
   exportMarkdownToJoplin: vi.fn(),
   exportMarkdownToSiyuan: vi.fn(),
-  exportMarkdownToYuque: vi.fn(),
-  exportTopicAsMarkdown: vi.fn(),
-  exportTopicToNotes: vi.fn(),
-  exportTopicToNotion: vi.fn(),
-  topicToMarkdown: vi.fn().mockResolvedValue('# topic')
+  exportMarkdownToYuque: vi.fn()
 }))
 
 vi.mock('react-i18next', () => {

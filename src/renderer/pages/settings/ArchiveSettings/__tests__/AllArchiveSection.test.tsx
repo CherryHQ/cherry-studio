@@ -20,12 +20,12 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof Cher
 
 const asyncWrapper = getConfig().asyncWrapper
 const EMPTY = 'No archived items'
-const entry = (name = 'Archived topic'): ArchiveEntry => ({
-  id: `topics:${name}`,
+const entry = (name = 'Archived session'): ArchiveEntry => ({
+  id: `sessions:${name}`,
   entityId: name,
-  domain: 'topics',
+  domain: 'sessions',
   name,
-  parentName: 'Assistant',
+  parentName: 'Agent',
   deletedAt: Date.UTC(2026, 9, 28)
 })
 const page = (items: ArchiveEntry[] = [], nextCursor?: string): CursorPaginationResponse<ArchiveEntry> => ({
@@ -76,7 +76,7 @@ function reads() {
 }
 function writeWhileAbsent() {
   MockDataApiUtils.setCustomResponse('/archives', 'GET', page([entry()]))
-  MockDataApiUtils.emitDataChange([{ endpoint: '/topics', kind: 'membership' }])
+  MockDataApiUtils.emitDataChange([{ endpoint: '/agent-sessions', kind: 'membership' }])
 }
 
 beforeEach(async () => {
@@ -122,7 +122,7 @@ describe('All Archive entry reads', () => {
     expect(screen.queryByText(EMPTY)).not.toBeInTheDocument()
     await act(async () => pending.resolve(page([entry()])))
     await flush()
-    expect(screen.getByText('Archived topic')).toBeVisible()
+    expect(screen.getByText('Archived session')).toBeVisible()
     expect(screen.queryByText(EMPTY)).not.toBeInTheDocument()
   })
 
@@ -142,7 +142,7 @@ describe('All Archive entry reads', () => {
     MockDataApiUtils.setCustomResponse('/archives', 'GET', page([entry()]))
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     await flush()
-    expect(screen.getByText('Archived topic')).toBeVisible()
+    expect(screen.getByText('Archived session')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
     expect(reads()).toHaveLength(2)
   })
@@ -157,13 +157,13 @@ describe('All Archive entry reads', () => {
     view.show(true)
     await flush()
     expect(reads()).toHaveLength(2)
-    expect(screen.queryByText('Archived topic')).toBeVisible()
+    expect(screen.queryByText('Archived session')).toBeVisible()
     expect(screen.queryByText(EMPTY)).not.toBeInTheDocument()
     view.show(false)
     view.show(true)
     await flush()
     expect(reads()).toHaveLength(3)
-    expect(screen.getByText('Archived topic')).toBeVisible()
+    expect(screen.getByText('Archived session')).toBeVisible()
   })
 
   it('does not repair a missed write merely because the cleanup timer expires', async () => {
@@ -175,12 +175,12 @@ describe('All Archive entry reads', () => {
     view.show(true)
     await flush()
     const count = reads().length
-    const visible = screen.queryByText('Archived topic') !== null
+    const visible = screen.queryByText('Archived session') !== null
     await act(async () => {
       await vi.advanceTimersByTimeAsync(6000)
     })
     expect(reads()).toHaveLength(count)
-    expect(screen.queryByText('Archived topic') !== null).toBe(visible)
+    expect(screen.queryByText('Archived session') !== null).toBe(visible)
     expect(count).toBe(2)
     expect(visible).toBe(true)
   })
@@ -196,7 +196,7 @@ describe('All Archive entry reads', () => {
     writeWhileAbsent()
     view.show(true)
     await flush()
-    expect(screen.queryByText('Archived topic')).toBeVisible()
+    expect(screen.queryByText('Archived session')).toBeVisible()
     expect(reads()).toHaveLength(2)
     view.show(true)
     await flush()
@@ -214,10 +214,10 @@ describe('All Archive entry reads', () => {
     view.show(true)
     await flush()
     expect(reads()).toHaveLength(2)
-    expect(screen.queryByText('Archived topic')).toBeVisible()
+    expect(screen.queryByText('Archived session')).toBeVisible()
     await act(async () => old.resolve(page([entry('Stale topic')])))
     await flush()
-    expect(screen.getByText('Archived topic')).toBeVisible()
+    expect(screen.getByText('Archived session')).toBeVisible()
     expect(screen.queryByText('Stale topic')).not.toBeInTheDocument()
     expect(reads()).toHaveLength(2)
   })
@@ -263,12 +263,12 @@ describe('All Archive entry reads', () => {
     await flush()
     MockDataApiUtils.setCustomResponse('/archives', 'GET', page([entry()]))
     MockDataApiUtils.emitDataChange([
-      { endpoint: '/topics', kind: 'membership' },
-      { endpoint: '/assistants', kind: 'membership' }
+      { endpoint: '/agent-sessions', kind: 'membership' },
+      { endpoint: '/agents', kind: 'membership' }
     ])
     await flush()
     expect(reads()).toHaveLength(2)
-    expect(screen.getByText('Archived topic')).toBeVisible()
+    expect(screen.getByText('Archived session')).toBeVisible()
     view.show(false)
     writeWhileAbsent()
     await flush()
@@ -281,7 +281,7 @@ describe('All Archive entry reads', () => {
       '/archives',
       'GET',
       page([
-        entry('Archived topic'),
+        entry('Archived session'),
         { ...entry('Report.pdf'), id: 'files:Report.pdf', entityId: 'file-1', domain: 'files' }
       ])
     )

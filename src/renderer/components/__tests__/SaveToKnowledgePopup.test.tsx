@@ -79,9 +79,7 @@ vi.mock('@renderer/services/knowledgeContent', () => ({
     errors: 0,
     messages: 0
   })),
-  analyzeTopicContent: vi.fn(),
-  processMessagesContent: vi.fn(),
-  processTopicContent: vi.fn()
+  processMessagesContent: vi.fn()
 }))
 
 vi.mock('react-i18next', () => ({

@@ -148,37 +148,24 @@ async function inspectFailedFileIds(
   return { activeIds, missingIds }
 }
 
-function useDataArchiveActions(
-  domain: 'topics' | 'assistants' | 'paintings',
-  refresh: () => Promise<unknown>,
-  buildRestoreSuccessAction?: (item: ArchiveItem) => ToastAction
-) {
-  const writeCache = useWriteCache()
+export function usePaintingArchiveActions(refresh: () => Promise<unknown>) {
   const { t } = useTranslation()
   const runAction = useArchiveActionRunner()
   const [pendingRestoreId, setPendingRestoreId] = useState<string | null>(null)
 
   // Refresh only the restored row and list, avoiding every cached detail in the domain.
-  const restoreMutation = useMutation('POST', `/${domain}/:id/restore`, {
-    refresh: ({ args }) => [`/${domain}`, `/${domain}/${args!.params.id}`]
+  const restoreMutation = useMutation('POST', '/paintings/:id/restore', {
+    refresh: ({ args }) => ['/paintings', `/paintings/${args!.params.id}`]
   })
-  const deleteMutation = useMutation('DELETE', `/${domain}/:id`)
+  const deleteMutation = useMutation('DELETE', '/paintings/:id')
 
   const restoreItem = (item: ArchiveItem) =>
-    reconcileNotFound(
-      async () => {
-        const restored = await restoreMutation.trigger({ params: { id: item.id } })
-        if (domain === 'topics') await writeCache(`/topics/${item.id}`, restored)
-        return restored
-      },
-      refresh,
-      `/${domain}/${item.id}`
-    )
+    reconcileNotFound(() => restoreMutation.trigger({ params: { id: item.id } }), refresh, `/paintings/${item.id}`)
 
   const handleRestore = async (item: ArchiveItem) => {
     setPendingRestoreId(item.id)
     try {
-      await runAction('restore', () => restoreItem(item), buildRestoreSuccessAction?.(item))
+      await runAction('restore', () => restoreItem(item))
     } finally {
       setPendingRestoreId(null)
     }
@@ -201,19 +188,6 @@ function useDataArchiveActions(
     onPermanentDelete: handleDelete,
     onPermanentDeleteMany: handleDeleteMany
   }
-}
-
-export function useTopicArchiveActions(refresh: () => Promise<unknown>) {
-  const { t } = useTranslation()
-
-  // Restoring a conversation is only half the job — the user usually wants it back open,
-  // so the toast carries the way into the chat route it was restored to.
-  const goToConversation = (item: ArchiveItem): ToastAction => ({
-    label: t('settings.data.trash.restore.go_to_conversation'),
-    onClick: () => openRoute('/app/chat', { topicId: item.id })
-  })
-
-  return useDataArchiveActions('topics', refresh, goToConversation)
 }
 
 export function useAgentArchiveActions(refresh: () => Promise<unknown>) {
@@ -346,14 +320,6 @@ export function useSessionArchiveActions(refresh: () => Promise<unknown>) {
     onPermanentDelete: handleDelete,
     onPermanentDeleteMany: handleDeleteMany
   }
-}
-
-export function useAssistantArchiveActions(refresh: () => Promise<unknown>) {
-  return useDataArchiveActions('assistants', refresh)
-}
-
-export function usePaintingArchiveActions(refresh: () => Promise<unknown>) {
-  return useDataArchiveActions('paintings', refresh)
 }
 
 export function useFileArchiveActions() {
