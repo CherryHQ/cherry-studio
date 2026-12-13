@@ -472,7 +472,7 @@ function finishTurn(status: Parameters<KeyedMessageActivityStore['update']>[2]):
 }
 
 function expandCollapsedLiveToolGroups(): void {
-  for (const group of screen.getAllByTestId('live-tool-group')) {
+  for (const group of screen.queryAllByTestId('live-tool-group')) {
     const trigger = group.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')
     if (trigger) fireEvent.click(trigger)
   }
@@ -971,7 +971,8 @@ describe('MessagePartsRenderer', () => {
             </ProjectionReaderProvider>
           )
         const before = mount()
-        expect(screen.getAllByTestId('child-tool-group')).toHaveLength(1)
+        expect(screen.getAllByTestId('live-tool-group')).toHaveLength(1)
+        expect(screen.queryByTestId('child-tool-group')).toBeNull()
         oldReads = 0
         const publish = (revision: number, patches: LivePartPatch<ChildPartPlacement>[]) =>
           act(() => ipc.emit(attachment.subscriptionId, { kind: 'child', type: 'parts', revision, patches }))
@@ -989,7 +990,7 @@ describe('MessagePartsRenderer', () => {
             part: { type: 'dynamic-tool', state: 'input-available', toolCallId: 'next', toolName: 'Write', input: {} }
           }
         ])
-        expect(screen.getByTestId('child-tool-group-trigger')).toHaveTextContent('Write')
+        expect(screen.getByTestId('live-tool-group-header')).toHaveTextContent('Write')
         expect(oldReads).toBe(0)
         expect(
           store
@@ -1000,7 +1001,7 @@ describe('MessagePartsRenderer', () => {
         before.unmount()
         const late = mount()
         expect(screen.getAllByTestId('mock-markdown').map((node) => node.textContent)).toEqual(['A1', 'A2', 'B1'])
-        expect(screen.getByTestId('child-tool-group-trigger')).toHaveTextContent('Write')
+        expect(screen.getByTestId('live-tool-group-header')).toHaveTextContent('Write')
         late.unmount()
         stop()
       }
@@ -2761,7 +2762,7 @@ describe('MessagePartsRenderer', () => {
       const config = { ...defaultMessageRenderConfig, keepIntermediateAssistantText: true, expandToolSteps: true }
       const { rerender } = renderParts(parts, msg({ status: 'pending' }), {}, config)
       const expectInOrder = () => {
-        expandCollapsedChildToolGroups()
+        expandCollapsedLiveToolGroups()
         const [beforeSearch, search, beforeScreenshot, screenshot] = [
           screen.getByText('Before the search'),
           screen.getAllByTestId('mock-message-tools').find((tool) => tool.dataset.toolName === 'search')!,
@@ -2858,8 +2859,9 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-tool-group-header')).toHaveTextContent('read · 1 second')
       expect(screen.queryByTestId('mock-tool-group-content')).toBeNull()
       expect(screen.getByText('answer in progress')).toBeInTheDocument()
+      expect(screen.queryByTestId('child-tool-group')).toBeNull()
 
-      expandCollapsedChildToolGroups()
+      expandCollapsedLiveToolGroups()
       expect(screen.getByTestId('mock-tool-group-content')).toHaveAttribute('data-count', '1')
     })
 
@@ -2910,11 +2912,45 @@ describe('MessagePartsRenderer', () => {
         msg({ status: 'pending' })
       )
 
-      expect(screen.getByRole('button', { name: 'webSearch' })).toBeInTheDocument()
+      const header = screen.getByTestId('live-tool-group-header')
+      expect(header).toHaveTextContent('webSearch')
+      expect(header).toHaveAttribute('aria-expanded', 'false')
       expect(screen.queryByTestId('mock-message-tools')).toBeNull()
 
-      expandCollapsedChildToolGroups()
+      expandCollapsedLiveToolGroups()
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-tool-name', 'webSearch')
+    })
+
+    it('renders one collapsible live row for a running chat tool', () => {
+      activateTurn('streaming')
+      renderParts([toolPart('read', 'input-available')] as unknown as CherryMessagePart[], msg({ status: 'pending' }))
+
+      // #27585: the nested tool group duplicated the outer row's icon and title.
+      expect(screen.queryByTestId('child-tool-group')).toBeNull()
+      expect(screen.getAllByTestId('live-tool-group')).toHaveLength(1)
+      const header = screen.getByTestId('live-tool-group-header')
+      expect(header).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+
+      fireEvent.click(header)
+      expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-tool-name', 'read')
+      fireEvent.click(header)
+      expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+    })
+
+    it('keeps one expanded live row for a running Agent tool', () => {
+      activateTurn('streaming')
+      renderParts(
+        [toolPart('read', 'input-available')] as unknown as CherryMessagePart[],
+        msg({ status: 'pending' }),
+        {},
+        { ...defaultMessageRenderConfig, expandLiveToolSteps: true, keepIntermediateAssistantText: true }
+      )
+
+      expect(screen.queryByTestId('child-tool-group')).toBeNull()
+      expect(screen.getAllByTestId('live-tool-group')).toHaveLength(1)
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-tool-name', 'read')
     })
 
     it('does not render provider ellipsis fillers or let them split live tools', () => {
@@ -3324,7 +3360,7 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-tool-group-header')).toBeInTheDocument()
       expect(screen.queryByTestId('mock-message-tools')).toBeNull()
 
-      expandCollapsedChildToolGroups()
+      expandCollapsedLiveToolGroups()
       expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
     })
 

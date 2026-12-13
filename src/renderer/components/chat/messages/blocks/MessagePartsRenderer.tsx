@@ -1464,7 +1464,9 @@ function renderNestedHistory(
     const nestedDefaultExpanded = isLiveNested
       ? (options.expandLiveToolGroups ?? false) || keepReasoningVisible
       : (options.expandToolGroups ?? false) || keepReasoningVisible
-    const skipNestedToolGroup = toolProcessCount === 1 && (!isLiveNested || nestedDefaultExpanded)
+    // A single tool process is represented by its one outer group header, so the
+    // nested copy would only repeat the same icon and title on a second line.
+    const skipNestedToolGroup = toolProcessCount === 1
     const body = (
       <div className="flex w-full flex-col gap-1 [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!">
         {visibleEntries.map((entry) =>
@@ -1601,10 +1603,19 @@ const ActiveMessageProcess = React.memo(
             : undefined
         )
       )
+    // Agent turns keep running steps open; chat folds them unless the thinking
+    // preference asks to keep reasoning visible.
+    const defaultExpanded = useMemo(
+      () =>
+        (renderOptions.expandLiveToolGroups ?? false) ||
+        (renderOptions.thoughtAutoCollapse === false && hasVisibleReasoningInCompletedHistory(entries, message.id)),
+      [entries, message.id, renderOptions.expandLiveToolGroups, renderOptions.thoughtAutoCollapse]
+    )
     return (
       <LiveProcessSection
         canComplete={canComplete}
         collapseHistory={collapseHistory}
+        defaultExpanded={defaultExpanded}
         getEntries={() => entries}
         groupId={groupId}
         message={message}
@@ -1809,6 +1820,7 @@ function CompletedProcessHistory({
 function LiveProcessSection({
   canComplete,
   collapseHistory,
+  defaultExpanded,
   digest,
   getEntries,
   groupId,
@@ -1821,6 +1833,7 @@ function LiveProcessSection({
 }: {
   canComplete?: boolean
   collapseHistory: boolean
+  defaultExpanded?: boolean
   digest?: ToolGroupDigest
   getEntries: () => readonly PartEntry[]
   groupId: string | number
@@ -1846,6 +1859,7 @@ function LiveProcessSection({
   return (
     <MessageProcessGroup
       phase="active"
+      defaultExpanded={defaultExpanded}
       digest={digest}
       groupId={groupId}
       message={message}
@@ -2442,6 +2456,7 @@ function AddressedProcessHistory({
         <LiveProcessSection
           canComplete={message.isBeforeLatestRunInput && !section.hasUnsettledPart}
           collapseHistory={collapseHistory}
+          defaultExpanded={options.expandLiveToolGroups ?? false}
           digest={sectionDigest}
           getEntries={() => {
             const { first, middle, last: tailRun } = section.runs

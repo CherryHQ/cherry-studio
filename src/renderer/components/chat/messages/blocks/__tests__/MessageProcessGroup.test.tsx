@@ -217,6 +217,62 @@ describe('MessageProcessGroup', () => {
     })
   })
 
+  describe('active disclosure', () => {
+    // New capability, not fault evidence for #27585: the running row is now the
+    // group's own disclosure trigger instead of a plain, non-interactive header.
+    const activeTool = {
+      id: 'tool-1',
+      toolResponse: {
+        id: 'tool-1',
+        toolCallId: 'tool-1',
+        tool: { id: 'tool-1', name: 'Read', type: 'builtin' as const },
+        arguments: { file_path: 'a.ts' },
+        status: 'done' as const
+      }
+    }
+    const message = {
+      id: 'message-1',
+      role: 'assistant',
+      topicId: 'topic-1',
+      createdAt: '2026-01-01T00:00:00Z',
+      status: 'pending'
+    } as MessageListItem
+
+    const renderActive = (defaultExpanded?: boolean) =>
+      render(
+        <MessagePartsScopeProvider messageId={message.id} parts={[]}>
+          <MessageProcessGroup
+            phase="active"
+            message={message}
+            toolItems={[activeTool]}
+            defaultExpanded={defaultExpanded}>
+            {() => <div>Active history</div>}
+          </MessageProcessGroup>
+        </MessagePartsScopeProvider>
+      )
+
+    it('starts collapsed and toggles its content open and closed', () => {
+      renderActive()
+      const trigger = screen.getByTestId('live-tool-group-header')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('live-tool-group-content')).toBeNull()
+
+      fireEvent.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByText('Active history')).toBeVisible()
+
+      fireEvent.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('live-tool-group-content')).toBeNull()
+    })
+
+    it('starts expanded when the caller defaults it open', () => {
+      renderActive(true)
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByText('Active history')).toBeVisible()
+    })
+  })
+
   it('forwards live tool digest and thinking activity on active phase, and suppresses error badge when paused', () => {
     const failedTool = {
       id: 'tool-1',

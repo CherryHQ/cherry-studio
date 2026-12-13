@@ -27,7 +27,10 @@ interface BaseProps {
 
 type Props = BaseProps &
   (
-    | { phase: 'active' }
+    | {
+        phase: 'active'
+        defaultExpanded?: boolean
+      }
     | {
         phase: 'completed'
         outcome: 'success' | 'error'
@@ -135,11 +138,14 @@ const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
 const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props) {
   const { children, digest, groupId, message, showElapsed = true, thinkingPart, toolItems, onFocusWithinChange } = props
   const { t } = useTranslation()
-  const disclosureKey = groupId === undefined ? 'completed-process' : `completed-process:${groupId}`
-  const [isExpanded, setIsExpanded] = useMessageDisclosureState(
-    disclosureKey,
-    props.phase === 'completed' && (props.defaultExpanded ?? false)
-  )
+  const disclosurePrefix = props.phase === 'active' ? 'live-process' : 'completed-process'
+  const disclosureKey = groupId === undefined ? disclosurePrefix : `${disclosurePrefix}:${groupId}`
+  // A reasoning-only active group keeps its preview visible, as before.
+  const defaultExpanded =
+    props.phase === 'active'
+      ? toolItems.length === 0 || (props.defaultExpanded ?? false)
+      : (props.defaultExpanded ?? false)
+  const [isExpanded, setIsExpanded] = useMessageDisclosureState(disclosureKey, defaultExpanded)
   const syncTarget = props.phase === 'completed' ? props.syncExpanded : undefined
   const [previousSyncTarget, setPreviousSyncTarget] = useMessageDisclosureState(
     syncTarget === undefined ? undefined : `${disclosureKey}-preference`,
@@ -172,6 +178,7 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
   if (props.phase === 'active') {
     return (
       <div
+        ref={anchorRef}
         className={`group/live-tool-group w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`}
         onFocus={onFocusWithinChange && (() => onFocusWithinChange(true))}
         onBlur={
@@ -181,34 +188,50 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
           })
         }
         data-testid="live-tool-group">
-        <div
-          data-testid="live-tool-group-header"
-          className="flex min-h-7 w-full items-center py-0.5 text-left select-none">
-          <div className="min-w-0 flex-1 overflow-hidden">
-            {showElapsed ? (
-              <ActiveProcessHeader
-                createdAt={message.createdAt}
-                digest={digest}
-                startedAtMs={runtimeTiming?.startedAt}
-                thinkingPart={thinkingPart}
-                toolItems={toolItems}
-              />
-            ) : (
-              <ToolBlockGroupHeaderContent
-                items={toolItems}
-                digest={effectiveDigest}
-                summary={t('message.tools.processed')}
-                preferSummary={effectiveDigest.total === 0}
-                semanticToolTitle
-                showContentIcon
-                showLatestWhenComplete
-              />
-            )}
-          </div>
-        </div>
-        <div data-testid="live-tool-group-content" className={`${PROCESS_CONTENT_CLASS_NAME} pt-2`}>
-          {children(true)}
-        </div>
+        <Accordion
+          type="single"
+          collapsible
+          value={isExpanded ? 'live' : ''}
+          onValueChange={(value) =>
+            withScrollAnchor(() => setIsExpanded(value === 'live'), {
+              enterReadingMode: value === 'live',
+              settleAfterMs: 220
+            })
+          }>
+          <AccordionItem value="live" className="border-0 first:border-t-0">
+            <AccordionTrigger
+              data-testid="live-tool-group-header"
+              className="group/tool-group-trigger h-auto min-h-7 w-full max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-0 [&>svg]:transition-[transform,opacity] hover:[&>svg]:opacity-60 focus-visible:[&>svg]:opacity-60 [&[data-state=open]>svg]:rotate-0 [&[data-state=open]>svg]:opacity-60">
+              <div className="min-w-0 flex-1 overflow-hidden">
+                {showElapsed ? (
+                  <ActiveProcessHeader
+                    createdAt={message.createdAt}
+                    digest={digest}
+                    startedAtMs={runtimeTiming?.startedAt}
+                    thinkingPart={thinkingPart}
+                    toolItems={toolItems}
+                  />
+                ) : (
+                  <ToolBlockGroupHeaderContent
+                    items={toolItems}
+                    digest={effectiveDigest}
+                    summary={t('message.tools.processed')}
+                    preferSummary={effectiveDigest.total === 0}
+                    semanticToolTitle
+                    showContentIcon
+                    showLatestWhenComplete
+                  />
+                )}
+              </div>
+            </AccordionTrigger>
+            <AccordionContent
+              data-testid="live-tool-group-content"
+              className={`${PROCESS_CONTENT_CLASS_NAME} px-0 pt-2 pb-0 text-inherit`}
+              contentClassName="text-inherit motion-safe:data-[state=open]:[animation-duration:200ms] motion-safe:data-[state=closed]:[animation-duration:160ms] motion-reduce:animate-none">
+              <CompletedProcessContent render={children} />
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
       </div>
     )
   }
