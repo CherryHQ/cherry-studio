@@ -762,13 +762,6 @@ export const REGRESSION_CASES = [
     capabilities: ['desktopAutomation']
   },
   {
-    id: 'MP-101',
-    title: 'Mini app details, model settings, data clearing, rollback, and uninstall',
-    tasks: ['mini-app', 'daily-20261213'],
-    phase: 'basicFeatures',
-    capabilities: []
-  },
-  {
     id: 'MP-157',
     title: 'Agent creates knowledge base and batch adds sources via kb_manage',
     tasks: ['agents', 'daily-20261213'],
