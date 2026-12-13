@@ -64,15 +64,18 @@ export function buildMcpServers(
 
 function addMcpToolMetadataAlias(
   metadataByName: Record<string, McpToolDisplayMetadata>,
+  ambiguousKeys: Set<string>,
   key: string | undefined,
   metadata: McpToolDisplayMetadata
 ): void {
   if (!key) return
+  if (metadataByName[key] && metadataByName[key].serverId !== metadata.serverId) ambiguousKeys.add(key)
   metadataByName[key] = metadata
 }
 
 function addMcpToolMetadataAliases(
   metadataByName: Record<string, McpToolDisplayMetadata>,
+  ambiguousKeys: Set<string>,
   server: McpServer,
   tool: McpTool
 ): void {
@@ -84,11 +87,11 @@ function addMcpToolMetadataAliases(
     description: tool.description
   }
 
-  addMcpToolMetadataAlias(metadataByName, tool.id, metadata)
-  addMcpToolMetadataAlias(metadataByName, `mcp__${server.id}__${tool.name}`, metadata)
-  addMcpToolMetadataAlias(metadataByName, `mcp__${server.id}__${toCamelCase(tool.name)}`, metadata)
-  addMcpToolMetadataAlias(metadataByName, `mcp__${server.name}__${tool.name}`, metadata)
-  addMcpToolMetadataAlias(metadataByName, `mcp__${toCamelCase(server.name)}__${tool.name}`, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, tool.id, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.id}__${tool.name}`, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.id}__${toCamelCase(tool.name)}`, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.name}__${tool.name}`, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${toCamelCase(server.name)}__${tool.name}`, metadata)
 }
 
 // Session build reads MCP tools from cache-only `listTools` (sync, so a dead server can't stall
@@ -142,6 +145,8 @@ export async function buildMcpToolMetadata(
   if (!mcpIds?.length) return undefined
 
   const metadataByName: Record<string, McpToolDisplayMetadata> = {}
+  // Servers may share a display name; a name alias claimed by two of them would mislabel tool calls.
+  const ambiguousKeys = new Set<string>()
   const mcpService = application.get('McpCatalogService')
 
   for (const mcpId of mcpIds) {
@@ -151,12 +156,14 @@ export async function buildMcpToolMetadata(
 
       const tools = mcpService.listTools(server.id, { audience: 'model' })
       for (const tool of tools) {
-        addMcpToolMetadataAliases(metadataByName, server, tool)
+        addMcpToolMetadataAliases(metadataByName, ambiguousKeys, server, tool)
       }
     } catch (error) {
       logger.warn('Failed to build MCP tool display metadata', { mcpId, error })
     }
   }
+
+  for (const key of ambiguousKeys) delete metadataByName[key]
 
   return Object.keys(metadataByName).length > 0 ? metadataByName : undefined
 }

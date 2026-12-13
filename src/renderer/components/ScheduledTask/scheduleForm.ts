@@ -75,7 +75,8 @@ export function triggerToFormState(trigger: Trigger): Omit<ScheduleFormState, 't
   if (trigger.kind === 'interval') {
     return {
       kind: 'interval',
-      value: String(Math.max(1, Math.round(trigger.ms / 60_000))),
+      // Five decimal places in minutes keep sub-millisecond precision without displaying repeating decimals.
+      value: String(Number((trigger.ms / 60_000).toFixed(5))),
       weekday: '1'
     }
   }

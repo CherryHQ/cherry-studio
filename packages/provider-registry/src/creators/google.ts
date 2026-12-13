@@ -1,5 +1,34 @@
+import type { ImageModeDef } from '../schemas/model'
 import { googleModels } from './_api'
 import { defineCreator } from './types'
+
+const nanoBanana3Supports = {
+  aspectRatio: {
+    default: 'auto',
+    options: [
+      'auto',
+      'ASPECT_1_1',
+      'ASPECT_1_4',
+      'ASPECT_1_8',
+      'ASPECT_2_3',
+      'ASPECT_3_2',
+      'ASPECT_3_4',
+      'ASPECT_4_1',
+      'ASPECT_4_3',
+      'ASPECT_4_5',
+      'ASPECT_5_4',
+      'ASPECT_8_1',
+      'ASPECT_9_16',
+      'ASPECT_16_9',
+      'ASPECT_21_9'
+    ],
+    render: 'chips',
+    type: 'enum'
+  },
+  imageResolution: { default: '1K', options: ['1K', '2K', '4K', '8K'], render: 'chips', type: 'enum' },
+  background: { default: 'auto', options: ['auto', 'transparent', 'opaque'], type: 'enum' },
+  outputFormat: { default: 'auto', options: ['auto', 'svg'], type: 'enum' }
+} satisfies ImageModeDef['supports']
 
 export default defineCreator({
   id: 'google',
@@ -272,6 +301,31 @@ export default defineCreator({
                 render: 'chips',
                 type: 'enum'
               }
+            }
+          }
+        }
+      }
+    },
+    {
+      id: 'gemini-nano-banana-3',
+      name: 'Nano Banana 3',
+      family: 'gemini-flash',
+      capabilities: ['reasoning', 'image-recognition', 'image-generation', 'video-recognition', 'file-input'],
+      contextWindow: 131072,
+      maxOutputTokens: 65536,
+      inputModalities: ['text', 'image', 'video'],
+      outputModalities: ['text', 'image'],
+      reasoning: { controls: [{ kind: 'effort', values: ['minimal', 'medium', 'high'], default: 'medium' }] },
+      imageGeneration: {
+        modes: {
+          generate: { maxInputImages: 14, supports: nanoBanana3Supports },
+          edit: { maxInputImages: 14, supports: nanoBanana3Supports },
+          // Google's UPSCALE API rejects `aspectRatio` and text prompts with a 400.
+          upscale: {
+            requirePrompt: false,
+            maxInputImages: 14,
+            supports: {
+              imageResolution: { default: '2K', options: ['2K', '4K', '8K'], render: 'chips', type: 'enum' }
             }
           }
         }

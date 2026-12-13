@@ -26,7 +26,11 @@ vi.mock('../../CodeViewer', () => ({ default: () => <pre>source</pre> }))
 vi.mock('../wrapLinesContext', () => ({ useCodeBlockWrapLines: () => false }))
 vi.mock('../StatusBar', () => ({ default: () => null }))
 vi.mock('../../CodeToolbar', () => ({
-  CodeToolbar: () => <button onClick={() => state.toggle()}>split:{String(state.ready)}</button>,
+  CodeToolbar: () => (
+    <button type="button" onClick={() => state.toggle()}>
+      split:{String(state.ready)}
+    </button>
+  ),
   useCopyTool: ({ previewImageReady }: { previewImageReady: boolean }) => {
     state.ready = previewImageReady
   },

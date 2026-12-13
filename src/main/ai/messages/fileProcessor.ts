@@ -93,6 +93,30 @@ async function fileUrlToDataUrl(fileUrl: string) {
   }
 }
 
+// An MPF APP2 segment marks a JPEG container with additional images.
+function hasJpegMultiPictureFormat(bytes: Buffer): boolean {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return false
+
+  let offset = 2
+  while (bytes[offset] === 0xff) {
+    do {
+      offset++
+    } while (bytes[offset] === 0xff)
+
+    const marker = bytes[offset++]
+    if (marker === 0x01) continue
+    if (marker === 0xda || marker === 0xd9 || offset + 2 > bytes.length) break
+
+    const length = bytes.readUInt16BE(offset)
+    if (length < 2 || offset + length > bytes.length) break
+    if (marker === 0xe2 && length >= 6 && bytes.toString('latin1', offset + 2, offset + 6) === 'MPF\0') {
+      return true
+    }
+    offset += length
+  }
+  return false
+}
+
 /**
  * Materialize a native file part into a provider-compatible representation,
  * returning the rewritten part (or `null` if the bytes are unreadable, so the
@@ -133,21 +157,27 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
     if (comma < 0) return null
     const header = normalized.url.slice(0, comma)
     const payload = normalized.url.slice(comma + 1)
-    const bytes = /;base64$/i.test(header)
+    let bytes = /;base64$/i.test(header)
       ? Buffer.from(payload, 'base64')
       : Buffer.from(
           payload.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))),
           'binary'
         )
     const sharp = (await import('sharp')).default
-    // Metadata/magic alone accepts truncated pixel data. Strict decode also
-    // rejects malformed-but-displayable files; persisted attachments stay intact.
-    await sharp(bytes, { failOn: 'error', limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS }).stats()
+    const decodeOptions = { failOn: 'error', limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS } as const
+    const image = sharp(bytes, decodeOptions)
+    let prepared = normalized
+    if (/^image\/jpeg$/i.test(normalized.mediaType) && hasJpegMultiPictureFormat(bytes)) {
+      bytes = await image.autoOrient().jpeg().toBuffer()
+      prepared = { ...normalized, mediaType: 'image/jpeg', url: `data:image/jpeg;base64,${bytes.toString('base64')}` }
+    } else {
+      // Metadata alone accepts truncated pixel data. Decode before passing through.
+      await image.stats()
+    }
     try {
-      const animated = /^image\/(?:gif|webp)$/i.test(normalized.mediaType)
+      const animated = /^image\/(?:gif|webp)$/i.test(prepared.mediaType)
       const metadata = await sharp(bytes, {
-        failOn: 'error',
-        limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS,
+        ...decodeOptions,
         animated
       }).metadata()
       const width = metadata.width
@@ -155,15 +185,14 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       if (!width || !height) throw new Error('Image dimensions are unavailable')
       const padW = Math.max(width, MIN_ATTACHMENT_IMAGE_EDGE)
       const padH = Math.max(height, MIN_ATTACHMENT_IMAGE_EDGE)
-      if (padW === width && padH === height) return normalized
+      if (padW === width && padH === height) return prepared
       if (padW * padH * (metadata.pages ?? 1) > MAX_ATTACHMENT_IMAGE_PIXELS) {
         throw new Error('Padded image exceeds the pixel budget')
       }
       const horizontal = padW - width
       const vertical = padH - height
       const padded = await sharp(bytes, {
-        failOn: 'error',
-        limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS,
+        ...decodeOptions,
         animated: true
       })
         .keepMetadata()
@@ -175,13 +204,13 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
           background: { r: 255, g: 255, b: 255, alpha: 1 }
         })
         .toBuffer()
-      return { ...normalized, url: `data:${normalized.mediaType};base64,${padded.toString('base64')}` }
+      return { ...prepared, url: `data:${prepared.mediaType};base64,${padded.toString('base64')}` }
     } catch (error) {
       logger.warn('Failed to pad image attachment', {
         filename: normalized.filename,
         reason: error instanceof Error ? error.message : String(error)
       })
-      return normalized
+      return prepared
     }
   } catch {
     logger.warn('Unreadable image attachment; using the existing file failure note', {

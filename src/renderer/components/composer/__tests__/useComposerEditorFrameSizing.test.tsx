@@ -24,13 +24,23 @@ function EditorFrame() {
   })
   return (
     <div data-composer-inputbar="">
-      <div ref={sizing.frameRef} data-composer-editor-frame="" style={sizing.frameStyle}>
+      <div
+        ref={sizing.frameRef}
+        data-composer-editor-frame=""
+        style={sizing.frameStyle}
+        onTransitionEnd={sizing.handleTransitionEnd}>
         <div style={sizing.editorContentStyle}>
           <div className="composer-tiptap" />
         </div>
       </div>
       <button type="button" onClick={() => sizing.toggleExpanded(true)}>
         Expand
+      </button>
+      <button type="button" onClick={() => sizing.toggleExpanded(false)}>
+        Collapse
+      </button>
+      <button type="button" onClick={sizing.restoreDefaultHeight}>
+        Restore
       </button>
       <button type="button" onClick={sizing.fitContentHeight}>
         Fit pasted content
@@ -50,13 +60,23 @@ function EditorFrame() {
   )
 }
 
-function Harness({ overrides = [] }: { overrides?: readonly ComposerOverride[] }) {
+function Harness({
+  overrides = [],
+  inConversation = true
+}: {
+  overrides?: readonly ComposerOverride[]
+  inConversation?: boolean
+}) {
   return (
     <div data-composer-stage="">
       <div data-composer-dock-surface="">
-        <ComposerContextProvider value={{ overrides }}>
-          <ComposerCore fallback={<EditorFrame />} />
-        </ComposerContextProvider>
+        {inConversation ? (
+          <ComposerContextProvider value={{ overrides }}>
+            <ComposerCore fallback={<EditorFrame />} />
+          </ComposerContextProvider>
+        ) : (
+          <EditorFrame />
+        )}
       </div>
     </div>
   )
@@ -82,6 +102,52 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('composer available height', () => {
+  it('caps automatic height at half the conversation stage with room for controls and a minimum editor', () => {
+    const { container } = render(<Harness />)
+    const frame = container.querySelector<HTMLElement>('[data-composer-editor-frame]')!
+    const handle = screen.getByRole('separator', { name: 'Resize input' })
+    expect(frame).toHaveStyle({ maxHeight: '250px' })
+    expect(handle).toHaveAttribute('aria-valuemax', '600')
+
+    stageHeight = 400
+    fireEvent(window, new Event('resize'))
+    expect(frame).toHaveStyle({ maxHeight: '100px' })
+    expect(handle).toHaveAttribute('aria-valuemax', '300')
+
+    chromeHeight = 180
+    fireEvent(window, new Event('resize'))
+    expect(frame).toHaveStyle({ minHeight: '46px', maxHeight: '46px' })
+    expect(handle).toHaveAttribute('aria-valuemax', '220')
+  })
+
+  it('allows automatic height to reach the available height outside a conversation slot', () => {
+    const { container } = render(<Harness inConversation={false} />)
+    const frame = container.querySelector<HTMLElement>('[data-composer-editor-frame]')!
+    expect(frame).toHaveStyle({ maxHeight: '600px' })
+  })
+
+  it.each(['Collapse', 'Restore'])('animates long content to the automatic cap on %s', async (action) => {
+    const { container } = render(<Harness />)
+    const frame = container.querySelector<HTMLElement>('[data-composer-editor-frame]')!
+    const editor = frame.querySelector<HTMLElement>('.composer-tiptap')!
+    vi.spyOn(editor, 'scrollHeight', 'get').mockReturnValue(500)
+
+    if (action === 'Collapse') {
+      fireEvent.click(screen.getByRole('button', { name: 'Expand' }))
+      await waitFor(() => expect(frame).toHaveStyle({ height: '600px', maxHeight: '600px' }))
+      fireEvent.transitionEnd(frame, { propertyName: 'height' })
+    } else {
+      fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize input' }), { key: 'End' })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: action }))
+    expect(frame).toHaveStyle({ height: '600px', maxHeight: '600px' })
+    await waitFor(() => expect(frame).toHaveStyle({ height: '250px', maxHeight: '600px' }))
+    fireEvent.transitionEnd(frame, { propertyName: 'height' })
+    expect(frame.style.height).toBe('')
+    expect(frame).toHaveStyle({ maxHeight: '250px' })
+  })
+
   it('freezes the mounted editor during approval overrides and remeasures on return', async () => {
     const view = render(<Harness />)
     const handle = screen.getByRole('separator', { name: 'Resize input' })
