@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ImgHTMLAttributes, ReactNode } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -72,6 +73,15 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@renderer/utils/image', () => ({
   convertImageToPng: vi.fn()
+}))
+
+vi.mock('@renderer/hooks/useModel', () => ({
+  useModels: () => ({
+    models: [
+      { providerId: 'other-provider', apiModelId: 'flux-schnell', name: 'Other Flux' },
+      { providerId: 'silicon', apiModelId: 'flux-schnell', name: 'Flux Schnell' }
+    ]
+  })
 }))
 
 const mockComputeImageNaturalSize = vi.hoisted(() => vi.fn())
@@ -152,6 +162,15 @@ const firePointer = (element: Element, type: string, init: Record<string, number
   fireEvent(element, event)
 }
 
+function loadDisplayedImage(width: number, height: number) {
+  const image = screen.getByTestId('artboard-image-transform')
+  Object.defineProperties(image, {
+    naturalWidth: { configurable: true, value: width },
+    naturalHeight: { configurable: true, value: height }
+  })
+  fireEvent.load(image)
+}
+
 describe('Artboard', () => {
   beforeAll(() => {
     HTMLElement.prototype.setPointerCapture ??= vi.fn()
@@ -166,7 +185,7 @@ describe('Artboard', () => {
     mockSkeletonProps.mockClear()
     mockUsePaintingSizeInfo.mockReset()
     mockUsePaintingSizeInfo.mockReturnValue({ ratio: null, sizeLabel: undefined })
-    Object.assign(navigator, { clipboard: { writeText: mockWriteText } })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: mockWriteText } })
   })
 
   it('renders the shimmer skeleton while generating', () => {
@@ -352,6 +371,98 @@ describe('Artboard', () => {
   })
 
   describe('prompt bar', () => {
+    it('shows the recorded model with the requested size alongside returned pixels', () => {
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
+      render(
+        <Artboard
+          painting={makePainting({ prompt: 'a landscape' })}
+          isLoading={false}
+          outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
+        />
+      )
+
+      loadDisplayedImage(4096, 2048)
+
+      expect(screen.getByText('Flux Schnell · 1024×1024 → 4096×2048')).toBeVisible()
+    })
+
+    it('shows matching requested and returned sizes only once without an arrow', () => {
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '4096×2048' })
+      render(
+        <Artboard
+          painting={makePainting({ prompt: 'a landscape' })}
+          isLoading={false}
+          outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
+        />
+      )
+
+      loadDisplayedImage(4096, 2048)
+
+      expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+      expect(screen.queryByText(/→/)).toBeNull()
+    })
+
+    it('shows the recorded model and returned pixels without an arrow when the requested size is unavailable', () => {
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: null, sizeLabel: undefined })
+      render(
+        <Artboard
+          painting={makePainting({ prompt: 'a landscape' })}
+          isLoading={false}
+          outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
+        />
+      )
+
+      loadDisplayedImage(4096, 2048)
+
+      expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+      expect(screen.queryByText(/→/)).toBeNull()
+    })
+
+    it('shows only returned pixels when there is no recorded output model', () => {
+      render(<Artboard painting={makePainting({ prompt: 'a landscape', model: 'flux-schnell' })} isLoading={false} />)
+
+      loadDisplayedImage(4096, 2048)
+
+      expect(screen.getByText('4096×2048')).toBeVisible()
+      expect(screen.queryByText(/Flux Schnell|flux-schnell/)).not.toBeInTheDocument()
+    })
+
+    it('clears returned pixels when switching files until the next image loads', async () => {
+      const user = userEvent.setup()
+      render(<Artboard painting={makePainting({ prompt: 'a landscape' })} isLoading={false} />)
+      loadDisplayedImage(4096, 2048)
+      expect(screen.getByText('4096×2048')).toBeVisible()
+
+      await user.click(screen.getByRole('button', { name: 'preview.next' }))
+
+      expect(screen.queryByText('4096×2048')).not.toBeInTheDocument()
+      loadDisplayedImage(2048, 4096)
+      expect(screen.getByText('2048×4096')).toBeVisible()
+    })
+
+    it('shows output metadata without an empty prompt trigger', () => {
+      render(
+        <Artboard
+          painting={makePainting()}
+          isLoading={false}
+          outputModel={{ providerId: 'silicon', model: 'flux-schnell' }}
+        />
+      )
+      loadDisplayedImage(4096, 2048)
+
+      expect(screen.getByText('Flux Schnell · 4096×2048')).toBeVisible()
+      expect(screen.queryByRole('button', { name: '' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('dialog', { name: 'common.prompt' })).not.toBeInTheDocument()
+    })
+
+    it('keeps the requested size while generating without output', () => {
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: 1, sizeLabel: '1024×1024' })
+      render(<Artboard painting={makePainting({ prompt: 'a landscape', files: [] })} isLoading={true} />)
+
+      expect(screen.getByText('1024×1024')).toBeVisible()
+      expect(screen.queryByText('4096×2048')).not.toBeInTheDocument()
+    })
+
     it('opens and copies the complete painting prompt', async () => {
       const prompt = 'a red cat wearing a tiny hat'
       render(<Artboard painting={makePainting({ prompt })} isLoading={false} />)
@@ -573,5 +684,79 @@ describe('Artboard', () => {
       expect(transformTarget.style.transform).toBe('translate(30px, 40px) scale(1) rotate(0deg)')
       expect(screen.queryByTestId('image-preview-dialog')).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('Artboard layered SVG output', () => {
+  const svgSource = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><g id="layer-1"/></svg>'
+  const svgFile = (id: string): FileMetadata => ({
+    ...makeFile(id),
+    name: `${id}.svg`,
+    origin_name: 'Poster.svg',
+    path: `/tmp/${id}.svg`,
+    ext: '.svg'
+  })
+  const readSvg = vi.fn()
+  const save = vi.fn()
+
+  beforeEach(() => {
+    readSvg.mockReset()
+    readSvg.mockResolvedValue({ content: new TextEncoder().encode(svgSource), mime: 'image/svg+xml' })
+    save.mockReset()
+    save.mockResolvedValue('/Users/me/Poster.svg')
+    mockWriteText.mockReset()
+    mockWriteText.mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: mockWriteText } })
+    ;(window as unknown as { api: unknown }).api = {
+      file: { save },
+      ipcApi: {
+        request: async (route: string, input: { handle: { entryId: string } }) => {
+          if (route !== 'file.read') throw new Error(`Unexpected request: ${route}`)
+          return { ok: true, data: await readSvg(input.handle.entryId) }
+        }
+      }
+    }
+  })
+
+  it('renders the SVG markup through a script-free data URL with an SVG badge', async () => {
+    render(<Artboard painting={makePainting({ files: [svgFile('svg-1')] })} isLoading={false} />)
+
+    const image = await screen.findByTestId('artboard-image-transform')
+    expect(readSvg).toHaveBeenCalledWith('svg-1')
+    expect(image).toHaveAttribute('src', `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgSource)}`)
+    expect(screen.getByTestId('artboard-format-badge')).toHaveTextContent('SVG')
+  })
+
+  it('downloads and copies the SVG source in one click each', async () => {
+    render(<Artboard painting={makePainting({ files: [svgFile('svg-1')] })} isLoading={false} />)
+    await screen.findByTestId('artboard-image-transform')
+
+    fireEvent.click(screen.getByRole('button', { name: 'paintings.svg.download' }))
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith('Poster.svg', svgSource, { filters: [{ name: 'SVG', extensions: ['svg'] }] })
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'paintings.svg.copy_source' }))
+    await waitFor(() => expect(mockWriteText).toHaveBeenCalledWith(svgSource))
+  })
+
+  it('labels each format of an SVG + PNG preview pair while switching between them', async () => {
+    const user = userEvent.setup()
+    render(<Artboard painting={makePainting({ files: [svgFile('svg-1'), makeFile('preview')] })} isLoading={false} />)
+    await screen.findByTestId('artboard-image-transform')
+    expect(screen.getByTestId('artboard-format-badge')).toHaveTextContent('SVG')
+
+    await user.click(screen.getByRole('button', { name: 'preview.next' }))
+
+    expect(screen.getByTestId('artboard-image-transform')).toHaveAttribute('src', 'file:///tmp/preview.png')
+    expect(screen.getByTestId('artboard-format-badge')).toHaveTextContent('PNG')
+    expect(screen.queryByRole('button', { name: 'paintings.svg.download' })).not.toBeInTheDocument()
+  })
+
+  it('keeps single-format raster output free of format badges and SVG actions', () => {
+    render(<Artboard painting={makePainting()} isLoading={false} />)
+
+    expect(screen.queryByTestId('artboard-format-badge')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'paintings.svg.download' })).not.toBeInTheDocument()
   })
 })

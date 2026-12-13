@@ -4,6 +4,8 @@
 
 import type { ToolSet } from 'ai'
 
+import { buildGenUiGuidance, GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { getEffectiveAssistantLanguage } from '@main/ai/utils/agentLanguage'
 import { replacePromptVariables } from '@main/utils/prompt'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { Model } from '@shared/data/types/model'
@@ -53,11 +55,23 @@ export async function assembleSystemPrompt(input: AssembleSystemPromptInput): Pr
     sections.push(CITATIONS_SYSTEM_PROMPT)
   }
 
+  if (tools && GEN_UI_TOOL_NAME in tools) {
+    sections.push(buildGenUiGuidance(`\`${GEN_UI_TOOL_NAME}\``))
+  }
+
   if (webSearchEnabled) {
     sections.push(buildWebSearchDateContext(input.now ?? new Date()))
   }
 
   if (input.mcpInstructions) sections.push(input.mcpInstructions)
+
+  // Last, so a language named in the Assistant's own prompt above still wins.
+  const replyLanguage = assistant ? getEffectiveAssistantLanguage(assistant) : null
+  if (replyLanguage) {
+    sections.push(
+      `By default, respond in ${replyLanguage}. If the instructions above specify a different language, follow that instruction instead.`
+    )
+  }
 
   if (sections.length === 0) return undefined
   return sections.join('\n\n')

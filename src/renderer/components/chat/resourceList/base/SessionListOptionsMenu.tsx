@@ -1,6 +1,7 @@
-import { Bot, History } from 'lucide-react'
+import { Bot, FolderPlus, History } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { usePreference } from '@renderer/data/hooks/usePreference'
 import type { AgentSessionDisplayMode } from '@shared/data/preference/preferenceTypes'
 
 import { ConversationListOptionsMenu } from './ConversationListOptionsMenu'
@@ -17,6 +18,7 @@ type SessionListOptionsMenuProps = {
   manageAgentsActive?: boolean
   mode: AgentSessionDisplayMode
   onChange: (mode: AgentSessionDisplayMode) => void
+  onCreateGroup?: () => void
   onManageAgents?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
   sectionIds?: readonly string[]
@@ -27,14 +29,20 @@ export function SessionListOptionsMenu({
   manageAgentsActive,
   mode,
   onChange,
+  onCreateGroup,
   onManageAgents,
   onOpenHistoryRecords,
   sectionIds
 }: SessionListOptionsMenuProps) {
   const { t } = useTranslation()
+  const [sort, setSort] = usePreference('agent.session.sort')
 
   return (
     <ConversationListOptionsMenu
+      sort={sort}
+      onSortChange={(next) => {
+        void setSort(next)
+      }}
       title={t('agent.session.display.title')}
       mode={mode}
       onChange={onChange}
@@ -48,6 +56,15 @@ export function SessionListOptionsMenu({
               collapseLabel: t('agent.session.group.collapse_all'),
               expandLabel: t('agent.session.group.expand_all'),
               ids: sectionIds
+            }
+          : undefined
+      }
+      createGroupAction={
+        onCreateGroup
+          ? {
+              icon: <FolderPlus size={16} />,
+              label: t('common.group.create'),
+              onSelect: onCreateGroup
             }
           : undefined
       }

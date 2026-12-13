@@ -107,7 +107,10 @@ describe('TrashService', () => {
 
     const result = await new TrashService().purgeNow()
 
-    expect(jobManager.enqueue).toHaveBeenCalledExactlyOnceWith('trash.purge', { emptyAll: true })
+    // Persisted job.createdAt bounds Empty Archive scope across restart retries.
+    expect(jobManager.enqueue).toHaveBeenCalledExactlyOnceWith('trash.purge', {
+      emptyAll: true
+    })
     expect(result).toEqual({
       status: 'completed',
       reclaimed: true,

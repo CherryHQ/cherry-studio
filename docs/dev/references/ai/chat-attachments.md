@@ -57,7 +57,9 @@ Decided per file part in `prepareChatMessages`
   the request bytes leave the main process; stored FileEntry and persisted message
   part bytes remain unchanged. Compliant images and inputs outside the strict
   decoder, including remote URLs and AVIF/HEIC, pass through unchanged; images
-  that cannot be padded are also sent unchanged. This prevents providers such as
+  that cannot be padded are also sent unchanged. Each decision (valid, rejected or
+  padded) is cached by a SHA-256 digest of the data URL in a bounded 512-entry
+  LRU, so a history image repeated across model calls is decoded only once. This prevents providers such as
   Volcengine Ark from rejecting the whole request and aborting the turn when an
   image edge is below their minimum.
 - Unknown extensions undergo a conservative content sniff (binary detection +
@@ -157,8 +159,8 @@ the feature, keeping processor/handler internals in that domain. Both
 `extractDocumentText` and the OCR path are path-free and cache their result by
 content version (30 min), so the eager every-turn pass over history doesn't
 re-extract or re-OCR the same file. `extractDocumentText` reads bytes through
-`FileManager.read` (PDF via `pdf-parse`, office via
-`officeparser`/`word-extractor`, known text extensions via
+`FileManager.read` (PDF via `pdf-parse`, legacy binary Excel via SheetJS,
+other Office documents via `officeparser`/`word-extractor`, known text extensions via
 `decodeTextWithAutoEncoding`, and files with no extension or an unrecognized
 extension (`FILE_TYPE.OTHER`) via `decodeTextBufferIfText`) and dispatches on
 the `FileEntry` canonical `ext`. The conservative decoder returns `null` when

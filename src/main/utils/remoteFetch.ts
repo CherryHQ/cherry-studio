@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises'
 
 import { application } from '@application'
 
+import { decodeRemoteText } from './decodeRemoteText'
 import { type ResolvedRemoteFetchUrl, resolveRemoteFetchUrl } from './remoteUrlSafety'
 
 export const DEFAULT_REMOTE_FETCH_TIMEOUT_MS = 30000
@@ -189,7 +190,9 @@ async function fetchRemoteResponse(
       const checkChunk = (buffer: Buffer): Error | undefined => {
         totalBytes += buffer.length
         if (totalBytes > maxBytes) {
-          return new Error(`Remote response too large: exceeded ${maxBytes} bytes`)
+          return new Error(
+            `Remote response too large: received ${totalBytes} bytes, exceeding the ${maxBytes}-byte limit`
+          )
         }
         if (options.byteBudget) {
           if (buffer.length > options.byteBudget.remaining) {
@@ -254,7 +257,8 @@ async function fetchRemoteResponse(
  * DNS address. Redirects are opt-in and response bodies are bounded.
  */
 export async function fetchRemoteText(url: string, options: FetchRemoteTextOptions = {}): Promise<string> {
-  return (await fetchRemoteBytes(url, options)).body.toString('utf8')
+  const { body, headers } = await fetchRemoteBytes(url, options)
+  return decodeRemoteText(body, headers['content-type'])
 }
 
 /** Fetch bounded binary data using the same DNS, redirect and cancellation policy as text. */

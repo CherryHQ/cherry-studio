@@ -1,6 +1,9 @@
+import { dialog } from 'electron'
+
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { logFailure } from '@main/core/logger/logFailure'
+import { t } from '@main/i18n'
 import {
   assertOutsideManagedStorageMutation,
   ContentCommittedMetadataPendingError,
@@ -17,14 +20,17 @@ import {
   writeIfUnchangedByPath
 } from '@main/services/file'
 import { DirectoryTreeStoppedError, StaleVersionError, type TreeOwner } from '@main/services/file'
+import { fileStorage } from '@main/services/FileStorage'
 import { validateNotesDirectory } from '@main/services/notesDirectory'
-import { copyNew, PathStaleVersionError, probeReadable } from '@main/utils/file'
+import { copyNew, PathStaleVersionError, probeReadable, read as readFile } from '@main/utils/file'
+import { readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { FileHandle } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { fileRequestSchemas } from '@shared/ipc/schemas/file'
 import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 /**
  * The caller window's WebContents — the directory tree addresses its mutation
@@ -76,6 +82,9 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
         })
     )
   },
+  'file.read_text': async ({ path, detectEncoding }) =>
+    detectEncoding ? readTextFileWithAutoEncoding(path) : readFile(path, { encoding: 'text' }),
+  'file.extract_text': async ({ path }) => fileStorage.extractText(path),
   'file.write_if_unchanged': async ({ handle, data, expectedVersion, expectedContentHash }) => {
     try {
       const fileManager = application.get('FileManager')
@@ -164,6 +173,9 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
     return Object.fromEntries(pairs)
   },
   'file.batch_get_dangling_states': async ({ ids }) => application.get('FileManager').batchGetDanglingStates({ ids }),
+  'file.get_physical_path': async ({ id }) => application.get('FileManager').getPhysicalPath(id),
+  'file.create_internal_entry': async (params) => application.get('FileManager').createInternalEntry(params),
+  'file.ensure_external_entry': async (params) => application.get('FileManager').ensureExternalEntry(params),
   'file.batch_create_internal_entries': async ({ items }) =>
     application.get('FileManager').batchCreateInternalEntries(items),
   'file.batch_trash': async ({ ids }) => application.get('FileManager').batchTrash(ids),
@@ -202,6 +214,14 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
       (path) => safeOpen(path, { channel: 'file.open' })
     )
   },
+  'file.select_folder': async ({ defaultPath, title, canCreateDirectory }) => {
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      title: title ?? t('dialog.select_folder'),
+      properties: canCreateDirectory ? ['openDirectory', 'createDirectory'] : ['openDirectory'],
+      defaultPath
+    })
+    return canceled || !filePaths[0] ? null : AbsoluteFilePathSchema.parse(filePaths[0])
+  },
   'file.show_in_folder': async (handle) => {
     const fileManager = application.get('FileManager')
     return dispatchHandle(handle as FileHandle, (entryId) => fileManager.showInFolder(entryId), showPathInFolder)
@@ -235,9 +255,11 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
     )
   },
   'file.validate_notes_directory': async (path) => validateNotesDirectory(path),
-  'file.tree.create': async ({ rootPath, options }, { senderId }) => {
+  'file.tree.create': async ({ rootPath, options, refresh }, { senderId }) => {
     try {
-      return await application.get('DirectoryTreeManager').create(requireManagedSender(senderId), rootPath, options)
+      return await application
+        .get('DirectoryTreeManager')
+        .create(requireManagedSender(senderId), rootPath, options, refresh)
     } catch (error) {
       // Shutdown-in-flight, not a failure the user should be toasted about — carry a
       // domain code so the renderer can stay quiet (`error.name` does not survive IpcApi).

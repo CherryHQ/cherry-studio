@@ -368,6 +368,7 @@ const TopicBranchPanel: FC<Props> = ({
         ) : (
           <CommandContextMenu
             location="webcontents.context"
+            contentClassName="z-[90]"
             getExtraItems={getNodeContextMenuItems}
             onOpenChange={handleContextMenuOpenChange}>
             <div className="h-full min-h-0">

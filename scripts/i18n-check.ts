@@ -1,7 +1,10 @@
 import * as fs from 'fs'
 import * as path from 'path'
 
-import { checkTranslationValues } from './i18n-check-values'
+import { API } from '@typescript/native/sync'
+
+import { checkTranslationValues, discoverPluginLocaleDirectories } from './i18n-check-values'
+import { checkTranslationKeyFormat } from './i18n-key-format'
 import { collectMainTranslationKeys } from './i18n-main-keys'
 import { type LocaleKeySpec, localeKeySpec } from './i18n-plurals'
 import { sortedObjectByKeys } from './sort'
@@ -62,6 +65,7 @@ function readI18N(filePath: string): I18N {
  */
 function checkCatalog(label: string, baseFilePath: string, files: string[]): I18N {
   const baseJson = readI18N(baseFilePath)
+  checkTranslationKeyFormat(Object.keys(baseJson))
 
   if (!isSortedI18N(baseJson)) {
     throw new Error(`[${label}] 主模板 ${path.basename(baseFilePath)} 的键值未按字典序排序。`)
@@ -70,6 +74,7 @@ function checkCatalog(label: string, baseFilePath: string, files: string[]): I18
   for (const filePath of files) {
     if (path.resolve(filePath) === path.resolve(baseFilePath)) continue
     const targetJson = readI18N(filePath)
+    checkTranslationKeyFormat(Object.keys(targetJson))
     if (!isSortedI18N(targetJson)) {
       throw new Error(`[${label}] 翻译文件 ${path.basename(filePath)} 的键值未按字典序排序。`)
     }
@@ -114,13 +119,14 @@ function collectSourceFiles(dir: string, acc: string[] = []): string[] {
  * silently: main code must use literal keys so this guard can cover them.
  */
 function checkMainKeyCoverage(mainBaseJson: I18N): void {
+  using api = new API()
   const missing = new Set<string>()
   const dynamic = new Set<string>()
   for (const file of collectSourceFiles(mainSrcDir)) {
     const content = fs.readFileSync(file, 'utf-8')
     if (!content.includes('@main/i18n')) continue
     const rel = path.relative(mainSrcDir, file)
-    const calls = collectMainTranslationKeys(content, file)
+    const calls = collectMainTranslationKeys(api, content, file)
     for (const snippet of calls.dynamic) dynamic.add(`${snippet}…  (${rel})`)
     for (const key of calls.keys) {
       if (typeof mainBaseJson[key] !== 'string') missing.add(`${key}  (${rel})`)
@@ -149,6 +155,13 @@ function checkTranslations(): void {
   checkMainKeyCoverage(mainBaseJson)
 
   checkCatalog('file-preview', path.join(filePreviewLocalesDir, baseFileName), listJsonFiles(filePreviewLocalesDir))
+
+  const repoRoot = path.resolve(__dirname, '..')
+  for (const relDir of discoverPluginLocaleDirectories(repoRoot)) {
+    const absDir = path.join(repoRoot, relDir)
+    const pluginName = path.basename(path.dirname(path.dirname(absDir)))
+    checkCatalog(`plugin:${pluginName}`, path.join(absDir, baseFileName), listJsonFiles(absDir))
+  }
 }
 
 export function main() {
