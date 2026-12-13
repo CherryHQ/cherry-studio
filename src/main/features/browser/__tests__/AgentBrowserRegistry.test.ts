@@ -233,6 +233,25 @@ describe('Agent browser authority and control lifetime', () => {
     expect((await pending).guest).toBe(artifact.guest)
   })
 
+  it('resolves a guest wait again after a lifecycle restart', async () => {
+    await service._doStop()
+    await service._doInit()
+    service.agentBrowser.attach(sessionId, 1, windowId)
+    const url = 'file:///workspace/page.html'
+    const pending = service.agentBrowser.ensureGuest({ agentId, sessionId }, AbortSignal.timeout(1_000), url)
+    const artifact = createGuest(2)
+    Object.assign(artifact.mock, {
+      getType: () => 'webview',
+      getZoomFactor: () => 1,
+      hostWebContents: host,
+      session: session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentHtmlArtifact))
+    })
+    artifact.mock.getURL.mockReturnValue(url)
+    vi.mocked(webContents.fromId).mockReturnValue(artifact.guest)
+    service.agentBrowser.attach(sessionId, 2, windowId)
+    expect((await pending).guest).toBe(artifact.guest)
+  })
+
   it('revokes control after the built-in tool is disabled without closing the page', async () => {
     const { tabId } = service.agentBrowser.attach(sessionId, 1, windowId)
     expect((await controller.getSession(false, tabId)).session.guest).toBe(fixture.guest)

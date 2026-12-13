@@ -1,0 +1,115 @@
+.upgrade-panel {
+  display: grid;
+  grid-template-rows: 38.2% 1fr;
+  height: 100dvh;
+  overflow: hidden;
+  user-select: none;
+  app-region: drag;
+  background: var(--background);
+  color: var(--foreground);
+  font: 500 clamp(14px, 8.5vh, 18px) / 1.4 var(--font-family);
+  text-align: center;
+}
+
+.upgrade-scene {
+  --dot: 2px;
+  --sprite-size: min(36px, 17vh);
+  position: relative;
+  overflow: hidden;
+  contain: paint;
+  background: linear-gradient(
+    110deg,
+    color-mix(in oklab, var(--primary) 21%, var(--background)),
+    color-mix(in oklab, var(--primary) 5%, var(--background))
+  );
+}
+
+.upgrade-scene::before {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(color-mix(in oklab, var(--primary) 23%, transparent) 1px, transparent 1px);
+  background-size: 8px 8px;
+  mask-image: linear-gradient(165deg, #000 10%, transparent 85%);
+  content: '';
+}
+
+.upgrade-cherries {
+  position: absolute;
+  /* Lift the cherries over the readout as they reach the last cells. */
+  bottom: clamp(6px, calc(var(--charge-x) - 100vw + 76px), calc(13px + 7 * var(--dot)));
+  left: clamp(0px, calc(var(--charge-x) - var(--sprite-size) / 2), calc(100% - var(--sprite-size)));
+  width: var(--sprite-size);
+  height: var(--sprite-size);
+  background: url('./pixel-cherries.png') center / contain no-repeat;
+  image-rendering: pixelated;
+  animation: cherry-hop 1.15s ease-in-out infinite;
+  transition:
+    left 200ms linear,
+    bottom 200ms linear;
+}
+
+@keyframes cherry-hop {
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.upgrade-charge {
+  position: absolute;
+  inset: auto 0 0;
+  height: 6px;
+  border-radius: 0;
+  mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px);
+}
+
+.upgrade-charge::-webkit-progress-bar {
+  border-radius: 0;
+  background: color-mix(in oklab, var(--primary) 16%, var(--background));
+}
+
+.upgrade-charge::-webkit-progress-value {
+  border-radius: 0;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--primary) 58%, var(--background)), var(--primary));
+  transition: width 200ms linear;
+}
+
+.upgrade-readout {
+  position: absolute;
+  right: 2px;
+  bottom: 10px;
+  display: flex;
+  gap: var(--dot);
+  color: var(--foreground);
+}
+
+.upgrade-digit {
+  display: grid;
+  grid-template: repeat(7, var(--dot)) / repeat(5, var(--dot));
+}
+
+.upgrade-digit i {
+  background: currentColor;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.upgrade-digit [data-lit='true'] {
+  opacity: 1;
+}
+
+@media (max-height: 155px) {
+  .upgrade-scene {
+    --dot: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .upgrade-cherries {
+    animation: none;
+    transition: none;
+  }
+  .upgrade-charge::-webkit-progress-value,
+  .upgrade-digit i {
+    transition: none;
+  }
+}

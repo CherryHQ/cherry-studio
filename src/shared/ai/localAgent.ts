@@ -1,18 +1,15 @@
 import * as z from 'zod'
 
 import type { RuntimeEffortControl, RuntimeModelOption } from '@cherrystudio/agent-runtime'
-import {
-  hasPermissionModeChoices,
-  selectedPermissionMode,
-  type AgentPermissionMode,
-  type PermissionModeApplication,
-  type PermissionModeChoice
-} from '@cherrystudio/agent-runtime/cli'
+import type { PermissionModeApplication, PermissionModeChoice } from '@cherrystudio/agent-runtime/cli'
+import { type AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import {
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
+  type LocalAgentPreset,
   type LocalAgentProtocol,
-  type LocalCliAgentPreset
+  type LocalCliAgentPreset,
+  type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
 import { ModelSchema, UniqueModelIdSchema } from '@shared/data/types/model'
 
@@ -20,12 +17,25 @@ export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly',
 export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
 
 export {
+  getLocalAgentCliToolId,
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
+  LocalRuntimeCapabilitiesSchema,
+  LocalRuntimeModelPickerCapabilitiesSchema,
   type LocalAgentPreset,
   type LocalAgentProtocol,
-  type LocalCliAgentPreset
+  type LocalCliAgentPreset,
+  type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
+
+export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
+  return LOCAL_AGENT_PRESETS.find(
+    (preset) =>
+      preset.id === tool ||
+      ('legacyCliId' in preset && preset.legacyCliId === tool) ||
+      preset.modelConfig?.tool === tool
+  )
+}
 
 export function usesPresetAcpLaunch(config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args'>) {
   const preset = getLocalAgentPreset(config.presetId)
@@ -42,6 +52,29 @@ export function getLocalAgentProtocol(presetId: string | undefined): LocalAgentP
   const preset = getLocalAgentPreset(presetId)
   if (!preset) throw new Error('Invalid local agent preset')
   return preset.protocol
+}
+
+export function isAcpLocalAgentProtocol(presetId: string | undefined): boolean {
+  return getLocalAgentProtocol(presetId) === 'acp'
+}
+
+export function getLocalRuntimeCapabilities(presetId: string | undefined): LocalRuntimeCapabilities {
+  const preset = getLocalAgentPreset(presetId)
+  const protocol = getLocalAgentProtocol(presetId)
+  const acpOrCursor = protocol === 'acp' || protocol === 'cursor'
+  return {
+    supportsSessionRestoreCheck: preset?.supportsSessionRestoreCheck ?? acpOrCursor,
+    ...(preset?.requiresActiveModelForSubscriptionUsage !== undefined
+      ? { requiresActiveModelForSubscriptionUsage: preset.requiresActiveModelForSubscriptionUsage }
+      : {}),
+    ...(preset?.modelPicker !== undefined ? { modelPicker: preset.modelPicker } : {})
+  }
+}
+
+export function supportsPresetSubscriptionUsage(
+  config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args'>
+): boolean {
+  return isAcpLocalAgentProtocol(config.presetId) ? usesPresetAcpLaunch(config) : true
 }
 
 export const LocalAgentConfigurationSchema = z.strictObject({
@@ -92,6 +125,7 @@ export const LocalAgentRuntimeSchema = LocalAgentConfigurationSchema.extend({
   args: LocalAgentConfigurationSchema.shape.args.removeDefault(),
   env: LocalAgentConfigurationSchema.shape.env.removeDefault(),
   providerId: z.string(),
+  providerCatalogFingerprint: z.string().optional(),
   account: LocalAgentAccountSchema.optional()
 })
 export type LocalAgentRuntime = z.infer<typeof LocalAgentRuntimeSchema>
@@ -147,12 +181,17 @@ export interface LocalAgentDetection {
 export const LocalAgentAuthMethodSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.enum(['agent', 'terminal']).default('agent')
+  type: z.enum(['agent', 'terminal']).default('agent'),
+  legacy: z.literal(true).optional(),
+  description: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional()
 })
 export type LocalAgentAuthMethod = z.infer<typeof LocalAgentAuthMethodSchema>
 
 export const LocalAgentModelCatalogSchema = z.object({
   subscriptionUsage: z.literal(true).optional(),
+  logout: z.literal(true).optional(),
   authMethods: z.array(LocalAgentAuthMethodSchema).optional(),
   models: z.array(
     z.object({
@@ -184,98 +223,27 @@ export const LocalAgentProtocolInfoSchema = z.object({
 })
 export type LocalAgentProtocolInfo = z.infer<typeof LocalAgentProtocolInfoSchema>
 
+export const LocalAgentTerminalLoginSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('default') }),
+  z.strictObject({ kind: z.literal('provider'), provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) }),
+  z.strictObject({ kind: z.literal('terminal-method'), methodId: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('cli-option'), optionId: z.string().min(1) })
+])
+export type LocalAgentTerminalLogin = z.infer<typeof LocalAgentTerminalLoginSchema>
+
 export interface LocalAgentSelection {
   id: string
   currentValue: string
   application?: PermissionModeApplication
   nativePermissionNames?: true
-  options: Array<PermissionModeChoice & { description?: string }>
-}
-
-export const ACP_HOST_PERMISSION_MODE_ID = 'cherry:host-permissions'
-export const ACP_NATIVE_PLAN_VALUE = 'cherry:native-plan'
-export const ACP_LAUNCH_PERMISSION_ID = 'cherry:launch-permissions'
-export const ACP_LAUNCH_BYPASS_VALUE = 'cherry:launch-bypass'
-const acpHostPermissionChoices = [
-  { value: 'default', name: 'Ask Before Acting', permissionMode: 'default' },
-  { value: 'acceptEdits', name: 'Auto-accept Edits', permissionMode: 'acceptEdits' },
-  { value: 'bypassPermissions', name: 'Full Access', permissionMode: 'bypassPermissions' }
-] as const
-export type AcpHostPermissionMode = (typeof acpHostPermissionChoices)[number]['value']
-
-export function getAcpNativePlanModes(mode?: LocalAgentSelection) {
-  if (mode?.application !== 'session') return undefined
-  const plan = mode.options.find((option) => option.permissionMode === 'plan' && !option.requiresConfirmation)
-  const work = mode.options.find((option) => option.permissionMode === 'default' && !option.requiresConfirmation)
-  return plan && work ? { configId: mode.id, plan: plan.value, work: work.value } : undefined
-}
-
-export function getAcpHostPermissionModeSelection(
-  nativeMode?: LocalAgentSelection,
-  selected?: AcpHostPermissionMode
-): LocalAgentSelection | undefined {
-  if (
-    hasPermissionModeChoices(nativeMode) &&
-    new Set(
-      nativeMode?.options.flatMap(({ permissionMode, value }) =>
-        permissionMode && permissionMode !== 'plan' ? [nativeMode.nativePermissionNames ? value : permissionMode] : []
-      )
-    ).size >= 2
-  )
-    return undefined
-  const native = selectedPermissionMode(nativeMode)
-  const plan = getAcpNativePlanModes(nativeMode)
-  return {
-    id: ACP_HOST_PERMISSION_MODE_ID,
-    currentValue:
-      plan && native === 'plan'
-        ? 'plan'
-        : (selected ?? (native && isAcpHostPermissionMode(native) ? native : 'default')),
-    application: 'session',
-    options: plan
-      ? [...acpHostPermissionChoices, { value: 'plan', name: 'Plan', permissionMode: 'plan' }]
-      : [...acpHostPermissionChoices]
-  }
-}
-
-export function getAcpLaunchBypassArgs(config: Pick<LocalAgentConfiguration, 'presetId' | 'args'>) {
-  const preset = getLocalAgentPreset(config.presetId)
-  if (preset?.protocol !== 'acp') return
-  if (
-    config.args.length &&
-    (config.args.length !== preset.args.length || config.args.some((arg, i) => arg !== preset.args[i]))
-  )
-    return
-  return preset.permissionMode?.bypassArgs
-}
-
-export function getAcpLaunchPermission(
-  base: LocalAgentSelection | undefined,
-  enabled: boolean
-): LocalAgentSelection | undefined {
-  if (
-    !enabled &&
-    base?.id !== ACP_HOST_PERMISSION_MODE_ID &&
-    base?.options.some(({ permissionMode }) => permissionMode === 'bypassPermissions')
-  )
-    return
-  const options = base?.options.filter(({ permissionMode }) => permissionMode !== 'bypassPermissions') ?? [
-    acpHostPermissionChoices[0]
-  ]
-  return {
-    id: ACP_LAUNCH_PERMISSION_ID,
-    currentValue: enabled
-      ? ACP_LAUNCH_BYPASS_VALUE
-      : base?.currentValue === 'bypassPermissions'
-        ? 'default'
-        : (base?.currentValue ?? 'default'),
-    nativePermissionNames: base?.nativePermissionNames,
-    options: [...options, { ...acpHostPermissionChoices[2], value: ACP_LAUNCH_BYPASS_VALUE }]
-  }
-}
-
-export function isAcpHostPermissionMode(value: string): value is AcpHostPermissionMode {
-  return acpHostPermissionChoices.some((choice) => choice.value === value)
+  hostManaged?: true
+  options: Array<
+    PermissionModeChoice & {
+      description?: string
+      usesCanonicalLabel?: true
+      requiresReconnect?: true
+    }
+  >
 }
 
 export function getLocalAgentLaunchMode(
@@ -364,41 +332,6 @@ export type LocalAgentSessionView = {
     }
 )
 
-export const LocalApprovalDecisionSchema = z.enum(['accept', 'acceptForSession', 'acceptAlways', 'decline', 'cancel'])
-export type LocalApprovalDecision = z.infer<typeof LocalApprovalDecisionSchema>
-
-export function isLocalAllowDecision(decision: LocalApprovalDecision): boolean {
-  return decision === 'accept' || decision === 'acceptForSession' || decision === 'acceptAlways'
-}
-
-export const LocalPermissionOptionsSchema = z.object({
-  localPermissionOptions: z.array(
-    z.object({
-      optionId: z.string(),
-      decision: LocalApprovalDecisionSchema,
-      label: z
-        .enum([
-          'allow',
-          'allow_once',
-          'allow_session',
-          'allow_always',
-          'allow_always_target',
-          'allow_always_host',
-          'deny',
-          'deny_always',
-          'deny_always_host',
-          'cancel'
-        ])
-        .optional(),
-      labelTarget: z.string().optional(),
-      name: z.string(),
-      persistent: z.literal(true).optional(),
-      warning: z.string().optional()
-    })
-  )
-})
-export type LocalPermissionOption = z.infer<typeof LocalPermissionOptionsSchema>['localPermissionOptions'][number]
-
 export const LocalAgentCheckResultSchema = z.object({
   ok: z.boolean(),
   status: z.enum(['ready', 'not-installed', 'authentication-required', 'incompatible', 'failed']),
@@ -441,64 +374,20 @@ export const LocalAgentUninstallResultSchema = z.discriminatedUnion('ok', [
 ])
 export type LocalAgentUninstallResult = z.infer<typeof LocalAgentUninstallResultSchema>
 
+export const LocalAgentPlanEntrySchema = z.object({
+  content: z.string(),
+  priority: z.enum(['high', 'medium', 'low']),
+  status: z.enum(['pending', 'in_progress', 'completed'])
+})
+
 export const LocalAgentPlanSchema = z.object({
-  entries: z.array(
-    z.object({
+  entries: z.array(LocalAgentPlanEntrySchema).optional(),
+  markdown: z
+    .object({
       content: z.string(),
-      priority: z.enum(['high', 'medium', 'low']),
-      status: z.enum(['pending', 'in_progress', 'completed'])
+      path: z.string().optional()
     })
-  )
+    .optional(),
+  removed: z.literal(true).optional()
 })
 export type LocalAgentPlan = z.infer<typeof LocalAgentPlanSchema>
-
-export const LocalAcpToolSchema = z.object({
-  turnEnded: z.boolean().optional(),
-  title: z.string(),
-  name: z.string().optional(),
-  kind: z.string().optional(),
-  status: z.enum(['pending', 'in_progress', 'completed', 'failed']).optional(),
-  locations: z.array(z.object({ path: z.string(), line: z.number().nullish() })).optional(),
-  content: z.array(z.unknown()).optional(),
-  rawInput: z.unknown().optional(),
-  rawOutput: z.unknown().optional(),
-  resultField: z.enum(['content', 'rawOutput']).optional(),
-  diffPaths: z.array(z.string()).optional(),
-  terminals: z.record(z.string(), z.string()).optional(),
-  terminalDetails: z
-    .record(
-      z.string(),
-      z.object({ truncated: z.boolean(), exitCode: z.number().optional(), signal: z.string().optional() })
-    )
-    .optional()
-})
-export type LocalAcpTool = z.infer<typeof LocalAcpToolSchema>
-
-const LOCAL_ACP_RAW_INPUT_PATH_KEYS = ['path', 'Path', 'file_path', 'filePath', 'TargetFile', 'target_file'] as const
-const LOCAL_ACP_RAW_INPUT_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
-
-export function extractLocalAcpRawInputCommand(rawInput: unknown): { key: string; command: string } | undefined {
-  if (typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) return undefined
-  const record = rawInput as Record<string, unknown>
-  for (const key of LOCAL_ACP_RAW_INPUT_COMMAND_KEYS) {
-    const command = record[key]
-    if (typeof command === 'string' && command.trim()) return { key, command }
-  }
-  return undefined
-}
-
-export function extractLocalAcpRawInputPaths(rawInput: unknown): string[] {
-  if (typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) return []
-  const record = rawInput as Record<string, unknown>
-  const seen = new Set<string>()
-  const paths: string[] = []
-  for (const key of LOCAL_ACP_RAW_INPUT_PATH_KEYS) {
-    const value = record[key]
-    if (typeof value !== 'string') continue
-    const trimmed = value.trim()
-    if (!trimmed || seen.has(trimmed)) continue
-    seen.add(trimmed)
-    paths.push(trimmed)
-  }
-  return paths
-}

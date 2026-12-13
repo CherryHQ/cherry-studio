@@ -319,7 +319,7 @@ function StepHarness({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreat
       <button type="button" onClick={() => form.setValue('avatarImage', UPLOADED_AVATAR, { shouldDirty: true })}>
         upload avatar
       </button>
-      {(['pi', 'claude-code'] as const).map((runtime) => (
+      {(['pi-durable', 'claude-code'] as const).map((runtime) => (
         <button
           key={runtime}
           type="button"
@@ -900,7 +900,7 @@ describe('ResourceCreateWizard', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it.each(['pi-durable', 'pi', 'claude-code'] as const)('submits the selected %s agent runtime', async (runtime) => {
+  it.each(['pi-durable', 'claude-code'] as const)('submits the selected %s agent runtime', async (runtime) => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     render(
@@ -993,7 +993,7 @@ describe('ResourceCreateWizard', () => {
     expect(await screen.findByTestId('model-id')).toHaveTextContent('empty')
   })
 
-  it.each(['pi', 'claude-code'] as const)(
+  it.each(['pi-durable', 'claude-code'] as const)(
     'reselects a compatible default model after switching an agent to the %s runtime',
     async (agentType) => {
       const user = userEvent.setup()
@@ -1014,7 +1014,7 @@ describe('ResourceCreateWizard', () => {
       )
 
       expect(await screen.findByTestId('model-id')).toHaveTextContent('provider::default')
-      if (agentType === 'pi') {
+      if (agentType === 'pi-durable') {
         await user.click(screen.getByRole('button', { name: 'switch to claude-code' }))
       }
       await user.click(screen.getByRole('button', { name: `switch to ${agentType}` }))

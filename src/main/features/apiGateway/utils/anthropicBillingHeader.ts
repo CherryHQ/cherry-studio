@@ -87,6 +87,6 @@ export function stripAnthropicBillingHeader(params: MessageCreateParams): Messag
   return {
     ...params,
     system: systemResult.value,
-    ...(messagesChanged ? { messages: nextMessages as MessageCreateParams['messages'] } : {})
+    ...(messagesChanged ? { messages: nextMessages } : {})
   }
 }

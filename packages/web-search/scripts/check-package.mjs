@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { build } from 'tsdown'
 
+import { nativeTypeScriptCli } from '../../../scripts/typescript-native.mjs'
+
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
-const require = createRequire(import.meta.url)
 const directory = mkdtempSync(join(tmpdir(), 'web-search-package-'))
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'))
@@ -111,7 +111,7 @@ try {
   writeFileSync(join(directory, 'consumer.mts'), types)
   writeFileSync(join(directory, 'consumer.cts'), types)
   run(process.execPath, [
-    require.resolve('typescript/bin/tsc'),
+    nativeTypeScriptCli,
     '--noEmit',
     '--strict',
     '--module',

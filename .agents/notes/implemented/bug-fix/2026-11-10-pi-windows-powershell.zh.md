@@ -26,7 +26,7 @@ Pi Durable 在构造 `NodeExecutionEnv` 时合并完整环境。SDK 为每次 sh
 
 ## Consequences
 
-Windows 智能体无需 Bash 即可使用 PowerShell。其他平台不向模型提供该工具，历史工具渲染仍保留其身份。既有的显式 Bash `shellPath` 校验保持不变。本修复不添加后台执行或交互式 stdin 通道。
+Windows 智能体无需 Bash 即可使用 PowerShell。其他平台不向模型提供该工具，历史工具渲染仍保留其身份。[独立 Shell 设置的决策](2026-12-10-pi-durable-shell-settings-isolation.md)移除了桌面驱动对外部设置的依赖。本修复不添加后台执行或交互式 stdin 通道。
 
 ## Verification
 

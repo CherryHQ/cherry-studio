@@ -236,8 +236,7 @@ const ASSISTANTS_RESPONSE = {
         mcpMode: 'auto',
         maxToolCalls: 20,
         enableMaxToolCalls: true,
-        enableWebSearch: false,
-        customParameters: []
+        enableWebSearch: false
       },
       modelId: 'provider::old-model',
       orderKey: 'a0',
@@ -266,8 +265,7 @@ const ASSISTANTS_RESPONSE = {
         mcpMode: 'auto',
         maxToolCalls: 20,
         enableMaxToolCalls: true,
-        enableWebSearch: false,
-        customParameters: []
+        enableWebSearch: false
       },
       modelId: 'provider::old-model',
       orderKey: 'a1',

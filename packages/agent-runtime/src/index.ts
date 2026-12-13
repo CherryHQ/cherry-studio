@@ -7,6 +7,8 @@ export type {
   SubscriptionUsageResult,
   SubscriptionUsageWindow
 } from './account'
+export { buildSkillCommandPrompt, formatRuntimeCommand, skillCommand } from './commands'
+export type { RuntimeCommand, RuntimeCommandCatalog, RuntimeCommandInvocation, RuntimeSkillCommand } from './commands'
 export type {
   RuntimeId,
   BackendId,
@@ -66,3 +68,15 @@ export { partEdits, textPartUpdates } from './textPartUpdates'
 export { projectNestedTool, type NestedToolRecord } from './nestedTool'
 export { applyRuntimePartEdit } from './stagePartUpdate'
 export type { AgentPermissionMode, PermissionModeApplication, PermissionModeCatalog } from './permissionMode'
+export { asBoolean, asNumber, asString, asStringArray, isPlainRecord, nonEmptyString } from './typeGuards'
+export {
+  isAllowApprovalDecision,
+  ToolApprovalDecisionSchema,
+  ToolApprovalOptionLabelSchema,
+  ToolApprovalOptionSchema,
+  ToolApprovalPromptSchema,
+  type ToolApprovalDecision,
+  type ToolApprovalOption,
+  type ToolApprovalOptionLabel,
+  type ToolApprovalPrompt
+} from './tools'

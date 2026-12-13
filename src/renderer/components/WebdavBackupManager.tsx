@@ -19,7 +19,7 @@ import {
 import { restoreFromWebdav } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
+import { getLocalizedBackupErrorMessage, retainListedBackupKeys } from '@renderer/utils/backup'
 import { formatFileSize } from '@renderer/utils/file'
 
 interface BackupFile {
@@ -85,6 +85,7 @@ export function WebdavBackupManager({
         allowSelfSignedTls
       })
       setBackupFiles(files)
+      setSelectedRowKeys((keys) => retainListedBackupKeys(keys, files))
     } catch (error) {
       toast.error(
         getLocalizedBackupErrorMessage(error, 'settings.data.webdav.backup.manager.fetch.error', {
@@ -166,7 +167,6 @@ export function WebdavBackupManager({
       }
       toast.success(t('settings.data.webdav.backup.manager.delete.success.multiple', { count: selectedRowKeys.length }))
       setSelectedRowKeys([])
-      await fetchBackupFiles()
     } catch (error) {
       toast.error(
         getLocalizedBackupErrorMessage(error, 'settings.data.webdav.backup.manager.delete.error', {
@@ -174,6 +174,7 @@ export function WebdavBackupManager({
         })
       )
     } finally {
+      await fetchBackupFiles()
       setDeleting(false)
     }
   }
