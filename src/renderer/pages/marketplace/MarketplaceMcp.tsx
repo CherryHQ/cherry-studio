@@ -27,7 +27,6 @@ import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { getBuiltInMcpServerDescriptionLabelKey } from '@renderer/i18n/label'
-import { ZONEFOUNDRY_SETUP_GUIDE_URL } from '@renderer/pages/settings/McpSettings/zoneFoundrySetupGuide'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
@@ -39,6 +38,7 @@ import {
   type McpProviderKey
 } from '@renderer/utils/mcpDiscovery'
 import type { McpServerPreset } from '@shared/data/presets/mcpServers'
+import { ZONEFOUNDRY_SETUP_GUIDE_URL } from '@shared/data/presets/zonefoundryMcp'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import {

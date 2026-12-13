@@ -9,7 +9,12 @@ vi.mock('@cherrystudio/ui/components/composites/markdown/styles', () => ({}))
 vi.mock('@cherrystudio/ui', () => ({
   Tooltip: ({ children, content }: any) => <div title={content}>{children}</div>,
   Switch: ({ checked, disabled, onCheckedChange }: any) => (
-    <button role="switch" aria-checked={checked} disabled={disabled} onClick={() => onCheckedChange(!checked)}>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onCheckedChange(!checked)}>
       Auto approve
     </button>
   )
