@@ -43,7 +43,7 @@ Status: implemented
 
 ## Verification
 
-- AC1 — Skill 可从 ZIP 和 GitHub 导入，重复导入复用已安装的 Skill 而不创建副本。证据：`src/main/ai/skills/__tests__/SkillService.test.ts` 通过 `installFromDirectory` 两次导入仓库真实的 `.agents/skills/cherry-miniapp`，断言单个目录行且 id 稳定；现有测试通过同一安装器覆盖 ZIP 和 GitHub 来源。
+- AC1 — Skill 可从 ZIP 和 GitHub 导入，重复导入复用已安装的 Skill 而不创建副本。证据：`src/main/features/plugins/skills/__tests__/PluginSkillDistribution.test.ts` 通过 `installSkillFromDirectory` 两次导入同一本地目录，断言相同的已安装 id 且仅有一条 skill 行；现有测试通过同一管线覆盖 ZIP 和 GitHub 来源。
 - AC2 — 打包拒绝无效清单或引用开发服务器的资源，并产出 SHA-256 和大小匹配的确定性 ZIP。证据：`scripts/__tests__/cherryMiniappSkill.test.ts`（11 个测试，`scripts` 项目）：模板通过校验；无效的 id/version/description 被拒绝；图标摘要不匹配被拒绝；回环资源引用被拒绝（包括超过 1 MiB 的文本资源）；network/permission 配对强制；打包跨次运行字节确定，SHA-256 和大小与写入文件匹配。
 - AC3 — 预览通过真实协议、CSP、桥接和权限检查运行，拥有自己的运行时、临时目录、分区和授权，且不能读写同 ID 的已安装应用。证据：`src/main/features/miniApp/preview/__tests__/MiniAppPreviewService.test.ts` 在 `preview-` 运行时 id 下打开预览，拥有独立目录树、分区和授权并注册表优先解析；协议/CSP/桥接栈是已安装应用自身的，由 `runtime/__tests__` 覆盖（181 个测试）。Electron 部分未运行：无桌面环境。
 - AC4 — 预览目标按会话绑定；关闭、替换或退出使其失效并取消在途请求；被遗弃的预览在启动时清理。证据：同一套件覆盖关闭-替换失效顺序、会话拆除关闭预览并撤销令牌、幂等的 `closePreview`、启动清扫和跨会话拒绝。
