@@ -2,7 +2,7 @@ import { CircleHelp, Dices, ArrowUpRight, OctagonX } from 'lucide-react'
 import { DynamicIcon, iconNames } from 'lucide-react/dynamic'
 import type React from 'react'
 import type { FC } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -27,7 +27,7 @@ import {
 } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import CopyButton from '@renderer/components/CopyButton'
-import { useAssistants } from '@renderer/hooks/useAssistant'
+import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { cn } from '@renderer/utils/style'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -50,9 +50,9 @@ const SelectionActionUserModal: FC<SelectionActionUserModalProps> = ({
   onCancel
 }) => {
   const { t } = useTranslation()
-  const { assistants: userPredefinedAssistants } = useAssistants()
+  const { agents } = useAgents()
   const { defaultModel } = useDefaultModel()
-  const assistantOptions = userPredefinedAssistants
+  const assistantOptions = useMemo(() => agents.filter((agent) => agent.type !== 'local'), [agents])
   const firstAssistantId = assistantOptions[0]?.id
 
   const [formData, setFormData] = useState<Partial<CustomSelectionAction>>({})
