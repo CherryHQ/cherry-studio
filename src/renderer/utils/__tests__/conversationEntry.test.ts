@@ -5,8 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   resolveAgentEntrySessionId,
   resolveAgentEntrySessionIdForAgent,
-  resolveAgentEntrySessionIdForMode,
-  resolveChatEntryTopicIdForAssistant
+  resolveAgentEntrySessionIdForMode
 } from '@renderer/utils/conversationEntry'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 
@@ -53,30 +52,6 @@ describe('resolveAgentEntrySessionId', () => {
     mocks.get.mockResolvedValue({ session: null })
 
     await expect(resolveAgentEntrySessionId()).resolves.toBeNull()
-  })
-})
-
-describe('resolveChatEntryTopicIdForAssistant', () => {
-  it('resolves the latest topic of the given assistant', async () => {
-    mocks.get.mockResolvedValue({ topic: { id: 'topic-assistant' } })
-
-    await expect(resolveChatEntryTopicIdForAssistant('assistant-1')).resolves.toBe('topic-assistant')
-    expect(mocks.get).toHaveBeenCalledWith('/topics/latest', { query: { assistantId: 'assistant-1' } })
-    expect(mocks.get).toHaveBeenCalledTimes(1)
-  })
-
-  it('returns null when the assistant has no topics', async () => {
-    mocks.get.mockResolvedValue({ topic: null })
-
-    await expect(resolveChatEntryTopicIdForAssistant('assistant-1')).resolves.toBeNull()
-  })
-
-  it('never consults the global last-focused topic cache', async () => {
-    mocks.getPersist.mockReturnValue('topic-global')
-    mocks.get.mockResolvedValue({ topic: { id: 'topic-assistant' } })
-
-    await expect(resolveChatEntryTopicIdForAssistant('assistant-1')).resolves.toBe('topic-assistant')
-    expect(mocks.getPersist).not.toHaveBeenCalled()
   })
 })
 

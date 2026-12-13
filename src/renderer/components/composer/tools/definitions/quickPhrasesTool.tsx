@@ -1,6 +1,6 @@
 import { QuickPhrasesToolRuntime } from '@renderer/components/composer/tools/components/QuickPhrasesButton'
 import { QUICK_PHRASES_TOOLBAR_MANIFEST } from '@renderer/components/composer/tools/toolbarManifests'
-import { defineTool, TopicType } from '@renderer/components/composer/tools/types'
+import { defineTool } from '@renderer/components/composer/tools/types'
 
 const quickPhrasesTool = defineTool({
   key: 'quick_phrases',
@@ -14,15 +14,9 @@ const quickPhrasesTool = defineTool({
 
   composer: {
     runtime: ({ context }) => {
-      const { actions, launcher, scope, session } = context
+      const { actions, launcher } = context
 
-      return (
-        <QuickPhrasesToolRuntime
-          launcher={launcher}
-          setInputValue={actions.onTextChange}
-          agentId={scope === TopicType.Session ? session?.agentId : undefined}
-        />
-      )
+      return <QuickPhrasesToolRuntime launcher={launcher} setInputValue={actions.onTextChange} />
     }
   }
 })

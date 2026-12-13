@@ -1074,14 +1074,20 @@ describe('applyMigrations over a populated database', () => {
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
-  it('preserves populated prompts when adding visibility and bindings', () => {
-    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0015_chief_morgan_stark'))
+  it('retires prompt visibility and bindings while preserving both global and restricted prompts', () => {
+    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0055_retire_prompt_bindings'))
     sqlite
       .prepare(
-        `INSERT INTO prompt (id, title, content, order_key, created_at, updated_at)
+        `INSERT INTO prompt (id, title, content, visibility, order_key, created_at, updated_at)
          VALUES
-          ('prompt-migrate-one', 'First title', 'First content', 'a0', 101, 201),
-          ('prompt-migrate-two', 'Second title', 'Second content', 'a1', 102, 202)`
+           ('prompt-migrate-one', 'First title', 'First content', 'global', 'a0', 101, 201),
+           ('prompt-migrate-two', 'Second title', 'Second content', 'restricted', 'a1', 102, 202)`
+      )
+      .run()
+    sqlite
+      .prepare(
+        `INSERT INTO prompt_binding (prompt_id, target_type, target_id, order_key, created_at, updated_at)
+         VALUES ('prompt-migrate-two', 'agent', 'agent-1', 'a0', 102, 202)`
       )
       .run()
 
@@ -1089,16 +1095,13 @@ describe('applyMigrations over a populated database', () => {
 
     expect(
       sqlite
-        .prepare(
-          `SELECT id, title, content, visibility, order_key, created_at, updated_at FROM prompt ORDER BY order_key`
-        )
+        .prepare(`SELECT id, title, content, order_key, created_at, updated_at FROM prompt ORDER BY order_key`)
         .all()
     ).toEqual([
       {
         id: 'prompt-migrate-one',
         title: 'First title',
         content: 'First content',
-        visibility: 'global',
         order_key: 'a0',
         created_at: 101,
         updated_at: 201
@@ -1107,7 +1110,6 @@ describe('applyMigrations over a populated database', () => {
         id: 'prompt-migrate-two',
         title: 'Second title',
         content: 'Second content',
-        visibility: 'global',
         order_key: 'a1',
         created_at: 102,
         updated_at: 202
@@ -1117,21 +1119,15 @@ describe('applyMigrations over a populated database', () => {
     const tableDefinitions = sqlite
       .prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name IN ('prompt', 'prompt_binding')`)
       .all() as Array<{ name: string; sql: string }>
-    expect(tableDefinitions.find((table) => table.name === 'prompt')?.sql).toContain('prompt_visibility_check')
-    expect(tableDefinitions.find((table) => table.name === 'prompt_binding')?.sql).toContain(
-      'prompt_binding_target_type_check'
-    )
-    expect(
-      sqlite
-        .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('prompt', 'prompt_binding')`)
-        .all()
-        .map((row) => (row as { name: string }).name)
-    ).toEqual(
-      expect.arrayContaining([
-        'prompt_order_key_idx',
-        'prompt_binding_target_idx',
-        'prompt_binding_target_order_key_idx'
-      ])
+    expect(tableDefinitions.map((table) => table.name)).toEqual(['prompt'])
+    expect(tableDefinitions[0]?.sql).not.toContain('visibility')
+    const promptIndexes = sqlite
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('prompt', 'prompt_binding')`)
+      .all()
+      .map((row) => (row as { name: string }).name)
+    expect(promptIndexes).toContain('prompt_order_key_idx')
+    expect(promptIndexes).not.toEqual(
+      expect.arrayContaining(['prompt_binding_target_idx', 'prompt_binding_target_order_key_idx'])
     )
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
   })

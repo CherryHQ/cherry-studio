@@ -15,7 +15,7 @@ import { groupTable } from '@data/db/schemas/group'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { pinTable } from '@data/db/schemas/pin'
-import { promptBindingTable, promptTable } from '@data/db/schemas/prompt'
+import { promptTable } from '@data/db/schemas/prompt'
 import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -741,8 +741,8 @@ describe('AssistantDataService', () => {
   })
 
   describe('createFromImport', () => {
-    it('imports contextual prompts as restricted bindings in legacy array order', async () => {
-      const result = assistantDataService.createFromImport({
+    it('imports regularPhrases as global prompts in legacy array order', async () => {
+      assistantDataService.createFromImport({
         name: 'Imported assistant',
         prompt: 'legacy prompt',
         regularPhrases: [
@@ -751,14 +751,14 @@ describe('AssistantDataService', () => {
         ]
       })
 
-      const importedPrompts = promptService.listBoundToTarget({ type: 'assistant', id: result.id })
-      expect(importedPrompts.map((prompt) => [prompt.title, prompt.content, prompt.visibility])).toEqual([
-        ['First', 'first content', 'restricted'],
-        ['Second', 'second content', 'restricted']
+      const importedPrompts = promptService.list()
+      expect(importedPrompts.map((prompt) => [prompt.title, prompt.content])).toEqual([
+        ['First', 'first content'],
+        ['Second', 'second content']
       ])
     })
 
-    it('rolls back the Assistant, group, prompts, and bindings when phrase creation fails', async () => {
+    it('rolls back the Assistant, group, and prompts when phrase creation fails', async () => {
       const invalidImport = {
         name: 'Failed import',
         prompt: 'legacy prompt',
@@ -773,7 +773,6 @@ describe('AssistantDataService', () => {
       expect(await dbh.db.select().from(assistantTable)).toHaveLength(0)
       expect(await dbh.db.select().from(groupTable)).toHaveLength(0)
       expect(await dbh.db.select().from(promptTable)).toHaveLength(0)
-      expect(await dbh.db.select().from(promptBindingTable)).toHaveLength(0)
     })
 
     it('creates a long-named legacy group and assigns it to the imported assistant', async () => {
@@ -813,7 +812,7 @@ describe('AssistantDataService', () => {
   })
 
   describe('duplicate', () => {
-    it('atomically copies Assistant state, relations, and contextual prompt order', async () => {
+    it('atomically copies Assistant state and relations', async () => {
       const groupId = '11111111-1111-4111-8111-111111111111'
       await seedAssistantGroup(groupId, 'work')
       await seedMcpServer()
@@ -828,19 +827,6 @@ describe('AssistantDataService', () => {
       })
       await dbh.db.insert(assistantMcpServerTable).values({ assistantId: 'ast-source', mcpServerId: 'srv-1' })
       await dbh.db.insert(assistantKnowledgeBaseTable).values({ assistantId: 'ast-source', knowledgeBaseId: 'kb-1' })
-      const first = promptService.create({
-        title: 'First',
-        content: 'first',
-        visibility: 'restricted',
-        bindingTarget: { type: 'assistant', id: 'ast-source' }
-      })
-      const second = promptService.create({
-        title: 'Second',
-        content: 'second',
-        visibility: 'restricted',
-        bindingTarget: { type: 'assistant', id: 'ast-source' }
-      })
-      promptService.reorderBinding({ type: 'assistant', id: 'ast-source' }, second.id, { position: 'first' })
 
       const duplicate = assistantDataService.duplicate('ast-source', { name: 'Source copy' })
 
@@ -856,32 +842,6 @@ describe('AssistantDataService', () => {
         knowledgeBaseIds: ['kb-1']
       })
       expect(duplicate.id).not.toBe('ast-source')
-      expect(
-        promptService.listBoundToTarget({ type: 'assistant', id: duplicate.id }).map((prompt) => prompt.id)
-      ).toEqual([second.id, first.id])
-      expect(
-        (await dbh.db.select().from(promptBindingTable))
-          .filter((binding) => binding.targetId === duplicate.id)
-          .every((binding) => binding.orderKey.length > 0)
-      ).toBe(true)
-    })
-
-    it('rolls back the copied Assistant when binding cloning fails', async () => {
-      await seedAssistantRow({ id: 'ast-source', name: 'Source' })
-      const cloneSpy = vi.spyOn(promptService, 'cloneBindingsForTargetTx').mockImplementationOnce(() => {
-        throw new Error('binding clone failed')
-      })
-
-      try {
-        expect(() => assistantDataService.duplicate('ast-source', { name: 'Source copy' })).toThrow(
-          'binding clone failed'
-        )
-        expect((await dbh.db.select({ id: assistantTable.id }).from(assistantTable)).map((row) => row.id)).toEqual([
-          'ast-source'
-        ])
-      } finally {
-        cloneSpy.mockRestore()
-      }
     })
   })
 
@@ -1360,22 +1320,6 @@ describe('AssistantDataService', () => {
       const pinRows = await dbh.db.select().from(pinTable)
       expect(pinRows).toHaveLength(0)
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([{ endpoint: '/pins', kind: 'membership' }])
-    })
-
-    it('should remove prompt bindings for the deleted assistant', async () => {
-      await seedAssistantRow({ id: 'ast-1', name: 'test' })
-      const promptId = '550e8400-e29b-41d4-a716-446655440020'
-      await dbh.db
-        .insert(promptTable)
-        .values({ id: promptId, title: 'Bound', content: 'Body', visibility: 'restricted', orderKey: 'a0' })
-      await dbh.db
-        .insert(promptBindingTable)
-        .values({ promptId, targetType: 'assistant', targetId: 'ast-1', orderKey: 'a0' })
-
-      assistantDataService.delete('ast-1')
-
-      expect(await dbh.db.select().from(promptBindingTable)).toHaveLength(0)
-      expect(await dbh.db.select().from(promptTable)).toHaveLength(1)
     })
 
     it('should trash active topics and leave earlier trash untouched', async () => {

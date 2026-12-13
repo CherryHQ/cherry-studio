@@ -510,8 +510,7 @@ export class AssistantDataService {
     const {
       assistant: row,
       modelName,
-      relations,
-      clonedPromptIds
+      relations
     } = application.get('DbService').withWriteTx((tx) => {
       const { assistant: source } = this.getActiveRowWithModelNameById(id, tx)
       const relations = this.getRelationIdsByAssistantIds([id], tx).get(id) ?? createEmptyRelations()
@@ -527,16 +526,10 @@ export class AssistantDataService {
       })
       const avatarFileId = this.getAvatarIds([id], tx).get(id)
       if (avatarFileId) this.setAvatarSlotTx(tx, created.assistant.id, avatarFileId)
-      const clonedPromptIds = promptService.cloneBindingsForTargetTx(
-        tx,
-        { type: 'assistant', id },
-        { type: 'assistant', id: created.assistant.id }
-      )
-      return { ...created, relations, clonedPromptIds }
+      return { ...created, relations }
     })
 
     logger.info('Duplicated assistant', { id: row.id, sourceId: id })
-    if (clonedPromptIds.length > 0) promptService.notifyTargetBindingsChanged()
     return rowToAssistant(row, relations, modelName, this.getAvatarIds([row.id]).get(row.id))
   }
 
@@ -559,16 +552,12 @@ export class AssistantDataService {
         ...assistantDto,
         ...(group ? { groupId: group.id } : {})
       })
-      const importedPromptIds = promptService.createRestrictedForTargetTx(
-        tx,
-        { type: 'assistant', id: created.assistant.id },
-        regularPhrases
-      )
+      const importedPromptIds = promptService.createManyTx(tx, regularPhrases)
       return { ...created, importedPromptIds }
     })
 
     logger.info('Imported assistant', { id: row.id, name: row.name })
-    if (importedPromptIds.length > 0) promptService.notifyTargetBindingsChanged()
+    promptService.notifyCreated(importedPromptIds)
 
     return rowToAssistant(row, createEmptyRelations(), modelName)
   }
@@ -749,7 +738,6 @@ export class AssistantDataService {
       id,
       deleteTopics: shouldDeleteTopics
     })
-    promptService.notifyTargetBindingsChanged()
     return { deleted, deletedTopicIds }
   }
 
@@ -767,7 +755,6 @@ export class AssistantDataService {
     if (!row) return false
 
     pinService.purgeForEntityTx(tx, 'assistant', id)
-    promptService.purgeForTargetTx(tx, 'assistant', id)
 
     return true
   }
@@ -776,7 +763,6 @@ export class AssistantDataService {
     const [row] = tx.delete(assistantTable).where(eq(assistantTable.id, id)).returning({ id: assistantTable.id }).all()
     if (!row) return false
     pinService.purgeForEntityTx(tx, 'assistant', id)
-    promptService.purgeForTargetTx(tx, 'assistant', id)
     return true
   }
 
@@ -815,8 +801,6 @@ export class AssistantDataService {
     if (ids.length === 0) return ids
 
     pinService.purgeForEntitiesTx(tx, 'assistant', ids)
-    // Rows moved to the Recycle Bin before this release were soft-deleted without a binding purge.
-    promptService.purgeForTargetsTx(tx, 'assistant', ids)
     tx.delete(assistantTable).where(inArray(assistantTable.id, ids)).run()
     return ids
   }

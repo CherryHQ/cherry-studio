@@ -66,12 +66,7 @@ export function usePins(entityType: EntityType, options: UsePinsOptions = {}): U
     refresh: ['/pins']
   })
   const reorderRefreshKeys = useMemo(
-    () =>
-      entityType === 'topic'
-        ? (['/pins', '/topics'] as const)
-        : entityType === 'session'
-          ? (['/pins', '/agent-sessions'] as const)
-          : (['/pins'] as const),
+    () => (entityType === 'session' ? (['/pins', '/agent-sessions'] as const) : (['/pins'] as const)),
     [entityType]
   )
   const { trigger: reorderPinTrigger } = useMutation('PATCH', '/pins/:id/order', {

@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Alert,
-  Badge,
   Button,
   ConfirmDialog,
   DropdownMenu,
@@ -12,7 +11,6 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  EmojiIcon,
   EmptyState,
   ReorderableList,
   ScrollArea,
@@ -30,27 +28,16 @@ import {
   SettingsContentBody,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
-import {
-  agentAdapter,
-  assistantAdapter,
-  usePromptMutations,
-  usePromptMutationsById
-} from '@renderer/hooks/resourceCatalog'
+import { usePromptMutations, usePromptMutationsById } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
-import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
-import { DataApiError, ErrorCode } from '@shared/data/api/errors'
-import type { Prompt, PromptBindingRelation, PromptBindingTarget, PromptVisibility } from '@shared/data/types/prompt'
+import type { Prompt } from '@shared/data/types/prompt'
 
-import { type PromptTargetOption, PromptTargetPopover } from './PromptTargetPopover'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from './settingsStyles'
 
 type PromptDialogState = { prompt: Prompt | null } | null
-type PromptFormValue = { title: string; content: string; visibility: PromptVisibility }
-type PendingVisibilityChange = { payload: PromptFormValue; bindings: PromptBindingTarget[] }
-
-const PROMPT_BINDINGS_SWR_OPTIONS = { keepPreviousData: false } as const
+type PromptFormValue = { title: string; content: string }
 
 function getPromptSummary(prompt: Prompt) {
   return prompt.content.replace(/\s+/g, ' ').trim()
@@ -61,59 +48,10 @@ export function PromptSettings() {
   const [search, setSearch] = useState('')
   const [promptDialog, setPromptDialog] = useState<PromptDialogState>(null)
   const [deleteTarget, setDeleteTarget] = useState<Prompt | null>(null)
-  const [pendingVisibilityChange, setPendingVisibilityChange] = useState<PendingVisibilityChange | null>(null)
   const [savingPrompt, setSavingPrompt] = useState(false)
   const [deletingPrompt, setDeletingPrompt] = useState(false)
   const { data, error, isLoading, refetch } = useQuery('/prompts', {})
   const prompts = useMemo(() => data ?? [], [data])
-  const {
-    data: bindingsData,
-    error: bindingsError,
-    isLoading: isLoadingAllBindings,
-    refetch: refetchAllBindings
-  } = useQuery('/prompt-bindings', {})
-  const bindings = useMemo<PromptBindingRelation[]>(() => bindingsData ?? [], [bindingsData])
-  const bindingsByPrompt = useMemo(() => {
-    const groupedBindings = new Map<string, PromptBindingRelation[]>()
-    for (const binding of bindings) {
-      const promptBindings = groupedBindings.get(binding.promptId) ?? []
-      promptBindings.push(binding)
-      groupedBindings.set(binding.promptId, promptBindings)
-    }
-    return groupedBindings
-  }, [bindings])
-  const hasRestrictedPrompts = prompts.some((prompt) => prompt.visibility === 'restricted')
-  const {
-    data: assistantData,
-    error: assistantsError,
-    isLoading: isLoadingAssistants,
-    refetch: refetchAssistants
-  } = assistantAdapter.useList({ enabled: hasRestrictedPrompts })
-  const {
-    data: agentData,
-    error: agentsError,
-    isLoading: isLoadingAgents,
-    refetch: refetchAgents
-  } = agentAdapter.useList({ enabled: hasRestrictedPrompts })
-  const targetOptions = useMemo<PromptTargetOption[]>(
-    () => [
-      ...assistantData.map((assistant) => ({
-        value: `assistant:${assistant.id}`,
-        label: assistant.name,
-        group: t('common.assistant_other'),
-        target: { type: 'assistant' as const, id: assistant.id },
-        icon: <EmojiIcon emoji={assistant.emoji || '💬'} size={24} />
-      })),
-      ...agentData.map((agent) => ({
-        value: `agent:${agent.id}`,
-        label: agent.name,
-        group: t('common.agent_other'),
-        target: { type: 'agent' as const, id: agent.id },
-        icon: <EmojiIcon emoji={getAgentAvatarFromConfiguration(agent.configuration)} size={24} />
-      }))
-    ],
-    [agentData, assistantData, t]
-  )
   const normalizedSearch = search.trim().toLowerCase()
   const visiblePrompts = useMemo(() => {
     if (!normalizedSearch) return prompts
@@ -125,64 +63,19 @@ export function PromptSettings() {
 
   const promptDialogPrompt = promptDialog?.prompt ?? null
   const activePrompt = promptDialogPrompt ?? deleteTarget
-  const bindingQueryTarget =
-    deleteTarget ?? (promptDialogPrompt?.visibility === 'restricted' ? promptDialogPrompt : null)
-  const {
-    data: activeBindings,
-    isLoading: isLoadingBindings,
-    refetch: refetchActiveBindings
-  } = useQuery('/prompts/:id/bindings', {
-    enabled: Boolean(bindingQueryTarget),
-    params: { id: bindingQueryTarget?.id ?? '' },
-    swrOptions: PROMPT_BINDINGS_SWR_OPTIONS
-  })
-  const activeBindingCount = activeBindings?.length
   const { createPrompt } = usePromptMutations()
   const { updatePrompt, deletePrompt } = usePromptMutationsById(activePrompt?.id ?? '')
   const { applyReorderedList, isPending: isReordering } = useReorder('/prompts')
   useDataChange('/prompts', () => void refetch())
-  useDataChange('/prompt-bindings', () => void refetchAllBindings())
-  useDataChange(['/assistants', '/agents'], () => {
-    refetchAssistants()
-    refetchAgents()
-  })
-  useDataChange('/prompts/:id/bindings', () => {
-    if (deleteTarget) void refetchActiveBindings()
-  })
 
   const handleSavePrompt = useCallback(
     async (payload: PromptFormValue) => {
       setSavingPrompt(true)
       try {
-        if (promptDialogPrompt) {
-          if (promptDialogPrompt.visibility === 'restricted' && payload.visibility === 'global') {
-            const refreshedBindings = await refetchActiveBindings()
-            if (!Array.isArray(refreshedBindings)) throw new Error('Unable to load prompt bindings')
-            if (refreshedBindings.length > 0) {
-              setPendingVisibilityChange({ payload, bindings: refreshedBindings })
-              return
-            }
-            await updatePrompt({ ...payload, expectedBindings: refreshedBindings })
-          } else {
-            await updatePrompt(payload)
-          }
-        } else {
-          await createPrompt(payload)
-        }
+        if (promptDialogPrompt) await updatePrompt(payload)
+        else await createPrompt(payload)
         setPromptDialog(null)
       } catch (err) {
-        if (
-          err instanceof DataApiError &&
-          err.code === ErrorCode.CONCURRENT_MODIFICATION &&
-          promptDialogPrompt?.visibility === 'restricted' &&
-          payload.visibility === 'global'
-        ) {
-          const refreshedBindings = await refetchActiveBindings()
-          if (Array.isArray(refreshedBindings)) {
-            setPendingVisibilityChange({ payload, bindings: refreshedBindings })
-            return
-          }
-        }
         toast.error(
           formatErrorMessageWithPrefix(
             err,
@@ -194,33 +87,8 @@ export function PromptSettings() {
         setSavingPrompt(false)
       }
     },
-    [createPrompt, promptDialogPrompt, refetchActiveBindings, t, updatePrompt]
+    [createPrompt, promptDialogPrompt, t, updatePrompt]
   )
-
-  const handleConfirmVisibilityChange = useCallback(async () => {
-    if (!pendingVisibilityChange) return
-
-    setSavingPrompt(true)
-    try {
-      await updatePrompt({
-        ...pendingVisibilityChange.payload,
-        expectedBindings: pendingVisibilityChange.bindings
-      })
-      setPendingVisibilityChange(null)
-      setPromptDialog(null)
-    } catch (err) {
-      if (err instanceof DataApiError && err.code === ErrorCode.CONCURRENT_MODIFICATION) {
-        const refreshedBindings = await refetchActiveBindings()
-        if (Array.isArray(refreshedBindings)) {
-          setPendingVisibilityChange((current) => (current ? { ...current, bindings: refreshedBindings } : current))
-        }
-      }
-      toast.error(formatErrorMessageWithPrefix(err, t('settings.prompts.errors.updateFailed')))
-      throw err
-    } finally {
-      setSavingPrompt(false)
-    }
-  }, [pendingVisibilityChange, refetchActiveBindings, t, updatePrompt])
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return
@@ -243,11 +111,6 @@ export function PromptSettings() {
     },
     [t]
   )
-  const handleRetryBindingData = useCallback(() => {
-    void refetchAllBindings()
-    refetchAssistants()
-    refetchAgents()
-  }, [refetchAgents, refetchAllBindings, refetchAssistants])
 
   return (
     <SettingsContentBody className="min-h-0 flex-1 overflow-hidden" innerClassName="flex min-h-0 flex-1 flex-col">
@@ -323,16 +186,9 @@ export function PromptSettings() {
                   <div>
                     <PromptRow
                       prompt={prompt}
-                      bindings={bindingsByPrompt.get(prompt.id) ?? []}
-                      bindingsError={bindingsError}
                       dragHandleProps={state.dragHandleProps}
-                      isLoadingBindings={isLoadingAllBindings}
-                      isLoadingTargets={isLoadingAssistants || isLoadingAgents}
                       onEdit={() => setPromptDialog({ prompt })}
                       onDelete={() => setDeleteTarget(prompt)}
-                      onRetry={handleRetryBindingData}
-                      targets={targetOptions}
-                      targetsError={assistantsError ?? agentsError}
                     />
                     <SettingDivider className={settingsFlatDividerClassName} />
                   </div>
@@ -354,38 +210,12 @@ export function PromptSettings() {
       />
 
       <ConfirmDialog
-        open={pendingVisibilityChange !== null}
-        onOpenChange={(open) => {
-          if (!open && !savingPrompt) setPendingVisibilityChange(null)
-        }}
-        title={t('settings.prompts.visibility.makeGlobalConfirmTitle')}
-        description={t('settings.prompts.visibility.makeGlobalConfirmDescription', {
-          count: pendingVisibilityChange?.bindings.length ?? 0
-        })}
-        confirmText={t('common.confirm')}
-        cancelText={t('common.cancel')}
-        destructive
-        confirmLoading={savingPrompt}
-        onConfirm={handleConfirmVisibilityChange}
-      />
-
-      <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {
           if (!open && !deletingPrompt) setDeleteTarget(null)
         }}
         title={t('settings.prompts.delete')}
-        description={
-          deleteTarget?.visibility === 'restricted'
-            ? isLoadingBindings || activeBindingCount === undefined
-              ? t('settings.prompts.deleteRestrictedConfirm')
-              : activeBindingCount > 0
-                ? t('settings.prompts.deleteSharedConfirm', { count: activeBindingCount })
-                : t('settings.prompts.deleteConfirm')
-            : deleteTarget?.visibility === 'global'
-              ? t('settings.prompts.deleteGlobalConfirm')
-              : t('settings.prompts.deleteConfirm')
-        }
+        description={t('settings.prompts.deleteConfirm')}
         confirmText={t('common.delete')}
         cancelText={t('common.cancel')}
         destructive
@@ -419,29 +249,15 @@ function PromptListSkeleton() {
 }
 
 function PromptRow({
-  bindings,
-  bindingsError,
   dragHandleProps,
-  isLoadingBindings,
-  isLoadingTargets,
   onDelete,
   onEdit,
-  onRetry,
-  prompt,
-  targets,
-  targetsError
+  prompt
 }: {
-  bindings: PromptBindingRelation[]
-  bindingsError?: Error
   dragHandleProps?: SortableDragHandleProps
-  isLoadingBindings: boolean
-  isLoadingTargets: boolean
   onDelete: () => void
   onEdit: () => void
-  onRetry: () => void
   prompt: Prompt
-  targets: PromptTargetOption[]
-  targetsError?: Error
 }) {
   const { t } = useTranslation()
   const summary = getPromptSummary(prompt)
@@ -458,11 +274,6 @@ function PromptRow({
           <span className="mt-0.5 block truncate text-xs leading-5 text-muted-foreground">{summary}</span>
         </span>
       </Button>
-      {prompt.visibility === 'global' ? (
-        <Badge variant="secondary" className="border-0 font-normal text-muted-foreground">
-          {t('settings.prompts.visibility.global.badge')}
-        </Badge>
-      ) : null}
       <Button
         ref={dragHandleProps?.ref}
         type="button"
@@ -473,18 +284,6 @@ function PromptRow({
         className="size-8 cursor-grab text-muted-foreground active:cursor-grabbing">
         <GripVertical className="size-3.5" />
       </Button>
-      {prompt.visibility === 'restricted' ? (
-        <PromptTargetPopover
-          bindings={bindings}
-          bindingsError={bindingsError}
-          isLoadingBindings={isLoadingBindings}
-          isLoadingTargets={isLoadingTargets}
-          onRetry={onRetry}
-          prompt={prompt}
-          targets={targets}
-          targetsError={targetsError}
-        />
-      ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
