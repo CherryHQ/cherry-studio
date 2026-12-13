@@ -70,7 +70,7 @@ type TaskDetail = TaskSummary & {
 
 Internal field renames are absorbed by the mapper; public names do not change. New internal enum members must force an explicit projection decision at compile time. Same-type semantic changes still require review: type checking cannot prove their compatibility.
 
-`TaskTrigger` freezes the existing cron/interval/once meanings without re-exporting the internal schema: cron has `expr`, optional `timezone` and `limit`; interval has `ms` and optional `anchor`; once has `at` in Unix milliseconds. Preserve configured defaults as omission; clients display these settings and use `nextRunAt` rather than independently scheduling. A missing cron timezone means the host scheduler's timezone, not the phone's.
+`TaskTrigger` freezes the existing cron/interval/once meanings without re-exporting the internal schema: cron has `expr`, optional `timezone` and `limit`, and a task with several cron rules projects its first rule as `expr` while `nextRunAt` covers every rule; interval has `ms` and optional `anchor`; once has `at` in Unix milliseconds. Preserve configured defaults as omission; clients display these settings and use `nextRunAt` rather than independently scheduling. A missing cron timezone means the host scheduler's timezone, not the phone's.
 
 Lists include `trigger` and `updatedAt` so clients can display the schedule and last business update without fetching every detail. `updatedAt` is the existing task timestamp, not a separate API revision or a promise that only user edits change it.
 

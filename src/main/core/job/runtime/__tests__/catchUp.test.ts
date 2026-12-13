@@ -56,7 +56,7 @@ function handlerWithoutMissed(): JobHandler {
 describe('computeCatchUpAction — cron trigger', () => {
   it('returns not-overdue when nextRun is null', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '*/5 * * * *' },
+      trigger: { kind: 'cron', exprs: ['*/5 * * * *'] },
       catchUpPolicy: { kind: 'after-startup', minutes: 5 }
     })
     const result = computeCatchUpAction(schedule, handlerWithMissed(), NOW)
@@ -66,7 +66,7 @@ describe('computeCatchUpAction — cron trigger', () => {
 
   it('returns not-overdue when nextRun is in the future', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '*/5 * * * *' },
+      trigger: { kind: 'cron', exprs: ['*/5 * * * *'] },
       catchUpPolicy: { kind: 'after-startup', minutes: 5 },
       nextRun: new Date(NOW + 60_000).toISOString()
     })
@@ -77,7 +77,7 @@ describe('computeCatchUpAction — cron trigger', () => {
 
   it('overdue + skip-missed emits missEvent but does NOT enqueue', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '*/5 * * * *' },
+      trigger: { kind: 'cron', exprs: ['*/5 * * * *'] },
       catchUpPolicy: { kind: 'skip-missed' },
       nextRun: new Date(NOW - 60_000).toISOString(),
       lastRun: new Date(NOW - 360_000).toISOString()
@@ -90,7 +90,7 @@ describe('computeCatchUpAction — cron trigger', () => {
 
   it('overdue + after-startup enqueues with the configured delay', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '*/5 * * * *' },
+      trigger: { kind: 'cron', exprs: ['*/5 * * * *'] },
       catchUpPolicy: { kind: 'after-startup', minutes: 3 },
       nextRun: new Date(NOW - 1000).toISOString()
     })
@@ -102,7 +102,7 @@ describe('computeCatchUpAction — cron trigger', () => {
 
   it('handler without onMissed yields no missEvent even when overdue', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '*/5 * * * *' },
+      trigger: { kind: 'cron', exprs: ['*/5 * * * *'] },
       catchUpPolicy: { kind: 'after-startup', minutes: 1 },
       nextRun: new Date(NOW - 1000).toISOString()
     })
@@ -185,12 +185,22 @@ describe('computeCatchUpAction — once trigger', () => {
 describe('computeCatchUpAction — missedCount', () => {
   it('counts every cron due time from the persisted nextRun through now', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '0 * * * *', timezone: 'UTC' },
+      trigger: { kind: 'cron', exprs: ['0 * * * *'], timezone: 'UTC' },
       catchUpPolicy: { kind: 'skip-missed' },
       // NOW is 22:13:20Z, so 21:00 and 22:00 were both missed.
       nextRun: '2023-11-14T21:00:00.000Z'
     })
     expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent?.missedCount).toBe(2)
+  })
+
+  it('counts the due times of every cron rule, once per moment', () => {
+    const schedule = makeSchedule({
+      trigger: { kind: 'cron', exprs: ['0 * * * *', '30 21 * * *', '0 22 * * *'], timezone: 'UTC' },
+      catchUpPolicy: { kind: 'skip-missed' },
+      // 21:00, 21:30 and 22:00 were missed; the hourly rule and the 22:00 rule share 22:00.
+      nextRun: '2023-11-14T21:00:00.000Z'
+    })
+    expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent?.missedCount).toBe(3)
   })
 
   it('counts interval due times from the persisted nextRun through now', () => {
@@ -204,7 +214,7 @@ describe('computeCatchUpAction — missedCount', () => {
 
   it('stops counting at the cap', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '* * * * *', timezone: 'UTC' },
+      trigger: { kind: 'cron', exprs: ['* * * * *'], timezone: 'UTC' },
       catchUpPolicy: { kind: 'skip-missed' },
       nextRun: new Date(NOW - 30 * 24 * 60 * 60_000).toISOString()
     })

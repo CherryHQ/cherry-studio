@@ -1,10 +1,17 @@
 import { desc, sql } from 'drizzle-orm'
 import { check, foreignKey, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
-import type { CatchUpPolicy, Trigger } from '@shared/data/api/schemas/jobs'
+import type { CatchUpPolicy, CronTrigger, Trigger } from '@shared/data/api/schemas/jobs'
 import type { JobError } from '@shared/data/api/schemas/jobs'
 
 import { createUpdateTimestamps, uuidPrimaryKey, uuidPrimaryKeyOrdered } from './_columnHelpers'
+
+/**
+ * Trigger JSON as stored. Every write stores a `Trigger`; a cron row written
+ * before rule lists holds one `expr`, which JobScheduleService reads as a
+ * one-item `exprs`.
+ */
+export type StoredTrigger = Trigger | (Omit<CronTrigger, 'exprs'> & { expr: string })
 
 /**
  * Persistent schedule registry for recurring/once jobs.
@@ -27,7 +34,7 @@ export const jobScheduleTable = sqliteTable(
     id: uuidPrimaryKey(),
     type: text().notNull(),
     name: text().notNull().default(''),
-    trigger: text({ mode: 'json' }).$type<Trigger>().notNull(),
+    trigger: text({ mode: 'json' }).$type<StoredTrigger>().notNull(),
     jobInputTemplate: text({ mode: 'json' }).$type<unknown>().notNull(),
     enabled: integer({ mode: 'boolean' }).notNull().default(true),
     nextRun: integer(),

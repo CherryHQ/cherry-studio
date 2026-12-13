@@ -18,7 +18,7 @@ import {
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { NOTIFICATION_RETENTION_MS, notificationRecordService } from '@data/services/NotificationRecordService'
-import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
+import type { JobSnapshot, Trigger } from '@shared/data/api/schemas/jobs'
 
 describe('AgentTaskRunService', () => {
   const dbh = setupTestDatabase()
@@ -895,10 +895,11 @@ describe('AgentTaskRunService', () => {
   })
 
   // Catches a long offline stretch, noticed inside the window, counting fires that were due before it.
-  it.each([
-    ['interval', { kind: 'interval', ms: 24 * 60 * 60_000 }],
-    ['cron', { kind: 'cron', expr: '0 9 * * *', timezone: 'UTC' }]
-  ] as const)('counts only the missed %s fires that fall in the window', (_kind, trigger) => {
+  it.each<[string, Trigger, number]>([
+    ['interval', { kind: 'interval', ms: 24 * 60 * 60_000 }, 7],
+    ['cron', { kind: 'cron', exprs: ['0 9 * * *'], timezone: 'UTC' }, 7],
+    ['multi-rule cron', { kind: 'cron', exprs: ['0 9 * * *', '0 18 * * *'], timezone: 'UTC' }, 14]
+  ])('counts only the missed %s fires that fall in the window', (_kind, trigger, expected) => {
     const taskId = jobScheduleService.create({
       type: 'agent.task',
       name: 'daily',
@@ -920,7 +921,7 @@ describe('AgentTaskRunService', () => {
       })
       .run()
 
-    expect(agentTaskRunService.countOutcomesSince(taskId, since).missed).toBe(7)
+    expect(agentTaskRunService.countOutcomesSince(taskId, since).missed).toBe(expected)
   })
 
   it('reports clearsAt only for runs whose sessions are retained rather than released immediately', () => {

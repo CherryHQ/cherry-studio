@@ -2,7 +2,7 @@ import { Cron } from 'croner'
 
 import { loggerService } from '@logger'
 import { BaseService, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import type { TimeTrigger } from '@shared/data/api/schemas/jobs'
+import type { CronTrigger, TimeTrigger } from '@shared/data/api/schemas/jobs'
 
 const logger = loggerService.withContext('SchedulerService')
 
@@ -13,7 +13,27 @@ const logger = loggerService.withContext('SchedulerService')
  */
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1
 
+/**
+ * Longest single wait of a cron timer before it re-reads the wall clock, as
+ * Croner does. Timers measure elapsed time on a clock that can stop while the
+ * machine sleeps, so one long wait would fire hours late after a wake.
+ */
+const CRON_RECHECK_MS = 30_000
+
 export type ScheduleCallback = () => void | Promise<void>
+
+interface CronEntry {
+  /** One timer-less Croner instance per expression, used only to compute dates. */
+  rules: Cron[]
+  callback: ScheduleCallback
+  handle: ReturnType<typeof setTimeout> | undefined
+  /** Due time the pending timer waits for. */
+  dueAt: number
+  runsLeft: number
+  paused: boolean
+  /** Callbacks in flight, natural or manual. */
+  running: number
+}
 
 interface TimeoutEntry {
   handle: ReturnType<typeof setTimeout>
@@ -33,9 +53,13 @@ interface TimeoutEntry {
  * tree on when to use this vs `BaseService.registerInterval` vs raw setInterval.
  *
  * Internals:
- *   - `cron` Triggers are backed by croner instances (pause/resume, timezone
- *     via Intl API, .trigger() for manual fire, `protect: true` blocks
- *     overlapping fires when async callbacks run long).
+ *   - `cron` Triggers run on one chained setTimeout per schedule. Each
+ *     expression gets a timer-less Croner instance that only computes dates
+ *     (timezone via Intl API); the schedule is due at the earliest of them,
+ *     so rules due at the same moment fire once. A due time reached while
+ *     paused or while a previous fire still runs is skipped, and a timer that
+ *     wakes late fires once however many due times it passed. `limit` counts
+ *     fires across all rules.
  *   - `once` Triggers use a single setTimeout that self-removes from the map
  *     before invoking the callback (re-entrant-safe).
  *   - `interval` Triggers use a chained setTimeout — handles slow callbacks
@@ -47,7 +71,7 @@ interface TimeoutEntry {
 @Injectable('SchedulerService')
 @ServicePhase(Phase.WhenReady)
 export class SchedulerService extends BaseService {
-  private cronJobs = new Map<string, Cron>()
+  private cronJobs = new Map<string, CronEntry>()
   private intervalHandles = new Map<string, TimeoutEntry>()
 
   protected override onInit(): void {
@@ -64,11 +88,12 @@ export class SchedulerService extends BaseService {
 
   /**
    * Validate a trigger's scheduling semantics — nothing is
-   * registered and no timer is created. Cron expressions and IANA timezones go
-   * through the same Croner construction path as `scheduleCron` (constructed
-   * without a callback, so nothing is scheduled; `nextRun()` forces the
-   * timezone conversion Croner otherwise defers; `.stop()` is defensive),
-   * surfacing parser errors and rejecting a cron without a future run. Delays
+   * registered and no timer is created. Each cron expression and the IANA
+   * timezone go through the same Croner construction path as `scheduleCron`
+   * (constructed without a callback, so nothing is scheduled; `nextRun()`
+   * forces the timezone conversion Croner otherwise defers; `.stop()` is
+   * defensive), surfacing parser errors and rejecting an empty rule list or a
+   * rule without a future run. Delays
    * beyond the setTimeout limit are rejected — Node would fire the timer
    * immediately, turning a chained interval into a hot loop and a far-future
    * once into an early fire. The once bound only needs to hold at validation
@@ -76,17 +101,24 @@ export class SchedulerService extends BaseService {
    * stays under the limit too.
    *
    * @param trigger - Trigger config to validate
-   * @throws The raw Croner / Intl parse error for an invalid cron expression
-   *   or unknown timezone; `RangeError` for a cron without a future run or an
-   *   out-of-range interval / once
+   * @throws `Error` naming the rule, wrapping the Croner / Intl parse error,
+   *   for an invalid cron expression or unknown timezone; `RangeError` for an
+   *   empty rule list, a rule without a future run, or an out-of-range
+   *   interval / once
    */
   validateTrigger(trigger: TimeTrigger): void {
     if (trigger.kind === 'cron') {
-      const probe = new Cron(trigger.expr, { timezone: trigger.timezone, maxRuns: trigger.limit })
-      try {
-        if (probe.nextRun() === null) throw new RangeError('Cron expression has no future occurrence')
-      } finally {
-        probe.stop()
+      if (trigger.exprs.length === 0) throw new RangeError('Cron trigger has no expression')
+      for (const expr of trigger.exprs) {
+        let nextRun: Date | null
+        try {
+          const probe = new Cron(expr, { timezone: trigger.timezone })
+          nextRun = probe.nextRun()
+          probe.stop()
+        } catch (err) {
+          throw new Error(`Cron expression "${expr}": ${(err as Error).message}`, { cause: err })
+        }
+        if (nextRun === null) throw new RangeError(`Cron expression "${expr}" has no future occurrence`)
       }
       return
     }
@@ -105,7 +137,7 @@ export class SchedulerService extends BaseService {
    *
    * @param id - Unique identifier for this schedule; reused for `pause` / `resume` / `unregister` / `triggerNow`
    * @param trigger - Cron expression, repeating interval, or one-shot delay
-   * @param callback - Function invoked on each fire; async callbacks are awaited (cron uses `protect: true` to block overlap)
+   * @param callback - Function invoked on each fire; async callbacks are awaited (a cron skips due times reached while one runs)
    * @returns Disposable that unregisters when disposed; the service also auto-cleans on `onStop`
    */
   registerSchedule(id: string, trigger: TimeTrigger, callback: ScheduleCallback): Disposable {
@@ -133,7 +165,7 @@ export class SchedulerService extends BaseService {
   pause(id: string): void {
     const cron = this.cronJobs.get(id)
     if (cron) {
-      cron.pause()
+      cron.paused = true
       logger.debug('Paused cron', { id })
       return
     }
@@ -155,7 +187,7 @@ export class SchedulerService extends BaseService {
   resume(id: string): void {
     const cron = this.cronJobs.get(id)
     if (cron) {
-      cron.resume()
+      cron.paused = false
       logger.debug('Resumed cron', { id })
       return
     }
@@ -176,7 +208,7 @@ export class SchedulerService extends BaseService {
   unregister(id: string): void {
     const cron = this.cronJobs.get(id)
     if (cron) {
-      cron.stop()
+      clearTimeout(cron.handle)
       this.cronJobs.delete(id)
       logger.debug('Unregistered cron', { id })
       return
@@ -191,9 +223,9 @@ export class SchedulerService extends BaseService {
 
   /**
    * Fire a cron schedule immediately as an extra one-shot — does not affect
-   * the natural fire calendar. Awaits croner's `.trigger()` so the caller
-   * observes the callback completing. Not supported for `interval` / `once`
-   * schedules (they have no croner backing).
+   * the natural fire calendar. Runs even while the schedule is paused or its
+   * `limit` is spent, does not count toward `limit`, and resolves when the
+   * callback completes. Not supported for `interval` / `once` schedules.
    *
    * @param id - Schedule identifier passed to `registerSchedule`
    * @returns `true` if a cron schedule was triggered; `false` if `id` is unknown or not a cron
@@ -204,7 +236,7 @@ export class SchedulerService extends BaseService {
       logger.warn('triggerNow only supported for cron schedules', { id })
       return false
     }
-    await cron.trigger()
+    await this.runCron(id, cron)
     return true
   }
 
@@ -212,14 +244,15 @@ export class SchedulerService extends BaseService {
    * Next automatic fire time for any registered schedule. A chained interval
    * installs its next timeout after the callback settles; while the callback
    * is running, this reports the due time it would receive if it settled at
-   * the query instant.
+   * the query instant. A cron reports the earliest next run across its rules,
+   * also while paused, and `null` once its `limit` is spent.
    *
    * @param id - Schedule identifier passed to `registerSchedule`
    * @returns The next fire `Date`, or `null` for an unknown or consumed id
    */
   getNextRun(id: string): Date | null {
     const cron = this.cronJobs.get(id)
-    if (cron) return cron.nextRun() ?? null
+    if (cron) return this.nextCronRun(cron)
     const timeout = this.intervalHandles.get(id)
     if (timeout) {
       const nextRunAt = timeout.kind === 'interval' && timeout.running ? Date.now() + timeout.ms : timeout.nextRunAt
@@ -238,18 +271,62 @@ export class SchedulerService extends BaseService {
 
   // ---------------- Private ----------------
 
-  private scheduleCron(id: string, trigger: Extract<TimeTrigger, { kind: 'cron' }>, callback: ScheduleCallback): void {
-    const job = new Cron(
-      trigger.expr,
-      {
-        protect: true,
-        maxRuns: trigger.limit,
-        timezone: trigger.timezone,
-        catch: (err) => logger.error('cron callback error', { id, error: err })
-      },
-      callback
-    )
-    this.cronJobs.set(id, job)
+  private scheduleCron(id: string, trigger: CronTrigger, callback: ScheduleCallback): void {
+    const entry: CronEntry = {
+      rules: trigger.exprs.map((expr) => new Cron(expr, { timezone: trigger.timezone })),
+      callback,
+      handle: undefined,
+      dueAt: 0,
+      runsLeft: trigger.limit ?? Infinity,
+      paused: false,
+      running: 0
+    }
+    this.cronJobs.set(id, entry)
+    this.armCron(id, entry)
+  }
+
+  private nextCronRun(entry: CronEntry): Date | null {
+    if (entry.runsLeft <= 0) return null
+    let next: Date | null = null
+    for (const rule of entry.rules) {
+      const candidate = rule.nextRun()
+      if (candidate && (!next || candidate < next)) next = candidate
+    }
+    return next
+  }
+
+  /** Arm the timer for the next due time after now; no timer once none is left. */
+  private armCron(id: string, entry: CronEntry): void {
+    const next = this.nextCronRun(entry)
+    entry.handle = undefined
+    if (!next) return
+    entry.dueAt = next.getTime()
+    const delay = Math.min(Math.max(0, entry.dueAt - Date.now()), CRON_RECHECK_MS)
+    entry.handle = setTimeout(() => this.checkCron(id, entry), delay)
+    entry.handle.unref?.()
+  }
+
+  private checkCron(id: string, entry: CronEntry): void {
+    // unregister() clears the timer, but a replaced entry must never fire.
+    if (this.cronJobs.get(id) !== entry) return
+    const due = Date.now() >= entry.dueAt
+    if (due && !entry.paused && entry.running === 0) {
+      entry.runsLeft--
+      void this.runCron(id, entry)
+    }
+    // Re-arming from now skips the due times this timer passed while it slept.
+    if (this.cronJobs.get(id) === entry) this.armCron(id, entry)
+  }
+
+  private async runCron(id: string, entry: CronEntry): Promise<void> {
+    entry.running++
+    try {
+      await entry.callback()
+    } catch (err) {
+      logger.error('cron callback error', { id, error: err })
+    } finally {
+      entry.running--
+    }
   }
 
   private scheduleOnce(id: string, atMs: number, callback: ScheduleCallback): void {
@@ -296,8 +373,8 @@ export class SchedulerService extends BaseService {
   }
 
   private clearAll(): void {
-    for (const [id, job] of this.cronJobs) {
-      job.stop()
+    for (const [id, entry] of this.cronJobs) {
+      clearTimeout(entry.handle)
       logger.debug('Stopped cron on shutdown', { id })
     }
     this.cronJobs.clear()

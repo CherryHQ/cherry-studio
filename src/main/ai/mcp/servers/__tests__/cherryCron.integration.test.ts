@@ -328,7 +328,7 @@ describe('cron tool persisted task contract', () => {
   })
 
   it.each([
-    { cron: '0 9 * * 1-5', trigger: { kind: 'cron', expr: '0 9 * * 1-5' } },
+    { cron: '0 9 * * 1-5', trigger: { kind: 'cron', exprs: ['0 9 * * 1-5'] } },
     { every: '1h30m', trigger: { kind: 'interval', ms: 5_400_000 } },
     { at: new Date(FUTURE_TIME).toISOString(), trigger: { kind: 'once', at: FUTURE_TIME } }
   ])('updates a schedule using $trigger.kind', async ({ trigger, ...schedule }) => {
@@ -344,6 +344,24 @@ describe('cron tool persisted task contract', () => {
     })
     expect(result.isError, resultText(result)).not.toBe(true)
     expect(agentTaskService.getTask(AGENT_ID, task.id)).toMatchObject({ name: 'renamed', trigger, timeoutMinutes: 20 })
+  })
+
+  it('keeps several cron expressions on one task, lists them, and replaces them as a list', async () => {
+    const tools = await createTools()
+    const added = await tools.call('cron', {
+      action: 'add',
+      name: 'twice-daily',
+      message: 'Run report',
+      cron: ['0 9 * * *', '30 18 * * *']
+    })
+    expect(added.isError, resultText(added)).not.toBe(true)
+    const [task] = agentTaskService.listTasks(AGENT_ID).tasks.filter(({ name }) => name === 'twice-daily')
+    expect(task.trigger).toEqual({ kind: 'cron', exprs: ['0 9 * * *', '30 18 * * *'] })
+    expect(resultText(await tools.call('cron', { action: 'list' }))).toContain('30 18 * * *')
+
+    const updated = await tools.call('cron', { action: 'update', id: task.id, cron: ['0 10 * * *'] })
+    expect(updated.isError, resultText(updated)).not.toBe(true)
+    expect(agentTaskService.getTask(AGENT_ID, task.id)?.trigger).toEqual({ kind: 'cron', exprs: ['0 10 * * *'] })
   })
 
   it('clears notification subscriptions only when an empty array is supplied', async () => {
@@ -462,6 +480,9 @@ describe('cron tool persisted task contract', () => {
     { id: undefined, message: 'Changed' },
     { id: 'missing-task', message: 'Changed' },
     { cron: '* * * * *', every: '1h' },
+    { cron: [] },
+    { cron: ['0 9 * * *', '0 9 * * *'] },
+    { cron: ['0 9 * * *', '0 0 31 2 *'] },
     { at: 'invalid-date' },
     { reuse_session: 'false' },
     { message: '' },

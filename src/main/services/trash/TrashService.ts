@@ -48,7 +48,7 @@ export class TrashService extends BaseService {
     if (!jobManager.getJobSchedule('trash.purge')) {
       jobManager.registerJobSchedule({
         type: 'trash.purge',
-        trigger: { kind: 'cron', expr: '0 3 * * *' },
+        trigger: { kind: 'cron', exprs: ['0 3 * * *'] },
         jobInputTemplate: {},
         // Missed fires (app closed at 03:00) run shortly after next startup.
         catchUpPolicy: { kind: 'after-startup', minutes: 3 }

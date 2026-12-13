@@ -50,7 +50,7 @@ const task = (id: string, agentId: string, name: string, enabled = true): Schedu
     agentId,
     name,
     prompt: name,
-    trigger: { kind: 'cron', expr: '30 9 * * 1-5' },
+    trigger: { kind: 'cron', exprs: ['30 9 * * 1-5'] },
     enabled,
     status: enabled ? 'active' : 'paused'
   }) as unknown as ScheduledTaskEntity

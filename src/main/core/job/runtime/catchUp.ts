@@ -1,7 +1,7 @@
 import { Cron } from 'croner'
 
 import { loggerService } from '@logger'
-import type { JobScheduleSnapshot, Trigger } from '@shared/data/api/schemas/jobs'
+import type { CronTrigger, JobScheduleSnapshot, Trigger } from '@shared/data/api/schemas/jobs'
 
 import type { JobHandler, JobMissEvent } from '../types'
 
@@ -87,23 +87,11 @@ function countMissedFires(schedule: JobScheduleSnapshot, lastRunMs: number | nul
     return Math.min(MAX_COUNTED_MISSED_FIRES, Math.floor((nowMs - firstDueMs) / trigger.ms) + 1)
   }
   if (trigger.kind !== 'cron' || nextRunMs === null) return 1
-  let cron: Cron | null = null
   try {
-    cron = new Cron(trigger.expr, { timezone: trigger.timezone })
-    let count = 1
-    let cursor = new Date(nextRunMs)
-    while (count < MAX_COUNTED_MISSED_FIRES) {
-      const next = cron.nextRun(cursor)
-      if (!next || next.getTime() > nowMs) break
-      count++
-      cursor = next
-    }
-    return count
+    return 1 + countCronFires(trigger, new Date(nextRunMs), nowMs, MAX_COUNTED_MISSED_FIRES - 1)
   } catch (err) {
     logger.warn('Catch-up: could not count missed cron fires', { scheduleId: schedule.id, err: (err as Error).message })
     return 1
-  } finally {
-    cron?.stop()
   }
 }
 
@@ -116,23 +104,38 @@ export function countFiresBetween(trigger: Trigger, fromMs: number, toMs: number
   if (trigger.kind === 'interval') return Math.min(limit, Math.floor((toMs - fromMs) / trigger.ms) + 1)
   if (trigger.kind === 'once') return trigger.at >= fromMs && trigger.at <= toMs ? Math.min(limit, 1) : 0
   if (trigger.kind === 'external') return 0
-  let cron: Cron | null = null
   try {
-    cron = new Cron(trigger.expr, { timezone: trigger.timezone })
+    return countCronFires(trigger, new Date(fromMs - 1), toMs, limit)
+  } catch (err) {
+    logger.warn('Could not count cron fires', { exprs: trigger.exprs, err: (err as Error).message })
+    return limit
+  }
+}
+
+/**
+ * How many due times a cron trigger has after `after` and through `toMs`, at most `limit`.
+ * Rules due at the same moment count once, as the scheduler fires them once.
+ *
+ * @throws The Croner parse error for an invalid expression or timezone
+ */
+function countCronFires(trigger: CronTrigger, after: Date, toMs: number, limit: number): number {
+  const rules = trigger.exprs.map((expr) => new Cron(expr, { timezone: trigger.timezone }))
+  try {
     let count = 0
-    let cursor = new Date(fromMs - 1)
+    let cursor = after
     while (count < limit) {
-      const next = cron.nextRun(cursor)
+      let next: Date | null = null
+      for (const rule of rules) {
+        const candidate = rule.nextRun(cursor)
+        if (candidate && (!next || candidate < next)) next = candidate
+      }
       if (!next || next.getTime() > toMs) break
       count++
       cursor = next
     }
     return count
-  } catch (err) {
-    logger.warn('Could not count cron fires', { expr: trigger.expr, err: (err as Error).message })
-    return limit
   } finally {
-    cron?.stop()
+    for (const rule of rules) rule.stop()
   }
 }
 
