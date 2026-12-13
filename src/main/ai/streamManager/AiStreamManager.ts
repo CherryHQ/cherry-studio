@@ -376,11 +376,12 @@ function withCompactionAnchors(message: CherryUIMessage, exec: StreamExecution):
 function ensureTerminalFinalMessage(exec: StreamExecution): CherryUIMessage {
   if (exec.finalMessage) return withCompactionAnchors(exec.finalMessage, exec)
 
-  const finalMessage = {
+  // A continuation that fails before its first chunk keeps the message it resumed.
+  const finalMessage: CherryUIMessage = exec.resumedMessage ?? {
     id: exec.anchorMessageId ?? randomUUID(),
     role: 'assistant',
     parts: []
-  } as CherryUIMessage
+  }
   exec.finalMessage = finalMessage
   return finalMessage
 }
@@ -2292,6 +2293,7 @@ export class AiStreamManager extends BaseService {
     // `loopPromise` is overwritten right after launch; initialise to a resolved sentinel
     // so the `exec` object reference is stable inside the arrow function below.
     const userTaskId = request.messages?.findLast((message) => message.role === 'user')?.id
+    const lastIncoming = request.messages?.at(-1)
     const exec: StreamExecution = {
       modelId,
       taskIds: request.taskIds ?? (userTaskId ? [userTaskId] : undefined),
@@ -2303,6 +2305,10 @@ export class AiStreamManager extends BaseService {
       anchorMessageId: request.messageId,
       nativeTurnId: request.runtime?.kind === 'agent-session' ? request.runtime.turnId : undefined,
       seedFromEmpty,
+      resumedMessage:
+        lastIncoming?.role === 'assistant' && lastIncoming.id === request.messageId && lastIncoming.parts.length > 0
+          ? (lastIncoming as CherryUIMessage)
+          : undefined,
       abortController: abortController ?? new AbortController(),
       status: 'streaming',
       buffer: [],
@@ -2605,7 +2611,7 @@ export class AiStreamManager extends BaseService {
     isTopicDone = true
   ): Promise<void> {
     const result: StreamPausedResult = {
-      finalMessage: exec.finalMessage,
+      finalMessage: exec.finalMessage ?? exec.resumedMessage,
       status: 'paused',
       reason: typeof exec.abortController.signal.reason === 'string' ? exec.abortController.signal.reason : undefined,
       userMessageId: exec.userMessageId,

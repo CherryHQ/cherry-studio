@@ -174,6 +174,8 @@ export interface StreamExecution {
   anchorMessageId?: string
   /** Renderer readers must start from an empty anchor instead of cached persisted parts. */
   seedFromEmpty?: boolean
+  /** The anchor message a tool-approval continue resumes; the terminal message until a chunk arrives. */
+  resumedMessage?: CherryUIMessage
   /** Independent abort — multi-model executions don't share. */
   abortController: AbortController
   status: 'streaming' | 'done' | 'error' | 'aborted'
