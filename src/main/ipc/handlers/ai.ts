@@ -51,18 +51,18 @@ function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
 ): T & { account?: LocalAgentAccount } {
   if (!agentId) return draft
   const saved = agentProviderService.getBinding(agentId)
-  if (
-    !saved ||
-    draft.presetId !== saved.presetId ||
-    draft.executableOverride !== saved.executableOverride ||
-    draft.args.length !== saved.args.length ||
-    draft.args.some((arg, index) => arg !== saved.args[index]) ||
-    Object.keys(draft.env).length !== Object.keys(saved.env).length ||
-    Object.entries(draft.env).some(([key, value]) => value !== saved.env[key])
-  )
-    return draft
+  if (!saved) return draft
+  // Preserve saved credentials only when the launch target is unchanged, matching
+  // AgentProviderService sameTarget (preset + executable). Ordinary args/env edits
+  // must not drop the protected key, but a target change must not leak it.
+  if (draft.presetId !== saved.presetId || draft.executableOverride !== saved.executableOverride) return draft
 
-  return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
+  const resolved = resolveLocalAgentCredentials(saved)
+  const secrets: Record<string, string> = {}
+  for (const [key, value] of Object.entries(resolved.env)) {
+    if (!(key in saved.env)) secrets[key] = value
+  }
+  return { ...draft, env: { ...secrets, ...draft.env }, account: saved.account }
 }
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
