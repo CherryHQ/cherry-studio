@@ -962,7 +962,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               const active = activeItemId === GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID
 
               return (
-                <div className="h-12 px-5 pt-2">
+                <div className="h-12 px-4 pt-2">
                   <Button
                     type="button"
                     id={getGlobalSearchOptionDomId(GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID)}
@@ -1003,9 +1003,9 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 px-5 pt-4 pb-2">
+      <div className="shrink-0 px-4 pt-4 pb-2">
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={inputRef}
             value={query}
@@ -1021,7 +1021,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               isListboxVisible && activeItemId ? getGlobalSearchOptionDomId(activeItemId) : undefined
             }
             spellCheck={false}
-            className="h-11 rounded-[22px] border-border-subtle bg-muted/20 pr-12 pl-12 text-[15px] shadow-none placeholder:text-muted-foreground"
+            className="h-10 rounded-xl border-border bg-background-subtle px-10 text-sm shadow-none placeholder:text-muted-foreground focus-visible:border-border-strong dark:bg-background-subtle"
           />
           {query && (
             <button
@@ -1033,14 +1033,14 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                 setMessagePreviewTarget(null)
                 inputRef.current?.focus({ preventScroll: true })
               }}
-              className="absolute top-1/2 right-3 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+              className="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <X className="size-4" />
             </button>
           )}
         </div>
 
         {showSearchControls && (
-          <div className="mt-3 flex h-7 items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <SegmentedControl<GlobalSearchScope>
               size="sm"
               aria-label={t('globalSearch.filters.label')}
@@ -1184,7 +1184,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       </div>
 
       {showSearchControls && (
-        <div className="flex h-10 shrink-0 items-center gap-4 border-t border-border-subtle px-5 text-xs text-muted-foreground">
+        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-subtle px-4 py-2 text-xs text-muted-foreground">
           <KbdGroup>
             <Kbd className="bg-muted text-muted-foreground shadow-none">↑↓</Kbd>
             <span>{t('globalSearch.keyboard.select')}</span>
