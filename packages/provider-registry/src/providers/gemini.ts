@@ -10,7 +10,7 @@ const webToolModels = [
   'gemini-pro-latest',
   'gemini-flash-lite-latest'
 ]
-const webSearchImageModels = ['gemini-3-pro-image', 'gemini-3-pro-image-preview']
+const webSearchImageModels = ['gemini-3-pro-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3']
 
 export default defineProvider({
   id: 'gemini',
@@ -28,6 +28,7 @@ export default defineProvider({
       id: 'web-search',
       modelScope: 'model-dependent',
       modelIdPrefixes: webToolModels,
+      modelIds: ['gemini-nano-banana-3'],
       imageModelIds: webSearchImageModels
     },
     { id: 'url-context', modelScope: 'model-dependent', modelIdPrefixes: webToolModels }

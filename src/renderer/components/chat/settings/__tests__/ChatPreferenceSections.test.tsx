@@ -121,14 +121,17 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     Switch: ({
       'aria-label': ariaLabel,
       checked,
+      disabled,
       onCheckedChange
     }: {
       'aria-label'?: string
       checked?: boolean
+      disabled?: boolean
       onCheckedChange?: (checked: boolean) => void
     }) => (
       <button
         type="button"
+        disabled={disabled}
         aria-label={ariaLabel}
         data-checked={String(Boolean(checked))}
         onClick={() => onCheckedChange?.(!checked)}
@@ -170,145 +173,155 @@ describe('ChatPreferenceSections', () => {
     expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
     await user.click(screen.getByRole('button', { name }))
     expect(mocks.setPreference).toHaveBeenLastCalledWith('chat.message.timestamp_context.enabled', false)
-  })
+    it('separates each group heading and final setting from the rest of the page', () => {
+      render(<ChatPreferenceSections />)
 
-  it('labels the auto code themes as the Cherry default while keeping the stored value', () => {
-    render(<ChatPreferenceSections />)
-
-    const autoItems = screen.getAllByText('chat.settings.code_theme.cherry_default')
-    expect(autoItems.map((item) => item.getAttribute('data-value'))).toEqual(['auto', 'auto'])
-    expect(screen.queryByText('auto')).toBeNull()
-  })
-
-  it('defaults to compact context usage and reads the saved exact format after remounting', async () => {
-    const user = userEvent.setup()
-    const view = render(<ChatPreferenceSections />)
-    const name = 'settings.messages.input.context_usage_format.label'
-
-    expect(screen.getByRole('button', { name })).toHaveAttribute('data-value', 'compact')
-    await user.click(screen.getByRole('button', { name: 'settings.messages.input.context_usage_format.exact' }))
-    expect(mocks.setPreference).toHaveBeenCalledWith('chat.input.context_usage_format', 'exact')
-
-    view.unmount()
-    render(<ChatPreferenceSections />)
-    expect(screen.getByRole('button', { name })).toHaveAttribute('data-value', 'exact')
-  })
-
-  it('hides the long paste threshold until the paste-as-file toggle is enabled', async () => {
-    const user = userEvent.setup()
-    const { rerender } = render(<ChatPreferenceSections />)
-
-    const toggle = screen.getByRole('button', { name: 'settings.messages.input.paste_long_text_as_file' })
-    expect(toggle).toHaveAttribute('data-checked', 'false')
-    expect(screen.queryByText('settings.messages.input.paste_long_text_threshold')).toBeNull()
-
-    await user.click(toggle)
-
-    expect(mocks.setPreference).toHaveBeenCalledWith('chat.input.paste_long_text_as_file', true)
-    rerender(<ChatPreferenceSections />)
-
-    expect(
-      screen.getByRole('spinbutton', {
-        name: 'settings.messages.input.paste_long_text_threshold'
-      })
-    ).toBeInTheDocument()
-  })
-
-  it('saves default user-message expansion independently from thinking auto-collapse', async () => {
-    const user = userEvent.setup()
-    const { rerender } = render(<ChatPreferenceSections />)
-    const name = 'settings.messages.user_content.default_expanded.label'
-    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'false')
-
-    await user.click(screen.getByRole('button', { name }))
-    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.user_content.default_expanded', true)
-    expect(mocks.preferenceValues['chat.message.thought.auto_collapse']).toBe(true)
-    rerender(<ChatPreferenceSections />)
-    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
-
-    await user.click(screen.getByRole('button', { name }))
-    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.user_content.default_expanded', false)
-  })
-
-  it('saves the send-scroll choice and reads it again after remounting', async () => {
-    const user = userEvent.setup()
-    const view = render(<ChatPreferenceSections />)
-    const name = 'settings.messages.scroll_to_bottom_on_send.label'
-    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
-    await user.click(screen.getByRole('button', { name }))
-    expect(mocks.setPreference).toHaveBeenLastCalledWith('chat.message.scroll_to_bottom_on_send', false)
-    view.unmount()
-    const remounted = render(<ChatPreferenceSections />)
-    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'false')
-    await user.click(screen.getByRole('button', { name }))
-    expect(mocks.setPreference).toHaveBeenLastCalledWith('chat.message.scroll_to_bottom_on_send', true)
-    remounted.unmount()
-    render(<ChatPreferenceSections />)
-    expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
-  })
-
-  it('lets the user update the long paste threshold through the real number field', async () => {
-    const user = userEvent.setup()
-    mocks.preferenceValues['chat.input.paste_long_text_as_file'] = true
-    render(<ChatPreferenceSections />)
-
-    const thresholdInput = screen.getByRole('spinbutton', {
-      name: 'settings.messages.input.paste_long_text_threshold'
+      const headings = screen.getAllByRole('heading', { level: 2 })
+      for (const heading of headings) {
+        expect(heading.nextElementSibling).toHaveAttribute('role', 'separator')
+        expect(heading.parentElement?.lastElementChild).toHaveAttribute('role', 'separator')
+      }
     })
 
-    await user.clear(thresholdInput)
-    await user.type(thresholdInput, '2400')
-    await user.tab()
+    it('labels the auto code themes as the Cherry default while keeping the stored value', () => {
+      render(<ChatPreferenceSections />)
 
-    expect(mocks.setPreference).toHaveBeenCalledWith('chat.input.paste_long_text_threshold', 2400)
-  })
+      const autoItems = screen.getAllByText('chat.settings.code_theme.cherry_default')
+      expect(autoItems.map((item) => item.getAttribute('data-value'))).toEqual(['auto', 'auto'])
+      expect(screen.queryByText('auto')).toBeNull()
+    })
 
-  it('renders wide layout mode off by default and enables it by disabling narrow mode', () => {
-    render(<ChatPreferenceSections />)
+    it('defaults to compact context usage and reads the saved exact format after remounting', async () => {
+      const user = userEvent.setup()
+      const view = render(<ChatPreferenceSections />)
+      const name = 'settings.messages.input.context_usage_format.label'
 
-    const wideModeSwitch = screen.getByRole('button', { name: 'settings.messages.wide_mode' })
+      expect(screen.getByRole('button', { name })).toHaveAttribute('data-value', 'compact')
+      await user.click(screen.getByRole('button', { name: 'settings.messages.input.context_usage_format.exact' }))
+      expect(mocks.setPreference).toHaveBeenCalledWith('chat.input.context_usage_format', 'exact')
 
-    fireEvent.click(wideModeSwitch)
+      view.unmount()
+      render(<ChatPreferenceSections />)
+      expect(screen.getByRole('button', { name })).toHaveAttribute('data-value', 'exact')
+    })
 
-    expect(mocks.setPreference).toHaveBeenCalledWith('chat.narrow_mode', false)
-  })
+    it('hides the long paste threshold until the paste-as-file toggle is enabled', async () => {
+      const user = userEvent.setup()
+      const { rerender } = render(<ChatPreferenceSections />)
 
-  it('shows the narrow-width drag toggle only when wide mode is off and defaults it to off', async () => {
-    const user = userEvent.setup()
-    const { rerender } = render(<ChatPreferenceSections />)
+      const toggle = screen.getByRole('button', { name: 'settings.messages.input.paste_long_text_as_file' })
+      expect(toggle).toHaveAttribute('data-checked', 'false')
+      expect(screen.queryByText('settings.messages.input.paste_long_text_threshold')).toBeNull()
 
-    const resizeSwitch = screen.getByRole('button', { name: 'settings.messages.narrow_mode_resizable.label' })
-    expect(resizeSwitch).toHaveAttribute('data-checked', 'false')
+      await user.click(toggle)
 
-    await user.click(resizeSwitch)
-    expect(mocks.setPreference).toHaveBeenCalledWith('chat.narrow_mode.resizable', true)
+      expect(mocks.setPreference).toHaveBeenCalledWith('chat.input.paste_long_text_as_file', true)
+      rerender(<ChatPreferenceSections />)
 
-    mocks.preferenceValues['chat.narrow_mode'] = false
-    rerender(<ChatPreferenceSections />)
-    expect(screen.queryByRole('button', { name: 'settings.messages.narrow_mode_resizable.label' })).toBeNull()
-  })
+      expect(
+        screen.getByRole('spinbutton', {
+          name: 'settings.messages.input.paste_long_text_threshold'
+        })
+      ).toBeInTheDocument()
+    })
 
-  it('lets the user enable intermediate assistant text from message settings', async () => {
-    const user = userEvent.setup()
-    render(<ChatPreferenceSections />)
+    it('saves default user-message expansion independently from thinking auto-collapse', async () => {
+      const user = userEvent.setup()
+      const { rerender } = render(<ChatPreferenceSections />)
+      const name = 'settings.messages.user_content.default_expanded.label'
+      expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'false')
 
-    const toggle = screen.getByRole('button', { name: 'settings.messages.keep_intermediate_text.label' })
-    expect(toggle).toHaveAttribute('data-checked', 'false')
-    await user.click(toggle)
+      await user.click(screen.getByRole('button', { name }))
+      expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.user_content.default_expanded', true)
+      expect(mocks.preferenceValues['chat.message.thought.auto_collapse']).toBe(true)
+      rerender(<ChatPreferenceSections />)
+      expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
 
-    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.keep_intermediate_text', true)
-  })
+      await user.click(screen.getByRole('button', { name }))
+      expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.user_content.default_expanded', false)
+    })
 
-  it('syncs the font-size slider draft when the preference changes externally', async () => {
-    const { rerender } = render(<ChatPreferenceSections />)
+    it('saves the send-scroll choice and reads it again after remounting', async () => {
+      const user = userEvent.setup()
+      const view = render(<ChatPreferenceSections />)
+      const name = 'settings.messages.scroll_to_bottom_on_send.label'
+      expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
+      await user.click(screen.getByRole('button', { name }))
+      expect(mocks.setPreference).toHaveBeenLastCalledWith('chat.message.scroll_to_bottom_on_send', false)
+      view.unmount()
+      const remounted = render(<ChatPreferenceSections />)
+      expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'false')
+      await user.click(screen.getByRole('button', { name }))
+      expect(mocks.setPreference).toHaveBeenLastCalledWith('chat.message.scroll_to_bottom_on_send', true)
+      remounted.unmount()
+      render(<ChatPreferenceSections />)
+      expect(screen.getByRole('button', { name })).toHaveAttribute('data-checked', 'true')
+    })
 
-    expect(screen.getByTestId('slider')).toHaveAttribute('data-value', '14')
+    it('lets the user update the long paste threshold through the real number field', async () => {
+      const user = userEvent.setup()
+      mocks.preferenceValues['chat.input.paste_long_text_as_file'] = true
+      render(<ChatPreferenceSections />)
 
-    mocks.preferenceValues['chat.message.font_size'] = 18
-    rerender(<ChatPreferenceSections />)
+      const thresholdInput = screen.getByRole('spinbutton', {
+        name: 'settings.messages.input.paste_long_text_threshold'
+      })
 
-    await waitFor(() => {
-      expect(screen.getByTestId('slider')).toHaveAttribute('data-value', '18')
+      await user.clear(thresholdInput)
+      await user.type(thresholdInput, '2400')
+      await user.tab()
+
+      expect(mocks.setPreference).toHaveBeenCalledWith('chat.input.paste_long_text_threshold', 2400)
+    })
+
+    it('renders wide layout mode off by default and enables it by disabling narrow mode', () => {
+      render(<ChatPreferenceSections />)
+
+      const wideModeSwitch = screen.getByRole('button', { name: 'settings.messages.wide_mode' })
+
+      fireEvent.click(wideModeSwitch)
+
+      expect(mocks.setPreference).toHaveBeenCalledWith('chat.narrow_mode', false)
+    })
+
+    it('keeps the narrow-width drag toggle visible but disables it in wide mode', async () => {
+      const user = userEvent.setup()
+      const { rerender } = render(<ChatPreferenceSections />)
+
+      const resizeSwitch = screen.getByRole('button', { name: 'settings.messages.narrow_mode_resizable.label' })
+      expect(resizeSwitch).toHaveAttribute('data-checked', 'false')
+
+      await user.click(resizeSwitch)
+      expect(mocks.setPreference).toHaveBeenCalledWith('chat.narrow_mode.resizable', true)
+
+      mocks.preferenceValues['chat.narrow_mode'] = false
+      rerender(<ChatPreferenceSections />)
+      expect(resizeSwitch).toBeDisabled()
+      expect(resizeSwitch).toHaveAttribute('data-checked', 'true')
+    })
+
+    it('lets the user enable intermediate assistant text from message settings', async () => {
+      const user = userEvent.setup()
+      render(<ChatPreferenceSections />)
+
+      const toggle = screen.getByRole('button', { name: 'settings.messages.keep_intermediate_text.label' })
+      expect(toggle).toHaveAttribute('data-checked', 'false')
+      await user.click(toggle)
+
+      expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.keep_intermediate_text', true)
+    })
+
+    it('syncs the font-size slider draft when the preference changes externally', async () => {
+      const { rerender } = render(<ChatPreferenceSections />)
+
+      expect(screen.getByTestId('slider')).toHaveAttribute('data-value', '14')
+
+      mocks.preferenceValues['chat.message.font_size'] = 18
+      rerender(<ChatPreferenceSections />)
+
+      await waitFor(() => {
+        expect(screen.getByTestId('slider')).toHaveAttribute('data-value', '18')
+      })
     })
   })
 })

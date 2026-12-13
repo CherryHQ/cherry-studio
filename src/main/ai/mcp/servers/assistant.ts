@@ -24,11 +24,14 @@ import {
   UpdateAgentToolInputSchema
 } from '@main/ai/agents/agentConfigToolSchemas'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
+import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
+import { readTailLines } from '@main/utils/file'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorRunTier } from '@shared/types/doctor'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import {
   DIAGNOSTIC_DESCRIPTION_MAX_BYTES,
   diagnosticDescriptionByteLength,
@@ -312,9 +315,9 @@ async function diagnose(args: z.infer<typeof DiagnoseInputSchema>, signal: Abort
     case 'doctor':
       return await diagnoseDoctor(args.tier ?? 'quick')
     case 'logs':
-      return diagnoseLogs(args.lines)
+      return await diagnoseLogs(args.lines)
     case 'errors':
-      return diagnoseErrors(args.lines)
+      return await diagnoseErrors(args.lines)
     case 'mcp_status':
       return diagnoseMcpStatus()
     case 'read_source':
@@ -444,7 +447,20 @@ async function diagnoseDoctor(tier: DoctorRunTier): Promise<CallToolResult> {
   return jsonResult(projectDoctorReport(outcome.report, 'upload'))
 }
 
-function diagnoseLogs(requestedLines?: number): CallToolResult {
+const LOG_TAIL_BYTES = 512 * 1024
+const ERROR_SCAN_TAIL_BYTES = 1024 * 1024
+
+function newestLogFilesFirst(logsDir: string): { name: string; logFile: LogFileName }[] {
+  return fs
+    .readdirSync(logsDir)
+    .flatMap((name) => {
+      const logFile = parseLogFileName(name)
+      return logFile ? [{ name, logFile }] : []
+    })
+    .sort((a, b) => compareLogFileNames(b.logFile, a.logFile))
+}
+
+async function diagnoseLogs(requestedLines?: number): Promise<CallToolResult> {
   const maxLines = 500
   const lines = Math.min(Math.max(requestedLines || 50, 1), maxLines)
 
@@ -452,31 +468,19 @@ function diagnoseLogs(requestedLines?: number): CallToolResult {
     const logsDir = application.getPath('app.logs')
     if (!fs.existsSync(logsDir)) return textResult(`Logs directory not found: ${logsDir}`, true)
 
-    // Find the most recent .log file
-    const logFiles = fs
-      .readdirSync(logsDir)
-      .filter((f) => f.endsWith('.log'))
-      .map((f) => ({
-        name: f,
-        mtime: fs.statSync(path.join(logsDir, f)).mtime.getTime()
-      }))
-      .sort((a, b) => b.mtime - a.mtime)
+    const latestLog = newestLogFilesFirst(logsDir).find(({ logFile }) => logFile.family === 'app')
+    if (!latestLog) return textResult('No log files found', true)
 
-    if (logFiles.length === 0) return textResult('No log files found', true)
-
-    const latestLog = logFiles[0]
     const logPath = path.join(logsDir, latestLog.name)
-    const content = fs.readFileSync(logPath, 'utf-8')
-    const allLines = content.split('\n')
-    const tailLines = allLines.slice(-lines).join('\n')
+    const tailLines = (await readTailLines(AbsoluteFilePathSchema.parse(logPath), LOG_TAIL_BYTES)).slice(-lines)
 
-    return textResult(`=== ${latestLog.name} (last ${lines} lines) ===\n${tailLines}`)
+    return textResult(`=== ${latestLog.name} (last ${tailLines.length} lines) ===\n${tailLines.join('\n')}`)
   } catch (error) {
     return textResult(`Failed to read logs: ${errorMessage(error)}`, true)
   }
 }
 
-function diagnoseErrors(requestedLines?: number): CallToolResult {
+async function diagnoseErrors(requestedLines?: number): Promise<CallToolResult> {
   const maxEntries = 200
   const limit = Math.min(Math.max(requestedLines || 50, 1), maxEntries)
 
@@ -484,12 +488,7 @@ function diagnoseErrors(requestedLines?: number): CallToolResult {
     const logsDir = application.getPath('app.logs')
     if (!fs.existsSync(logsDir)) return textResult('Logs directory not found', true)
 
-    const logFiles = fs
-      .readdirSync(logsDir)
-      .filter((f) => f.endsWith('.log'))
-      .map((f) => ({ name: f, mtime: fs.statSync(path.join(logsDir, f)).mtime.getTime() }))
-      .sort((a, b) => b.mtime - a.mtime)
-
+    const logFiles = newestLogFilesFirst(logsDir)
     if (logFiles.length === 0) return textResult('No log files found', true)
 
     // Scan up to 3 most recent log files for error/warn lines
@@ -498,8 +497,10 @@ function diagnoseErrors(requestedLines?: number): CallToolResult {
 
     for (const logFile of logFiles.slice(0, 3)) {
       if (errorLines.length >= limit) break
-      const content = fs.readFileSync(path.join(logsDir, logFile.name), 'utf-8')
-      const lines = content.split('\n')
+      const lines = await readTailLines(
+        AbsoluteFilePathSchema.parse(path.join(logsDir, logFile.name)),
+        ERROR_SCAN_TAIL_BYTES
+      )
       for (let i = lines.length - 1; i >= 0 && errorLines.length < limit; i--) {
         if (errorPattern.test(lines[i])) {
           errorLines.push(`[${logFile.name}] ${lines[i]}`)

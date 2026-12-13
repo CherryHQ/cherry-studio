@@ -52,6 +52,7 @@ vi.mock('../bundledGit', () => ({
 // Import AFTER mocks are registered so the module binds to mocked values.
 import { getBundledGitDir } from '../bundledGit'
 import { getPathFromEnvironment, getRawShellEnv, getShellEnv, refreshShellEnv } from '../shellEnv'
+import * as windowsPowerShell from '../windowsPowerShell'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -259,6 +260,35 @@ describe('shellEnv – Windows registry PATH', () => {
     // Present, and dead last so system git (C:\Git\cmd) and the managed tool dirs win ahead of it.
     expect(segments[segments.length - 1]).toBe(bundledGitDir)
     expect(segments.indexOf('C:\\Git\\cmd')).toBeLessThan(segments.length - 1)
+  })
+
+  it('inserts managed PowerShell dirs ahead of WindowsApps while keeping user pwsh and tail fallbacks in order', async () => {
+    const managedPwshDir = 'C:\\Users\\test\\AppData\\Roaming\\CherryStudio\\Toolchain\\powershell\\7.5.13\\x64'
+    const bundledGitDir = 'C:\\Cherry\\resources\\binaries\\win32-x64\\git\\cmd'
+    const spy = vi.spyOn(windowsPowerShell, 'getManagedPowerShellDirs').mockReturnValue([managedPwshDir])
+    vi.mocked(getBundledGitDir).mockReturnValue(bundledGitDir)
+    mockRegistryPaths({
+      system: 'C:\\UserPwsh\\bin;C:\\Windows\\System32',
+      user: 'C:\\Users\\test\\AppData\\Local\\Microsoft\\WindowsApps;C:\\After\\Tools'
+    })
+
+    try {
+      const env = await refreshShellEnv()
+      const segments = env.Path.split(';')
+      const windowsAppsIndex = segments.indexOf('C:\\Users\\test\\AppData\\Local\\Microsoft\\WindowsApps')
+      const managedPwshIndex = segments.indexOf(managedPwshDir)
+      const userPwshIndex = segments.indexOf('C:\\UserPwsh\\bin')
+      const cherryBinIndex = segments.indexOf('C:\\Users\\test\\.cherrystudio\\bin')
+      const minGitIndex = segments.indexOf(bundledGitDir)
+
+      expect(userPwshIndex).toBeGreaterThan(0)
+      expect(managedPwshIndex).toBeGreaterThan(userPwshIndex)
+      expect(managedPwshIndex).toBeLessThan(windowsAppsIndex)
+      expect(cherryBinIndex).toBeGreaterThan(segments.indexOf('C:\\After\\Tools'))
+      expect(minGitIndex).toBe(segments.length - 1)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('strips NUL bytes from captured env values so spawn accepts them', async () => {

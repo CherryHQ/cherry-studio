@@ -99,9 +99,10 @@ user. Pi and Durable provide a static command entry; Claude uses its live SDK
 catalog. Draft keywords and the input placeholder do not suggest modes.
 
 At the start of an Agent draft, type a slash-command prefix to complete its name.
-Command-name candidates display the session catalog's description, including for
-skills the active harness exposes as slash commands. The Skills picker shows
-the descriptions supplied by Cherry-managed skills.
+Command-name candidates display the session catalog's description. Candidates the
+runtime identifies as Skills use the Skill icon and insert a removable Skill token.
+The token preserves the original invocation in the submitted text. The Skills
+picker shows the descriptions supplied by Cherry-managed skills.
 A space after an exact command shows any first-argument candidates declared by
 the active runtime. Tab, Enter, or clicking a highlighted candidate fills the
 draft. Use the ordinary send action to run it. Escape closes the suggestions
@@ -178,7 +179,7 @@ keptRecentBudget = floor(trigger * 0.375)
 
 An unset `outputReservation` subtracts nothing, so `inputRoom = contextWindow`.
 Request construction resolves the requested output limit in this order: explicit call override,
-numeric custom parameter, assistant `maxTokens` when enabled, then `model.maxOutputTokens` only for
+the model’s numeric custom parameter, assistant `maxTokens` when enabled, then `model.maxOutputTokens` only for
 the Anthropic Messages endpoint. The assistant default has `enableMaxTokens = false`, so an assistant
 that never enabled it contributes no reservation. Turn-start durable compaction resolves the
 assistant and endpoint limits itself and uses the largest reservation across a multi-model send; the

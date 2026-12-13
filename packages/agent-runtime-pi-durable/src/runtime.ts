@@ -5,6 +5,8 @@ import type { Op } from '@earendil-works/chord/delta'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
+  CompactionEntry,
+  InboxDoc,
   ProviderDoc,
   ToolTask,
   createRegistry,
@@ -104,7 +106,12 @@ export interface PiDurableRuntimeOptions {
 export interface PiDurableRuntimeBehavior {
   readonly recovery?: DurableRecoveryWork
   readonly host: HostPorts
-  configureChild(child: { thread: Thread; parent: Thread; modelKey: string }): AgentChange | Promise<AgentChange>
+  configureChild(child: {
+    thread: Thread
+    parent: Thread
+    modelKey: string
+    fork: boolean
+  }): AgentChange | Promise<AgentChange>
   readonly owns?: (thread: ThreadId) => boolean
   configureRoot?(thread: ThreadId): AgentChange | Promise<AgentChange>
 }
@@ -139,7 +146,7 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     configure(change: AgentChange): Promise<void>
     /** Admit reference text once without starting a run or displaying a product message. */
     initializeContext(text: string): Promise<void>
-    compact(instructions?: string): Promise<OperationResult<{ compacted: boolean }>>
+    compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
   }
@@ -161,8 +168,8 @@ export interface PiDurableRuntime extends AgentRuntime {
   create(options: PiDurableSessionOptions): Promise<OperationResult<PiDurableThreadHandle>>
   open(ref: Thread): Promise<OperationResult<PiDurableThreadHandle>>
   resume(): Promise<OperationResult<void>>
-  /** Join all admitted native work, including background tasks, without closing the owner. */
-  settled(): Promise<void>
+  /** Join admitted native work without closing the owner. The writes mode leaves parked follow-ups queued. */
+  settled(mode?: 'writes'): Promise<void>
 }
 interface Entry {
   managedChild: boolean
@@ -269,7 +276,8 @@ export async function createPiDurableRuntime(
           await config.configureChild({
             thread: refFor(Number(child)),
             parent: refFor(Number(parent)),
-            modelKey: origin.modelKey
+            modelKey: origin.modelKey,
+            fork: origin.fork
           })
         ),
       configureRoot: config.configureRoot && (async (thread) => withBehavior(await config.configureRoot!(thread))),
@@ -942,7 +950,7 @@ export async function createPiDurableRuntime(
       entry.admission = completed.then(() => {})
       return track(completed)
     }
-    async function compact(instructions?: string): Promise<OperationResult<{ compacted: boolean }>> {
+    async function compact(instructions?: string): ReturnType<PiDurableThreadHandle['durable']['compact']> {
       if (unavailable()) return rejected('compact', 'closed')
       try {
         const task = await entry.conversation.compact(instructions, context)
@@ -952,13 +960,26 @@ export async function createPiDurableRuntime(
         if (outcome.status !== 'completed') {
           return { status: 'rejected', error: error('compact', 'native-error', outcome.error?.message) }
         }
+        let entryId = outcome.result.entryId
         if (outcome.result.submissionId) {
           const submission = await native.submission(outcome.result.submissionId, context)
           const placed = await submission?.wait(context)
           if (placed?.status !== 'done') return rejected('compact', 'summary-not-placed')
-          return { status: 'confirmed', value: { compacted: true } }
+          entryId = placed.entry
         }
-        return { status: 'confirmed', value: { compacted: outcome.result.entryId !== undefined } }
+        const stored =
+          entryId === undefined
+            ? undefined
+            : await committedStorage.entry(entry.conversation.id, entryId, context).catch(report)
+        const message = stored && CompactionEntry.is(stored.entry) ? stored.entry.model?.[0] : undefined
+        const text = message?.role === 'user' && Array.isArray(message.content) ? message.content[0] : undefined
+        const summary =
+          text?.type === 'text'
+            ? /^The conversation history before this point was compacted into the following summary:\n\n<summary>\n([\s\S]*)\n<\/summary>$/.exec(
+                text.text
+              )?.[1]
+            : undefined
+        return { status: 'confirmed', value: { compacted: entryId !== undefined, ...(summary && { summary }) } }
       } catch (cause) {
         report(cause)
         return {
@@ -969,12 +990,7 @@ export async function createPiDurableRuntime(
     }
     return {
       thread: entry.ref,
-      ...(!entry.managedChild && {
-        async compact(instructions) {
-          const result = await compact(instructions)
-          return result.status === 'confirmed' ? { status: 'confirmed', value: undefined } : result
-        }
-      }),
+      ...(!entry.managedChild && { compact }),
       async contextUsage() {
         if (unavailable()) return rejected('contextUsage', 'released')
         try {
@@ -1239,18 +1255,40 @@ export async function createPiDurableRuntime(
         return { status: 'unknown', error: error('resume', 'native-error') }
       }
     },
-    async settled() {
+    async settled(mode) {
       try {
         while (!closing) {
           const work = await native.inspect(context)
-          if (!work.tasks.length && !work.submissions.length) {
+          const tasks = work.tasks.map((task) => native.waitForTask(task.record.id, context))
+          let submissions = work.submissions
+          if (mode === 'writes') {
+            // A live task can defer queued follow-ups at its final boundary.
+            if (tasks.length || pending.size) {
+              await Promise.all([...tasks, ...pending])
+              continue
+            }
+            const parked = new Map<ConversationId, Set<SubmissionRecord['id']>>()
+            for (const { conversationId, status } of submissions) {
+              if (status !== 'queued' || parked.has(conversationId)) continue
+              const inbox = await native.snapshot(InboxDoc, conversationId, context)
+              const followups = inbox?.items.flatMap((item) => (item.mode === 'followUp' ? [item] : [])) ?? []
+              const blocked =
+                inbox?.followUpsPaused === true || (inbox?.followUpsDeferred === true && followups[0]?.editHold)
+              parked.set(conversationId, new Set(blocked ? followups.map(({ id }) => id) : []))
+            }
+            if (pending.size) continue
+            submissions = submissions.filter(
+              ({ conversationId, status, id }) => status !== 'queued' || !parked.get(conversationId)?.has(id)
+            )
+          }
+          if (!tasks.length && !submissions.length) {
             if (!pending.size) return
             await Promise.all([...pending])
             continue
           }
           await Promise.all([
-            ...work.tasks.map((task) => native.waitForTask(task.record.id, context)),
-            ...work.submissions.map(async (record) => (await native.submission(record.id, context))?.wait(context))
+            ...tasks,
+            ...submissions.map(async (record) => (await native.submission(record.id, context))?.wait(context))
           ])
         }
       } catch (cause) {

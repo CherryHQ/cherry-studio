@@ -25,7 +25,7 @@ export const agentSessionMessageTable = sqliteTable(
     modelId: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     messageSnapshot: text({ mode: 'json' }).$type<MessageSnapshot>(),
     stats: text({ mode: 'json' }).$type<MessageStats>(),
-    runtimeResumeToken: text(),
+    contextId: text().references(() => agentSessionContextTable.id),
     inputContextId: text().references(() => agentSessionContextTable.id),
     nativeInputId: text(),
     // On an input: the reply Main opened for it. Queued inputs are saved before their replies,
@@ -51,6 +51,7 @@ export const agentSessionMessageTable = sqliteTable(
     foreignKey({ columns: [t.sessionId, t.parentId], foreignColumns: [t.sessionId, t.id] }),
     check('agent_session_message_root_parent_check', sql`(${t.role} = 'root') = (${t.parentId} IS NULL)`),
     uniqueIndex('agent_session_message_native_input_uniq').on(t.inputContextId, t.nativeInputId),
+    index('agent_session_message_context_idx').on(t.contextId),
     index('agent_session_message_parent_idx').on(t.sessionId, t.parentId),
     uniqueIndex('agent_session_message_root_uniq')
       .on(t.sessionId)
@@ -66,6 +67,14 @@ export const agentSessionMessageTable = sqliteTable(
       .on(t.sessionId)
       .where(sql`${t.role} = 'assistant' AND ${t.status} = 'pending'`),
     index('agent_session_message_status_idx').on(t.status),
+    // listLocalAgentUsage must repeat these exact expressions with literal paths; json_valid skips malformed legacy rows.
+    // `->>` instead of json_extract(): drizzle-kit splits an index expression at its commas.
+    index('agent_session_message_local_turn_usage_idx')
+      .on(sql`${t.data} ->> '$.localTurnUsage.reportedAt'`)
+      .where(sql`json_valid(${t.data}) AND json_type(${t.data}, '$.localTurnUsage') = 'object'`),
+    index('agent_session_message_local_session_cost_idx')
+      .on(sql`${t.data} ->> '$.localSessionCost.reportedAt'`)
+      .where(sql`json_valid(${t.data}) AND json_type(${t.data}, '$.localSessionCost') = 'object'`),
     // Backs the model_id FK's ON DELETE SET NULL — same rationale as message_model_id_idx.
     index('agent_session_message_model_id_idx').on(t.modelId),
     index('agent_session_message_delivery_status_idx').on(t.deliveryStatus),
@@ -88,14 +97,20 @@ export const agentSessionMessageTable = sqliteTable(
   ]
 )
 
+/** Harness-internal metadata forbidden on Product Message stored JSON payloads. */
+export type ForbiddenHarnessFields = {
+  runtimeHistoryOnly?: never
+  runtimeAnchor?: never
+  nativeSessionId?: never
+  runtimeResumeToken?: never
+}
+
 export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
-  runtimeAnchor?: unknown
-  nativeSessionId?: string
   deliveryReplyAnchor?: string
   nativePlaced?: true
   locallyHandled?: boolean
   stagedFollowup?: true
-}
+} & ForbiddenHarnessFields
 
 export type AgentSessionMessageRow = typeof agentSessionMessageTable.$inferSelect
 export type InsertAgentSessionMessageRow = typeof agentSessionMessageTable.$inferInsert
@@ -120,7 +135,10 @@ export const agentSessionMessagePartTable = sqliteTable(
   (t) => [
     uniqueIndex('agent_session_message_part_message_seq_uniq').on(t.messageId, t.seq),
     index('agent_session_message_part_session_idx').on(t.sessionId),
-    uniqueIndex('agent_session_message_part_pos_uniq').on(t.sessionId, t.pos)
+    uniqueIndex('agent_session_message_part_pos_uniq').on(t.sessionId, t.pos),
+    index('agent_session_message_part_approval_requested_idx')
+      .on(t.messageId)
+      .where(sql`json_extract(${t.payload}, '$.state') = 'approval-requested'`)
   ]
 )
 

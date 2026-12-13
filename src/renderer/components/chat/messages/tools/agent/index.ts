@@ -1,5 +1,6 @@
 export { colorizeShellOutput, shellColorPalettes, TERMINAL_SURFACE_CLASS } from '../shared/terminalOutputHelpers'
-export { getAcpToolDisclosure, readAcpTool } from './AcpTool'
+export { genericCategoryIcon, getGenericToolDisclosure } from './GenericTool'
+export { getSubagentControlActionIcon, getSubagentControlActionLabelKey } from './SubagentControlTool'
 export { getAgentConfigToolKind } from './agentConfigTool'
 export { AgentExecutionTimeline } from './AgentExecutionTimeline'
 export { agentInlineResultPresentationRegistry } from './agentInlineResultPresentationRegistry'
@@ -23,7 +24,13 @@ export {
   isTaskRecord,
   normalizeTaskStatus
 } from './taskData'
-export { isValidAgentToolsType, renderTool, toolRenderers } from './toolRendererRegistry'
+export {
+  getCanonicalCoreDisplayToolName,
+  isValidAgentToolsType,
+  renderCanonicalTool,
+  renderTool,
+  toolRenderers
+} from './toolRendererRegistry'
 export { UnknownToolRenderer } from './UnknownToolRenderer'
 export { TaskListView } from './TaskTool'
 export { TerminalOutput } from './TerminalOutput'
