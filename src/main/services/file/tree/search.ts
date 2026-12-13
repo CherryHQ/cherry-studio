@@ -78,6 +78,18 @@ const EXCLUDED_DIRS = new Set([
 // Results honor the caller's maxEntries; no pre-ranking truncation so exact
 // matches beyond any enumeration window stay visible (see directory-tree and
 // fuzzy-search contracts).
+//
+// Fuzzy file search consumes ripgrep output as a stream instead of buffering
+// it: non-matching rows are discarded as they arrive, and only the first
+// matching lexical path per canonical target is scored. Nested directory
+// aliases can make `--follow` emit tens of thousands of rows for one file;
+// once alias duplicates for already-kept targets exceed this bound,
+// consumption stops (the child is killed) so a pathological workspace cannot
+// stall the main process. Distinct matches are not cut at this bound — the
+// separate, much higher distinct-match bound is only a last-resort safety
+// valve against unbounded scoring work.
+const MAX_ALIAS_DUPLICATE_FUZZY_MATCHES = 5000
+const MAX_DISTINCT_FUZZY_MATCHES = 50000
 
 // Ripgrep exit code 2 with empty stdout is ambiguous: it covers both
 // recoverable link traversal errors (dangling symlink ENOENT, ELOOP cycles)
@@ -95,12 +107,14 @@ const EXCLUDED_DIRS = new Set([
 // `: ` separator before any code/phrase check, except for ripgrep's anchored
 // `File system loop found:` cycle format whose embedded link paths may
 // contain `: ` (kept whole — the anchored prefix proves the phrase is a
-// diagnostic, not a pathname). When no trailing code is
-// present, fall back to link-specific phrases and explicitly reject
-// permission diagnostics. Unknown trailing codes also fall back to the phrase
-// check (after rejecting permission diagnostics) so platform ELOOP variants
-// beyond the known list are still tolerated when ripgrep phrases them as link
-// errors.
+// diagnostic, not a pathname). The anchored cycle format is recognized
+// before any permission-text check, because the embedded link name may itself
+// contain `Permission denied: ` (e.g. `./sub/Permission denied: retry`).
+// When no trailing code is present, fall back to link-specific phrases and
+// explicitly reject permission diagnostics. Unknown trailing codes also fall
+// back to the phrase check (after rejecting permission diagnostics) so
+// platform ELOOP variants beyond the known list are still tolerated when
+// ripgrep phrases them as link errors.
 const RECOVERABLE_LINK_ERROR_PATTERNS: RegExp[] = [
   /file system loop/i,
   /points to an ancestor/i,
@@ -153,6 +167,10 @@ function isRecoverableLinkError(stderr: string): boolean {
     if (code !== null && RECOVERABLE_OS_ERROR_CODES.has(code)) {
       return true
     }
+    // Anchored cycle diagnostics stay recoverable even when the link name
+    // embeds permission-like text; the anchored prefix proves the phrase is
+    // a diagnostic, not a pathname (see `extractDiagnostic`).
+    if (/^file system loop found\s*:/i.test(diagnostic)) return true
     if (/permission denied|access is denied/i.test(diagnostic)) return false
     return RECOVERABLE_LINK_ERROR_PATTERNS.some((pattern) => pattern.test(diagnostic))
   })
@@ -218,6 +236,90 @@ async function executeRipgrep(args: string[], rootPath: string): Promise<Ripgrep
         exitCode: code ?? 0,
         stdout,
         stderr
+      })
+    })
+
+    child.on('error', (error: Error) => {
+      reject(error)
+    })
+  })
+}
+
+interface RipgrepStreamResult {
+  exitCode: number
+  stderr: string
+  stoppedEarly: boolean
+}
+
+/**
+ * Streaming variant of `executeRipgrep` for fuzzy file search. Rows are
+ * handed to `onLine` as they arrive (stdout is never buffered whole); when
+ * `onLine` returns `false` the child is killed and no further rows are
+ * consumed, bounding work on alias-amplified output. A kill initiated here
+ * resolves with `stoppedEarly: true` instead of rejecting on the signal.
+ */
+async function executeRipgrepStreaming(
+  args: string[],
+  rootPath: string,
+  onLine: (line: string) => boolean
+): Promise<RipgrepStreamResult> {
+  const ripgrepBinaryPath = await resolveRipgrepBinary()
+  if (!ripgrepBinaryPath) {
+    throw new Error('Ripgrep binary not available')
+  }
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(ripgrepBinaryPath, ['--no-config', '--ignore-case', ...args], {
+      cwd: rootPath,
+      env: { ...process.env, ...getBinaryExecutionEnv() },
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+
+    let stderr = ''
+    let pending = ''
+    let stopped = false
+
+    const handleLine = (rawLine: string): void => {
+      if (stopped) return
+      const line = rawLine.replace(/\r$/, '')
+      if (onLine(line) === false) {
+        stopped = true
+        pending = ''
+        child.kill?.()
+        child.stdout.pause?.()
+      }
+    }
+
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      if (stopped) return
+      pending += chunk
+      let newline = pending.indexOf('\n')
+      while (newline >= 0) {
+        const line = pending.slice(0, newline)
+        pending = pending.slice(newline + 1)
+        handleLine(line)
+        if (stopped) return
+        newline = pending.indexOf('\n')
+      }
+    })
+
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr += chunk
+    })
+
+    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      if (!stopped && pending.trim()) handleLine(pending)
+      // A signal we initiated via `kill()` above is the bounded-consumption
+      // stop, not a failure; any other signal termination rejects, mirroring
+      // `executeRipgrep`.
+      if (code === null && signal !== null && !stopped) {
+        reject(new Error(`Ripgrep terminated by signal ${signal}: ${stderr}`))
+        return
+      }
+      resolve({
+        exitCode: code ?? 0,
+        stderr,
+        stoppedEarly: stopped
       })
     })
 
@@ -511,15 +613,52 @@ function parseRipgrepPaths(output: string, rootPath: string): string[] {
   return out
 }
 
+/**
+ * Canonical identity of a candidate for alias deduplication in fuzzy search:
+ * the resolved target path when it exists, otherwise (e.g. a row for a file
+ * that vanished mid-scan, or a synthetic row) the canonical parent directory
+ * plus basename. Parent resolutions are cached per search because alias rows
+ * overwhelmingly share a handful of real parent directories.
+ */
+function canonicalCandidateKey(entryPath: string, parentCache: Map<string, string>): string {
+  try {
+    return fs.realpathSync(entryPath).replace(/\\/g, '/')
+  } catch {
+    const parent = path.dirname(entryPath)
+    let canonicalParent = parentCache.get(parent)
+    if (canonicalParent === undefined) {
+      try {
+        canonicalParent = fs.realpathSync(parent).replace(/\\/g, '/')
+      } catch {
+        canonicalParent = parent.replace(/\\/g, '/')
+      }
+      parentCache.set(parent, canonicalParent)
+    }
+    return `${canonicalParent}/${path.basename(entryPath)}`
+  }
+}
+
 function scoreFuzzyPaths(
   paths: readonly string[],
   resolvedPath: string,
   query: string,
   isDirectory: boolean
 ): ScoredSearchEntry[] {
+  // Keep only the first matching lexical path per canonical target: nested
+  // aliases otherwise flood the ranking with the same target under many
+  // names. Deduplication runs after the fuzzy filter, so a query that only
+  // matches through an alias name still keeps that alias path.
+  const seenCanonical = new Set<string>()
+  const parentCache = new Map<string, string>()
   return paths
     .map((entryPath) => ({ entryPath, relativePath: path.relative(resolvedPath, entryPath).replace(/\\/g, '/') }))
     .filter(({ relativePath }) => isFuzzyMatch(relativePath, query))
+    .filter(({ entryPath }) => {
+      const key = canonicalCandidateKey(entryPath, parentCache)
+      if (seenCanonical.has(key)) return false
+      seenCanonical.add(key)
+      return true
+    })
     .map(({ entryPath, relativePath }) => ({
       path: entryPath,
       isDirectory,
@@ -536,9 +675,54 @@ function compareScoredSearchEntries(a: ScoredSearchEntry, b: ScoredSearchEntry):
 async function searchFuzzyFiles(resolvedPath: string, options: ResolvedOptions): Promise<ScoredSearchEntry[]> {
   if (!options.includeFiles) return []
   const args = ['--no-require-git', ...buildRipgrepBaseArgs(options)]
-  const output = getUsableRipgrepOutput(await executeRipgrep(args, resolvedPath))
-  const candidatePaths = parseRipgrepPaths(output, resolvedPath)
-  return scoreFuzzyPaths(candidatePaths, resolvedPath, options.searchPattern, false)
+  const query = options.searchPattern
+  const collected: ScoredSearchEntry[] = []
+  const seenCanonical = new Set<string>()
+  const parentCache = new Map<string, string>()
+  let duplicateMatches = 0
+  let sawAnyLine = false
+
+  // Consume ripgrep output as a stream: filter and score rows as they
+  // arrive, keep only the first matching path per canonical target, and stop
+  // consuming once alias duplicates for already-kept targets pass
+  // `MAX_ALIAS_DUPLICATE_FUZZY_MATCHES` (see constants). Non-matching rows
+  // never count toward the stop, so an exact match emitted after thousands
+  // of non-matching rows is still found.
+  const result = await executeRipgrepStreaming(args, resolvedPath, (line) => {
+    if (!line.trim()) return true
+    sawAnyLine = true
+    const entryPath = path.resolve(resolvedPath, line).replace(/\\/g, '/')
+    const relativePath = path.relative(resolvedPath, entryPath).replace(/\\/g, '/')
+    if (!isFuzzyMatch(relativePath, query)) return true
+    const key = canonicalCandidateKey(entryPath, parentCache)
+    if (seenCanonical.has(key)) {
+      duplicateMatches++
+      return duplicateMatches < MAX_ALIAS_DUPLICATE_FUZZY_MATCHES
+    }
+    seenCanonical.add(key)
+    collected.push({
+      path: entryPath,
+      isDirectory: false,
+      score: getFuzzyMatchScore(relativePath, query)
+    })
+    return collected.length < MAX_DISTINCT_FUZZY_MATCHES
+  })
+
+  if (result.stoppedEarly) {
+    logger.warn('Ripgrep fuzzy search stopped early on alias-amplified output; keeping collected matches', {
+      collected: collected.length,
+      duplicateMatches
+    })
+  } else {
+    // Preserve the buffered path's error contract: exit >= 2 with no rows
+    // only degrades for recoverable link errors, otherwise it throws.
+    getUsableRipgrepOutput({
+      exitCode: result.exitCode,
+      stdout: sawAnyLine ? 'row' : '',
+      stderr: result.stderr
+    })
+  }
+  return collected
 }
 
 async function searchFuzzyDirectories(resolvedPath: string, options: ResolvedOptions): Promise<ScoredSearchEntry[]> {

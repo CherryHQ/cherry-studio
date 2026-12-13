@@ -105,7 +105,12 @@ Common generated or dependency directories such as `node_modules`, `.git`,
 Hidden entries are excluded unless `includeHidden` is true. Symbolic links and
 Windows junctions are followed by default (`followSymlinks: true`); link loops
 are listed but not recursed into, and setting `followSymlinks: false` skips
-link entries entirely.
+link entries entirely. Fuzzy file search consumes ripgrep output as a stream
+and keeps only the first matching path per canonical target, so nested
+aliases for one file do not flood the ranking; consumption stops once
+alias duplicates for already-kept targets exceed 5,000 rows. Distinct matches
+are not truncated at that bound. List mode (the default `'.'` pattern) is
+unaffected and still enumerates each alias path.
 Exclusions apply inside the requested root, so a root below `build` or `.cache`
 still lists its own eligible entries. File results are resolved to absolute paths
 after scanning from that root. Ripgrep applies the shared default exclusion

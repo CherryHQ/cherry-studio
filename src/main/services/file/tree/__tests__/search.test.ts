@@ -127,6 +127,44 @@ const createMockRipgrepChild = (
   return child as unknown as NodeChildProcess.ChildProcessWithoutNullStreams
 }
 
+/**
+ * Builds `choiceLevels` nested levels where each level offers the real next
+ * directory plus two symlinks to it, so `--follow` enumerates
+ * `3 ** choiceLevels` lexical paths for the single `target.md` at the bottom.
+ * Returns the real target path and every lexical row (relative, `./`-style).
+ */
+const createNestedAliasFixture = async (
+  root: string,
+  choiceLevels: number
+): Promise<{ targetPath: string; rows: string[] }> => {
+  const levelDirs: string[] = []
+  let current = root
+  for (let i = 0; i <= choiceLevels; i++) {
+    current = path.join(current, `d${i}`)
+    await mkdir(current)
+    levelDirs.push(current)
+  }
+  for (let i = 1; i <= choiceLevels; i++) {
+    await symlink(levelDirs[i], path.join(levelDirs[i - 1], `s${i}a`), 'junction')
+    await symlink(levelDirs[i], path.join(levelDirs[i - 1], `s${i}b`), 'junction')
+  }
+  const targetPath = path.join(levelDirs[choiceLevels], 'target.md')
+  await writeFile(targetPath, 'payload')
+
+  let prefixes = ['d0']
+  for (let i = 1; i <= choiceLevels; i++) {
+    const next: string[] = []
+    for (const prefix of prefixes) {
+      next.push(`${prefix}/d${i}`, `${prefix}/s${i}a`, `${prefix}/s${i}b`)
+    }
+    prefixes = next
+  }
+  return {
+    targetPath: targetPath.replace(/\\/g, '/'),
+    rows: prefixes.map((prefix) => `./${prefix}/target.md`)
+  }
+}
+
 const writeMany = async (root: string, count: number, prefix = 'file', ext = '.txt'): Promise<string[]> => {
   const created: string[] = []
   for (let i = 0; i < count; i++) {
@@ -525,6 +563,80 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
         searchPattern: 'query'
       })
     ).resolves.toEqual([])
+  })
+
+  it('tolerates an anchored loop diagnostic whose link name contains "Permission denied: "', async () => {
+    // Pinned ripgrep 14.1.1 reports `rg: File system loop found:
+    // ./sub/Permission denied: retry points to an ancestor ./sub` for a
+    // cyclic symlink with that name and no eligible files. The anchored
+    // cycle prefix must win over the permission text embedded in the link
+    // name; a genuine permission diagnostic still rejects (covered above).
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: File system loop found: ./sub/Permission denied: retry points to an ancestor ./sub\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'query'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('collapses nested-alias rows for one file to a single fuzzy result (real ripgrep)', async () => {
+    // 6 choice levels make `--follow` emit 729 lexical rows for one file.
+    // Fuzzy search keeps only the first matching path per canonical target,
+    // so the alias flood cannot fill the ranking with copies of one file.
+    const { targetPath } = await createNestedAliasFixture(tmp, 6)
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'target',
+      maxEntries: 200
+    })
+
+    expect(results).toHaveLength(1)
+    expect(results[0]).toContain('target.md')
+    expect(targetPath).toContain('target.md')
+  })
+
+  it('stops consuming alias-amplified ripgrep output once duplicates pass the bound', async () => {
+    // 8 choice levels produce 6,561 rows for one canonical file. Consumption
+    // is streamed: after 5,000 duplicate matches for the already-kept target
+    // the child is killed instead of buffering/parsing/scoring every row.
+    const { rows, targetPath } = await createNestedAliasFixture(tmp, 8)
+    expect(rows.length).toBe(6561)
+
+    const kill = vi.fn()
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill
+    })
+    mockSpawn.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        child.stdout.write(`${rows.join('\n')}\n`)
+        child.stdout.end()
+        child.stderr.end()
+        child.emit('close', 0, null)
+      })
+      return child
+    })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'target',
+      maxEntries: 200
+    })
+
+    expect(kill).toHaveBeenCalled()
+    expect(results).toEqual([targetPath])
   })
 
   it('does not fuzzy-match candidates through the absolute search-root prefix', async () => {
