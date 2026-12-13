@@ -162,7 +162,12 @@ async function scanRootItem(
       knowledgeItemService.updateStatus(itemId, 'processing')
       return { kind: 'leaf' as const, item }
     }
-    return { kind: 'directory' as const, item, pathPrefix: pinDirectoryPathPrefix(baseId, item) }
+    return {
+      kind: 'directory' as const,
+      item,
+      pathPrefix: pinDirectoryPathPrefix(baseId, item),
+      fileProcessorId: knowledgeBaseService.getById(baseId).fileProcessorId
+    }
   })
   if (!pinned) {
     return []
@@ -176,7 +181,8 @@ async function scanRootItem(
     baseId,
     pinned.pathPrefix,
     ctx.signal,
-    onDirectoryCopyProgress
+    onDirectoryCopyProgress,
+    pinned.fileProcessorId
   )
   ctx.signal.throwIfAborted()
 

@@ -38,6 +38,7 @@ vi.mock('../../../pathStorage', async () => {
 })
 
 const { chooseDirectoryPathPrefix, expandDirectoryOwnerToTree } = await import('../directory')
+const { collectKnowledgeReservedRelativePaths, getProcessedMarkdownRelativePath } = await import('../../../pathStorage')
 const realFs = await vi.importActual<typeof NodeFs>('node:fs')
 const realOs = await vi.importActual<typeof NodeOs>('node:os')
 const realPath = await vi.importActual<typeof NodePath>('node:path')
@@ -415,6 +416,35 @@ describe('expandDirectoryOwnerToTree', () => {
         }
       }
     ])
+  })
+
+  it("keeps a sibling .md out of a processed PDF's markdown slot", async () => {
+    tempRoot = createTempRoot()
+    const rootDir = path.join(tempRoot, 'papers')
+    realFs.mkdirSync(rootDir, { recursive: true })
+    realFs.writeFileSync(path.join(rootDir, 'paper.pdf'), '%PDF-1.4')
+    realFs.writeFileSync(path.join(rootDir, 'paper.md'), '# Notes on the paper')
+
+    const children = await expandDirectoryOwnerToTree(
+      createDirectoryOwner(rootDir),
+      'kb-1',
+      'papers',
+      createSignal(),
+      ignoreCopyProgress,
+      'doc2x'
+    )
+
+    const leaves = children.flatMap((child, index) =>
+      child.type === 'file' ? [{ id: `leaf-${index}`, type: child.type, data: child.data }] : []
+    )
+    expect(leaves).toHaveLength(2)
+    const pdf = leaves.find((leaf) => leaf.data.source.endsWith('.pdf'))!
+    // The check scheduling runs before the processor writes `<pdf name>.md`.
+    const reservedByOthers = collectKnowledgeReservedRelativePaths(leaves, {
+      fileProcessorId: 'doc2x',
+      excludeItemId: pdf.id
+    })
+    expect(reservedByOthers.has(getProcessedMarkdownRelativePath(pdf.data.relativePath))).toBe(false)
   })
 
   it('stops before reading when the runtime signal is already aborted', async () => {

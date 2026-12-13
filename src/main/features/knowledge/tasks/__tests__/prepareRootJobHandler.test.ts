@@ -5,6 +5,7 @@ import { KeyedMutex } from '@shared/utils/async'
 
 import { getKnowledgeBaseFilePath } from '../../pathStorage'
 import {
+  createBase,
   createCtx,
   createDirectoryItem,
   createFileItem,
@@ -16,6 +17,7 @@ import {
   deleteMaterialsMock,
   expandDirectoryOwnerToTreeMock,
   ingestionService,
+  knowledgeBaseGetByIdMock,
   knowledgeItemGetByIdMock,
   knowledgeItemGetSubtreeItemsMock,
   knowledgeItemSetSubtreeStatusMock,
@@ -82,9 +84,21 @@ describe('prepare-root job handler', () => {
       'kb-1',
       'dir-1',
       expect.any(AbortSignal),
-      expect.any(Function)
+      expect.any(Function),
+      null
     )
     expect(scheduleItemMock).toHaveBeenCalledWith('kb-1', 'leaf-1', 'prepare-job')
+  })
+
+  it("passes the base's file processor to directory expansion", async () => {
+    const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+    knowledgeItemGetByIdMock.mockReturnValue(createDirectoryItem())
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: 'dir-1' }, 'prepare-job'))
+
+    // Expansion must reserve the `.md` slot a processed PDF will write.
+    expect(expandDirectoryOwnerToTreeMock.mock.lastCall?.[5]).toBe('doc2x')
   })
 
   it('pins the prefix before copying and creates child rows only after the copy', async () => {
