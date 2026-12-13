@@ -392,7 +392,7 @@ export async function agentKnowledgeManage(app: RegressionApp, page: Page, testI
     expect(initialItemsRes.status).toBe(200)
     expect(initialItemsRes.data).toMatchObject({ items: [], total: 0 })
 
-    await selectSidebarApp(page, 'Knowledge')
+    await selectSidebarApp(page, 'Knowledge Base')
     await expect(page.getByText(kbName, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
     await screenshot('MP-157 new kb visible in knowledge page')
 
@@ -469,7 +469,7 @@ export async function agentKnowledgeManage(app: RegressionApp, page: Page, testI
     // Step 7: Full restart and verify KB and 3 sources persist
     page = await app.restart('authenticated')
     await dismissOnboarding(page)
-    await selectSidebarApp(page, 'Knowledge')
+    await selectSidebarApp(page, 'Knowledge Base')
     await expect(page.getByText(kbName, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
 
     const afterRestartBase = await page.evaluate(
