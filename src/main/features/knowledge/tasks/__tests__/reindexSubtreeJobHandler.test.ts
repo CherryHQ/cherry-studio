@@ -61,6 +61,11 @@ describe('reindex-subtree job handler', () => {
       await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: ['dir-1'] }))).rejects.toThrow(
         'independently added documents'
       )
+      expect(MockMainCacheServiceExport.cacheService.setShared).toHaveBeenCalledWith(
+        'knowledge.item.reindex_blocked.dir-1',
+        expect.stringContaining('before reindexing'),
+        expect.any(Number)
+      )
       expect(deleteMaterialsMock).not.toHaveBeenCalled()
       expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
       expect(deleteItemsByIdsMock).not.toHaveBeenCalled()

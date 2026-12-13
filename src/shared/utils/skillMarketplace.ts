@@ -332,13 +332,16 @@ export function hasSkillLocalUpdateProvenance(skill: {
   source: string
   sourceUrl: string | null
   contentHash: string
+  sourcePluginId?: string | null
 }): boolean {
-  return (
-    skill.source === 'system' &&
-    skill.sourceUrl !== null &&
-    isSkillFileSourceUrl(skill.sourceUrl) &&
-    isSkillDirectoryContentHash(skill.contentHash)
-  )
+  if (skill.sourceUrl === null || !isSkillFileSourceUrl(skill.sourceUrl)) return false
+  if (!isSkillDirectoryContentHash(skill.contentHash)) return false
+  if (skill.source === 'system') return true
+  // Post-migration system imports are `source: 'plugin'` rows whose plugin id
+  // carries the deterministic `skill-system-` prefix and whose `file:` origin
+  // still points at the discovered CLI folder (see `importSystemSkill`).
+  if (skill.source === 'plugin' && skill.sourcePluginId?.startsWith('skill-system-')) return true
+  return false
 }
 
 export function normalizeSkillsSh(raw: unknown): SkillSearchResult[] {

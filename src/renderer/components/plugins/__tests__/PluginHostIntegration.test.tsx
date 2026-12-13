@@ -149,18 +149,18 @@ describe('Renderer plugin host bridges', () => {
   it('invokes plugin.rpc.call via oRPC Proxy client and propagates domain PluginError codes', async () => {
     const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route: any, input: any) => {
       if (route === 'plugin.rpc.call' && input.path.join('.') === 'status.get') {
-        return { ok: true, data: { label: 'ready' } } as any
+        return { ok: true, data: { label: 'ready' } }
       }
       if (route === 'plugin.rpc.call' && input.path.join('.') === 'status.fail') {
         return {
           ok: false,
           error: { code: 'DEMO_NOT_READY', message: 'Not ready', outcome: 'response-received' }
-        } as any
+        }
       }
       if (route === 'plugin.rpc.cancel') {
-        return { cancelled: true } as any
+        return { cancelled: true }
       }
-      return { ok: false, error: { code: PluginErrorCode.NOT_FOUND, message: 'unknown' } } as any
+      return { ok: false, error: { code: PluginErrorCode.NOT_FOUND, message: 'unknown' } }
     })
 
     let capturedResult = ''

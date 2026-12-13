@@ -1,5 +1,5 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { ArrowLeft, FolderOpen, MoreHorizontal, Play, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, ExternalLink, FolderOpen, MoreHorizontal, Play, RefreshCw, Trash2 } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -59,6 +59,8 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   const folder = useSWR(['skill.folder.resolve', skillId], () => ipcApi.request('skill.folder.resolve', { skillId }))
 
   useDataChange('/skills/:skillId', () => void refetch())
+
+  const isPluginManaged = Boolean(skill?.sourcePluginId) || skill?.source === 'plugin'
 
   const goBack = () => void navigate({ to: '/settings/skills', search: { scope } })
 
@@ -252,7 +254,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                 <FolderOpen size={14} />
                 {t('library.skill_detail.open_folder')}
               </DropdownMenuItem>
-              {skill.source === 'marketplace' || skill.source === 'system' ? (
+              {skill.source === 'marketplace' || skill.source === 'system' || skill.sourceUrl?.startsWith('file:') ? (
                 <DropdownMenuItem disabled={checkingRemote || applyingRemote} onSelect={() => void checkRemoteUpdate()}>
                   <RefreshCw className={checkingRemote ? 'animate-spin' : undefined} size={14} />
                   {checkingRemote ? t('settings.skills.remote.checking') : t('settings.skills.remote.check')}
@@ -280,10 +282,24 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                 <SettingDescription>{t('settings.skills.externalExportOverridden')}</SettingDescription>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
-                <Trash2 size={14} />
-                {t('library.action.uninstall')}
-              </DropdownMenuItem>
+              {isPluginManaged ? (
+                <DropdownMenuItem
+                  onSelect={() =>
+                    void navigate(
+                      skill?.sourcePluginId
+                        ? { to: '/settings/plugins/$pluginId', params: { pluginId: skill.sourcePluginId } }
+                        : { to: '/settings/plugins' }
+                    )
+                  }>
+                  <ExternalLink size={14} />
+                  {t('settings.skills.manageInPlugins')}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+                  <Trash2 size={14} />
+                  {t('library.action.uninstall')}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
