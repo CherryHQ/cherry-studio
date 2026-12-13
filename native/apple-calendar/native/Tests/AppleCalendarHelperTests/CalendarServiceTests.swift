@@ -2,51 +2,6 @@ import Foundation
 import Testing
 @testable import AppleCalendarHelper
 
-private final class FakeStore: CalendarStore {
-    var accessStatus: CalendarAccessStatus = .fullAccess
-    var calendarList: [CalendarRecord] = []
-    var eventList: [EventRecord] = []
-    private(set) var requests: [(start: Date, end: Date, calendarIDs: Set<String>)] = []
-
-    func calendars() -> [CalendarRecord] { calendarList }
-
-    func events(from start: Date, to end: Date, calendarIDs: Set<String>) -> [EventRecord] {
-        requests.append((start, end, calendarIDs))
-        return eventList.filter { calendarIDs.contains($0.calendarID) }
-    }
-}
-
-private let shanghai = TimeZone(identifier: "Asia/Shanghai")!
-
-private func event(
-    _ title: String,
-    _ start: String,
-    _ end: String,
-    calendarID: String = "work",
-    isAllDay: Bool = false,
-    attendees: [ParticipantRecord] = []
-) -> EventRecord {
-    EventRecord(
-        identifier: "id-\(title)",
-        title: title,
-        start: DateParsing.parse(start, timeZone: shanghai)!.date,
-        end: DateParsing.parse(end, timeZone: shanghai)!.date,
-        isAllDay: isAllDay,
-        calendarID: calendarID,
-        calendarTitle: calendarID == "work" ? "Work" : "Home",
-        account: "iCloud",
-        location: nil,
-        notes: nil,
-        url: nil,
-        status: "confirmed",
-        availability: "busy",
-        isRecurring: false,
-        hasAlarms: false,
-        organizer: nil,
-        attendees: attendees
-    )
-}
-
 @Suite("Calendar tools")
 struct CalendarServiceTests {
     private let store = FakeStore()
@@ -64,7 +19,8 @@ struct CalendarServiceTests {
     }
 
     private func service(now: String = "2026-12-13T10:00:00+08:00") -> CalendarService {
-        CalendarService(store: store, calendar: calendar, now: { DateParsing.parse(now)!.date })
+        let calendar = calendar
+        return CalendarService(store: store, calendar: { calendar }, now: { DateParsing.parse(now)!.date })
     }
 
     private func call(_ name: String, _ arguments: [String: JSONValue] = [:]) throws -> JSONValue {
@@ -75,10 +31,46 @@ struct CalendarServiceTests {
     @Test(arguments: [CalendarAccessStatus.notDetermined, .denied, .writeOnly, .restricted])
     func everyToolExplainsMissingAccessWithoutReadingTheCalendar(status: CalendarAccessStatus) throws {
         store.accessStatus = status
+        let realistic: [String: JSONValue] = ["identifier": "id-Standup", "title": "Lunch", "start": "2026-12-14", "end": "2026-12-14"]
+        // Bad arguments too: the guidance must come before any argument error.
+        let malformed: [String: JSONValue] = ["start": "tomorrow", "startDate": "2026-12-14"]
         for tool in service().tools {
-            #expect(throws: ToolError(status.guidance!)) { try tool.run([:]) }
+            for arguments in [[:], realistic, malformed] {
+                #expect(throws: ToolError(status.guidance!)) { try tool.run(arguments) }
+            }
         }
-        #expect(store.requests.isEmpty)
+        #expect(store.reads.isEmpty)
+        #expect(store.created.isEmpty && store.updates.isEmpty && store.deletions.isEmpty)
+    }
+
+    @Test
+    func eachCallReadsTheCurrentTimeZone() throws {
+        let zone = Box(shanghai)
+        let service = CalendarService(
+            store: store,
+            calendar: {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = zone.value
+                return calendar
+            },
+            now: { date("2026-12-13T10:00") }
+        )
+        let fetch = try #require(service.tools.first { $0.name == "events_fetch" })
+        #expect(try fetch.run(["end": "2026-12-14"])["start"] == "2026-12-14T00:00:00+08:00")
+        zone.value = TimeZone(identifier: "Asia/Tokyo")!
+        #expect(try fetch.run(["end": "2026-12-14"])["start"] == "2026-12-14T00:00:00+09:00")
+    }
+
+    @Test
+    func rejectsArgumentsTheSchemaDoesNotList() throws {
+        #expect(
+            throws: ToolError(
+                "Unknown argument: from. Accepted arguments: availability, calendars, end, hasAlarms, includeAllDay, isRecurring, query, start, status"
+            )
+        ) {
+            try call("events_fetch", ["from": "2026-12-14"])
+        }
+        #expect(store.reads.isEmpty)
     }
 
     /// Cherry checks arguments against these schemas, and its validator holds `date-time` to
@@ -131,6 +123,15 @@ struct CalendarServiceTests {
         #expect(store.requests.map(\.start) == (2020...2026).map { local("\($0)-01-01T00:00") })
         #expect(store.requests.map(\.end) == (2021...2026).map { local("\($0)-01-01T00:00") } + [local("2026-12-15T00:00")])
         #expect(result["events"]?.arrayValue?.count == 1)
+    }
+
+    // An empty window would come back as an empty list, which the model reports as a free day.
+    @Test
+    func rejectsAWindowThatEndsBeforeItStarts() {
+        for arguments: [String: JSONValue] in [["end": "2026-12-13T08:00"], ["start": "2026-12-14T09:00", "end": "2026-12-14T09:00"]] {
+            #expect(throws: ToolError("Invalid argument: end must be after start")) { try call("events_fetch", arguments) }
+        }
+        #expect(store.requests.isEmpty)
     }
 
     @Test
@@ -198,6 +199,7 @@ struct CalendarServiceTests {
     func listsCalendarsWithAccountAndEditability() throws {
         let calendars = try #require(try call("calendars_list").arrayValue)
         #expect(calendars.map { $0["title"] } == ["Home", "Work"])
+        #expect(calendars.map { $0["identifier"] } == ["home", "work"])
         #expect(calendars[0]["account"] == "iCloud")
         #expect(calendars[0]["isEditable"] == true)
     }
@@ -219,9 +221,38 @@ struct DateParsingTests {
         #expect(DateParsing.format(day.date, timeZone: shanghai) == "2026-12-14T00:00:00+08:00")
     }
 
+    // Chile's clocks jump from midnight to 01:00 on this day, so the day has no local midnight.
+    @Test
+    func aDayWithoutLocalMidnightStartsAtItsFirstInstant() throws {
+        let santiago = try #require(TimeZone(identifier: "America/Santiago"))
+        let day = try #require(DateParsing.parse("2026-09-06", timeZone: santiago))
+        #expect(day.isDateOnly)
+        #expect(DateParsing.format(day.date, timeZone: santiago) == "2026-09-06T01:00:00-03:00")
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = santiago
+        let fetch = try #require(CalendarService(store: FakeStore(), calendar: { calendar }).tools.first { $0.name == "events_fetch" })
+        let window = try fetch.run(["start": "2026-09-06"])
+        #expect(window["start"] == "2026-09-06T01:00:00-03:00")
+        #expect(window["end"] == "2026-09-07T00:00:00-03:00")
+    }
+
     @Test
     func rejectsImpossibleDates() {
-        #expect(DateParsing.parse("2026-02-30T09:00+08:00") == nil)
-        #expect(DateParsing.parse("next friday") == nil)
+        for impossible in [
+            "2026-02-30T09:00+08:00",
+            "2026-11-31T09:00:00+08:00",
+            "2026-02-30T09:00:00Z",
+            "2026-11-31 09:00:00",
+            "2026-11-31",
+            "2026-11-30T25:00:00+08:00",
+            " 2026-11-31T09:00:00Z",
+            "2026-11-30T09:00:00+25:00",
+            "2026-11-30T09:00:00+25:00 ",
+            "next friday",
+        ] {
+            #expect(DateParsing.parse(impossible) == nil, "\(impossible)")
+        }
+        #expect(DateParsing.parse("2026-11-30T09:00:00+08:00", timeZone: shanghai)?.date == date("2026-11-30T09:00"))
     }
 }

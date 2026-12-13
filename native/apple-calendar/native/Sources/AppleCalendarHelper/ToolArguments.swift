@@ -15,6 +15,35 @@ extension [String: JSONValue] {
         try argument(name, as: \.boolValue)
     }
 
+    func requiredString(_ name: String) throws -> String {
+        guard let value = try string(name) else { throw ToolError("Missing argument: \(name)") }
+        return value
+    }
+
+    /// An integer, also accepting a whole number a decoder produced as `30.0`.
+    func integer(_ name: String) throws -> Int? {
+        try argument(name) { value in
+            value.intValue ?? value.doubleValue.flatMap { $0.rounded() == $0 ? Int(exactly: $0) : nil }
+        }
+    }
+
+    /// An absolute URL; a bare `URL(string:)` would also accept relative references.
+    func url(_ name: String) throws -> URL? {
+        guard let string = try string(name) else { return nil }
+        guard let url = URL(string: string), url.scheme != nil else {
+            throw ToolError("Invalid argument: \(name) must be an absolute URL")
+        }
+        return url
+    }
+
+    /// For an update: absent keeps the field, null clears it, and a string sets it.
+    func change(_ name: String) throws -> FieldChange<String> {
+        guard let value = self[name] else { return .keep }
+        if value.isNull { return .clear }
+        guard let string = value.stringValue else { throw ToolError("Invalid argument: \(name) must be a string or null") }
+        return .set(string)
+    }
+
     func strings(_ name: String) throws -> [String]? {
         guard let value = self[name], !value.isNull else { return nil }
         let strings = value.arrayValue?.map(\.stringValue)
