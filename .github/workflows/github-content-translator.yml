@@ -156,6 +156,29 @@ jobs:
               )
             }
 
+            const readTarget = (target) => {
+              switch (target.kind) {
+                case 'issue':
+                  return github.rest.issues.get({ ...context.repo, issue_number: target.issueNumber })
+                case 'issue_comment':
+                  return github.request('GET /repos/{owner}/{repo}/issues/comments/{comment_id}', {
+                    ...context.repo,
+                    comment_id: target.commentId
+                  })
+                case 'pull_request_review':
+                  return github.request('GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}', {
+                    ...context.repo,
+                    pull_number: target.pullNumber,
+                    review_id: target.reviewId
+                  })
+                case 'pull_request_review_comment':
+                  return github.request('GET /repos/{owner}/{repo}/pulls/comments/{comment_id}', {
+                    ...context.repo,
+                    comment_id: target.commentId
+                  })
+              }
+            }
+
             const updateTarget = async (target, translatedTitle, translatedBody, originalBody) => {
               const body = buildBody(target.kind, translatedBody, originalBody)
               const { owner, repo } = context.repo
@@ -365,15 +388,10 @@ jobs:
               return
             }
 
-            if (target.kind === 'issue') {
-              const { data: currentIssue } = await github.rest.issues.get({
-                ...context.repo,
-                issue_number: target.issueNumber
-              })
-              if (currentIssue.title !== target.title || (currentIssue.body ?? '') !== target.body) {
-                core.info('Skipping translation because the issue title or body changed while translating.')
-                return
-              }
+            const { data: current } = await readTarget(target)
+            if ((current.body ?? '') !== target.body || (target.kind === 'issue' && current.title !== target.title)) {
+              core.info(`Skipping translation because the ${target.kind} changed while translating.`)
+              return
             }
 
             await updateTarget(target, result.translated_title, result.translated_body, result.original_body)

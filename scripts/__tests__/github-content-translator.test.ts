@@ -48,13 +48,13 @@ function setup(
     previousBody?: string
     httpStatus?: number
     httpFailureAt?: number
-    issueReadError?: Error
+    readError?: Error
   } = {}
 ) {
   const requests: { url: string; options: RequestInit; input: Input; body: Record<string, any> }[] = []
   const writes: { route: string; data: Record<string, any> }[] = []
   const reads: Record<string, any>[] = []
-  const currentIssue = { title: options.title ?? title, body: body as string | null }
+  const currentTarget = { title: options.title ?? title, body: body as string | null }
   const event = options.event ?? 'issues'
   const write = (route: string) => async (data: Record<string, any>) => {
     writes.push({ route, data })
@@ -64,15 +64,20 @@ function setup(
       issues: {
         get: async (data: Record<string, any>) => {
           reads.push(data)
-          if (options.issueReadError) throw options.issueReadError
-          return { data: { ...currentIssue } }
+          if (options.readError) throw options.readError
+          return { data: { ...currentTarget } }
         },
         update: write('issues.update'),
         updateComment: write('issues.updateComment')
       },
       pulls: { updateReviewComment: write('pulls.updateReviewComment') }
     },
-    request: async (route: string, data: Record<string, any>) => write(route)(data)
+    request: async (route: string, data: Record<string, any>) => {
+      if (!route.startsWith('GET ')) return write(route)(data)
+      reads.push({ route, ...data })
+      if (options.readError) throw options.readError
+      return { data: { body: currentTarget.body } }
+    }
   }
   const context = {
     eventName: event,
@@ -115,7 +120,7 @@ function setup(
       },
       fetch
     )
-  return { run, requests, writes, reads, currentIssue }
+  return { run, requests, writes, reads, currentTarget }
 }
 
 function sections(body: string) {
@@ -289,24 +294,50 @@ describe('GitHub content translator workflow', () => {
     'preserves an issue edited during translation: %j',
     async (changes) => {
       const run = setup('甲'.repeat(2001), (input, index) => {
-        if (index === 1) Object.assign(run.currentIssue, changes)
+        if (index === 1) Object.assign(run.currentTarget, changes)
         return response(translated('Translated fragment.', input.target.body, 'Translated title'))
       })
       await run.run()
       expect(run.requests).toHaveLength(2)
       expect(run.writes).toEqual([])
       expect(run.reads).toEqual([{ owner: 'CherryHQ', repo: 'cherry-studio', issue_number: 24203 }])
-      expect(run.currentIssue).toMatchObject(changes)
+      expect(run.currentTarget).toMatchObject(changes)
     }
   )
 
-  it('does not write an issue when re-reading its current content fails', async () => {
-    const run = setup('中文', () => response(translated('Chinese', '中文')), {
-      issueReadError: new Error('Issue is unavailable')
-    })
-    await expect(run.run()).rejects.toThrow('Issue is unavailable')
+  it.each([
+    ['issue_comment', 'GET /repos/{owner}/{repo}/issues/comments/{comment_id}', { comment_id: 123 }],
+    [
+      'pull_request_review',
+      'GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}',
+      { pull_number: 42, review_id: 456 }
+    ],
+    ['pull_request_review_comment', 'GET /repos/{owner}/{repo}/pulls/comments/{comment_id}', { comment_id: 123 }]
+  ] as const)('preserves %s edits made during the last fragment', async (event, route, identifiers) => {
+    const run = setup(
+      '甲'.repeat(2001),
+      (input, index) => {
+        if (index === 1) run.currentTarget.body = '更正后的正文'
+        return response(translated('Translated fragment.', input.target.body))
+      },
+      { event }
+    )
+    await run.run()
     expect(run.writes).toEqual([])
+    expect(run.reads).toEqual([{ route, owner: 'CherryHQ', repo: 'cherry-studio', ...identifiers }])
   })
+
+  it.each(['issues', 'issue_comment', 'pull_request_review', 'pull_request_review_comment'])(
+    'does not write when re-reading %s fails',
+    async (event) => {
+      const run = setup('中文', () => response(translated('Chinese', '中文')), {
+        event,
+        readError: new Error('Content is unavailable')
+      })
+      await expect(run.run()).rejects.toThrow('Content is unavailable')
+      expect(run.writes).toEqual([])
+    }
+  )
 
   it('passes the entire long matching translation as context and leaves it unchanged with controlled no-update responses', async () => {
     const body =
@@ -409,7 +440,7 @@ describe('GitHub content translator workflow', () => {
 
   it('treats a current null issue body as the unchanged empty source body', async () => {
     const run = setup('', () => response(translated('', '', 'Cannot send messages')))
-    run.currentIssue.body = null
+    run.currentTarget.body = null
     await run.run()
     expect(run.writes).toHaveLength(1)
     expect(run.writes[0].data.title).toBe('Cannot send messages')
