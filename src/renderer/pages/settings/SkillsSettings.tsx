@@ -118,14 +118,14 @@ export function SkillsSettings() {
                 <DialogContent
                   size="lg"
                   closeLabel={t('common.close')}
-                  className="flex max-h-[80dvh] flex-col gap-0 p-0">
-                  <DialogHeader className="shrink-0 border-b border-border-subtle px-6 py-4 text-start">
+                  className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 [--dialog-close-top:0.8125rem]">
+                  <DialogHeader className="border-b border-border-subtle px-5 py-4 pr-12">
                     <DialogTitle>{t('settings.skills.settings.title')}</DialogTitle>
                     <DialogDescription className="sr-only">
                       {t('settings.skills.externalExportSummary')}
                     </DialogDescription>
                   </DialogHeader>
-                  <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-6' }}>
+                  <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-5' }}>
                     <SettingRow className="flex-nowrap gap-4">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1">
@@ -163,7 +163,7 @@ export function SkillsSettings() {
                       />
                     </SettingRow>
                   </ScrollArea>
-                  <DialogFooter className="shrink-0 border-t border-border-subtle px-6 py-4">
+                  <DialogFooter className="border-t border-border-subtle px-5 py-3.5">
                     <DialogClose asChild>
                       <Button size="sm">{t('settings.skills.settings.done')}</Button>
                     </DialogClose>
