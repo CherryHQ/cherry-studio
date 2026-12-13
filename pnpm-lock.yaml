@@ -257,7 +257,7 @@ patchedDependencies:
   '@ai-sdk/google@3.0.146': fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501
   '@ai-sdk/mistral@3.0.30': 3710fecbbc04d615926d406e0c6beb4fc855a1491e8014d2ada2c1ee7f86a452
   '@ai-sdk/open-responses@1.0.34': 65ba6f6ecfda3207c661980ab6f4fa4b7a7bc5ba163ff6048186db6947e2e8b9
-  '@ai-sdk/openai-compatible@2.0.72': 8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b
+  '@ai-sdk/openai-compatible@2.0.72': 25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2
   '@ai-sdk/openai@3.0.137': f49e614071663727b55c2418fcd32d2a9013fc8f51e67c94f0898f8b42faf636
   '@aiden0z/pptx-renderer@1.2.2': cef8fdac29413f0b6e59df97fe5c874f536c1bc064d77aa88f7d5028f78a6329
   '@anthropic-ai/claude-agent-sdk@0.3.311': b89b3f4bbaf29e79be6f1de79f027ab65862b7656ce3d1c3ae7481f016093abe
@@ -499,7 +499,7 @@ importers:
         version: 3.0.137(patch_hash=f49e614071663727b55c2418fcd32d2a9013fc8f51e67c94f0898f8b42faf636)(zod@4.6.6)
       '@ai-sdk/openai-compatible':
         specifier: 2.0.72
-        version: 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
+        version: 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
       '@ai-sdk/perplexity':
         specifier: ^3.1.15
         version: 3.1.15(zod@4.6.6)
@@ -2554,7 +2554,7 @@ importers:
         version: 3.0.137(patch_hash=f49e614071663727b55c2418fcd32d2a9013fc8f51e67c94f0898f8b42faf636)(zod@4.6.6)
       '@ai-sdk/openai-compatible':
         specifier: ^2.0.72
-        version: 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
+        version: 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
       '@ai-sdk/provider':
         specifier: 3.0.19
         version: 3.0.19
@@ -2591,7 +2591,7 @@ importers:
         version: 3.0.137(patch_hash=f49e614071663727b55c2418fcd32d2a9013fc8f51e67c94f0898f8b42faf636)(zod@4.6.6)
       '@ai-sdk/openai-compatible':
         specifier: ^2.0.72
-        version: 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
+        version: 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
       '@ai-sdk/provider':
         specifier: 3.0.19
         version: 3.0.19
@@ -17482,7 +17482,7 @@ snapshots:
 
   '@ai-sdk/cerebras@2.0.78(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
+      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
       zod: 4.6.6
@@ -17522,7 +17522,7 @@ snapshots:
     dependencies:
       '@ai-sdk/anthropic': 3.0.125(patch_hash=cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c)(zod@4.6.6)
       '@ai-sdk/google': 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)
-      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
+      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
       google-auth-library: 10.6.2(supports-color@8.1.1)
@@ -17544,7 +17544,7 @@ snapshots:
 
   '@ai-sdk/huggingface@1.0.74(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
+      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
       zod: 4.6.6
@@ -17561,7 +17561,7 @@ snapshots:
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/openai-compatible@2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)':
+  '@ai-sdk/openai-compatible@2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
@@ -17600,14 +17600,14 @@ snapshots:
 
   '@ai-sdk/togetherai@2.0.78(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
+      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/xai@3.0.126(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
+      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
       zod: 4.6.6
@@ -21183,7 +21183,7 @@ snapshots:
 
   '@opeoginni/github-copilot-openai-compatible@1.0.0(patch_hash=e0be38439b76d1d8d7966c0f789373ed393adba22bd9b0ff333898c0c8223301)(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=8345e383060443950bab0bd5f64b9d5d283431eed9901167169cd22813c0958b)(zod@4.6.6)
+      '@ai-sdk/openai-compatible': 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.64(zod@4.6.6)
     transitivePeerDependencies:

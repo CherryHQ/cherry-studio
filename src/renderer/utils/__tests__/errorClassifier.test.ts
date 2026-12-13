@@ -300,7 +300,7 @@ describe('classifyError', () => {
     }
   )
 
-  it('classifies a message-only sign-in refusal as unknown', () => {
+  it('uses the neutral diagnosis for a sign-in refusal without provider identity', () => {
     const error = makeError({
       name: 'ModelUnavailableError',
       message: 'Sign in to Cherry AI to use this model',
