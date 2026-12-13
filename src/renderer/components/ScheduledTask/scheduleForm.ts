@@ -5,13 +5,26 @@ import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { IntervalTriggerSchema, type TimeTrigger } from '@shared/data/api/schemas/jobs'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
-export type ScheduleKind = 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'interval' | 'once' | 'cron'
+/** How a task repeats. Only `times` holds several rules; the other modes store one trigger. */
+export type ScheduleMode = 'times' | 'hourly' | 'interval' | 'once'
+
+/**
+ * One rule of a `times` schedule. A time rule is a clock time on chosen days of the week
+ * (cron day numbers, `0` = Sunday); any other cron expression stays a raw cron rule.
+ */
+export type ScheduleRule =
+  | { id: string; type: 'time'; hour: string; minute: string; days: string[] }
+  | { id: string; type: 'cron'; expr: string }
+
 export type ScheduleFormState = {
-  kind: ScheduleKind
-  value: string
-  weekday: string
+  mode: ScheduleMode
+  rules: ScheduleRule[]
+  intervalMinutes: string
+  onceAt: string
   timeoutMinutes: string
 }
+
+export type ScheduleError = 'invalid' | 'invalidCron' | 'noDays'
 
 export type TaskDraftSnapshot = {
   name: string
@@ -23,10 +36,29 @@ export type TaskDraftSnapshot = {
   reuseSessionId: string | null
 }
 
+export const WEEKDAY_VALUES = ['0', '1', '2', '3', '4', '5', '6'] as const
+const WORKDAYS = ['1', '2', '3', '4', '5']
+const WEEKEND = ['0', '6']
+const HOURLY_EXPR = '0 * * * *'
+
+let lastRuleId = 0
+export const newRuleId = () => `rule-${++lastRuleId}`
+
+const pad = (value: number | string) => String(value).padStart(2, '0')
+
+const dailyNineRule = (id: string): ScheduleRule => ({
+  id,
+  type: 'time',
+  hour: '09',
+  minute: '00',
+  days: [...WEEKDAY_VALUES]
+})
+
 export const DEFAULT_SCHEDULE: ScheduleFormState = {
-  kind: 'daily',
-  value: '09:00',
-  weekday: '1',
+  mode: 'times',
+  rules: [dailyNineRule('rule-default')],
+  intervalMinutes: '',
+  onceAt: '',
   timeoutMinutes: ''
 }
 
@@ -36,34 +68,10 @@ export const parseScheduleDate = (value: string) => {
   return Number.isNaN(date.getTime()) ? undefined : date
 }
 
-// Canonical value for the time presets: a sorted, deduped 'HH:MM,HH:MM…' list
-// sharing one minute — per-entry minutes would cross-product into extra cron firings.
-export const parseTimes = (value: string): { hours: string[]; minute: string } | null => {
-  const matches = value.split(',').map((part) => /^(\d{1,2}):(\d{2})$/.exec(part.trim()))
-  if (matches.some((match) => match === null)) return null
-
-  const minute = matches[0]![2]
-  if (Number(minute) > 59 || matches.some((match) => match![2] !== minute)) return null
-
-  const hours = matches.map((match) => Number(match![1]))
-  if (hours.some((hour) => hour > 23)) return null
-
-  const uniqueSorted = [...new Set(hours)].sort((a, b) => a - b)
-  return { hours: uniqueSorted.map((hour) => String(hour).padStart(2, '0')), minute }
-}
-
-export const formatTimes = (hours: string[], minute: string) =>
-  [...new Set(hours)]
-    .sort()
-    .map((hour) => `${hour}:${minute}`)
-    .join(',')
-
 function isValidCronExpression(value: string): boolean {
-  const expression = value.trim()
-
   let cron: Cron | undefined
   try {
-    cron = new Cron(expression, { paused: true })
+    cron = new Cron(value.trim(), { paused: true })
     return cron.nextRun() !== null
   } catch {
     return false
@@ -72,103 +80,178 @@ function isValidCronExpression(value: string): boolean {
   }
 }
 
-/** Reads a cron trigger's first rule; the form edits one rule per task. */
-export function triggerToFormState(trigger: TimeTrigger): Omit<ScheduleFormState, 'timeoutMinutes'> {
-  if (trigger.kind === 'interval') {
-    return {
-      kind: 'interval',
-      // Five decimal places in minutes keep sub-millisecond precision without displaying repeating decimals.
-      value: String(Number((trigger.ms / 60_000).toFixed(5))),
-      weekday: '1'
-    }
+/** Parses a cron day-of-week field made of numbers and ranges; `null` for anything else. */
+function parseDays(field: string): string[] | null {
+  if (field === '*') return [...WEEKDAY_VALUES]
+  const days = new Set<string>()
+  for (const part of field.split(',')) {
+    const match = /^(\d)(?:-(\d))?$/.exec(part)
+    if (!match) return null
+    const from = Number(match[1])
+    const to = match[2] === undefined ? from : Number(match[2])
+    if (to > 7 || from > to) return null
+    for (let day = from; day <= to; day++) days.add(String(day % 7))
   }
+  return WEEKDAY_VALUES.filter((day) => days.has(day))
+}
 
-  if (trigger.kind === 'once') {
-    return {
-      kind: 'once',
-      value: new Date(trigger.at).toISOString(),
-      weekday: '1'
-    }
-  }
+const sameDays = (days: readonly string[], set: readonly string[]) =>
+  days.length === set.length && set.every((day) => days.includes(day))
 
-  const [expr] = trigger.exprs
+/** Names a day set the form and summaries call by one word; `null` for any other set. */
+export function getDayPreset(days: readonly string[]): 'none' | 'daily' | 'weekdays' | 'weekend' | null {
+  if (days.length === 0) return 'none'
+  if (days.length === WEEKDAY_VALUES.length) return 'daily'
+  if (sameDays(days, WORKDAYS)) return 'weekdays'
+  if (sameDays(days, WEEKEND)) return 'weekend'
+  return null
+}
+
+function formatDays(days: readonly string[]): string {
+  const preset = getDayPreset(days)
+  if (preset === 'daily') return '*'
+  if (preset === 'weekdays') return '1-5'
+  return [...days].sort().join(',')
+}
+
+/** `M H[,H…] * * DOW` with one minute value; other expressions are not time rules. */
+function parseTimeExpression(expr: string): { minute: number; hours: number[]; days: string[] } | null {
   const parts = expr.trim().split(/\s+/)
-  if (parts.length !== 5) {
-    return { kind: 'cron', value: expr, weekday: '1' }
+  if (parts.length !== 5) return null
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = parts
+  if (!/^\d{1,2}$/.test(minute) || Number(minute) > 59 || dayOfMonth !== '*' || month !== '*') return null
+  const hours = hour.split(',')
+  if (!hours.every((part) => /^\d{1,2}$/.test(part) && Number(part) <= 23)) return null
+  const days = parseDays(dayOfWeek)
+  if (!days) return null
+  return { minute: Number(minute), hours: [...new Set(hours.map(Number))].sort((a, b) => a - b), days }
+}
+
+function expressionToRules(expr: string): ScheduleRule[] {
+  const time = parseTimeExpression(expr)
+  if (!time) return [{ id: newRuleId(), type: 'cron', expr }]
+  return time.hours.map((hour) => ({
+    id: newRuleId(),
+    type: 'time',
+    hour: pad(hour),
+    minute: pad(time.minute),
+    days: time.days
+  }))
+}
+
+/** Reads a stored trigger into the form; every cron rule becomes an editable rule. */
+export function triggerToFormState(trigger: TimeTrigger): Omit<ScheduleFormState, 'timeoutMinutes'> {
+  const base = { mode: 'times' as ScheduleMode, rules: [dailyNineRule(newRuleId())], intervalMinutes: '', onceAt: '' }
+  if (trigger.kind === 'interval') {
+    // Five decimal places in minutes keep sub-millisecond precision without displaying repeating decimals.
+    return { ...base, mode: 'interval', intervalMinutes: String(Number((trigger.ms / 60_000).toFixed(5))) }
   }
-
-  const [minutePart, hourPart, dayOfMonth, month, dayOfWeek] = parts
-  if (minutePart === '0' && hourPart === '*' && dayOfMonth === '*' && month === '*' && dayOfWeek === '*') {
-    return { kind: 'hourly', value: '', weekday: '1' }
+  if (trigger.kind === 'once') {
+    return { ...base, mode: 'once', onceAt: new Date(trigger.at).toISOString() }
   }
-
-  const minute = Number(minutePart)
-  const hourParts = hourPart.split(',')
-  const hasValidTime =
-    Number.isInteger(minute) &&
-    minute >= 0 &&
-    minute <= 59 &&
-    hourParts.every((part) => /^\d{1,2}$/.test(part) && Number(part) <= 23)
-
-  if (!hasValidTime || dayOfMonth !== '*' || month !== '*') {
-    return { kind: 'cron', value: expr, weekday: '1' }
+  if (trigger.exprs.length === 1 && trigger.exprs[0].trim() === HOURLY_EXPR) {
+    return { ...base, mode: 'hourly' }
   }
+  return { ...base, rules: trigger.exprs.flatMap(expressionToRules) }
+}
 
-  // Canonical form: sorted, deduped (matches parseTimes/formatTimes so the UI
-  // multi-select never disagrees with the value it renders).
-  const value = formatTimes(
-    hourParts.map((part) => part.padStart(2, '0')),
-    String(minute).padStart(2, '0')
-  )
-  if (dayOfWeek === '*') return { kind: 'daily', value, weekday: '1' }
-  if (dayOfWeek === '1-5') return { kind: 'weekdays', value, weekday: '1' }
-  if (/^[0-6]$/.test(dayOfWeek)) return { kind: 'weekly', value, weekday: dayOfWeek }
-  return { kind: 'cron', value: expr, weekday: '1' }
+/**
+ * Turns the rules into cron expressions in row order. Time rules sharing a minute and days
+ * merge into one expression, so a stored `0 9,18 * * *` saves back unchanged.
+ */
+function rulesToExpressions(rules: readonly ScheduleRule[]): string[] | null {
+  if (rules.length === 0) return null
+  const exprs: string[] = []
+  const merged = new Map<string, { index: number; minute: string; days: string; hours: Set<number> }>()
+  for (const rule of rules) {
+    if (rule.type === 'cron') {
+      const expr = rule.expr.trim()
+      if (!isValidCronExpression(expr)) return null
+      exprs.push(expr)
+      continue
+    }
+    if (rule.days.length === 0) return null
+    const days = formatDays(rule.days)
+    const key = `${Number(rule.minute)}|${days}`
+    const group = merged.get(key)
+    if (group) {
+      group.hours.add(Number(rule.hour))
+      continue
+    }
+    merged.set(key, {
+      index: exprs.length,
+      minute: String(Number(rule.minute)),
+      days,
+      hours: new Set([Number(rule.hour)])
+    })
+    exprs.push('')
+  }
+  for (const group of merged.values()) {
+    const hours = [...group.hours].sort((a, b) => a - b).join(',')
+    exprs[group.index] = `${group.minute} ${hours} * * ${group.days}`
+  }
+  return [...new Set(exprs)]
 }
 
 export function formStateToTrigger(schedule: ScheduleFormState): TimeTrigger | null {
-  if (schedule.kind === 'hourly') return { kind: 'cron', exprs: ['0 * * * *'] }
-
-  if (schedule.kind === 'interval') {
-    const minutes = Number(schedule.value.trim())
-    if (!Number.isInteger(minutes) || minutes <= 0) return null
-    const interval = IntervalTriggerSchema.safeParse({ kind: 'interval', ms: minutes * 60_000 })
-    return interval.success ? interval.data : null
+  switch (schedule.mode) {
+    case 'hourly':
+      return { kind: 'cron', exprs: [HOURLY_EXPR] }
+    case 'interval': {
+      const minutes = Number(schedule.intervalMinutes.trim())
+      if (!Number.isInteger(minutes) || minutes <= 0) return null
+      const interval = IntervalTriggerSchema.safeParse({ kind: 'interval', ms: minutes * 60_000 })
+      return interval.success ? interval.data : null
+    }
+    case 'once': {
+      const at = Date.parse(schedule.onceAt.trim())
+      return Number.isFinite(at) ? { kind: 'once', at } : null
+    }
+    case 'times': {
+      const exprs = rulesToExpressions(schedule.rules)
+      return exprs ? { kind: 'cron', exprs } : null
+    }
   }
-
-  if (schedule.kind === 'once') {
-    const at = Date.parse(schedule.value.trim())
-    return Number.isFinite(at) ? { kind: 'once', at } : null
-  }
-
-  if (schedule.kind === 'cron') {
-    const expr = schedule.value.trim()
-    return isValidCronExpression(expr) ? { kind: 'cron', exprs: [expr] } : null
-  }
-
-  const times = parseTimes(schedule.value)
-  if (!times || times.hours.length === 0) return null
-  const prefix = `${Number(times.minute)} ${times.hours.map(Number).join(',')} * *`
-
-  if (schedule.kind === 'daily') return { kind: 'cron', exprs: [`${prefix} *`] }
-  if (schedule.kind === 'weekdays') return { kind: 'cron', exprs: [`${prefix} 1-5`] }
-  if (!/^[0-6]$/.test(schedule.weekday)) return null
-  return { kind: 'cron', exprs: [`${prefix} ${schedule.weekday}`] }
 }
 
-export function scheduleForKind(kind: ScheduleKind, current: ScheduleFormState): ScheduleFormState {
-  switch (kind) {
-    case 'hourly':
-      return { ...current, kind, value: '' }
-    case 'daily':
-    case 'weekdays':
-    case 'weekly':
-      return { ...current, kind, value: parseTimes(current.value) ? current.value : '09:00' }
-    case 'interval':
-    case 'once':
-    case 'cron':
-      return { ...current, kind, value: '' }
+export function isScheduleRuleValid(rule: ScheduleRule): boolean {
+  return rule.type === 'cron' ? isValidCronExpression(rule.expr) : rule.days.length > 0
+}
+
+/** Every distinct reason the schedule cannot be saved; empty when it can. */
+export function getScheduleErrors(schedule: ScheduleFormState): ScheduleError[] {
+  if (formStateToTrigger(schedule)) return []
+  if (schedule.mode !== 'times') return ['invalid']
+  const errors = new Set<ScheduleError>()
+  for (const rule of schedule.rules) {
+    if (!isScheduleRuleValid(rule)) errors.add(rule.type === 'cron' ? 'invalidCron' : 'noDays')
   }
+  return errors.size > 0 ? [...errors] : ['invalid']
+}
+
+/** A new time rule after the last one: the next hour, on the same days. */
+export function nextTimeRule(rules: readonly ScheduleRule[]): ScheduleRule {
+  const last = rules.findLast((rule) => rule.type === 'time')
+  if (!last || last.type !== 'time') return dailyNineRule(newRuleId())
+  return {
+    id: newRuleId(),
+    type: 'time',
+    hour: pad((Number(last.hour) + 1) % 24),
+    minute: last.minute,
+    days: last.days
+  }
+}
+
+/** The next `count` runs across every rule, one per minute. */
+export function getUpcomingRuns(trigger: TimeTrigger | null, count: number): Date[] {
+  if (trigger?.kind !== 'cron') return []
+  const byMinute = new Map<number, Date>()
+  for (const expr of trigger.exprs) {
+    const cron = new Cron(expr, { paused: true, timezone: trigger.timezone })
+    for (const date of cron.nextRuns(count)) byMinute.set(Math.floor(date.getTime() / 60_000), date)
+    cron.stop()
+  }
+  return [...byMinute.values()].sort((a, b) => a.getTime() - b.getTime()).slice(0, count)
 }
 
 export function taskToDraftSnapshot(task: ScheduledTaskEntity): TaskDraftSnapshot {
@@ -186,26 +269,32 @@ export function taskToDraftSnapshot(task: ScheduledTaskEntity): TaskDraftSnapsho
   }
 }
 
+const ruleKey = (rule: ScheduleRule) =>
+  rule.type === 'cron' ? `cron:${rule.expr}` : `time:${rule.hour}:${rule.minute}:${[...rule.days].sort().join(',')}`
+
+/** Whether two forms describe the same schedule; values hidden by the mode are ignored. */
 export function scheduleInputsEqual(a: ScheduleFormState, b: ScheduleFormState): boolean {
-  return a.kind === b.kind && a.value === b.value && a.weekday === b.weekday
+  if (a.mode !== b.mode) return false
+  switch (a.mode) {
+    case 'hourly':
+      return true
+    case 'interval':
+      return a.intervalMinutes === b.intervalMinutes
+    case 'once':
+      return a.onceAt === b.onceAt
+    case 'times':
+      return stringArraysEqual(a.rules.map(ruleKey), b.rules.map(ruleKey))
+  }
 }
 
 export function stringArraysEqual(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index])
 }
 
-/**
- * Applies an edited schedule to the saved trigger. A cron edit replaces only the
- * first rule, which is the one the form shows, and keeps the others.
- */
+/** Applies an edited schedule to the saved trigger, keeping its timezone and run limit. */
 export function preserveCompatibleTriggerMetadata(previous: TimeTrigger, next: TimeTrigger): TimeTrigger {
-  if (previous.kind === 'cron' && next.kind === 'cron') {
-    const [first] = next.exprs
-    return { ...previous, exprs: [first, ...previous.exprs.slice(1).filter((expr) => expr !== first)] }
-  }
-  if (previous.kind === 'interval' && next.kind === 'interval') {
-    return { ...previous, ms: next.ms }
-  }
+  if (previous.kind === 'cron' && next.kind === 'cron') return { ...previous, exprs: next.exprs }
+  if (previous.kind === 'interval' && next.kind === 'interval') return { ...previous, ms: next.ms }
   return next
 }
 
@@ -222,27 +311,32 @@ export function getWeekdayLabel(weekday: string, t: TFunction) {
   return labels[weekday] ?? weekday
 }
 
+function getExpressionSummary(expr: string, t: TFunction): string {
+  if (expr.trim() === HOURLY_EXPR) return t('agent.tasks.schedule.summary.hourly')
+  const parsed = parseTimeExpression(expr)
+  if (!parsed) return expr
+  const time = parsed.hours.map((hour) => `${pad(hour)}:${pad(parsed.minute)}`).join(', ')
+  const { days } = parsed
+  const preset = getDayPreset(days)
+  if (preset === 'daily') return t('agent.tasks.schedule.summary.daily', { time })
+  if (preset === 'weekdays') return t('agent.tasks.schedule.summary.weekdays', { time })
+  // Monday first, matching how the summaries already name the working week.
+  const weekday = [...days]
+    .sort((a, b) => ((Number(a) + 6) % 7) - ((Number(b) + 6) % 7))
+    .map((day) => getWeekdayLabel(day, t))
+    .join(t('agent.tasks.schedule.summary.daySeparator'))
+  return t('agent.tasks.schedule.summary.weekly', { weekday, time })
+}
+
 export function getTriggerSummary(trigger: TimeTrigger, t: TFunction) {
-  const schedule = triggerToFormState(trigger)
-  // Time presets may hold a comma-joined list; space it out for display.
-  const time = schedule.value.split(',').join(', ')
-  switch (schedule.kind) {
-    case 'hourly':
-      return t('agent.tasks.schedule.summary.hourly')
-    case 'daily':
-      return t('agent.tasks.schedule.summary.daily', { time })
-    case 'weekdays':
-      return t('agent.tasks.schedule.summary.weekdays', { time })
-    case 'weekly':
-      return t('agent.tasks.schedule.summary.weekly', {
-        weekday: getWeekdayLabel(schedule.weekday, t),
-        time
-      })
+  switch (trigger.kind) {
     case 'interval':
-      return t('agent.tasks.schedule.summary.interval', { count: Number(schedule.value) })
+      return t('agent.tasks.schedule.summary.interval', { count: Number((trigger.ms / 60_000).toFixed(5)) })
     case 'once':
-      return new Date(schedule.value).toLocaleString()
+      return new Date(trigger.at).toLocaleString()
     case 'cron':
-      return schedule.value
+      return trigger.exprs
+        .map((expr) => getExpressionSummary(expr, t))
+        .join(t('agent.tasks.schedule.summary.ruleSeparator'))
   }
 }
