@@ -59,6 +59,39 @@ describe('createMcpInputSchema', () => {
     expect(schema.validate!({ enabled: true, flags: ['true'] })).toMatchObject({ success: false })
   })
 
+  it('normalizes schema dependencies while preserving property names in dependency lists', () => {
+    const schema = createMcpInputSchema({
+      type: 'object',
+      dependencies: {
+        bool: { properties: { confirmed: { type: 'bool' } } },
+        confirmed: ['bool']
+      }
+    } as never)
+
+    expect(schema.jsonSchema).toMatchObject({
+      dependencies: { bool: { properties: { confirmed: { type: 'boolean' } } }, confirmed: ['bool'] }
+    })
+    expect(schema.validate!({ bool: 1, confirmed: false })).toMatchObject({ success: true })
+    expect(schema.validate!({ bool: 1, confirmed: 'false' })).toMatchObject({ success: false })
+    expect(schema.validate!({ confirmed: true })).toMatchObject({ success: false })
+  })
+
+  it('normalizes boolean types for unevaluated array items and object properties', () => {
+    const schema = createMcpInputSchema({
+      type: 'object',
+      properties: { flags: { type: 'array', unevaluatedItems: { type: 'bool' } } },
+      unevaluatedProperties: { type: 'bool' }
+    } as never)
+
+    expect(schema.jsonSchema).toMatchObject({
+      properties: { flags: { unevaluatedItems: { type: 'boolean' } } },
+      unevaluatedProperties: { type: 'boolean' }
+    })
+    expect(schema.validate!({ flags: [true], debug: false })).toMatchObject({ success: true })
+    expect(schema.validate!({ flags: ['true'] })).toMatchObject({ success: false })
+    expect(schema.validate!({ debug: 'false' })).toMatchObject({ success: false })
+  })
+
   it.each([
     ['null', null],
     ['undefined', undefined],
