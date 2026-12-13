@@ -24,7 +24,7 @@ import type { JobHandler } from '@main/core/job/types'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import type { Disposable } from '@main/core/lifecycle/event'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
-import type { Trigger } from '@shared/data/api/schemas/jobs'
+import type { CatchUpPolicy, Trigger } from '@shared/data/api/schemas/jobs'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
 
 // Locally augment JobRegistry so test payloads type-check. The dummy entry is
@@ -223,6 +223,65 @@ describe('JobManager schedule control APIs', () => {
 
       expect(await jobManager.unregisterJobScheduleById(snap.id)).toBe(true)
       expect(await jobManager.unregisterJobScheduleById('does-not-exist')).toBe(false)
+    })
+  })
+
+  // ----------------------------------------------------------------------
+  // Late cron fires — moving the wall clock while no timer elapses stands in
+  // for system sleep; croner delivers the passed due time on its next check.
+  // ----------------------------------------------------------------------
+
+  describe('late cron fires', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      vi.setSystemTime(new Date('2030-01-01T08:00:00Z'))
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    function registerDailyNine(name: string, catchUpPolicy: CatchUpPolicy) {
+      return jobManager.registerJobSchedule({
+        type: DUMMY_TYPE,
+        name,
+        trigger: { kind: 'cron', expr: '0 9 * * *', timezone: 'UTC' },
+        jobInputTemplate: {},
+        catchUpPolicy
+      })
+    }
+
+    async function sleepUntil(iso: string) {
+      vi.setSystemTime(new Date(iso))
+      await vi.advanceTimersByTimeAsync(30_000)
+    }
+
+    it('skips a skip-missed fire delivered after a sleep, keeps on-time fires, and moves nextRun on', async () => {
+      const { id } = registerDailyNine('sleep-skip', { kind: 'skip-missed' })
+
+      await vi.advanceTimersByTimeAsync(Date.parse('2030-01-01T09:00:00Z') - Date.now())
+      expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+      const onTimeRun = jobScheduleService.getById(id)?.lastRun
+
+      await sleepUntil('2030-01-02T13:00:00Z')
+      expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+      expect(jobScheduleService.getById(id)?.lastRun).toBe(onTimeRun)
+      expect(jobScheduleService.getById(id)?.nextRun).toBe('2030-01-03T09:00:00.000Z')
+    })
+
+    it('still runs an after-startup fire delivered after a sleep', async () => {
+      const { id } = registerDailyNine('sleep-catch-up', { kind: 'after-startup', minutes: 3 })
+
+      await sleepUntil('2030-01-01T13:00:00Z')
+      expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+    })
+
+    it('runs a manual trigger made right after a wake, while nextRun is still the passed due time', async () => {
+      const { id } = registerDailyNine('sleep-manual', { kind: 'skip-missed' })
+      vi.setSystemTime(new Date('2030-01-01T13:00:00Z'))
+
+      expect(await jobManager.triggerJobScheduleNowById(id)).toBe(true)
+      expect(jobService.list({ scheduleId: id })).toHaveLength(1)
     })
   })
 

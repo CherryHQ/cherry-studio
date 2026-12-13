@@ -68,6 +68,14 @@ const DELAYED_PROMOTION_INTERVAL_MS = 5 * 60 * 1000 // 5min
 const JOB_MANAGER_STARTUP_DELAY_MS = 60_000
 
 /**
+ * How far past its persisted `nextRun` a natural cron fire may arrive and still
+ * count as on time. An uninterrupted timer fires within milliseconds; a fire
+ * delivered after system sleep is a missed fire, which `skip-missed` drops as
+ * startup catch-up does.
+ */
+const LATE_CRON_FIRE_MS = 60_000
+
+/**
  * Budget for draining in-flight jobs in `onStop`. Deliberately under the
  * framework's per-service ceiling so this drain gives up first and the cleanup
  * after it still runs — at or above the ceiling the timeout branch would be
@@ -242,6 +250,12 @@ export class JobManager extends BaseService {
    * the entry mid-window).
    */
   private readonly pausedCronScheduleIds = new Set<string>()
+  /**
+   * Cron schedule ids being run by `triggerJobScheduleNowById`. Croner's
+   * `trigger()` invokes the armed fire callback, which reads this set so an
+   * explicit run is never dropped as a late fire.
+   */
+  private readonly manualCronFireIds = new Set<string>()
   /**
    * Delayed/retry promotion fires suppressed by the pause gate, keyed by
    * SchedulerService id (`job:*` / `retry:*`). Their once-timers self-clean
@@ -1537,9 +1551,15 @@ export class JobManager extends BaseService {
     // explicit request (pause-window callers include an AI turn settling
     // through cherryAutonomyTools). The fallback row lands `pending` at rest
     // and dispatches on release; `true` keeps meaning "row persisted".
-    const triggered = this.isAutonomySuspended
-      ? false
-      : await application.get('SchedulerService').triggerNow(`schedule:${id}`)
+    let triggered = false
+    if (!this.isAutonomySuspended) {
+      this.manualCronFireIds.add(id)
+      try {
+        triggered = await application.get('SchedulerService').triggerNow(`schedule:${id}`)
+      } finally {
+        this.manualCronFireIds.delete(id)
+      }
+    }
     if (triggered) return true
     if (schedule.trigger.kind === 'once') {
       const current = jobScheduleService.getById(id)
@@ -2228,6 +2248,18 @@ export class JobManager extends BaseService {
   // ---------------- Schedule arming + catch-up ----------------
 
   /**
+   * Whether a cron fire is a missed fire that `skip-missed` must not run: a
+   * natural fire arriving more than `LATE_CRON_FIRE_MS` after the persisted
+   * `nextRun`. Croner delivers one within 30 s of a wake from system sleep for
+   * the due time the sleep passed. Manual runs are never late.
+   */
+  private isSkippedLateCronFire(schedule: JobScheduleSnapshot, firedAt: number): boolean {
+    if (schedule.trigger.kind !== 'cron' || schedule.catchUpPolicy.kind !== 'skip-missed') return false
+    if (this.manualCronFireIds.has(schedule.id) || schedule.nextRun === null) return false
+    return firedAt - Date.parse(schedule.nextRun) > LATE_CRON_FIRE_MS
+  }
+
+  /**
    * Wire a `jobScheduleTable` row into SchedulerService so each fire enqueues
    * a new Job. On every fire `markFired` updates `lastRun` and `nextRun` —
    * those columns drive overdue detection on next startup. A pre-existing
@@ -2296,6 +2328,22 @@ export class JobManager extends BaseService {
       if (!currentSchedule?.enabled || isSpentOnce(currentSchedule)) return
 
       const firedAt = Date.now()
+      if (this.isSkippedLateCronFire(currentSchedule, firedAt)) {
+        try {
+          jobScheduleService.setNextRun(schedule.id, scheduler.getNextRun(scheduleKey)?.getTime() ?? null)
+        } catch (err) {
+          logger.warn('Failed to persist nextRun after a skipped late fire', {
+            scheduleId: schedule.id,
+            err: (err as Error).message
+          })
+        }
+        logger.info('Skipping late cron fire (skip-missed)', {
+          scheduleId: schedule.id,
+          dueAt: currentSchedule.nextRun,
+          firedAt: new Date(firedAt).toISOString()
+        })
+        return
+      }
       try {
         this.enqueue(currentSchedule.type as JobType, currentSchedule.jobInputTemplate as never, {
           scheduleId: currentSchedule.id
