@@ -10,6 +10,7 @@ import type {
   MessageProjectionView,
   ProjectionTarget
 } from '@shared/ai/messageProjection'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessageProjectionService } from '../MessageProjectionService'
 import { toolResultService } from '../ToolResultService'
@@ -234,6 +235,110 @@ describe('shared projection delivery', () => {
     expect(store.readParts(shell.parts)).toEqual([shell.parts[0], { type: 'text', text: 'B', state: 'done' }])
     expect(structural).not.toHaveBeenCalled()
     offPart()
+    off()
+  })
+
+  it('applies terminal truncation and appended output to the addressed tool without replacing its row', async () => {
+    const ipc = projectionIpc()
+    const store = new MessageProjectionService()
+    const off = store.subscribe(target, () => {})
+    const first = ipc.attachments[0]
+    const tool = {
+      type: 'dynamic-tool',
+      toolName: 'Shell',
+      toolCallId: 'shell',
+      state: 'input-available',
+      input: { command: 'ls' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'shell',
+            terminal: { id: 'log', output: '🌸abc', truncated: false }
+          }
+        }
+      }
+    } as const
+    first.resolve({ ...base, messages: [{ ...base.messages[0], parts: [tool], partIds: ['part'] }] })
+    await flush()
+    const row = store.partsFor(target).row('m')!
+    const before = row.getSnapshot()
+    const send = (revision: number) =>
+      ipc.emit(first.subscriptionId, {
+        kind: 'topic',
+        type: 'parts',
+        revision,
+        patches: [
+          {
+            type: 'part-tool-terminal',
+            partId: 'part',
+            delta: { toolCallId: 'shell', terminalId: 'log', drop: 2, append: '新', truncated: true }
+          }
+        ]
+      })
+    send(1)
+    send(1)
+    expect(store.readPart(target, 'part')).toMatchObject({
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'shell',
+            terminal: { id: 'log', output: 'abc新', truncated: true }
+          }
+        }
+      }
+    })
+    expect(tool.callProviderMetadata.cherry.canonicalTool.terminal.output).toBe('🌸abc')
+    expect(row.getSnapshot()).toBe(before)
+    off()
+  })
+
+  it('applies terminal truncation and appended output to generic terminal blocks without mutating the source metadata', async () => {
+    const ipc = projectionIpc()
+    const store = new MessageProjectionService()
+    const off = store.subscribe(target, () => {})
+    const first = ipc.attachments[0]
+    const initialBlocks = [{ type: 'terminal' as const, terminalId: 'log', output: '🌸abc', truncated: false }]
+    const tool: Extract<CherryMessagePart, { type: 'dynamic-tool' }> = {
+      type: 'dynamic-tool',
+      toolName: 'Shell',
+      toolCallId: 'shell',
+      state: 'input-available',
+      input: {},
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'generic',
+            title: 'Shell',
+            blocks: initialBlocks
+          }
+        }
+      }
+    }
+    first.resolve({ ...base, messages: [{ ...base.messages[0], parts: [tool], partIds: ['part'] }] })
+    await flush()
+    ipc.emit(first.subscriptionId, {
+      kind: 'topic',
+      type: 'parts',
+      revision: 1,
+      patches: [
+        {
+          type: 'part-tool-terminal',
+          partId: 'part',
+          delta: { toolCallId: 'shell', terminalId: 'log', drop: 2, append: '新', truncated: true }
+        }
+      ]
+    })
+    expect(store.readPart(target, 'part')).toMatchObject({
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'generic',
+            blocks: [{ type: 'terminal', terminalId: 'log', output: 'abc新', truncated: true }]
+          }
+        }
+      }
+    })
+    expect(initialBlocks[0].output).toBe('🌸abc')
     off()
   })
 

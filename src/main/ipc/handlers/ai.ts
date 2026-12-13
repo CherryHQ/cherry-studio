@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { dialog } from 'electron'
 
 import { application } from '@application'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -19,11 +21,15 @@ import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
+import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
 import { openRequestPath } from '@main/services/file'
+import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
+import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
 import { PathStaleVersionError } from '@main/utils/file'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { ProjectionNotification } from '@shared/ai/messageProjection'
 import { ErrorCode, isDataApiError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
@@ -37,6 +43,26 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { exposeAiError } from './exposeAiError'
 
 const logger = loggerService.withContext('ipc/ai')
+
+function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
+  draft: T,
+  agentId?: string
+): T & { account?: LocalAgentAccount } {
+  if (!agentId) return draft
+  const saved = agentProviderService.getBinding(agentId)
+  if (
+    !saved ||
+    draft.presetId !== saved.presetId ||
+    draft.executableOverride !== saved.executableOverride ||
+    draft.args.length !== saved.args.length ||
+    draft.args.some((arg, index) => arg !== saved.args[index]) ||
+    Object.keys(draft.env).length !== Object.keys(saved.env).length ||
+    Object.entries(draft.env).some(([key, value]) => value !== saved.env[key])
+  )
+    return draft
+
+  return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
+}
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
   try {
@@ -61,6 +87,30 @@ async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
 function senderWebContents(senderId: WindowId | null): Electron.WebContents | undefined {
   if (senderId == null) return undefined
   return application.get('WindowManager').getWindow(senderId)?.webContents
+}
+
+const followupEditors = new WeakMap<Electron.WebContents, { id?: string }>()
+const liveFollowupEditors = new Set<string>()
+
+function followupEditOwner(sender: Electron.WebContents) {
+  let editor = followupEditors.get(sender)
+  if (!editor) {
+    const windowEditor: { id?: string } = {}
+    const invalidate = () => {
+      if (windowEditor.id) liveFollowupEditors.delete(windowEditor.id)
+      windowEditor.id = undefined
+    }
+    sender.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) invalidate()
+    })
+    sender.on('render-process-gone', invalidate)
+    sender.once('destroyed', invalidate)
+    followupEditors.set(sender, windowEditor)
+    editor = windowEditor
+  }
+  const id = (editor.id ??= randomUUID())
+  liveFollowupEditors.add(id)
+  return { id, isLive: (owner: string) => liveFollowupEditors.has(owner) }
 }
 
 /**
@@ -116,6 +166,14 @@ async function exposeAgentSessionArchiveError<T>(operation: () => T | Promise<T>
 }
 
 export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
+  'ai.agent.delegation.read': async ({ originSessionId, requestId }) =>
+    application.get('AgentDelegationService').read(originSessionId, requestId),
+  'ai.agent.delegation.cancel': ({ originSessionId, requestId }) =>
+    application.get('AgentDelegationService').cancel(originSessionId, requestId),
+  'ai.agent.delegation.respond': async ({ originSessionId, requestId, approvalId, ...decision }, { senderId }) => {
+    if (!senderId) return false
+    return application.get('AgentDelegationService').respond(originSessionId, requestId, approvalId, decision)
+  },
   'ai.agent.session.predict_prompt': (input) => application.get('AgentSessionRuntimeService').predictPrompt(input),
   'ai.agent.session.abort_prediction': async ({ sessionId, requestId }) =>
     application.get('AgentSessionRuntimeService').abortPromptPrediction(sessionId, requestId),
@@ -209,6 +267,36 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     await application.get('AiStreamManager').abortAndDrain(topicId, 'user-requested')
   },
 
+  // ── Composer follow-up queue — main memory is the authority; windows are editors/viewers. ──
+  'ai.followups.enqueue': async (input, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.enqueue requires a managed window')
+    return application.get('ComposerFollowupQueueService').enqueue(input, senderId)
+  },
+  'ai.followups.remove': async ({ topicId, id }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.remove requires a managed window')
+    return application.get('ComposerFollowupQueueService').remove(topicId, id)
+  },
+  'ai.followups.reorder': async ({ topicId, before, after }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.reorder requires a managed window')
+    return application.get('ComposerFollowupQueueService').reorder(topicId, before, after)
+  },
+  'ai.followups.set_paused': async ({ topicId, paused }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.set_paused requires a managed window')
+    return application.get('ComposerFollowupQueueService').setPaused(topicId, paused)
+  },
+  'ai.followups.send': ({ topicId, id }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.send requires a managed window')
+    return application.get('ComposerFollowupQueueService').send(topicId, id)
+  },
+  'ai.followups.begin_edit': async ({ topicId, id, outgoing }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.begin_edit requires a managed window')
+    return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, outgoing)
+  },
+  'ai.followups.release_edit': async ({ topicId, id, consume }, { senderId }) => {
+    if (!senderId) throw new Error('ai.followups.release_edit requires a managed window')
+    return application.get('ComposerFollowupQueueService').releaseEdit(topicId, id, senderId, { consume })
+  },
+
   // ── Tool calls — deferred output lookup + approval decisions. ──
   'ai.tool.get_result': readToolResult,
   // The continuation dispatch streams to the caller window, so it needs that window's WebContents.
@@ -216,11 +304,93 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('AiService').respondToolApproval(payload, senderWebContents(senderId)),
 
   // ── Agent creation + session warm-connection lifecycle. ──
-  'ai.agent.create': createAgent,
+  'ai.local_agents.select_session_model': ({ sessionId, modelId }) =>
+    application.get('AgentSessionRuntimeService').selectLocalSessionModel(sessionId, modelId),
+  'ai.local_agents.set_config_option': ({ sessionId, configId, value }) =>
+    application.get('AgentSessionRuntimeService').setLocalConfigOption(sessionId, configId, value),
+  'ai.local_agents.set_thought_level': ({ sessionId, configId, value, modelId }) =>
+    application.get('AgentSessionRuntimeService').setLocalThoughtLevel(sessionId, configId, value, modelId),
+  'ai.local_agents.session_info': async ({ sessionId }) =>
+    application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId),
+  'ai.local_agents.set_session_interactive': async ({ sessionId, active }, { senderId }) => {
+    if (senderId)
+      await application.get('AgentSessionRuntimeService').setLocalSessionInteractive(senderId, sessionId, active)
+  },
+  'ai.local_agents.detect': detectLocalAgents,
+  'ai.local_agents.web_start': ({ agentId, ...config }) =>
+    application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId)),
+  'ai.local_agents.web_stop': ({ presetId }) => application.get('LocalAgentWebUiService').stop(presetId),
+  'ai.local_agents.web_open': ({ presetId }) => application.get('LocalAgentWebUiService').openUrl(presetId),
+  'ai.codebuddy_web.status': () => application.get('CodeBuddyWebUiService').getStatus(),
+  'ai.codebuddy_web.start': ({ agentId, ...config }) =>
+    application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId)),
+  'ai.codebuddy_web.stop': () => application.get('CodeBuddyWebUiService').stop(),
+  'ai.local_agents.open_terminal': ({ agentId, ...config }) =>
+    openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
+  'ai.local_agents.check': async ({ agentId, ...config }) => {
+    if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
+    return checkLocalAgent(resolveLocalAgentRequest(config, agentId))
+  },
+  'ai.local_agents.models': async ({ agentId, ...config }) => {
+    if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
+    return listLocalAgentModels(resolveLocalAgentRequest(config, agentId))
+  },
+  'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
+    application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
+  'ai.local_agents.read_account': ({ agentId, ...config }) =>
+    readLocalAgentAccount(resolveLocalAgentRequest(config, agentId)),
+  'ai.local_agents.authenticate': ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) =>
+    application
+      .get('LocalAgentAuthService')
+      .authenticate(requestId, config, methodId, { secret, provider }, senderId, agentId),
+  'ai.local_agents.cancel_auth': ({ requestId }, { senderId }) =>
+    application.get('LocalAgentAuthService').cancel(requestId, senderId),
+  'ai.local_agents.respond_auth_consent': async ({ requestId, promptId, decision }, { senderId }) =>
+    application.get('LocalAgentAuthService').respondToBrowserConsent(requestId, promptId, decision, senderId),
+  'ai.local_agents.logout': ({ agentId, ...config }) =>
+    application.get('LocalAgentAuthService').logout(resolveLocalAgentRequest(config, agentId), agentId),
+  'ai.local_agents.select_model': ({ agentId, nativeModel, ...selection }) =>
+    selectLocalAgentModel(agentId, nativeModel, selection),
+  'ai.local_agents.update_settings': async ({ agentId, name, settings }) => {
+    const wasEnabled = agentService.getAgent(agentId)?.localRuntime?.enabled === true
+    const { encryptedEnv, ...localRuntime } = protectLocalAgentEnvironment(settings, agentId)
+    const agent = agentService.updateAgent(agentId, { name, localRuntime }, { encryptedLocalEnv: encryptedEnv })
+    if (!agent) throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, 'Local Agent not found')
+    const authService = application.get('LocalAgentAuthService')
+    if (agent.localRuntime?.enabled === false) {
+      authService.onLocalAgentDisabled(agentId)
+    } else if (!wasEnabled && agent.localRuntime?.enabled === true) {
+      authService.onLocalAgentEnabled(agentId)
+    } else {
+      authService.invalidateAgentSubscriptionUsage(agentId)
+    }
+    return agent
+  },
+  'ai.local_agents.uninstall_components': ({ presetId, expectedPath }) =>
+    application.get('LocalAgentInstallService').getUninstallComponents(presetId, expectedPath),
+  'ai.local_agents.uninstall': ({ presetId, expectedPath, expectedComponents }) =>
+    application.get('LocalAgentInstallService').uninstall(presetId, expectedPath, expectedComponents),
+  'ai.local_agents.version': ({ presetId, latest }) =>
+    application.get('LocalAgentInstallService').getVersion(presetId, latest),
+  'ai.local_agents.install': ({ presetId, targetVersion, systemOnly }) =>
+    application.get('LocalAgentInstallService').install(presetId, targetVersion, systemOnly),
+  'ai.agent.create': async (input) => {
+    const agent = await createAgent(input)
+    if (agent.type === 'local') {
+      const authService = application.get('LocalAgentAuthService')
+      if (agent.localRuntime?.enabled) authService.onLocalAgentEnabled(agent.id)
+      else authService.onLocalAgentDisabled(agent.id)
+    }
+    return agent
+  },
   'ai.agent.preview_config_change': async ({ approvalId }) => previewAgentConfigChange(approvalId),
-  'ai.agent.restore': async ({ agentId }) => {
+  'ai.agent.restore': async ({ agentId, launchSettings }) => {
     try {
-      return await application.get('AgentLifecycleService').restoreAgent(agentId)
+      const agent = await application.get('AgentLifecycleService').restoreAgent(agentId, launchSettings)
+      const authService = application.get('LocalAgentAuthService')
+      if (agent.type === 'local' && agent.localRuntime?.enabled) authService.onLocalAgentEnabled(agentId)
+      else authService.invalidateAgentSubscriptionUsage(agentId)
+      return agent
     } catch (error) {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         throw new IpcError(aiErrorCodes.AI_AGENT_NOT_FOUND, error.message)
@@ -228,16 +398,28 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw error
     }
   },
-  'ai.agent.delete': ({ agentId, deleteSessions, permanent }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.delete': async ({ agentId, deleteSessions, permanent }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
       permanent
         ? application.get('AgentLifecycleService').purgeAgent(agentId)
         : application.get('AgentLifecycleService').archiveAgent(agentId, { archiveSessions: deleteSessions })
-    ),
-  'ai.agent.delete_permanently': ({ agentId, deleteSessions }) =>
-    exposeAgentSessionArchiveError(() =>
+    )
+    application.get('LocalAgentAuthService').onLocalAgentDisabled(agentId)
+    return {
+      deleted: result.deleted,
+      ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
+    }
+  },
+  'ai.agent.delete_permanently': async ({ agentId, deleteSessions }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveAgentPermanently(agentId, deleteSessions)
-    ),
+    )
+    application.get('LocalAgentAuthService').onLocalAgentDisabled(agentId)
+    return {
+      deleted: result.deleted,
+      ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
+    }
+  },
   'ai.agent.attachment_selections.list': ({ sessionId }) =>
     application.get('AttachmentPresenceService').list(sessionId),
   'ai.agent.sessions.delete': ({ agentId }) =>
@@ -254,20 +436,26 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }
   },
   'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
-  'ai.agent.session.commands': async ({ sessionId }) => {
-    await application.get('AgentSessionRuntimeService').listSessionCommands(sessionId)
+  'ai.agent.session.commands': async ({ sessionId, refresh }) => {
+    if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
   },
-  'ai.agent.session.delete': ({ sessionIds, permanent }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.session.delete': async ({ sessionIds, permanent }) => {
+    // Project the public shape: workspace cleanup details travel with the main-process
+    // result for Empty Archive, but the strict output schema publishes deletedIds only.
+    const result = await exposeAgentSessionArchiveError(() =>
       permanent
         ? application.get('AgentLifecycleService').purgeSessions(sessionIds)
         : application.get('AgentLifecycleService').archiveSessions(sessionIds)
-    ),
+    )
+    return { deletedIds: result.deletedIds }
+  },
   'ai.agent.session.restore': ({ sessionId }) => restoreAgentSession(sessionId),
-  'ai.agent.session.delete_permanently': ({ sessionIds }) =>
-    exposeAgentSessionArchiveError(() =>
+  'ai.agent.session.delete_permanently': async ({ sessionIds }) => {
+    const result = await exposeAgentSessionArchiveError(() =>
       application.get('AgentLifecycleService').deleteActiveSessionsPermanently(sessionIds)
-    ),
+    )
+    return { deletedIds: result.deletedIds }
+  },
   'ai.agent.session.reuse_or_create': (input) => application.get('AgentLifecycleService').reuseOrCreateSession(input),
   'ai.agent.session.fork': async ({ sourceSessionId, messageId }) => {
     try {
@@ -292,13 +480,12 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.agent.session.edit_target': ({ sessionId, messageId }) =>
     exposeAiStreamAdmission(() => application.get('AgentSessionRuntimeService').getEditTarget(sessionId, messageId)),
   'ai.agent.session.change_followups': async ({ topicId, change }, { senderId }) => {
-    if (!senderWebContents(senderId)) return false
-    return application.get('AgentSessionRuntimeService').changeFollowups(topicId, change)
-  },
-  'ai.agent.session.set_pending_input_count': async ({ sessionId, count }, { senderId }) => {
-    const wc = senderWebContents(senderId)
-    if (!wc) return
-    application.get('AgentSessionRuntimeService').setPendingInputCount(wc, sessionId, count)
+    const sender = senderWebContents(senderId)
+    if (!sender || sender.isDestroyed()) return false
+    const editor = 'token' in change ? followupEditOwner(sender) : undefined
+    return exposeAiStreamAdmission(() =>
+      application.get('AgentSessionRuntimeService').changeFollowups(topicId, change, editor)
+    )
   },
   'ai.agent.session.edit_resend': ({ sessionId, target, ...input }, { senderId }) =>
     exposeAiStreamAdmission(async () => {
@@ -325,6 +512,14 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }),
 
   // ── Agent session runtime queries & commands. ──
+  'ai.agent.session.compact': ({ sessionId, generation, instructions }) =>
+    application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions),
+  'ai.agent.session.refresh_goal': ({ sessionId }) =>
+    application.get('AgentSessionRuntimeService').refreshSessionGoal(sessionId),
+  'ai.agent.session.run_slash_command': ({ sessionId, text, generation, commandName, contextId }, { senderId }) =>
+    application
+      .get('AgentSessionRuntimeService')
+      .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName, contextId),
   'ai.agent.session.refresh_context_usage': async ({ sessionId }) => {
     application.get('AgentSessionRuntimeService').refreshContextUsageOnDemand(sessionId)
   },

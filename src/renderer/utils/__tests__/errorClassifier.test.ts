@@ -1,7 +1,10 @@
+import { APICallError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 
+import { serializeError } from '../../../main/ai/utils/serializeError'
 import { classifyError, getLocalModelResolutionFailure, isUnattributedClaudeCodeExit } from '../errorClassifier'
 import { serializeToastError } from '../errorToast'
 
@@ -53,6 +56,83 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  describe('image-fetch provider failures (#27372)', () => {
+    const imageDetail = 'Could not fetch the supplied image: connection reset by the image server'
+    const streamDetail = `400: ${imageDetail}`
+    const streamError = makeError({ name: null, message: streamDetail, streamStage: 'response-stream' })
+    const apiError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: imageDetail } }),
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+
+    it.each([
+      ['status-less mid-stream throw', streamError, undefined],
+      ['serialized HTTP 400', apiError, apiError],
+      ['retry wrapping HTTP 400', makeCopiedRetry(imageDetail, [apiError]), apiError]
+    ] as const)('classifies %s as a provider request failure', (_label, error, attempt) => {
+      if (attempt) expect(attempt).toMatchObject({ providerErrorCategory: 'stream' })
+
+      expect(classifyError(error, 'openai')).toEqual({
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.bad_request',
+        navTarget: '/settings/provider?id=openai'
+      })
+    })
+
+    it.each([
+      [
+        'nested HTTP 401',
+        { ...streamError, message: '400: Could not download supplied image: returned HTTP 401 Unauthorized' },
+        'auth'
+      ],
+      [
+        'nested HTTP 429',
+        { ...streamError, message: '400: The supplied image URL returned HTTP 429 Too Many Requests' },
+        'rate_limit'
+      ],
+      ['structured HTTP 401', { ...streamError, statusCode: 401 }, 'auth'],
+      ['structured HTTP 429', { ...streamError, statusCode: 429 }, 'rate_limit']
+    ] as const)('keeps the diagnosis for %s', (_label, error, category) => {
+      expect(classifyError(error, 'openai')).toEqual({
+        category,
+        i18nKey: `error.diagnosis.${category}`,
+        navTarget: '/settings/provider?id=openai'
+      })
+    })
+
+    it.each([
+      ['transport reset', { ...streamError, message: 'Upstream streaming connection reset by peer' }],
+      ['structured HTTP 200', { ...streamError, name: 'StreamError', statusCode: 200 }],
+      ['unanchored error code', { ...streamError, message: 'read ECONNRESET while logging invalid_request_error' }],
+      [
+        'status-less API call with a body-only 400 marker',
+        makeApiCallAttempt({
+          message: 'Cannot connect to API: ECONNRESET',
+          responseBody: '{"error":{"message":"400: nested"}}'
+        })
+      ],
+      [
+        'Claude Code process exit',
+        makeError({
+          name: 'ClaudeCodeProcessExitError',
+          message: '400: connection reset',
+          claudeCodeExitCategory: 'stream'
+        })
+      ]
+    ] as const)('keeps the stream diagnosis for %s', (_label, error) => {
+      expect(classifyError(error, 'openai')).toEqual({
+        category: 'stream',
+        i18nKey: 'error.diagnosis.stream',
+        navTarget: null
+      })
+    })
+  })
+
   it.each([
     'Response: content-type json, empty body, 0 bytes, request-id absent, server nginx.',
     'Response: content-type json, body is JSON but not a Message, 107 bytes, request-id absent.'
@@ -69,18 +149,51 @@ describe('classifyError', () => {
   })
 
   it.each(['', 'Provider unavailable', '   ', null, 'undefined'])(
-    'uses response-stream guidance only for a marked unknown failure (%j)',
+    'keeps an unclassified response-stream failure unknown (%j)',
     (message) => {
       const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
       expect(classifyError(error)).toEqual({
-        category: 'stream',
-        i18nKey: 'error.diagnosis.stream',
+        category: 'unknown',
+        i18nKey: 'error.diagnosis.unknown',
         navTarget: null
       })
       expect(error.message).toBe(message)
       expect(classifyError(makeError({ name: 'StreamError', message })).category).toBe('unknown')
     }
   )
+
+  it.each([
+    ['write', '{"path":"draft.md","content":"unfinished markdown'],
+    ['AskUserQuestion', '{"questions":[{"label":"connection reset']
+  ])('reports malformed %s arguments as a parse failure', (toolName, input) => {
+    const message = `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${input}`
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error)).toEqual({
+      category: 'parse',
+      i18nKey: 'error.diagnosis.parse',
+      navTarget: null
+    })
+  })
+
+  it.each([
+    [
+      'stream-banner wrapper',
+      '响应传输中断，请检查网络稳定性或重试 (Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "后期跃")'
+    ],
+    [
+      'retry wrapper',
+      'Failed after 2 attempts. Last error: Invalid input for tool AskUserQuestion: JSON parsing failed: Text: {"questions": [{"description": "后期跃")'
+    ]
+  ])('reports a %s truncated AskUserQuestion diagnostic as parse, not stream', (_kind, message) => {
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+
+    expect(classifyError(error)).toEqual({
+      category: 'parse',
+      i18nKey: 'error.diagnosis.parse',
+      navTarget: null
+    })
+  })
 
   it.each(['[SQLITE_BUSY] database is locked', 'Local initialization failed — operation timed out'])(
     'keeps local diagnostics out of provider and stream guidance (%s)',
@@ -94,11 +207,25 @@ describe('classifyError', () => {
     }
   )
 
+  // #24565: Pi internal gateway routing refusals must not fall back to generic stream/network guidance.
+  it.each([
+    'Provider "deepseek" cannot be routed through the internal gateway for pi agents',
+    'Provider "network-proxy" cannot be routed through the internal gateway for pi agents',
+    'Model "deepseek-flash" on provider "deepseek" cannot be routed through the internal gateway for pi agents'
+  ])('keeps Pi internal gateway routing refusals out of stream guidance even without errorSource (%s)', (message) => {
+    const error = makeError({ name: 'StreamError', message, streamStage: 'response-stream' })
+    expect(classifyError(error, 'deepseek')).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
+  })
+
   it.each([
     [401, 'auth'],
     [429, 'rate_limit'],
     [503, 'server']
-  ] as const)('keeps HTTP %i recovery ahead of the stream fallback', (statusCode, category) => {
+  ] as const)('classifies HTTP %i failures during response streaming', (statusCode, category) => {
     expect(classifyError(makeError({ message: '', statusCode, streamStage: 'response-stream' })).category).toBe(
       category
     )
@@ -132,6 +259,59 @@ describe('classifyError', () => {
     const error = makeError({ i18nKey: 'missing_finish_reason', streamStage: 'response-stream' })
     expect(classifyError(error).category).toBe('unknown')
     expect(error.i18nKey).toBe('missing_finish_reason')
+  })
+
+  // #26943: the main-process Cherry AI refusal carries the provider sign-in identity; Cherry AI signs in
+  // from Account settings. The class sits behind `@application` (unresolvable here), so reproduce its `name`
+  // and the identity fields `serializeError` forwards.
+  const makeSignInRefusal = (providerId: string): SerializedError =>
+    JSON.parse(
+      JSON.stringify(
+        serializeError(
+          Object.assign(new Error('Sign in to Cherry AI to use this model'), {
+            name: 'ModelUnavailableError',
+            i18nKey: 'chat.provider_sign_in_required',
+            providerId
+          })
+        )
+      )
+    )
+
+  it('routes the built-in Cherry AI sign-in refusal to Account settings', () => {
+    const error = { ...makeSignInRefusal('cherryai'), streamStage: 'response-stream' }
+
+    expect(classifyError(error, 'cherryai')).toEqual({
+      category: 'auth',
+      i18nKey: 'chat.input.quota_notice.sign_in_required',
+      navTarget: '/settings/profile'
+    })
+  })
+
+  it.each(['copilot', 'openai-codex'])(
+    'keeps provider sign-in recovery for %s on its provider settings page',
+    (providerId) => {
+      const error = { ...makeSignInRefusal(providerId), streamStage: 'response-stream' }
+
+      expect(classifyError(error, providerId)).toEqual({
+        category: 'auth',
+        i18nKey: 'error.chat.provider_sign_in_required',
+        navTarget: `/settings/provider?id=${encodeURIComponent(providerId)}`
+      })
+    }
+  )
+
+  it('keeps a message-only sign-in refusal on the stream diagnosis', () => {
+    const error = makeError({
+      name: 'ModelUnavailableError',
+      message: 'Sign in to Cherry AI to use this model',
+      streamStage: 'response-stream'
+    })
+
+    expect(classifyError(error, 'cherryai')).toEqual({
+      category: 'stream',
+      i18nKey: 'error.diagnosis.stream',
+      navTarget: null
+    })
   })
 
   const groqBody = `service_tier auto is not available for this org. You can check your plan at
@@ -184,9 +364,27 @@ required service tier.`
     [Object.assign(new Error('Too many requests'), { status: 429 }), 'rate_limit'],
     [{ name: 'Error', message: 'Process exited', stack: null, claudeCodeExitCategory: 'proxy' }, 'proxy'],
     ['net::ERR_INTERNET_DISCONNECTED', 'network'],
+    ['DeepSeek Harness startup timed out', 'dsh'],
+    ['DeepSeek Harness Web UI is unavailable', 'dsh'],
+    ['DeepSeek Harness exited before it was ready (code 1, signal null)', 'dsh'],
+    ['DeepSeek Harness failed during startup', 'dsh'],
     ['Unexplained failure', 'unknown']
   ] as const)('preserves the diagnosis when a thrown value enters a toast (%s)', (error, category) => {
     expect(classifyError(serializeToastError(error)).category).toBe(category)
+  })
+  describe('DSH startup guidance boundaries', () => {
+    // Config-class DeepSeek Harness failures must NOT get retry/restart startup guidance. #21912
+    it.each([
+      'The selected DeepSeek Harness model is disabled',
+      'DeepSeek Harness is not installed',
+      'DeepSeek Harness startup was cancelled'
+    ])('does not misclassify config-class failure %s as a retryable startup failure', (text) => {
+      expect(classifyError({ name: 'Error', message: text, stack: null }).category).toBe('unknown')
+    })
+
+    it('keeps plain network timeouts on the network category', () => {
+      expect(classifyError({ name: 'Error', message: 'Request timed out', stack: null }).category).toBe('network')
+    })
   })
   it.each([
     ['auth', '/settings/provider?id=anthropic'],
@@ -215,6 +413,46 @@ required service tier.`
       'anthropic'
     )
     expect(result.category).toBe('rate_limit')
+  })
+
+  it('routes ACP local-agent Authentication required errors (without HTTP status or API key mention) to local_agent_auth', () => {
+    expect(classifyError(makeError({ message: 'Authentication required: Authentication is required.' }))).toEqual({
+      category: 'auth',
+      i18nKey: 'error.diagnosis.local_agent_auth',
+      navTarget: '/settings/provider'
+    })
+
+    // HTTP 401 or explicit API key mentions keep the standard auth diagnosis.
+    expect(classifyError(makeError({ message: 'Authentication required', statusCode: 401 }))).toMatchObject({
+      category: 'auth',
+      i18nKey: 'error.diagnosis.auth'
+    })
+    expect(
+      classifyError(makeError({ message: 'Authentication required', statusCode: undefined }), 'openai')
+    ).toMatchObject({ category: 'auth', i18nKey: 'error.diagnosis.auth' })
+  })
+
+  it('routes LOCAL_AGENT_HOST_REQUIRED errors (top-level or nested) to local_agent_host_required', () => {
+    expect(
+      classifyError(
+        makeError({
+          code: 'LOCAL_AGENT_HOST_REQUIRED',
+          message: 'ZCode requires ZCode Desktop / zcode CLI to be installed (or configured via ZCODE_BIN).'
+        })
+      )
+    ).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.local_agent_host_required',
+      navTarget: '/settings/provider'
+    })
+
+    expect(
+      classifyError(makeCopiedRetry('Agent host missing', [makeError({ code: 'LOCAL_AGENT_HOST_REQUIRED' })]))
+    ).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.local_agent_host_required',
+      navTarget: '/settings/provider'
+    })
   })
 
   it('returns unknown for undefined error', () => {
@@ -569,6 +807,61 @@ required service tier.`
     expect(result.navTarget).toBe('/settings/provider')
   })
 
+  // #25414: ProviderService.assertProviderAvailable throws DataApiErrorFactory.notFound('Provider', id).
+  // Even when a Work conversation stream attaches streamStage: 'response-stream', it must classify as
+  // model and route to provider settings instead of falling back to the stream/network interruption banner.
+  it('classifies a missing provider error as model even when marked as response-stream', () => {
+    const result = classifyError(
+      makeError({
+        name: 'DataApiError',
+        message: "Provider with id 'deleted-provider' not found",
+        streamStage: 'response-stream'
+      })
+    )
+
+    expect(result).toEqual({
+      category: 'model',
+      i18nKey: 'error.diagnosis.model',
+      navTarget: '/settings/provider'
+    })
+  })
+
+  it('preserves apostrophe-containing provider IDs through the serialized Work error path', () => {
+    const serialized = JSON.parse(
+      JSON.stringify({
+        ...serializeError(DataApiErrorFactory.notFound('Provider', "team's-relay")),
+        streamStage: 'response-stream'
+      })
+    ) as SerializedError
+
+    expect(getLocalModelResolutionFailure(serialized)).toEqual({ providerId: "team's-relay" })
+    expect(classifyError(serialized, "team's-relay")).toEqual({
+      category: 'model',
+      i18nKey: 'error.diagnosis.model',
+      navTarget: '/settings/provider'
+    })
+  })
+
+  it.each([
+    [402, 'quota'],
+    [429, 'rate_limit']
+  ] as const)(
+    'preserves HTTP %i diagnosis across serialization when gateway text mimics missing provider',
+    (statusCode, expectedCategory) => {
+      const apiError = new APICallError({
+        message: "Provider with id 'custom-1' not found",
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues: {},
+        statusCode,
+        responseBody: JSON.stringify({ error: { message: "Provider with id 'custom-1' not found" } })
+      })
+      const serialized = JSON.parse(JSON.stringify(serializeError(apiError))) as SerializedError
+
+      expect(getLocalModelResolutionFailure(serialized)).toBeNull()
+      expect(classifyError(serialized).category).toBe(expectedCategory)
+    }
+  )
+
   // Rate limit
   it('classifies 429 as rate_limit', () => {
     const result = classifyError(makeError({ statusCode: 429 }))
@@ -922,6 +1215,7 @@ describe('getLocalModelResolutionFailure', () => {
     ["Model with id 'openai/gpt-test' not found", { modelId: 'openai/gpt-test' }],
     ["Provider with id 'team's-relay' not found", { providerId: "team's-relay" }],
     ["Provider with id 'team\nrelay' not found", { providerId: 'team\nrelay' }],
+    ["Provider with id 'custom-provider-1' not found", { providerId: 'custom-provider-1' }],
     ['Cannot resolve modelId: not-a-real-model', { modelId: 'not-a-real-model' }],
     ['Cannot resolve modelId="gpt-test" providerId="openai"', { providerId: 'openai', modelId: 'gpt-test' }],
     ['Cannot resolve modelId [gpt-test,other-model]', { modelId: 'gpt-test' }]
@@ -931,6 +1225,7 @@ describe('getLocalModelResolutionFailure', () => {
 
   it('does not mistake a provider response for a local resolution failure', () => {
     expect(getLocalModelResolutionFailure(makeError({ message: 'Model not found', status: 404 }))).toBeNull()
+    expect(getLocalModelResolutionFailure(makeError({ message: 'Provider not found', status: 404 }))).toBeNull()
   })
 })
 
@@ -993,4 +1288,16 @@ describe('isUnattributedClaudeCodeExit', () => {
   it('does not attribute an absent error', () => {
     expect(isUnattributedClaudeCodeExit()).toBe(false)
   })
+})
+
+it('does not classify local agent session message part invariant errors as stream interruptions', () => {
+  const result = classifyError(
+    makeError({
+      message: 'Agent session message part IDs must be unique in session "sess-1", message "msg-1", part "part-1"',
+      errorSource: 'local',
+      streamStage: 'response-stream'
+    })
+  )
+  expect(result.category).toBe('unknown')
+  expect(result.i18nKey).toBe('error.diagnosis.unknown')
 })

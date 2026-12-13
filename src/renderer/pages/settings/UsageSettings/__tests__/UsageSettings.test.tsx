@@ -1,17 +1,20 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Activity } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
+import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
 
 import { EMPTY_STATS_METRICS } from '../usageAnalytics'
 import UsageSettings from '../UsageSettings'
+import { useUsageData, type useUsageEntriesData } from '../useUsageData'
 
 const usageDataOverride = vi.hoisted(() => ({ current: {} as Record<string, unknown> }))
 const useUsageEntriesDataMock = vi.hoisted(() =>
-  vi.fn(() => ({
+  vi.fn<typeof useUsageEntriesData>(() => ({
     entries: [],
     total: 0,
     isLoading: false,
@@ -30,7 +33,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   useProviders: () => ({ providers: [] })
 }))
 
-vi.mock('@renderer/components/Chart', () => ({
+vi.mock('@cherrystudio/ui/chart', () => ({
   Chart: ({
     onDataPointClick
   }: {
@@ -45,20 +48,28 @@ vi.mock('@renderer/components/Chart', () => ({
 
 vi.mock('../UsageEntriesTable', () => ({
   UsageEntriesTable: ({
+    entries,
     activeFilterLabel,
     onClearFilter
   }: {
+    entries: AiUsageRecordEntry[]
     activeFilterLabel?: string
     onClearFilter?: () => void
-  }) =>
-    activeFilterLabel ? (
-      <div>
-        <span>{activeFilterLabel}</span>
-        <button type="button" onClick={onClearFilter}>
-          ClearFilter
-        </button>
-      </div>
-    ) : null
+  }) => (
+    <>
+      {activeFilterLabel && (
+        <div>
+          <span>{activeFilterLabel}</span>
+          <button type="button" onClick={onClearFilter}>
+            ClearFilter
+          </button>
+        </div>
+      )}
+      {entries.map((entry) => (
+        <div key={entry.id}>{entry.modelName ?? entry.id}</div>
+      ))}
+    </>
+  )
 }))
 
 vi.mock('../useUsageData', () => {
@@ -78,7 +89,7 @@ vi.mock('../useUsageData', () => {
   }
 
   return {
-    useUsageData: () => ({
+    useUsageData: vi.fn(() => ({
       costTotals: [],
       costCurrency: undefined,
       timelineBuckets: [],
@@ -94,7 +105,7 @@ vi.mock('../useUsageData', () => {
       exploreStatsLoading: false,
       exploreTimelineLoading: false,
       ...usageDataOverride.current
-    }),
+    })),
     useUsageEntriesData: useUsageEntriesDataMock
   }
 })
@@ -107,11 +118,53 @@ beforeAll(async () => {
   HTMLElement.prototype.scrollIntoView = () => {}
 })
 
+function TwoUsageTabs({ activeTab }: { activeTab: 'launchpad' | 'settings' }) {
+  return (
+    <>
+      <section aria-label="Launchpad Usage">
+        <Activity mode={activeTab === 'launchpad' ? 'visible' : 'hidden'}>
+          <UsageSettings />
+        </Activity>
+      </section>
+      <section aria-label="Settings Usage">
+        <Activity mode={activeTab === 'settings' ? 'visible' : 'hidden'}>
+          <UsageSettings />
+        </Activity>
+      </section>
+    </>
+  )
+}
+
 describe('UsageSettings', () => {
   beforeEach(() => {
     MockCacheUtils.resetMocks()
     usageDataOverride.current = {}
-    useUsageEntriesDataMock.mockClear()
+    useUsageEntriesDataMock.mockReset()
+  })
+
+  it('includes the new day when the open page regains focus after midnight', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 0, 31, 23, 59))
+      render(<UsageSettings />)
+      vi.setSystemTime(new Date(2026, 1, 1, 0, 1))
+      fireEvent.focus(window)
+
+      expect(useUsageData).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          windowRange: {
+            from: new Date(2026, 0, 3).getTime(),
+            to: new Date(2026, 1, 1, 23, 59, 59, 999).getTime()
+          },
+          previousWindowRange: {
+            from: new Date(2025, 11, 4).getTime(),
+            to: new Date(2026, 0, 2, 23, 59, 59, 999).getTime()
+          }
+        })
+      )
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('discloses that totals may include local estimates even for an empty selection', () => {
@@ -202,6 +255,22 @@ describe('UsageSettings', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByLabelText('总计 · Token')).toHaveTextContent('0')
   })
+  it('reports a failed trend query separately from a successful empty query', () => {
+    MockCacheUtils.setInitialState({ persist: [['settings.usage.rollup', 'daily']] })
+    usageDataOverride.current = { exploreTimelineError: new Error('Timeline unavailable') }
+    const view = render(<UsageSettings />)
+    const emptyLabel = i18n.t('settings.usage.explore.noBreakdown')
+
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+    expect(screen.queryByText(emptyLabel)).not.toBeInTheDocument()
+
+    usageDataOverride.current = {}
+    view.rerender(<UsageSettings />)
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText(emptyLabel)).toBeInTheDocument()
+  })
+
   it.each(['loading', 'error'])('does not show a numeric analysis summary while %s', (state) => {
     usageDataOverride.current = {
       overviewTotals: { ...EMPTY_STATS_METRICS, requestCount: 1 },
@@ -317,5 +386,137 @@ describe('UsageSettings', () => {
     expect(screen.getByRole('button', { name: 'ClearFilter' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'ClearFilter' }))
     expect(screen.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
+  })
+
+  it('clears the Launchpad Requests drill-down when Settings changes the shared date window', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 3, 15, 12))
+      const user = userEvent.setup()
+      const startOf30d = new Date(2026, 2, 17).getTime()
+      const endOf30d = new Date(2026, 3, 15, 23, 59, 59, 999).getTime()
+      const entries = [
+        ['old-drilldown', new Date(2026, 0, 16, 12).getTime(), 'openai', 'openai::gpt-4o'],
+        ['before-30d', startOf30d - 1, 'anthropic', 'anthropic::claude-3'],
+        ['at-30d-start', startOf30d, 'anthropic', 'anthropic::claude-3'],
+        ['at-30d-end', endOf30d, 'openai', 'openai::gpt-4o'],
+        ['after-30d', endOf30d + 1, 'openai', 'openai::gpt-4o']
+      ] as const
+      const records = entries.map(
+        ([name, timestamp, providerId, modelId], index): AiUsageRecordEntry => ({
+          id: `019c0800-0000-7000-8000-00000000000${index}`,
+          requestId: name,
+          recordKind: 'invocation',
+          requestCount: 1,
+          messageKind: null,
+          messageId: null,
+          providerId,
+          providerName: null,
+          sourceType: null,
+          sourceId: null,
+          sourceName: null,
+          sourceIcon: null,
+          modelId,
+          modelName: name,
+          modality: 'language',
+          apiKeyId: null,
+          apiKeyLabel: null,
+          apiKeyMasked: null,
+          apiKeyAttribution: 'unknown',
+          authMethod: null,
+          inputTokens: null,
+          outputTokens: null,
+          totalTokens: null,
+          reasoningTokens: null,
+          noCacheTokens: null,
+          cacheReadTokens: null,
+          cacheWriteTokens: null,
+          imageCount: null,
+          cost: null,
+          costCurrency: null,
+          costSource: null,
+          costBreakdown: null,
+          pricingSnapshot: null,
+          timeFirstTokenMs: null,
+          timeCompletionMs: null,
+          timeThinkingMs: null,
+          createdAt: new Date(timestamp).toISOString()
+        })
+      )
+      useUsageEntriesDataMock.mockImplementation(({ windowRange, groupFilter }) => {
+        const matchingEntries = records.filter((record) => {
+          const timestamp = Date.parse(record.createdAt)
+          return (
+            timestamp >= windowRange.from &&
+            timestamp <= windowRange.to &&
+            (groupFilter?.providerId === undefined || record.providerId === groupFilter.providerId) &&
+            (groupFilter?.modelId === undefined || record.modelId === groupFilter.modelId)
+          )
+        })
+        return {
+          entries: matchingEntries,
+          total: matchingEntries.length,
+          isLoading: false,
+          isRefreshing: false,
+          error: undefined,
+          hasNext: false,
+          loadNext: vi.fn()
+        }
+      })
+      MockCacheUtils.setInitialState({
+        persist: [
+          ['settings.usage.chart_type', 'line'],
+          ['settings.usage.group_by', 'model'],
+          ['settings.usage.rollup', 'daily']
+        ]
+      })
+      const metrics = { ...EMPTY_STATS_METRICS, totalTokens: 100, totalNoCacheTokens: 100, requestCount: 1 }
+      usageDataOverride.current = {
+        timelineBuckets: [{ ...metrics, date: '2026-04-15' }],
+        exploreTimelineRows: [
+          { ...metrics, date: '2026-01-16', providerId: 'openai', providerName: 'OpenAI', modelId: 'openai::gpt-4o' }
+        ]
+      }
+
+      const { rerender } = render(<TwoUsageTabs activeTab="launchpad" />)
+      const launchpad = within(screen.getByRole('region', { name: 'Launchpad Usage' }))
+      const settings = within(screen.getByRole('region', { name: 'Settings Usage' }))
+
+      await user.click(launchpad.getByRole('radio', { name: '最近 90 天' }))
+      await user.click(launchpad.getByRole('button', { name: 'MockChartPoint' }))
+      expect(launchpad.getByRole('button', { name: 'ClearFilter' })).toBeVisible()
+      expect(launchpad.getByText('old-drilldown')).toBeVisible()
+      expect(launchpad.queryByText('at-30d-start')).not.toBeInTheDocument()
+      expect(launchpad.queryByText('at-30d-end')).not.toBeInTheDocument()
+
+      rerender(<TwoUsageTabs activeTab="settings" />)
+      rerender(<TwoUsageTabs activeTab="launchpad" />)
+      expect(launchpad.getByRole('button', { name: 'ClearFilter' })).toBeVisible()
+      expect(launchpad.getByText('old-drilldown')).toBeVisible()
+
+      rerender(<TwoUsageTabs activeTab="settings" />)
+      expect(settings.getByRole('radio', { name: '最近 90 天' })).toHaveAttribute('aria-checked', 'true')
+      await user.click(settings.getByRole('radio', { name: '最近 30 天' }))
+      rerender(<TwoUsageTabs activeTab="launchpad" />)
+
+      expect(launchpad.getByText('at-30d-start')).toBeVisible()
+      expect(launchpad.getByText('at-30d-end')).toBeVisible()
+      expect(launchpad.queryByText('old-drilldown')).not.toBeInTheDocument()
+      expect(launchpad.queryByText('before-30d')).not.toBeInTheDocument()
+      expect(launchpad.queryByText('after-30d')).not.toBeInTheDocument()
+      expect(launchpad.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
+      expect(launchpad.getByRole('radio', { name: '最近 30 天' })).toHaveAttribute('aria-checked', 'true')
+      expect(launchpad.getByText(/^最近 30 天 \/ /)).toBeVisible()
+
+      rerender(<TwoUsageTabs activeTab="settings" />)
+      await user.click(settings.getByRole('radio', { name: '最近 90 天' }))
+      rerender(<TwoUsageTabs activeTab="launchpad" />)
+
+      expect(launchpad.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
+      expect(launchpad.getByText('old-drilldown')).toBeVisible()
+      expect(launchpad.getByText('at-30d-end')).toBeVisible()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

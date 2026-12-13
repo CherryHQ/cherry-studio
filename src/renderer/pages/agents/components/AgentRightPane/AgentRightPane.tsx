@@ -17,6 +17,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { AgentSessionPluginProvider, type AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import { ScrollArea } from '@cherrystudio/ui'
 import {
   Badge,
@@ -73,6 +74,7 @@ import { EmptyState } from '@renderer/components/chat/primitives'
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
 import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloatingCapsule'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
+import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
@@ -81,6 +83,7 @@ import { useAgentDesktopControls } from '@renderer/hooks/agent/useAgentDesktopCo
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useAgentSessionCompaction } from '@renderer/hooks/agent/useAgentSessionCompaction'
 import { useAgentSessionContextUsage } from '@renderer/hooks/agent/useAgentSessionContextUsage'
+import { useAgentSessionCost } from '@renderer/hooks/agent/useAgentSessionCost'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSessionTaskEvents'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
@@ -140,6 +143,7 @@ import {
   AgentSessionDetailsLayout
 } from './AgentSessionDetails'
 import { AgentRunTaskStopsProvider, AgentSessionDetailsSections, TaskStatusIcon } from './AgentSessionDetailsSections'
+import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import { AgentWorkspaceOpenShortcut } from './AgentWorkspaceOpenShortcut'
 import { useAgentPreviewUrl } from './useAgentPreviewUrl'
 import { useAgentSessionDetails } from './useAgentSessionDetails'
@@ -211,6 +215,7 @@ interface AgentFlowTab {
 
 interface AgentRightPaneMeta {
   runtimeType?: string
+  subscriptionUsageRevision?: string
   sessionId?: string
   sessionName?: string
   /** Container-level trace id for the session. When developer mode is on, the Trace tab renders this trace tree. */
@@ -301,6 +306,7 @@ interface AgentRightPanelScope {
   developerMode: boolean
   filePreviewSelection: ArtifactPaneFileSelection | null
   hasSystemWorkspaceEntries: boolean
+  isStreaming: boolean
   filesTitle: string
   profileTitle: string
   flowTab: AgentFlowTab | null
@@ -324,6 +330,7 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   onFileNavigationRequestChange?: (request: AgentFileNavigationRequest | null) => void
   userOpenIntentSeq?: number
   revealRequest?: ResourceListRevealRequest
+  isStreaming?: boolean
   streamingLayers?: MessageStreamingLayers
   isMessageHistoryLoading?: boolean
   messages: CherryUIMessage[]
@@ -411,11 +418,8 @@ function AgentRightPaneActionsProvider({
   const [openLinksInBrowser] = usePreference('app.browser.open_links_in_browser')
   const [autoOpenPanel] = usePreference('app.browser.auto_open_panel')
   const panelActions = useRightPanelActions()
-  const panelState = useRightPanelState()
-  const isAgentToolFlowActive = useCallback(
-    (toolCallId: string) => panelState.isActive(getFlowTabValue(toolCallId)),
-    [panelState.isActive]
-  )
+  const { isActive } = useRightPanelState()
+  const isAgentToolFlowActive = useCallback((toolCallId: string) => isActive(getFlowTabValue(toolCallId)), [isActive])
   const canOpenBrowser = panelActions.canOpen(BROWSER_PANE_ID)
   const openBrowserPanel = useCallback(
     (url: string) => {
@@ -614,6 +618,7 @@ function AgentRightPaneActionsProvider({
 
 function AgentRightPaneStateProvider({
   runtimeType,
+  subscriptionUsageRevision,
   children,
   workspaceId,
   workspacePath,
@@ -637,6 +642,7 @@ function AgentRightPaneStateProvider({
   onFileNavigationRequestChange,
   userOpenIntentSeq,
   revealRequest,
+  isStreaming = false,
   streamingLayers,
   isMessageHistoryLoading = false
 }: AgentRightPaneScopeProps) {
@@ -985,6 +991,7 @@ function AgentRightPaneStateProvider({
   const meta = useMemo<AgentRightPaneMeta>(
     () => ({
       runtimeType,
+      subscriptionUsageRevision,
       sessionId,
       sessionName,
       traceId,
@@ -1002,6 +1009,7 @@ function AgentRightPaneStateProvider({
     [
       agentAvatar,
       runtimeType,
+      subscriptionUsageRevision,
       agentId,
       agentName,
       conversationState,
@@ -1022,6 +1030,7 @@ function AgentRightPaneStateProvider({
       developerMode: enableDeveloperMode,
       filePreviewSelection: previewFileSelection,
       hasSystemWorkspaceEntries,
+      isStreaming,
       filesTitle: t('agent.right_pane.tabs.files'),
       flowTab,
       previousFlowTab,
@@ -1037,6 +1046,7 @@ function AgentRightPaneStateProvider({
       previousFlowTab,
       goBackFlow,
       hasSystemWorkspaceEntries,
+      isStreaming,
       meta,
       previewFileSelection,
       resourcePane,
@@ -1044,40 +1054,63 @@ function AgentRightPaneStateProvider({
     ]
   )
 
+  const toPluginSessionScope = useCallback((panelScope: AgentRightPanelScope): AgentSessionScope | null => {
+    if (!panelScope.meta.sessionId) return null
+    return {
+      sessionId: panelScope.meta.sessionId,
+      workspaceId: panelScope.meta.workspaceId ?? null,
+      workspacePath: panelScope.meta.workspacePath ?? null,
+      isStreaming: panelScope.isStreaming
+    }
+  }, [])
+  const pluginCapabilities = usePluginRightPanelCapabilities(toPluginSessionScope)
+  const capabilities = useMemo(() => {
+    if (pluginCapabilities.length === 0) return AGENT_RIGHT_PANEL_CAPABILITIES
+    // Keep AgentProfileRightPanel last so it never becomes the default sidebar fallback.
+    return [
+      ...AGENT_RIGHT_PANEL_CAPABILITIES.slice(0, -1),
+      ...pluginCapabilities,
+      AGENT_RIGHT_PANEL_CAPABILITIES[AGENT_RIGHT_PANEL_CAPABILITIES.length - 1]
+    ]
+  }, [pluginCapabilities])
+  const pluginSessionScope = useMemo(() => toPluginSessionScope(scope), [scope, toPluginSessionScope])
+
   return (
     <AgentFileNavigationContext value={requestFileTransition}>
       <AgentRightPaneMetaContext value={meta}>
         <AgentRightPaneFileStateContext value={fileState}>
           <AgentRightPaneRuntimeContext value={runtime}>
-            <RightPanelProvider
-              capabilities={AGENT_RIGHT_PANEL_CAPABILITIES}
-              scope={scope}
-              defaultPanelId={RESOURCE_PANE_TAB}
-              defaultOpen={defaultOpen}
-              onOpenChange={onOpenChange}
-              userOpenIntentSeq={userOpenIntentSeq}
-              present={present}>
-              <ResourcePaneLocateOpener revealRequest={revealRequest} />
-              <AgentRightPaneActionsProvider
-                artifactOpenRequestRef={artifactOpenRequestRef}
-                conversationState={conversationState}
-                sessionId={sessionId}
-                workspacePath={workspacePath}
-                acceptedWorkspacePath={fileWorkspace.path}
-                replaceFlowTab={replaceFlowTab}
-                openBrowserUrl={openBrowserUrl}
-                previewFileSelection={previewFileSelection}
-                requestFileSelection={requestFileSelection}
-                closeInactiveFileTab={closeInactiveFileTab}
-                retainFileTabs={retainFileTabs}
-                selectFile={selectFile}
-                setFileEditMode={requestFileEditMode}
-                setFileTreeExpandedIds={setFileTreeExpandedIds}
-                setFileTreeSearchKeyword={setFileTreeSearchKeyword}
-                workspaceCurrent={fileWorkspace.key === workspaceKey}>
-                <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
-              </AgentRightPaneActionsProvider>
-            </RightPanelProvider>
+            <AgentSessionPluginProvider scope={pluginSessionScope}>
+              <RightPanelProvider
+                capabilities={capabilities}
+                scope={scope}
+                defaultPanelId={RESOURCE_PANE_TAB}
+                defaultOpen={defaultOpen}
+                onOpenChange={onOpenChange}
+                userOpenIntentSeq={userOpenIntentSeq}
+                present={present}>
+                <ResourcePaneLocateOpener revealRequest={revealRequest} />
+                <AgentRightPaneActionsProvider
+                  artifactOpenRequestRef={artifactOpenRequestRef}
+                  conversationState={conversationState}
+                  sessionId={sessionId}
+                  workspacePath={workspacePath}
+                  acceptedWorkspacePath={fileWorkspace.path}
+                  replaceFlowTab={replaceFlowTab}
+                  openBrowserUrl={openBrowserUrl}
+                  previewFileSelection={previewFileSelection}
+                  requestFileSelection={requestFileSelection}
+                  closeInactiveFileTab={closeInactiveFileTab}
+                  retainFileTabs={retainFileTabs}
+                  selectFile={selectFile}
+                  setFileEditMode={requestFileEditMode}
+                  setFileTreeExpandedIds={setFileTreeExpandedIds}
+                  setFileTreeSearchKeyword={setFileTreeSearchKeyword}
+                  workspaceCurrent={fileWorkspace.key === workspaceKey}>
+                  <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
+                </AgentRightPaneActionsProvider>
+              </RightPanelProvider>
+            </AgentSessionPluginProvider>
             <ConfirmDialog
               open={pendingLeave !== null}
               onOpenChange={(open) => {
@@ -1317,9 +1350,10 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
     }),
     [meta.agentId, meta.sessionId, meta.sessionName, sessionId]
   )
+  const { openAgentToolFlow } = actions
   const openNestedFlow = useCallback(
-    (input: AgentToolFlowOpenInput) => actions.openAgentToolFlow(input, true),
-    [actions.openAgentToolFlow]
+    (input: AgentToolFlowOpenInput) => openAgentToolFlow(input, true),
+    [openAgentToolFlow]
   )
   const streamTopicId = useAgentSessionStreamTopic(meta.sessionId)
   const target = useMemo(
@@ -1778,6 +1812,7 @@ function AgentDetailsContent() {
   const details = useAgentSessionDetails()
   const status = useAgentRightPaneStatus()
   const { usage, percentage } = useAgentSessionContextUsage(sessionId, meta.model)
+  const cost = useAgentSessionCost(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
   const desktopControls = use(DesktopControlsContext)
   const refreshMissingUsage = useEffectEvent(async (sessionId: string) => {
@@ -1799,11 +1834,15 @@ function AgentDetailsContent() {
         pendingDesktopControls={desktopControls?.pending}
         stopDesktopControl={desktopControls?.stopApp}
         contextUsage={
-          <AgentContextUsageSummary
-            usage={usage}
-            percentage={percentage}
-            isCompacting={compaction.status === 'compacting'}
-          />
+          usage?.used ? (
+            <AgentContextUsageSummary
+              cost={cost}
+              usage={usage}
+              percentage={percentage}
+              isCompacting={compaction.status === 'compacting'}
+              className="py-2"
+            />
+          ) : null
         }
         status={status}
         sessionId={meta.sessionId}
@@ -1827,6 +1866,14 @@ function AgentDetailsContent() {
             : undefined
         }
       />
+      {sessionId && meta.agentId && meta.subscriptionUsageRevision && (
+        <AgentSubscriptionUsage
+          key={JSON.stringify([meta.agentId, meta.subscriptionUsageRevision])}
+          agentId={meta.agentId}
+          sessionId={sessionId}
+          cacheKey={meta.subscriptionUsageRevision}
+        />
+      )}
     </div>
   )
 }

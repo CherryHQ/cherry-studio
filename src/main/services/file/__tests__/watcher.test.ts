@@ -211,6 +211,7 @@ describe('createDirectoryWatcher', () => {
   // keyed by that exact NFD form and the watcher matches the chokidar event by
   // *raw byte equality* — the previous NFC-normalize bridge in `handle()` is
   // gone. On Linux the raw event byte-matches the stored key by construction.
+  // oxlint-disable-next-line native-platform/explicit-tags -- Linux CI covers this Linux-only case.
   it.runIf(process.platform === 'linux')(
     'feeds DanglingCache by raw byte equality — NFD event matches the byte-faithful NFD key (no NFC step)',
     async () => {

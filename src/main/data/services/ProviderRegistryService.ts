@@ -172,8 +172,7 @@ export interface ReasoningProviderContext {
 function isEmptyPricingEcho(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const pricing = value as Partial<RuntimeModelPricing>
-  const isEmptyTier = (tier: RuntimeModelPricing['input'] | undefined) =>
-    tier != null && (tier.perMillionTokens === 0 || tier.perMillionTokens === null)
+  const isEmptyTier = (tier: RuntimeModelPricing['input'] | undefined) => tier?.perMillionTokens === null
   return (
     isEmptyTier(pricing.input) &&
     isEmptyTier(pricing.output) &&
@@ -213,9 +212,7 @@ function normalizePricingForComparison(pricing: RuntimeModelPricing): RuntimeMod
 }
 
 /**
- * Compare user-visible pricing with a registry baseline. The v1 editor
- * materialized an absent price as 0/0, so that empty echo is baseline-equal
- * when the registry has no price.
+ * Only unknown token rates are equivalent to an absent registry price.
  */
 export function matchesModelPricingBaseline(value: unknown, baseline: unknown): boolean {
   if (baseline === undefined && isEmptyPricingEcho(value)) return true
@@ -1197,6 +1194,10 @@ class ProviderRegistryService {
       registryOverride,
       registryOverride?.apiModelId ?? presetModel.id
     )
+  }
+
+  findPresetModel(modelId: string) {
+    return this.getModelLoader().findModel(modelId)
   }
 
   /** Runtime convenience lookup; transaction callers must supply context to resolveModel instead. */

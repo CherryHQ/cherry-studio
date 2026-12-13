@@ -1,6 +1,5 @@
 import { isToolUIPart } from 'ai'
-import { and, asc, eq, inArray, lt, sql } from 'drizzle-orm'
-import { v7 as uuidv7 } from 'uuid'
+import { and, asc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -13,11 +12,59 @@ import {
   agentSessionToolOutputTable as toolOutputs
 } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
-import { isDeferredToolOutput } from '@shared/ai/transport'
+import { LocalInvariantError } from '@main/utils/LocalInvariantError'
+import { MessagePartBody } from '@main/utils/MessagePartBody'
+import { isDeferredToolOutput, toolResultValue } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { messageProvenanceSql } from './importedSessionHistory'
+
 const SQLITE_INARRAY_CHUNK = 500
+
+export type AgentSessionPartInvariantKind =
+  | 'duplicate-part-id'
+  | 'part-outside-order'
+  | 'part-wrong-message'
+  | 'part-length-mismatch'
+
+export interface AgentSessionPartInvariantContext {
+  readonly sessionId?: string
+  readonly messageId?: string
+  readonly partId?: string
+}
+
+const INVARIANT_HEADLINES: Record<AgentSessionPartInvariantKind, string> = {
+  'duplicate-part-id': 'Agent session message part IDs must be unique',
+  'part-outside-order': 'Agent session message part is outside the message order',
+  'part-wrong-message': 'Agent session message part ID belongs to a different message',
+  'part-length-mismatch': 'Agent session message part IDs must parallel its parts'
+}
+
+function formatInvariantMessage(
+  kind: AgentSessionPartInvariantKind,
+  context: AgentSessionPartInvariantContext
+): string {
+  // Prose avoids `session:` / `session=` because `redactSecretText` scrubs key-value pairs to end-of-line.
+  const location = [
+    context.sessionId !== undefined ? `session "${context.sessionId}"` : undefined,
+    context.messageId !== undefined ? `message "${context.messageId}"` : undefined,
+    context.partId !== undefined ? `part "${context.partId}"` : undefined
+  ].filter((part): part is string => part !== undefined)
+  const suffix = location.length > 0 ? ` in ${location.join(', ')}` : ''
+  return `${INVARIANT_HEADLINES[kind]}${suffix}`
+}
+
+/** Agent-session-specific persistence invariant violation preserving local error attribution. */
+export class AgentSessionPartInvariantError extends LocalInvariantError {
+  constructor(
+    override readonly kind: AgentSessionPartInvariantKind,
+    readonly context: AgentSessionPartInvariantContext = {}
+  ) {
+    super(kind, formatInvariantMessage(kind, context))
+    this.name = 'AgentSessionPartInvariantError'
+  }
+}
 
 /** Message data assembled from the container row and its ordered part rows. */
 export type AgentSessionMessageData = AgentSessionMessageStoredData & { parts?: CherryMessagePart[] }
@@ -148,8 +195,13 @@ export function writeAgentSessionMessagePartsTx(
     }
     ids = stored
   } else ids = order
-  const seqById = new Map(ids.map((id, seq) => [id, seq]))
-  if (seqById.size !== ids.length) throw new Error('Agent session message part IDs must be unique')
+  const seqById = new Map<string, number>()
+  for (const [seq, id] of ids.entries()) {
+    if (seqById.has(id)) {
+      throw new AgentSessionPartInvariantError('duplicate-part-id', { sessionId, messageId, partId: id })
+    }
+    seqById.set(id, seq)
+  }
   let textChanged = [...parts.values()].some((part) => part.type === 'text')
   const removed = existing.filter((row) => !seqById.has(row.id))
   const moved = existing.filter((row) => seqById.has(row.id) && seqById.get(row.id) !== row.seq)
@@ -181,7 +233,9 @@ export function writeAgentSessionMessagePartsTx(
   let lastPos = 0
   for (const [id, part] of parts) {
     const seq = seqById.get(id)
-    if (seq === undefined) throw new Error('Agent session message part is outside the message order')
+    if (seq === undefined) {
+      throw new AgentSessionPartInvariantError('part-outside-order', { sessionId, messageId, partId: id })
+    }
     const stored = existingById.get(id)
     const pos = stored?.pos ?? positions?.get(id)
     if (stored?.pos == null && pos !== undefined) lastPos = Math.max(lastPos, pos)
@@ -208,7 +262,9 @@ export function writeAgentSessionMessagePartsTx(
         )
       })
       .run()
-    if (!result.changes && !stored) throw new Error('Agent session message part ID belongs to a different message')
+    if (!result.changes && !stored) {
+      throw new AgentSessionPartInvariantError('part-wrong-message', { sessionId, messageId, partId: id })
+    }
   }
   if (lastPos > 0) advanceAgentSessionPositionTx(db, sessionId, lastPos)
   if (!textChanged) return
@@ -228,28 +284,29 @@ export function writeAgentSessionMessagePartsTx(
     .run()
 }
 
+export type ReplaceAgentSessionMessagePartsInput = {
+  sessionId: string
+  messageId: string
+  timestampMs: number
+} & (
+  | { body: MessagePartBody; parts?: never; partIds?: never; positions?: never }
+  | { parts: readonly CherryMessagePart[]; body?: never; partIds?: never; positions?: never }
+)
+
 /**
  * Replaces a message's ordered body and its searchable text; the message row must already exist.
- * `partIds` keep stored identities, so unchanged parts are not rewritten; without them every part
- * gets a new ID.
+ * `body` keeps stored identities, so unchanged parts are not rewritten; passing `parts` without
+ * `body` assigns fresh IDs.
  */
-export function replaceAgentSessionMessagePartsTx(
-  db: DbOrTx,
-  input: {
-    sessionId: string
-    messageId: string
-    parts: readonly CherryMessagePart[]
-    partIds?: readonly string[]
-    positions?: ReadonlyMap<string, number>
-    timestampMs: number
-  }
-): void {
-  const { parts, partIds = parts.map(() => uuidv7()) } = input
-  if (partIds.length !== parts.length) throw new Error('Agent session message part IDs must parallel its parts')
+export function replaceAgentSessionMessagePartsTx(db: DbOrTx, input: ReplaceAgentSessionMessagePartsInput): void {
+  const body = input.body ?? MessagePartBody.fromFreshParts(input.parts)
   writeAgentSessionMessagePartsTx(db, {
-    ...input,
-    order: partIds,
-    parts: new Map(partIds.map((id, index) => [id, parts[index]]))
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    order: body.partIds(),
+    parts: body.toPartsMap(),
+    positions: body.positions(),
+    timestampMs: input.timestampMs
   })
 }
 
@@ -286,10 +343,16 @@ function hydrateResult(part: TerminalTool, output: unknown): CherryMessagePart {
   return restored
 }
 
+function deferredToolRefPartId(part: TerminalTool): string | undefined {
+  const result = toolResultValue(part)
+  return isDeferredToolOutput(result) ? result.$deferredToolResult.partId : undefined
+}
+
 export function hydrateAgentSessionMessageDataTx<T extends AgentSessionMessageData>(
   db: DbOrTx,
   messageId: string,
-  data: T
+  data: T,
+  partIds?: readonly string[]
 ): T {
   const parts = data.parts
   if (!parts?.length) return data
@@ -299,26 +362,32 @@ export function hydrateAgentSessionMessageDataTx<T extends AgentSessionMessageDa
   const stored = db
     .select({
       toolCallId: toolOutputs.toolCallId,
+      partId: toolOutputs.partId,
       output: toolOutputs.output
     })
     .from(toolOutputs)
     .where(eq(toolOutputs.messageId, messageId))
     .all()
   if (stored.length === 0) return data
-  const outputsByCallId = new Map(stored.map((item) => [item.toolCallId, item.output]))
+  const outputsByKey = new Map(stored.map((item) => [`${item.toolCallId}\0${item.partId}`, item.output]))
   let hydratedParts: typeof parts | undefined
   for (let index = 0; index < parts.length; index += 1) {
     const part = parts[index]
     if (!hasDeferredResult(part)) continue
-    if (!outputsByCallId.has(part.toolCallId)) continue
+    const refPartId = deferredToolRefPartId(part) ?? partIds?.[index]
+    const specificKey = refPartId ? `${part.toolCallId}\0${refPartId}` : undefined
+    const legacyKey = `${part.toolCallId}\0`
+    const key =
+      specificKey && outputsByKey.has(specificKey) ? specificKey : outputsByKey.has(legacyKey) ? legacyKey : undefined
+    if (!key) continue
     hydratedParts ??= [...parts]
-    hydratedParts[index] = hydrateResult(part, outputsByCallId.get(part.toolCallId))
+    hydratedParts[index] = hydrateResult(part, outputsByKey.get(key))
   }
   return hydratedParts ? { ...data, parts: hydratedParts } : data
 }
 
 export function hydrateAgentSessionMessageRowsTx<
-  T extends { id: string; data: AgentSessionMessageStoredData & { parts: CherryMessagePart[] } }
+  T extends { id: string; data: AgentSessionMessageStoredData & { parts: CherryMessagePart[] }; partIds?: string[] }
 >(db: DbOrTx, rows: T[]): T[] {
   const deferredMessageIds: string[] = []
   for (const row of rows) {
@@ -336,13 +405,14 @@ export function hydrateAgentSessionMessageRowsTx<
       .select({
         messageId: toolOutputs.messageId,
         toolCallId: toolOutputs.toolCallId,
+        partId: toolOutputs.partId,
         output: toolOutputs.output
       })
       .from(toolOutputs)
       .where(inArray(toolOutputs.messageId, deferredMessageIds.slice(index, index + SQLITE_INARRAY_CHUNK)))
       .all()
     for (const item of stored) {
-      outputsByKey.set(`${item.messageId}\0${item.toolCallId}`, item.output)
+      outputsByKey.set(`${item.messageId}\0${item.toolCallId}\0${item.partId}`, item.output)
     }
   }
   if (outputsByKey.size === 0) return rows
@@ -354,8 +424,12 @@ export function hydrateAgentSessionMessageRowsTx<
     for (let index = 0; index < parts.length; index += 1) {
       const part = parts[index]
       if (!hasDeferredResult(part)) continue
-      const key = `${row.id}\0${part.toolCallId}`
-      if (!outputsByKey.has(key)) continue
+      const refPartId = deferredToolRefPartId(part) ?? row.partIds?.[index]
+      const specificKey = refPartId ? `${row.id}\0${part.toolCallId}\0${refPartId}` : undefined
+      const legacyKey = `${row.id}\0${part.toolCallId}\0`
+      const key =
+        specificKey && outputsByKey.has(specificKey) ? specificKey : outputsByKey.has(legacyKey) ? legacyKey : undefined
+      if (!key) continue
       hydratedParts ??= [...parts]
       hydratedParts[index] = hydrateResult(part, outputsByKey.get(key))
     }
@@ -397,6 +471,7 @@ export function getAgentSessionHead(db: DbOrTx, sessionId: string): string | nul
 export function agentSessionPathIds(sessionId: string, head: string) {
   return sql`(with recursive path(id, parent_id) as (
     select id, parent_id from agent_session_message where session_id = ${sessionId} and id = ${head}
+      and json_extract(data, '$.stagedFollowup') is null
     union
     select m.id, m.parent_id from agent_session_message m join path p on m.id = p.parent_id
       where m.session_id = ${sessionId}
@@ -421,13 +496,15 @@ export function readStoredAgentSessionPath(
   const selected = head ?? getAgentSessionHead(db, sessionId)
   if (!selected) return []
   const rows = db
-    .select()
+    .select({ ...getTableColumns(messages), provenance: messageProvenanceSql() })
     .from(messages)
     .where(and(eq(messages.sessionId, sessionId), inArray(messages.id, agentSessionPathIds(sessionId, selected))))
     .all()
   return attachAgentSessionMessagePartsTx(
     db,
-    orderAgentSessionPath(rows, selected).filter((row) => row.role !== 'root'),
+    orderAgentSessionPath(rows, selected)
+      .filter((row) => row.role !== 'root')
+      .map(({ provenance, ...row }) => ({ ...row, ...(provenance && { provenance }) })),
     includePartIds
   )
 }

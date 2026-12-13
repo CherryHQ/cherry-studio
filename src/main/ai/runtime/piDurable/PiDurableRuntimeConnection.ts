@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto'
 import type { Usage } from '@earendil-works/pi-ai'
 import type { EntryId } from '@earendil-works/pi-durable'
 
-import type { BehaviorEvent } from '@cherrystudio/agent-behavior'
+import { projectGoalStatus, type BehaviorEvent } from '@cherrystudio/agent-behavior'
 import {
   hasProductInputId,
   isPartBatch,
   runtimeId,
+  type Activity,
   type InputState,
   type Observation,
   type Subagent
@@ -18,45 +19,71 @@ import type {
   PiDurableRuntime,
   PiDurableThreadHandle
 } from '@cherrystudio/agent-runtime-pi-durable'
+import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
+import { durableContextIdentity } from '@main/ai/agentSession/durableNativeContext'
 import {
   prepareNativeSubmission,
   lookupNativeInput,
-  applyNativeSubmissionResult,
-  nativeOutcomeTerminal
+  applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
+import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { t } from '@main/i18n'
-import { replaceFollowupText, type AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
+import type { AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
+import type { LocalAgentNotice } from '@shared/ai/localAgent'
+import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { AsyncEventQueue } from '@shared/utils/async'
 
+import { validateEditedInput } from '../../agentSession/editInput'
 import { buildAgentUserContent } from '../agentUserContent'
-import { PiChildTasks } from '../pi/PiChildTasks'
-import { PiInvalidConnectionSnapshotError } from '../pi/piConnectionSignature'
-import { PiMessageMetadata } from '../pi/PiMessageMetadata'
-import { PiTurnUsage } from '../pi/PiTurnUsage'
 import { PROMPT_SUGGESTION_INSTRUCTION } from '../promptSuggestion'
+import type { RuntimeSlashCommand } from '../types'
 import type {
+  NativeRunCompletion,
   AgentRuntimeConnectInput,
   AgentRuntimeConnection,
   AgentRuntimeEvent,
   AgentRuntimeReconcileResult,
   AgentRuntimeTraceContext,
-  AgentRuntimeCommand
+  AgentRuntimeCommand,
+  FollowupEditOwner,
+  AgentRuntimeInput
 } from '../types'
 import { type UnavailableNativeContext, unavailableNativeContext } from '../types'
 import type { DurableBackend, DurableRoot } from './DurableBackend'
-import type { prepareDurableBranch } from './durableContext'
+import { reserveClearedDurableContextTx, type prepareDurableBranch } from './durableContext'
 import { saveDurableRequest } from './durableRequest'
+import { PiChildTasks } from './PiChildTasks'
+import { expandPiSkillPrompt } from './piCommandCatalog'
+import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
+import { PiMessageMetadata } from './PiMessageMetadata'
+import { PiTurnUsage } from './PiTurnUsage'
 
 const logger = loggerService.withContext('PiDurableRuntimeConnection')
+
+function projectRetryChange(
+  previous: Activity['modelRetry'],
+  current: Activity['modelRetry']
+): RetryPartData | undefined {
+  if (!current) return previous ? { state: 'settled' } : undefined
+  if (
+    previous?.modelId === current.modelId &&
+    previous.attempt === current.attempt &&
+    previous.reason === current.reason
+  )
+    return undefined
+  return { ...current, state: 'retrying' }
+}
 
 /** Root access and its observed child projections borrow the backend owner. */
 type DurableChildResource = {
@@ -73,12 +100,21 @@ function isCompactCommand(text: string) {
   return /^\/compact(?:\s|$)/.test(text.trim())
 }
 
-/** Durable answered the submission; the host already received it as `input-submission`. */
-class SubmissionRefused extends Error {}
+function isClearCommand(text: string) {
+  return /^\/clear(?:\s|$)/.test(text.trim())
+}
 
 export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   get contextId(): string | undefined {
     return this.context?.id
+  }
+
+  get sessionId(): string {
+    return this.input.sessionId
+  }
+
+  get isClosing(): boolean {
+    return this.closing
   }
 
   readonly retainWhileIdle = true
@@ -87,13 +123,21 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   readonly events = new AsyncEventQueue<AgentRuntimeEvent>()
   private runtime?: PiDurableRuntime
   private handle?: PiDurableThreadHandle
+  private readonly slashCommands = new Set<string>()
   private observation?: Observation
   private context?: ReturnType<typeof prepareDurableBranch>
   private desktop?: DurableRoot['desktop']
-  private access?: { owner: DurableBackend; root: DurableRoot; release(flush: () => Promise<void>): Promise<void> }
+  private access?: {
+    owner: DurableBackend
+    root: DurableRoot
+    rebind(contextId: string): void
+    release(flush: () => Promise<void>): Promise<void>
+  }
   private closing = false
+  private clearing = false
   private closePromise?: Promise<void>
   private active = false
+  private modelRetry?: Activity['modelRetry']
   private sending = false
   private compacting = false
   private autonomous = false
@@ -106,12 +150,12 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private readonly turnUsage = new PiTurnUsage()
   private reconcileChain: Promise<unknown> = Promise.resolve()
   private readonly steers = new Set<string>()
+  private readonly followupPromotions = new Map<string, { replyId?: string }>()
   /** Inputs submitted while native work ran; their placement is announced even with an outcome. */
+  private readonly stagedFollowups = new Set<string>()
   private readonly queued = new Set<string>()
   /** Product inputs whose placement was announced; each placement starts its own reply once. */
   private readonly placed = new Set<string>()
-  /** The input whose reply the host is writing. */
-  private readonly runInputs = new Set<string>()
   private readonly children = new Map<
     string,
     | { state: 'opening'; pending: Promise<DurableChildResource | undefined> }
@@ -134,8 +178,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return this.input === request
   }
 
-  bindInputs(callbacks: Pick<AgentRuntimeConnectInput, 'onInputPrepared' | 'onSteerInjected'>): void {
-    this.input.onInputPrepared = callbacks.onInputPrepared
+  bindInputs(callbacks: Pick<AgentRuntimeConnectInput, 'onSteerInjected'>): void {
     this.input.onSteerInjected = callbacks.onSteerInjected
   }
 
@@ -151,23 +194,9 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.desktop = root.desktop
     this.context = root.context
     this.runtime = owner.runtime
-    root.sink = {
-      event: (event) => (event.type === 'error' ? this.fail(event.error) : this.events.push(event)),
-      behavior: (event) => this.onBehavior(event),
-      usage: (usage, sessionId, responseId) => {
-        if (sessionId === this.providerSessionId) {
-          if (responseId) this.events.push({ type: 'response-start', responseId })
-          this.recordUsage(usage)
-        }
-      },
-      retry: (event, sessionId) => this.onModelRetry(event, sessionId),
-      followups: (queue) => this.publishFollowups(queue),
-      placed: (inputId) => {
-        if (inputId && this.steers.has(inputId)) this.input.onSteerInjected?.([inputId])
-      }
-    }
+    root.sink = this.createSink()
     const opened = await this.runtime.open({
-      backendId: runtimeId(this.context.backendId),
+      backendId: runtimeId(this.context.durableStoreId!),
       id: runtimeId(this.context.nativeThreadId!)
     })
     if (opened.status === 'rejected' && opened.error.code === 'not-found')
@@ -175,13 +204,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (opened.status !== 'confirmed') throw new Error(opened.error.message)
     this.handle = opened.value
     this.context = contexts.bindContext(this.context.id, this.handle.thread.id)
-    this.publishFollowups(this.handle.durable.followups())
+    const restored = this.handle.durable.followups()
+    for (const { inputId } of restored) this.stagedFollowups.add(inputId)
+    this.publishFollowups(restored, this.handle.durable.followupsPaused(), true)
     await saveDurableRequest(this.runtime, this.handle.thread.id, this.input)
     await this.handle.durable.configure(root.agent)
     this.providerSessionId = await this.handle.durable.providerSessionId()
     const observed = await this.handle.durable.observe(
       (batch) => this.onObservation(batch),
-      Object.keys(this.context.checkpointMapping?.root?.sources ?? {})
+      Object.keys(this.context.projectionState?.root?.sources ?? {})
     )
     if (observed.status !== 'confirmed') throw new Error(observed.error.message)
     this.observation = observed.value
@@ -195,14 +226,245 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return this
   }
 
+  private createSink(): NonNullable<DurableRoot['sink']> {
+    return {
+      event: (event) => (event.type === 'error' ? this.fail(event.error) : this.events.push(event)),
+      behavior: (event) => this.onBehavior(event),
+      usage: (usage, sessionId, responseId) => {
+        if (sessionId === this.providerSessionId) {
+          if (responseId) this.events.push({ type: 'response-start', responseId })
+          this.recordUsage(usage)
+        }
+      },
+      retry: (event, sessionId) => this.onModelRetry(event, sessionId),
+      followups: (queue, paused) => this.publishFollowups(queue, paused),
+      placed: (inputId, promotion) => {
+        if (!inputId) return
+        if (promotion) {
+          this.followupPromotions.set(inputId, promotion)
+          if (promotion.replyId) this.steers.add(inputId)
+          return
+        }
+        if (this.steers.has(inputId)) this.input.onSteerInjected?.([inputId])
+      }
+    }
+  }
+
+  private hasActiveChildren(): boolean {
+    return (
+      this.childTasks.running().length > 0 ||
+      [...this.children.values()].some(
+        (child) => child.state !== 'attached' || !child.resource.finished || child.resource.pins > 0
+      )
+    )
+  }
+
+  private hasActiveBackgroundWork(): boolean {
+    return (
+      this.publishedBackground !== undefined &&
+      (this.publishedBackground.status !== 'confirmed' ||
+        this.publishedBackground.value.active ||
+        this.publishedBackground.value.pending.length > 0 ||
+        this.publishedBackground.value.notification.length > 0)
+    )
+  }
+
   async predictPrompt(signal: AbortSignal): Promise<string> {
     if (!this.handle || this.closing) return ''
     return this.handle.durable.predictPrompt(PROMPT_SUGGESTION_INSTRUCTION, signal)
   }
 
+  async executeCommand({ command, args, requestId, branchHead }: RuntimeSlashCommand) {
+    return this.runSlashCommand(command.name, args, requestId, branchHead)
+  }
+
+  async runSlashCommand(name: string, args: string, requestId: string, branchHead: string) {
+    const handle = this.handle
+    if (!handle || this.closing || this.clearing) throw new Error('Durable slash command is unavailable')
+    if (name === 'clear') return this.clearContext(requestId, branchHead)
+    this.slashCommands.add(requestId)
+    try {
+      const context = await readSessionHistory(this.input.sessionId, branchHead, this.context?.id, true)
+      if (context?.length) {
+        const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
+        await handle.durable.initializeContext(
+          buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } })
+        )
+      }
+      const notice = await handle.durable.executeCommand({ name, args, inputId: runtimeId(requestId) })
+      return { severity: notice.level, title: notice.text }
+    } finally {
+      this.slashCommands.delete(requestId)
+    }
+  }
+
+  private async clearContext(requestId: string, branchHead: string): Promise<LocalAgentNotice> {
+    const handle = this.handle
+    const oldContext = this.context
+    const runtime = this.runtime
+    const access = this.access
+    if (!handle || !oldContext?.durableStoreId || !runtime || !access || this.closing) {
+      throw new Error('Durable slash command is unavailable')
+    }
+    const isBusy = () =>
+      this.sending ||
+      this.active ||
+      this.compacting ||
+      this.editingFollowups.size > 0 ||
+      toolApprovalRegistry.hasSession(this.input.sessionId) ||
+      this.hasActiveChildren() ||
+      this.hasActiveBackgroundWork()
+
+    if (this.slashCommands.size > 0 || isBusy()) {
+      return { severity: 'error', title: t('common.agent_clear_busy') }
+    }
+
+    const followups = handle.durable.followups()
+    const paused = handle.durable.followupsPaused()
+    if (followups.length > 0 && (!paused || followups.some((item) => item.editing === true))) {
+      return { severity: 'error', title: t('common.agent_clear_busy') }
+    }
+
+    this.clearing = true
+    this.slashCommands.add(requestId)
+    try {
+      if (followups.length > 0) {
+        for (const item of followups) {
+          const applied = await handle.durable.changeFollowups({ type: 'withdraw', inputId: item.inputId })
+          if (!applied) return { severity: 'error', title: t('common.agent_clear_busy') }
+          messages.discardStagedFollowup(this.input.sessionId, item.inputId, oldContext.id)
+          this.acknowledgeFollowupProjection(oldContext.id, item.inputId)
+        }
+        await this.observation?.drain()
+        if (
+          this.closing ||
+          this.handle !== handle ||
+          isBusy() ||
+          messages.captureHead(this.input.sessionId) !== branchHead
+        ) {
+          return { severity: 'error', title: t('common.agent_clear_busy') }
+        }
+      }
+
+      if (projectGoalStatus(await handle.durable.facts())) {
+        const goalRequestId = randomUUID()
+        this.slashCommands.add(goalRequestId)
+        try {
+          await handle.durable.executeCommand({ name: 'goal', args: 'clear', inputId: runtimeId(goalRequestId) })
+        } finally {
+          this.slashCommands.delete(goalRequestId)
+        }
+      }
+
+      for (const [key, child] of this.children) {
+        if (child.state !== 'attached' || !child.resource.finished) continue
+        await this.persistChild(child.resource)
+        this.children.delete(key)
+      }
+
+      const nextContextId = randomUUID()
+      const nextInput: AgentRuntimeConnectInput = { ...this.input, branchHead: undefined }
+      const draftContext = {
+        ...oldContext,
+        id: nextContextId,
+        nativeThreadId: null,
+        status: 'pending' as const,
+        handoffCutoffMessageId: null,
+        handoffStatus: 'none' as const
+      }
+      const nextHost = await access.owner.prepare(nextInput, draftContext)
+      const identity = await durableContextIdentity()
+      const created = await runtime.create({
+        ownership: { kind: 'ownerless' },
+        agent: nextHost.agent,
+        init: async (tx, id) => {
+          const doc = await tx.doc(identity, id)
+          doc.contextId = nextContextId
+          access.owner.registerRootThread(runtimeId(String(id)), nextContextId)
+        }
+      })
+      if (created.status !== 'confirmed') {
+        await access.owner.retireRoot(nextHost)
+        throw new Error(created.error.message)
+      }
+
+      const newHandle = created.value
+      let boundary: { anchor: string; context: typeof oldContext }
+      try {
+        boundary = messages.persistContextBoundary(this.input.sessionId, branchHead, (tx, anchor) =>
+          reserveClearedDurableContextTx(tx, {
+            id: nextContextId,
+            sessionId: this.input.sessionId,
+            durableStoreId: oldContext.durableStoreId!,
+            nativeThreadId: newHandle.thread.id,
+            handoffCutoffMessageId: anchor
+          })
+        )
+      } catch (error) {
+        await newHandle.release()
+        await access.owner.retireRoot(nextHost)
+        throw error
+      }
+
+      try {
+        const oldRoot = access.root
+        oldRoot.sink = undefined
+        await this.observation?.stop()
+        this.observation = undefined
+
+        this.projection = undefined
+        this.modelRetry = undefined
+        this.publishedBackground = undefined
+        this.publishedFollowups = undefined
+        this.steers.clear()
+        this.followupPromotions.clear()
+        this.stagedFollowups.clear()
+        this.queued.clear()
+        this.placed.clear()
+        this.releasedChildren.clear()
+        this.nextOrigin = { kind: 'background-work' }
+
+        nextHost.context = boundary.context
+        access.root = nextHost
+        this.desktop = nextHost.desktop
+        this.context = boundary.context
+        this.handle = newHandle
+        nextHost.sink = this.createSink()
+        access.rebind(boundary.context.id)
+
+        await saveDurableRequest(runtime, newHandle.thread.id, nextInput)
+        this.providerSessionId = await newHandle.durable.providerSessionId()
+        const observed = await newHandle.durable.observe((batch) => this.onObservation(batch), [])
+        if (observed.status !== 'confirmed') throw new Error(observed.error.message)
+        this.observation = observed.value
+        await this.observation.drain()
+
+        await handle.release()
+        await access.owner.retireRoot(oldRoot)
+      } catch (error) {
+        void this.close().catch((cause) =>
+          logger.warn('Could not retire Durable connection after a context switch', { cause })
+        )
+        throw error
+      }
+
+      this.events.push({ type: 'followup-queue', queue: [], paused: false })
+      this.events.push({ type: 'context-boundary', anchor: boundary.anchor })
+      this.events.push({ type: 'resume-token', token: newHandle.thread.id })
+      return { severity: 'info', title: t('common.agent_session_cleared') }
+    } finally {
+      this.clearing = false
+      this.slashCommands.delete(requestId)
+    }
+  }
+
   async send(input: AgentRuntimeCommand): Promise<void> {
-    if (!this.handle || !this.context || this.closing) throw new Error('Durable runtime is unavailable')
-    const text = buildAgentUserContent(input.message)
+    if (!this.handle || !this.context || this.closing || this.clearing)
+      throw new Error('Durable runtime is unavailable')
+    const stopGeneration = this.stopGeneration
+    const message = await expandPiSkillPrompt(this.input.sessionId, input.message)
+    if (this.stopGeneration !== stopGeneration || this.closing) return
+    const text = buildAgentUserContent(message)
     const manual = !input.systemReminder && isCompactCommand(text)
     if (manual && this.sending) throw new Error('Durable cannot compact while native work is running')
     // Compaction is not an input run; the host holds input behind its compaction occupancy.
@@ -214,23 +476,22 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (running) this.queued.add(input.message.id)
     else {
       this.placed.add(input.message.id)
-      this.runInputs.clear()
-      this.runInputs.add(input.message.id)
       this.failure = undefined
       this.turnUsage.reset()
     }
-    const stopGeneration = this.stopGeneration
     const snapshot = this.desktop?.snapshot
     let thresholdReached = false
     if (!running && !manual && snapshot?.compactionPercent !== undefined && snapshot.model.contextWindow) {
       this.compacting = true
       const usage = await this.handle.contextUsage().catch(() => undefined)
       this.compacting = false
+      const contextWindow = usage?.status === 'confirmed' ? usage.value.contextWindow : undefined
       thresholdReached =
         usage?.status === 'confirmed' &&
         !!usage.value.used &&
-        usage.value.contextWindow > 0 &&
-        usage.value.used.tokens >= (usage.value.contextWindow * snapshot.compactionPercent) / 100
+        contextWindow !== undefined &&
+        contextWindow > 0 &&
+        usage.value.used.tokens >= (contextWindow * snapshot.compactionPercent) / 100
     }
     if (manual || (thresholdReached && stopGeneration === this.stopGeneration && !this.closing)) {
       const trigger = manual ? 'manual' : 'auto'
@@ -251,6 +512,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                 status: 'done',
                 phase: 'agent-session',
                 trigger,
+                ...(compacted.value.summary && { summary: compacted.value.summary }),
                 completedAt: new Date().toISOString()
               }
             })
@@ -272,7 +534,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       return
     }
     try {
-      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text, 'follow-up')
+      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text)
     } catch (error) {
       if (!running) this.sending = false
       throw error
@@ -286,92 +548,229 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       inputId,
       this.runtime &&
         this.context && {
-          backendId: this.context.backendId,
+          backendId: this.context.durableStoreId!,
           lookupInput: this.runtime.lookupInput
         }
     )
   }
 
-  redirect(input: AgentRuntimeCommand): boolean {
-    if (!this.active || this.closing) return false
-    this.steers.add(input.message.id)
-    void this.submit(input, wrapSteerReminder(buildAgentUserContent(input.message)), 'steer').catch((error) =>
-      this.fail(error)
+  get threadInput(): AgentRuntimeInput | undefined {
+    const handle = this.handle
+    if (!handle || this.closing) return
+    const followUp = handle.input.followUp
+    const submit =
+      (kind: 'steer' | 'follow-up'): NonNullable<AgentRuntimeInput['submit']> =>
+      async ({ inputId, message }) => {
+        const native = kind === 'steer' ? handle.input.steer.submit : followUp?.submit
+        const prompt = await expandPiSkillPrompt(this.input.sessionId, message)
+        const text = buildAgentUserContent(prompt)
+        if (
+          !native ||
+          this.closing ||
+          this.clearing ||
+          this.compacting ||
+          this.handle !== handle ||
+          (kind === 'steer' ? !this.active : !this.sending) ||
+          isCompactCommand(text) ||
+          isClearCommand(text)
+        )
+          return {
+            status: 'rejected',
+            inputId,
+            error: { operation: kind, code: 'unavailable', message: 'Pi Durable cannot admit this input now' }
+          }
+        const inputs = kind === 'steer' ? this.steers : this.queued
+        inputs.add(inputId)
+        const draft = { inputId, text: wrapSteerReminder(text) }
+        const staged = kind === 'follow-up' && messages.isStagedFollowup(this.input.sessionId, inputId)
+        if (staged) this.stagedFollowups.add(inputId)
+        const submission = staged ? handle.durable.submitStagedFollowup(draft) : native(draft)
+        this.admission = submission.catch(() => undefined)
+        const result = await submission.catch((error: unknown) => ({
+          status: 'unknown' as const,
+          inputId,
+          error: {
+            operation: kind,
+            code: 'missing-receipt',
+            message: error instanceof Error ? error.message : String(error)
+          }
+        }))
+        if (result.status === 'rejected' || result.status === 'unsupported') {
+          inputs.delete(inputId)
+          this.stagedFollowups.delete(inputId)
+        }
+        return result
+      }
+    return {
+      steer: { whenIdle: 'reject', submit: submit('steer') },
+      ...(followUp?.persistence === 'durable' && {
+        followUp: { persistence: 'durable', submit: submit('follow-up') }
+      })
+    }
+  }
+
+  acknowledgeFollowupProjection(contextId: string, inputId: string): void {
+    const runtime = this.runtime
+    const threadId = this.handle?.thread.id
+    if (
+      !runtime ||
+      !threadId ||
+      this.context?.id !== contextId ||
+      !this.stagedFollowups.has(inputId) ||
+      messages.isStagedFollowup(this.input.sessionId, inputId)
     )
-    return true
+      return
+    this.stagedFollowups.delete(inputId)
+    void Promise.all([import('@cherrystudio/agent-runtime-pi-durable'), import('@earendil-works/chord/context')])
+      .then(([{ acknowledgeFollowupProjections }, { BACKGROUND_CONTEXT }]) =>
+        runtime.durable.commit((tx) => acknowledgeFollowupProjections(tx, [{ threadId, inputId }]), BACKGROUND_CONTEXT)
+      )
+      .catch((error: unknown) => logger.warn('Durable follow-up projection acknowledgement failed', { inputId, error }))
   }
 
-  followUp(input: AgentRuntimeCommand): boolean {
-    const text = buildAgentUserContent(input.message)
-    // `/compact` is a host command; it waits in the host queue and runs as compaction.
-    if (!this.sending || this.closing || this.compacting || isCompactCommand(text)) return false
-    this.queued.add(input.message.id)
-    void this.submit(input, wrapSteerReminder(text), 'follow-up').catch((error) => {
-      logger.warn('Durable follow-up submission failed', { sessionId: this.input.sessionId, error })
-      if (error instanceof SubmissionRefused) return
-      // It never reached Durable's queue, so the host queues it instead.
-      this.queued.delete(input.message.id)
-      this.events.push({ type: 'steer-undelivered', inputIds: [input.message.id] })
-    })
-    return true
+  readonly compactWithInstructions = true as const
+
+  get compact(): AgentRuntimeConnection['compact'] {
+    const handle = this.handle
+    if (!handle?.compact || this.closing || this.input.headless) return
+    return async (instructions) => {
+      if (this.sending || this.active || this.closing || this.clearing || this.compacting || this.handle !== handle)
+        return {
+          status: 'rejected',
+          error: { operation: 'compact', code: 'busy', message: 'Pi Durable session is unavailable or busy' }
+        }
+      this.compacting = true
+      try {
+        return await handle.durable.compact(instructions)
+      } finally {
+        this.compacting = false
+      }
+    }
   }
 
-  private publishFollowups(queue: readonly DurableFollowup[]): void {
+  private publishFollowups(queue: readonly DurableFollowup[], paused: boolean, restored?: true): void {
     if (queue === this.publishedFollowups || (!queue.length && !this.publishedFollowups?.length)) return
     this.publishedFollowups = queue
+    const steerIds = queue.flatMap(({ inputId, steering }) => (steering ? [inputId] : []))
     this.events.push({
       type: 'followup-queue',
-      queue: queue.flatMap(({ inputId, revision }) => {
+      paused,
+      ...(restored && { restored }),
+      ...(steerIds.length && { steerIds }),
+      queue: queue.flatMap(({ inputId, revision, steering, editing }) => {
+        if (steering) return []
         if (messages.inputBinding(this.input.sessionId, inputId)?.contextId !== this.context?.id) return []
         const message = messages.getSessionMessage(this.input.sessionId, inputId)
-        return message.delivery ? [] : [{ id: inputId, revision, parts: message.data.parts ?? [] }]
+        return message.delivery
+          ? []
+          : [{ id: inputId, revision, parts: message.data.parts ?? [], ...(editing && { editing }) }]
       })
     })
   }
 
-  async changeFollowups(change: AgentSessionFollowupChange): Promise<boolean> {
-    if (this.closing || !this.handle || !this.context) return false
+  private readonly editingFollowups = new Set<string>()
+
+  async changeFollowups(
+    change: AgentSessionFollowupChange,
+    activeRun?: { inputId: string; replyId: string },
+    editor?: FollowupEditOwner
+  ): Promise<boolean> {
+    if (this.closing || this.clearing || !this.handle || !this.context) return false
+    if (change.type === 'resume') return this.handle.durable.resumeFollowups()
     if (change.type === 'reorder') return this.handle.durable.changeFollowups(change)
     const context = this.context
     if (messages.inputBinding(this.input.sessionId, change.inputId)?.contextId !== context.id) return false
     const message = messages.getSessionMessage(this.input.sessionId, change.inputId)
     if (message.delivery || message.role !== 'user') return false
-    if (change.type === 'withdraw') return this.handle.durable.changeFollowups(change)
+    if (change.type === 'withdraw') {
+      const applied = await this.handle.durable.changeFollowups(change)
+      if (applied) {
+        messages.discardStagedFollowup(this.input.sessionId, change.inputId, context.id)
+        this.acknowledgeFollowupProjection(context.id, change.inputId)
+      }
+      return applied
+    }
+    if (change.type === 'steer') {
+      if (!activeRun || !this.active || this.compacting) return false
+      return this.handle.durable.changeFollowups({
+        ...change,
+        activeInputId: activeRun.inputId,
+        replyId: activeRun.replyId
+      })
+    }
 
-    const parts = message.data.parts ?? []
-    const index = parts.findIndex((part) => part.type === 'text')
-    const original = parts[index]
-    if (original?.type !== 'text') return false
-    const replacement = replaceFollowupText(original, change.text)
-    const edited = parts.map((part, partIndex) => (partIndex === index ? replacement : part))
-    return this.handle.durable.changeFollowups({
-      type: 'edit',
-      inputId: change.inputId,
-      revision: change.revision,
-      content: wrapSteerReminder(buildAgentUserContent({ ...message, data: { ...message.data, parts: edited } })),
-      textPart: JSON.stringify(replacement)
-    })
+    if (!editor) return false
+    const hold = { token: change.token, owner: editor.id }
+    if (change.type === 'begin-edit') {
+      return this.handle.durable.changeFollowups({
+        type: change.type,
+        inputId: change.inputId,
+        revision: change.revision,
+        hold,
+        isOwnerLive: editor.isLive
+      })
+    }
+    if (change.type === 'cancel-edit')
+      return this.handle.durable.changeFollowups({ type: change.type, inputId: change.inputId, hold })
+
+    const { inputId, revision, parts } = change
+    if (this.editingFollowups.has(inputId)) return false
+    const boundKnowledgeBaseIds = agentService.getAgent(this.input.agentId)?.knowledgeBaseIds
+    const before = resolveKnowledgeBaseScope(
+      boundKnowledgeBaseIds,
+      getKnowledgeBaseIdsFromParts(message.data.parts ?? [])
+    )
+    const after = resolveKnowledgeBaseScope(boundKnowledgeBaseIds, getKnowledgeBaseIdsFromParts(parts))
+    if (before.length !== after.length || before.some((id, index) => after[index] !== id))
+      throw new AgentSessionEditError('input_unsupported')
+    const handle = this.handle
+    this.editingFollowups.add(inputId)
+    try {
+      await validateEditedInput(parts)
+      const prompt = await expandPiSkillPrompt(this.input.sessionId, {
+        ...message,
+        data: { ...message.data, parts }
+      })
+      if (this.closing || !messages.protectNativeFollowupFiles(this.input.sessionId, context.id, inputId, parts)) {
+        return false
+      }
+      const edited = await handle.durable.changeFollowups({
+        type: 'edit',
+        inputId,
+        revision,
+        hold,
+        content: wrapSteerReminder(buildAgentUserContent(prompt)),
+        parts: JSON.stringify(parts)
+      })
+      if (edited) messages.applyNativeFollowupEdit(this.input.sessionId, context.id, inputId, parts)
+      else messages.releaseNativeFollowupFiles(this.input.sessionId, inputId)
+      return edited
+    } finally {
+      this.editingFollowups.delete(inputId)
+    }
   }
 
-  private async submit(input: AgentRuntimeCommand, text: string, whenBusy: 'follow-up' | 'steer') {
+  private async submit(input: AgentRuntimeCommand, text: string) {
     const submitted = (async () => {
+      const handle = this.handle
+      const send = handle?.durable.submitTurn
+      if (!handle || !send) throw new Error('Pi Durable input operation is unavailable')
       if (input.context?.length)
-        await this.handle!.durable.initializeContext(
+        await handle.durable.initializeContext(
           buildAgentUserContent({ ...input.message, data: { parts: input.context } })
         )
-      const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, this.context!.id, whenBusy, {
+      const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, this.context!.id, {
         text,
         parts: input.message.data.parts
       })
-      this.input.onInputPrepared?.(input.message.id, this.context!.id)
-      return this.handle!.input.submit(draft)
+      return send(draft)
     })()
     this.admission = submitted.catch(() => undefined)
     const result = await submitted
-    this.events.push({ type: 'input-submission', contextId: this.context!.id, result })
-    applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
+    const admitted = applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
+    if (admitted) this.context = admitted
     if (result.status !== 'acknowledged') {
-      throw new SubmissionRefused(result.error.message)
+      throw new Error(result.error.message)
     }
   }
 
@@ -411,11 +810,20 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
             if (nowActive && !this.sending && !this.closing) {
               // After reopen, Durable resumes a placed input that has no outcome yet; the started event names it.
               const recoveredInputId = batch.resumedInput
-              if (recoveredInputId) this.placed.add(recoveredInputId)
-              this.beginAutonomous(
-                batch.backgroundResults.status === 'confirmed' ? batch.backgroundResults.value.notification : undefined,
-                recoveredInputId
-              )
+              if (recoveredInputId) {
+                this.placed.add(recoveredInputId)
+              } else {
+                for (const input of event.inputs)
+                  if (hasProductInputId(input) && input.facts.includes('placed') && !input.outcome)
+                    this.captureInput(input, placements)
+              }
+              if (!placements.length)
+                this.beginAutonomous(
+                  batch.backgroundResults.status === 'confirmed'
+                    ? batch.backgroundResults.value.notification
+                    : undefined,
+                  recoveredInputId
+                )
             }
             this.active = nowActive
             for (const relation of event.subagents ?? [])
@@ -429,13 +837,24 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
             logger.warn('Durable observation fault', { sessionId: this.input.sessionId, event })
           else if (event.type === 'closed' && event.reason !== 'shutdown' && !this.closing)
             throw new Error(`Durable observation ended: ${event.reason}`)
+          if (event.type === 'snapshot' || event.type === 'activity.changed') {
+            const retry = projectRetryChange(this.modelRetry, event.activity.modelRetry)
+            this.modelRetry = event.activity.modelRetry
+            if (retry) this.events.push({ type: 'data-retry', id: 'retry', data: retry })
+          }
         }
       }
       if (!parts) this.projection.accept({ ...batch, events })
+      const completion = batch.completion
+      const nativeRun = completion && { contextId: this.context!.id, inputs: completion.inputs }
+      if (nativeRun && completion?.nextRunId !== undefined) this.events.push({ type: 'native-run-complete', nativeRun })
       // The answer before a placed input arrives in the same batch, so the boundary follows its projection.
       if (placements.length) {
-        this.runInputs.clear()
-        for (const id of placements) this.runInputs.add(id)
+        if (!this.sending) {
+          this.sending = true
+          this.failure = undefined
+          this.turnUsage.reset()
+        }
         this.events.push({ type: 'run-started', inputIds: placements })
       }
       for (const answer of batch.answers ?? []) {
@@ -446,7 +865,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           forkAnchor: {
             checkpoint: {
               runtime: 'pi-durable',
-              backendId: this.context!.backendId,
+              backendId: this.context!.durableStoreId!,
               conversationId: this.handle!.thread.id,
               entryId: answer.entryId
             }
@@ -465,15 +884,9 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           active: results.status !== 'confirmed' || results.value.active
         })
       }
-      if (batch.completion && !this.compacting && !this.closing && this.sending) {
-        // Queued executions settle separately; every steer belongs to this execution.
-        const inputs = this.runInputs.size
-          ? batch.completion.inputs.filter((input) => !!input.inputId && this.runInputs.has(input.inputId))
-          : batch.completion.inputs
-        const failed = inputs.map(nativeOutcomeTerminal).find((terminal) => terminal?.status === 'error')
-        if (failed?.status === 'error') this.failure ??= failed.error
-        const aborted = inputs.some((input) => input.outcome === 'aborted')
-        this.finishTurn(aborted ? undefined : batch.completion.entryId, aborted)
+      if (completion && nativeRun && completion.nextRunId === undefined && !this.compacting) {
+        const aborted = nativeRun.inputs.some((input) => input.outcome === 'aborted')
+        this.finishTurn(aborted ? undefined : completion.entryId, aborted, nativeRun)
       }
     } catch (error) {
       this.fail(error)
@@ -485,8 +898,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.autonomous = true
     this.failure = undefined
     this.turnUsage.reset()
-    this.runInputs.clear()
-    if (recoveredInputId) this.runInputs.add(recoveredInputId)
     this.events.push({
       type: 'autonomous-turn-state',
       state: 'started',
@@ -499,9 +910,13 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   private captureInput(input: InputState, placements?: string[]) {
     if (!hasProductInputId(input)) return
-    this.events.push({ type: 'input-state', contextId: this.context!.id, input })
     const messageId = input.inputId
-    if (input.facts.includes('placed')) this.announcePlacement(messageId, input, placements)
+    const promotion = this.followupPromotions.get(messageId)
+    this.events.push({ type: 'input-state', contextId: this.context!.id, input, ...(promotion && { promotion }) })
+    if (input.facts.includes('placed')) {
+      this.followupPromotions.delete(messageId)
+      this.announcePlacement(messageId, input, placements)
+    }
     // Durable never places an input again once it has an outcome.
     if (input.outcome) {
       this.queued.delete(messageId)
@@ -511,8 +926,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   private announcePlacement(messageId: string, input: InputState, placements?: string[]) {
     if (this.steers.delete(messageId)) {
+      this.queued.delete(messageId)
       this.placed.add(messageId)
-      this.runInputs.add(messageId)
       this.events.push({ type: 'steer-boundary', inputIds: [messageId] })
       return
     }
@@ -523,21 +938,21 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     placements.push(messageId)
   }
 
-  private finishTurn(entryId?: string, aborted = false) {
+  private finishTurn(entryId?: string, aborted = false, nativeRun?: NativeRunCompletion) {
     if (this.closing || !this.sending) return
     this.sending = false
-    this.runInputs.clear()
     this.events.push(
       this.failure
         ? { type: 'error', error: this.failure }
         : {
             type: 'turn-complete',
             ...(aborted && { status: 'paused' as const }),
+            ...(nativeRun && { nativeRun }),
             ...(entryId && {
               forkAnchor: {
                 checkpoint: {
                   runtime: 'pi-durable',
-                  backendId: this.context!.backendId,
+                  backendId: this.context!.durableStoreId!,
                   conversationId: this.handle!.thread.id,
                   entryId
                 }
@@ -558,8 +973,9 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.childTasks.showSubagents(event.views, !this.handle || event.thread === this.handle.thread.id)
     } else if (!this.handle || event.thread === this.handle.thread.id) {
       if (event.type === 'goal-round') this.nextOrigin = { kind: 'goal-round', round: event.round.round }
+      if (event.type === 'goal-status') this.events.push({ type: 'goal-status', status: event.status })
       if (event.type === 'goal-notice') {
-        this.projection?.notice(event.notice.text)
+        if (!this.slashCommands.has(event.requestKey)) this.projection?.notice(event.notice.text)
       }
     }
   }
@@ -569,7 +985,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   private childKey(id: string): string {
-    return JSON.stringify([this.context!.backendId, id])
+    return JSON.stringify([this.context!.durableStoreId!, id])
   }
 
   private childOrigin(id: string) {
@@ -606,7 +1022,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     await resource.projection.stop()
     if (resource.through && this.access)
       await this.access.owner.acknowledgeChild(
-        this.access.root.context.backendId,
+        this.access.root.context.durableStoreId!,
         resource.handle.thread.id,
         resource.through
       )
@@ -685,7 +1101,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       .then(async () => {
         if (granted) handle = granted
         else {
-          const opened = await this.runtime!.open({ backendId: runtimeId(this.context!.backendId), id: runtimeId(id) })
+          const opened = await this.runtime!.open({
+            backendId: runtimeId(this.context!.durableStoreId!),
+            id: runtimeId(id)
+          })
           if (opened.status !== 'confirmed') throw new Error(opened.error.message)
           handle = opened.value
         }
@@ -704,6 +1123,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           relation.origin.description ?? id
         )
         const access = handle
+        let modelRetry: Activity['modelRetry']
         const projection = new ChildThreadProjection(
           context,
           {
@@ -712,6 +1132,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
               return access.observe(async (event) => {
                 try {
                   await sink(event)
+                  if (event.type === 'snapshot' || event.type === 'activity.changed') {
+                    const retry = projectRetryChange(modelRetry, event.activity.modelRetry)
+                    modelRetry = event.activity.modelRetry
+                    if (retry) projection.retry(retry)
+                  }
                   if (event.type === 'subagent.upsert' && event.subagent.child)
                     void this.observeChild(event.subagent.child.id)
                   if (event.type === 'snapshot') {
@@ -820,7 +1245,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     const { sessionId } = projection.context
     const id = randomUUID()
     messages.saveMessage({ sessionId, message: { id, role: 'user', data: { parts: [{ type: 'text', text }] } } })
-    const draft = prepareNativeSubmission(sessionId, id, contextId, 'steer')
+    const draft = prepareNativeSubmission(sessionId, id, contextId)
     await projection.refresh()
     const [{ recoveryIndex }, { BACKGROUND_CONTEXT }] = await Promise.all([
       import('@cherrystudio/agent-runtime-pi-durable'),
@@ -829,7 +1254,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     await this.runtime!.durable.commit(async (tx) => {
       ;(await tx.doc(recoveryIndex)).archives[handle.thread.id] = true
     }, BACKGROUND_CONTEXT)
-    const result = await handle.input.submit(draft)
+    const result = await handle.input.steer.submit(draft)
     applyNativeSubmissionResult(sessionId, contextId, result)
     await projection.refresh()
     if (result.status !== 'acknowledged') throw new Error(result.error.message)
@@ -872,7 +1297,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       try {
         const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
         const next = await this.desktop!.reconcile(nextInput, this.active)
-        if (next.permissionChanged) await this.handle!.durable.permissionModeChanged()
+        if (next.permissionChanged) {
+          await this.handle!.durable.permissionModeChanged()
+          await toolApprovalRegistry.reevaluate(this.input.sessionId, this.context?.id)
+        }
         if (
           this.failure ||
           next.signature !== this.desktop!.snapshot.signature ||
@@ -910,13 +1338,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   async drainChildWrites(): Promise<void> {
-    await this.runtime?.settled()
+    await this.runtime?.settled('writes')
     await this.observation?.drain()
     if (this.closing) {
       await this.closePromise
       return
     }
+    for (const child of this.children.values()) if (child.state === 'releasing') await child.pending
     for (const child of await this.childResources()) await child.projection.drain()
+    for (const child of this.children.values()) if (child.state === 'releasing') await child.pending
   }
 
   close(): Promise<void> {

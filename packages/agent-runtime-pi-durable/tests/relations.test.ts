@@ -18,14 +18,23 @@ import {
   type Storage,
   type ToolExecutionApi
 } from '@earendil-works/pi-durable'
-import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
+import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite'
+import { openNodeSqliteDatabase, openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it, onTestFinished } from 'vitest'
 
-import { createScriptedHost, encodeEntry } from '@cherrystudio/agent-behavior'
+import { encodeEntry } from '@cherrystudio/agent-behavior'
+import { createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { runtimeId, type ObservationPayload, type OperationResult } from '@cherrystudio/agent-runtime'
 
-import { createPiDurableRuntime, readDurableWork, recoveryIndex, type PiDurableThreadHandle } from '../src'
+import {
+  createPiDurableRuntime,
+  readDurableGoalStatus,
+  readDurableWork,
+  recoveryIndex,
+  type PiDurableThreadHandle
+} from '../src'
+import { conversationId } from '../src/behavior/history'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -105,7 +114,7 @@ async function observe(handle: PiDurableThreadHandle) {
 }
 
 async function submit(handle: PiDurableThreadHandle) {
-  const result = await handle.input.submit({ inputId: runtimeId('input'), text: 'delegate', whenBusy: 'reject' })
+  const result = await handle.input.submit!({ inputId: runtimeId('input'), text: 'delegate' })
   expect(result.status).toBe('acknowledged')
 }
 
@@ -121,6 +130,47 @@ const owner = defineTask<null, { phase: 'run' }, null>({
   async abort(_task, api, context) {
     await api.commit(async () => ({ status: 'terminal', outcome: { status: 'aborted' } }), context)
   }
+})
+
+it('reads a completed goal from its saved native branch and never projects it into a sibling branch', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'durable-goal-projection-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const file = join(directory, 'store.sqlite')
+  const { runtime } = await setup(async () => {}, await openNodeSqliteStorage(file))
+  const active = await parent(runtime)
+  const other = await parent(runtime)
+  const record = encodeEntry({
+    type: 'goal',
+    value: {
+      id: 'release-goal',
+      revision: 1,
+      objective: 'Prepare the release',
+      phase: 'complete',
+      armed: false,
+      roundsStarted: 1,
+      maxGoalRounds: 2,
+      progressRounds: 1,
+      tokensUsed: 0,
+      costUsed: 0,
+      wrapUpDone: false,
+      createdAt: 100,
+      updatedAt: 110,
+      lastStop: { code: 'complete', at: 110 }
+    }
+  })
+  await runtime.durable.commit(
+    (tx) => tx.appendEntry(conversationId(active.thread.id), { ...record, data: copyJson(record.data) }),
+    BACKGROUND_CONTEXT
+  )
+  confirmed(await runtime.shutdown())
+
+  const openReadOnly = async () => SqliteStorage.openExisting(await openNodeSqliteDatabase(file, { mode: 'read-only' }))
+  await expect(readDurableGoalStatus(await openReadOnly(), active.thread.id)).resolves.toMatchObject({
+    objective: 'Prepare the release',
+    phase: 'complete',
+    roundsStarted: 1
+  })
+  await expect(readDurableGoalStatus(await openReadOnly(), other.thread.id)).resolves.toBeNull()
 })
 
 it('finishes the legacy inventory after an interrupted first indexed reopen', async () => {

@@ -1,6 +1,13 @@
 export {
   workspaceSelectionSchema,
   interactionResponseSchema,
+  interactionActionLabelKeySchema,
+  interactionActionSchema,
+  interactionBlockSchema,
+  interactionFieldSchema,
+  interactionFieldValueSchema,
+  interactionFormSchema,
+  interactionNoticeSchema,
   questionInputSchema,
   agentAuthorizationSchema,
   agentCursorSchema,
@@ -15,6 +22,7 @@ export {
   partSchema,
   executionSchema,
   interactionSchema,
+  interactionSummarySchema,
   contentRefSchema,
   commandReceiptSchema
 } from './agent/resources'
@@ -31,11 +39,19 @@ export type {
   AgentPart,
   AgentExecution,
   AgentInteraction,
+  AgentInteractionSummary,
+  InteractionActionLabelKey,
+  InteractionAction,
+  InteractionBlock,
+  InteractionField,
+  InteractionFieldValue,
+  InteractionForm,
+  InteractionNotice,
   ContentRef,
   CommandReceipt
 } from './agent/resources'
-export { agentMethods } from './agent/methods'
-export type { AgentMethod, AgentMutation, AgentParams, AgentResult } from './agent/methods'
+export { agentAvatarSchema, agentMethods } from './agent/methods'
+export type { AgentAvatar, AgentMethod, AgentMutation, AgentParams, AgentResult } from './agent/methods'
 export {
   taskMethods,
   taskStatusSchema,

@@ -1,5 +1,32 @@
 import { execFileSync } from 'node:child_process'
 
+const acpAdapters = [
+  'amp',
+  'antigravity',
+  'cline',
+  'codebuddy',
+  'copilot',
+  'deepseek-harness',
+  'factory',
+  'glm',
+  'goose',
+  'grok',
+  'hermes',
+  'kimi',
+  'kiro',
+  'minimax',
+  'omp',
+  'openclaw',
+  'opencode',
+  'poolside',
+  'qoder',
+  'qwen',
+  'snow',
+  'trae',
+  'vibe',
+  'zcode'
+].map((name) => 'agent-runtime-' + name + '-acp')
+
 export const testProjects = [
   'main',
   'preload',
@@ -13,14 +40,20 @@ export const testProjects = [
   'scripts',
   'agent-behavior',
   'agent-runtime',
-  'agent-runtime-pi',
+  'agent-runtime-pi-acp',
   'agent-runtime-pi-durable',
   'agent-runtime-acp',
+  'agent-runtime-codex',
+  'agent-runtime-cursor',
   'agent-runtime-claude-code',
   'ai-sdk-provider',
   'remote-protocol',
   'remote-transport',
-  'system-speech'
+  'gen-ui-protocol',
+  'system-speech',
+  'sandbox',
+  'protocol',
+  'plugin-sdk'
 ]
 
 export const checkTasks = {
@@ -31,11 +64,29 @@ export const checkTasks = {
   migrations: { group: 'repository', args: ['db:migrations:check'] },
   theme: { group: 'repository', args: ['--filter', '@cherrystudio/ui', 'theme:check'] },
   lint: { group: 'lint', args: ['lint'] },
+  'types-sandbox': { group: 'types', args: ['--filter', '@cherrystudio/sandbox', 'typecheck'] },
   'types-node': { group: 'types', args: ['typecheck:node'] },
   'types-web': { group: 'types', args: ['typecheck:web'] },
   'types-aicore': { group: 'types', args: ['--filter', '@cherrystudio/ai-core', 'typecheck'] },
   'types-e2e': { group: 'types', args: ['typecheck:e2e'] },
-  'types-agent-runtime-pi': { group: 'types', args: ['--filter', '@cherrystudio/agent-runtime-pi', 'typecheck'] },
+  'types-agent-runtime-codex': { group: 'types', args: ['--filter', '@cherrystudio/agent-runtime-codex', 'typecheck'] },
+  'types-agent-runtime-cursor': {
+    group: 'types',
+    args: ['--filter', '@cherrystudio/agent-runtime-cursor', 'typecheck']
+  },
+  ...Object.fromEntries(
+    acpAdapters.map((name) => [
+      'types-' + name,
+      {
+        group: 'types',
+        args: ['--filter', '@cherrystudio/' + name, 'typecheck']
+      }
+    ])
+  ),
+  'types-agent-runtime-pi-acp': {
+    group: 'types',
+    args: ['--filter', '@cherrystudio/agent-runtime-pi-acp', 'typecheck']
+  },
   'types-agent-runtime-pi-durable': {
     group: 'types',
     args: ['--filter', '@cherrystudio/agent-runtime-pi-durable', 'typecheck']
@@ -49,9 +100,12 @@ export const checkTasks = {
   'types-agent-behavior': { group: 'types', args: ['--filter', '@cherrystudio/agent-behavior', 'typecheck'] },
   'types-remote-protocol': { group: 'types', args: ['--filter', '@cherrystudio/remote-protocol', 'typecheck'] },
   'types-remote-transport': { group: 'types', args: ['--filter', '@cherrystudio/remote-transport', 'typecheck'] },
+  'types-gen-ui-protocol': { group: 'types', args: ['--filter', '@cherrystudio/gen-ui-protocol', 'typecheck'] },
   'types-system-speech': { group: 'types', args: ['--filter', '@cherrystudio/system-speech', 'typecheck'] },
   'types-web-search': { group: 'types', args: ['--filter', '@cherrystudio/web-search', 'typecheck'] },
   'types-file-preview': { group: 'types', args: ['--filter', '@cherrystudio/file-preview', 'typecheck'] },
+  'types-protocol': { group: 'types', args: ['--filter', '@cherrystudio/protocol', 'typecheck'] },
+  'types-plugin-sdk': { group: 'types', args: ['--filter', '@cherrystudio/plugin-sdk', 'typecheck'] },
   'i18n-catalog': { group: 'i18n', args: ['i18n:check'] },
   'i18n-unused': { group: 'i18n', args: ['i18n:unused:check'] },
   'i18n-hardcoded': { group: 'i18n', args: ['i18n:hardcoded:strict'] }
@@ -62,19 +116,22 @@ const consumers = {
   renderer: ['renderer'],
   shared: testProjects,
   aiCore: ['aiCore', 'main', 'preload', 'renderer'],
-  'agent-behavior': ['agent-behavior', 'agent-runtime-pi', 'main'],
+  'agent-behavior': ['agent-behavior', 'agent-runtime-pi-durable', 'main'],
   'agent-runtime': [
     'agent-runtime',
     'agent-behavior',
-    'agent-runtime-pi',
+    'agent-runtime-pi-acp',
     'agent-runtime-pi-durable',
     'agent-runtime-acp',
     'agent-runtime-claude-code',
     'main'
   ],
-  'agent-runtime-pi': ['agent-runtime-pi', 'main'],
   'agent-runtime-pi-durable': ['agent-runtime-pi-durable'],
-  'agent-runtime-acp': ['agent-runtime-acp'],
+  'agent-runtime-acp': ['agent-runtime-acp', 'agent-runtime-pi-acp', 'main'],
+  'agent-runtime-pi-acp': ['agent-runtime-pi-acp', 'main'],
+  ...Object.fromEntries(acpAdapters.map((name) => [name, ['main', 'renderer', 'shared']])),
+  'agent-runtime-codex': ['agent-runtime-codex', 'shared', 'renderer', 'main'],
+  'agent-runtime-cursor': ['agent-runtime-cursor', 'main'],
   'agent-runtime-claude-code': ['agent-runtime-claude-code'],
   'ai-sdk-provider': ['ai-sdk-provider', 'aiCore', 'main', 'preload', 'renderer'],
   ui: ['ui', 'file-preview', 'renderer'],
@@ -84,7 +141,11 @@ const consumers = {
   'extension-table-plus': ['renderer'],
   'remote-protocol': ['remote-protocol', 'remote-transport', 'shared', 'scripts', 'main', 'preload', 'renderer'],
   'remote-transport': ['remote-transport', 'main', 'preload', 'renderer'],
+  'gen-ui-protocol': ['gen-ui-protocol', 'ui', 'file-preview', 'renderer'],
   'system-speech': ['system-speech', 'main', 'preload'],
+  sandbox: ['sandbox', 'main', 'preload'],
+  protocol: ['protocol', 'plugin-sdk', 'main', 'renderer'],
+  'plugin-sdk': ['plugin-sdk', 'main', 'renderer'],
   scripts: ['scripts']
 }
 
@@ -176,16 +237,25 @@ export function createPlan(files, fullReason) {
     if (affected.includes('renderer')) add('types-web', file)
     if (affected.includes('aiCore')) add('types-aicore', file)
     if (affected.includes('agent-behavior')) add('types-agent-behavior', file)
-    if (affected.includes('agent-runtime-pi')) add('types-agent-runtime-pi', file)
     if (affected.includes('agent-runtime-pi-durable')) add('types-agent-runtime-pi-durable', file)
     if (affected.includes('agent-runtime-claude-code')) add('types-agent-runtime-claude-code', file)
+    if (scope === 'agent-runtime-codex') add('types-agent-runtime-codex', file)
+    if (scope === 'agent-runtime-cursor') add('types-agent-runtime-cursor', file)
+    for (const adapter of acpAdapters) {
+      if (scope === adapter || affected.includes('agent-runtime-acp')) add('types-' + adapter, file)
+    }
+    if (affected.includes('agent-runtime-pi-acp')) add('types-agent-runtime-pi-acp', file)
     if (affected.includes('agent-runtime-acp')) add('types-agent-runtime-acp', file)
     if (affected.includes('agent-runtime')) add('types-agent-runtime', file)
     if (affected.includes('remote-protocol')) add('types-remote-protocol', file)
     if (affected.includes('remote-transport')) add('types-remote-transport', file)
+    if (affected.includes('gen-ui-protocol')) add('types-gen-ui-protocol', file)
+    if (affected.includes('sandbox')) add('types-sandbox', file)
     if (affected.includes('system-speech')) add('types-system-speech', file)
     if (affected.includes('web-search')) add('types-web-search', file)
     if (affected.includes('file-preview')) add('types-file-preview', file)
+    if (affected.includes('protocol')) add('types-protocol', file)
+    if (affected.includes('plugin-sdk')) add('types-plugin-sdk', file)
     if (scope === 'main' || scope === 'shared') add('migrations', file)
     const inTestDirectory = file.split('/').includes('__tests__')
     const testFile = inTestDirectory || /\.(?:test|spec)\.tsx?$/.test(file)
