@@ -785,25 +785,28 @@ describe('createRetryableWrap', () => {
     }
   })
 
-  it.each(['seconds', 'HTTP date'])(
-    'honors a long Retry-After in %s before reopening a chat stream',
-    async (format) => {
+  const retryHeaders: [string, Record<string, string>][] = [
+    ['seconds', { 'Retry-After': '108' }],
+    ['HTTP date', { 'Retry-After': 'Mon, 07 Dec 2026 12:01:48 GMT' }],
+    ['milliseconds', { 'Retry-After-Ms': '108000' }],
+    ['milliseconds taking precedence', { 'Retry-After-Ms': '108000', 'Retry-After': '180' }],
+    ['invalid milliseconds falling back to seconds', { 'Retry-After-Ms': 'invalid', 'Retry-After': '108' }]
+  ]
+  it.each(retryHeaders)(
+    'waits for the full HTTP 429 retry window before reopening the chat stream (%s)',
+    async (_format, headers) => {
       vi.useFakeTimers()
       vi.setSystemTime(new Date('2026-12-07T12:00:00Z'))
       try {
         const requests: number[] = []
         const startedAt = Date.now()
-        const retryAfter = format === 'seconds' ? '108' : new Date(startedAt + 108_000).toUTCString()
         const model = createOpenAI({
           apiKey: 'fixture',
           fetch: async () => {
             const elapsed = Date.now() - startedAt
             requests.push(elapsed)
             if (elapsed < 108_000) {
-              return Response.json(
-                { error: { message: 'Rate limited' } },
-                { status: 429, headers: { 'Retry-After': retryAfter } }
-              )
+              return Response.json({ error: { message: 'Rate limited' } }, { status: 429, headers })
             }
             const chunk = {
               id: 'answer',

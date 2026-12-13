@@ -96,6 +96,9 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647
 
 function rateLimitRetryDelay(cause: unknown): number {
   if (!APICallError.isInstance(cause) || cause.statusCode !== 429) return 0
+  // Match ai-retry's header precedence before lifting its one-minute cap.
+  const milliseconds = Number.parseFloat(cause.responseHeaders?.['retry-after-ms'] ?? '')
+  if (milliseconds >= 0) return milliseconds
   const header = cause.responseHeaders?.['retry-after']?.trim()
   if (!header) return 0
   if (/^\d+$/.test(header)) return Number(header) * 1_000
