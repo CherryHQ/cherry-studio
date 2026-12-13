@@ -342,10 +342,9 @@ describe('runAgentTask', () => {
       )
 
       expect(out.skipped).toBe(true)
-      expect(out.result).toContain('one-time task')
-      expect(out.result).toContain('create the task again')
-      expect(out.result).not.toContain('run the task manually')
-      expect(out.result).not.toContain('next scheduled fire')
+      expect(out.result).toBe(
+        "Skipped (guard: command pending user approval). This one-time task won't run again. Create a new one-time task for a future time, then approve its exact command from the new task's menu before it fires."
+      )
       expect(agentSessionService.create).not.toHaveBeenCalled()
     })
 

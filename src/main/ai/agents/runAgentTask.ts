@@ -277,7 +277,7 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
         return {
           kind: 'skipped',
           result: isOneTime
-            ? 'Skipped (guard: command pending user approval). This one-time task fired before the command was approved and will not run again. After approving the command, create the task again.'
+            ? "Skipped (guard: command pending user approval). This one-time task won't run again. Create a new one-time task for a future time, then approve its exact command from the new task's menu before it fires."
             : 'Skipped (guard: command pending user approval). After approving the exact command from the scheduled task menu, run the task manually or wait for the next scheduled fire.',
           skipped: true
         }
