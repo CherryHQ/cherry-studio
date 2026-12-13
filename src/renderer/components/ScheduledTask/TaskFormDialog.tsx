@@ -256,15 +256,16 @@ const TaskScheduleControls: FC<{
     ) : value.kind === 'interval' ? (
       <InputGroup className="w-40" data-disabled={disabled || undefined}>
         <InputGroupInput
-          type="text"
+          type="number"
           inputMode="numeric"
-          pattern="[0-9]*"
+          min={1}
+          step={1}
           value={value.value}
           placeholder={t('agent.tasks.intervalPlaceholder')}
           disabled={disabled}
           aria-label={t('agent.tasks.schedule.intervalMinutes')}
           aria-invalid={invalid || undefined}
-          onChange={(event) => updatePositiveIntegerInput(event.target.value, updateValue)}
+          onChange={(event) => updateValue(event.target.value)}
         />
         <InputGroupAddon align="inline-end">
           <InputGroupText>{t('agent.tasks.intervalUnit')}</InputGroupText>

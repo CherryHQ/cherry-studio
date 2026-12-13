@@ -1,4 +1,4 @@
-import { inArray } from 'drizzle-orm'
+import { and, inArray, isNotNull, sql } from 'drizzle-orm'
 
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -25,12 +25,45 @@ export function selectSessionsUsingModelsTx(tx: Pick<DbType, 'select'>, uniqueMo
   return sessionIds
 }
 
+/**
+ * Clear per-session Local Agent Cherry Gateway overrides pointing at deleted models.
+ * `local_model` is a JSON column without a foreign key, so deletion would otherwise strand sessions.
+ */
+export function clearSessionsUsingLocalModelsTx(
+  tx: Pick<DbType, 'update'>,
+  uniqueModelIds: readonly string[]
+): string[] {
+  const sessionIds: string[] = []
+  for (let i = 0; i < uniqueModelIds.length; i += SQLITE_INARRAY_CHUNK) {
+    const chunk = uniqueModelIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+    for (const row of tx
+      .update(agentSessionTable)
+      .set({ localModel: null })
+      .where(
+        and(
+          isNotNull(agentSessionTable.localModel),
+          sql`json_valid(${agentSessionTable.localModel})`,
+          sql`json_extract(${agentSessionTable.localModel}, '$.kind') = 'cherry'`,
+          inArray(sql`json_extract(${agentSessionTable.localModel}, '$.modelId')`, chunk)
+        )
+      )
+      .returning({ id: agentSessionTable.id })
+      .all()) {
+      sessionIds.push(row.id)
+    }
+  }
+  return sessionIds
+}
+
 /** Publish model-deletion effects so model caches and affected session overrides refresh in every window. */
 export function notifyModelsDeleted(uniqueModelIds: readonly string[], sessionIds: readonly string[]): void {
   if (uniqueModelIds.length === 0) return
+  const uniqueSessionIds = [...new Set(sessionIds)]
   notifyDataApiDataChange([
     { endpoint: '/models', kind: 'membership', entityIds: [...uniqueModelIds] },
-    ...(sessionIds.length > 0 ? [{ endpoint: '/agent-sessions/:sessionId' as const, entityIds: [...sessionIds] }] : [])
+    ...(uniqueSessionIds.length > 0
+      ? [{ endpoint: '/agent-sessions/:sessionId' as const, entityIds: uniqueSessionIds }]
+      : [])
   ])
   notifyDataApiDataChange([{ endpoint: '/agents', kind: 'projection' }, { endpoint: '/agents/:agentId' }])
 }

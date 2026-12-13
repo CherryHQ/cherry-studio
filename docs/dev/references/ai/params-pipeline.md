@@ -73,7 +73,9 @@ and removes `propertyNames` for recognizable Gemini raw model IDs, including
 custom relays. Recognition is a compatibility heuristic that leaves opaque aliases
 unrecognized. Normalization can relax the constraints sent to the provider. MCP
 tools still validate against the original schema, and gateway callers validate
-their own tools.
+their own tools. On the CherryIN Chat Completions route, the middleware omits
+`maxLength` above 10000 where it can safely relax the outgoing constraint. An
+invalid or unsafe declaration identifies the tool and keyword.
 
 On `google-generate-content`, any tool `enum` or `const` the Google adapter would
 still reject moves into the description with a warning naming the tool, so one
@@ -222,13 +224,14 @@ buildAgentParams(input)
 
 ## customParameters split
 
-User-supplied `assistant.customParameters` may contain AI-SDK standard
+User-supplied `model.customParameters` may contain AI-SDK standard
 params (temperature, topP, etc.) **and** provider-scoped overrides.
 `extractAiSdkStandardParams` separates them; standard params land on the
 top-level `AgentOptions` (AI SDK forwards them to the model), provider
 params merge into `providerOptions[aiSdkProviderId]` (after a
 `mergeCustomProviderParameters` pass that respects existing capability
-options).
+options). The selected provider-model row supplies this list for each AI SDK
+request, including requests without an Assistant.
 
 Standard sampling params are assembled directly in `buildAgentOptions`;
 they are not contributed by a `RequestFeature`. Assistant `temperature`
@@ -264,7 +267,7 @@ attempts for the same model call keep the corrected field.
 `maxOutputTokens` uses a separate raw-limit resolution before reasoning:
 
 1. `request.callOverrides.maxOutputTokens`
-2. `assistant.customParameters.maxOutputTokens`
+2. `model.customParameters.maxOutputTokens`
 3. the enabled assistant max-token setting
 4. `model.maxOutputTokens`, only for an `anthropic-messages` endpoint
 5. `undefined`
@@ -287,7 +290,10 @@ installed with the filtered body parameters; capturing them earlier would let
 body passthrough bypass the final capability check. Service tier values override
 custom body values, and SDK-produced fields override both.
 
-On Responses requests, a flat assistant custom parameter named
+Native Gemini GenerateContent requests omit the flat model custom parameter
+`store`. Other custom body fields use the usual passthrough rules.
+
+On Responses requests, a flat model custom parameter named
 `reasoning_effort` uses the SDK reasoning option. The SDK serializes it as
 `reasoning.effort`. Chat Completions retains its top-level request field.
 
@@ -305,7 +311,7 @@ namespace bags remain exclusive to `providerOptions`, non-JSON requests are
 left unchanged, and SDK-produced body fields take precedence over custom
 parameters.
 
-For Anthropic Messages, each model attempt applies flat assistant custom
+For Anthropic Messages, each model attempt applies flat model custom
 `tool_choice` strings (`auto`, `none`, `any`, and `required`) through AI SDK
 middleware before serialization. The middleware supplies a default only when
 the current step has tools and supplies no explicit choice. This also applies

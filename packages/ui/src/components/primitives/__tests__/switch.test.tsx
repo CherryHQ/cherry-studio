@@ -41,9 +41,12 @@ describe('Switch', () => {
     expect(root).toHaveAttribute('aria-checked', 'false')
   })
 
-  it('renders the thumb svg without the invalid "inherit" dimension attributes', () => {
-    const { container } = render(<Switch />)
+  it('omits decorative svg in the default thumb and renders a valid spinner svg only when loading', () => {
+    const { container, rerender } = render(<Switch />)
 
+    expect(container.querySelector('[data-slot="switch-thumb"] svg')).toBeNull()
+
+    rerender(<Switch loading />)
     const svg = container.querySelector('[data-slot="switch-thumb"] svg')
 
     expect(svg).not.toBeNull()
@@ -51,7 +54,6 @@ describe('Switch', () => {
     // which makes React throw "<svg> attribute width: Expected length, "inherit"".
     expect(svg).not.toHaveAttribute('width', 'inherit')
     expect(svg).not.toHaveAttribute('height', 'inherit')
-    // Sizing is handled by the cva class so the svg fills the fixed-size thumb.
     expect(svg).toHaveClass('size-full')
   })
 })

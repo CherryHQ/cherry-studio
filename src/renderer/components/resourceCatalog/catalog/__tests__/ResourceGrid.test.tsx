@@ -190,6 +190,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         {description && <div>{description}</div>}
       </div>
     ),
+    PageHeader: ({ title }: { title?: ReactNode }) => <h2>{title}</h2>,
     FieldError: ({ children }: { children?: ReactNode }) => <div role="alert">{children}</div>,
     Dialog: ({ children, open }: { children?: ReactNode; open?: boolean }) => (open ? <>{children}</> : null),
     DialogContent: ({ children }: { children?: ReactNode }) => <div role="dialog">{children}</div>,
@@ -515,7 +516,7 @@ describe('ResourceGrid empty state copy', () => {
     renderResourceGrid({ activeResourceType: 'skill', onSearchChange, variant: 'settings', title: '技能' })
     await userEvent.setup().click(screen.getByRole('button', { name: 'common.search' }))
 
-    fireEvent.change(screen.getByPlaceholderText('library.toolbar.search_placeholder'), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'common.search' }), {
       target: { value: 'creator' }
     })
     expect(onSearchChange).toHaveBeenCalledWith('creator')
@@ -1062,6 +1063,34 @@ describe('ResourceCardMenu group binding', () => {
 
     await user.click(screen.getByRole('button', { name: /common.more/ }))
     expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
+  })
+
+  it('replaces uninstall with Manage in Plugins for plugin-managed skills', async () => {
+    const user = userEvent.setup()
+    const onManagePlugin = vi.fn()
+    const pluginSkill = createSkillResource()
+    pluginSkill.raw = {
+      ...pluginSkill.raw,
+      source: 'plugin',
+      sourcePluginId: 'acme-tools'
+    }
+
+    render(
+      <ResourceCardMenu
+        resource={pluginSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={onManagePlugin}
+        allGroups={[]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.queryByRole('menuitem', { name: /library.action.uninstall/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ }))
+    await waitFor(() => expect(onManagePlugin).toHaveBeenCalledWith('acme-tools'))
   })
 
   it('offers archive without permanent deletion for assistant resources', async () => {

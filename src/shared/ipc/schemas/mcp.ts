@@ -20,16 +20,13 @@ import { defineRoute } from '../define'
  *   - `mcp.protocol_install.*` — one-shot external install preview handoff
  *   - `mcp.server.*` — server lifecycle + per-server queries (all serverId-scoped)
  *   - `mcp.tool.*`   — in-flight tool-call control
- *   - `mcp.package.*`— .dxt/.mcpb package upload
- * plus three push events. Handlers span three services (McpRuntimeService /
- * McpCatalogService / McpPackageService); see handlers/mcp.ts.
+ * plus three push events. Handlers delegate to McpRuntimeService / McpCatalogService
+ * (.dxt/.mcpb package uploads now route through plugin.install.preview_archive).
  *
- * `server.read_resource_preview` is typed, since its shape exists for the composer alone. Upload inputs carry the file as an ArrayBuffer
- * (structured-clone safe); the renderer does `file.arrayBuffer()` at the call site now.
+ * `server.read_resource_preview` is typed, since its shape exists for the composer alone.
  */
 const serverId = z.object({ serverId: z.string() })
 const serverIdNonEmpty = z.object({ serverId: z.string().min(1) })
-const uploadInput = z.object({ buffer: z.instanceof(ArrayBuffer), fileName: z.string() })
 const protocolInstallRequestId = z.object({ requestId: z.uuid() })
 const interactionDecision = z.enum(['accept', 'decline', 'cancel'])
 
@@ -121,12 +118,7 @@ export const mcpRequestSchemas = {
     }),
     output: z.boolean()
   }),
-  'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() }),
-  // Package upload. Output kept as `z.any()` (McpPackageUploadResult, whose `data.manifest`
-  // type lives in src/main): matches the legacy preload's `Promise<any>` and avoids hoisting
-  // the manifest type into @shared for this transport migration.
-  'mcp.package.upload_dxt': defineRoute({ input: uploadInput, output: z.any() }),
-  'mcp.package.upload_mcpb': defineRoute({ input: uploadInput, output: z.any() })
+  'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() })
 }
 
 export type McpEventSchemas = {

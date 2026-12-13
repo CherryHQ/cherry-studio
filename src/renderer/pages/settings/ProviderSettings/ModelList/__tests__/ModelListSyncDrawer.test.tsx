@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { popup } from '@renderer/services/popup'
 import type * as ModelModule from '@renderer/utils/model'
 import type { Model } from '@shared/data/types/model'
 
@@ -13,7 +14,7 @@ vi.mock('react-i18next', async (importOriginal) => {
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string) => key
+      t: (key: string, options?: { count?: number }) => (options?.count === undefined ? key : `${key}:${options.count}`)
     })
   }
 })
@@ -233,13 +234,52 @@ describe('ModelListSyncDrawer', () => {
     expect(screen.getByText('GPT 5')).toBeInTheDocument()
   })
 
-  it('adds all filtered models that are not already local', () => {
+  it('adds all filtered models only after the count confirmation is accepted', async () => {
+    let answer!: (value: boolean) => void
+    vi.mocked(popup.confirm).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve
+        })
+    )
     const onAddModels = vi.fn()
     renderDrawer({ onAddModels })
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' }))
 
+    expect(popup.confirm).toHaveBeenCalledTimes(1)
+    expect(popup.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'settings.models.manage.add_listed.confirm_content:3' })
+    )
+    expect(onAddModels).not.toHaveBeenCalled()
+
+    await act(async () => answer(true))
+
+    expect(onAddModels).toHaveBeenCalledTimes(1)
     expect(onAddModels).toHaveBeenCalledWith([allModels[0], allModels[1], allModels[3]])
+  })
+
+  it('adds nothing and keeps the add action when the confirmation is cancelled', async () => {
+    vi.mocked(popup.confirm).mockResolvedValueOnce(false)
+    const onAddModels = vi.fn()
+    renderDrawer({ onAddModels })
+
+    fireEvent.change(screen.getByPlaceholderText('settings.models.manage.search_models_placeholder'), {
+      target: { value: 'claude' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' }))
+
+    await waitFor(() => expect(popup.confirm).toHaveBeenCalledTimes(1))
+    expect(popup.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'settings.models.manage.add_listed.confirm_content:1' })
+    )
+    await act(async () => {})
+    expect(onAddModels).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' })).not.toBeDisabled()
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' })).toHaveFocus()
   })
 
   it('removes all filtered models when every filtered model is local', () => {

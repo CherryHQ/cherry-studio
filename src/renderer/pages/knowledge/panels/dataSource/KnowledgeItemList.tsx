@@ -180,7 +180,7 @@ const KnowledgeItemList = ({
               role="rowgroup"
               autoHideScrollbar
               itemContainerStyle={{ paddingBottom: 6 }}
-              contentProps={{ className: 'px-3 pb-6' }}>
+              contentProps={{ className: 'px-3 pt-[3px] pb-6' }}>
               {renderItemRow}
             </DynamicVirtualList>
           )}
