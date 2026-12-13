@@ -1927,6 +1927,7 @@ const ChatComposerInner = ({
     [
       actionsRef,
       clearPendingKnowledgeBaseRestore,
+      draftCacheScopeKey,
       editingMessageForCurrentTopic,
       exitInputHistoryPreview,
       files,
