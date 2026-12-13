@@ -15,12 +15,14 @@ export const minimaxPreset = {
   id: minimaxCli.id,
   protocol: {
     bind: () => ({
-      describeCommand({ description }) {
+      describeCommand({ name, description }) {
         // MiniMax's ACP Skill catalog prefixes its descriptions with [Skill].
         const marker = '[Skill]'
         if (description === marker || description.startsWith(`${marker} `)) {
           return { skill: true, description: description.slice(marker.length).trimStart() }
         }
+        if (name === 'compact') return { argsAsMessage: true }
+        return undefined
       }
     })
   } satisfies AcpHarnessAdapter,

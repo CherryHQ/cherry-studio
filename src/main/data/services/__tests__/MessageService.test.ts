@@ -1240,6 +1240,19 @@ describe('MessageService', () => {
   })
 
   describe('search', () => {
+    it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
+      const topicId = 'topic-unicode'
+      const text = 'Москва — столица России.'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
+    })
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(
@@ -1373,7 +1386,7 @@ describe('MessageService', () => {
             parentId: null,
             topicId: 'topic-search-literal',
             role: 'assistant',
-            data: partsText('Save 50% off today.'),
+            data: partsText('Save 50`%` off today.'),
             status: 'success',
             siblingsGroupId: 0,
             createdAt: 100,

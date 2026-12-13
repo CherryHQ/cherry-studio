@@ -5,6 +5,8 @@ import type { ContextReader, ContextValue } from '@shared/types/command'
 
 import { CommandFocusScopeContext, readScopeContext } from './commandFocusScope'
 
+export type PluginCommandContextKey = `plugin.${string}`
+
 export type RendererCommandContextKey =
   | 'resource.focused'
   | 'input.focused'
@@ -17,6 +19,7 @@ export type RendererCommandContextKey =
   | 'input.composing'
   | 'webview.focused'
   | 'chat.messages.focused'
+  | PluginCommandContextKey
 
 export type RegisterContextKey = (key: RendererCommandContextKey, value: ContextValue) => () => void
 

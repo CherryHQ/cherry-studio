@@ -666,9 +666,19 @@ describe('Sidebar resize handle', () => {
     const button = screen.getByRole('button', { name: 'Chat' })
     const mouseDown = new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true })
     fireEvent(button, mouseDown)
-    fireEvent(button, new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))
-
     expect(mouseDown.defaultPrevented).toBe(true)
+    expect(onChatOpenNewTab).not.toHaveBeenCalled()
+    expect(onChatOpen).not.toHaveBeenCalled()
+
+    const mouseUp = new MouseEvent('mouseup', { button: 1, bubbles: true, cancelable: true })
+    fireEvent(button, mouseUp)
+    expect(mouseUp.defaultPrevented).toBe(true)
+    expect(onChatOpenNewTab).not.toHaveBeenCalled()
+    expect(onChatOpen).not.toHaveBeenCalled()
+
+    const auxClick = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true })
+    fireEvent(button, auxClick)
+    expect(auxClick.defaultPrevented).toBe(true)
     expect(onChatOpenNewTab).toHaveBeenCalledTimes(1)
     expect(onChatOpen).not.toHaveBeenCalled()
   })
@@ -699,14 +709,24 @@ describe('Sidebar resize handle', () => {
     const button = screen.getByRole('button', { name: /Chat/ })
     const mouseDown = new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true })
     fireEvent(button, mouseDown)
-    fireEvent(button, new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))
-
     expect(mouseDown.defaultPrevented).toBe(true)
+    expect(onChatOpenNewTab).not.toHaveBeenCalled()
+    expect(onChatOpen).not.toHaveBeenCalled()
+
+    const mouseUp = new MouseEvent('mouseup', { button: 1, bubbles: true, cancelable: true })
+    fireEvent(button, mouseUp)
+    expect(mouseUp.defaultPrevented).toBe(true)
+    expect(onChatOpenNewTab).not.toHaveBeenCalled()
+    expect(onChatOpen).not.toHaveBeenCalled()
+
+    const auxClick = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true })
+    fireEvent(button, auxClick)
+    expect(auxClick.defaultPrevented).toBe(true)
     expect(onChatOpenNewTab).toHaveBeenCalledTimes(1)
     expect(onChatOpen).not.toHaveBeenCalled()
   })
 
-  it('does not trigger onOpenNewTab on auxclick with non-middle button', () => {
+  it.each([SIDEBAR_ICON_WIDTH, SIDEBAR_FULL_THRESHOLD])('leaves non-middle mouse events alone at width %s', (width) => {
     const onChatOpen = vi.fn()
     const onChatOpenNewTab = vi.fn()
     const testEntries: ResolvedSidebarEntry[] = [
@@ -720,14 +740,22 @@ describe('Sidebar resize handle', () => {
       }
     ]
 
-    render(<Sidebar width={SIDEBAR_ICON_WIDTH} setWidth={vi.fn()} entries={testEntries} />)
+    render(<Sidebar width={width} setWidth={vi.fn()} entries={testEntries} />)
 
     const button = screen.getByRole('button', { name: 'Chat' })
-    const mouseDown = new MouseEvent('mousedown', { button: 2, bubbles: true, cancelable: true })
-    fireEvent(button, mouseDown)
-    fireEvent(button, new MouseEvent('auxclick', { button: 2, bubbles: true, cancelable: true }))
+    for (const mouseButton of [0, 2]) {
+      const mouseDown = new MouseEvent('mousedown', { button: mouseButton, bubbles: true, cancelable: true })
+      fireEvent(button, mouseDown)
+      expect(mouseDown.defaultPrevented).toBe(false)
 
-    expect(mouseDown.defaultPrevented).toBe(false)
+      const mouseUp = new MouseEvent('mouseup', { button: mouseButton, bubbles: true, cancelable: true })
+      fireEvent(button, mouseUp)
+      expect(mouseUp.defaultPrevented).toBe(false)
+    }
+
+    const auxClick = new MouseEvent('auxclick', { button: 2, bubbles: true, cancelable: true })
+    fireEvent(button, auxClick)
+    expect(auxClick.defaultPrevented).toBe(false)
     expect(onChatOpenNewTab).not.toHaveBeenCalled()
     expect(onChatOpen).not.toHaveBeenCalled()
   })

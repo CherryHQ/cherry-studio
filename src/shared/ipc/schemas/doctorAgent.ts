@@ -15,7 +15,9 @@ import { defineRoute } from '../define'
 
 const scopeKeySchema = z.custom<DoctorScopeKey>(isDoctorScopeKey)
 const agentKeySchema = z.custom<DoctorAgentKey>(isDoctorAgentKey)
-const incidentSchema = z.object({ topicId: z.string().min(1), messageId: z.string().min(1) }).strict()
+const incidentSchema = z
+  .object({ topicId: z.string().min(1), messageId: z.string().min(1), traceAttemptId: z.uuid().optional() })
+  .strict()
 
 /** Progress, proposals and the change ledger are read through `doctorAgentStateCacheKey(key)`. */
 export const doctorAgentRequestSchemas = {

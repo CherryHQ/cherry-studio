@@ -14,12 +14,13 @@ const routeTitleKeys: Record<string, string> = {
   '/app/marketplace': 'title.marketplace',
   '/app/translate': 'title.translate',
   '/app/launchpad': 'title.launchpad',
-  '/app/mini-app': 'title.apps',
+  '/app/mini-app': 'miniApp.title',
   '/app/knowledge': 'title.knowledge',
   '/app/files': 'title.files',
   '/app/code': 'title.code',
   '/app/notes': 'title.notes',
   '/app/api-gateway': 'code.api_gateway.title',
+  '/app/usage': 'settings.usage.title',
   '/app/release-notes': 'settings.about.releases.title',
   '/settings': 'title.settings'
 }
@@ -41,6 +42,7 @@ function getBasePath(pathname: string): string {
  * Get the default title for a route URL
  *
  * @param url - Route URL (e.g., '/settings', '/app/chat/123')
+ * @param language - Optional language for the translated title
  * @returns Translated title or URL path fallback
  *
  * @example
@@ -48,19 +50,19 @@ function getBasePath(pathname: string): string {
  * getDefaultRouteTitle('/app/chat/abc123') // '对话'
  * getDefaultRouteTitle('/unknown') // 'unknown'
  */
-export function getDefaultRouteTitle(url: string): string {
+export function getDefaultRouteTitle(url: string, language?: string): string {
   const sanitizedUrl = pathnameOf(url)
 
   // Try exact match first
   const exactKey = routeTitleKeys[sanitizedUrl]
   if (exactKey) {
-    return i18n.t(exactKey)
+    return i18n.t(exactKey, { lng: language })
   }
 
   // Try matching base path
   const baseKey = routeTitleKeys[getBasePath(sanitizedUrl)]
   if (baseKey) {
-    return i18n.t(baseKey)
+    return i18n.t(baseKey, { lng: language })
   }
 
   // Fallback to last segment of pathname
