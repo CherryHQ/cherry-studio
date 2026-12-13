@@ -30,7 +30,7 @@ import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 const TopicBranchPanel = lazy(() => import('./TopicBranchPanel'))
 
-const MiniAppPreviewPane = lazy(() => import('./MiniAppPreviewPane'))
+const MiniAppPreviewPane = lazy(() => import('@renderer/components/MiniApp/MiniAppPreviewPane'))
 
 const TracePane = lazy(() =>
   import('@renderer/components/chat/trace/TracePane').then((module) => ({ default: module.TracePane }))

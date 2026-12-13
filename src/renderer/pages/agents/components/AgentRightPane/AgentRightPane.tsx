@@ -167,7 +167,7 @@ const TracePane = lazy(() =>
   import('@renderer/components/chat/trace/TracePane').then((module) => ({ default: module.TracePane }))
 )
 
-const MiniAppPreviewPane = lazy(() => import('@renderer/pages/home/components/MiniAppPreviewPane'))
+const MiniAppPreviewPane = lazy(() => import('@renderer/components/MiniApp/MiniAppPreviewPane'))
 
 /** Any non-ignored entry counts: a directory-only workspace is still browsable by expanding it. */
 function containsEntry(root: TreeDirRoot | null): boolean {
