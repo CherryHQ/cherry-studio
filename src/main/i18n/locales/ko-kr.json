@@ -63,6 +63,8 @@
   "agent.session.workspace_status.relocation_pending": "시스템 워크스페이스 이전을 복구해야 합니다: {{path}}",
   "agent.session.workspace_status.unsupported_type": "지원되지 않는 워크스페이스 유형입니다: {{type}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "내장 문서 변환기에 Windows ARM64용 네이티브 빌드가 없어 이 플랫폼에서는 to_markdown을 지원하지 않습니다. 의존성을 다시 설치해도 이 제한은 해결되지 않습니다.",
+  "ai.tool_schema.skipped_message": "Gemini에서 다음 도구의 스키마 참조를 사용할 수 없습니다: {{tools}}. 해당 도구 없이 대화를 계속합니다.",
+  "ai.tool_schema.skipped_title": "일부 도구를 사용할 수 없습니다",
   "apiGateway.docs.description": "OpenAI, Anthropic 및 Gemini와 호환되는 Cherry Studio HTTP API와 Cherry 전용 엔드포인트(모델, 지식 베이스)",
   "apiGateway.docs.language_switcher_label": "문서 언어",
   "apiGateway.docs.operations.chat_completions": "채팅 완성을 생성합니다. 요청 및 응답 본문은 OpenAI Chat Completions 형식을 따릅니다. 점진적으로 출력하려면 `stream: true`를 설정하세요.",

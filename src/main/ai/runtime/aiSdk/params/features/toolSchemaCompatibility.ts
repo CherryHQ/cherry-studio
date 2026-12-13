@@ -18,6 +18,8 @@
  * Incompatible enums keep type-compatible choices, split by primitive type,
  * or carry their allowed values in the description when no enum can be sent.
  * Any `enum`/`const` the Google adapter would still reject moves to the description.
+ * Local schema pointers are promoted into root definitions for native Gemini.
+ * Unresolvable references omit the tool with a named notification.
  * Reachable `anyOf[*].required` constraints are normalized for native Gemini.
  * Unsafe constraints fail before fetch with the tool name and branch location.
  *
@@ -51,6 +53,7 @@ import {
 } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
+import { application } from '@application'
 import { definePlugin } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import {
@@ -59,6 +62,7 @@ import {
   resolveRefTarget,
   stripIncompatibleSchemaPatterns
 } from '@main/ai/utils/toolSchema'
+import { t } from '@main/i18n'
 import { ENDPOINT_TYPE, isUniqueModelId } from '@shared/data/types/model'
 import { isGeminiModel } from '@shared/utils/model'
 
@@ -355,6 +359,86 @@ function expandTypeArrays(node: JSONSchema7): JSONSchema7 {
 
 const GEMINI_DEFINITION_REF = /^#\/(\$defs|definitions)\/([^/]+)$/
 
+function isGeminiDefinitionReference(ref: string): boolean {
+  const match = GEMINI_DEFINITION_REF.exec(ref)
+  if (!match) return false
+  try {
+    const name = decodeURIComponent(match[2])
+    return !name.includes('/') && !/~(?![01])/u.test(name)
+  } catch {
+    return false
+  }
+}
+
+function normalizeGeminiReferences(root: JSONSchema7): JSONSchema7 {
+  const definitions: Record<string, JSONSchema7Definition> = {}
+  const references = new Map<string, string>()
+  const reservedNames = new Set(Object.keys(root.$defs ?? {}))
+  mapSchemas(root, (node) => {
+    if (typeof node.$ref === 'string' && isGeminiDefinitionReference(node.$ref) && node.$ref.startsWith('#/$defs/')) {
+      reservedNames.add(decodeURIComponent(node.$ref.slice('#/$defs/'.length)).replace(/~1/g, '/').replace(/~0/g, '~'))
+    }
+    return node
+  })
+
+  const rewrite: MapSchemaNode = (node) => {
+    if (typeof node.$ref !== 'string') return node
+    if (isGeminiDefinitionReference(node.$ref)) return node
+    const target = resolveLocalPointer(root, node.$ref)
+    if (typeof target !== 'boolean' && (typeof target !== 'object' || target === null || Array.isArray(target))) {
+      return node
+    }
+    let name = references.get(node.$ref)
+    if (name === undefined) {
+      let index = references.size
+      do {
+        name = `cherry_ref_${index++}`
+      } while (Object.hasOwn(definitions, name) || reservedNames.has(name))
+      references.set(node.$ref, name)
+      // Reserve the name before visiting a target that can refer back to itself.
+      definitions[name] = target
+      definitions[name] = mapSchemas(target, rewrite)
+    }
+    return { ...node, $ref: `#/$defs/${name}` }
+  }
+
+  const mapped = mapSchemas(root, rewrite) as JSONSchema7
+  return references.size === 0 ? mapped : { ...mapped, $defs: { ...mapped.$defs, ...definitions } }
+}
+
+function hasUnsupportedGeminiReference(root: JSONSchema7): boolean {
+  const visit = (schema: JSONSchema7Definition, references = new Set<string>()): boolean | 'recursive' => {
+    if (typeof schema !== 'object' || schema === null) return false
+    if (typeof schema.$ref === 'string') {
+      const { $ref, ...siblings } = schema
+      const target = resolveLocalPointer(root, $ref)
+      if (!isGeminiDefinitionReference($ref) || target === undefined) return true
+      const referenceKey = decodeURIComponent($ref).replace(/~1/g, '/').replace(/~0/g, '~')
+      if (references.has(referenceKey)) return 'recursive'
+      const nextReferences = new Set(references).add(referenceKey)
+      const resolved = typeof target === 'boolean' ? target && siblings : { ...(target as JSONSchema7), ...siblings }
+      return visit(resolved, nextReferences)
+    }
+    if (schema.type === 'object' && Object.keys(schema.properties ?? {}).length === 0 && !schema.additionalProperties) {
+      return false
+    }
+    // Match the Google converter's schema paths, including its nullable-union filtering.
+    const children = [
+      ...Object.values(schema.properties ?? {}),
+      ...(schema.items ? (Array.isArray(schema.items) ? schema.items : [schema.items]) : []),
+      ...(schema.allOf ?? []),
+      ...(schema.anyOf?.filter((child) => typeof child !== 'object' || child.type !== 'null') ?? []),
+      ...(schema.oneOf ?? [])
+    ]
+    for (const child of children) {
+      const result = visit(child, references)
+      if (result) return result
+    }
+    return false
+  }
+  return visit(root) === true
+}
+
 function normalizeReachableGeminiAnyOf(root: JSONSchema7, toolName: string): JSONSchema7 {
   const referenceRoot = { ...root }
   const visited = new Set<string>()
@@ -565,7 +649,11 @@ function normalizeCherryInToolMaxLength(schema: JSONSchema7Definition, toolName:
   return normalized
 }
 
-function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: RequestScope): LanguageModelV3CallOptions {
+function normalizeToolSchemas(
+  params: LanguageModelV3CallOptions,
+  scope: RequestScope,
+  droppedReferenceTools: string[]
+): LanguageModelV3CallOptions {
   const tools = params.tools
   if (!tools) return params
 
@@ -608,7 +696,13 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
       })
     }
     if (isGeminiEndpoint) {
-      inputSchema = normalizeReachableGeminiAnyOf(inputSchema as JSONSchema7, tool.name)
+      inputSchema = normalizeGeminiReferences(inputSchema as JSONSchema7)
+      if (hasUnsupportedGeminiReference(inputSchema)) {
+        changed = true
+        droppedReferenceTools.push(tool.name)
+        continue
+      }
+      inputSchema = normalizeReachableGeminiAnyOf(inputSchema, tool.name)
       let described = false
       inputSchema = mapSchemas(inputSchema, (node) => {
         const stripped = stripNonStringEnums(node)
@@ -644,13 +738,46 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
     })
   }
 
-  return changed ? { ...params, tools: transformedTools } : params
+  const toolChoice = params.toolChoice
+  const resetToolChoice =
+    droppedReferenceTools.length > 0 &&
+    ((toolChoice?.type === 'tool' && droppedReferenceTools.includes(toolChoice.toolName)) ||
+      (toolChoice?.type === 'required' && transformedTools.length === 0))
+  return changed
+    ? {
+        ...params,
+        tools: transformedTools,
+        ...(resetToolChoice ? { toolChoice: { type: 'auto' as const } } : {})
+      }
+    : params
 }
 
 function createToolSchemaCompatibilityMiddleware(scope: RequestScope): LanguageModelMiddleware {
   return {
     specificationVersion: 'v3',
-    transformParams: async ({ params }) => normalizeToolSchemas(params, scope)
+    transformParams: async ({ params }) => {
+      const droppedReferenceTools: string[] = []
+      const normalized = normalizeToolSchemas(params, scope, droppedReferenceTools)
+      if (droppedReferenceTools.length > 0) {
+        logger.warn('Dropped tools with unsupported Gemini schema references', { toolNames: droppedReferenceTools })
+        try {
+          await application.get('NotificationService').publish(
+            {
+              eventKey: `gemini-schema:${scope.requestContext.requestId}:${droppedReferenceTools.join(',')}`,
+              category: 'system',
+              kind: 'tool-schema-warning',
+              title: t('ai.tool_schema.skipped_title'),
+              message: t('ai.tool_schema.skipped_message', { tools: droppedReferenceTools.join(', ') }),
+              createdAt: Date.now()
+            },
+            { source: 'assistant' }
+          )
+        } catch (error) {
+          logger.warn('Failed to publish tool schema warning', { error })
+        }
+      }
+      return normalized
+    }
   }
 }
 
