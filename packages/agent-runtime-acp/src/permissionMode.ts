@@ -48,6 +48,7 @@ export function acpPermissionControl(
   { id, name, category }: { id: string; name: string; category?: string | null },
   declared?: AcpPermissionModes
 ) {
+  if (category === 'speed' || category === 'model_config') return undefined
   const key = id.trim().toLowerCase()
   if (key === 'allow_all' || key === 'sandbox') return key
   if (

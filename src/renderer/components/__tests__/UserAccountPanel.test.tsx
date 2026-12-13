@@ -6,6 +6,7 @@ import { type PropsWithChildren, type ReactElement, useState } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 import type {
   CherryCloudAccountPlans,
@@ -44,8 +45,17 @@ function SWRWrapper({ children }: PropsWithChildren) {
   return <SWRConfig value={{ provider: () => swrCache, dedupingInterval: 0 }}>{children}</SWRConfig>
 }
 
+function AccountMenuHost({ children }: PropsWithChildren) {
+  return (
+    <DropdownMenu open modal={false}>
+      <DropdownMenuTrigger>Open account menu</DropdownMenuTrigger>
+      <DropdownMenuContent aria-label="account menu">{children}</DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 function renderAccount(ui: ReactElement) {
-  return render(ui, { wrapper: SWRWrapper })
+  return render(<AccountMenuHost>{ui}</AccountMenuHost>, { wrapper: SWRWrapper })
 }
 
 function deferred<T>() {
@@ -132,14 +142,14 @@ describe('UserAccountPanel', () => {
     request.mockImplementation(() => pendingStatus.promise)
     renderAccount(<UserAccountPanel />)
 
-    const header = screen.getByRole('button', { name: '用户名' })
+    const header = screen.getByRole('menuitem', { name: '用户名' })
     expect(within(header).getByText('个人信息')).toBeVisible()
     await act(async () =>
       pendingStatus.resolve({ ok: true, data: receiptFor({ phase: 'signed-out', accountId: null, displayName: null }) })
     )
 
-    expect(await screen.findByRole('button', { name: /去订阅/ })).toBeEnabled()
-    expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: /去订阅/ })).toBeEnabled()
+    expect(screen.queryByRole('menuitem', { name: '登录' })).not.toBeInTheDocument()
     expect(within(header).getByText('个人信息')).toBeVisible()
     expect(within(header).queryByText('Cherry Cloud')).not.toBeInTheDocument()
   })
@@ -148,8 +158,8 @@ describe('UserAccountPanel', () => {
     request.mockResolvedValue({ ok: false, error: { code: 'INTERNAL', message: 'failed' } })
     renderAccount(<UserAccountPanel />)
 
-    await screen.findByRole('button', { name: '重试' })
-    const header = screen.getByRole('button', { name: '用户名' })
+    await screen.findByRole('menuitem', { name: '重试' })
+    const header = screen.getByRole('menuitem', { name: '用户名' })
     expect(within(header).getByText('个人信息')).toBeVisible()
     expect(within(header).getByRole('alert')).toBeVisible()
   })
@@ -159,7 +169,7 @@ describe('UserAccountPanel', () => {
     renderAccount(<UserAccountPanel />)
 
     expect(await screen.findByText('已登录')).toBeVisible()
-    expect(within(screen.getByRole('button', { name: '用户名' })).getByText('个人信息')).toBeVisible()
+    expect(within(screen.getByRole('menuitem', { name: '用户名' })).getByText('个人信息')).toBeVisible()
   })
 
   it('prefers the local nickname and shows the cloud identity separately', async () => {
@@ -167,7 +177,7 @@ describe('UserAccountPanel', () => {
     renderAccount(<UserAccountPanel />)
 
     await screen.findByText(session.displayName!)
-    const header = screen.getByRole('button', { name: '用户名' })
+    const header = screen.getByRole('menuitem', { name: '用户名' })
     expect(within(header).getByText('Local nickname')).toBeVisible()
     expect(within(header).getByText(session.displayName!)).toBeVisible()
   })
@@ -175,14 +185,14 @@ describe('UserAccountPanel', () => {
   it('places help below appearance and keeps settings as the last menu action', () => {
     renderAccount(
       <UserAccountPanel>
-        <button type="button">帮助</button>
+        <DropdownMenuItem>帮助</DropdownMenuItem>
       </UserAccountPanel>
     )
-    const appearance = screen.getByRole('button', { name: '外观' })
-    const help = screen.getByRole('button', { name: '帮助' })
-    const settings = screen.getByRole('button', { name: '设置' })
+    const appearance = screen.getByRole('menuitem', { name: '外观' })
+    const help = screen.getByRole('menuitem', { name: '帮助' })
+    const settings = screen.getByRole('menuitem', { name: '设置' })
 
-    expect(screen.getAllByRole('button').filter((button) => [appearance, help, settings].includes(button))).toEqual([
+    expect(screen.getAllByRole('menuitem').filter((item) => [appearance, help, settings].includes(item))).toEqual([
       appearance,
       help,
       settings
@@ -192,32 +202,38 @@ describe('UserAccountPanel', () => {
   it('closes the entire account menu after selecting an appearance mode', async () => {
     function AccountMenu() {
       const [open, setOpen] = useState(true)
-      return open ? (
-        <UserAccountPanel onRequestClose={() => setOpen(false)} />
-      ) : (
-        <button type="button">Open account menu</button>
+      return (
+        <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+          <DropdownMenuTrigger>Open account menu</DropdownMenuTrigger>
+          <DropdownMenuContent aria-label="account menu">
+            <UserAccountPanel onRequestClose={() => setOpen(false)} />
+          </DropdownMenuContent>
+        </DropdownMenu>
       )
     }
     const user = userEvent.setup()
-    renderAccount(<AccountMenu />)
+    render(<AccountMenu />, { wrapper: SWRWrapper })
 
-    await user.hover(screen.getByRole('button', { name: '外观' }))
-    await user.click(await screen.findByRole('button', { name: '浅色', pressed: false }))
+    screen.getByRole('menuitem', { name: '外观' }).focus()
+    await user.keyboard('{ArrowRight}')
+    const light = await screen.findByRole('menuitemradio', { name: '浅色', checked: false })
+    await waitFor(() => expect(light).toHaveFocus())
+    await user.keyboard('{Enter}')
 
     expect(screen.getByRole('button', { name: 'Open account menu' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: '用户名' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '外观' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: '用户名' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('menuitem', { name: '外观' })).not.toBeInTheDocument()
   })
 
   it('shows the signed-in email without a name prompt in the global account menu', async () => {
     renderAccount(<UserAccountPanel />)
 
     expect(await screen.findByText('c***@cherry-ai.com')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '用户名' })).toHaveTextContent('c***@cherry-ai.com')
-    expect(within(screen.getByRole('button', { name: '用户名' })).getByText('个人信息')).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: '用户名' })).toHaveTextContent('c***@cherry-ai.com')
+    expect(within(screen.getByRole('menuitem', { name: '用户名' })).getByText('个人信息')).toBeVisible()
     expect(screen.getAllByText('c***@cherry-ai.com')).toHaveLength(1)
     expect(screen.queryByText('输入您的姓名')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: '退出登录' })).not.toBeInTheDocument()
   })
 
   it('offers CN sign-in in production', async () => {
@@ -227,11 +243,11 @@ describe('UserAccountPanel', () => {
     const user = userEvent.setup()
     renderAccount(<UserAccountPanel />)
 
-    const login = await screen.findByRole('button', { name: '登录' })
+    const login = await screen.findByRole('menuitem', { name: '登录' })
     await waitFor(() => expect(login).toBeEnabled())
     await user.click(login)
 
-    expect(await screen.findByRole('button', { name: '取消' })).toBeEnabled()
+    expect(await screen.findByRole('menuitem', { name: '取消' })).toBeEnabled()
     expect(request).toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
     expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(false)
   })
@@ -240,14 +256,14 @@ describe('UserAccountPanel', () => {
     vi.stubGlobal('__APP_EDITION__', 'cn')
     renderAccount(<UserAccountPanel />)
     await screen.findByText(session.displayName!)
-    expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: '登录' })).not.toBeInTheDocument()
     const listener = vi
       .mocked(window.api.ipcApi.on)
       .mock.calls.find(([event]) => event === 'cherry_cloud.account_changed')![1]
 
     act(() => listener(receiptFor({ phase: 'signed-out', accountId: null, displayName: null })))
 
-    expect(await screen.findByRole('button', { name: '登录' })).toBeEnabled()
+    expect(await screen.findByRole('menuitem', { name: '登录' })).toBeEnabled()
   })
 
   it.each(['cn', 'global'])('offers subscription and personal information in the %s account menu', async (edition) => {
@@ -256,8 +272,8 @@ describe('UserAccountPanel', () => {
 
     renderAccount(<UserAccountPanel />)
 
-    expect(await screen.findByRole('button', { name: /去订阅/ })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '用户名' }))
+    expect(await screen.findByRole('menuitem', { name: /去订阅/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: '用户名' }))
     expect(request).toHaveBeenCalledWith('navigation.open_route_in_main', { path: '/settings/profile' })
   })
 
@@ -283,8 +299,8 @@ describe('UserAccountPanel', () => {
 
     renderAccount(<UserAccountPanel />)
 
-    expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument()
-    await user.click(await screen.findByRole('button', { name: /去订阅/ }))
+    expect(screen.queryByRole('menuitem', { name: '登录' })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('menuitem', { name: /去订阅/ }))
 
     expect(request).toHaveBeenCalledWith('cherry_cloud.subscription.start', undefined)
     expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(false)
@@ -314,7 +330,7 @@ describe('UserAccountPanel', () => {
 
     renderAccount(<UserAccountPanel />)
 
-    await user.click(await screen.findByRole('button', { name: /去订阅/ }))
+    await user.click(await screen.findByRole('menuitem', { name: /去订阅/ }))
 
     expect(request).toHaveBeenCalledWith('cherry_cloud.subscription.start', undefined)
   })
@@ -325,8 +341,8 @@ describe('UserAccountPanel', () => {
 
     renderAccount(<UserAccountPanel />)
 
-    const usage = await screen.findByRole('button', { name: '用量 剩余 79%' })
-    expect(within(screen.getByRole('button', { name: '用户名' })).getByText('API Plan 2026')).toBeVisible()
+    const usage = await screen.findByRole('menuitem', { name: '用量 剩余 79%' })
+    expect(within(screen.getByRole('menuitem', { name: '用户名' })).getByText('API Plan 2026')).toBeVisible()
     expect(screen.queryByText(session.displayName!)).not.toBeInTheDocument()
     await user.click(usage)
 
@@ -350,7 +366,7 @@ describe('UserAccountPanel', () => {
     renderAccount(<UserAccountPanel />)
 
     // 13 of 20 settled; the 2 reserved by a running request are not counted yet.
-    expect(await screen.findByRole('button', { name: '用量 剩余 35%' })).toBeEnabled()
+    expect(await screen.findByRole('menuitem', { name: '用量 剩余 35%' })).toBeEnabled()
   })
 
   it('shows zero remaining when a quota window is exhausted', async () => {
@@ -358,7 +374,7 @@ describe('UserAccountPanel', () => {
     Object.assign(plans.entitlements[0].quota_pools[0].windows[0], { used_units: 100, remaining_units: 0 })
     renderAccount(<UserAccountPanel />)
 
-    expect(await screen.findByRole('button', { name: '用量 剩余 0%' })).toBeEnabled()
+    expect(await screen.findByRole('menuitem', { name: '用量 剩余 0%' })).toBeEnabled()
   })
 
   it.each([
@@ -373,7 +389,7 @@ describe('UserAccountPanel', () => {
     })
     renderAccount(<UserAccountPanel />)
 
-    expect(await screen.findByRole('button', { name: `用量 剩余 ${percent}%` })).toBeEnabled()
+    expect(await screen.findByRole('menuitem', { name: `用量 剩余 ${percent}%` })).toBeEnabled()
   })
 
   it('shows a bought plan that has not started yet without the subscribe prompt or reminder dot', async () => {
@@ -383,7 +399,7 @@ describe('UserAccountPanel', () => {
     plans.entitlements[0].state = 'upcoming'
     renderAccount(<UserAccountPanel />)
 
-    expect(await screen.findByRole('button', { name: '用量 即将生效' })).toBeEnabled()
+    expect(await screen.findByRole('menuitem', { name: '用量 即将生效' })).toBeEnabled()
     expect(screen.queryByText('去订阅')).not.toBeInTheDocument()
     expect(screen.queryByTestId('subscribe-reminder-dot')).not.toBeInTheDocument()
   })
@@ -403,7 +419,7 @@ describe('UserAccountPanel', () => {
 
       expect(screen.getByText('Plus')).toBeVisible()
       expect(screen.queryByText('去订阅')).not.toBeInTheDocument()
-      await userEvent.click(screen.getByRole('button', { name: /用量/ }))
+      await userEvent.click(screen.getByRole('menuitem', { name: /用量/ }))
       expect(request).toHaveBeenCalledWith('navigation.open_route_in_main', { path: '/settings/profile' })
       expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account_portal.open')).toBe(false)
     }
@@ -411,7 +427,7 @@ describe('UserAccountPanel', () => {
 
   it('retries a stale unpaid snapshot instead of offering a new subscription', async () => {
     renderAccount(<UserAccountPanel />)
-    await screen.findByRole('button', { name: /去订阅/ })
+    await screen.findByRole('menuitem', { name: /去订阅/ })
     const stale = receiptFor(session, plans)
     stale.reason = 'focus_refresh'
     stale.plans = { freshness: 'stale', value: plans, observedRevision: revision - 1, error: '503' }
@@ -419,10 +435,10 @@ describe('UserAccountPanel', () => {
 
     act(() => publishReceipt(stale))
 
-    expect(await screen.findByRole('button', { name: /重试/ })).toBeEnabled()
+    expect(await screen.findByRole('menuitem', { name: /重试/ })).toBeEnabled()
     expect(screen.queryByText('去订阅')).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /重试/ }))
-    expect(await screen.findByRole('button', { name: /去订阅/ })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('menuitem', { name: /重试/ }))
+    expect(await screen.findByRole('menuitem', { name: /去订阅/ })).toBeInTheDocument()
     expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
   })
 
@@ -431,18 +447,18 @@ describe('UserAccountPanel', () => {
     plans.entitlements[0].quota_pools = []
     renderAccount(<UserAccountPanel />)
 
-    expect(await screen.findByRole('button', { name: '用量 未配置额度' })).toBeEnabled()
+    expect(await screen.findByRole('menuitem', { name: '用量 未配置额度' })).toBeEnabled()
   })
 
   it('keeps cached account and plans visible during snapshot revalidation', async () => {
     plans = paidPlans('Flash')
     const first = renderAccount(<UserAccountPanel />)
-    expect(await screen.findByRole('button', { name: '用量 剩余 79%' })).toBeEnabled()
+    expect(await screen.findByRole('menuitem', { name: '用量 剩余 79%' })).toBeEnabled()
     first.unmount()
     const pending = deferred<{ ok: true; data: CherryCloudAccountReceipt }>()
     request.mockImplementation(() => pending.promise)
     renderAccount(<UserAccountPanel />)
-    expect(screen.getByRole('button', { name: '用户名' })).toHaveTextContent('Flash')
+    expect(screen.getByRole('menuitem', { name: '用户名' })).toHaveTextContent('Flash')
     await act(async () => pending.resolve({ ok: true, data: receiptFor(session, paidPlans('Flash Plus')) }))
     expect(await screen.findByText('Flash Plus')).toBeVisible()
   })
@@ -506,7 +522,7 @@ describe('UserAccountPanel', () => {
 
     renderAccount(<UserAccountPanel />)
 
-    const row = await screen.findByRole('button', { name: '用量 剩余 40%' })
+    const row = await screen.findByRole('menuitem', { name: '用量 剩余 40%' })
     await user.hover(row)
 
     expect(await screen.findByRole('progressbar', { name: '30 天额度' })).toHaveAttribute('aria-valuenow', '92')
@@ -536,8 +552,8 @@ describe('UserAccountPanel', () => {
 
     renderAccount(<UserAccountPanel />)
 
-    await user.click(await screen.findByRole('button', { name: /重试/ }))
+    await user.click(await screen.findByRole('menuitem', { name: /重试/ }))
 
-    expect(await screen.findByRole('button', { name: /去订阅/ })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: /去订阅/ })).toBeInTheDocument()
   })
 })

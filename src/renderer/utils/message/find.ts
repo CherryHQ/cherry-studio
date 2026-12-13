@@ -92,43 +92,27 @@ export const getThinkingContent = (message: ExportableMessage): string => {
     .join('\n\n')
 }
 
+const formatCitationLine = (citation: Citation): string => {
+  const title = citation.title || citation.url || ''
+  return citation.url
+    ? `[${citation.number}] [${title}](${citation.url.slice(0, 1999)})`
+    : `[${citation.number}] ${title}`
+}
+
 export const getCitationContent = (message: ExportableMessage): string => {
-  // V2 stores citations on text parts via `providerMetadata.cherry.references`
-  // (not as separate `data-citation` parts). Walk text parts and format each
-  // citation-category reference into `[N] [title](url)` — same shape v1's
-  // `formatCitationsFromBlock` produced. Non-web reference categories are
-  // dropped just like the v1 path did.
-  const lines: string[] = []
-  for (const part of getParts(message)) {
-    if (part.type !== 'text') continue
-    const refs = (readCherryMeta(part)?.references ?? []) as Array<{
-      category?: string
-      number?: number
-      title?: string
-      url?: string
-    }>
-    for (const ref of refs) {
-      if (ref.category !== 'citation') continue
-      if (!ref.url) continue
-      const number = ref.number ?? lines.length + 1
-      const title = ref.title || ref.url.slice(0, 1999)
-      lines.push(`[${number}] [${title}](${ref.url.slice(0, 1999)})`)
-    }
+  const references = getParts(message).flatMap((part) =>
+    part.type === 'text' ? (readCherryMeta(part)?.references ?? []) : []
+  )
+  const lines = convertReferencesToCitations(references as ContentReference[]).map(formatCitationLine)
+  // Older flat references carry the URL directly and are not handled by the chat's citation converter.
+  for (const ref of references as Array<{ category?: string; url?: string; title?: string; number?: number }>) {
+    if (ref.category !== 'citation' || !ref.url) continue
+    const number = ref.number ?? lines.length + 1
+    const url = ref.url.slice(0, 1999)
+    lines.push(`[${number}] [${ref.title || url}](${url})`)
   }
   return lines.join('\n\n')
 }
-
-const formatCitationLines = (citations: Citation[]): string =>
-  citations
-    .map((citation) => {
-      const title = citation.title || citation.url || ''
-      // Knowledge-base citations have no URL — list the document title on its own
-      // rather than emitting an empty link.
-      return citation.url
-        ? `[${citation.number}] [${title}](${citation.url.slice(0, 1999)})`
-        : `[${citation.number}] ${title}`
-    })
-    .join('\n\n')
 
 /**
  * Export / copy view of a message whose citations come from its own tool results
@@ -147,10 +131,7 @@ export const getToolCitationExport = (
   // their `[N]` markers from the stored references, so resolving them here would
   // renumber the text by first appearance and drift from that sources list.
   //
-  // Gate on the same predicate the renderer uses (MainTextBlock: references present
-  // AND they yield citations). `getCitationContent` cannot stand in for it — it reads
-  // a flat `ref.url` that the real nested `WebCitationReference` shape never has, so
-  // it returns '' for migrated messages that do render legacy citations.
+  // Only references recognized by the chat renderer determine the numbering of body markers.
   const rendersLegacyCitations = getParts(message).some((part) => {
     if (part.type !== 'text') return false
     const references = readCherryMeta(part)?.references as ContentReference[] | undefined
@@ -159,5 +140,5 @@ export const getToolCitationExport = (
   if (rendersLegacyCitations) return { content, citation: '' }
   const priorParts = 'priorCitationParts' in message ? (message.priorCitationParts ?? []) : []
   const { content: exported, cited } = toExportableCitations(content, getParts(message), priorParts)
-  return { content: exported, citation: formatCitationLines(cited) }
+  return { content: exported, citation: cited.map(formatCitationLine).join('\n\n') }
 }

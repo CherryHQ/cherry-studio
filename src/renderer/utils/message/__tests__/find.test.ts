@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { MessageExportView } from '@renderer/types/messageExport'
 
-import { getMainTextContent, getNamingTextContent, getToolCitationExport } from '../find'
+import { getCitationContent, getMainTextContent, getNamingTextContent, getToolCitationExport } from '../find'
 
 function createExportView(parts: MessageExportView['parts']): MessageExportView {
   return {
@@ -46,6 +46,34 @@ describe('message/find', () => {
 
     expect(getMainTextContent(message)).toBe('Answer')
   })
+})
+
+it('exports the original numbers and sources stored on a migrated answer', () => {
+  const references = [
+    {
+      category: 'citation',
+      citationType: 'web',
+      content: { source: 'websearch', results: [{ number: 3, title: 'Release', url: 'https://example.org/release' }] }
+    },
+    {
+      category: 'citation',
+      citationType: 'knowledge',
+      content: [{ id: 5, sourceUrl: '[Brief](http://file/brief.pdf)', content: 'Checklist', type: 'file' }]
+    },
+    {
+      category: 'citation',
+      citationType: 'memory',
+      content: [{ id: 'decision', hash: '12345678', memory: 'Prior decision' }]
+    }
+  ]
+  const message = createExportView([
+    { type: 'text', text: 'Sources [3], [5] and [1].', providerMetadata: { cherry: { references } } }
+  ] as MessageExportView['parts'])
+  expect(getCitationContent(message).split('\n\n')).toEqual([
+    '[3] [Release](https://example.org/release)',
+    '[5] [Brief](http://file/brief.pdf)',
+    '[1] Memory 12345678'
+  ])
 })
 
 describe('getToolCitationExport', () => {
@@ -108,10 +136,6 @@ describe('getToolCitationExport', () => {
   it('defers to legacy reference metadata rather than renumbering it', () => {
     // Migrated v1 messages number their `[N]` markers from the stored references;
     // re-resolving would renumber by first appearance and drift from that list.
-    //
-    // The reference uses the real nested `WebCitationReference` shape the v1 migrator emits
-    // (`content.results`, no top-level `url`) — a flat `{ url }` reference would let the guard
-    // pass for the wrong reason, since `getCitationContent` only reads the flat form.
     const message = createExportView([
       { type: 'source-url', sourceId: 'citation-1', url: 'https://first.com' },
       { type: 'source-url', sourceId: 'citation-2', url: 'https://second.com' },

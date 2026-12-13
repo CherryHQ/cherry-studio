@@ -32,6 +32,7 @@ import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
+import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { ErrorCode } from '@shared/data/api/errors'
 import { UpdateAgentSchema } from '@shared/data/api/schemas/agents'
@@ -556,6 +557,20 @@ describe('AgentService', () => {
         )
         .all()
     }
+
+    it('creates a new Doctor Agent on demand with Pi Durable restrictions', () => {
+      vi.spyOn(application, 'getPath').mockReturnValueOnce(resolve('resources/builtin-agents'))
+      const doctor = agentService.ensureBuiltinAgent({
+        ...loadBuiltinAgentDefaults('doctor', 'en-US'),
+        builtinRole: 'doctor',
+        preferredModelId: TEST_MODEL_ID
+      })
+      expect(agentService.getAgent(doctor.id)).toMatchObject({
+        type: 'pi-durable',
+        model: TEST_MODEL_ID,
+        disabledTools: expect.arrayContaining(['bash', 'powershell', 'read', 'edit', 'write', 'codemode'])
+      })
+    })
 
     it('creates one protected assistant and returns it unchanged on repeated calls', () => {
       const first = agentService.ensureBuiltinAgent(defaults)

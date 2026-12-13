@@ -38,3 +38,57 @@ it('retains the initial failed completion while retrying cleanup without restart
   expect(await instance.stop()).toBe(retry)
   await expect(instance.ready).rejects.toThrow('Trusted launcher disconnected')
 })
+
+it('bounds a blocked onBeforeTerminate hook so lease.terminate still runs within stopTimeoutMs', async () => {
+  const started = deferred<Awaited<BackendLease['started']>>()
+  const targetExit = deferred<Awaited<BackendLease['targetExit']>>()
+  const failure = deferred<SandboxError>()
+  const terminateCalls: Array<{ timeoutMs: number; graceMs?: number }> = []
+  const empty = { async *[Symbol.asyncIterator]() {} }
+  const lease: BackendLease = {
+    started: started.promise,
+    targetExit: targetExit.promise,
+    failure: failure.promise,
+    channel: null,
+    stdin: { write: async () => undefined, end: async () => undefined },
+    stdout: empty,
+    stderr: empty,
+    terminate: async ({ timeoutMs, graceMs }) => {
+      terminateCalls.push({ timeoutMs, graceMs })
+      targetExit.resolve({ status: 'exited', exitCode: 143 })
+      return 'gone'
+    },
+    cleanup: async () => ({ status: 'complete', issues: [] })
+  }
+  const testSpec = {
+    ...spec(),
+    limits: { ...spec().limits, stopGraceMs: 40, stopTimeoutMs: 120 }
+  }
+  const instance = createInstance('blocked-stop', testSpec, lease, 'test-backend', undefined, {
+    onBeforeTerminate: () => new Promise<boolean>(() => {})
+  })
+  started.resolve({
+    effectivePolicy: {
+      runtimeProfile: { id: 'mxc-command-v1', version: '1' },
+      filesystem: testSpec.filesystem,
+      mounts: [],
+      network: testSpec.network,
+      channel: testSpec.channel,
+      limits: testSpec.limits,
+      runtimeAccess: [],
+      limitations: []
+    }
+  })
+  await instance.ready
+
+  const startedAt = Date.now()
+  const report = await instance.stop()
+  const elapsed = Date.now() - startedAt
+
+  expect(terminateCalls).toHaveLength(1)
+  expect(terminateCalls[0].graceMs).toBe(0)
+  expect(terminateCalls[0].timeoutMs).toBeGreaterThanOrEqual(1)
+  expect(terminateCalls[0].timeoutMs).toBeLessThanOrEqual(120)
+  expect(elapsed).toBeLessThan(1000)
+  expect(report).toMatchObject({ reason: 'stopped', tree: 'gone', cleanup: 'complete' })
+})

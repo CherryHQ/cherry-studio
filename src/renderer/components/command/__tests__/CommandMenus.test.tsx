@@ -336,8 +336,11 @@ describe('CommandContextMenu', () => {
     vi.clearAllMocks()
     preferenceValues['menu.presentation_mode'] = 'native'
     window.api = {
-      command: {
-        showNativePopupMenu: showNativePopupMenuMock
+      ipcApi: {
+        request: async (_route: string, input: any) => ({
+          ok: true,
+          data: await showNativePopupMenuMock(input.model, input.anchor)
+        })
       }
     } as never
   })

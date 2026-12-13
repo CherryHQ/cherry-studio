@@ -1103,6 +1103,26 @@ export class OpenClawService extends BaseService {
     if (port !== undefined) this.gatewayPort = port
 
     try {
+      const running = this.gatewayProcess
+      const runningSelection = running?.launch?.selection ?? null
+      // Opening WebUI can retain a healthy gateway without rerunning launch preflight.
+      if (
+        running?.port === this.gatewayPort &&
+        running.child.exitCode === null &&
+        running.child.signalCode === null &&
+        !running.stopping &&
+        runningSelection === this.desiredGatewaySelection() &&
+        (await this.checkGatewayHealth()).status === 'healthy' &&
+        this.gatewayProcess === running &&
+        this.gatewayPort === running.port &&
+        !running.stopping &&
+        runningSelection === this.desiredGatewaySelection()
+      ) {
+        if (retain) running.retained = true
+        this.setGatewayStatus('running')
+        return { success: true }
+      }
+
       const runtime = await this.resolveOpenClawRuntime()
       await this.ensureFormalConfigValid(runtime)
 
