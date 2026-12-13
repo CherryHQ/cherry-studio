@@ -168,6 +168,8 @@ describe('ChatPreferenceSections', () => {
     expect(toggle).toHaveAttribute('data-checked', 'true')
     fireEvent.click(toggle)
     expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.show_citation_markers', false)
+  })
+
   it('separates each group heading and final setting from the rest of the page', () => {
     render(<ChatPreferenceSections />)
 
