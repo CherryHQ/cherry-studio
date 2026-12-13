@@ -11,6 +11,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -381,5 +382,77 @@ describe('local agents on migrated SQLite', () => {
     })
     expect(() => agentSessionService.setWorkspace(session.id, { type: 'system' })).toThrow('after messages')
     expect(agentService.getAgent(agent.id)?.localRuntime).toMatchObject(config)
+  })
+
+  it('resolves prompt variables in agent instructions before passing systemPrompt to runtime adapters', async () => {
+    database.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+    database.db
+      .insert(userModelTable)
+      .values({
+        id: 'test::session-model',
+        providerId: 'test',
+        modelId: 'session-model',
+        name: 'Session Model',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      .run()
+    const agent = await createAgent({
+      type: 'local',
+      name: 'ACP Prompt Test',
+      model: null,
+      localRuntime: {
+        enabled: true,
+        executableOverride: process.execPath,
+        nativeModel: 'native-fallback',
+        args: [],
+        env: {}
+      }
+    })
+    agentService.updateAgent(agent.id, { instructions: 'Date {{date}} | Model {{model_name}}' })
+    const sessionId = crypto.randomUUID()
+    database.db.transaction((tx) =>
+      agentSessionService.createTx(
+        tx,
+        sessionId,
+        { name: 'Prompt Vars', agentId: agent.id, workspace: { type: 'system' } },
+        'conversation',
+        Date.now(),
+        null,
+        { kind: 'cherry', modelId: 'test::session-model' }
+      )
+    )
+    const session = agentSessionService.getById(sessionId)
+
+    const acpDriver = await import('@main/ai/runtime/acp/acpDriver')
+    const captured: Array<string | { mode: 'append' | 'override'; text: string } | undefined> = []
+    const capturedConfigs: LocalAgentConfiguration[] = []
+    using connectSpy = vi.spyOn(acpDriver, 'connect').mockImplementation(async (input, config) => {
+      captured.push(input.systemPrompt)
+      capturedConfigs.push(config)
+      return {} as never
+    })
+
+    const driver = new LocalRuntimeDriver()
+    await driver.connect({ sessionId: session.id, agentId: agent.id, modelId: `runtime:${agent.id}` })
+    await driver.connect({ sessionId: session.id, agentId: agent.id, modelId: `runtime:${agent.id}`, headless: true })
+
+    expect(connectSpy).toHaveBeenCalledTimes(2)
+    expect(typeof captured[0]).toBe('string')
+    expect(captured[0]).not.toContain('{{date}}')
+    expect(captured[0]).not.toContain('{{model_name}}')
+    expect(captured[0]).toContain('Model test::session-model')
+    expect(captured[1]).toContain('Model native-fallback')
+    expect(capturedConfigs[0]).toMatchObject({
+      sourceModelViaGateway: true,
+      sourceModelId: 'test::session-model',
+      nativeModel: undefined
+    })
+    expect(capturedConfigs[1]).toMatchObject({
+      nativeModel: 'native-fallback',
+      sourceModelId: undefined,
+      sourceModelViaGateway: undefined
+    })
   })
 })

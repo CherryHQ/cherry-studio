@@ -198,8 +198,7 @@ describe('DurableBackend retired resource reclamation', () => {
     directory = await realpath(tempDir('durable-retired'))
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       const dir = join(directory, key)
-      if (key !== 'external.pi.settings_file' && key !== 'feature.agents.pi.sessions')
-        mkdirSync(dir, { recursive: true })
+      if (key !== 'feature.agents.pi.sessions') mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
 
@@ -562,11 +561,10 @@ describe('DurableBackend retired resource reclamation', () => {
     const rebuilt = await connectFor({ ...input, sessionId: primaryId, reasoningEffort: 'high' })
     expect(createdDesktops[0].closeSpy).toHaveBeenCalledTimes(1)
 
-    // Verify child and grandchild AgentDoc kept cherry.behavior and switched to the new namespace.
-    const currentExtNames = createdDesktops[createdDesktops.length - 1].desktop.registry
-      .snapshot()
-      .installed()
-      .map((ext) => ext.name)
+    // Verify child and grandchild AgentDoc kept cherry.behavior, switched to the new namespace, and stayed isolated.
+    const currentChildExtNames = (
+      createdDesktops[createdDesktops.length - 1].desktop.childAgentConfig.extensions as Array<{ name: string }>
+    ).map((ext) => ext.name)
     const [childExtensions, gcExtensions] = await owner.runtime.durable.commit(async (tx) => {
       const childDoc = await tx.doc(AgentDoc, childConvId)
       const gcDoc = await tx.doc(AgentDoc, grandchildConvId)
@@ -575,8 +573,10 @@ describe('DurableBackend retired resource reclamation', () => {
         Array.isArray(gcDoc.extensions) ? [...gcDoc.extensions] : gcDoc.extensions
       ]
     }, BACKGROUND_CONTEXT)
-    expect(childExtensions).toEqual([...currentExtNames, 'cherry.behavior'])
-    expect(gcExtensions).toEqual([...currentExtNames, 'cherry.behavior'])
+    expect(childExtensions).toEqual([...currentChildExtNames, 'cherry.behavior'])
+    expect(gcExtensions).toEqual([...currentChildExtNames, 'cherry.behavior'])
+    expect(childExtensions).not.toContainEqual(expect.stringMatching(/\/cherry\.desktop$/))
+    expect(gcExtensions).not.toContainEqual(expect.stringMatching(/\/cherry\.desktop$/))
 
     // Execute coding + MCP tools on the completed child after replacement.
     await rebuilt.connection.messageChild(childContext.id, 'run child tools')

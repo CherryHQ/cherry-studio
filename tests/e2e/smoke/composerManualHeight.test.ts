@@ -296,7 +296,7 @@ test('Work composer caps a long draft and keeps the assistant reply visible', as
         await write('PATCH', `/providers/${providerId}`, { isEnabled: true }, 200)
         await write('POST', '/models', [{ providerId, modelId, endpointTypes: ['openai-chat-completions'] }], 201)
         const agent = (await window.api.ipcApi.request('ai.agent.create', {
-          type: 'pi',
+          type: 'pi-durable',
           name: 'Composer height agent',
           model,
           instructions: 'Answer briefly without using tools.'

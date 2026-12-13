@@ -243,8 +243,12 @@ owns the Agent-specific participants, using two stages:
 2. `drainIngress()` waits for already accepted Channel admissions, archive preparation/import publication, and lifecycle work.
 3. BackupManager pauses global AiStreamManager and JobManager; `pauseExecution()`
    holds Delivery and Runtime autonomous launches and rejects new child-panel input.
-4. All writers drain before snapshotting. Runtime owners first join native production, then
-   await observation queues and in-flight callbacks, and finally flush committed archives.
+4. All writers drain before snapshotting. Runtime owners register and await admitted child input and
+   queue changes (Resume, Save, and cancel edit) before draining connections. Connections settle native
+   work in write-quiesce mode, preserving queued follow-ups at a confirmed user-action boundary in the
+   snapshot without counting them as stragglers. They then await observation queues and in-flight
+   callbacks and flush committed archives, including the final flush and native archive acknowledgement
+   of children being released.
    No projection writes may follow that flush while the pause is held. Stopping an observation
    alone is not this barrier. Root replies also retain failed preparation/persistence under
    their original identity; close awaits their stream listeners before its final projection

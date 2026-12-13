@@ -329,7 +329,7 @@ describe('AppShellTabBar', () => {
 
     for (const count of [4, 5]) {
       act(() => result.current.setActiveTab('a'))
-      await user.click(screen.getByRole('button', { name: 'Launchpad' }))
+      await user.click(screen.getByTestId('app-shell-tab-strip').querySelector('[data-launchpad-button]')!)
 
       expect(result.current.tabs).toHaveLength(count)
       expect(result.current.tabs.slice(0, 3).map((tab) => tab.id)).toEqual(['home', 'a', 'b'])
