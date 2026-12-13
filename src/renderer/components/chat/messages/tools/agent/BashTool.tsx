@@ -9,16 +9,18 @@ import { SkeletonValue, TruncatedIndicator } from '../shared/GenericTools'
 import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { truncateOutput } from '../shared/truncateOutput'
 import ToolHeader from '../ToolHeader'
-import { TerminalOutput } from './TerminalOutput'
+import { TerminalMetadataBadges, TerminalOutput } from './TerminalOutput'
 
 export function BashTool({
   input,
   output,
-  hasError
+  hasError,
+  terminal
 }: {
   input?: BashToolInputType
   output?: BashToolOutputType
   hasError?: boolean
+  terminal?: { truncated?: boolean; exitCode?: number; signal?: string }
 }): ToolDisclosureItem {
   const { t } = useTranslation()
   const command = input?.command
@@ -48,6 +50,13 @@ export function BashTool({
           </div>
         ) : (
           <SkeletonValue value={null} width="100%" fallback={null} />
+        )}
+        {terminal && (
+          <TerminalMetadataBadges
+            exitCode={terminal.exitCode}
+            signal={terminal.signal}
+            truncated={terminal.truncated}
+          />
         )}
       </div>
     )

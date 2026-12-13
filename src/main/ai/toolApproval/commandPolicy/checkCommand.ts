@@ -3,7 +3,7 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
 
 import type { CommandDialect } from './commandParser'
-import { type CommandPolicyDecision, evaluateCommandPolicy } from './policyEvaluator'
+import { commandRuleLabel, type CommandPolicyDecision, evaluateCommandPolicy } from './policyEvaluator'
 
 export interface CommandCheckInput {
   command: string
@@ -55,7 +55,12 @@ export async function checkCommand(input: CommandCheckInput): Promise<CommandChe
     evidence: {
       ...(input.cwd ? { cwd: input.cwd } : {}),
       revision: decision.revision,
-      rules: decision.hits.map(({ ruleId, reasonCode, evidence }) => ({ ruleId, reasonCode, evidence }))
+      rules: decision.hits.map(({ ruleId, reasonCode, evidence }) => ({
+        ruleId,
+        reasonCode,
+        evidence,
+        label: commandRuleLabel(reasonCode)
+      }))
     },
     context: JSON.stringify([
       decision.revision,

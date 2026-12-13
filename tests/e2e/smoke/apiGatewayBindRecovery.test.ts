@@ -37,7 +37,9 @@ test('Unified Gateway recovers from an occupied port through Settings', async ({
     .click({ timeout: 60_000 })
 
   const panel = page.locator('[data-ui~="settings.content"] [data-ui~="api-gateway.panel"]')
-  await panel.getByRole('button', { name: 'Advanced Settings', exact: true }).click()
+  const advanced = panel.getByRole('button', { name: 'Advanced Settings', exact: true })
+  await expect(advanced).toBeVisible()
+  if ((await advanced.getAttribute('aria-expanded')) === 'false') await advanced.click()
   const port = panel.getByRole('spinbutton', { name: 'Port', exact: true })
   const notifications = page.getByRole('region', { name: 'notifications' })
   const running = panel.getByText('Running', { exact: true })

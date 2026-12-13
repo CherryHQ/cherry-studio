@@ -88,6 +88,21 @@ interface GatewayTarget {
   modelId: string
 }
 
+interface PreparedAgentGateway {
+  patchPath: string
+  env: NodeJS.ProcessEnv
+  dispose: () => Promise<void>
+  contextWindow?: number
+  modelSwitch?: {
+    contextWindow?: number
+    pending(): { id: string; contextWindow?: number; authorize(): boolean } | undefined
+  }
+}
+
+export type DeepSeekHarnessModelOverride =
+  | { kind: 'native'; modelId: string }
+  | { kind: 'cherry'; modelId: UniqueModelId }
+
 @Injectable('DeepSeekHarnessService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['ApiGatewayService'])
@@ -159,10 +174,32 @@ export class DeepSeekHarnessService extends BaseService {
     })
   }
 
-  async prepareAgent(sessionId?: string) {
+  async prepareAgent(
+    sessionId?: string,
+    overrideSelection?: DeepSeekHarnessModelOverride
+  ): Promise<{ nativeModel: string; gateway?: PreparedAgentGateway } | undefined> {
     return this.operationMutex.runExclusive(async () => {
+      if (overrideSelection?.kind === 'native') return undefined
       const preferences = application.get('PreferenceService')
       const state = preferences.get(CONFIGS_KEY)[CodeCli.DEEPSEEK_HARNESS]
+      if (overrideSelection?.kind === 'cherry') {
+        // Only the shipped ACP profile has the `acp` entry the gateway patch selects the model through.
+        if (!sessionId) throw new Error(t('deepseek_harness.gateway_requires_default_profile'))
+        const settings = normalizeDeepSeekHarnessSettings(state?.providers[CLI_API_GATEWAY_PROVIDER_ID]?.config)
+        const target = this.resolveGatewayTarget(overrideSelection.modelId)
+        const { patchPath, env, dispose } = await this.prepareGatewayLaunch(target, settings, 'acp', sessionId, {
+          includeCatalog: false
+        })
+        return {
+          nativeModel: JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, target.modelId]),
+          gateway: {
+            patchPath,
+            env,
+            dispose,
+            contextWindow: target.model.contextWindow
+          }
+        }
+      }
       if (!state?.current) return
       const selected = state.providers[state.current]
       const uniqueModelId = selected?.modelId
@@ -221,7 +258,8 @@ export class DeepSeekHarnessService extends BaseService {
     target: GatewayTarget,
     settings: DeepSeekHarnessSettings,
     plugin: 'acp' | 'agent-default-model',
-    sessionId?: string
+    sessionId?: string,
+    options?: { includeCatalog?: boolean }
   ): Promise<GatewayLaunch> {
     const dir = await mkdtemp(application.getPath('app.temp', 'dsh-gateway-'))
     const cleanup = () =>
@@ -250,7 +288,8 @@ export class DeepSeekHarnessService extends BaseService {
           },
           plugin,
           LAUNCH_GATEWAY_CREDENTIAL_REF,
-          plugin === 'acp' ? await getGatewayModelCatalog() : undefined
+          (options?.includeCatalog ?? plugin === 'acp') ? await getGatewayModelCatalog() : undefined,
+          { replaceRouteModels: options?.includeCatalog === false }
         )
         const patchPath = path.join(dir, 'gateway.patch.yml')
         await writeFile(patchPath, patch, { mode: 0o600 })

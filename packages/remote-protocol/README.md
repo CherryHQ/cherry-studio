@@ -65,6 +65,14 @@ Agent catalogs optionally include `emoji` (nonempty Unicode text, at most 64 UTF
 It is display metadata, not a file path or URL. Omission remains compatible with older hosts;
 clients keep their normal fallback. Image transfer is outside this field's contract.
 
+### Local Agent avatars
+
+`connection.hello.agentAvatarsVersion: 1` advertises `agent.avatars.read`. Local Agent entries
+in `agent.agents.list` can include `avatar: { mediaType, lightDigest, darkDigest? }` alongside
+`emoji`. Use `lightDigest` for both themes when `darkDigest` is absent. Under the Agent grant,
+read `{ digest }` to receive `{ digest, mediaType, dataBase64, byteLength }`. Unknown digests
+return `NOT_FOUND`. Verify the decoded byte length and SHA-256 before caching by digest.
+
 ### Declarative interaction forms
 
 Desktop advertises `agentInteractionFormsVersion: 1` on `connection.hello`. Live events and
@@ -200,7 +208,11 @@ empty message. History and part revision checks remain unchanged.
 
 `AgentMessageListItem` is the full-message/summary union. Summaries are list-only;
 events, checkpoints and reducers still require complete `AgentMessage` snapshots.
-Peers without the capability keep the existing request and response shapes.
+Peers without the capability can request full message snapshots.
+
+The first `agent.messages.list` page may also include `userTurnCount`, the exact count of
+user messages on the session's active path, excluding the root and staged follow-ups. It
+covers the entire history revision in either parts mode. Subsequent pages omit the count.
 
 An indivisible list item over the response budget returns `RESOURCE_EXHAUSTED`
 with `details: { kind: 'ITEM_TOO_LARGE', itemBytes, budgetBytes, retryable: false }`.

@@ -220,14 +220,18 @@ describe('ArchiveSettings', () => {
   })
 
   it('keeps the cleanup preference editable from its settings row without deleting items', async () => {
+    HTMLElement.prototype.scrollIntoView ??= vi.fn()
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('data.trash.retention_days', 30)
     render(<ArchiveSettings />)
     await chooseCategory(user, i18n.language === 'zh-CN' ? '话题' : 'Topics')
 
     const retention = screen.getByRole('group', { name: 'Auto-cleanup interval' })
-    await user.click(within(retention).getByRole('button', { name: '30 days' }))
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Forever' }))
+    const trigger = within(retention).getByRole('combobox', { name: 'Auto-cleanup interval' })
+    expect(trigger).toHaveTextContent('30 days')
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    await user.click(screen.getByRole('option', { name: 'Forever' }))
 
     expect(MockUsePreferenceUtils.getPreferenceValue('data.trash.retention_days')).toBe(0)
     expect(screen.getByText('Deleted topic')).toBeInTheDocument()
