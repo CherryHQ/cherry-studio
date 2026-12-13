@@ -240,27 +240,50 @@ export async function agentKnowledgeManage(app: RegressionApp, page: Page, testI
   let agentId: string | undefined
 
   try {
-    // Register local loopback provider + model
-    await page.evaluate(
-      async ({ id, apiHost, model }) => {
-        await window.api.dataApi.request({
-          id: `create-${id}`,
+    // Register the loopback provider through the same DataApi DTOs the renderer uses. POST /providers
+    // is a strict schema (providerId / endpointConfigs / apiKeys) and never creates model rows, so the
+    // model must be added separately before an Agent can bind it (agents.model references user_model.id).
+    const providerCreated = await page.evaluate(
+      ({ providerId, baseUrl }) =>
+        window.api.dataApi.request({
+          id: 'mp157-provider',
           method: 'POST',
           path: '/providers',
           body: {
-            id,
+            providerId,
             name: 'MP157 Mock Provider',
-            type: 'openai',
-            apiKey: 'mp157-key',
-            apiHost,
-            enabled: true,
-            isSystem: false,
-            models: [{ id: model, name: model, provider: id, group: 'MP157' }]
+            defaultChatEndpoint: 'openai-chat-completions',
+            endpointConfigs: { 'openai-chat-completions': { baseUrl } },
+            apiKeys: [{ id: 'mp157-key', key: 'mp157-key', isEnabled: true }]
           }
-        })
-      },
-      { id: providerId, apiHost: `http://127.0.0.1:${address.port}/v1`, model: modelId }
+        }),
+      { providerId, baseUrl: `http://127.0.0.1:${address.port}/v1` }
     )
+    expect(providerCreated.status, JSON.stringify(providerCreated.data)).toBe(201)
+
+    const providerEnabled = await page.evaluate(
+      (id) =>
+        window.api.dataApi.request({
+          id: 'mp157-provider-enable',
+          method: 'PATCH',
+          path: `/providers/${id}`,
+          body: { isEnabled: true }
+        }),
+      providerId
+    )
+    expect(providerEnabled.status, JSON.stringify(providerEnabled.data)).toBe(200)
+
+    const modelCreated = await page.evaluate(
+      ({ providerId, modelId }) =>
+        window.api.dataApi.request({
+          id: 'mp157-model',
+          method: 'POST',
+          path: '/models',
+          body: [{ providerId, modelId, endpointTypes: ['openai-chat-completions'] }]
+        }),
+      { providerId, modelId }
+    )
+    expect(modelCreated.status, JSON.stringify(modelCreated.data)).toBe(201)
 
     // Create custom Pi agent with Ask Before Acting and bound to seedBase
     const createdAgent = (await page.evaluate((input) => window.api.ipcApi.request('ai.agent.create', input), {
