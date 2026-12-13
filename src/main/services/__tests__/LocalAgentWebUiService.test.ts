@@ -38,14 +38,20 @@ vi.mock('@main/utils/processRunner', async (importOriginal) => {
         const port = Number(args[args.indexOf('--port') + 1]);
         http.createServer((req, res) => {
           res.setHeader('Content-Type', 'text/html');
-          if (process.env.OPENCODE_SERVER_PASSWORD) {
-            const expected = 'Basic ' + Buffer.from((process.env.OPENCODE_SERVER_USERNAME || 'opencode') + ':' + process.env.OPENCODE_SERVER_PASSWORD).toString('base64');
+          const pairing = req.method === 'POST' && req.url === '/api/pair' && !process.env.FAKE_OPENCODE_V1;
+          const prefix = process.env.KILO_SERVER_PASSWORD ? 'KILO' : 'OPENCODE';
+          if (process.env[prefix + '_SERVER_PASSWORD']) {
+            const expected = 'Basic ' + Buffer.from((process.env[prefix + '_SERVER_USERNAME'] || prefix.toLowerCase()) + ':' + process.env[prefix + '_SERVER_PASSWORD']).toString('base64');
             if (req.headers.authorization !== expected) {
               res.statusCode = 401;
               res.setHeader('WWW-Authenticate', 'Basic realm="OpenCode"');
             }
           } else if (req.url.startsWith('/auth')) {
             res.statusCode = req.headers.authorization === 'Bearer ' + token ? 200 : 401;
+          }
+          if (pairing && res.statusCode === 200) {
+            res.setHeader('Content-Type', 'application/json');
+            return res.end(JSON.stringify({ code: require('node:crypto').randomUUID() }));
           }
           res.end('<html>Agent Web UI</html>');
         }).listen(port, '127.0.0.1', () => {
@@ -79,6 +85,75 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
+const event = { preventDefault: vi.fn() }
+const guest = { getType: () => 'webview', session: session.fromPartition('persist:webview') }
+const auth = { isProxy: false, scheme: 'basic' }
+
+function loginHandler() {
+  return (vi.mocked(app.on).mock.calls as unknown as [string, unknown][]).find(([event]) => event === 'login')![1] as (
+    event: { preventDefault(): void },
+    contents: unknown,
+    details: { url: string },
+    auth: { isProxy: boolean; scheme: string },
+    callback: (username?: string, password?: string) => void
+  ) => void
+}
+
+function webviewCredentials(url: string) {
+  let credentials: { username?: string; password?: string } | undefined
+  loginHandler()(event, guest, { url }, auth, (username, password) => (credentials = { username, password }))
+  return credentials
+}
+
+const basic = (username?: string, password?: string) =>
+  `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
+
+it('protects the opencode server with a generated password when the user configured none', async () => {
+  const status = await service.start({ ...config, presetId: 'opencode' })
+  expect((await fetch(status.url!)).status).toBe(401)
+
+  const credentials = webviewCredentials(status.url!)
+  expect(credentials?.username).toBe('opencode')
+  expect(credentials?.password).toBeTruthy()
+  expect(JSON.stringify(status)).not.toContain(credentials!.password)
+  const authorization = basic(credentials?.username, credentials?.password)
+  expect((await fetch(status.url!, { headers: { authorization } })).ok).toBe(true)
+})
+
+it('protects the kilo server and hands Kilo Console the same credentials through its server URL', async () => {
+  const status = await service.start({ ...config, presetId: 'kilo' })
+  const url = new URL(status.url!)
+  expect(url.pathname).toBe('/console')
+  expect((await fetch(`${url.origin}/`)).status).toBe(401)
+
+  const server = new URL(url.searchParams.get('server')!)
+  expect(server.origin).toBe(url.origin)
+  const credentials = webviewCredentials(status.url!)
+  expect(credentials).toEqual({ username: 'kilo', password: decodeURIComponent(server.password) })
+  expect(server.username).toBe('kilo')
+  const authorization = basic(credentials?.username, credentials?.password)
+  expect((await fetch(`${url.origin}/`, { headers: { authorization } })).ok).toBe(true)
+})
+
+it('signs OpenCode 2.x pages in with a fresh pairing link on every open', async () => {
+  const status = await service.start({ ...config, presetId: 'opencode' })
+  const origin = new URL(status.url!).origin
+  const first = await service.openUrl('opencode')
+  const second = await service.openUrl('opencode')
+  expect(first.startsWith(`${origin}/auth/connect/`)).toBe(true)
+  expect(second.startsWith(`${origin}/auth/connect/`)).toBe(true)
+  expect(second).not.toBe(first)
+})
+
+it('opens the status URL for servers without pairing and refuses a stopped server', async () => {
+  const opencode = await service.start({ ...config, presetId: 'opencode', env: { FAKE_OPENCODE_V1: '1' } })
+  expect(await service.openUrl('opencode')).toBe(opencode.url)
+  const kilo = await service.start({ ...config, presetId: 'kilo' })
+  expect(await service.openUrl('kilo')).toBe(kilo.url)
+  await service.stop('kilo')
+  await expect(service.openUrl('kilo')).rejects.toThrow('Web UI is not running')
+})
+
 it('opens a password-protected server without exposing credentials in shared status or other guests', async () => {
   const username = 'audit-user'
   const password = 'audit-password'
@@ -92,18 +167,7 @@ it('opens a password-protected server without exposing credentials in shared sta
   expect(JSON.stringify(status)).not.toContain(password)
   expect((await fetch(status.url!)).status).toBe(401)
 
-  const login = (vi.mocked(app.on).mock.calls as unknown as [string, unknown][]).find(
-    ([event]) => event === 'login'
-  )![1] as (
-    event: { preventDefault(): void },
-    contents: unknown,
-    details: { url: string },
-    auth: { isProxy: boolean; scheme: string },
-    callback: (username?: string, password?: string) => void
-  ) => void
-  const event = { preventDefault: vi.fn() }
-  const guest = { getType: () => 'webview', session: session.fromPartition('persist:webview') }
-  const auth = { isProxy: false, scheme: 'basic' }
+  const login = loginHandler()
   let credentials: [string | undefined, string | undefined] | undefined
   const receive = (username?: string, password?: string) => {
     credentials = [username, password]
@@ -132,7 +196,9 @@ it('keeps agents isolated, reuses running servers and releases only the stopped 
   expect(await service.start({ ...config, presetId: 'kimi' })).toEqual(first)
   await service.stop('kimi')
   await expect(fetch(first.url!)).rejects.toThrow()
-  expect((await fetch(second.url!)).ok).toBe(true)
+  const credentials = webviewCredentials(second.url!)
+  const authorization = basic(credentials?.username, credentials?.password)
+  expect((await fetch(second.url!, { headers: { authorization } })).ok).toBe(true)
 })
 
 it.each(['qwen', 'kimi'])('passes %s authentication to the page via its URL fragment', async (presetId) => {
@@ -150,6 +216,12 @@ it('cancels in-flight and queued starts before stop resolves', async () => {
   const results = Promise.allSettled([start, queued])
   await service.stop('kimi')
   expect((await results).map((result) => result.status)).toEqual(['rejected', 'rejected'])
+  expect((await service.start({ ...config, presetId: 'kimi' })).status).toBe('running')
+})
+
+it('starts servers again after a lifecycle restart', async () => {
+  await service._doStop()
+  await service._doInit()
   expect((await service.start({ ...config, presetId: 'kimi' })).status).toBe('running')
 })
 

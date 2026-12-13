@@ -2,7 +2,8 @@ import { loggerService } from '@logger'
 import {
   type ComposerClipboardTokenKind,
   isComposerClipboardPromptTokenKind,
-  isComposerClipboardTokenKind
+  isComposerClipboardTokenKind,
+  isComposerSkillCommandToken
 } from '@renderer/utils/composerTokenPolicy'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type CherryFileMeta, type ComposerMessageToken, readCherryMeta } from '@shared/data/types/uiParts'
@@ -401,6 +402,7 @@ function getTokenFallbackText(
   if (token.kind === 'promptVariable') return token.promptText ?? token.description ?? token.label
   if (token.kind === 'skill') {
     const marker = token.id.startsWith('skill:') ? token.id.slice('skill:'.length) : token.label
+    if (isComposerSkillCommandToken(token)) return token.promptText ?? marker
     return `/${marker}/`
   }
   if (token.kind === 'knowledge') {

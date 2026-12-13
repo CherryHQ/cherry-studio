@@ -96,6 +96,22 @@ describe('Browser history persistence', () => {
     }
   })
 
+  it.each([
+    ['https://docs.test/文件/年终预算.pdf', '年终预算'],
+    ['https://docs.test/search?q=summer+plans', 'summer plans'],
+    ['https://docs.test/C++%20notes#résumé', 'C++ notes'],
+    ['https://docs.test/report#résumé', 'RÉSUMÉ'],
+    ['https://例子.test/reports', '例子']
+  ])('finds visits to %s by readable URL text while preserving their navigation URL', (url, search) => {
+    const savedUrl = new URL(url).href
+    const live = browserHistoryService.record({ url: savedUrl, title: 'Document viewer', visitedAt: 200 })!
+    browserHistoryService.importVisits([{ url: savedUrl, title: 'Document viewer', visitedAt: 100, source: 'chrome' }])
+
+    expect(list(search).items.map((visit) => visit.url)).toEqual([savedUrl, savedUrl])
+    browserHistoryService.delete(live)
+    expect(list(savedUrl).items.map((visit) => visit.source)).toEqual(['chrome'])
+  })
+
   it('continues by timestamp and ID without skipping rows when newer records are inserted or deleted', () => {
     for (let i = 0; i < 5; i++)
       browserHistoryService.record({ url: `https://example.com/${i}`, title: String(i), visitedAt: 100 })

@@ -41,7 +41,7 @@ export const storageCapability = {
   get(appId: string, params: unknown) {
     const { key } = KeyParams.parse(params)
     const map = isLivePreview(appId) ? readPreviewStorage(appId) : readStorage(appId)
-    return { value: map[key] ?? null }
+    return { value: Object.hasOwn(map, key) ? map[key] : null }
   },
 
   set(appId: string, params: unknown) {
@@ -55,7 +55,9 @@ export const storageCapability = {
     }
     // `writeStorage` refuses before it touches the disk, so a rejected save cannot
     // leave a half-written file behind and the previous contents stay readable.
-    writeStorage(appId, { ...readStorage(appId), [key]: value })
+    const map = readStorage(appId)
+    map[key] = value
+    writeStorage(appId, map)
     return { ok: true }
   },
 
@@ -71,7 +73,7 @@ export const storageCapability = {
       return { ok: true }
     }
     const map = readStorage(appId)
-    delete map[key]
+    if (Object.hasOwn(map, key)) delete map[key]
     writeStorage(appId, map)
     return { ok: true }
   },

@@ -119,7 +119,7 @@ These are complete delivery outcomes. Source tests listed below are evidence loc
 
 ## Current implementation and evidence
 
-The [package README](../../../../packages/agent-runtime-pi/README.md) describes the implemented package API. The [desktop Pi README](../../../../src/main/ai/runtime/pi/README.md) explicitly identifies the existing production connection and the separate package integration. Rebuilding the native session on every host turn is not a goal requirement, and doing so while background children run would violate their ownership contract.
+The package README describes the implemented package API. The desktop Pi README explicitly identifies the existing production connection and the separate package integration. Rebuilding the native session on every host turn is not a goal requirement, and doing so while background children run would violate their ownership contract.
 
 | Evidence location | Contract it exercises |
 | --- | --- |

@@ -1,7 +1,7 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 
@@ -107,6 +107,30 @@ describe('CodeBlockView', () => {
     expect(screen.queryByLabelText('Code viewer')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'preview.label' }))
     expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
+  })
+
+  it('falls back to the read-only viewer when the editor fails to render', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const renderEditor = mocks.CodeEditor.getMockImplementation()
+    // React retries a failed concurrent render once, so the editor must keep throwing.
+    mocks.CodeEditor.mockImplementation(() => {
+      throw new Error('editor crashed')
+    })
+    onTestFinished(() => {
+      mocks.CodeEditor.mockImplementation(renderEditor!)
+      vi.mocked(console.error).mockRestore()
+    })
+    const user = userEvent.setup()
+    render(
+      <CodeBlockView language="javascript" editable onSave={vi.fn()}>
+        const value = 1
+      </CodeBlockView>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'code_block.edit.label' }))
+
+    expect(screen.getByLabelText('Code viewer')).toHaveTextContent('const value = 1')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('renders display-only code without a toolbar', () => {

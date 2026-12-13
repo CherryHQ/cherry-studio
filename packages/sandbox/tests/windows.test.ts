@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { SandboxManager } from '../src/host/SandboxManager.js'
 import { readAll, spec } from './fixtures.js'
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The Sandbox suite has a dedicated test entry point.
 describe.skipIf(process.platform !== 'win32')('Windows native boundary', () => {
   it('allows granted access and preserves or restores host ACLs after stopping', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'sandbox-acl-')))

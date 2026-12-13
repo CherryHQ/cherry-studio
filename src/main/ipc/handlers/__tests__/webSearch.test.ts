@@ -1,20 +1,19 @@
-import { MockApplicationUtils } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WebSearchError, type WebSearchErrorInfo } from '@cherrystudio/web-search'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { webSearchHandlers } from '../webSearch'
-
-const webSearchService = {
+const webSearchService = vi.hoisted(() => ({
   searchKeywords: vi.fn(),
   fetchUrls: vi.fn()
-}
+}))
+
+vi.mock('@main/services/webSearch', () => ({ webSearchService }))
+
+import { webSearchHandlers } from '../webSearch'
 
 beforeEach(() => {
   vi.clearAllMocks()
-  MockApplicationUtils.resetServices()
-  MockApplicationUtils.setService('WebSearchService', webSearchService)
 })
 
 // Web-search handlers ignore IpcContext (they act on shared service state, not the

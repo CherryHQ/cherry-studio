@@ -12,7 +12,7 @@ Status: implemented
 
 ## Decision
 
-在初始化和布局失效通知时测量原点，并在更新状态前保留相等值去重。通过 `ResizeObserver` 观察查看器根元素、直到滚动容器的祖先，以及这些元素的前置兄弟元素。通过 `MutationObserver` 观察祖先的 `style`／`class` 属性和直接子节点列表变化，以及前置兄弟元素的 `style`／`class` 属性。子节点列表变化后刷新观察目标，让新增兄弟元素参与观察，并释放已移除节点。
+在首次挂载时同步测量原点，并通过 `requestAnimationFrame` 合并后续布局失效与 `<Activity>` 恢复可见时的原点更新（清理时取消未执行的帧），在更新状态前保留相等值去重。逐级向外遍历祖先查找最近的可纵向滚动容器（`auto | scroll | overlay`，对 `[data-slot="scroll-area-viewport"]` 优先读取行内 `style.overflowY` 再回退 `getComputedStyle`，并跳过 `overflow-y: hidden` 的纯横向视口），并在节点保持连接期间跨 `<Activity>` 恢复周期缓存已解析的滚动容器。通过 `ResizeObserver` 观察查看器根元素、直到滚动容器的祖先，以及这些元素的前置兄弟元素。通过 `MutationObserver` 观察祖先的 `style`／`class` 属性和直接子节点列表变化，以及前置兄弟元素的 `style`／`class` 属性。子节点列表变化后刷新观察目标，让新增兄弟元素参与观察，并释放已移除节点。在 `!wrapped` 未换行首次挂载时跳过初始同步 `remeasureRows()`，避免冗余行高回流（见 [UI 响应性能优化栈决策](../architecture/2026-11-27-ui-responsiveness-stack.md)）。
 
 不观察查看器内部的虚拟代码行或语法标记子树，避免将它们的滚动和高亮更新转化为布局原点失效通知。在 effect 清理时断开两个观察器。保留用于选区记录的既有滚动监听器，以及虚拟列表自身的滚动订阅。
 

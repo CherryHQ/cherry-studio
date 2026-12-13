@@ -372,4 +372,21 @@ describe('detectBuiltinDestructiveCommand scripts', () => {
       )
     ).toBe('scripted permanent file deletion')
   })
+
+  it('scopes pipeline herestrings to the stage that receives them', () => {
+    expect(detectBuiltinDestructiveCommand('echo ignored <<< "DROP TABLE users" | sqlite3 app.db')).toBeUndefined()
+    expect(detectBuiltinDestructiveCommand('sqlite3 app.db "SELECT 1" | cat <<< "DROP TABLE users"')).toBeUndefined()
+    expect(detectBuiltinDestructiveCommand('cat <<< "DROP TABLE users" | sqlite3 app.db')).toBe(
+      'destructive database operation'
+    )
+    expect(detectBuiltinDestructiveCommand('{ cat | cat; } <<< "DROP TABLE users" | sqlite3 app.db')).toBe(
+      'destructive database operation'
+    )
+    expect(
+      detectBuiltinDestructiveCommand('{ echo ignored | cat; } <<< "DROP TABLE users" | sqlite3 app.db')
+    ).toBeUndefined()
+    expect(detectBuiltinDestructiveCommand("sudo cat <<'EOF' | bash\nrm -rf /tmp/data\nEOF")).toBe(
+      'permanent file deletion'
+    )
+  })
 })

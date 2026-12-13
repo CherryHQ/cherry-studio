@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import sharp from 'sharp'
 import type * as SharpModule from 'sharp'
@@ -67,6 +68,23 @@ describe('materializeNativeFilePart — file:// inline', () => {
       filePart({ url: `file://${imgPath}`, mediaType: 'image/png', filename: 'pixel.png' })
     )
     expect(out?.url.startsWith('data:image/png;base64,')).toBe(true)
+  })
+
+  it('sends the oriented primary image as a standalone JPEG when a .jpg contains MPO data', async () => {
+    const mpo = await fs.readFile(new URL('./fixtures/two-images.mpo', import.meta.url))
+    const mislabeled = path.join(tmpDir, 'photo.jpg')
+    await fs.writeFile(mislabeled, mpo)
+
+    const part = await materializeNativeFilePart(
+      filePart({ url: pathToFileURL(mislabeled).href, mediaType: 'image/jpeg', filename: 'photo.jpg' })
+    )
+
+    expect(part?.mediaType).toBe('image/jpeg')
+    expect(part?.url).toMatch(/^data:image\/jpeg;base64,/)
+    const bytes = Buffer.from(part!.url.split(',')[1], 'base64')
+    expect(bytes.includes('MPF\0')).toBe(false)
+    expect(await sharp(bytes).metadata()).toMatchObject({ format: 'jpeg', width: 48, height: 120 })
+    expect(await fs.readFile(mislabeled)).toEqual(mpo)
   })
 
   it('normalizes a bare-extension mediaType (.png) from the on-disk file', async () => {

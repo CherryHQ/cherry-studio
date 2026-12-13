@@ -102,10 +102,21 @@ export function createIndexDocumentsJobHandler(
         // Completing here would make a scanned/image-only PDF look searchable while
         // persisting an empty material. Reject before embedding or replacement so the
         // normal settlement path exposes a failed, reindexable item with this reason.
+        // Keep the thrown value as the stable `empty_indexable_text` code (the
+        // renderer localizes it); put the actionable diagnostics only in the log
+        // because a scanned PDF that went through local OCR should already have
+        // failed earlier with a component-level message (#24551).
+        const totalChars = documents.reduce((sum, document) => sum + document.text.length, 0)
         logger.warn('Knowledge item produced no indexable text; failing indexing', {
           baseId: ctx.input.baseId,
           itemId: ctx.input.itemId,
-          jobId: ctx.jobId
+          jobId: ctx.jobId,
+          itemType: readableItem.type,
+          fileProcessorId: base.fileProcessorId,
+          materialRelativePath: toMaterialRelativePath(readableItem),
+          documentCount: documents.length,
+          totalChars,
+          contentTextLength: chunked.contentText.length
         })
         throw new Error(KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT)
       }
@@ -294,9 +305,12 @@ async function ensureSnapshot(
       // Another job captured the snapshot (or the item changed) while we produced.
       return isIndexableKnowledgeItem(latest) ? latest : item
     }
-    // A deleting row's pending cleanup still unlinks its paths, so the snapshot must not claim them.
+    const latestBase = knowledgeBaseService.getById(ctx.input.baseId)
+    // A deleting row's pending cleanup still unlinks its paths, and an in-flight file
+    // processor still claims its prospective `.md` target, so the snapshot must not take either.
     const reservedPaths = collectKnowledgeReservedRelativePaths(
-      knowledgeItemService.getItemsByBaseId(ctx.input.baseId, { includeDeleting: true })
+      knowledgeItemService.getItemsByBaseId(ctx.input.baseId, { includeDeleting: true }),
+      { fileProcessorId: latestBase.fileProcessorId }
     )
     const relativePath = await spec.capture(snapshot, reservedPaths)
     const updated = knowledgeItemService.updateSnapshotRelativePath(ctx.input.itemId, spec.type, relativePath)

@@ -3,7 +3,10 @@ import type { ChildProcess } from 'node:child_process'
 import type { SpawnStdio, StdioProcess } from '@cherrystudio/agent-runtime/stdio'
 import { crossPlatformSpawn, terminateProcessTree, waitForProcessExit } from '@main/utils/processRunner'
 
-export const spawnLocalAgentStdio: SpawnStdio = ({ executable, args, cwd, env }) => {
+export function spawnLocalAgentStdio(
+  { executable, args, cwd, env }: Parameters<SpawnStdio>[0],
+  drainStdinOnClose = false
+): StdioProcess {
   const child = crossPlatformSpawn(executable, [...args], {
     cwd,
     env,
@@ -26,23 +29,26 @@ export const spawnLocalAgentStdio: SpawnStdio = ({ executable, args, cwd, env })
     stderr,
     closed,
     closeAndJoin: () =>
-      (closing ??= stopLocalAgentProcess(child).catch((error: unknown) => {
+      (closing ??= stopLocalAgentProcess(child, drainStdinOnClose).catch((error: unknown) => {
         closing = undefined
         throw error
       }))
   }
 }
 
-export async function stopLocalAgentProcess(child?: ChildProcess) {
+export async function stopLocalAgentProcess(child?: ChildProcess, drainStdin = false) {
   if (!child?.pid) return
-  if (process.platform === 'win32') {
-    // Headless console processes ignore non-forced taskkill; signal EOF briefly then force-reap the tree.
+  if (process.platform === 'win32' || drainStdin) {
+    // Give the peer a bounded chance to read protocol responses before termination.
     try {
       child.stdin?.end()
     } catch {
       /* ignore closed stdio */
     }
-    if (await waitForProcessExit(child, 150)) return
+    const exited = await waitForProcessExit(child, 150)
+    if (exited && process.platform === 'win32') return
+  }
+  if (process.platform === 'win32') {
     await terminateProcessTree(child, true, 'local agent')
     if (!(await waitForProcessExit(child, 1000))) throw new Error('Local agent process did not exit')
     return

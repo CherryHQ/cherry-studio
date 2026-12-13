@@ -56,11 +56,10 @@ vi.mock('react-i18next', async (importOriginal) => {
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string, values?: { name?: string }) =>
+      t: (key: string) =>
         ({
           'settings.mcp.exportAsJson': 'Export as JSON',
           'settings.mcp.exportFailed': 'Failed to export MCP servers',
-          'settings.mcp.exportDuplicateName': `Cannot export MCP servers with duplicate names: ${values?.name}`,
           'common.add': 'Add',
           'settings.mcp.search.tooltip': 'Search MCP servers',
           'common.no_results': 'No results'
@@ -295,28 +294,26 @@ describe('MCP JSON export', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
-  it('refuses duplicate names before Save and disables a second export while Save is pending', async () => {
+  it('exports servers that share a name and disables a second export while Save is pending', async () => {
     const user = userEvent.setup()
-    const save = vi.spyOn(window.api.file, 'save')
-    mocks.servers = [
-      { id: 'a', name: 'same', isActive: false },
-      { id: 'b', name: 'same', isActive: true }
-    ]
-    const view = render(<McpServersList />)
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Export as JSON' }))
-    expect(save).not.toHaveBeenCalled()
-    expect(toast.error).toHaveBeenCalledWith('Cannot export MCP servers with duplicate names: same')
-    mocks.servers = [mocks.servers[0]]
     let resolve!: (path: string | null) => void
-    save.mockReturnValue(
+    const save = vi.spyOn(window.api.file, 'save').mockReturnValue(
       new Promise((done) => {
         resolve = done
       })
     )
-    view.rerender(<McpServersList />)
+    mocks.servers = [
+      { id: 'a', name: 'same', isActive: false },
+      { id: 'b', name: 'same', isActive: true }
+    ]
+    render(<McpServersList />)
     await user.click(screen.getByRole('button', { name: 'Add' }))
     await user.click(screen.getByRole('menuitem', { name: 'Export as JSON' }))
+    expect(save).toHaveBeenCalledOnce()
+    expect(Object.keys(JSON.parse(new TextDecoder().decode(save.mock.calls[0][1] as Uint8Array)).mcpServers)).toEqual([
+      'same',
+      'same-2'
+    ])
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(screen.getByRole('menuitem', { name: 'Export as JSON' })).toHaveAttribute('aria-disabled', 'true')
     await act(async () => resolve(null))

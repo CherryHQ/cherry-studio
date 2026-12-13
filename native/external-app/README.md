@@ -53,7 +53,9 @@ icons reuse the host's loaded GTK major version to avoid mixing GTK 3 and GTK 4.
 macOS and Linux use Node-API rather than V8 APIs,
 so their host Node headers do not tie the addon to a Node module ABI version.
 
-Linux packaging builds in an Ubuntu 22.04 Docker image to bound the glibc baseline.
+Linux packaging builds with `gcc-toolset-11` in the AlmaLinux 8 Docker image (`almalinux:8-minimal`).
+`afterPack` checks the packaged addon against the glibc 2.28 baseline using
+[`scripts/linux-native/compat.js`](../../scripts/linux-native/compat.js).
 Docker and foreign-architecture emulation are required for ARM64 builds on x64.
 The release workflows enable QEMU. The addon dynamically uses the desktop's GIO;
 it does not bundle an application registry or replace the user's XDG environment.

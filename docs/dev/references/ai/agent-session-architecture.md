@@ -1,0 +1,158 @@
+---
+description: End-to-end Agent Session architecture — Product vs. Harness Thread ownership, schema, transition policy, handoff, scoped autoGC, and module boundaries
+sources:
+  - src/main/ai/agentSession/threadOwnership.ts
+  - src/main/ai/agentSession/AgentSessionRuntimeService.ts
+  - src/main/ai/agentSession/sessionHistory.ts
+  - src/main/ai/agentSession/nativeSubmission.ts
+  - src/main/ai/agentSession/localContext.ts
+  - src/main/ai/agentSession/persistence/AgentSessionMessageBackend.ts
+  - src/main/ai/agentSession/fork
+  - src/main/ai/streamManager/context/AgentChatContextProvider.ts
+  - src/main/ai/agents/AgentLifecycleService.ts
+  - src/main/ai/agents/agentOrphanSweep.ts
+  - src/main/ai/runtime/registerDrivers.ts
+  - src/main/ai/runtime/verifiedStorageUnlink.ts
+  - src/main/ai/runtime/claudeCode/claudeContext.ts
+  - src/main/ai/runtime/piDurable/durableContext.ts
+  - src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts
+  - src/main/data/db/schemas/agentSession.ts
+  - src/main/data/db/schemas/agentSessionMessage.ts
+  - src/main/data/db/schemas/agentSessionContext.ts
+  - src/main/data/db/schemas/agentSessionContextCheckpoint.ts
+  - src/main/data/db/schemas/agentDurableStore.ts
+  - src/main/data/services/AgentSessionContextService.ts
+  - src/main/data/services/AgentSessionMessageService.ts
+  - src/main/data/services/AgentSessionForkService.ts
+  - src/main/data/services/retiredAgentRuntimeMigration.ts
+  - src/main/data/db/seeding/seeders/RetiredAgentRuntimeSeeder.ts
+  - migrations/sqlite-drizzle/0047_agent_thread_harness_ownership.sql
+  - migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql
+  - scripts/lint/__tests__/thread-ownership-boundary.test.ts
+---
+
+# Agent Session Architecture
+
+Architectural map of how Cherry Studio models, persists, dispatches, forks, switches, and garbage-collects Agent Sessions across the Renderer, Main AI pipeline, Runtime Drivers, and SQLite Data Layer.
+
+## Layered overview
+
+Agent Sessions separate user-visible conversation trees (**Product Threads**) from native runtime executions and disk state (**Harness Threads**).
+
+```mermaid
+flowchart TD
+  Renderer["Renderer (useQuery, Composer, Message Tree UI)"]
+  IPC["IpcApi & DataApi Handlers (ai.ts, agentSessions.ts)"]
+  Stream["AiStreamManager & AgentChatContextProvider"]
+  Host["AgentSessionRuntimeService, threadOwnership, sessionHistory, Fork & Delivery"]
+  Drivers["runtimeDriverRegistry (PiDurable, ClaudeCode, Local) & verifiedStorageUnlink"]
+  Data["Data Services (AgentSessionService, MessageService, ContextService, ForkService)"]
+  Storage["SQLite Tables + On-disk Native Storage (Durable .sqlite, Claude .jsonl)"]
+
+  Renderer --> IPC
+  IPC --> Stream
+  IPC --> Host
+  IPC --> Data
+  Stream --> Host
+  Host --> Drivers
+  Host --> Data
+  Data --> Storage
+  Drivers --> Storage
+```
+
+| Layer | Modules | Owns |
+|---|---|---|
+| IPC & Stream Ingress | `src/main/ipc/handlers/ai.ts`, `AgentChatContextProvider`, `AiStreamManager`, `AiService.streamText()` | Dispatch locking, pre-turn user/assistant persistence, active-stream routing, live follow-up injection vs. fresh execution |
+| Session & Lifecycle Host | `AgentSessionRuntimeService`, `threadOwnership.ts`, `sessionHistory.ts`, `nativeSubmission.ts`, `RootMessageProjection`, `AgentSessionMessageBackend`, `AgentSessionForkOperations`, `AgentSessionDeliveryService`, `AgentLifecycleService` | Execution transition policy, reference-history handoff, projection & persistence orchestration, fork/edit coordination, archive/restore/purge/backup quiescing |
+| Runtime Drivers | `runtimeDriverRegistry`, `PiDurableRuntimeDriver`, `LazyClaudeCodeRuntimeDriver`, `ClaudeCodeRuntimeDriver`, `LocalRuntimeDriver`, `verifiedStorageUnlink.ts` | Concrete SDK/process lifecycle, native thread reservation, opaque checkpoints, workspace relocation, scoped transcript/store reclamation |
+| SQLite Data Layer | `AgentSessionService`, `AgentSessionMessageService`, `AgentSessionContextService`, `AgentSessionForkService` | Synchronous `better-sqlite3` transactions, message DAG & parts, `agent_session_context` lifecycle rows, N:M checkpoints, recursive claim queries (never imports `src/main/ai/**`) |
+
+## Product Thread vs. Harness Thread model
+
+Every Agent Session maintains two orthogonal structures with distinct lifetimes:
+
+- **Product Thread (`agent_session`, `agent_session_message`, `agent_session_message_part`)** owns the immutable user-facing conversation tree, branch selection (`active_node_id`), ordered message parts, timeline positions (`pos`), and mutable target Agent configuration (`agent_id`, per-session `model` override).
+- **Harness Thread (`agent_session_context`, `agent_session_context_checkpoint`, `agent_durable_store`)** owns runtime kind (`runtime_kind`), provider/store/configDir references (`local_provider_id`, `durable_store_id`, `runtime_meta`), native thread identities (`native_thread_id`), lifecycle state (`status`), N:M fork/edit checkpoints, reference-history handoff state, and Pi Durable SQLite store claims.
+
+```mermaid
+erDiagram
+  agent ||--o{ agent_session : "agent_id (target config)"
+  agent_session ||--o{ agent_session_message : "session_id"
+  agent_session_message ||--o{ agent_session_message_part : "message_id"
+  agent_session ||--o{ agent_session_context : "session_id"
+  agent_durable_store |o--o{ agent_session_context : "durable_store_id (pi-durable)"
+  agent_session_context ||--o{ agent_session_context : "parent_context_id (subagent)"
+  agent_session_context ||--o{ agent_session_context_checkpoint : "context_id"
+  agent_session_message ||--o{ agent_session_context_checkpoint : "message_id"
+  agent_session_context ||--o{ agent_session_message : "context_id / input_context_id"
+```
+
+### Separation of provenance and routing
+
+1. **Historical provenance stays fixed:** For fork eligibility, in-place edits, recovery, and diagnostics, a message's owning runtime is resolved strictly through `message.context_id -> agent_session_context.runtime_kind` (plus `durable_store_id` / `local_provider_id` / `runtime_meta.configDir`). Reassigning a Session to another Agent never rewrites `context_id` or existing message payloads.
+2. **Next-turn routing follows the Session's Agent:** Model filtering, UI capabilities (`AGENT_RUNTIME_CAPABILITIES[agent.type]`), and next-turn runtime selection follow `agent_session.agent_id -> agent.type`, evaluated against the selected branch's current context by `resolveExecutionTransition`.
+
+### Context lifecycle and handoff state machines
+
+| Field | Values | Semantics |
+|---|---|---|
+| `agent_session_context.status` | `pending` \| `active` \| `reclaimable` | `pending` before native creation/admission is confirmed; `active` when bound to a non-null `native_thread_id` eligible for resume, fork/edit, and GC protection; `reclaimable` once superseded by cutover, retired `pi`, branch replacement, or missing-storage rebuild while keeping metadata so `message.context_id` remains valid |
+| `agent_session_context.handoff_status` | `none` \| `pending` \| `delivered` | Tracks one-time reference-history injection via `handoff_cutoff_message_id` (`none` when cold/native-only; `pending` until native admission succeeds; `delivered` atomically upon activation) |
+
+## Compile-time, boundary, and database enforcement
+
+Ownership boundaries are enforced at compile time, lint time, and SQLite write time:
+
+| Invariant | TypeScript (compile time) | Lint boundary | SQLite persistence |
+|---|---|---|---|
+| Distinct domain identifiers | Branded types (`ProductSessionId`, `ProductMessageId`, `HarnessContextId`, `DurableStoreId`, `NativeThreadId`) in `src/main/ai/agentSession/threadOwnership.ts` | — | Foreign keys across sessions, messages, contexts, and durable stores |
+| `active` context has a native thread | `ActiveHarnessContext` (`status: 'active'`, non-null `NativeThreadId`, `handoff` excludes `'pending'`) | — | `CHECK (status != 'active' OR native_thread_id IS NOT NULL)` |
+| Pending handoff carries a cutoff | `HandoffState` discriminated union (`PendingHarnessContext`) | — | `CHECK (handoff_status != 'pending' OR handoff_cutoff_message_id IS NOT NULL)` |
+| Valid transition & N:M checkpoints | `ExecutionPlan` proof (`resolveExecutionTransition`) and `VerifiedContextCheckpoint` proof (`mintVerifiedContextCheckpoint`) | Renderer and `AgentSessionService` cannot import `agentSessionContextCheckpoint.ts`; `AgentSessionMessageService` cannot import runtime drivers | `PRIMARY KEY (context_id, message_id)` with `ON DELETE CASCADE` on both foreign keys |
+| Product messages free of harness tombstones | `ForbiddenHarnessFields` (`never` for `runtimeHistoryOnly`, `runtimeAnchor`, `nativeSessionId`, `runtimeResumeToken`) on `AgentSessionMessageStoredData` | Enforced via `scripts/lint/__tests__/thread-ownership-boundary.test.ts` | Root/parent integrity check (`(role = 'root') = (parent_id IS NULL)`) |
+| Safe physical storage reclamation | `VerifiedStorageReclaim` proof (`mintVerifiedStorageReclaim`) paired with `ReclaimableHarnessContext` | `unlinkVerifiedStorage` import restricted to `agentOrphanSweep.ts` and `registerDrivers.ts` / `PiDurableRuntimeDriver.ts` | Zero `pending`/`active` claims verified inside SQLite before unlink |
+
+## Turn dispatch, branch resolution, and handoff
+
+A normal or cross-runtime turn flows through seven coordinated steps:
+
+1. **Dispatch persistence (`AgentChatContextProvider.persistDispatchTx`)**: On `append`, Main leaves `context_id = null` on the new `user` and `assistant(pending)` rows so execution binds the actual target context (reusing an active context, rebuilding a missing durable store, starting cold, or cutting over across runtimes/providers); only explicit edit reservations stamp `context_id` during dispatch.
+2. **Pre-turn head resolution (`resolvePreTurnBranchHeadTx`)**: When `prepareDurableBranch` (`src/main/ai/runtime/piDurable/durableContext.ts`) or `prepareClaudeBranch` (`src/main/ai/runtime/claudeCode/claudeContext.ts`) runs after dispatch, if the candidate `branchHead` is a newly created `assistant(pending)` row whose parent is an unbound `user` row (`inputContextId === null && nativeInputId === null && pos === null`), it steps back to `parent.parentId` so ownership resolution and `anchorTarget` inspect settled pre-turn history only.
+3. **Branch context resolution (`resolveBranchOwnershipTx` -> `resolveBranchContextTx`)**: Walks backward along `agent_session_message.parent_id` from the settled branch head to the nearest row with `context_id != null`, stopping immediately at `root` or a `data-clear` boundary (or falling back to matching `handoffCutoffMessageId` contexts; zero cross-branch collision on shared ancestors).
+4. **Pure transition policy (`resolveExecutionTransition`)**:
+   - Returns `reuse` when `branchContext.status === 'active'`, `branchContext.kind === target.kind`, (for `local`) `localProviderId` matches, and (for `claude-code`) `configDir` matches.
+   - Otherwise returns `create_fresh` with `handoffCutoffMessageId = hasVisibleHistory ? branchHead : null` (`supersedesPriorSessionContexts: true` when switching runtimes, `local` providers, or Claude `configDir`) — unifying cold start, imported history, retired `pi`/`dsh`, `/clear`, missing native storage rebuild, cross-harness Agent switching, and `local` provider switching into one path.
+5. **Clamped reference handoff (`readSessionHistory`)**: Before a context has submitted native input, if `handoffStatus === 'pending'`, `readSessionHistory` walks `agent_session_message` up to `beforeMessageId` and clamps the history slice to `Math.min(cutoffIndex + 1, before + Number(includeBoundary))` so reference context can never replay the current prompt back to the model.
+6. **Execution attribution (`AgentSessionMessageBackend` -> `saveMessage`)**: `AgentSessionRuntimeService` supplies its executing `contextId` callback to `AgentSessionMessageBackend`. When `saveMessage` settles a turn whose dispatched `existingRow.contextId` was `null`, it writes `context_id` and inserts the fork/edit checkpoint into `agent_session_context_checkpoint` under that `resolvedContextId`.
+7. **Atomic cutover (`AgentSessionContextService.activateContextTx`)**: When native admission activates context `H2` (`status = 'active'`, `handoffStatus = 'delivered'`), the same synchronous `withWriteTx` transitions incompatible prior root contexts in that Session (`parent_context_id IS NULL`) to `status = 'reclaimable'` and notifies post-commit scoped autoGC via `notifyReclaimable`.
+
+## Cross-harness switching and scoped autoGC
+
+Reassigning a Session across `claude-code`, `pi-durable`, and `local` Agents/providers uses **lazy database cutover** paired with **immediate post-cutover storage reclamation**:
+
+- **At `PATCH /agent-sessions/:sessionId` (or `AgentLifecycleService` reassignment)**: Under the Session lock, Main verifies no active runs, queued inputs, or in-flight deliveries exist, closes live connections whose runtime (or `local` provider) differs from `target`, updates `agent_session.agent_id` (plus owned child archives), and clears an incompatible Session model override. `agent_session_context`, `agent_session_context_checkpoint`, and `agent_session_message` are **not** modified — switching back before sending resumes `H1` losslessly, and an interrupted/failed first turn on the replacement leaves `H1` active.
+- **After cutover commits (`runScopedAutoGc` via `AgentSessionContextService.notifyReclaimable`)**: Outside the send hot path, Main invokes the owning driver's scoped reclaim method:
+  - **Pi Durable (`PiDurableRuntimeDriver.reclaimDurableBackend`)**: Serialized per `durableStoreId` (`SequencerByKey`); unlinks `<fileName>.sqlite` directly via `fs.unlink` only when no pending backup restore exists, zero `agent_session_context` rows with `status IN ('pending', 'active')` reference `durableStoreId` (protecting forks and active child archives sharing that store), no live backend owner exists in the driver, `store.needsRecoveryCheck` is `false` (ignored once no context row references the store, since no Session remains to recover into), no `-wal`, `-shm`, or `-journal` sidecars are present, and the synchronous restore/claim/owner checks still hold after stat checks. After the unlink, or when the file is already gone, it deletes the `agent_durable_store` row if no context row references it; a store that `reclaimable` contexts still reference keeps its row until the Session is permanently deleted.
+  - **Claude Code (`LazyClaudeCodeRuntimeDriver.reclaimTranscript`)**: Rejects non-single-segment `nativeThreadId` values, checks direct-child path containment inside each resolved Claude `projectDir`, verifies no pending restore and no live claimed resume tokens, and checks SQLite claims before unlinking both `<nativeThreadId>.jsonl` and `<nativeThreadId>/` via `VerifiedStorageReclaim` (`mintVerifiedStorageReclaim` + `unlinkVerifiedStorage`). Both `listActiveNativeThreadIds` and `isNativeThreadClaimed` use `WITH RECURSIVE` along `parent_context_id` so any `pending`/`active` subagent child context protects its parent transcript directory from deletion.
+- **Fallback sweep (`agentOrphanSweep`)**: Uses the same recursive DB claim set and live runtime token set to clean up files that were busy or blocked by sidecars during an earlier scoped pass. It offers every Pi Durable store without a `pending`/`active` context to `reclaimDurableBackend`, which covers stores whose context rows were cascade-deleted with a permanently deleted Session.
+
+## In-process runtime ownership and subagents
+
+- **Host connection maps (`AgentSessionRuntimeService`)**: Currently maintains `entries` (keyed by `sessionId`) for active foreground Session turns and `secondaryRoots` (keyed by `contextId`) for off-branch executions and recovering Pi Durable roots.
+- **Subagent child archives**: Spawned subagents share their parent Session's `workspace_id`, carry `owner_session_id`, bind under `(parent_context_id, native_thread_id)` inheriting `parent.durable_store_id`, and participate in recursive claim queries so parent storage is retained while any child remains `pending` or `active`.
+
+For subsystem behavior in depth, see:
+
+- [Agent Session Runtime](./agent-session-runtime.md) — turn execution, follow-up/steer/queue admission, slash commands, system prompt assembly, runtime drivers, and backup quiescing
+- [Agent Session Fork](./agent-session-fork.md) — independent fork publication, in-place edit/resend, checkpoint validation, and sibling navigation
+- [Agent Lifecycle](./agent-lifecycle.md) — archive, restore, permanent purge, workspace compression, and backup draining
+- [Local Agent Runtime](./local-agent-runtime.md) — installed CLI discovery, ACP/native connections, and provider-free execution identities
+- [Adding an Agent Runtime](./adding-a-runtime.md) — capability descriptor + driver registration checklist
+
+## Populated-DB migration and startup reconciliation
+
+Existing databases upgrade forward cleanly via [`0047_agent_thread_harness_ownership.sql`](../../../../migrations/sqlite-drizzle/0047_agent_thread_harness_ownership.sql), [`0049_remove_legacy_pi_runtime_kind.sql`](../../../../migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql), and `RetiredAgentRuntimeSeeder`:
+
+1. `0047_agent_thread_harness_ownership.sql` creates `agent_durable_store` (Pi Durable SQLite stores) and `agent_session_context_checkpoint`, rebuilds `agent_session_context` with `runtime_kind`, `durable_store_id`, `local_provider_id`, `runtime_meta`, `status`, `handoff_cutoff_message_id`, `handoff_status`, `projection_state`, and `CHECK` constraints, collapses `agent_runtime_backend`, adds indexed `agent_session_message.context_id`, and drops legacy columns (`runtime_resume_token`, `anchor_message_id`, `binding_state`, `backend_id`, `local_model`).
+2. `0049_remove_legacy_pi_runtime_kind.sql` detaches `agent_session_message.context_id` / `input_context_id` references pointing to retired `pi` contexts (preserving all historical messages), deletes retired `pi` contexts and their checkpoints, and narrows `agent_session_context.runtime_kind` to `('pi-durable', 'claude-code', 'local')`.
+3. `RetiredAgentRuntimeSeeder` (`src/main/data/db/seeding/seeders/RetiredAgentRuntimeSeeder.ts`, version `2`) normalizes retired `dsh` and legacy `pi` agents to `pi-durable` and removes stale `agent-runtime-migration:*` rows from `app_state`.

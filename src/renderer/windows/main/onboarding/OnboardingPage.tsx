@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -46,7 +47,7 @@ import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 import { defaultLanguage } from '@shared/utils/languages'
 import { isNonChatModel } from '@shared/utils/model'
 
-import { PrivacyPolicyDialog } from '../privacy/PrivacyPolicyDialog'
+import { PrivacyPolicyLink } from '../privacy/PrivacyPolicyLink'
 
 type OnboardingStep = 'welcome' | 'provider' | 'select-model'
 type OnboardingCompletionStatus = Exclude<OnboardingProviderSetupStatus, 'pending'>
@@ -97,7 +98,6 @@ export default function OnboardingPage({
   const [isCompleting, setIsCompleting] = useState(false)
   const [isUpdatingPrivacy, setIsUpdatingPrivacy] = useState(false)
   const [privacyAccepted, setPrivacyAccepted] = useState(true)
-  const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false)
   const [showNoCloudModelsDialog, setShowNoCloudModelsDialog] = useState(false)
   const loginAttemptRef = useRef(0)
   const loginLoadingTimeoutRef = useRef<number | null>(null)
@@ -205,34 +205,23 @@ export default function OnboardingPage({
   }, [policyVersion, privacyAccepted, t, updateOnboardingPreferences])
 
   const updatePrivacyAcceptance = useCallback(
-    async (accepted: boolean): Promise<boolean> => {
+    async (accepted: boolean) => {
       setPrivacyAccepted(accepted)
       if (accepted) {
-        return true
+        return
       }
 
       setIsUpdatingPrivacy(true)
       try {
         await updateOnboardingPreferences({ dataCollectionEnabled: false, policyVersion: '' })
-        return true
       } catch {
         setPrivacyAccepted(true)
         toast.error(t('onboarding.privacy.update_failed'))
-        return false
       } finally {
         setIsUpdatingPrivacy(false)
       }
     },
     [t, updateOnboardingPreferences]
-  )
-
-  const handlePrivacyPolicyChoice = useCallback(
-    async (accepted: boolean) => {
-      if (await updatePrivacyAcceptance(accepted)) {
-        setShowPrivacyPolicy(false)
-      }
-    },
-    [updatePrivacyAcceptance]
   )
 
   const complete = useCallback(
@@ -411,8 +400,9 @@ export default function OnboardingPage({
             <Select value={displayLanguage} onValueChange={handleLanguageChange}>
               <SelectTrigger
                 aria-label={t('common.language')}
+                variant="ghost"
                 size="sm"
-                className="nodrag h-7 w-auto gap-1.5 border-0 bg-transparent px-2 text-muted-foreground text-xs shadow-none hover:bg-accent/50 hover:text-foreground focus-visible:bg-accent/50 focus-visible:text-foreground aria-expanded:border-transparent aria-expanded:ring-0 dark:bg-transparent [&_svg]:size-3.5 [&_svg]:opacity-60">
+                className="nodrag h-7 w-auto gap-1.5 border-0 px-2 text-xs text-muted-foreground shadow-none hover:bg-accent/50 hover:text-foreground focus-visible:bg-accent/50 focus-visible:text-foreground aria-expanded:border-transparent aria-expanded:ring-0 [&_svg]:size-3.5 [&_svg]:opacity-60">
                 <Languages className="size-3.5" />
                 <SelectValue>{displayLanguageLabel}</SelectValue>
               </SelectTrigger>
@@ -447,8 +437,8 @@ export default function OnboardingPage({
                 <div className="flex w-full max-w-[420px] flex-col items-center">
                   <img src={AppLogo} alt="Cherry Studio" className="size-16 rounded-xl" />
                   <div className="mt-5 flex flex-col gap-2 text-center">
-                    <h1 className="m-0 font-semibold text-2xl text-foreground">{t('onboarding.welcome.title')}</h1>
-                    <p className="m-0 text-muted-foreground text-sm">{t('onboarding.welcome.subtitle')}</p>
+                    <h1 className="m-0 text-2xl font-semibold text-foreground">{t('onboarding.welcome.title')}</h1>
+                    <p className="m-0 text-sm text-muted-foreground">{t('onboarding.welcome.subtitle')}</p>
                   </div>
                   <div className="mt-8 flex w-full flex-col gap-3">
                     <Button
@@ -469,7 +459,7 @@ export default function OnboardingPage({
                     </Button>
                     {!shouldUseCherryAccountLogin && showCherryInKeySetup ? (
                       <div className="flex flex-col items-center gap-2 text-center">
-                        <p className="text-muted-foreground text-sm">
+                        <p className="text-sm text-muted-foreground">
                           {t('settings.provider.oauth.cherryIn.missing_keys')}
                         </p>
                         <Button variant="link" onClick={() => void openExternalWebsite(CHERRYIN_API_KEY_URL)}>
@@ -499,7 +489,7 @@ export default function OnboardingPage({
                       {t('onboarding.welcome.other_provider')}
                     </Button>
                   </div>
-                  <p className="mt-4 mb-0 text-center text-muted-foreground text-xs">
+                  <p className="mt-4 mb-0 text-center text-xs text-muted-foreground">
                     {t('onboarding.welcome.setup_hint')}
                   </p>
                 </div>
@@ -513,7 +503,7 @@ export default function OnboardingPage({
                   onBack={() => setStep('welcome')}
                   padded
                 />
-                <div className="min-h-0 flex-1 border-border border-y">
+                <div className="min-h-0 flex-1 border-y border-border">
                   <OnboardingProviderSettings />
                 </div>
                 <div className="flex shrink-0 justify-end gap-2 px-5 py-3">
@@ -548,7 +538,7 @@ export default function OnboardingPage({
                 />
                 <ScrollArea
                   contentProps={{ className: 'flex justify-center px-6 py-8' }}
-                  className="min-h-0 flex-1 border-border border-t">
+                  className="min-h-0 flex-1 border-t border-border">
                   <div className="my-auto w-full max-w-[440px]">
                     <div className="w-full">
                       <ModelSettings
@@ -573,7 +563,7 @@ export default function OnboardingPage({
                           <Check size={16} />
                           {t('onboarding.select_model.start')}
                         </Button>
-                        <p className="m-0 text-center text-muted-foreground text-xs">
+                        <p className="m-0 text-center text-xs text-muted-foreground">
                           {t('onboarding.select_model.change_later')}
                         </p>
                       </div>
@@ -586,38 +576,32 @@ export default function OnboardingPage({
 
           {step === 'welcome' && (
             <div className="nodrag flex shrink-0 justify-center px-6 py-3">
-              <div className="flex max-w-full items-center gap-2 text-center text-muted-foreground text-xs leading-relaxed">
-                <Checkbox
-                  id="onboarding-privacy-policy"
-                  size="sm"
-                  checked={privacyAccepted}
-                  disabled={isUpdatingPrivacy}
-                  aria-label={t('onboarding.privacy.accept_policy')}
-                  onCheckedChange={(checked) => void updatePrivacyAcceptance(checked === true)}
-                />
+              <ControlRow
+                as="div"
+                className="max-w-full text-center text-xs leading-relaxed text-muted-foreground"
+                control={
+                  <Checkbox
+                    id="onboarding-privacy-policy"
+                    size="sm"
+                    checked={privacyAccepted}
+                    disabled={isUpdatingPrivacy}
+                    aria-label={t('onboarding.privacy.accept_policy')}
+                    onCheckedChange={(checked) => void updatePrivacyAcceptance(checked === true)}
+                  />
+                }>
                 <div>
                   <span>{t('onboarding.privacy.notice')}</span>
-                  <button
-                    type="button"
-                    className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-link text-xs hover:underline"
-                    onClick={() => setShowPrivacyPolicy(true)}>
+                  <PrivacyPolicyLink className="ml-1 min-h-0 p-0 align-baseline text-xs text-link">
                     {t('onboarding.privacy.policy')}
-                  </button>
+                  </PrivacyPolicyLink>
                   <span>{t('onboarding.privacy.period')}</span>
                 </div>
-              </div>
+              </ControlRow>
             </div>
           )}
         </section>
       </div>
 
-      <PrivacyPolicyDialog
-        open={showPrivacyPolicy}
-        onAccept={() => handlePrivacyPolicyChoice(true)}
-        onDecline={() => handlePrivacyPolicyChoice(false)}
-        acceptButtonText={t('onboarding.privacy.accept_and_continue')}
-        isPending={isUpdatingPrivacy}
-      />
       <Dialog
         open={showNoCloudModelsDialog}
         onOpenChange={(open) => !open && openProviderSetupAfterCloudModelUnavailable()}>
@@ -648,7 +632,7 @@ function OnboardingHeader({ title, onBack, padded = false }: OnboardingHeaderPro
         <ArrowLeft size={15} />
       </Button>
       <div className="flex min-w-0 flex-1 items-center">
-        <h2 className="m-0 truncate font-semibold text-base text-foreground">{title}</h2>
+        <h2 className="m-0 truncate text-base font-semibold text-foreground">{title}</h2>
       </div>
     </div>
   )

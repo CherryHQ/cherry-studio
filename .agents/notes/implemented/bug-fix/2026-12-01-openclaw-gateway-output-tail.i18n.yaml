@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-openclaw-gateway-output-tail.md
+2026-12-01-openclaw-gateway-output-tail.md: a384eaf6dadfc10fb4fc3ac22ae85f2288ff926c
+2026-12-01-openclaw-gateway-output-tail.zh.md: 8749537575bbc5718b2da2c7051d3da149045b90

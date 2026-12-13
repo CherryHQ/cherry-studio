@@ -20,6 +20,8 @@ export interface TestDatabaseOptions {
   seeders?: ISeeder[]
   /** Initialize from the real migration prefix strictly before this tag. */
   beforeMigration?: string
+  /** Use the same WAL journal mode as the production database. */
+  wal?: boolean
 }
 
 export interface TestDatabaseHandle {
@@ -88,6 +90,9 @@ export function setupTestDatabase(options: TestDatabaseOptions = {}): TestDataba
     db = drizzle({ client: sqlite, casing: 'snake_case' })
 
     // Per-connection PRAGMAs — better-sqlite3 keeps one connection, so set once.
+    if (options.wal && sqlite.pragma('journal_mode = WAL', { simple: true }) !== 'wal') {
+      throw new Error('Harness init: could not enable WAL journal mode')
+    }
     sqlite.pragma('foreign_keys = ON')
     sqlite.pragma('synchronous = NORMAL')
 

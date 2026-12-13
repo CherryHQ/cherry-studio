@@ -37,7 +37,7 @@ Chat 和智能体在模型续聊或继续工具调用时会重放之前的响应
 
 在主进程 AI 域内加入共用的重放判定。通过 AI SDK 的 `RequestFeature` 安装中间件。中间件的 `wrapStream` 和 `wrapGenerate` 把解码后的状态与实际调用关联，`transformParams` 在历史编辑和压缩之后、提供商序列化之前检查请求。适配器负责解码、状态在块中的位置和最终协议字段。SDK 未暴露提供商返回的状态时，在相应响应解码器或 Gateway 转换边界修复。响应采集同时覆盖仅含元数据的流式事件和非流式响应。 [AI SDK 请求组合](../../../../docs/dev/references/ai/params-pipeline.md)
 
-Pi 和 Pi Durable 保留自己的原生历史和工具循环。在 Pi 转换请求前，由绑定入口调用同一判定，并使用可信对象传输在该次调用采用的实际路由。通过受信任的进程内调用传递来源及最终适配器需要的显式省略标记。运行时注册名继续用于查找，与重放范围分开。 [Pi 绑定](../../../../src/main/ai/runtime/pi/gatewayModelBinding.ts) · [智能体原生对象传输](../../implemented/architecture/2026-11-18-agent-object-transport.md)
+Pi 和 Pi Durable 保留自己的原生历史和工具循环。在 Pi 转换请求前，由绑定入口调用同一判定，并使用可信对象传输在该次调用采用的实际路由。通过受信任的进程内调用传递来源及最终适配器需要的显式省略标记。运行时注册名继续用于查找，与重放范围分开。 [Pi 绑定](../../../../src/main/ai/runtime/piDurable/gatewayModelBinding.ts) · [智能体原生对象传输](../../implemented/architecture/2026-11-18-agent-object-transport.md)
 
 Claude Code 保留自己的原生历史和工具循环。对于经过认证的 Agent 会话，Gateway 将提供商状态和来源保存在现有会话 checkpoint 中，与 Claude Code 传回的助手块匹配，并交给同一套 AI SDK 重放判定。工具循环依赖原路由时，Gateway 先选定路由，再转换请求。Anthropic 块自带的签名继续作为协议字段传递。无法匹配或有歧义的记录不向请求补充状态。订阅直连会话和外部 Gateway 客户端沿用原生历史规则。
 

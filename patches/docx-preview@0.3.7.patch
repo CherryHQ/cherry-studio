@@ -1,4 +1,17 @@
+diff --git a/dist/docx-preview.d.ts b/dist/docx-preview.d.ts
+index 90b49620f345d5ceb8eda40231cd389c18c4f171..c89165e95e3fc6e943437c75f7a785862b52f562 100644
+--- a/dist/docx-preview.d.ts
++++ b/dist/docx-preview.d.ts
+@@ -9,6 +9,7 @@ export interface Options {
+     hideWrapperOnPrint: boolean;
+     ignoreWidth: boolean;
+     ignoreHeight: boolean;
++    normalizeSymbolBullets?: boolean;
+     ignoreFonts: boolean;
+     breakPages: boolean;
+     debug: boolean;
 diff --git a/dist/docx-preview.js b/dist/docx-preview.js
+index d8e0043eace0974e493096d3f7d9f70a0c2afcf7..a7a21cce57e2013e991194797ee4e5c119c17a31 100644
 --- a/dist/docx-preview.js
 +++ b/dist/docx-preview.js
 @@ -1,3 +1,22 @@
@@ -24,7 +37,20 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
  /*
   * @license
   * docx-preview <https://github.com/VolodymyrBaydalka/docxjs>
-@@ -462,7 +481,7 @@
+@@ -45,6 +64,12 @@
+     function escapeClassName(className) {
+         return className?.replace(/[ .]+/g, '-').replace(/[&]+/g, 'and').toLowerCase();
+     }
++    const legacyCjkFontFallbacks = new Map([
++        ["仿宋_gb2312", "FangSong"],
++        ["fangsong_gb2312", "FangSong"],
++        ["楷体_gb2312", "KaiTi"],
++        ["kaiti_gb2312", "KaiTi"]
++    ]);
+     function encloseFontFamily(fontFamily) {
+         return /^[^"'].*\s.*[^"']$/.test(fontFamily) ? `'${fontFamily}'` : fontFamily;
+     }
+@@ -462,7 +487,7 @@
              before: xml.lengthAttr(elem, "before"),
              after: xml.lengthAttr(elem, "after"),
              line: xml.intAttr(elem, "line"),
@@ -33,7 +59,7 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
          };
      }
  
-@@ -794,7 +813,7 @@
+@@ -794,7 +819,7 @@
          }
          parseXml(root) {
              this.rootElement = this.createRootElement();
@@ -42,7 +68,7 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
          }
      }
      class HeaderPart extends BaseHeaderFooterPart {
-@@ -1413,7 +1432,7 @@
+@@ -1413,7 +1438,7 @@
                  const node = new elemClass();
                  node.id = globalXmlParser.attr(el, "id");
                  node.noteType = globalXmlParser.attr(el, "type");
@@ -51,7 +77,7 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
                  result.push(node);
              }
              return result;
-@@ -1426,7 +1445,7 @@
+@@ -1426,7 +1451,7 @@
                  item.author = globalXmlParser.attr(el, "author");
                  item.initials = globalXmlParser.attr(el, "initials");
                  item.date = globalXmlParser.attr(el, "date");
@@ -60,7 +86,7 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
                  result.push(item);
              }
              return result;
-@@ -1437,7 +1456,7 @@
+@@ -1437,7 +1462,7 @@
              var sectPr = globalXmlParser.element(xbody, "sectPr");
              return {
                  type: DomType.Document,
@@ -69,7 +95,7 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
                  props: sectPr ? parseSectionProperties(sectPr, globalXmlParser) : {},
                  cssStyle: background ? this.parseBackground(background) : {},
              };
-@@ -1450,13 +1469,24 @@
+@@ -1450,13 +1475,24 @@
              }
              return result;
          }
@@ -84,7 +110,6 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
                  switch (elem.localName) {
 -                    case "p":
 -                        children.push(this.parseParagraph(elem));
--                        break;
 +                    case "p": {
 +                        const p = this.parseParagraph(elem);
 +                        if (part) {
@@ -93,12 +118,12 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
 +                        }
 +                        ordinal++;
 +                        children.push(p);
-+                        break;
+                         break;
 +                    }
                      case "altChunk":
                          children.push(this.parseAltChunk(elem));
                          break;
-@@ -1766,6 +1796,10 @@
+@@ -1766,6 +1802,10 @@
          }
          parseParagraph(node) {
              var result = { type: DomType.Paragraph, children: [] };
@@ -109,7 +134,22 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
              for (let el of globalXmlParser.elements(node)) {
                  switch (el.localName) {
                      case "pPr":
-@@ -2550,7 +2584,7 @@
+@@ -2526,9 +2566,11 @@
+             var ascii = globalXmlParser.attr(node, "ascii");
+             var asciiTheme = values.themeValue(node, "asciiTheme");
+             var eastAsia = globalXmlParser.attr(node, "eastAsia");
+-            var fonts = [ascii, asciiTheme, eastAsia].filter(x => x).map(x => encloseFontFamily(x));
+-            if (fonts.length > 0)
+-                style["font-family"] = [...new Set(fonts)].join(', ');
++            var fonts = [ascii, asciiTheme, eastAsia].filter(Boolean);
++            var fallbacks = fonts.map(font => legacyCjkFontFallbacks.get(font.toLowerCase())).filter(Boolean);
++            var families = fonts.map(font => legacyCjkFontFallbacks.has(font.toLowerCase()) ? JSON.stringify(font) : encloseFontFamily(font));
++            if (families.length > 0)
++                style["font-family"] = [...new Set([...families, ...fallbacks])].join(", ");
+         }
+         parseIndentation(node, style) {
+             var firstLine = globalXmlParser.lengthAttr(node, "firstLine");
+@@ -2550,7 +2592,7 @@
              var before = globalXmlParser.lengthAttr(node, "before");
              var after = globalXmlParser.lengthAttr(node, "after");
              var line = globalXmlParser.intAttr(node, "line", null);
@@ -118,7 +158,7 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
              if (before)
                  style["margin-top"] = before;
              if (after)
-@@ -3266,10 +3300,23 @@
+@@ -3266,10 +3308,23 @@ section.${c}>footer { z-index: 1; }
                          });
                      }
                      resetCounters.push(counterReset);
@@ -144,7 +184,7 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
                      });
                  }
                  else {
-@@ -3459,6 +3506,13 @@
+@@ -3459,6 +3514,13 @@ section.${c}>footer { z-index: 1; }
              if (numbering) {
                  result.classList.add(this.numberingClass(numbering.id, numbering.level));
              }
@@ -159,6 +199,7 @@ diff --git a/dist/docx-preview.js b/dist/docx-preview.js
          }
          renderRunProperties(style, props) {
 diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
+index 2691670b0d86c9301e4ffbd99825ee5d75fb111b..fb9abcfb199c1a8c9f0bcdb8cf24314935df2c94 100644
 --- a/dist/docx-preview.mjs
 +++ b/dist/docx-preview.mjs
 @@ -1,3 +1,22 @@
@@ -184,7 +225,20 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
  /*
   * @license
   * docx-preview <https://github.com/VolodymyrBaydalka/docxjs>
-@@ -458,7 +477,7 @@
+@@ -41,6 +60,12 @@ function parseRelationships(root, xml) {
+ function escapeClassName(className) {
+     return className?.replace(/[ .]+/g, '-').replace(/[&]+/g, 'and').toLowerCase();
+ }
++const legacyCjkFontFallbacks = new Map([
++    ["仿宋_gb2312", "FangSong"],
++    ["fangsong_gb2312", "FangSong"],
++    ["楷体_gb2312", "KaiTi"],
++    ["kaiti_gb2312", "KaiTi"]
++]);
+ function encloseFontFamily(fontFamily) {
+     return /^[^"'].*\s.*[^"']$/.test(fontFamily) ? `'${fontFamily}'` : fontFamily;
+ }
+@@ -458,7 +483,7 @@ function parseLineSpacing(elem, xml) {
          before: xml.lengthAttr(elem, "before"),
          after: xml.lengthAttr(elem, "after"),
          line: xml.intAttr(elem, "line"),
@@ -193,7 +247,7 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
      };
  }
  
-@@ -790,7 +809,7 @@
+@@ -790,7 +815,7 @@ class BaseHeaderFooterPart extends Part {
      }
      parseXml(root) {
          this.rootElement = this.createRootElement();
@@ -202,7 +256,7 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
      }
  }
  class HeaderPart extends BaseHeaderFooterPart {
-@@ -1409,7 +1428,7 @@
+@@ -1409,7 +1434,7 @@ class DocumentParser {
              const node = new elemClass();
              node.id = globalXmlParser.attr(el, "id");
              node.noteType = globalXmlParser.attr(el, "type");
@@ -211,7 +265,7 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
              result.push(node);
          }
          return result;
-@@ -1422,7 +1441,7 @@
+@@ -1422,7 +1447,7 @@ class DocumentParser {
              item.author = globalXmlParser.attr(el, "author");
              item.initials = globalXmlParser.attr(el, "initials");
              item.date = globalXmlParser.attr(el, "date");
@@ -220,7 +274,7 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
              result.push(item);
          }
          return result;
-@@ -1433,7 +1452,7 @@
+@@ -1433,7 +1458,7 @@ class DocumentParser {
          var sectPr = globalXmlParser.element(xbody, "sectPr");
          return {
              type: DomType.Document,
@@ -229,7 +283,7 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
              props: sectPr ? parseSectionProperties(sectPr, globalXmlParser) : {},
              cssStyle: background ? this.parseBackground(background) : {},
          };
-@@ -1446,13 +1465,24 @@
+@@ -1446,13 +1471,24 @@ class DocumentParser {
          }
          return result;
      }
@@ -244,7 +298,6 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
              switch (elem.localName) {
 -                case "p":
 -                    children.push(this.parseParagraph(elem));
--                    break;
 +                case "p": {
 +                    const p = this.parseParagraph(elem);
 +                    if (part) {
@@ -253,12 +306,12 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
 +                    }
 +                    ordinal++;
 +                    children.push(p);
-+                    break;
+                     break;
 +                }
                  case "altChunk":
                      children.push(this.parseAltChunk(elem));
                      break;
-@@ -1762,6 +1792,10 @@
+@@ -1762,6 +1798,10 @@ class DocumentParser {
      }
      parseParagraph(node) {
          var result = { type: DomType.Paragraph, children: [] };
@@ -269,7 +322,22 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
          for (let el of globalXmlParser.elements(node)) {
              switch (el.localName) {
                  case "pPr":
-@@ -2546,7 +2580,7 @@
+@@ -2522,9 +2562,11 @@ class DocumentParser {
+         var ascii = globalXmlParser.attr(node, "ascii");
+         var asciiTheme = values.themeValue(node, "asciiTheme");
+         var eastAsia = globalXmlParser.attr(node, "eastAsia");
+-        var fonts = [ascii, asciiTheme, eastAsia].filter(x => x).map(x => encloseFontFamily(x));
+-        if (fonts.length > 0)
+-            style["font-family"] = [...new Set(fonts)].join(', ');
++        var fonts = [ascii, asciiTheme, eastAsia].filter(Boolean);
++        var fallbacks = fonts.map(font => legacyCjkFontFallbacks.get(font.toLowerCase())).filter(Boolean);
++        var families = fonts.map(font => legacyCjkFontFallbacks.has(font.toLowerCase()) ? JSON.stringify(font) : encloseFontFamily(font));
++        if (families.length > 0)
++            style["font-family"] = [...new Set([...families, ...fallbacks])].join(", ");
+     }
+     parseIndentation(node, style) {
+         var firstLine = globalXmlParser.lengthAttr(node, "firstLine");
+@@ -2546,7 +2588,7 @@ class DocumentParser {
          var before = globalXmlParser.lengthAttr(node, "before");
          var after = globalXmlParser.lengthAttr(node, "after");
          var line = globalXmlParser.intAttr(node, "line", null);
@@ -278,7 +346,7 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
          if (before)
              style["margin-top"] = before;
          if (after)
-@@ -3262,10 +3296,23 @@
+@@ -3262,10 +3304,23 @@ section.${c}>footer { z-index: 1; }
                      });
                  }
                  resetCounters.push(counterReset);
@@ -304,7 +372,7 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
                  });
              }
              else {
-@@ -3455,6 +3502,13 @@
+@@ -3455,6 +3510,13 @@ section.${c}>footer { z-index: 1; }
          if (numbering) {
              result.classList.add(this.numberingClass(numbering.id, numbering.level));
          }
@@ -318,14 +386,3 @@ diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
          return result;
      }
      renderRunProperties(style, props) {
-diff --git a/dist/docx-preview.d.ts b/dist/docx-preview.d.ts
---- a/dist/docx-preview.d.ts
-+++ b/dist/docx-preview.d.ts
-@@ -9,6 +9,7 @@
-     hideWrapperOnPrint: boolean;
-     ignoreWidth: boolean;
-     ignoreHeight: boolean;
-+    normalizeSymbolBullets?: boolean;
-     ignoreFonts: boolean;
-     breakPages: boolean;
-     debug: boolean;

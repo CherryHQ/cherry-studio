@@ -96,7 +96,7 @@ vi.mock('semver', () => ({
   valid: vi.fn((version: string) => (/^\d+\.\d+\.\d+/.test(version) ? version : null))
 }))
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const { PageHeader } = await importOriginal<typeof CherryStudioUi>()
+  const { HelpTooltip, PageHeader } = await importOriginal<typeof CherryStudioUi>()
   const passthrough =
     (tag: string) =>
     ({ children, closeOnOverlayClick, ...props }: { children?: React.ReactNode; closeOnOverlayClick?: boolean }) => {
@@ -126,7 +126,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       : null
   return {
     PageHeader,
-    HelpTooltip: () => null,
+    HelpTooltip,
+    Tooltip: ({ children }: { children: React.ReactNode }) => children,
 
     Badge: passthrough('span'),
     Button: ({ children, onClick, 'aria-label': ariaLabel, disabled, title }: any) =>
@@ -162,13 +163,14 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     InputGroupAddon: passthrough('div'),
     InputGroupButton: passthrough('button'),
     InputGroupInput: passthrough('input'),
-    SelectDropdown: ({ items, onSelect }: any) =>
+    DropdownMenu: passthrough('div'),
+    DropdownMenuTrigger: ({ children }: any) => children,
+    DropdownMenuContent: passthrough('div'),
+    DropdownMenuItem: ({ children, onSelect, disabled, 'aria-label': ariaLabel }: any) =>
       React.createElement(
-        'div',
-        null,
-        items.map((item: any) =>
-          React.createElement('button', { key: item.id, onClick: () => onSelect(item.id) }, item.label)
-        )
+        'button',
+        { role: 'menuitem', disabled, 'aria-label': ariaLabel, onClick: () => onSelect?.() },
+        children
       )
   }
 })
@@ -199,7 +201,7 @@ describe('EnvironmentDependencies', () => {
 
   it('serializes whole-setting auto-saves without losing earlier field changes', async () => {
     render(<EnvironmentDependencies />)
-    fireEvent.click(await screen.findByTitle('settings.dependencies.installSettings.title'))
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
     const mirror = screen.getByPlaceholderText('settings.dependencies.installSettings.githubMirror.placeholder')
     fireEvent.change(mirror, { target: { value: 'https://ghfast.top' } })
     fireEvent.blur(mirror)
@@ -226,7 +228,7 @@ describe('EnvironmentDependencies', () => {
   it('surfaces a failed field write as a toast without closing the dialog', async () => {
     setInstallSettingsMock.mockRejectedValueOnce(new Error('preference write failed'))
     render(<EnvironmentDependencies />)
-    fireEvent.click(await screen.findByTitle('settings.dependencies.installSettings.title'))
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
     const mirror = screen.getByPlaceholderText('settings.dependencies.installSettings.githubMirror.placeholder')
     fireEvent.change(mirror, { target: { value: 'https://ghfast.top' } })
     fireEvent.blur(mirror)
@@ -239,7 +241,7 @@ describe('EnvironmentDependencies', () => {
     'does not persist invalid install URL %s',
     async (value) => {
       render(<EnvironmentDependencies />)
-      fireEvent.click(await screen.findByTitle('settings.dependencies.installSettings.title'))
+      fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
       const mirror = screen.getByPlaceholderText('settings.dependencies.installSettings.githubMirror.placeholder')
       fireEvent.change(mirror, { target: { value } })
       fireEvent.blur(mirror)
@@ -254,6 +256,8 @@ describe('EnvironmentDependencies', () => {
     expect(await screen.findByText('Bun')).toBeInTheDocument()
     expect(screen.getByText('ripgrep')).toBeInTheDocument()
     expect(screen.getByText('BabelDOC Stream')).toBeInTheDocument()
+    expect(screen.getByText('Notion CLI')).toBeInTheDocument()
+    expect(screen.queryByText('(ntn)')).not.toBeInTheDocument()
   })
 
   it('gives the public icon-only dependency actions accessible names', async () => {
@@ -370,6 +374,26 @@ describe('EnvironmentDependencies', () => {
     render(<EnvironmentDependencies />)
     const card = (await screen.findByText('my-tool')).closest('[role="listitem"]') as HTMLElement
     expect(card).toHaveTextContent('v1.2.3')
+  })
+
+  it('lists installed presets and custom tools before tools that need installation', async () => {
+    setSnapshots({
+      uv: { name: 'uv', availability: { source: 'bundled', path: '/bundled/uv' } },
+      fd: { name: 'fd', availability: { source: 'system', path: '/usr/local/bin/fd' } },
+      'missing-tool': {
+        name: 'missing-tool',
+        definition: { name: 'missing-tool', tool: 'npm:missing-tool' },
+        availability: { source: 'none' }
+      },
+      'ready-tool': miseSnapshot('ready-tool', 'npm:ready-tool')
+    })
+    render(<EnvironmentDependencies />)
+    await screen.findByText('ready-tool')
+
+    const rows = screen.getAllByRole('listitem')
+    const installedRows = ['uv', 'fd', 'ready-tool'].map((name) => screen.getByText(name).closest('[role="listitem"]'))
+    expect(rows.slice(0, installedRows.length)).toEqual(installedRows)
+    expect(rows.at(-1)).toHaveTextContent('missing-tool')
   })
 
   it('does not render an auto runtime that carries no custom definition', async () => {
@@ -569,7 +593,7 @@ describe('EnvironmentDependencies', () => {
     setSnapshots({ uv: miseSnapshot('uv', 'uv', '1.0.0') })
     ipcMocks.latestVersions.mockResolvedValue({ uv: '2.0.0' })
     render(<EnvironmentDependencies />)
-    fireEvent.click(await screen.findByTitle('settings.dependencies.update'))
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.update'))
     await waitFor(() => expect(ipcMocks.installTool).toHaveBeenCalledWith({ name: 'uv', targetVersion: '2.0.0' }))
   })
 
@@ -731,7 +755,7 @@ describe('EnvironmentDependencies', () => {
       verifySignatures: true
     }
     render(<EnvironmentDependencies />)
-    fireEvent.click(await screen.findByTitle('settings.dependencies.installSettings.title'))
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
     fireEvent.click(screen.getAllByText('settings.dependencies.installSettings.presetLabels.default')[0])
 
     await waitFor(() =>
@@ -747,13 +771,13 @@ describe('EnvironmentDependencies', () => {
 
   it('masks the token again when the settings dialog is reopened', async () => {
     render(<EnvironmentDependencies />)
-    fireEvent.click(await screen.findByTitle('settings.dependencies.installSettings.title'))
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
     const token = screen.getByPlaceholderText('settings.dependencies.installSettings.githubToken.placeholder')
     fireEvent.click(screen.getByLabelText('settings.dependencies.installSettings.githubToken.show'))
     expect(token).toHaveAttribute('type', 'text')
 
     fireEvent.click(screen.getByTestId('dialog-close'))
-    fireEvent.click(screen.getByTitle('settings.dependencies.installSettings.title'))
+    fireEvent.click(screen.getByLabelText('settings.dependencies.installSettings.title'))
     expect(
       screen.getByPlaceholderText('settings.dependencies.installSettings.githubToken.placeholder')
     ).toHaveAttribute('type', 'password')
@@ -815,7 +839,7 @@ describe('EnvironmentDependencies', () => {
     render(<EnvironmentDependencies />)
     const card = (await screen.findByText('node')).closest('[role="listitem"]') as HTMLElement
 
-    expect(within(card).getByTitle('settings.dependencies.update')).toBeInTheDocument()
+    expect(within(card).getByLabelText('settings.dependencies.update')).toBeInTheDocument()
     fireEvent.click(within(card).getByLabelText('settings.dependencies.remove'))
     expect(screen.getByRole('alertdialog')).toHaveTextContent('settings.dependencies.removeRuntimeConfirmMessage')
   })
@@ -842,7 +866,7 @@ describe('EnvironmentDependencies', () => {
 
     expect(card).toHaveTextContent('settings.dependencies.source.system')
     expect(within(card).getByLabelText('settings.dependencies.remove')).toBeInTheDocument()
-    expect(within(card).queryByTitle('settings.dependencies.update')).not.toBeInTheDocument()
+    expect(within(card).queryByLabelText('settings.dependencies.update')).not.toBeInTheDocument()
     expect(within(card).queryByText('settings.mcp.install')).not.toBeInTheDocument()
   })
 
@@ -935,7 +959,7 @@ describe('EnvironmentDependencies', () => {
     await waitFor(() => expect(ipcMocks.latestVersions).toHaveBeenCalledWith(false))
     expect(card).toHaveTextContent('vnightly')
     expect(within(card).queryByText('v2.0.0')).not.toBeInTheDocument()
-    expect(within(card).getByTitle('settings.dependencies.update')).toBeInTheDocument()
+    expect(within(card).getByLabelText('settings.dependencies.update')).toBeInTheDocument()
   })
 
   it('does not show an update when the latest version equals the installed version', async () => {
@@ -947,7 +971,7 @@ describe('EnvironmentDependencies', () => {
 
     await waitFor(() => expect(ipcMocks.latestVersions).toHaveBeenCalledWith(false))
     expect(within(card).getAllByText('v1.0.0')).toHaveLength(1)
-    expect(within(card).getByTitle('settings.dependencies.update')).toBeInTheDocument()
+    expect(within(card).getByLabelText('settings.dependencies.update')).toBeInTheDocument()
   })
 
   it('does not show an update for a non-semver latest version', async () => {
@@ -958,7 +982,7 @@ describe('EnvironmentDependencies', () => {
 
     await waitFor(() => expect(ipcMocks.latestVersions).toHaveBeenCalledWith(false))
     expect(within(card).queryByText('vnightly')).not.toBeInTheDocument()
-    expect(within(card).getByTitle('settings.dependencies.update')).toBeInTheDocument()
+    expect(within(card).getByLabelText('settings.dependencies.update')).toBeInTheDocument()
   })
 
   it('clears latest versions when availability changes', async () => {
@@ -1106,7 +1130,8 @@ describe('EnvironmentDependencies', () => {
 
     afterEach(() => vi.restoreAllMocks())
 
-    it('U1 renders both card types and operations before sizes settle, then adds actual formatted bytes', async () => {
+    it('U1 keeps both tool rows usable while loading sizes and shows formatted bytes in their help', async () => {
+      const user = userEvent.setup()
       const sizes = deferred<BinaryToolInstalledSizes>()
       ipcMocks.installedSizes.mockReturnValueOnce(sizes.promise)
       setSnapshots({
@@ -1119,14 +1144,24 @@ describe('EnvironmentDependencies', () => {
       await waitFor(() => expect(ipcMocks.installedSizes).toHaveBeenCalledOnce())
       const cards = screen.getAllByRole('listitem')
       expect(cards.some((card) => within(card).queryByText('custom'))).toBe(true)
-      expect(screen.getAllByTitle('settings.dependencies.update')).toHaveLength(2)
+      expect(screen.getAllByLabelText('settings.dependencies.update')).toHaveLength(2)
       expect(screen.queryByText(sizeText)).not.toBeInTheDocument()
       expect(ipcMocks.installedSizes.mock.calls[0][0]).toContain('custom')
       expect(ipcMocks.installedSizes.mock.calls[0][0]).not.toContain('codex')
       expect(ipcMocks.installedSizes.mock.calls[0][0]).not.toContain('node')
       await act(async () => sizes.resolve({ uv: 1_048_576, custom: 2_097_152 }))
-      expect(screen.getByText('1.0 MB')).toBeInTheDocument()
-      expect(screen.getByText('2.0 MB')).toBeInTheDocument()
+      expect(screen.queryByText(sizeText)).not.toBeInTheDocument()
+
+      const presetHelp = screen.getByRole('img', { name: 'settings.dependencies.tools.uv' })
+      await user.hover(presetHelp)
+      const tooltip = await screen.findByRole('tooltip')
+      expect(tooltip).toHaveTextContent('settings.dependencies.tools.uv')
+      expect(tooltip).toHaveTextContent('1.0 MB')
+      await user.keyboard('{Escape}')
+      await user.unhover(presetHelp)
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+      await user.hover(screen.getByRole('img', { name: 'files.size 2.0 MB' }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('2.0 MB')
     })
 
     it.each(['null', 'missing', 'reject'])(
@@ -1143,20 +1178,23 @@ describe('EnvironmentDependencies', () => {
         expect(screen.queryByText(/Unknown|^N\/A$|^—$|size failed/)).not.toBeInTheDocument()
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
         expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-        expect(screen.getAllByTitle('settings.dependencies.update')).toHaveLength(2)
+        expect(screen.getAllByLabelText('settings.dependencies.update')).toHaveLength(2)
         expect(toastMock.error).not.toHaveBeenCalled()
         expect(error).not.toHaveBeenCalled()
       }
     )
 
     it('U2 distinguishes actual zero bytes from missing data', async () => {
+      const user = userEvent.setup()
       setSnapshots({ uv: miseSnapshot('uv', 'uv', '1.0.0', false) })
       ipcMocks.installedSizes.mockResolvedValueOnce({ uv: 0 })
       render(<EnvironmentDependencies />)
-      expect(await screen.findByText('0 B')).toBeInTheDocument()
+      await user.hover(screen.getByRole('img', { name: 'settings.dependencies.tools.uv' }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('0 B')
     })
 
     it('U3 invalidates immediately on events, while snapshots wait, and ignores an old rejection after new success', async () => {
+      const user = userEvent.setup()
       setSnapshots({ uv: miseSnapshot('uv', 'uv', '1.0.0', false) })
       const first = deferred<BinaryToolInstalledSizes>()
       const second = deferred<BinaryToolInstalledSizes>()
@@ -1174,9 +1212,10 @@ describe('EnvironmentDependencies', () => {
       await act(async () => nextSnapshots.resolve({ uv: miseSnapshot('uv', 'uv', '2.0.0', false) }))
       await waitFor(() => expect(ipcMocks.installedSizes).toHaveBeenCalledTimes(2))
       act(() => ipcEventHandlers.get('binary.availability_changed')?.(undefined))
-      expect(await screen.findByText('2.0 MB')).toBeInTheDocument()
+      await user.hover(screen.getByRole('img', { name: 'settings.dependencies.tools.uv' }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('2.0 MB')
       await act(async () => second.reject(new Error('late size failure')))
-      expect(screen.getByText('2.0 MB')).toBeInTheDocument()
+      expect(screen.getByRole('tooltip')).toHaveTextContent('2.0 MB')
       expect(toastMock.error).not.toHaveBeenCalled()
     })
 

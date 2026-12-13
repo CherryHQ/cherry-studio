@@ -77,6 +77,7 @@ export default defineCreator({
   fetchModels: openaiCompatible('openai', 'OPENAI_API_KEY'),
   modelsDevProviders: ['openai'],
   reasoningFamilies: [
+    { pattern: '^gpt-6[.-]3-astra(?:$|-)', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { pattern: '^gpt-6[.-]2-(?:astra|sol)(?:$|-)', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { pattern: '^gpt-6[.-]1-sol(?:$|-)', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { pattern: '^gpt-6-astra', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -185,6 +186,47 @@ export default defineCreator({
       },
       reasoning: {
         controls: [{ kind: 'effort', values: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' }]
+      }
+    },
+    {
+      id: 'gpt-6.3-astra',
+      name: 'GPT-6.3 Astra',
+      family: 'gpt',
+      capabilities: ['reasoning', 'function-call', 'image-recognition', 'structured-output', 'file-search'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      endpointTypes: ['openai-responses'],
+      contextWindow: 1050000,
+      maxInputTokens: 922000,
+      maxOutputTokens: 128000,
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 8 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.4 },
+        // Standard rates use 30-minute cache writes. Above 272K input tokens the entire request uses long-context rates.
+        cacheWrite: { currency: 'USD', perMillionTokens: 10 },
+        output: { currency: 'USD', perMillionTokens: 40 },
+        inputTokenTiers: [
+          {
+            minInputTokens: 272001,
+            input: { currency: 'USD', perMillionTokens: 16 },
+            cacheRead: { currency: 'USD', perMillionTokens: 0.8 },
+            cacheWrite: { currency: 'USD', perMillionTokens: 20 },
+            output: { currency: 'USD', perMillionTokens: 60 }
+          }
+        ]
+      },
+      parameterSupport: {
+        temperature: { supported: false },
+        topP: { supported: false },
+        topK: { supported: false },
+        frequencyPenalty: false,
+        presencePenalty: false,
+        maxTokens: true,
+        stopSequences: false,
+        systemMessage: true
+      },
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' }]
       }
     },
     {

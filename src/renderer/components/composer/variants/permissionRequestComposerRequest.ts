@@ -1,5 +1,10 @@
 import { isToolUIPart } from 'ai'
 
+import {
+  getCanonicalToolDisplayTitle,
+  type CanonicalToolCall,
+  type ToolApprovalOption
+} from '@cherrystudio/agent-runtime/tools'
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { getPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import {
@@ -18,6 +23,8 @@ export type PermissionRequestComposerRequest = {
   approvalId: string
   title: string
   toolResponse: ToolResponseLike
+  canonicalTool?: CanonicalToolCall
+  approvalOptions?: ToolApprovalOption[]
   match: MessageToolApprovalMatch
   commandPolicy?: CommandApprovalDetails
   source?: { toolCallId: string; title?: string; isBackgrounded?: boolean }
@@ -93,7 +100,14 @@ function getCommandPolicy(part: PermissionToolPart): CommandApprovalDetails | un
         typeof rule.ruleId === 'string' &&
         typeof rule.reasonCode === 'string' &&
         typeof rule.evidence === 'string'
-          ? [{ ruleId: rule.ruleId, reasonCode: rule.reasonCode, evidence: rule.evidence }]
+          ? [
+              {
+                ruleId: rule.ruleId,
+                reasonCode: rule.reasonCode,
+                evidence: rule.evidence,
+                ...(typeof rule.label === 'string' ? { label: rule.label } : {})
+              }
+            ]
           : []
       )
     }
@@ -137,22 +151,35 @@ export function findNextPendingPermissionRequest(
     for (const part of parts) {
       if (!isPendingApprovalPart(part)) continue
 
-      const toolPart = part as PermissionToolPart
+      const toolPart = part as PermissionToolPart & { callProviderMetadata?: unknown }
       const toolName = getToolName(toolPart)
       const approvalId = toolPart.approval?.id
-      if (toolName === AgentToolsType.AskUserQuestion || !approvalId) continue
+      const cherryMeta =
+        toolPart.callProviderMetadata &&
+        typeof toolPart.callProviderMetadata === 'object' &&
+        'cherry' in toolPart.callProviderMetadata
+          ? (toolPart.callProviderMetadata as { cherry?: { approval?: { options?: unknown[] } } }).cherry
+          : undefined
+      const hasExplicitPermissionOptions =
+        Array.isArray(cherryMeta?.approval?.options) && cherryMeta.approval.options.length > 0
+      if (!approvalId || (toolName === AgentToolsType.AskUserQuestion && !hasExplicitPermissionOptions)) continue
       const toolResponse = buildToolResponseFromPart(part)
       if (!toolResponse) continue
 
       const parentToolCallId = getPartParentToolCallId(part)
+      const canonicalTitle = toolResponse.canonicalTool
+        ? getCanonicalToolDisplayTitle(toolResponse.canonicalTool)
+        : undefined
       return {
         ...(parentToolCallId && { source: permissionSource(sourcePartsByMessageId, parentToolCallId) }),
         commandPolicy: getCommandPolicy(toolPart),
         messageId,
         toolCallId: toolPart.toolCallId,
         approvalId,
-        title: getPermissionTitle(toolPart, getToolDisplayName(toolResponse)),
+        title: canonicalTitle ?? getPermissionTitle(toolPart, getToolDisplayName(toolResponse)),
         toolResponse,
+        ...(toolResponse.canonicalTool && { canonicalTool: toolResponse.canonicalTool }),
+        ...(toolResponse.approvalPrompt?.options && { approvalOptions: toolResponse.approvalPrompt.options }),
         match: {
           part,
           state: toolPart.state ?? '',

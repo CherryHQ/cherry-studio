@@ -6,6 +6,20 @@
 
 - Include a package-local MIT license file and correct the README license link.
 
+## 2.6.4
+
+### Patch Changes
+
+- Updated dependencies [[`f2f3188`](https://github.com/CherryHQ/cherry-studio/commit/f2f3188b0227311fa7d748f89d2bd05501ee7de6)]:
+  - @cherrystudio/ai-sdk-provider@0.1.15
+
+## 2.6.3
+
+### Patch Changes
+
+- Updated dependencies [[`7b8ddea`](https://github.com/CherryHQ/cherry-studio/commit/7b8ddea46be0ae4a2ab5a7b2f6e2731e1fe18b9f)]:
+  - @cherrystudio/ai-sdk-provider@0.1.14
+
 ## 2.6.2
 
 ### Patch Changes

@@ -23,12 +23,16 @@ import { jsonSchema, Output, tool } from 'ai'
 
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
-import type { Provider } from '@shared/data/types/provider'
+import type { AnthropicCacheTtl, Provider } from '@shared/data/types/provider'
 import { isGemini3ModelId } from '@shared/utils/model'
 
 import type { ReasoningCacheReaders } from '../../reasoningCache'
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { mapAnthropicThinkingToProviderOptions } from './providerOptionsMapper'
+
+export interface AnthropicConverterOptions extends ReasoningCacheReaders {
+  cacheControlTtl?: AnthropicCacheTtl
+}
 
 const RESPONSES_TOOL_NAME_PATTERN = /^[A-Za-z0-9_-]+$/
 const RESPONSES_TOOL_NAME_MAX_LENGTH = 64
@@ -81,7 +85,7 @@ function imageBlockToFilePart(source: ImageBlockParam['source']): FileUIPart | u
   return undefined
 }
 
-function documentBlockToFilePart(block: DocumentBlockParam): FileUIPart {
+function documentBlockToFilePart(block: DocumentBlockParam, cacheControlTtl?: AnthropicCacheTtl): FileUIPart {
   const source = block.source
   let mediaType: string
   let url: string
@@ -109,7 +113,7 @@ function documentBlockToFilePart(block: DocumentBlockParam): FileUIPart {
     url,
     providerMetadata: {
       anthropic: {
-        ...cacheProviderOptions(block)?.anthropic,
+        ...cacheProviderOptions(block, cacheControlTtl)?.anthropic,
         ...(block.title != null && { title: block.title }),
         ...(block.context != null && { context: block.context })
       }
@@ -125,8 +129,17 @@ interface ToolResultConversion {
   providerMetadata?: ProviderOptions
 }
 
-function cacheProviderOptions(block: { cache_control?: AnthropicTool['cache_control'] }): ProviderOptions | undefined {
-  return block.cache_control ? { anthropic: { cacheControl: { ...block.cache_control } } } : undefined
+function cacheProviderOptions(
+  block: { cache_control?: AnthropicTool['cache_control'] },
+  cacheControlTtl?: AnthropicCacheTtl
+): ProviderOptions | undefined {
+  if (!block.cache_control) return undefined
+  const cacheControl = { ...block.cache_control }
+  if (cacheControl.type === 'ephemeral' && cacheControlTtl !== undefined) {
+    if (cacheControlTtl === '1h') cacheControl.ttl = '1h'
+    else delete cacheControl.ttl
+  }
+  return { anthropic: { cacheControl } }
 }
 
 function toolResultImageAnchor(toolCallId: string, index: number): string {
@@ -146,7 +159,8 @@ function toolResultImageAnchor(toolCallId: string, index: number): string {
 function toolResultToOutput(
   toolCallId: string,
   content: NonNullable<ToolResultBlockParam['content']>,
-  toProviderToolName: (name: string) => string
+  toProviderToolName: (name: string) => string,
+  cacheControlTtl?: AnthropicCacheTtl
 ): ToolResultConversion {
   if (typeof content === 'string') return { output: content, relocatedParts: [] }
   const lines: string[] = []
@@ -158,7 +172,8 @@ function toolResultToOutput(
     } else if (block.type === 'tool_reference') {
       lines.push(`Tool available: ${toProviderToolName(block.tool_name)}`)
     } else if (block.type === 'image' || block.type === 'document') {
-      const file = block.type === 'document' ? documentBlockToFilePart(block) : imageBlockToFilePart(block.source)
+      const file =
+        block.type === 'document' ? documentBlockToFilePart(block, cacheControlTtl) : imageBlockToFilePart(block.source)
       if (file) {
         const anchor =
           block.type === 'image'
@@ -173,7 +188,10 @@ function toolResultToOutput(
 }
 
 /** Anthropic text content (`string` or content blocks) flattened to one string. */
-function systemMessages(content: MessageCreateParams['system'] | MessageParam['content']): CherryUIMessage[] {
+function systemMessages(
+  content: MessageCreateParams['system'] | MessageParam['content'],
+  cacheControlTtl?: AnthropicCacheTtl
+): CherryUIMessage[] {
   const blocks = typeof content === 'string' ? [{ type: 'text' as const, text: content }] : (content ?? [])
   return blocks.flatMap((block) =>
     block.type === 'text' && block.text
@@ -181,7 +199,13 @@ function systemMessages(content: MessageCreateParams['system'] | MessageParam['c
           {
             id: nextUIMessageId(),
             role: 'system' as const,
-            parts: [{ type: 'text' as const, text: block.text, providerMetadata: cacheProviderOptions(block) }]
+            parts: [
+              {
+                type: 'text' as const,
+                text: block.text,
+                providerMetadata: cacheProviderOptions(block, cacheControlTtl)
+              }
+            ]
           }
         ]
       : []
@@ -204,7 +228,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
   private readonly providerToolNames = new Map<string, string>()
   private readonly clientToolNames = new Map<string, string>()
 
-  constructor(private readonly caches: ReasoningCacheReaders = {}) {}
+  constructor(private readonly options: AnthropicConverterOptions = {}) {}
 
   /**
    * Convert Anthropic MessageCreateParams to AI SDK `CherryUIMessage[]`.
@@ -228,7 +252,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
     const inputMessages: AgentInputMessage[] = params.messages
 
     // System message
-    messages.push(...systemMessages(params.system))
+    messages.push(...systemMessages(params.system, this.options.cacheControlTtl))
 
     // tool_use id → result conversion.
     const toolResults = new Map<string, ToolResultConversion>()
@@ -237,9 +261,14 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
       for (const block of msg.content) {
         if (block.type === 'tool_result') {
           toolResults.set(block.tool_use_id, {
-            ...toolResultToOutput(block.tool_use_id, block.content ?? '', (name) => this.toProviderToolName(name)),
+            ...toolResultToOutput(
+              block.tool_use_id,
+              block.content ?? '',
+              (name) => this.toProviderToolName(name),
+              this.options.cacheControlTtl
+            ),
             isError: block.is_error === true,
-            providerMetadata: cacheProviderOptions(block) ?? {}
+            providerMetadata: cacheProviderOptions(block, this.options.cacheControlTtl) ?? {}
           })
         }
       }
@@ -247,7 +276,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
 
     for (const msg of inputMessages) {
       if (msg.role === 'system') {
-        messages.push(...systemMessages(msg.content))
+        messages.push(...systemMessages(msg.content, this.options.cacheControlTtl))
         continue
       }
       const role = msg.role === 'user' ? 'user' : 'assistant'
@@ -263,12 +292,14 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
       const parts: CherryUIMessage['parts'] = []
 
       for (const block of msg.content) {
-        const replay = role === 'assistant' ? this.caches.getReplayMetadata?.(block) : undefined
+        const replay = role === 'assistant' ? this.options.getReplayMetadata?.(block) : undefined
         if (block.type === 'text') {
           const part: TextUIPart = {
             type: 'text',
             text: block.text,
-            providerMetadata: replay ? { ...cacheProviderOptions(block), ...replay } : cacheProviderOptions(block)
+            providerMetadata: replay
+              ? { ...cacheProviderOptions(block, this.options.cacheControlTtl), ...replay }
+              : cacheProviderOptions(block, this.options.cacheControlTtl)
           }
           parts.push(part)
         } else if (block.type === 'thinking') {
@@ -292,14 +323,14 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
         } else if (block.type === 'image') {
           const part = imageBlockToFilePart(block.source)
           if (part) {
-            parts.push({ ...part, providerMetadata: cacheProviderOptions(block) })
+            parts.push({ ...part, providerMetadata: cacheProviderOptions(block, this.options.cacheControlTtl) })
           }
         } else if (block.type === 'document') {
-          parts.push(documentBlockToFilePart(block))
+          parts.push(documentBlockToFilePart(block, this.options.cacheControlTtl))
         } else if (block.type === 'tool_use') {
           const toolName = this.toProviderToolName(block.name)
           const callProviderMetadata = {
-            ...cacheProviderOptions(block),
+            ...cacheProviderOptions(block, this.options.cacheControlTtl),
             ...(replay === null
               ? { cherry: { omitGeminiThoughtSignature: true } }
               : (replay ?? this.buildToolCallProviderOptions(params.model, block.id)))
@@ -357,12 +388,12 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
     if (model && isGemini3ModelId(toApiModelId(model))) {
       // Gemini 3 rejects a replayed functionCall whose signature is missing; the
       // Anthropic wire format has nowhere to carry it, so restore it from the cache.
-      const thoughtSignature = this.caches.googleReasoningCache?.get(`google-${toolCallId}`)
+      const thoughtSignature = this.options.googleReasoningCache?.get(`google-${toolCallId}`)
       if (typeof thoughtSignature === 'string') {
         options.google = { thoughtSignature }
       }
     }
-    const reasoningDetails = this.caches.openRouterReasoningCache?.get(`openrouter-${toolCallId}`)
+    const reasoningDetails = this.options.openRouterReasoningCache?.get(`openrouter-${toolCallId}`)
     if (reasoningDetails) {
       options.openrouter = { reasoning_details: reasoningDetails }
     }
@@ -389,7 +420,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
       const aiTool = tool({
         description: sanitizeDescription(toolDef.description || ''),
         inputSchema: jsonSchema(schema),
-        providerOptions: cacheProviderOptions(toolDef),
+        providerOptions: cacheProviderOptions(toolDef, this.options.cacheControlTtl),
         // Only Responses needs an explicit opt-out; omit elsewhere because CherryIN/Bedrock rejects unknown tool fields (#23378).
         ...(typeof toolDef.strict === 'boolean'
           ? { strict: toolDef.strict }
@@ -507,7 +538,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
       ...reasoning,
       anthropic: {
         ...reasoning?.anthropic,
-        ...(params.cache_control ? { cacheControl: { ...params.cache_control } } : {}),
+        ...cacheProviderOptions(params, this.options.cacheControlTtl)?.anthropic,
         ...(choice && 'disable_parallel_tool_use' in choice && choice.disable_parallel_tool_use !== undefined
           ? { disableParallelToolUse: choice.disable_parallel_tool_use }
           : {})

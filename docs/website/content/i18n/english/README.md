@@ -62,7 +62,7 @@ Start with common issues and troubleshooting.
 
 ## About
 
-[Business cooperation](contact-us/questions.md) · [Privacy policy](about/privacypolicy.md) · [Open source license](contact-us/questions/license.md)
+[Business cooperation](contact-us/questions.md)
 
 ***
 

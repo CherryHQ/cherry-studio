@@ -98,4 +98,12 @@ describe('isFeedbackSubmissionCommand', () => {
   ])('allows non-submission command: %s', async (command) => {
     await expect(isFeedbackSubmissionCommand(command, 'bash')).resolves.toBe(false)
   })
+
+  it('handles Object.prototype command and argument tokens without crashing or bypassing chained guards', async () => {
+    await expect(isFeedbackSubmissionCommand('rg toString src', 'bash')).resolves.toBe(false)
+    await expect(isFeedbackSubmissionCommand('constructor "$ARG" foo', 'bash')).resolves.toBe(false)
+    await expect(isFeedbackSubmissionCommand('echo toString && gh issue create --title Bug', 'bash')).resolves.toBe(
+      true
+    )
+  })
 })

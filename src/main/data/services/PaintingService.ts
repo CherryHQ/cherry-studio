@@ -499,7 +499,7 @@ class PaintingService {
  * matches the same defensive pattern the `PaintingMigrator` uses on backfill.
  *
  * The dropped ids are logged so the gap is visible in dev consoles until
- * the renderer cuts over to `window.api.file.createInternalEntry`. After
+ * the renderer cuts over to the `file.create_internal_entry` route. After
  * that cutover all ids should resolve and the filter becomes a no-op.
  */
 function buildPaintingRefRowsFiltered(

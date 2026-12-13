@@ -12,6 +12,7 @@ import {
   createSessionWorkdirLabelMap,
   deriveSessionListView,
   getPrimarySessionWorkdir,
+  getSessionCustomGroupId,
   moveSessionWorkdirGroupAfterDrop,
   normalizeSessionDropPayload,
   normalizeSessionWorkdirPath,
@@ -477,5 +478,153 @@ describe('deriveSessionListView', () => {
     )
 
     expect(view.items.map((item) => item.id)).toEqual(['a3', 'a2'])
+  })
+
+  it('orders Pinned > Custom > Regular across time, agent, and workdir without double-prefixing', () => {
+    const customGroups = [
+      { id: 'cg-1', name: 'Priority' },
+      { id: 'cg-2', name: 'Later' }
+    ]
+    const workspace = makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A' })
+    const customItems = [
+      {
+        id: 'reg',
+        agentId: 'agent-a',
+        workspaceId: workspace.id,
+        workspace,
+        orderKey: 'a0',
+        lastActivityAt: '2026-01-07T11:30:00Z'
+      },
+      {
+        id: 'cg2',
+        agentId: 'agent-a',
+        groupId: 'cg-2',
+        workspaceId: workspace.id,
+        workspace,
+        orderKey: 'a0',
+        lastActivityAt: '2026-01-06T10:00:00Z'
+      },
+      {
+        id: 'cg1-b',
+        agentId: 'agent-a',
+        groupId: 'cg-1',
+        workspaceId: workspace.id,
+        workspace,
+        orderKey: 'b0',
+        lastActivityAt: '2026-01-07T11:00:00Z'
+      },
+      {
+        id: 'cg1-a',
+        agentId: 'agent-a',
+        groupId: 'cg-1',
+        workspaceId: workspace.id,
+        workspace,
+        orderKey: 'a0',
+        lastActivityAt: '2026-01-01T10:00:00Z'
+      },
+      {
+        id: 'pin',
+        agentId: 'agent-a',
+        groupId: 'cg-2',
+        pinned: true,
+        workspaceId: workspace.id,
+        workspace,
+        orderKey: 'z0',
+        lastActivityAt: '2026-01-01T08:00:00Z'
+      }
+    ] as SessionListItem[]
+
+    for (const mode of ['time', 'agent', 'workdir'] as const) {
+      const view = deriveSessionListView(customItems, {
+        ...options,
+        customGroups,
+        mode,
+        sort: { by: 'lastActivityAt', direction: 'desc' },
+        workspaces: [workspace]
+      })
+      expect(view.items.map((item) => item.id)).toEqual(['pin', 'cg1-a', 'cg1-b', 'cg2', 'reg'])
+      expect(view.groupBy(view.items[0])?.id).toBe(SESSION_PINNED_GROUP_ID)
+      expect(view.groupBy(view.items[1])?.id).toBe('session:custom:cg-1')
+      expect(view.groupBy(view.items[3])?.id).toBe('session:custom:cg-2')
+      expect(view.groupBy(view.items[4])?.id).toBe(
+        mode === 'time' ? 'session:time:today' : mode === 'agent' ? 'session:agent:agent-a' : 'session:workspace:ws-a'
+      )
+    }
+  })
+
+  it('enforces custom and pinned drop rules and applies optimistic targetCustomGroupId moves', () => {
+    const cg1 = getSessionCustomGroupId('cg-1')
+    const cg2 = getSessionCustomGroupId('cg-2')
+
+    expect(
+      canDropSessionItemInDisplayGroup({
+        mode: 'time',
+        sourceGroupId: SESSION_PINNED_GROUP_ID,
+        targetGroupId: SESSION_PINNED_GROUP_ID
+      })
+    ).toBe(true)
+    expect(
+      canDropSessionItemInDisplayGroup({ mode: 'time', sourceGroupId: SESSION_PINNED_GROUP_ID, targetGroupId: cg1 })
+    ).toBe(false)
+    expect(
+      canDropSessionItemInDisplayGroup({ mode: 'time', sourceGroupId: cg1, targetGroupId: SESSION_PINNED_GROUP_ID })
+    ).toBe(false)
+    expect(canDropSessionItemInDisplayGroup({ mode: 'time', sourceGroupId: cg1, targetGroupId: cg2 })).toBe(true)
+    expect(
+      canDropSessionItemInDisplayGroup({ mode: 'time', sourceGroupId: 'session:time:today', targetGroupId: cg1 })
+    ).toBe(true)
+    expect(
+      canDropSessionItemInDisplayGroup({ mode: 'time', sourceGroupId: cg1, targetGroupId: 'session:time:today' })
+    ).toBe(true)
+
+    const customGroups = [
+      { id: 'cg-1', name: 'Priority' },
+      { id: 'cg-2', name: 'Later' }
+    ]
+    const moveItems = [
+      { ...items[0], id: 's1', groupId: 'cg-1', orderKey: 'a0' },
+      { ...items[0], id: 's2', groupId: 'cg-2', orderKey: 'a1' },
+      { ...items[0], id: 'reg', groupId: null, orderKey: 'a2' }
+    ] as SessionListItem[]
+
+    const movedToCustom = deriveSessionListView(
+      moveItems,
+      { ...options, customGroups, mode: 'time' },
+      {
+        targetCustomGroupId: 'cg-2',
+        payload: {
+          type: 'item',
+          activeId: 's1',
+          overId: cg2,
+          overType: 'group',
+          position: 'after',
+          sourceGroupId: cg1,
+          targetGroupId: cg2,
+          sourceIndex: 0,
+          targetIndex: 1
+        }
+      }
+    )
+    expect(movedToCustom.items.find((item) => item.id === 's1')?.groupId).toBe('cg-2')
+
+    const removedToRegular = deriveSessionListView(
+      moveItems,
+      { ...options, customGroups, mode: 'time' },
+      {
+        targetCustomGroupId: null,
+        payload: {
+          type: 'item',
+          activeId: 's1',
+          overId: 'reg',
+          overType: 'item',
+          position: 'before',
+          sourceGroupId: cg1,
+          targetGroupId: 'session:time:today',
+          sourceIndex: 0,
+          targetIndex: 2
+        }
+      }
+    )
+    expect(removedToRegular.items.find((item) => item.id === 's1')?.groupId).toBeNull()
   })
 })

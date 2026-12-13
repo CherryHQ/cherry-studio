@@ -1,5 +1,9 @@
 import { cacheService } from '@data/CacheService'
-import { isComposerClipboardTokenKind, isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
+import {
+  isComposerClipboardTokenKind,
+  isComposerInputTokenKind,
+  isComposerSkillCommandToken
+} from '@renderer/utils/composerTokenPolicy'
 import { parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { CacheAgentComposerDraft } from '@shared/data/cache/cacheValueTypes'
 import type { ConversationDraft } from '@shared/types/navigation'
@@ -61,7 +65,7 @@ export function getSkillFromCachedToken(token: ComposerSerializedToken): LocalSk
 }
 
 export function getCachedSkillTokens(tokens: readonly ComposerSerializedToken[]) {
-  return tokens.filter((token) => token.kind === 'skill')
+  return tokens.filter((token) => token.kind === 'skill' && !isComposerSkillCommandToken(token))
 }
 
 export function getAgentDraftTokens(tokens: readonly ComposerSerializedToken[]) {

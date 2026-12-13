@@ -1,5 +1,5 @@
-import { application } from '@application'
 import { isWebSearchError } from '@cherrystudio/web-search'
+import { webSearchService } from '@main/services/webSearch'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { webSearchErrorCodes } from '@shared/ipc/errors/webSearch'
 import type { webSearchRequestSchemas } from '@shared/ipc/schemas/webSearch'
@@ -17,11 +17,11 @@ import type { IpcHandlersFor } from '@shared/ipc/types'
  */
 export const webSearchHandlers: IpcHandlersFor<typeof webSearchRequestSchemas> = {
   'web_search.search_keywords': async (request) => {
-    await application.get('WebSearchService').searchKeywords(request, undefined, { fallback: false })
+    await webSearchService.searchKeywords(request, undefined, { fallback: false })
   },
   'web_search.fetch_urls': async (request) => {
     try {
-      await application.get('WebSearchService').fetchUrls(request, undefined, { fallback: false })
+      await webSearchService.fetchUrls(request, undefined, { fallback: false })
     } catch (error) {
       if (
         isWebSearchError(error) &&

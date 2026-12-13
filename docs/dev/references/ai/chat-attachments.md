@@ -159,8 +159,8 @@ the feature, keeping processor/handler internals in that domain. Both
 `extractDocumentText` and the OCR path are path-free and cache their result by
 content version (30 min), so the eager every-turn pass over history doesn't
 re-extract or re-OCR the same file. `extractDocumentText` reads bytes through
-`FileManager.read` (PDF via `pdf-parse`, office via
-`officeparser`/`word-extractor`, known text extensions via
+`FileManager.read` (PDF via `pdf-parse`, legacy binary Excel via SheetJS,
+other Office documents via `officeparser`/`word-extractor`, known text extensions via
 `decodeTextWithAutoEncoding`, and files with no extension or an unrecognized
 extension (`FILE_TYPE.OTHER`) via `decodeTextBufferIfText`) and dispatches on
 the `FileEntry` canonical `ext`. The conservative decoder returns `null` when
@@ -178,7 +178,7 @@ existing path.
 ## Capability resolution
 
 `resolveNativeFileSupport`
-(`src/main/ai/messages/nativeFileSupport.ts`) derives the
+(`src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts`) derives the
 "native" column from `(provider, model, resolved endpoint/runtime converter)`:
 image rides on the model capability (`isVision`, `@shared/utils/model`);
 audio/video require both the model capability and support from the selected AI

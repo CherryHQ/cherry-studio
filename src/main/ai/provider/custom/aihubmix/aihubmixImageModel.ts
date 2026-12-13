@@ -87,11 +87,16 @@ function toBlob(file: AihubmixImageFile): Blob {
 
 function isGoogleImageModel(modelId: string): boolean {
   const normalized = modelId.toLowerCase()
-  return normalized.startsWith('imagen-') || (normalized.startsWith('gemini-') && normalized.includes('image'))
+  return (
+    normalized.startsWith('imagen-') ||
+    (normalized.startsWith('gemini-') && normalized.includes('image')) ||
+    /^(?:gemini-)?nano-banana(?:-|$)/.test(normalized)
+  )
 }
 
 function isGoogleGeminiImageModel(modelId: string): boolean {
-  return modelId.toLowerCase().startsWith('gemini-')
+  const normalized = modelId.toLowerCase()
+  return normalized.startsWith('gemini-') || /^nano-banana(?:-|$)/.test(normalized)
 }
 
 function normalizePersonGeneration(value: unknown): string | undefined {
@@ -159,7 +164,19 @@ function wireNameAihubmixBag(
 function normalizeImageSize(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const normalized = value.toUpperCase()
-  return ['512', '1K', '2K', '4K'].includes(normalized) ? normalized : undefined
+  return ['512', '1K', '2K', '4K', '8K'].includes(normalized) ? normalized : undefined
+}
+
+function normalizeImageBackground(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const normalized = value.toUpperCase()
+  return normalized === 'TRANSPARENT' || normalized === 'OPAQUE' ? normalized : undefined
+}
+
+function normalizeImageTask(task: unknown, outputFormat: unknown): string | undefined {
+  const normalized = typeof task === 'string' ? task.toUpperCase() : undefined
+  if (normalized === 'UPSCALE' || normalized === 'SVG_LAYERING') return normalized
+  return typeof outputFormat === 'string' && outputFormat.toLowerCase() === 'svg' ? 'SVG_LAYERING' : undefined
 }
 
 function withAihubmixGoogleImageOptions(model: ImageModelV3, isGeminiImage: boolean): ImageModelV3 {
@@ -173,12 +190,23 @@ function withAihubmixGoogleImageOptions(model: ImageModelV3, isGeminiImage: bool
       const aihubmixOptions = (providerOptions.aihubmix ?? {}) as Record<string, unknown>
       const openaiOptions = (providerOptions.openai ?? {}) as Record<string, unknown>
       const existingGoogle = (providerOptions.google ?? {}) as Record<string, unknown>
-      const existingImageConfig = (existingGoogle.imageConfig ?? {}) as Record<string, unknown>
+      const rawImageConfig = (existingGoogle.imageConfig ?? {}) as Record<string, unknown>
+      const task = normalizeImageTask(
+        rawImageConfig.task ?? aihubmixOptions.task ?? openaiOptions.task,
+        aihubmixOptions.outputFormat ?? aihubmixOptions.output_format ?? openaiOptions.outputFormat
+      )
+      // UPSCALE works from the source image alone; an aspectRatio would conflict with it.
+      const isUpscale = task === 'UPSCALE'
+      const existingImageConfig = { ...rawImageConfig }
+      if (isUpscale) delete existingImageConfig.aspectRatio
 
-      const aspectRatio =
-        options.aspectRatio ??
-        normalizeAspectRatio(options.size) ??
-        normalizeAspectRatio(aihubmixOptions.aspectRatio ?? aihubmixOptions.aspect_ratio ?? openaiOptions.aspectRatio)
+      const aspectRatio = isUpscale
+        ? undefined
+        : (options.aspectRatio ??
+          normalizeAspectRatio(options.size) ??
+          normalizeAspectRatio(
+            aihubmixOptions.aspectRatio ?? aihubmixOptions.aspect_ratio ?? openaiOptions.aspectRatio
+          ))
       const personGeneration = normalizePersonGeneration(
         aihubmixOptions.personGeneration ?? aihubmixOptions.person_generation ?? openaiOptions.personGeneration
       )
@@ -188,6 +216,9 @@ function withAihubmixGoogleImageOptions(model: ImageModelV3, isGeminiImage: bool
           aihubmixOptions.image_size ??
           aihubmixOptions.resolution
       )
+      const background = normalizeImageBackground(
+        rawImageConfig.background ?? aihubmixOptions.background ?? openaiOptions.background
+      )
 
       const googleOptions: Record<string, unknown> = {
         ...(aspectRatio ? { aspectRatio } : {}),
@@ -195,17 +226,23 @@ function withAihubmixGoogleImageOptions(model: ImageModelV3, isGeminiImage: bool
         ...existingGoogle
       }
 
-      if (isGeminiImage && (aspectRatio || imageSize || Object.keys(existingImageConfig).length > 0)) {
+      if (
+        isGeminiImage &&
+        (aspectRatio || imageSize || background || task || Object.keys(existingImageConfig).length > 0)
+      ) {
         googleOptions.imageConfig = {
           ...existingImageConfig,
           ...(aspectRatio ? { aspectRatio } : {}),
-          ...(imageSize ? { imageSize } : {})
+          ...(imageSize ? { imageSize } : {}),
+          ...(background ? { background } : {}),
+          ...(task ? { task } : {})
         }
       }
 
       return model.doGenerate({
         ...options,
         ...(aspectRatio ? { aspectRatio, size: undefined } : {}),
+        ...(isUpscale ? { aspectRatio: undefined } : {}),
         providerOptions: {
           ...providerOptions,
           google: googleOptions as Record<string, JSONValue>

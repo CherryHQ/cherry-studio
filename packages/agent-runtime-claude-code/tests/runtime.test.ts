@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { rename, rm } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 
 import { startup } from '@anthropic-ai/claude-agent-sdk'
 import { expect, it } from 'vitest'
@@ -11,7 +12,16 @@ import { readArchive } from '../src/archive'
 import { confirmed, fixture, inputId, observe, spawnChild, textOf } from './nativeFixture'
 
 it('claims one prewarmed native process for commands, input and confirmed shutdown', async () => {
-  const test = await fixture()
+  const test = await fixture({ settingSources: ['project'] })
+  const skill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-review')
+  const customCommand = path.join(test.options.cwd, '.claude', 'commands')
+  await mkdir(skill, { recursive: true })
+  await mkdir(customCommand, { recursive: true })
+  await writeFile(
+    path.join(skill, 'SKILL.md'),
+    '---\nname: fixture-review\ndescription: Review the fixture\n---\nReview the example changes.\n'
+  )
+  await writeFile(path.join(customCommand, 'fixture-command.md'), 'Run the custom fixture command.\n')
   const sessionId = randomUUID()
   const warm = await startup({
     options: {
@@ -30,7 +40,30 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     const view = await observe(root)
     confirmed(root.claude.start({ query: warm, exited }))
     const commands = confirmed(await root.claude.supportedCommands())
-    expect(commands.some((command) => command.name === 'compact')).toBe(true)
+    expect(commands.find((command) => command.name === 'compact')).toMatchObject({ builtin: true })
+    expect(commands.find((command) => command.name === 'compact')?.skill).toBeUndefined()
+    expect(commands.find((command) => command.name === 'compact')?.submitAsMessage).toBeUndefined()
+    expect(commands.find((command) => command.name === 'fixture-review')).toMatchObject({ skill: true })
+    expect(commands.find((command) => command.name === 'fixture-command')).toMatchObject({ skill: true })
+    for (const builtinControl of ['clear', 'compact', 'context', 'usage']) {
+      const entry = commands.find((command) => command.name === builtinControl)
+      if (entry) {
+        expect(entry).toMatchObject({ builtin: true })
+        expect(entry.submitAsMessage).toBeUndefined()
+      }
+    }
+    for (const builtinPrompt of ['init', 'pr-comments', 'review', 'security-review', 'team-onboarding']) {
+      const entry = commands.find((command) => command.name === builtinPrompt)
+      if (entry) expect(entry).toMatchObject({ builtin: true, submitAsMessage: true })
+    }
+    const lateSkill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-late')
+    await mkdir(lateSkill)
+    await writeFile(
+      path.join(lateSkill, 'SKILL.md'),
+      '---\nname: fixture-late\ndescription: A skill installed after opening the session\n---\nUse the fixture.\n'
+    )
+    const refreshed = confirmed(await root.claude.supportedCommands(true))
+    expect(refreshed.find((command) => command.name === 'fixture-late')).toMatchObject({ skill: true })
     expect(root.thread.id).toBe(sessionId)
     const id = inputId()
     await root.input!.steer!.submit({ inputId: id, text: 'Use the warm process' })
@@ -44,6 +77,25 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
   } finally {
     warm.close()
+    await test.close()
+  }
+}, 30000)
+
+it('reports the settings the running CLI loaded, including a policy tier only its config directory holds', async () => {
+  const test = await fixture()
+  try {
+    const managed = { sandbox: { allowUnsandboxedCommands: false } }
+    await writeFile(path.join(test.configDir, 'remote-settings.json'), JSON.stringify(managed))
+    // The CLI reads its remote policy cache only for the first-party API; this test sends no model request.
+    const env = { ...test.options.env }
+    delete env.ANTHROPIC_BASE_URL
+    const root = confirmed(await test.runtime().create({ ...test.options, env }))
+    confirmed(root.claude.start())
+
+    const loaded = confirmed(await root.claude.settings())
+
+    expect(loaded.sources).toContainEqual({ source: 'policySettings', settings: managed })
+  } finally {
     await test.close()
   }
 }, 30000)
@@ -369,12 +421,20 @@ it('compacts without admitting a product input and retains the native summary', 
     const compact = await test.request()
     compact.reply.block({ type: 'text', text: '<summary>Retained decision.</summary>' })
     compact.reply.finish()
-    confirmed(await compacting)
+    expect(confirmed(await compacting)?.summary).toContain('Retained decision.')
     expect(view.snapshot.inputs.flatMap((input) => input.inputId ?? [])).toEqual([original])
     const archive = confirmed(await root.claude.archive())
     expect(JSON.stringify(archive.content)).toContain('Retained decision.')
     expect(textOf(view.snapshot)).toContain('Original decision')
+    expect(textOf(view.snapshot)).not.toContain('Retained decision.')
     expect(archive.retracted).toEqual([])
+    const continued = await root.input!.followUp!.submit({ inputId: inputId(), text: 'Continue after compaction' })
+    expect(continued.status).toBe('acknowledged')
+    const next = await test.request()
+    expect(JSON.stringify(next.body.messages)).toContain('Retained decision.')
+    next.reply.block({ type: 'text', text: 'Continued after compaction' })
+    next.reply.finish()
+    await expect.poll(() => textOf(view.snapshot)).toContain('Continued after compaction')
   } finally {
     await test.close()
   }
@@ -510,6 +570,9 @@ it('attributes background spawn and continuation until the parent has answered e
       if (task.type !== 'system' || task.subtype !== 'task_started') throw new Error('Missing child task')
       taskId = task.task_id
     }
+    expect(
+      controls().filter((event) => event.type === 'background-results' && event.result.status !== 'confirmed')
+    ).toEqual([])
   } finally {
     await test.close()
   }

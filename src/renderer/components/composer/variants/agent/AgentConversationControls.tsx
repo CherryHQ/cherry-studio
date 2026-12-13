@@ -7,7 +7,12 @@ import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvata
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
-import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
+import {
+  type ModelSelectorAlign,
+  type ModelSelectorFilter,
+  type ModelSelectorReasoningConfig
+} from '@renderer/components/ModelSelector'
+import { ModelSpeedControl, type ModelSpeedControlProps } from '@renderer/components/ModelSpeedControl'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
 import { type ResourceEditDialogTarget } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
@@ -31,6 +36,7 @@ import {
 } from '../shared/ComposerControlScaffolding'
 import { AgentLabel } from './AgentLabel'
 import { LocalAgentModelControl } from './LocalAgentModelControl'
+import type { LocalAgentThoughtControlConfig } from './LocalAgentThoughtControl'
 
 const ResourceEditDialogHost = React.lazy(() =>
   import('@renderer/components/resourceCatalog/dialogs/edit').then((module) => ({
@@ -40,6 +46,9 @@ const ResourceEditDialogHost = React.lazy(() =>
 
 export type AgentConversationWorkspace = Pick<AgentWorkspaceEntity, 'type'> &
   Partial<Pick<AgentWorkspaceEntity, 'id' | 'name' | 'path'>>
+
+const COMPOSER_COMPACT_MODEL_BUTTON_CLASS =
+  'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground'
 
 export interface AgentConversationControlsProps {
   agent?: AgentEntity
@@ -57,6 +66,7 @@ export interface AgentConversationControlsProps {
   shouldAutoSelectCreatedAgent: boolean
   side: 'top' | 'bottom'
   iconOnly?: boolean
+  showModelControl?: boolean
   agentTriggerMode: 'selector' | 'edit'
   canChangeModel: boolean
   onAgentChange: (agentId: string | null) => void | Promise<void>
@@ -206,54 +216,159 @@ function ModelControl({
   selectModelLabel,
   canChangeModel,
   side,
+  align = 'start',
+  compact = false,
   iconOnly = false,
   onModelSelect,
-  modelFilter
+  modelFilter,
+  reasoning,
+  speedControl
 }: Pick<
   AgentConversationControlsProps,
   'model' | 'selectModelLabel' | 'canChangeModel' | 'side' | 'iconOnly' | 'onModelSelect' | 'modelFilter'
->) {
-  const baseTriggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
+> & {
+  align?: ModelSelectorAlign
+  compact?: boolean
+  reasoning?: ModelSelectorReasoningConfig
+  speedControl?: Omit<ModelSpeedControlProps, 'side'>
+}) {
+  const baseTriggerClassName = compact
+    ? COMPOSER_COMPACT_MODEL_BUTTON_CLASS
+    : side === 'bottom'
+      ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS
+      : COMPOSER_SELECTOR_BUTTON_CLASS
   const triggerClassName = cn(
     baseTriggerClassName,
-    iconOnly && model ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS : side === 'bottom' && COMPOSER_TOP_BAR_SHRINK_CLASS
+    iconOnly && model
+      ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS
+      : !compact && side === 'bottom' && COMPOSER_TOP_BAR_SHRINK_CLASS
   )
-  const labelClassName = cn('max-w-52 truncate', iconOnly && model && COMPOSER_ICON_ONLY_LABEL_CLASS)
+  const labelClassName = cn(
+    compact ? 'max-w-40 truncate' : 'max-w-52 truncate',
+    iconOnly && model && COMPOSER_ICON_ONLY_LABEL_CLASS
+  )
   const loadedProviderName = useProviderDisplayName(model?.providerId)
   const providerName = model ? loadedProviderName || getProviderDisplayNameById(model.providerId) : undefined
   const modelLabel = model ? `${model.name} | ${providerName}` : selectModelLabel
+  const modelDisplayLabel = model ? (compact ? model.name : modelLabel) : selectModelLabel
+  const avatarSize = compact ? 16 : 20
   const trigger = (
     <Button variant="ghost" size="sm" className={triggerClassName} disabled={!canChangeModel}>
       {model ? (
-        <ModelAvatar model={model} size={20} className="shrink-0" />
+        <ModelAvatar model={model} size={avatarSize} className="shrink-0" />
       ) : (
-        <Sparkles size={20} aria-hidden className="text-muted-foreground" />
+        <Sparkles size={avatarSize} aria-hidden className="text-muted-foreground" />
       )}
       <span
         title={modelLabel}
         className={cn(
           'text-xs',
-          canChangeModel ? (model ? 'text-foreground' : 'text-muted-foreground') : undefined,
+          !compact && (canChangeModel ? (model ? 'text-foreground' : 'text-muted-foreground') : undefined),
           labelClassName
         )}>
-        {modelLabel}
+        {modelDisplayLabel}
       </span>
-      <ChevronDown size={14} aria-hidden className={cn('text-muted-foreground', iconOnly && model && 'hidden')} />
+      <ChevronDown
+        size={compact ? 13 : 14}
+        aria-hidden
+        className={cn('text-muted-foreground', iconOnly && model && 'hidden')}
+      />
     </Button>
   )
+
   return (
-    <ModelSelector
-      allowPresentationSwitch
-      multiple={false}
-      includeAgentOnlyModels
-      value={model}
-      onSelect={onModelSelect}
-      filter={modelFilter}
-      shortcut={canChangeModel ? 'chat.model.select' : undefined}
+    <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
+      <ModelSelector
+        allowPresentationSwitch
+        multiple={false}
+        includeAgentOnlyModels
+        value={model}
+        onSelect={onModelSelect}
+        filter={modelFilter}
+        reasoning={reasoning}
+        shortcut={canChangeModel ? 'chat.model.select' : undefined}
+        side={side}
+        align={align}
+        mountStrategy="lazy-keep"
+        trigger={trigger}
+      />
+      {speedControl && !iconOnly ? (
+        <ModelSpeedControl {...speedControl} side={side} align={align} compact={compact} />
+      ) : null}
+    </div>
+  )
+}
+
+export interface AgentModelControlProps extends Pick<
+  AgentConversationControlsProps,
+  | 'agent'
+  | 'model'
+  | 'localView'
+  | 'localSessionId'
+  | 'selectModelLabel'
+  | 'canChangeModel'
+  | 'side'
+  | 'iconOnly'
+  | 'onModelSelect'
+  | 'modelFilter'
+> {
+  align?: ModelSelectorAlign
+  compact?: boolean
+  reasoning?: ModelSelectorReasoningConfig
+  speedControl?: Omit<ModelSpeedControlProps, 'side'>
+  thoughtControl?: LocalAgentThoughtControlConfig
+}
+
+export function AgentModelControl({
+  agent,
+  model,
+  localView,
+  localSessionId,
+  selectModelLabel,
+  canChangeModel,
+  side,
+  align = 'start',
+  compact = false,
+  iconOnly = false,
+  onModelSelect,
+  modelFilter,
+  reasoning,
+  speedControl,
+  thoughtControl
+}: AgentModelControlProps) {
+  if (agent?.type === 'local') {
+    return (
+      <LocalAgentModelControl
+        key={agent.id}
+        agent={agent}
+        info={localView?.info}
+        connecting={localView?.connecting}
+        providerId={localView?.providerId}
+        presetId={localView?.presetId}
+        sessionId={localSessionId}
+        disabled={!canChangeModel}
+        side={side}
+        align={align}
+        compact={compact}
+        iconOnly={iconOnly}
+        thoughtControl={thoughtControl}
+      />
+    )
+  }
+
+  return (
+    <ModelControl
+      model={model}
+      selectModelLabel={selectModelLabel}
+      canChangeModel={canChangeModel}
       side={side}
-      align="start"
-      mountStrategy="lazy-keep"
-      trigger={trigger}
+      align={align}
+      compact={compact}
+      iconOnly={iconOnly}
+      onModelSelect={onModelSelect}
+      modelFilter={modelFilter}
+      reasoning={reasoning}
+      speedControl={speedControl}
     />
   )
 }
@@ -407,26 +522,11 @@ function WorkspaceControl({
   return <Tooltip content={workspaceWarning}>{selector}</Tooltip>
 }
 
-export function AgentConversationControls(props: AgentConversationControlsProps) {
+export function AgentConversationControls({ showModelControl = true, ...props }: AgentConversationControlsProps) {
   return (
     <>
       <AgentControl {...props} />
-      {props.agent?.type === 'local' ? (
-        <LocalAgentModelControl
-          key={props.agent.id}
-          agent={props.agent}
-          info={props.localView?.info}
-          connecting={props.localView?.connecting}
-          providerId={props.localView?.providerId}
-          presetId={props.localView?.presetId}
-          sessionId={props.localSessionId}
-          disabled={!props.canChangeModel}
-          side={props.side}
-          iconOnly={props.iconOnly}
-        />
-      ) : (
-        <ModelControl {...props} />
-      )}
+      {showModelControl ? <AgentModelControl {...props} /> : null}
       <WorkspaceControl {...props} />
     </>
   )

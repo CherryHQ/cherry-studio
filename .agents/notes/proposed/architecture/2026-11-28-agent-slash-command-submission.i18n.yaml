@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-11-28-agent-slash-command-submission.md
-2026-11-28-agent-slash-command-submission.md: fc1dafcf2e5229fa4cf33157eeb3aa43ed4d9cbc
-2026-11-28-agent-slash-command-submission.zh.md: df866036f87262a27f9986162356da552ab37c19
+2026-11-28-agent-slash-command-submission.md: a07af48996440faf719b4139eeb1907a369e7d1f
+2026-11-28-agent-slash-command-submission.zh.md: c7db2b1eef27db8cc7714d398508477b2e82751c

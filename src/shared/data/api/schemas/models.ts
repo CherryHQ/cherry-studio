@@ -14,6 +14,7 @@ import {
   type Model,
   MODEL_CAPABILITY,
   objectValues,
+  CustomParametersSchema,
   ParameterSupportDbSchema,
   ReasoningConfigSchema,
   RuntimeModelPricingSchema,
@@ -71,7 +72,8 @@ export const CreateModelSchema = z.strictObject({
     .strictObject({ defaultEffort: ReasoningConfigSchema.shape.defaultEffort.unwrap().nullable().optional() })
     .optional(),
   /** Pricing configuration */
-  pricing: RuntimeModelPricingSchema.optional()
+  pricing: RuntimeModelPricingSchema.optional(),
+  customParameters: CustomParametersSchema.optional()
 })
 export type CreateModelDto = z.infer<typeof CreateModelSchema>
 

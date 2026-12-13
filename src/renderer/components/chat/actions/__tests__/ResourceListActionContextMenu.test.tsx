@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ResourceListActionContextMenu } from '../ResourceListActionContextMenu'
 
@@ -32,6 +32,29 @@ vi.mock('../actionMenuItems', () => ({
 }))
 
 describe('ResourceListActionContextMenu', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function touchPointerDown(element: Element, init: { clientX?: number; clientY?: number } = {}) {
+    const event = new MouseEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      clientX: init.clientX ?? 12,
+      clientY: init.clientY ?? 24
+    })
+    Object.defineProperties(event, {
+      pointerId: { value: 1 },
+      pointerType: { value: 'touch' },
+      isPrimary: { value: true }
+    })
+    fireEvent(element, event)
+  }
+
   it('sets the active item on the right-click itself, independent of the presentation mode', () => {
     openContextMenu.mockClear()
     commandMenuMocks.props = []
@@ -46,5 +69,40 @@ describe('ResourceListActionContextMenu', () => {
     fireEvent.contextMenu(screen.getByText('Row'))
 
     expect(openContextMenu).toHaveBeenCalledWith('topic-7')
+  })
+
+  it('opens the same menu on touch long-press so the pin (favorite) entry is reachable', () => {
+    openContextMenu.mockClear()
+    commandMenuMocks.props = []
+
+    render(
+      <ResourceListActionContextMenu actions={[]} item={{ id: 'topic-7', name: 'Topic 7' }} onAction={vi.fn()}>
+        <button type="button">Row</button>
+      </ResourceListActionContextMenu>
+    )
+
+    touchPointerDown(screen.getByText('Row'))
+    expect(openContextMenu).not.toHaveBeenCalled()
+
+    void act(() => vi.advanceTimersByTime(500))
+
+    // The synthetic contextmenu bubbles through the wrapper, which marks the
+    // row active before CommandContextMenu resolves the pin action.
+    expect(openContextMenu).toHaveBeenCalledWith('topic-7')
+  })
+
+  it('does not mark the row active on a short touch tap', () => {
+    openContextMenu.mockClear()
+
+    render(
+      <ResourceListActionContextMenu actions={[]} item={{ id: 'topic-7', name: 'Topic 7' }} onAction={vi.fn()}>
+        <button type="button">Row</button>
+      </ResourceListActionContextMenu>
+    )
+
+    touchPointerDown(screen.getByText('Row'))
+    void act(() => vi.advanceTimersByTime(499))
+
+    expect(openContextMenu).not.toHaveBeenCalled()
   })
 })
