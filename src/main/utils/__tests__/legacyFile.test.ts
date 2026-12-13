@@ -1,16 +1,16 @@
 import * as fsPromises from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 import chardet from 'chardet'
 import iconv from 'iconv-lite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
+
 import { readTextFileWithAutoEncoding, resolveAndValidatePath, untildify } from '../legacyFile'
 
 // Mock dependencies
 vi.mock('node:fs/promises')
-vi.mock('node:os')
 vi.mock('node:path')
 vi.mock('uuid', () => ({
   v4: () => 'mock-uuid'
@@ -32,8 +32,7 @@ describe('file', () => {
     // Mock path.join
     vi.mocked(path.join).mockImplementation((...args) => args.join('/'))
 
-    // Mock os.homedir
-    vi.mocked(os.homedir).mockReturnValue('/mock/home')
+    vi.mocked(application.getPath).mockReturnValue('/mock/home')
   })
 
   afterEach(() => {

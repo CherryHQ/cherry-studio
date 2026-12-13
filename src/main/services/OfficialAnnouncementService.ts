@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { announcementPlainText } from '@shared/utils/announcementMarkdown'
 
 const logger = loggerService.withContext('OfficialAnnouncementService')
 const SCHEDULE_ID = 'official-announcement:poll'
@@ -160,7 +161,10 @@ export class OfficialAnnouncementService extends BaseService {
             category: 'official',
             kind: 'announcement',
             title: announcement.title,
-            message: Array.from(announcement.content.replace(/\s+/gu, ' ').trim()).slice(0, 240).join(''),
+            message:
+              Array.from(announcementPlainText(announcement.content).replace(/\s+/gu, ' ').trim())
+                .slice(0, 240)
+                .join('') || announcement.title,
             createdAt,
             target: { kind: 'announcement', content: announcement.content }
           })

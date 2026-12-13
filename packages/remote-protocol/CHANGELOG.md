@@ -6,6 +6,12 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.13.0
+
+### Minor Changes
+
+- [#26196](https://github.com/CherryHQ/cherry-studio/pull/26196) [`70201cf`](https://github.com/CherryHQ/cherry-studio/commit/70201cfe2febb611d3c5fa70017d10e2b24fb9c0) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Relay endpoint metadata and QR v4 while preserving direct invitations and endpoint capability version 1.
+
 ## 0.12.0
 
 ### Minor Changes

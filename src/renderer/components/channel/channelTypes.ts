@@ -115,6 +115,7 @@ export type ChannelUpdates = Partial<ChannelData> & { configPatch?: Record<strin
 export type ChannelFormProps = {
   channel: ChannelData
   onConfigChange: (updates: ChannelUpdates) => void
+  settingsLayout?: boolean
   /** Not saved yet (the create wizard): flows that need a saved channel, such as QR login, are left out. */
   draft?: boolean
   /** The owning Agent's mode, named in the inherit option. */
