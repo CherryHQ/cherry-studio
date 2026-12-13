@@ -15,10 +15,11 @@ import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinA
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
 import { CLAUDE_CODE_PROVIDER_ID } from '@shared/data/presets/claudeCode'
-import { createUniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 
 const ANTHROPIC_MODEL_ID = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
 const SUBSCRIPTION_MODEL_ID = createUniqueModelId(CLAUDE_CODE_PROVIDER_ID, 'claude-sonnet-4-5')
+const ANTHROPIC_HAIKU_MODEL_ID = createUniqueModelId('anthropic', 'claude-haiku-4-5')
 
 describe('CherryAgentRuntimeUpgradeSeeder', () => {
   const dbh = setupTestDatabase()
@@ -55,11 +56,11 @@ describe('CherryAgentRuntimeUpgradeSeeder', () => {
     dbh.db
       .insert(userModelTable)
       .values(
-        [ANTHROPIC_MODEL_ID, SUBSCRIPTION_MODEL_ID].map((id, index) => ({
+        [ANTHROPIC_MODEL_ID, SUBSCRIPTION_MODEL_ID, ANTHROPIC_HAIKU_MODEL_ID].map((id, index) => ({
           id,
-          providerId: id === ANTHROPIC_MODEL_ID ? 'anthropic' : CLAUDE_CODE_PROVIDER_ID,
-          modelId: 'claude-sonnet-4-5',
-          name: 'Claude Sonnet 4.5',
+          providerId: parseUniqueModelId(id).providerId,
+          modelId: parseUniqueModelId(id).modelId,
+          name: parseUniqueModelId(id).modelId,
           capabilities: [],
           supportsStreaming: true,
           orderKey: `a${index}`
@@ -112,6 +113,19 @@ describe('CherryAgentRuntimeUpgradeSeeder', () => {
     expect(typeOf(assistant.id)).toBe('pi-durable')
   })
 
+  it('moves an Agent whose plan and small models are its primary model', () => {
+    insertModels()
+    const assistant = insertAgent({
+      model: ANTHROPIC_MODEL_ID,
+      planModel: ANTHROPIC_MODEL_ID,
+      smallModel: ANTHROPIC_MODEL_ID
+    })
+
+    run()
+
+    expect(typeOf(assistant.id)).toBe('pi-durable')
+  })
+
   it('also moves a soft-deleted Cherry Assistant so a restore does not bring Claude Code back', () => {
     const assistant = insertAgent({ deletedAt: 1 })
 
@@ -143,7 +157,9 @@ describe('CherryAgentRuntimeUpgradeSeeder', () => {
     [
       'an empty per-Agent environment value, which Claude Code still sets',
       { configuration: { builtin_role: 'assistant', permission_mode: 'acceptEdits', env_vars: { MY_FLAG: '' } } }
-    ]
+    ],
+    ['a plan model', { model: ANTHROPIC_MODEL_ID, planModel: ANTHROPIC_HAIKU_MODEL_ID }],
+    ['a small model', { model: ANTHROPIC_MODEL_ID, smallModel: ANTHROPIC_HAIKU_MODEL_ID }]
   ] satisfies [string, Partial<InsertAgentRow>][])('keeps an Agent with %s on Claude Code', (_case, overrides) => {
     insertModels()
     const assistant = insertAgent(overrides)

@@ -67,12 +67,16 @@ export class CherryAgentRuntimeUpgradeSeeder implements ISeeder {
 function findPiDurableBlocker(
   tx: ReadTx,
   agent: AgentRow
-): 'permission_mode' | 'environment' | 'disabled_tools' | 'model' | null {
+): 'permission_mode' | 'environment' | 'model_tiers' | 'disabled_tools' | 'model' | null {
   // Pi Durable has no plan mode.
   if (agent.configuration.permission_mode === 'plan') return 'permission_mode'
 
   // Claude Code passes the Agent's env_vars to its subprocess; Pi Durable uses the app shell environment.
   if (hasEffectiveClaudeCodeEnvOverride(agent.configuration.env_vars)) return 'environment'
+
+  // Claude Code routes its Sonnet and Haiku aliases to planModel and smallModel. Pi Durable has no
+  // model tiers, so a tier that differs from the primary model would be lost.
+  if ([agent.planModel, agent.smallModel].some((tier) => tier && tier !== agent.model)) return 'model_tiers'
 
   // Pi maps only some Claude built-in tool names and adds its own (codemode, tool_search),
   // so a hand-disabled Claude built-in would not stay disabled. MCP names carry over.
