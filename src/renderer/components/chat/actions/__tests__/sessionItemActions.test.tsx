@@ -22,9 +22,12 @@ function createSessionActionFixture(overrides: Partial<SessionActionContext> = {
     exportMenuOptions,
     isActiveInCurrentTab: false,
     onAutoRename: vi.fn(),
+    onCopyId: vi.fn(),
     onCopyImage: vi.fn(),
     onCopyMarkdown: vi.fn(),
     onCopyPlainText: vi.fn(),
+    onCopyTitle: vi.fn(),
+    onCopyWorkspacePath: vi.fn(),
     onDelete: vi.fn(),
     onExportImage: vi.fn(),
     onExportJoplin: vi.fn(),
@@ -224,9 +227,81 @@ describe('session item actions', () => {
     expect(actions.map((action) => action.id)).toContain('session.save-notes')
 
     const copyAction = actions.find((action) => action.id === 'session.copy')
-    expect(copyAction?.children.map((action) => action.id)).toEqual(['session.copy.markdown'])
+    expect(copyAction?.children.map((action) => action.id)).toEqual([
+      'session.copy.markdown',
+      'session.copy.title',
+      'session.copy.id',
+      'session.copy.workspace-path'
+    ])
 
     const exportAction = actions.find((action) => action.id === 'session.export')
     expect(exportAction?.children.map((action) => action.id)).not.toContain('session.export.image')
+  })
+
+  it('groups metadata copy items separately and runs their handlers', async () => {
+    const onCopyTitle = vi.fn()
+    const onCopyId = vi.fn()
+    const onCopyWorkspacePath = vi.fn()
+    const context = createSessionActionFixture({
+      onCopyId,
+      onCopyTitle,
+      onCopyWorkspacePath
+    })
+    const copyAction = resolveSessionMenuActions(context).find((action) => action.id === 'session.copy')
+
+    expect(copyAction?.children.map((child) => ({ id: child.id, group: child.group }))).toEqual([
+      { id: 'session.copy.image', group: 'content' },
+      { id: 'session.copy.markdown', group: 'content' },
+      { id: 'session.copy.plain-text', group: 'content' },
+      { id: 'session.copy.title', group: 'metadata' },
+      { id: 'session.copy.id', group: 'metadata' },
+      { id: 'session.copy.workspace-path', group: 'metadata' }
+    ])
+
+    for (const child of copyAction?.children.filter((item) => item.group === 'metadata') ?? []) {
+      await executeSessionMenuAction(child, context)
+    }
+
+    expect(onCopyTitle).toHaveBeenCalledOnce()
+    expect(onCopyId).toHaveBeenCalledOnce()
+    expect(onCopyWorkspacePath).toHaveBeenCalledOnce()
+  })
+
+  it('omits workspace path copy when no workspace path callback is provided', () => {
+    const context = createSessionActionFixture({
+      onCopyWorkspacePath: undefined
+    })
+    const copyAction = resolveSessionMenuActions(context).find((action) => action.id === 'session.copy')
+
+    expect(copyAction?.children.map((child) => child.id)).not.toContain('session.copy.workspace-path')
+    expect(copyAction?.children.map((child) => child.id)).toContain('session.copy.title')
+    expect(copyAction?.children.map((child) => child.id)).toContain('session.copy.id')
+  })
+
+  it('keeps the copy submenu visible when only metadata copy callbacks are provided and hides it when none exist', () => {
+    const withMetadataOnly = resolveSessionMenuActions(
+      createSessionActionFixture({
+        exportMenuOptions: { ...exportMenuOptions, image: false, plain_text: false },
+        onCopyImage: undefined,
+        onCopyMarkdown: undefined,
+        onCopyPlainText: undefined,
+        onCopyWorkspacePath: undefined
+      })
+    )
+    const metadataCopyAction = withMetadataOnly.find((action) => action.id === 'session.copy')
+    expect(metadataCopyAction?.availability.visible).toBe(true)
+    expect(metadataCopyAction?.children.map((child) => child.id)).toEqual(['session.copy.title', 'session.copy.id'])
+
+    const withNoCopyCallbacks = resolveSessionMenuActions(
+      createSessionActionFixture({
+        onCopyId: undefined,
+        onCopyImage: undefined,
+        onCopyMarkdown: undefined,
+        onCopyPlainText: undefined,
+        onCopyTitle: undefined,
+        onCopyWorkspacePath: undefined
+      })
+    )
+    expect(withNoCopyCallbacks.find((action) => action.id === 'session.copy')).toBeUndefined()
   })
 })

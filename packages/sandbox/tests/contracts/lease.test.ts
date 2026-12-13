@@ -438,3 +438,153 @@ it.each(['stop', 'timeout'] as const)(
     }
   }
 )
+
+it('decouples stdio RPC stdout traffic from outputBytes while keeping stderr bounded when configured', async () => {
+  const { MxcProcess } = await vi.importActual<typeof mxc>('@microsoft/mxc-sdk/v1')
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const errors = new PassThrough()
+  let running = true
+  const child = new MxcProcess({
+    id: 2,
+    standardInput: input,
+    standardOutput: output,
+    standardError: errors,
+    poll: () => ({ running, exitCode: 0, timedOut: false }),
+    wait: async () => {
+      while (running) await new Promise((resolve) => setTimeout(resolve, 10))
+      return { exitCode: 0, timedOut: false }
+    },
+    warnings: () => [],
+    outputMetadata: () => undefined,
+    kill() {
+      running = false
+    },
+    killForTimeout() {
+      running = false
+    },
+    free: async () => undefined
+  })
+  spawn.mockResolvedValue(child)
+  const request = {
+    ...spec(),
+    channel: 'stdio' as const,
+    limits: { ...spec().limits, ioBufferBytes: 65536, outputBytes: 1024 }
+  }
+  const lease = createLease(request, async () => compilePolicy(request), { rpcBufferBytes: 4 * 1024 * 1024 })
+  const instance = createInstance('stdio-large', request, lease, 'mxc')
+  await instance.ready
+
+  let received = 0
+  const consumer = (async () => {
+    for await (const chunk of lease.stdout) received += chunk.byteLength
+  })()
+  const stderrDone = readAll(instance.stderr)
+  // Stream 1.5 MiB over stdio RPC stdout even though outputBytes is 1 KiB.
+  const block = Buffer.alloc(64 * 1024, 0x61)
+  for (let i = 0; i < 24; i++) {
+    output.write(block)
+    await new Promise((resolve) => setTimeout(resolve, 1))
+  }
+  errors.write('small stderr')
+  running = false
+  output.end()
+  errors.end()
+  const completion = await instance.completion
+  await consumer
+  expect(received).toBe(24 * 64 * 1024)
+  expect(await stderrDone).toBe('small stderr')
+  expect(completion.reason).toBe('exited')
+  expect(completion.issues).toEqual([])
+})
+
+it('waits stopGraceMs for graceful exit before calling child.kill()', async () => {
+  vi.useFakeTimers()
+  let killCount = 0
+  const proc = await sdkProcess({ stopGraceMs: 200, stopTimeoutMs: 1000 }, () => {
+    killCount++
+  })
+  const output = Promise.all([readAll(proc.instance.stdout), readAll(proc.instance.stderr)])
+  // Directly exercise lease.terminate with graceMs via a custom instance with onBeforeTerminate.
+  const gracefulInstance = createInstance(
+    'graceful',
+    proc.request,
+    createLease(proc.request, async () => compilePolicy(proc.request)),
+    'mxc',
+    undefined,
+    { onBeforeTerminate: () => true }
+  )
+  await gracefulInstance.ready
+  const stopping = gracefulInstance.stop()
+  await vi.advanceTimersByTimeAsync(50)
+  expect(killCount).toBe(0)
+  await proc.exit()
+  proc.output.end()
+  proc.errors.end()
+  await vi.advanceTimersByTimeAsync(proc.request.limits.ioDrainTimeoutMs)
+  expect(await stopping).toMatchObject({ tree: 'unverified', cleanup: 'complete' })
+  expect(killCount).toBe(0)
+  await output
+  await proc.instance.stop()
+})
+
+it('forwards child warnings to cleanup issues before disposing MxcProcess', async () => {
+  const { MxcProcess } = await vi.importActual<typeof mxc>('@microsoft/mxc-sdk/v1')
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const errors = new PassThrough()
+  let running = true
+  const child = new MxcProcess({
+    id: 3,
+    standardInput: input,
+    standardOutput: output,
+    standardError: errors,
+    poll: () => ({ running, exitCode: 0, timedOut: false }),
+    wait: async () => {
+      while (running) await new Promise((resolve) => setTimeout(resolve, 10))
+      return { exitCode: 0, timedOut: false }
+    },
+    warnings: () => ['Ignored legacy path fallback'],
+    outputMetadata: () => undefined,
+    kill() {
+      running = false
+    },
+    killForTimeout() {
+      running = false
+    },
+    free: async () => undefined
+  })
+  spawn.mockResolvedValue(child)
+  const request = spec()
+  const lease = createLease(request, async () => compilePolicy(request))
+  const instance = createInstance('child-warnings', request, lease, 'mxc')
+  const stdoutDone = readAll(instance.stdout)
+  const stderrDone = readAll(instance.stderr)
+  await instance.ready
+  running = false
+  output.end()
+  errors.end()
+  const completion = await instance.completion
+  await Promise.all([stdoutDone, stderrDone])
+  expect(completion.cleanup).toBe('complete')
+  expect(completion.issues).toEqual([{ code: 'BACKEND_WARNING', message: 'Ignored legacy path fallback' }])
+})
+
+it('maps malformed_request MxcError rejections from spawn to INVALID_SPEC without leaking details', async () => {
+  spawn.mockRejectedValueOnce(
+    Object.assign(new Error('Invalid policy path'), {
+      code: 'malformed_request',
+      remediation: 'Use an absolute path',
+      details: { secretPath: '/Users/alice/private/token.json' }
+    })
+  )
+  const request = spec()
+  const lease = createLease(request, async () => compilePolicy(request))
+  await expect(lease.started).rejects.toMatchObject({ code: 'INVALID_SPEC' })
+  const failure = await lease.failure
+  expect(failure.code).toBe('INVALID_SPEC')
+  expect(failure.message).toContain('Use an absolute path')
+  expect(failure.message).not.toContain('/Users/alice/private/token.json')
+  await lease.terminate({ graceMs: 10, timeoutMs: 500 })
+  await lease.cleanup({ timeoutMs: 500 })
+})

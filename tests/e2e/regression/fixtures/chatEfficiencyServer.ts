@@ -5,6 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
+import { failResponse } from './responseError'
 
 export const efficiencyImage = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAIAAAABQCAIAAABeYuqzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAABJUlEQVR4nO3VSREDQRADwQVmJoV/eBiGHp0RQlC6vveL3g7Ch/6bRpABMaDLLdSAGNA8hhrQHIQJ6qZ8QAxoHkMNaA7CBHVTPiAGNI+hBjQHYYK6KR8QA5rHUAOagzBB3ZQPiAHNY6gBzUGYoG7KB8SA5jHUgOYgTFA35QNiQPMYakBzECaom/IBMaB5DDWgOQgT1E35gBjQPIYa0ByECeqmfEAMaB5DDWgOwgR1Uz4gBjSPoQY0B2GCuikfEAOax1ADmoMwQd2UD4gBzWOoAc1BmKBuygfEgOYx1IDmIExQN+UDYkDzGGpAcxAmqJvyATGgeQw1oDkIE9RN+YAY0DyGGtAchAnqpnxADGgeQw1oDsIEdVM+IAY0j6EGNAdhgpqzmOgPXoJjdh+RMw0AAAAASUVORK5CYII=',
@@ -92,8 +93,7 @@ export async function startChatEfficiencyServer() {
       res.end(`data: ${JSON.stringify(chunk({}, result ? 'stop' : 'tool_calls'))}\n\ndata: [DONE]\n\n`)
     }
     void handle().catch((error) => {
-      res.writeHead(500)
-      res.end(String(error))
+      failResponse(res, String(error))
     })
   })
   http.listen(0, '127.0.0.1')

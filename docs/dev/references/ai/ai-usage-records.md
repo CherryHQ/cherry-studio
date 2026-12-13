@@ -562,5 +562,5 @@ global SWR focus/reconnect revalidation is disabled.
 | `src/main/ai/hooks/billingHook.ts` | Language middleware and operation coverage |
 | `packages/aiCore/src/core/runtime/` | Embedding/image/rerank provider-call events |
 | `src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts` | Direct Agent SDK capture |
-| `src/main/ai/runtime/pi/gatewayModelBinding.ts` | Shared Pi/Durable gateway binding and native context/display usage |
+| `src/main/ai/runtime/piDurable/gatewayModelBinding.ts` | Pi Durable gateway binding and native context/display usage |
 | `src/renderer/pages/settings/UsageSettings/` | Usage read model consumers |

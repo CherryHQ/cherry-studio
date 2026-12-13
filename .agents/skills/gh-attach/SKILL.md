@@ -23,17 +23,17 @@ attachment's path with one line on what it shows.
 
 ## Place Files in the Body
 
-Keep the files inside the repository, such as under `.context/capture-ui/`, copying in any file from
+Keep the files inside the repository, such as under `.context/verification/`, copying in any file from
 elsewhere, and run gh from the repository root. Embed each image where it belongs in the body, and
 pass the same file with `--attach`:
 
 ```markdown
-![Settings page after saving an empty API key](.context/capture-ui/<task>/settings-error.png)
+![Settings page after saving an empty API key](.context/verification/<task>/settings-error.png)
 ```
 
 ```bash
 gh issue create --title "<title>" --body-file "<body_file>" \
-  --attach ".context/capture-ui/<task>/settings-error.png"
+  --attach ".context/verification/<task>/settings-error.png"
 ```
 
 Write the same relative path in both places. gh pairs a reference with its file by resolving both

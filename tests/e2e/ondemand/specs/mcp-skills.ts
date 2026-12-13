@@ -77,7 +77,7 @@ export default async function mcpSkillsScenario(context: ScenarioContext) {
     expect(mcp.status).toBe(201)
     mcpId = z.object({ id: z.string() }).parse(mcp.data).id
     server.setServerId(mcpId)
-    for (const type of ['pi', 'claude-code'] as const) {
+    for (const type of ['pi-durable', 'claude-code'] as const) {
       const name = `${type} Skills ${runId}`
       const created = await page.evaluate(
         ({ type, name, model, mcpId }) =>

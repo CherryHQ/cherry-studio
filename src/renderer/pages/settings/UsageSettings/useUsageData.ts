@@ -142,6 +142,7 @@ export function useUsageData({
     overviewLoading: overviewStatsResult.isLoading && overviewStatsResult.data === undefined,
     exploreStatsError: exploreStatsResult.data === undefined ? exploreStatsResult.error : undefined,
     exploreStatsLoading: exploreStatsResult.isLoading && exploreStatsResult.data === undefined,
+    exploreTimelineError: exploreTimelineResult.data === undefined ? exploreTimelineResult.error : undefined,
     exploreTimelineLoading: exploreTimelineResult.isLoading && exploreTimelineResult.data === undefined
   }
 }

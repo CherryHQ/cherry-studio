@@ -76,6 +76,7 @@ export default function ComposerDockTransitionFrame({
     if (!node) return
     let observer: ResizeObserver | null = null
     let observedInsetTarget: HTMLElement | null = null
+    let observedScroller: HTMLElement | null = null
     let rafId = 0
 
     const updateInset = () => {
@@ -95,6 +96,10 @@ export default function ComposerDockTransitionFrame({
       }
       const root = rootRef.current
       if (!insetTarget || !root) {
+        if (observer && observedScroller) {
+          observer.unobserve(observedScroller)
+          observedScroller = null
+        }
         hasMeasuredInsetsRef.current = false
         setBottomOverlayInsets(null)
         setComposerInlineInsets((current) =>
@@ -111,17 +116,32 @@ export default function ComposerDockTransitionFrame({
       hasMeasuredInsetsRef.current = true
       const composerRect = node.getBoundingClientRect()
       const rootRect = root.getBoundingClientRect()
-      const scroller = root.querySelector<HTMLElement>('[data-message-virtual-list-scroller]')
+      let scroller: HTMLElement | null = null
+      let scrollerClientWidth = 0
+      for (const candidate of root.querySelectorAll<HTMLElement>('[data-message-virtual-list-scroller]')) {
+        const width = candidate.clientWidth
+        if (width > 0) {
+          scroller = candidate
+          scrollerClientWidth = width
+          break
+        }
+      }
+      if (observer && scroller !== observedScroller) {
+        if (observedScroller) observer.unobserve(observedScroller)
+        if (scroller) observer.observe(scroller)
+        observedScroller = scroller
+      }
       const scrollerRect = scroller?.getBoundingClientRect()
-      const scrollerClientWidth = scroller?.clientWidth ?? 0
       const nextBottomOverlayInsets = {
         contentBottomPadding: Math.max(0, insetTargetRect.bottom - composerRect.top + COMPOSER_MESSAGE_GAP_PX),
         scrollerBottomMargin: Math.max(0, rootRect.bottom - insetTargetRect.bottom)
       }
-      const nextComposerInlineInsets = {
-        left: scrollerRect ? Math.max(0, scrollerRect.left - rootRect.left) : 0,
-        right: scrollerRect ? Math.max(0, rootRect.right - scrollerRect.left - scrollerClientWidth) : 0
-      }
+      const nextComposerInlineInsets = scrollerRect
+        ? {
+            left: Math.max(0, scrollerRect.left - rootRect.left),
+            right: Math.max(0, rootRect.right - scrollerRect.left - scrollerClientWidth)
+          }
+        : ZERO_COMPOSER_INLINE_INSETS
       setBottomOverlayInsets((current) =>
         current?.contentBottomPadding === nextBottomOverlayInsets.contentBottomPadding &&
         current.scrollerBottomMargin === nextBottomOverlayInsets.scrollerBottomMargin
@@ -147,8 +167,6 @@ export default function ComposerDockTransitionFrame({
       observer = new ResizeObserver(scheduleUpdateInset)
       if (rootRef.current) observer.observe(rootRef.current)
       observer.observe(node)
-      const scroller = rootRef.current?.querySelector<HTMLElement>('[data-message-virtual-list-scroller]')
-      if (scroller) observer.observe(scroller)
       const initialInsetTarget = isDocked && hasComposer ? findComposerViewportInsetTarget(node) : null
       if (initialInsetTarget) {
         observer.observe(initialInsetTarget)

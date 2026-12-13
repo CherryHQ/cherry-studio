@@ -5,6 +5,7 @@ import type { ContainerRequest } from '@microsoft/mxc-sdk/v1'
 
 import { SandboxError } from '../../host/SandboxError.js'
 import type { EffectivePolicy, SandboxSpec } from '../../types.js'
+import { redactProxyUrl } from './proxy.js'
 
 export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; effectivePolicy: EffectivePolicy } {
   if (process.platform === 'win32' && (spec.filesystem.denyRead.length || spec.filesystem.denyWrite.length))
@@ -52,7 +53,14 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
       }
     : { ...spec.command.env }
   const request: ContainerRequest = {
-    containment: { type: windows ? 'processcontainer' : process.platform === 'linux' ? 'bubblewrap' : 'seatbelt' },
+    // Stdio RPC guests use dedicated JSON-RPC pipes and do not need PTY allocation; raw commands may need PTYs.
+    containment: windows
+      ? { type: 'processcontainer' }
+      : process.platform === 'linux'
+        ? { type: 'bubblewrap' }
+        : spec.channel === 'stdio'
+          ? { type: 'seatbelt', config: { nestedPty: false } }
+          : { type: 'seatbelt' },
     command: (windows ? '' : 'exec ') + [spec.command.executable, ...spec.command.args].map(quote).join(' '),
     workingDirectory: spec.command.cwd,
     environment,
@@ -82,7 +90,10 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
       runtimeProfile: { id: 'mxc-command-v1', version: '1' },
       filesystem,
       mounts: [],
-      network: spec.network,
+      network:
+        spec.network.mode === 'proxy' && spec.network.upstreamProxyUrl !== undefined
+          ? { ...spec.network, upstreamProxyUrl: redactProxyUrl(spec.network.upstreamProxyUrl) }
+          : spec.network,
       channel: spec.channel,
       limits: spec.limits,
       runtimeAccess: [
@@ -96,27 +107,34 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
           reason: 'System paths and services required by the MXC backend'
         }
       ],
-      limitations: windows
-        ? [
-            'MXC selects the Windows isolation tier; AppContainer/DACL temporarily changes ACLs on granted paths.',
-            'Windows system resources accessible to AppContainers remain available; grants do not describe every runtime access.',
-            'Win32k calls are enabled for DLL initialization; clipboard and input injection are requested denied, but UI isolation has not been independently verified.',
-            'Explicit denyRead/denyWrite overrides are rejected on Windows because MXC 1.0.0 did not enforce them in native tests.',
-            'MXC owns the Windows Job and policy cleanup; detached process-tree cleanup has not been independently certified.'
-          ]
-        : process.platform === 'linux'
+      limitations: [
+        ...(windows
           ? [
-              'MXC Bubblewrap requires unprivileged user namespaces and bubblewrap 0.5.0+.',
-              'Explicit denied regular files are masked with /dev/null; reads may succeed with empty content.',
-              'Only deny networking is supported by this Linux adapter; proxy networking is not enabled.',
-              'Mount namespaces expose granted original paths; filesystem aliases and local IPC have not been independently certified.',
-              'MXC owns namespace and process cleanup; detached process-tree cleanup has not been independently certified.'
+              'MXC ProcessContainer requires native BaseContainer (PSEC); legacy AppContainer/host-prep fallbacks are removed.',
+              'Windows system resources accessible to BaseContainer remain available; grants do not describe every runtime access.',
+              'Win32k calls are enabled for DLL initialization; clipboard and input injection are requested denied, but UI isolation has not been independently verified.',
+              'Explicit denyRead/denyWrite overrides are rejected on Windows because MXC 1.0.0 did not enforce them in native tests.',
+              'MXC owns the Windows Job and policy cleanup; detached process-tree cleanup has not been independently certified.'
             ]
-          : [
-              'Filesystem grants are path-based; existing hard-link aliases may access objects outside grants.',
-              'Writable directories allow Unix sockets; network deny does not mean all local IPC is denied.',
-              'MXC terminates the process group; detached descendants are not guaranteed to be reaped.'
+          : process.platform === 'linux'
+            ? [
+                'MXC Bubblewrap requires unprivileged user namespaces and bubblewrap 0.5.0+.',
+                'Explicit denied regular files are masked with /dev/null; reads may succeed with empty content.',
+                'Only deny networking is supported by this Linux adapter; proxy networking is not enabled.',
+                'Mount namespaces expose granted original paths; filesystem aliases and local IPC have not been independently certified.',
+                'MXC owns namespace and process cleanup; detached process-tree cleanup has not been independently certified.'
+              ]
+            : [
+                'Filesystem grants are path-based; existing hard-link aliases may access objects outside grants.',
+                'Writable directories allow Unix sockets; network deny does not mean all local IPC is denied.',
+                'MXC terminates the process group; detached descendants are not guaranteed to be reaped.'
+              ]),
+        ...(spec.network.mode === 'proxy' && spec.network.upstreamProxyUrl !== undefined
+          ? [
+              'Upstream proxy chaining forwards allowlisted non-loopback hostnames to the configured upstream proxy, which performs the final DNS resolution; local DNS checks are best-effort, so private-destination enforcement depends on trusting that upstream proxy.'
             ]
+          : [])
+      ]
     }
   }
 }

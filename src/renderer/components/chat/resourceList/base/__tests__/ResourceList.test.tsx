@@ -6,6 +6,18 @@ import { useMemo, useState } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryStudioUi from '@cherrystudio/ui'
+
+await vi.hoisted(async () => {
+  const mockedUi = await import('@cherrystudio/ui')
+  const actual = await vi.importActual<typeof CherryStudioUi>('@cherrystudio/ui')
+
+  vi.doMock('@cherrystudio/ui', () => ({
+    ...mockedUi,
+    Tooltip: actual.Tooltip
+  }))
+})
+
 type VirtualizerOptionsMock = {
   count: number
   estimateSize: (index: number) => number
@@ -89,6 +101,80 @@ const ITEMS: TestItem[] = [
   { id: 'beta', name: 'Beta', kind: 'session', pinned: true, updatedAt: 3 },
   { id: 'gamma', name: 'Gamma', kind: 'topic', pinned: true, updatedAt: 2 }
 ]
+
+const CLIPPED_GROUP_PREFIX = 'qa_custom_group_prefix_0123456789abcdef0123456789abcdef0123456_'
+
+function withGroupLabelWidths(test: (scrollWidths: Map<string, number>, resize: () => void) => void) {
+  const ResizeObserverStub = globalThis.ResizeObserver
+  const measurements = new Set<() => void>()
+  const scrollWidths = new Map<string, number>()
+  const widthProperties = ['clientWidth', 'scrollWidth'] as const
+  const descriptors = widthProperties.map((name) => Object.getOwnPropertyDescriptor(HTMLElement.prototype, name))
+
+  globalThis.ResizeObserver = class extends ResizeObserverStub {
+    private measure: () => void
+
+    constructor(callback: ResizeObserverCallback) {
+      super(callback)
+      this.measure = () => callback([], this)
+    }
+
+    override observe(target: Element) {
+      if (target.matches('span') && scrollWidths.has(target.textContent ?? '')) measurements.add(this.measure)
+    }
+
+    override disconnect() {
+      measurements.delete(this.measure)
+    }
+  }
+
+  // The label span is replaced when it gains a tooltip, so both nodes need the same layout.
+  Object.defineProperties(HTMLElement.prototype, {
+    clientWidth: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.tagName === 'SPAN' && scrollWidths.has(this.textContent ?? '') ? 100 : 0
+      }
+    },
+    scrollWidth: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.tagName === 'SPAN' ? (scrollWidths.get(this.textContent ?? '') ?? 0) : 0
+      }
+    }
+  })
+
+  vi.useFakeTimers()
+  try {
+    test(scrollWidths, () => act(() => measurements.forEach((measure) => measure())))
+  } finally {
+    globalThis.ResizeObserver = ResizeObserverStub
+    widthProperties.forEach((name, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, name)
+    })
+    vi.useRealTimers()
+  }
+}
+
+function hoverGroupLabel(label: string, delay = 500) {
+  const trigger = screen.getByText(label, { selector: 'span' })
+  fireEvent.pointerMove(trigger, { pointerType: 'mouse' })
+  act(() => {
+    vi.advanceTimersByTime(delay)
+  })
+  return trigger
+}
+
+function leaveGroupLabel(trigger: Element) {
+  fireEvent.pointerLeave(trigger, { pointerType: 'mouse', relatedTarget: document.body })
+  // Moving outside the trigger and popup clears Radix's pointer grace area.
+  fireEvent.pointerMove(document.body, { pointerType: 'mouse', clientX: 300, clientY: 300 })
+  act(() => {
+    vi.advanceTimersByTime(150)
+  })
+}
 
 /**
  * On a header that switches away when clicked, the fold control is its own button beside the label,
@@ -328,6 +414,108 @@ describe('ResourceList', () => {
     await user.click(screen.getByRole('button', { name: 'Empty Assistant' }))
 
     expect(screen.queryByText('No conversations')).not.toBeInTheDocument()
+  })
+
+  it('reveals the full clipped group name on hover in toggle and non-collapsible headers', () => {
+    withGroupLabelWidths((scrollWidths, resize) => {
+      const labelA = `${CLIPPED_GROUP_PREFIX}A`
+      const labelB = `${CLIPPED_GROUP_PREFIX}B`
+      const edgeLabel = 'Edge Group'
+      const groupSeeds = [
+        { id: 'a', label: labelA },
+        { id: 'b', label: labelB },
+        { id: 'edge', label: edgeLabel }
+      ]
+      for (const { label } of groupSeeds) scrollWidths.set(label, 100)
+
+      const Provider = ResourceList.Provider<TestItem>
+      render(
+        <Provider
+          items={[]}
+          groupSeeds={groupSeeds}
+          groupBy={() => null}
+          groupHeaderClickBehavior={(group) => (group.id === 'b' ? 'none' : 'toggle')}>
+          <ResourceList.Frame>
+            <ResourceList.Body<TestItem> renderItem={() => null} />
+          </ResourceList.Frame>
+        </Provider>
+      )
+
+      const toggleButton = screen.getByRole('button', { name: labelA })
+      scrollWidths.set(labelA, 300).set(labelB, 300).set(edgeLabel, 102)
+      resize()
+      expect(screen.getByRole('button', { name: labelA })).toBe(toggleButton)
+      expect(screen.queryByRole('button', { name: labelB })).not.toBeInTheDocument()
+
+      for (const label of [labelA, labelB, edgeLabel]) {
+        const trigger = hoverGroupLabel(label)
+        expect(screen.getByRole('tooltip').textContent).toBe(label)
+        leaveGroupLabel(trigger)
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      }
+
+      expect(toggleButton).toHaveAttribute('aria-expanded', 'true')
+      const trigger = hoverGroupLabel(labelA)
+      expect(screen.getByRole('tooltip').textContent).toBe(labelA)
+      fireEvent.click(trigger)
+      act(() => {
+        vi.advanceTimersByTime(150)
+      })
+      expect(toggleButton).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    })
+  })
+
+  it('keeps fitting labels quiet and preserves an explicit group header tooltip', () => {
+    withGroupLabelWidths((scrollWidths) => {
+      const shortLabel = 'Short Group'
+      const nearFitLabel = 'A longer group name that still fits'
+      const explicitLabel = 'Unlinked Group'
+      const explanation = 'Historical sessions without an agent'
+      const labelA = `${CLIPPED_GROUP_PREFIX}A`
+      const renamedLabel = `${CLIPPED_GROUP_PREFIX}B`
+      scrollWidths.set(shortLabel, 100).set(nearFitLabel, 101).set(explicitLabel, 300)
+      scrollWidths.set(labelA, 300).set(renamedLabel, 300)
+
+      const Provider = ResourceList.Provider<TestItem>
+      const renderGroups = (label: string) => (
+        <Provider
+          items={[]}
+          groupBy={() => null}
+          groupSeeds={[
+            { id: 'short', label: shortLabel },
+            { id: 'near-fit', label: nearFitLabel },
+            { id: 'explicit', label: explicitLabel },
+            { id: 'rename', label }
+          ]}
+          getGroupHeaderTooltip={(group) => (group.id === 'explicit' ? explanation : undefined)}>
+          <ResourceList.Frame>
+            <ResourceList.Body<TestItem> renderItem={() => null} />
+          </ResourceList.Frame>
+        </Provider>
+      )
+      const { rerender } = render(renderGroups(labelA))
+
+      for (const label of [shortLabel, nearFitLabel]) {
+        const trigger = hoverGroupLabel(label, 600)
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+        leaveGroupLabel(trigger)
+      }
+
+      hoverGroupLabel(explicitLabel)
+      const explicitTooltip = screen.getByRole('tooltip')
+      expect(explicitTooltip.textContent).toBe(explanation)
+      leaveGroupLabel(screen.getByRole('button', { name: explicitLabel }).closest('[aria-describedby]')!)
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+      const originalTrigger = hoverGroupLabel(labelA)
+      expect(screen.getByRole('tooltip').textContent).toBe(labelA)
+      leaveGroupLabel(originalTrigger)
+
+      rerender(renderGroups(renamedLabel))
+      hoverGroupLabel(renamedLabel)
+      expect(screen.getByRole('tooltip').textContent).toBe(renamedLabel)
+    })
   })
 
   it('keeps seeded groups before item-derived groups and toggles empty select-first groups', () => {
