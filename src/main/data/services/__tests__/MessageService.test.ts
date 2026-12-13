@@ -413,6 +413,23 @@ describe('MessageService', () => {
     })
   })
 
+  it('finds imported messages by their original dates and preserves topic activity', () => {
+    const createdAt = '2025-02-03T09:00:00.125Z'
+    const updatedAt = '2025-02-04T11:30:00.750Z'
+    const topic = topicService.create({ createdAt, lastActivityAt: updatedAt })
+    const message = messageService.create(topic.id, { role: 'user', data: mainText('Hello'), createdAt, updatedAt })
+
+    expect(message).toMatchObject({ createdAt, updatedAt })
+    expect(topicService.getById(topic.id)).toMatchObject({ createdAt, lastActivityAt: updatedAt })
+    const { items } = messageService.listLiveCreatedInRangeMetadataPage({
+      topicId: topic.id,
+      fromMs: Date.parse(createdAt),
+      toMs: Date.parse(updatedAt),
+      limit: 10
+    })
+    expect(items.map((item) => item.id)).toEqual([message.id])
+  })
+
   it('tracks conversation activity independently from metadata and later assistant rewrites', async () => {
     await dbh.db.insert(topicTable).values({
       id: 'topic-activity',
@@ -442,9 +459,16 @@ describe('MessageService', () => {
       expect(topicService.getById('topic-activity').lastActivityAt).toBe('1970-01-01T00:00:02.000Z')
 
       now.mockReturnValue(3_000)
+      notifyDataApiDataChangeMock.mockClear()
       messageService.finalizeAssistantMessage(assistant.id, {
         data: mainText('projection rewrite'),
         status: 'success'
+      })
+      expect(notifyDataApiDataChangeMock.mock.calls.flatMap(([effects]) => effects)).toContainEqual({
+        endpoint: '/topics/:topicId/messages',
+        kind: 'projection',
+        routeParams: { topicId: 'topic-activity' },
+        entityIds: [assistant.id]
       })
       topicService.update('topic-activity', { name: 'Renamed' })
 
@@ -805,6 +829,13 @@ describe('MessageService', () => {
         '1970-01-01T00:00:00.200Z',
         '1970-01-01T00:00:00.100Z'
       ])
+      const scopedPage = messageService.listLiveCreatedInRangeMetadataPage({
+        fromMs: 100,
+        toMs: 300,
+        topicId: 'topic-range-a',
+        limit: 10
+      })
+      expect(scopedPage.items.map((message) => message.id)).toEqual(['range-tie-a', 'range-start'])
       for (const metadata of [...firstPage.items, ...secondPage.items]) {
         const entity = messageService.getById(metadata.id)
         expect(metadata).not.toHaveProperty('data')
@@ -1209,6 +1240,19 @@ describe('MessageService', () => {
   })
 
   describe('search', () => {
+    it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
+      const topicId = 'topic-unicode'
+      const text = 'Москва — столица России.'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
+    })
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(
@@ -1342,7 +1386,7 @@ describe('MessageService', () => {
             parentId: null,
             topicId: 'topic-search-literal',
             role: 'assistant',
-            data: partsText('Save 50% off today.'),
+            data: partsText('Save 50`%` off today.'),
             status: 'success',
             siblingsGroupId: 0,
             createdAt: 100,
@@ -2470,6 +2514,13 @@ describe('MessageService', () => {
       expect(path[1].siblingsGroupId).toBe(1)
       expect(path[1].modelId).toBe(createUniqueModelId('provider-b', 'model-B'))
       expect(path[2].parentId).toBe('m-a2')
+    })
+
+    it('returns only the last messages of the path when asked for a tail', async () => {
+      await seedMultiModelTree()
+
+      expect(messageService.getPathToNode('m-follow', { last: 2 }).map((m) => m.id)).toEqual(['m-a2', 'm-follow'])
+      expect(messageService.getPathToNode('m-follow', { last: 0 })).toEqual([])
     })
 
     it('loads a path longer than the SQLite bound-variable limit', async () => {

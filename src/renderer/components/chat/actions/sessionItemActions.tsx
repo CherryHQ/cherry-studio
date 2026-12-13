@@ -1,17 +1,23 @@
 import type { TFunction } from 'i18next'
 import {
   Archive,
+  Check,
   Copy,
   Database,
   ExternalLink,
   FileText,
+  Folder,
+  Hash,
   Image,
+  Layers,
   NotebookPen,
   PanelLeft,
   PinIcon,
   PinOffIcon,
+  Plus,
   Sparkles,
   Trash,
+  Type,
   UploadIcon
 } from 'lucide-react'
 
@@ -36,15 +42,27 @@ export type SessionExportMenuOptions = Record<
   boolean
 >
 
+export interface SessionCustomGroupTarget {
+  id: string
+  name: string
+}
+
 export interface SessionActionContext {
+  currentGroupId?: string | null
+  customGroupTargets?: readonly SessionCustomGroupTarget[]
   exportMenuOptions?: Partial<SessionExportMenuOptions>
   isActiveInCurrentTab: boolean
   isDeleting?: boolean
   isRenaming?: boolean
   onAutoRename?: () => void | Promise<void>
+  onCreateCustomGroup?: () => void
+  onMoveToCustomGroup?: (groupId: string | null) => void | Promise<void>
+  onCopyId?: () => void | Promise<void>
   onCopyImage?: () => void | Promise<void>
   onCopyMarkdown?: () => void | Promise<void>
   onCopyPlainText?: () => void | Promise<void>
+  onCopyTitle?: () => void | Promise<void>
+  onCopyWorkspacePath?: () => void | Promise<void>
   onDelete: () => void | Promise<void>
   onDeletePermanently?: () => void | Promise<void>
   permanentDeleteShortcut?: string
@@ -74,6 +92,23 @@ export interface SessionActionContext {
 }
 
 const sessionActionRegistry = createActionRegistry<SessionActionContext>()
+const SESSION_MOVE_TO_GROUP_ACTION_PREFIX = 'session.move-to-custom-group.'
+const SESSION_MOVE_TO_GROUP_REMOVE_ID = 'session.move-to-group.remove'
+const SESSION_MOVE_TO_GROUP_CREATE_ID = 'session.move-to-group.create'
+
+function buildSessionMoveToGroupActionId(groupId: string) {
+  return `${SESSION_MOVE_TO_GROUP_ACTION_PREFIX}${encodeURIComponent(groupId)}`
+}
+
+function getSessionMoveToGroupTargetId(actionId: string) {
+  if (!actionId.startsWith(SESSION_MOVE_TO_GROUP_ACTION_PREFIX)) return undefined
+
+  try {
+    return decodeURIComponent(actionId.slice(SESSION_MOVE_TO_GROUP_ACTION_PREFIX.length))
+  } catch {
+    return undefined
+  }
+}
 
 const hasExportOption = ({
   exportMenuOptions,
@@ -97,10 +132,21 @@ const hasExportOption = ({
   (exportMenuOptions?.joplin && !!onExportJoplin) ||
   (exportMenuOptions?.siyuan && !!onExportSiyuan)
 
-const hasCopyOption = ({ exportMenuOptions, onCopyImage, onCopyMarkdown, onCopyPlainText }: SessionActionContext) =>
+const hasCopyOption = ({
+  exportMenuOptions,
+  onCopyId,
+  onCopyImage,
+  onCopyMarkdown,
+  onCopyPlainText,
+  onCopyTitle,
+  onCopyWorkspacePath
+}: SessionActionContext) =>
   !!onCopyMarkdown ||
   (!!exportMenuOptions?.image && !!onCopyImage) ||
-  (!!exportMenuOptions?.plain_text && !!onCopyPlainText)
+  (!!exportMenuOptions?.plain_text && !!onCopyPlainText) ||
+  !!onCopyTitle ||
+  !!onCopyId ||
+  !!onCopyWorkspacePath
 
 sessionActionRegistry.registerCommand({
   id: 'session.auto-rename',
@@ -268,6 +314,27 @@ sessionActionRegistry.registerCommand({
 })
 
 sessionActionRegistry.registerCommand({
+  id: 'session.copy.title',
+  availability: ({ onCopyTitle }) => ({ visible: !!onCopyTitle, enabled: !!onCopyTitle }),
+  run: ({ onCopyTitle }) => onCopyTitle?.()
+})
+
+sessionActionRegistry.registerCommand({
+  id: 'session.copy.id',
+  availability: ({ onCopyId }) => ({ visible: !!onCopyId, enabled: !!onCopyId }),
+  run: ({ onCopyId }) => onCopyId?.()
+})
+
+sessionActionRegistry.registerCommand({
+  id: 'session.copy.workspace-path',
+  availability: ({ onCopyWorkspacePath }) => ({
+    visible: !!onCopyWorkspacePath,
+    enabled: !!onCopyWorkspacePath
+  }),
+  run: ({ onCopyWorkspacePath }) => onCopyWorkspacePath?.()
+})
+
+sessionActionRegistry.registerCommand({
   id: 'session.position-left',
   availability: ({ onSetPanePosition, panePosition }) => ({
     visible: !!onSetPanePosition && !!panePosition,
@@ -332,6 +399,54 @@ sessionActionRegistry.registerAction({
   icon: ({ sidebarPinned }) => <SidebarShortcutIcon pinned={sidebarPinned} size={14} />,
   order: 32,
   surface: 'menu'
+})
+
+sessionActionRegistry.registerAction({
+  id: 'session.move-to-group',
+  label: ({ t }) => t('chat.list.custom_groups.move_to'),
+  icon: () => <Layers size={14} />,
+  order: 33,
+  surface: 'menu',
+  availability: ({ customGroupTargets, onCreateCustomGroup, onMoveToCustomGroup }) => ({
+    visible: !!onMoveToCustomGroup && ((customGroupTargets?.length ?? 0) > 0 || !!onCreateCustomGroup),
+    enabled: !!onMoveToCustomGroup
+  }),
+  children: ({ currentGroupId, customGroupTargets = [], onCreateCustomGroup }) => [
+    ...customGroupTargets.map((target, index) => ({
+      id: buildSessionMoveToGroupActionId(target.id),
+      label: target.name,
+      icon: currentGroupId === target.id ? <Check size={14} /> : undefined,
+      order: index,
+      surface: 'menu' as const,
+      availability: () => ({
+        visible: true,
+        enabled: currentGroupId !== target.id
+      })
+    })),
+    ...(currentGroupId
+      ? [
+          {
+            id: SESSION_MOVE_TO_GROUP_REMOVE_ID,
+            label: ({ t }: SessionActionContext) => t('chat.list.custom_groups.remove_from_group'),
+            group: 'manage',
+            order: 1000,
+            surface: 'menu' as const
+          }
+        ]
+      : []),
+    ...(onCreateCustomGroup
+      ? [
+          {
+            id: SESSION_MOVE_TO_GROUP_CREATE_ID,
+            label: ({ t }: SessionActionContext) => t('common.group.create'),
+            icon: () => <Plus size={14} />,
+            group: 'create',
+            order: 1001,
+            surface: 'menu' as const
+          }
+        ]
+      : [])
+  ]
 })
 
 sessionActionRegistry.registerAction({
@@ -486,6 +601,7 @@ sessionActionRegistry.registerAction({
       commandId: 'session.copy.image',
       label: ({ t }) => t('chat.topics.copy.image'),
       icon: () => <Image size={14} />,
+      group: 'content',
       order: 10,
       surface: 'menu'
     },
@@ -494,6 +610,7 @@ sessionActionRegistry.registerAction({
       commandId: 'session.copy.markdown',
       label: ({ t }) => t('chat.topics.copy.md'),
       icon: () => <FileText size={14} />,
+      group: 'content',
       order: 20,
       surface: 'menu'
     },
@@ -502,7 +619,35 @@ sessionActionRegistry.registerAction({
       commandId: 'session.copy.plain-text',
       label: ({ t }) => t('chat.topics.copy.plain_text'),
       icon: () => <FileText size={14} />,
+      group: 'content',
       order: 30,
+      surface: 'menu'
+    },
+    {
+      id: 'session.copy.title',
+      commandId: 'session.copy.title',
+      label: ({ t }) => t('agent.session.copy.title'),
+      icon: () => <Type size={14} />,
+      group: 'metadata',
+      order: 40,
+      surface: 'menu'
+    },
+    {
+      id: 'session.copy.id',
+      commandId: 'session.copy.id',
+      label: ({ t }) => t('agent.session.copy.id'),
+      icon: () => <Hash size={14} />,
+      group: 'metadata',
+      order: 50,
+      surface: 'menu'
+    },
+    {
+      id: 'session.copy.workspace-path',
+      commandId: 'session.copy.workspace-path',
+      label: ({ t }) => t('agent.session.copy.workspace_path'),
+      icon: () => <Folder size={14} />,
+      group: 'metadata',
+      order: 60,
       surface: 'menu'
     }
   ]
@@ -543,5 +688,26 @@ export async function executeSessionMenuAction(
   action: ResolvedAction<SessionActionContext>,
   context: SessionActionContext
 ): Promise<boolean> {
+  if (action.id === SESSION_MOVE_TO_GROUP_REMOVE_ID) {
+    if (!context.onMoveToCustomGroup || !context.currentGroupId) return false
+    await context.onMoveToCustomGroup(null)
+    return true
+  }
+
+  if (action.id === SESSION_MOVE_TO_GROUP_CREATE_ID) {
+    if (!context.onCreateCustomGroup) return false
+    context.onCreateCustomGroup()
+    return true
+  }
+
+  const targetGroupId = getSessionMoveToGroupTargetId(action.id)
+  if (targetGroupId) {
+    if (!context.onMoveToCustomGroup) return false
+    if (context.currentGroupId === targetGroupId) return false
+    if (!context.customGroupTargets?.some((target) => target.id === targetGroupId)) return false
+    await context.onMoveToCustomGroup(targetGroupId)
+    return true
+  }
+
   return sessionActionRegistry.execute(action.id, context)
 }

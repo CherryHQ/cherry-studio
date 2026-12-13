@@ -1,8 +1,9 @@
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
+import { omit } from 'es-toolkit'
 
 import { application } from '@application'
-import type { AiPlugin } from '@cherrystudio/ai-core'
+import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
 import { assistantDataService } from '@data/services/AssistantService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { topicService } from '@data/services/TopicService'
@@ -23,6 +24,7 @@ import {
 } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
 import type { WebSearchCapability } from '@shared/data/preference/preferenceTypes'
+import { isCodexProviderId } from '@shared/data/presets/codex'
 import {
   type Assistant,
   DEFAULT_ASSISTANT_SETTINGS,
@@ -31,10 +33,11 @@ import {
 } from '@shared/data/types/assistant'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isFunctionCallingModel } from '@shared/utils/model'
+import { getBaseModelName, isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
+  resolveEndpointDialect,
   resolveWebToolRoutes,
   type WebToolRoutes
 } from '@shared/utils/provider'
@@ -43,10 +46,16 @@ import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '
 import { resolveRequestContextSettings } from '../../../contextBuild/resolveRequestContextSettings'
 import type { FileAttachmentRef } from '../../../messages/attachmentTypes'
 import { collectRetainedContext, type RetainedContext } from '../../../messages/retainedContext'
-import { applyHttpTrace, type AgentRuntimeTraceContext } from '../../../observability'
+import {
+  applyHttpTrace,
+  type AgentRuntimeTraceContext,
+  type ProviderExchangeAttempt,
+  resolveHttpTraceAttempt
+} from '../../../observability'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
 import { resolveSdkConfig } from '../../../provider/sdkConfig'
+import { getReplayRouteId } from '../../../replay/routePolicy'
 import type { RequestContext } from '../../../tools/adapters/aiSdk/context'
 import { applyDeferExposition } from '../../../tools/adapters/aiSdk/exposition/applyDeferExposition'
 import { syncMcpToolsToRegistry } from '../../../tools/adapters/aiSdk/mcp/mcpTools'
@@ -57,6 +66,7 @@ import {
 import { registry, ToolRegistry } from '../../../tools/adapters/aiSdk/registry'
 import { createAiRepair } from '../../../tools/adapters/aiSdk/repair'
 import type { ToolEntry } from '../../../tools/adapters/aiSdk/types'
+import { GEN_UI_TOOL_NAME } from '../../../tools/genUi'
 import { resolveConfiguredPaintingModel } from '../../../tools/painting'
 import type { AiChatRequest, CallOverrides } from '../../../types'
 import {
@@ -77,14 +87,17 @@ import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
+import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
+import { observeChatBudgetPlugin } from '../retry/chatTokenFieldRetry'
 import { assembleSystemPrompt } from './assembleSystemPrompt'
 import { buildTelemetry } from './buildTelemetry'
 import { resolveCapabilities } from './capabilities'
-import { collectFromFeatures } from './collectFromFeatures'
+import { collectFromFeatures, type FeatureContributions } from './collectFromFeatures'
 import { createCustomParamsFetch, selectCustomBodyParameters } from './customParamsFetch'
 import type { RequestFeature } from './feature'
 import { hasAnchorRow } from './features/contextBuild'
 import { INTERNAL_FEATURES } from './features/internalFeatures'
+import { providerErrorBoundaryPlugin } from './features/providerErrorBoundary'
 import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSupport'
 import type { RequestScope, SdkConfig } from './scope'
 
@@ -99,6 +112,7 @@ const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' 
 
 export interface BuildAgentParamsInput {
   traceContext?: AgentRuntimeTraceContext
+  providerExchangeAttempt?: ProviderExchangeAttempt
   request: AiChatRequest & {
     system?: string
     messageId?: string
@@ -120,6 +134,8 @@ export interface BuildAgentParamsInput {
 
 export interface BuiltAgentParams {
   sdkConfig: SdkConfig
+  replayRouteId: string
+  endpointType: EndpointType | undefined
   /** Non-secret receipt for the credential path selected for this request. */
   credentialReceipt: ServingCredentialReceipt
   tools: ToolSet | undefined
@@ -141,9 +157,18 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     provider,
     model,
     resolvedEndpoint,
-    request.apiKeyOverride
+    request.apiKeyOverride,
+    request.utilityTask
   )
+  const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
   applyHttpTrace(sdkConfig.providerSettings, {
+    attempt: request.utilityTask
+      ? undefined
+      : resolveHttpTraceAttempt(
+          input.providerExchangeAttempt?.topicId ?? request.conversation.topicId,
+          input.providerExchangeAttempt?.messageId ?? request.messageId,
+          input.providerExchangeAttempt
+        ),
     topicId: input.traceContext?.topicId ?? request.conversation.topicId,
     modelName: model.name ?? model.id
   })
@@ -160,7 +185,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const { contextSettings, compressionModel } = await resolveRequestContextSettings(
     model,
     request.conversation,
-    assistant?.settings.contextSettings
+    request.contextOwner === 'caller' ? { enabled: false } : assistant?.settings.contextSettings
   )
   const hasPersistedOutputs = retained.persistedOutputPaths.size > 0
   // A marker minted on the last permitted tool step can never be read back —
@@ -183,6 +208,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
           hasFunctionToolSignals: toolSignals
             ? toolSignals.browserEnabled === true ||
               toolSignals.computerUseEnabled === true ||
+              toolSignals.genUiEnabled ||
               toolSignals.mcpToolIds.size > 0 ||
               // Same `applies` gate the mcp_resource_* tools use, so a resource-only assistant is not
               // mistaken for a request that loads no function tool.
@@ -237,7 +263,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   const invocationModel = reasoningProfile.support
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
-  const customParameters = extractAiSdkStandardParams(assistant ? getCustomParameters(assistant) : {})
+  const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
     request.callOverrides?.maxOutputTokens,
@@ -282,6 +308,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
                 throw new Error('Conversation owner changed')
               const settings = assistantDataService.getById(assistant.id).settings
               return {
+                computerApproval: { bypass: false, windowId: request.interactionWindowId },
                 browser:
                   toolSignals?.browserEnabled === true &&
                   settings.enableBrowser !== false &&
@@ -326,6 +353,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     provider,
     capabilities,
     sdkConfig,
+    replayRouteId,
     endpointType,
     aiSdkProviderId,
     reasoningProfile,
@@ -365,13 +393,18 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
           })
   const options = buildAgentOptions(
     scope,
-    contributions.stopConditions,
+    contributions,
     customParameters,
     requestedMaxOutputTokens,
     input.getRepairUsagePlugins
   )
   if (request.contextOwner !== 'caller') {
-    applyResponsesInstructions(options, system, endpointType, sdkConfig.providerOptionsKey)
+    applyResponsesInstructions(options, system, endpointType, sdkConfig.providerOptionsKey, {
+      providerId: sdkConfig.providerId,
+      actualProviderId: provider.id,
+      modelId: sdkConfig.modelId,
+      utilityTask: request.utilityTask
+    })
   }
 
   const hookParts = [...contributions.hookParts]
@@ -394,9 +427,16 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
 
   return {
     sdkConfig,
+    replayRouteId,
+    endpointType,
     credentialReceipt,
     tools,
-    plugins: contributions.modelAdapters,
+    // The innermost adapter classifies failures before recovery or retry can observe them.
+    plugins: [
+      ...contributions.modelAdapters,
+      ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBudgetPlugin] : []),
+      providerErrorBoundaryPlugin
+    ],
     system,
     options,
     hookParts,
@@ -405,23 +445,55 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   }
 }
 
-/**
- * OpenAI Responses API expects the system prompt in the top-level `instructions`
- * field. The AI SDK only turns `system` into an input message and leaves
- * `instructions` empty, which lets relay servers inject their own default system
- * prompt and override the user's. Mirror the assembled system prompt there for
- * Responses-endpoint models, unless the user already set it explicitly. (#16008)
- */
+export interface ResponsesInstructionsTarget {
+  providerId?: string
+  actualProviderId?: string
+  modelId?: string
+  utilityTask?: boolean
+}
+
+const OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  'openai',
+  'azure-responses',
+  'cherryin',
+  'newapi',
+  'aihubmix'
+])
+
+const GPT_VERSION_PATTERN = /^gpt-(\d+)(?:\.(\d+)(?=[.-]|$)|-(\d{1,2})(?=[.-]|$)|(?=-|$))/i
+
+function isGpt62OrLaterModel(modelId: string): boolean {
+  const match = GPT_VERSION_PATTERN.exec(getBaseModelName(modelId))
+  if (!match) return false
+  const major = Number(match[1])
+  const minor = Number(match[2] ?? match[3] ?? 0)
+  return major > 6 || (major === 6 && minor >= 2)
+}
+
+function usesDeveloperMessageForResponsesInstructions(target: ResponsesInstructionsTarget | undefined): boolean {
+  if (!target || target.utilityTask) return false
+  if (target.actualProviderId && isCodexProviderId(target.actualProviderId)) return false
+  if (!target.providerId || !OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS.has(target.providerId)) return false
+  return Boolean(target.modelId && isGpt62OrLaterModel(target.modelId))
+}
+
+/** Keeps GPT-6.2+ chat prompts inside the cacheable prefix and preserves relay instructions for legacy routes (#16008). */
 export function applyResponsesInstructions(
   options: AgentOptions,
   system: string | undefined,
   endpointType: EndpointType | undefined,
-  providerOptionsKey: string
+  providerOptionsKey: string,
+  target?: ResponsesInstructionsTarget
 ): void {
   if (!system || endpointType !== ENDPOINT_TYPE.OPENAI_RESPONSES) return
   const providerOptions = (options.providerOptions ??= {})
   const namespace = (providerOptions[providerOptionsKey] ??= {})
   if (namespace.instructions != null) return
+  if (usesDeveloperMessageForResponsesInstructions(target)) {
+    delete namespace.instructions
+    namespace.systemMessageMode = 'developer'
+    return
+  }
   namespace.instructions = system
   // `instructions` does not displace the system input message; without this the
   // whole prompt ships twice.
@@ -459,6 +531,7 @@ async function resolveRequestToolSignals(
   hasAnyKnowledgeBase: boolean
   browserEnabled?: boolean
   computerUseEnabled?: boolean
+  genUiEnabled: boolean
 }> {
   let mcpIdList = request.mcpToolIds
   if (!mcpIdList && request.assistantId) {
@@ -478,6 +551,14 @@ async function resolveRequestToolSignals(
       assistant &&
       request.contextOwner !== 'caller' &&
       application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+    ),
+    // Conversations only: a caller without a topic has no message list to draw the UI in, and a
+    // one-shot window cannot send the message a Button fills in.
+    genUiEnabled: Boolean(
+      request.conversation.topicId &&
+      !request.oneShot &&
+      assistant &&
+      application.get('PreferenceService').get('chat.gen_ui.enabled')
     ),
     hasAnyKnowledgeBase: resolveHasAnyKnowledgeBase()
   }
@@ -506,7 +587,7 @@ export async function resolveTools(
   mcpResourceServerIds: ReadonlySet<string>
   mcpServerIds: ReadonlySet<string>
 }> {
-  const { mcpToolIds, mcpResourceServerIds, hasAnyKnowledgeBase, browserEnabled, computerUseEnabled } =
+  const { mcpToolIds, mcpResourceServerIds, hasAnyKnowledgeBase, browserEnabled, computerUseEnabled, genUiEnabled } =
     signals ?? (await resolveRequestToolSignals(request, assistant))
   if (mcpToolIds.size) {
     // Reconcile selected tool ids against every active server's cache-only catalog,
@@ -520,6 +601,7 @@ export async function resolveTools(
     paintingModel: paintingModel ?? undefined,
     browserEnabled,
     computerUseEnabled,
+    genUiEnabled,
     mcpToolIds,
     mcpResourceServerIds,
     hasFileAttachments,
@@ -534,13 +616,14 @@ export async function resolveTools(
   const clientTools = request.callOverrides?.tools
   const clientToolNames = new Set(Object.keys(clientTools ?? {}))
   // A lone fs_read has nothing to read back: no other tool can produce an
-  // offloadable output mid-loop (#18084).
+  // offloadable output mid-loop (#18084). render_ui returns only a short note.
+  const producers = selected.filter((entry) => entry.name !== GEN_UI_TOOL_NAME)
   const activeEntries =
     !hasPersistedOutputs &&
     clientToolNames.size === 0 &&
-    selected.length === 1 &&
-    selected[0].name === FS_READ_TOOL_NAME
-      ? []
+    producers.length === 1 &&
+    producers[0].name === FS_READ_TOOL_NAME
+      ? selected.filter((entry) => entry.name !== FS_READ_TOOL_NAME)
       : selected
   let tools: ToolSet | undefined
   if (activeEntries.length > 0) {
@@ -648,7 +731,7 @@ function resolveHasAnyKnowledgeBase(): boolean {
  */
 function buildAgentOptions(
   scope: RequestScope,
-  featureStopConditions: StopCondition<ToolSet>[],
+  contributions: FeatureContributions,
   customParameters: ReturnType<typeof extractAiSdkStandardParams>,
   requestedMaxOutputTokens: number | undefined,
   getRepairUsagePlugins?: () => AiPlugin[]
@@ -686,28 +769,58 @@ function buildAgentOptions(
       reasoning
     }
   )
-  let standardParams: Partial<Record<string, unknown>> = {}
+  const {
+    temperature = assistant && getTemperature(assistant.settings, model, reasoning),
+    topP = assistant && getTopP(assistant.settings, model, reasoning),
+    ...customRest
+  } = customParameters.standardParams
+  let standardParams: Partial<Record<string, unknown>> = {
+    ...customRest,
+    ...(temperature !== undefined && { temperature }),
+    ...(topP !== undefined && { topP })
+  }
   let bodyParams: Record<string, unknown> = {}
-  if (assistant) {
-    const {
-      temperature = getTemperature(assistant.settings, model, reasoning),
-      topP = getTopP(assistant.settings, model, reasoning),
-      ...customRest
-    } = customParameters.standardParams
-    standardParams = {
-      ...customRest,
-      ...(temperature !== undefined && { temperature }),
-      ...(topP !== undefined && { topP })
+  let { providerParams } = customParameters
+  if (Object.keys(providerParams).length > 0) {
+    bodyParams = selectCustomBodyParameters(providerParams, providerOptions, provider.id)
+    if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+      delete bodyParams.store
     }
-
-    if (Object.keys(customParameters.providerParams).length > 0) {
-      bodyParams = selectCustomBodyParameters(customParameters.providerParams, providerOptions, provider.id)
-      providerOptions = mergeCustomProviderParameters(
-        providerOptions,
-        customParameters.providerParams,
-        provider.id,
-        sdkConfig.providerId === 'google-vertex-maas' ? 'openai-compatible' : aiSdkProviderId
+    const customChoice = bodyParams.tool_choice
+    if (
+      endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+      (customChoice === 'auto' || customChoice === 'none' || customChoice === 'any' || customChoice === 'required')
+    ) {
+      delete bodyParams.tool_choice
+      providerParams = { ...providerParams }
+      delete providerParams.tool_choice
+      const type = customChoice === 'any' ? 'required' : customChoice
+      contributions.modelAdapters.push(
+        definePlugin({
+          name: 'anthropic-custom-tool-choice',
+          enforce: 'post',
+          configureContext: (context) => {
+            context.middlewares ??= []
+            context.middlewares.push({
+              specificationVersion: 'v3',
+              transformParams: async ({ params }) =>
+                params.tools?.length && params.toolChoice === undefined ? { ...params, toolChoice: { type } } : params
+            })
+          }
+        })
       )
+    }
+    providerOptions = mergeCustomProviderParameters(
+      providerOptions,
+      providerParams,
+      provider.id,
+      sdkConfig.providerId === 'google-vertex-maas' ? 'openai-compatible' : aiSdkProviderId
+    )
+    if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && typeof bodyParams.reasoning_effort === 'string') {
+      const { reasoning_effort, ...remainingBodyParams } = bodyParams
+      bodyParams = remainingBodyParams
+      const key = sdkConfig.providerOptionsKey
+      providerOptions[key] = { ...providerOptions[key], reasoningEffort: reasoning_effort }
     }
   }
 
@@ -766,14 +879,22 @@ function buildAgentOptions(
     { standardParams, providerOptions: effectiveProviderOptions, bodyParams },
     model
   )
+  const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
+  const customBodyParams = chatCompletions ? omit(sanitized.bodyParams, ['stream_options']) : sanitized.bodyParams
   // Capture only filtered body parameters; a fetch closure cannot be sanitized later.
-  if (Object.keys(sanitized.bodyParams).length > 0) {
+  if (chatCompletions || Object.keys(customBodyParams).length > 0) {
     sdkConfig.providerSettings.fetch = createCustomParamsFetch(
       sdkConfig.providerSettings.fetch ?? globalThis.fetch,
-      sanitized.bodyParams
+      customBodyParams,
+      chatCompletions
     )
   }
-  const hasProviderOptions = Object.values(sanitized.providerOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
+  const finalProviderOptions =
+    chatCompletions && !resolveEndpointDialect(provider, endpointType).streamOptions
+      ? withoutChatStreamUsage(sanitized.providerOptions)
+      : sanitized.providerOptions
+  const hasProviderOptions = Object.values(finalProviderOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
 
   const { headers: callerHeaders, maxRetries } = request.requestOptions ?? {}
   // A provider that keys on the conversation declared the header; the caller's own headers win.
@@ -782,7 +903,8 @@ function buildAgentOptions(
     : callerHeaders
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)
-  const stopWhen = request.contextOwner === 'caller' ? undefined : composeStopWhen(baseStopWhen, featureStopConditions)
+  const stopWhen =
+    request.contextOwner === 'caller' ? undefined : composeStopWhen(baseStopWhen, contributions.stopConditions)
   const telemetry = buildTelemetry(scope)
 
   return {
@@ -790,7 +912,9 @@ function buildAgentOptions(
     ...(stopWhen && { stopWhen }),
     ...(headers && { headers }),
     ...(callOverrides?.toolChoice && { toolChoice: callOverrides.toolChoice }),
-    ...(hasProviderOptions && { providerOptions: sanitized.providerOptions }),
+    ...(callOverrides?.activeTools && { activeTools: callOverrides.activeTools }),
+    ...(callOverrides?.output && { output: callOverrides.output }),
+    ...(hasProviderOptions && { providerOptions: finalProviderOptions }),
     ...(telemetry && { telemetry }),
     ...sanitized.standardParams,
     context: requestContext,
@@ -802,6 +926,8 @@ function buildAgentOptions(
             providerSettings: sdkConfig.providerSettings,
             modelId: sdkConfig.modelId,
             headers,
+            signal: scope.signal,
+            retryInvalidOutput: maxRetries !== 0,
             getUsagePlugins: getRepairUsagePlugins
           })
   }
@@ -841,6 +967,9 @@ export function applyCallOverrides(
   if (callOverrides.topP !== undefined) sampling.topP = callOverrides.topP
   if (callOverrides.topK !== undefined) sampling.topK = callOverrides.topK
   if (callOverrides.stopSequences !== undefined) sampling.stopSequences = callOverrides.stopSequences
+  if (callOverrides.presencePenalty !== undefined) sampling.presencePenalty = callOverrides.presencePenalty
+  if (callOverrides.frequencyPenalty !== undefined) sampling.frequencyPenalty = callOverrides.frequencyPenalty
+  if (callOverrides.seed !== undefined) sampling.seed = callOverrides.seed
   const standardParams = { ...base.standardParams, ...filterStandardParams(sampling, model) }
 
   let providerOptions = base.providerOptions

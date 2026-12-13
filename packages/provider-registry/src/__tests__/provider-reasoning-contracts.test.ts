@@ -16,6 +16,19 @@ const override = (providerId: string, modelId: string) => {
 }
 
 describe('provider reasoning contracts', () => {
+  it.each(['glm-5-3', 'glm-5-3-flash', 'glm-5-4'])(
+    'gives Zhipu %s an always-on effort wire without an off switch',
+    (modelId) => {
+      const contract = override('zhipu', modelId).reasoningContracts?.['openai-chat-completions']
+      expect(contract?.support).toEqual({ defaultEffort: 'max' })
+      expect(contract?.wire?.off).toBeUndefined()
+      expect(contract?.wire?.effort?.operations).toEqual([
+        { target: 'thinking.type', value: { source: 'literal', value: 'enabled' } },
+        { target: 'reasoningEffort', value: { source: 'effort' } }
+      ])
+    }
+  )
+
   it.each(['kimi-k3', 'kimi-k3-fast'])('gives Moonshot %s an effort wire of its own', (modelId) => {
     // The provider wire only carries `thinking.type`; without this contract every tier collapses to it.
     const moonshotWire = override('moonshot', modelId).reasoningContracts?.['openai-chat-completions']?.wire
@@ -79,6 +92,15 @@ describe('provider reasoning contracts', () => {
   // `reasoningConfig.*` namespace, so it isn't the shared anthropic dialect.
   // The first-party anthropic pin is gone — Opus 4.5 now reaches the same wire
   // through `wireDialect: 'budget'` (locked in reasoning-dialect.test.ts).
+  it('uses adaptive effort for Claude Opus 5.5 on aws-bedrock', () => {
+    const model = override('aws-bedrock', 'claude-opus-5-5')
+    expect(model.apiModelId).toBe('global.anthropic.claude-opus-5-5')
+    const contract = model.reasoningContracts?.['anthropic-messages']
+    expect(contract?.wire?.effort?.operations).toEqual([
+      { target: 'reasoningConfig.type', value: { source: 'literal', value: 'adaptive' } },
+      { target: 'reasoningConfig.maxReasoningEffort', value: { source: 'effort' } }
+    ])
+  })
 
   // No provider hand-pins a Gemini dialect any more — it comes from the model's
   // declared `wireDialect`, so a new google-generate-content gateway cannot get

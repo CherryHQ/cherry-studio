@@ -4,10 +4,14 @@
 
 import * as z from 'zod'
 
+import { AgentSessionImportMetadataSchema } from '@shared/data/types/conversationImport'
+import { GroupIdSchema } from '@shared/data/types/group'
+import { UniqueModelIdSchema } from '@shared/data/types/model'
 import { TraceIdSchema } from '@shared/data/types/trace'
 
+import { ConversationListSortBySchema, ConversationListSortLocaleSchema } from '../../types/conversationList'
 import type { CursorPaginationResponse } from '../types'
-import type { OrderEndpoints } from './_endpointHelpers'
+import { type OrderEndpoints, OrderRequestSchema } from './_endpointHelpers'
 import {
   type AgentSessionWorkspaceSource,
   AgentSessionWorkspaceSourceSchema,
@@ -28,10 +32,15 @@ export const SessionNameEntitySchema = z.string().max(255)
 export const AgentSessionEntitySchema = z.strictObject({
   id: z.string(),
   agentId: z.string().nullable(),
+  /** Optional custom group ID. */
+  groupId: GroupIdSchema.nullable().optional(),
+  /** Per-session model override; null/missing follows the parent agent's model. */
+  model: UniqueModelIdSchema.nullable().optional(),
   /** May be empty for an untitled placeholder session, matching topic.name semantics. */
   name: SessionNameEntitySchema,
   isNameManuallyEdited: z.boolean(),
   description: z.string().optional(),
+  importMetadata: AgentSessionImportMetadataSchema.nullable().optional(),
   workspaceId: z.string(),
   workspace: AgentWorkspaceEntitySchema,
   /** Container-level OTel trace id — one trace tree per session. */
@@ -51,6 +60,7 @@ export const CreateAgentSessionSchema = z.strictObject({
   agentId: z.string().min(1),
   name: SessionNameEntitySchema,
   description: z.string().optional(),
+  model: UniqueModelIdSchema.nullable().optional(),
   workspace: AgentSessionWorkspaceSourceSchema
 })
 export type CreateAgentSessionDto = z.infer<typeof CreateAgentSessionSchema>
@@ -59,10 +69,19 @@ export const UpdateAgentSessionSchema = z.strictObject({
   name: SessionNameEntitySchema.optional(),
   isNameManuallyEdited: z.boolean().optional(),
   description: z.string().optional(),
-  agentId: z.string().min(1).optional()
+  agentId: z.string().min(1).optional(),
+  groupId: GroupIdSchema.nullable().optional(),
+  model: UniqueModelIdSchema.nullable().optional()
 })
 
 export type UpdateAgentSessionDto = z.infer<typeof UpdateAgentSessionSchema>
+
+/** Atomically update a session's custom group and global order. */
+export const MoveAgentSessionSchema = z.strictObject({
+  groupId: GroupIdSchema.nullable().optional(),
+  order: OrderRequestSchema
+})
+export type MoveAgentSessionDto = z.infer<typeof MoveAgentSessionSchema>
 
 /**
  * Body for `PUT /agent-sessions/:sessionId/workspace`. Replacing a session's
@@ -76,6 +95,9 @@ export type SetAgentSessionWorkspaceDto = AgentSessionWorkspaceSource
 
 /** Query for `GET /agent-sessions` (cursor pagination + optional agent filter). */
 export const ListAgentSessionsQuerySchema = z.strictObject({
+  sortBy: ConversationListSortBySchema.optional(),
+  sortLocale: ConversationListSortLocaleSchema.optional(),
+  sortOrder: z.enum(['asc', 'desc']).optional(),
   ids: z.array(z.string().min(1)).min(1).max(200).optional(),
   agentId: z.string().optional(),
   workspaceId: z.string().min(1).optional(),
@@ -164,6 +186,15 @@ export type AgentSessionSchemas = {
     PATCH: {
       params: { sessionId: string }
       body: UpdateAgentSessionDto
+      response: AgentSessionEntity
+    }
+  }
+
+  /** Atomically move a session to another custom group and order position. */
+  '/agent-sessions/:sessionId/move': {
+    POST: {
+      params: { sessionId: string }
+      body: MoveAgentSessionDto
       response: AgentSessionEntity
     }
   }

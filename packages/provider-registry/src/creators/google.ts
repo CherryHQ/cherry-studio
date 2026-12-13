@@ -1,5 +1,34 @@
+import type { ImageModeDef } from '../schemas/model'
 import { googleModels } from './_api'
 import { defineCreator } from './types'
+
+const nanoBanana3Supports = {
+  aspectRatio: {
+    default: 'auto',
+    options: [
+      'auto',
+      'ASPECT_1_1',
+      'ASPECT_1_4',
+      'ASPECT_1_8',
+      'ASPECT_2_3',
+      'ASPECT_3_2',
+      'ASPECT_3_4',
+      'ASPECT_4_1',
+      'ASPECT_4_3',
+      'ASPECT_4_5',
+      'ASPECT_5_4',
+      'ASPECT_8_1',
+      'ASPECT_9_16',
+      'ASPECT_16_9',
+      'ASPECT_21_9'
+    ],
+    render: 'chips',
+    type: 'enum'
+  },
+  imageResolution: { default: '1K', options: ['1K', '2K', '4K', '8K'], render: 'chips', type: 'enum' },
+  background: { default: 'auto', options: ['auto', 'transparent', 'opaque'], type: 'enum' },
+  outputFormat: { default: 'auto', options: ['auto', 'svg'], type: 'enum' }
+} satisfies ImageModeDef['supports']
 
 export default defineCreator({
   id: 'google',
@@ -9,6 +38,9 @@ export default defineCreator({
   reasoningFamilies: [
     { pattern: '^gemini-4(?:[.-]|$)', wireDialect: 'effort', template: true },
     { pattern: '^gemini-4-argon(?:$|[ @:-])', effort: ['low', 'medium', 'high'], toggle: false },
+    { pattern: '^gemini-4-carbon(?:$|[ @:-])', effort: ['low', 'medium', 'high'], toggle: false },
+    { pattern: '^gemini-4-hydrogen(?:$|[ @:-])', effort: ['low', 'medium', 'high', 'xhigh'], toggle: false },
+    { pattern: '^gemini-4-neon(?:$|[ @:-])', effort: ['low', 'medium', 'high', 'xhigh'], toggle: false },
     // Native-protocol dialect (google-generate-content). Gemini 2.x takes
     // `thinkingConfig.thinkingBudget` and hard-rejects the Gemini 3
     // `thinkingLevel` field, so the split is declared here rather than inferred
@@ -69,7 +101,14 @@ export default defineCreator({
     'text-multilingual-embedding'
   ],
   // Gemini 3+ can combine native tools with function declarations.
-  serverToolFunctionMixing: ['gemini-3', 'gemini-4-argon', 'gemini-flash-latest', 'gemini-pro-latest'],
+  serverToolFunctionMixing: [
+    'gemini-3',
+    'gemini-4-argon',
+    'gemini-4-hydrogen',
+    'gemini-4-neon',
+    'gemini-flash-latest',
+    'gemini-pro-latest'
+  ],
   models: [
     {
       id: 'gemini-4-argon',
@@ -91,6 +130,105 @@ export default defineCreator({
       reasoning: {
         controls: [{ kind: 'effort', values: ['low', 'medium', 'high'], default: 'medium' }],
         defaultEffort: 'medium',
+        wireDialect: 'effort'
+      },
+      parameterSupport: {
+        temperature: { supported: false },
+        topP: { supported: false },
+        topK: { supported: false },
+        frequencyPenalty: false,
+        presencePenalty: false,
+        maxTokens: true,
+        stopSequences: true,
+        systemMessage: true
+      }
+    },
+    {
+      id: 'gemini-4-carbon',
+      name: 'Gemini 4 Carbon',
+      family: 'gemini-4',
+      capabilities: [
+        'reasoning',
+        'function-call',
+        'image-recognition',
+        'audio-recognition',
+        'video-recognition',
+        'structured-output',
+        'file-input'
+      ],
+      inputModalities: ['text', 'image', 'audio', 'video'],
+      outputModalities: ['text'],
+      contextWindow: 1048576,
+      maxOutputTokens: 1048576,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high'], default: 'medium' }],
+        defaultEffort: 'medium',
+        wireDialect: 'effort'
+      },
+      parameterSupport: {
+        temperature: { supported: false },
+        topP: { supported: false },
+        topK: { supported: false },
+        frequencyPenalty: false,
+        presencePenalty: false,
+        maxTokens: true,
+        stopSequences: true,
+        systemMessage: true
+      }
+    },
+    {
+      id: 'gemini-4-hydrogen',
+      name: 'Gemini 4 Hydrogen',
+      family: 'gemini-4',
+      capabilities: [
+        'reasoning',
+        'function-call',
+        'image-recognition',
+        'audio-recognition',
+        'video-recognition',
+        'structured-output',
+        'file-input'
+      ],
+      inputModalities: ['text', 'image', 'audio', 'video'],
+      outputModalities: ['text'],
+      contextWindow: 1048576,
+      maxOutputTokens: 1048576,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh'], default: 'high' }],
+        defaultEffort: 'high',
+        wireDialect: 'effort'
+      },
+      parameterSupport: {
+        temperature: { supported: false },
+        topP: { supported: false },
+        topK: { supported: false },
+        frequencyPenalty: false,
+        presencePenalty: false,
+        maxTokens: true,
+        stopSequences: true,
+        systemMessage: true
+      }
+    },
+    {
+      id: 'gemini-4-neon',
+      name: 'Gemini 4 Neon',
+      family: 'gemini-4',
+      capabilities: [
+        'reasoning',
+        'function-call',
+        'image-recognition',
+        'audio-recognition',
+        'video-recognition',
+        'structured-output',
+        'file-input'
+      ],
+      inputModalities: ['text', 'image', 'audio', 'video'],
+      outputModalities: ['text'],
+      contextWindow: 1048576,
+      maxOutputTokens: 1048576,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh'], default: 'high' }],
+        defaultEffort: 'high',
         wireDialect: 'effort'
       },
       parameterSupport: {
@@ -163,6 +301,31 @@ export default defineCreator({
                 render: 'chips',
                 type: 'enum'
               }
+            }
+          }
+        }
+      }
+    },
+    {
+      id: 'gemini-nano-banana-3',
+      name: 'Nano Banana 3',
+      family: 'gemini-flash',
+      capabilities: ['reasoning', 'image-recognition', 'image-generation', 'video-recognition', 'file-input'],
+      contextWindow: 131072,
+      maxOutputTokens: 65536,
+      inputModalities: ['text', 'image', 'video'],
+      outputModalities: ['text', 'image'],
+      reasoning: { controls: [{ kind: 'effort', values: ['minimal', 'medium', 'high'], default: 'medium' }] },
+      imageGeneration: {
+        modes: {
+          generate: { maxInputImages: 14, supports: nanoBanana3Supports },
+          edit: { maxInputImages: 14, supports: nanoBanana3Supports },
+          // Google's UPSCALE API rejects `aspectRatio` and text prompts with a 400.
+          upscale: {
+            requirePrompt: false,
+            maxInputImages: 14,
+            supports: {
+              imageResolution: { default: '2K', options: ['2K', '4K', '8K'], render: 'chips', type: 'enum' }
             }
           }
         }

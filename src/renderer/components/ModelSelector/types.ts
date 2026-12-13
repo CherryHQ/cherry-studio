@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import type { ThinkingOption } from '@renderer/types/reasoning'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { CommandId } from '@shared/utils/command'
@@ -11,6 +12,12 @@ export type ModelSelectorAlign = 'start' | 'center' | 'end'
 export type ModelSelectorSelectionType = 'model' | 'id'
 export type ModelSelectorMountStrategy = 'destroy' | 'lazy-keep'
 export type ModelSelectorFilter = (model: Model, provider?: Provider) => boolean
+
+export interface ModelSelectorReasoningConfig {
+  value: ThinkingOption
+  onSelect: (model: Model, effort: ThinkingOption) => void
+  disabled?: boolean
+}
 
 interface ModelSelectorCommonProps {
   trigger: ReactNode
@@ -28,6 +35,7 @@ interface ModelSelectorCommonProps {
   sideOffset?: number
   contentClassName?: string
   portalContainer?: HTMLElement | null
+  allowPresentationSwitch?: boolean
   mountStrategy?: ModelSelectorMountStrategy
   multiSelectMode?: boolean
   defaultMultiSelectMode?: boolean
@@ -35,6 +43,7 @@ interface ModelSelectorCommonProps {
   onSettingsNavigate?: (navigate: () => void) => void
   shortcut?: CommandId
   composition?: ModelSelectorComposition
+  reasoning?: ModelSelectorReasoningConfig
 }
 
 export interface ModelSelectorSingleModelProps extends ModelSelectorCommonProps {
@@ -82,6 +91,7 @@ export interface ModelSelectorGroupItem {
   groupKind: 'pinned' | 'provider'
   provider?: Provider
   canNavigateToSettings?: boolean
+  titleAction?: ReactNode
   trailing?: ReactNode
 }
 
@@ -108,20 +118,27 @@ export interface ModelSelectorActionItem {
   leading?: ReactNode
   trailing?: ReactNode
   detail?: ReactNode
+  /** Same rank as `ModelSelectorPresentation.priority`: higher sorts later in its group. */
+  priority?: number
   onAction: () => void
 }
 
 export interface ModelSelectorPresentation {
   tags: readonly ModelSelectorTag[]
+  /** Rendered ahead of the tags, e.g. what the user must do before the model works. */
+  badge?: ReactNode
   description?: ReactNode
   disabled?: boolean
   priority?: number
+  /** Runs instead of selecting the row, as an action row does, e.g. to sign in first. */
+  onAction?: () => void
 }
 
 export interface ModelSelectorComposition {
   providerGroups?: readonly {
     id: string
     providerIds: readonly string[]
+    titleAction?: ReactNode
     trailing?: ReactNode
   }[]
   actions?: readonly ModelSelectorActionItem[]

@@ -84,7 +84,7 @@ vi.mock('../McpPrompt', () => ({ default: () => null }))
 vi.mock('../McpResource', () => ({ default: () => null }))
 vi.mock('../McpTool', () => ({ default: () => null }))
 
-vi.mock('../McpServerFields', async (importOriginal) => {
+vi.mock('@renderer/components/mcp/McpServerFields', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
@@ -95,7 +95,21 @@ vi.mock('../McpServerFields', async (importOriginal) => {
         <input {...form.register('name')} />
       </label>
     ),
-    McpRuntimeFields: () => null,
+    McpRuntimeFields: ({
+      form
+    }: {
+      form: { register: (name: 'timeout', opts?: { setValueAs?: (v: unknown) => unknown }) => Record<string, unknown> }
+    }) => (
+      <label>
+        Timeout
+        <input
+          type="number"
+          {...form.register('timeout', {
+            setValueAs: (v: unknown) => (v === '' || v == null ? undefined : Number(v))
+          })}
+        />
+      </label>
+    ),
     McpTransportFields: () => null
   }
 })
@@ -104,7 +118,7 @@ vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<object>()
   return {
     ...actual,
-    useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key })
+    useTranslation: () => ({ t: (key: string, fallback?: unknown) => (typeof fallback === 'string' ? fallback : key) })
   }
 })
 
@@ -390,5 +404,51 @@ describe('McpSettings', () => {
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/settings/mcp' }))
     expect(mocks.toastSuccess).toHaveBeenCalled()
     expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+
+  it('locks package-managed fields, hides delete, saves runtime fields only, and links to plugin details', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'plugin-mcp-1',
+      name: 'Plugin MCP',
+      type: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+      installSource: 'plugin',
+      sourcePluginId: 'acme-tools',
+      timeout: 60,
+      longRunning: false,
+      isActive: false
+    }
+    mocks.updateMcpServer.mockResolvedValue(currentServer)
+
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    expect(screen.getByText('settings.mcp.managedByPluginTitle')).toBeInTheDocument()
+    expect(screen.getByLabelText('Server name')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /common\.delete/ })).not.toBeInTheDocument()
+
+    const timeoutInput = screen.getByLabelText('Timeout')
+    expect(timeoutInput).not.toBeDisabled()
+    await user.clear(timeoutInput)
+    await user.type(timeoutInput, '120')
+    await user.click(screen.getByRole('button', { name: /common\.save/ }))
+
+    await waitFor(() =>
+      expect(mocks.updateMcpServer).toHaveBeenCalledWith({
+        body: {
+          timeout: 120,
+          longRunning: false,
+          isActive: false
+        }
+      })
+    )
+
+    await user.click(screen.getAllByRole('button', { name: 'settings.mcp.manageInPlugins' })[0])
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/settings/plugins/$pluginId',
+      params: { pluginId: 'acme-tools' }
+    })
   })
 })

@@ -15,6 +15,9 @@ import { pinTable } from '@data/db/schemas/pin'
 import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
+import { Emitter } from '@main/core/lifecycle'
+import { getAppLanguage } from '@main/i18n'
+import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
@@ -31,10 +34,14 @@ import type {
 } from '@shared/data/api/schemas/topics'
 import type { CursorPaginationResponse, DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { Topic } from '@shared/data/types/topic'
+import { createNameComparator } from '@shared/utils/nameOrdering'
 
 import { getDataService, registerDataService } from './dataServiceRegistry'
+import { groupService } from './GroupService'
 import { pinService } from './PinService'
+import { pluginStorageService } from './PluginStorageService'
 import { tagService } from './TagService'
+import { decodeListCursor, keysetOrdering } from './utils/keysetCursor'
 import { applyMoves, insertWithOrderKey } from './utils/orderKey'
 import {
   decodePinnedListCursor,
@@ -120,14 +127,33 @@ function assertActiveAssistantTx(tx: Pick<DbOrTx, 'select'>, assistantId: string
   if (!assistant) throw DataApiErrorFactory.notFound('Assistant', assistantId)
 }
 
+function validateTopicGroupTx(tx: Pick<DbOrTx, 'select'>, groupId: string | null | undefined): void {
+  if (groupId == null) return
+
+  const group = groupService.findByIdTx(tx, groupId)
+  if (!group) {
+    const message = `Topic group not found: ${groupId}`
+    throw DataApiErrorFactory.validation({ groupId: [message] }, message)
+  }
+
+  if (group.entityType !== 'topic') {
+    const message = `Topic group must have entityType 'topic': ${groupId}`
+    throw DataApiErrorFactory.validation({ groupId: [message] }, message)
+  }
+}
+
 export class TopicService {
+  private readonly changed = new Emitter<readonly string[]>()
+  readonly onChanged = this.changed.event
+
   notifyReadModelChange(
     topicIds: readonly string[],
     kind: 'membership' | 'projection',
-    options: { deleted?: boolean } = {}
+    options: { deleted?: boolean; artifactAssistantIds?: readonly (string | null)[] } = {}
   ): void {
     if (topicIds.length === 0) return
     const entityIds = [...new Set(topicIds)]
+    this.changed.fire(entityIds)
     // A terminal single delete scopes its by-id effect to that exact id; batches keep
     // one broadcast-wide entry per the shared data-change contract (batch = one entry,
     // and one entry can carry only one routeParams).
@@ -135,11 +161,15 @@ export class TopicService {
       options.deleted && entityIds.length === 1
         ? [{ endpoint: '/topics/:id', routeParams: { id: entityIds[0] }, entityIds }]
         : [{ endpoint: '/topics/:id', entityIds }]
+    const artifactEffects = [...new Set(options.artifactAssistantIds)].flatMap((id): DataApiDataChangeEffect[] =>
+      id ? [{ endpoint: '/assistants/:id/artifacts', kind: 'membership', routeParams: { id } }] : []
+    )
     notifyDataApiDataChange([
       { endpoint: '/topics', kind, entityIds },
       { endpoint: '/topics', kind: 'order', dimension: 'lastActivityAt', entityIds },
       ...byIdEffects,
-      { endpoint: '/topics/latest' }
+      { endpoint: '/topics/latest' },
+      ...artifactEffects
     ])
   }
 
@@ -288,15 +318,17 @@ export class TopicService {
   }
 
   private createTx(tx: DbOrTx, dto: CreateTopicDto): TopicRow {
-    const createdAt = Date.now()
+    if (dto.groupId !== undefined) validateTopicGroupTx(tx, dto.groupId)
+    const createdAt = dto.createdAt ? Date.parse(dto.createdAt) : Date.now()
     const topicRow = insertWithOrderKey(
       tx,
       topicTable,
       {
         name: dto.name,
         assistantId: dto.assistantId,
+        groupId: dto.groupId ?? null,
         activeNodeId: null,
-        lastActivityAt: createdAt,
+        lastActivityAt: dto.lastActivityAt ? Math.max(createdAt, Date.parse(dto.lastActivityAt)) : createdAt,
         createdAt,
         updatedAt: createdAt
       },
@@ -379,9 +411,9 @@ export class TopicService {
   update(id: string, dto: UpdateTopicDto): Topic {
     const dbService = application.get('DbService')
 
-    const topic = dbService.withWriteTx((tx) => {
+    const { row, previousAssistantId } = dbService.withWriteTx((tx) => {
       const [existing] = tx
-        .select({ id: topicTable.id })
+        .select({ assistantId: topicTable.assistantId })
         .from(topicTable)
         .where(and(eq(topicTable.id, id), isNull(topicTable.deletedAt)))
         .limit(1)
@@ -403,31 +435,42 @@ export class TopicService {
         }
         updates.assistantId = dto.assistantId
       }
+      if (dto.groupId !== undefined) {
+        validateTopicGroupTx(tx, dto.groupId)
+        updates.groupId = dto.groupId
+      }
 
       const [row] = tx.update(topicTable).set(updates).where(eq(topicTable.id, id)).returning().all()
       if (!row) throw DataApiErrorFactory.notFound('Topic', id)
 
-      return rowToTopic(row)
+      return { row, previousAssistantId: existing.assistantId }
     })
-    this.notifyReadModelChange([id], 'projection')
+    this.notifyReadModelChange([id], 'projection', {
+      artifactAssistantIds: previousAssistantId === row.assistantId ? [] : [previousAssistantId, row.assistantId]
+    })
 
     logger.info('Updated topic', { id, changes: Object.keys(dto) })
 
-    return topic
+    return rowToTopic(row)
   }
 
-  /** Atomically update a topic's assistant and global order. */
+  /** Atomically update a topic's assistant, custom group, and/or global order. */
   move(id: string, dto: MoveTopicDto): Topic {
-    const topic = application.get('DbService').withWriteTx((tx) => {
+    const { row, previousAssistantId } = application.get('DbService').withWriteTx((tx) => {
       const [target] = tx
-        .select({ id: topicTable.id })
+        .select({ assistantId: topicTable.assistantId })
         .from(topicTable)
         .where(and(eq(topicTable.id, id), isNull(topicTable.deletedAt)))
         .limit(1)
         .all()
       if (!target) throw DataApiErrorFactory.notFound('Topic', id)
 
-      assertActiveAssistantTx(tx, dto.assistantId)
+      if (dto.assistantId !== undefined) {
+        assertActiveAssistantTx(tx, dto.assistantId)
+      }
+      if (dto.groupId !== undefined) {
+        validateTopicGroupTx(tx, dto.groupId)
+      }
 
       if ('before' in dto.order || 'after' in dto.order) {
         const anchorId = 'before' in dto.order ? dto.order.before : dto.order.after
@@ -437,19 +480,41 @@ export class TopicService {
         }
 
         const [anchor] = tx
-          .select({ assistantId: topicTable.assistantId })
+          .select({ assistantId: topicTable.assistantId, groupId: topicTable.groupId })
           .from(topicTable)
           .where(and(eq(topicTable.id, anchorId), isNull(topicTable.deletedAt)))
           .limit(1)
           .all()
         if (!anchor) throw DataApiErrorFactory.notFound('Topic', anchorId)
-        if (anchor.assistantId !== dto.assistantId) {
-          const message = 'move: anchor topic must belong to the target assistant'
-          throw DataApiErrorFactory.validation({ order: [message] }, message)
+        if (typeof dto.groupId === 'string') {
+          if (anchor.groupId !== dto.groupId) {
+            const message = 'move: anchor topic must belong to the target group'
+            throw DataApiErrorFactory.validation({ order: [message] }, message)
+          }
+        } else if (dto.assistantId !== undefined && dto.groupId === undefined) {
+          if (anchor.assistantId !== dto.assistantId) {
+            const message = 'move: anchor topic must belong to the target assistant'
+            throw DataApiErrorFactory.validation({ order: [message] }, message)
+          }
+        } else if (dto.groupId === null && dto.assistantId !== undefined) {
+          if (anchor.groupId !== null || anchor.assistantId !== dto.assistantId) {
+            const message = 'move: anchor topic must belong to the target assistant'
+            throw DataApiErrorFactory.validation({ order: [message] }, message)
+          }
+        } else if (dto.groupId === null) {
+          if (anchor.groupId !== null) {
+            const message = 'move: anchor topic must not belong to a custom group'
+            throw DataApiErrorFactory.validation({ order: [message] }, message)
+          }
         }
       }
 
-      tx.update(topicTable).set({ assistantId: dto.assistantId }).where(eq(topicTable.id, id)).run()
+      const moveUpdates: Partial<typeof topicTable.$inferInsert> = {}
+      if (dto.assistantId !== undefined) moveUpdates.assistantId = dto.assistantId
+      if (dto.groupId !== undefined) moveUpdates.groupId = dto.groupId
+      if (Object.keys(moveUpdates).length > 0) {
+        tx.update(topicTable).set(moveUpdates).where(eq(topicTable.id, id)).run()
+      }
       applyMoves(tx, topicTable, [{ id, anchor: dto.order }], {
         pkColumn: topicTable.id,
         scope: isNull(topicTable.deletedAt)
@@ -457,10 +522,12 @@ export class TopicService {
 
       const [row] = tx.select().from(topicTable).where(eq(topicTable.id, id)).limit(1).all()
       if (!row) throw DataApiErrorFactory.notFound('Topic', id)
-      return rowToTopic(row)
+      return { row, previousAssistantId: target.assistantId }
     })
-    this.notifyReadModelChange([id], 'projection')
-    return topic
+    this.notifyReadModelChange([id], 'projection', {
+      artifactAssistantIds: previousAssistantId === row.assistantId ? [] : [previousAssistantId, row.assistantId]
+    })
+    return rowToTopic(row)
   }
 
   /** Move an active topic to the Recycle Bin by default; permanently remove only a topic already there. */
@@ -592,6 +659,7 @@ export class TopicService {
       messageService.purgeByTopicIdsTx(tx, chunk)
       tagService.purgeForEntitiesTx(tx, 'topic', chunk)
       pinService.purgeForEntitiesTx(tx, 'topic', chunk)
+      pluginStorageService.purgeForEntitiesTx(tx, 'topic', chunk)
       tx.delete(topicTable).where(inArray(topicTable.id, chunk)).run()
     }
 
@@ -609,7 +677,7 @@ export class TopicService {
       .all()
     if (!row) throw DataApiErrorFactory.notFound('Topic', id)
 
-    this.notifyReadModelChange([id], 'membership')
+    this.notifyReadModelChange([id], 'membership', { artifactAssistantIds: [row.assistantId] })
     logger.info('Restored topic', { id })
     return rowToTopic(row)
   }
@@ -700,16 +768,28 @@ export class TopicService {
 
   /**
    * Two-section page: pinned topics (via `pin` JOIN, ordered by `pin.orderKey`)
-   * then unpinned (ordered by `topic.orderKey ASC, id ASC` — manual/creation
+   * then unpinned (query-selected sort, default `topic.orderKey ASC, id ASC` — manual/creation
    * drag order). A partial pin page spills into the unpinned section to fill
    * `limit`. This mirrors `AgentSessionService.listByCursor` so both rails share
-   * one pagination contract (pinned-first, then manual order); recency ordering
-   * for the time-grouped view is applied by the renderer over the loaded list.
+   * one pagination contract; each selected sort applies before reading a page.
    */
   listByCursor(query: ListTopicsQuery = {}): CursorPaginationResponse<Topic> {
     const db = application.get('DbService').getDb()
     const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT)
     const cursor = decodePinnedListCursor(query.cursor, 'topic')
+    const sortBy = query.sortBy ?? 'orderKey'
+    const direction = query.sortOrder ?? (sortBy === 'orderKey' ? 'asc' : 'desc')
+    const ordering = keysetOrdering(topicTable[sortBy], topicTable.id, { major: direction, tie: 'asc' })
+    const boundary =
+      cursor.section === 'entity' && cursor.orderKey !== null
+        ? sortBy === 'orderKey'
+          ? { key: cursor.orderKey, id: cursor.id }
+          : decodeListCursor(
+              `${cursor.orderKey}:${cursor.id}`,
+              (key) => parseJsonSortKey(key, sortBy === 'name' ? 'string' : 'number'),
+              'topic'
+            )
+        : null
     const search = buildSearchPredicate(query.q)
     const idFilter = query.ids ? inArray(topicTable.id, query.ids) : undefined
     const inTrash = query.inTrash === true
@@ -760,8 +840,7 @@ export class TopicService {
       }
     }
 
-    // Tuple cursor `(orderKey, id)` over `ORDER BY orderKey ASC, id ASC`: the id
-    // tiebreaker prevents dedup/skip across pages when two rows share an orderKey.
+    // The id tiebreak keeps equal sort keys distinct across pages.
     const remaining = limit - items.length
     const pinnedSubquery = db.select({ id: pinTable.entityId }).from(pinTable).where(eq(pinTable.entityType, 'topic'))
 
@@ -772,29 +851,46 @@ export class TopicService {
             lt(topicTable.updatedAt, Number(cursor.orderKey)),
             and(eq(topicTable.updatedAt, Number(cursor.orderKey)), gt(topicTable.id, cursor.id))
           )
-        : or(
-            gt(topicTable.orderKey, cursor.orderKey),
-            and(eq(topicTable.orderKey, cursor.orderKey), gt(topicTable.id, cursor.id))
-          )
+        : boundary
+          ? ordering.where(boundary)
+          : undefined
     }
 
+    const topicFilter = and(
+      inTrash ? isNotNull(topicTable.deletedAt) : isNull(topicTable.deletedAt),
+      idFilter,
+      notInArray(topicTable.id, pinnedSubquery),
+      search
+    )
+    const compareNames =
+      sortBy === 'name' && !inTrash ? createNameComparator(query.sortLocale ?? getAppLanguage(), direction) : undefined
+    const namePage = compareNames
+      ? selectNamePage({
+          names: db.select({ id: topicTable.id, name: topicTable.name }).from(topicTable).where(topicFilter).all(),
+          after: boundary && typeof boundary.key === 'string' ? { name: boundary.key, id: boundary.id } : undefined,
+          compare: compareNames,
+          limit: remaining + 1
+        })
+      : undefined
     const topicRows = db
       .select()
       .from(topicTable)
       .where(
         and(
-          inTrash ? isNotNull(topicTable.deletedAt) : isNull(topicTable.deletedAt),
-          idFilter,
-          notInArray(topicTable.id, pinnedSubquery),
-          topicAfter,
-          search
+          topicFilter,
+          namePage
+            ? inArray(
+                topicTable.id,
+                namePage.map((row) => row.id)
+              )
+            : topicAfter
         )
       )
-      .orderBy(
-        ...(inTrash ? [desc(topicTable.updatedAt), asc(topicTable.id)] : [asc(topicTable.orderKey), asc(topicTable.id)])
-      )
+      .orderBy(...(inTrash ? [desc(topicTable.updatedAt), asc(topicTable.id)] : ordering.orderBy))
       .limit(remaining + 1)
       .all()
+
+    if (compareNames) topicRows.sort(compareNames)
 
     const hasMoreInTopic = topicRows.length > remaining
     for (const row of topicRows.slice(0, remaining)) {
@@ -804,7 +900,12 @@ export class TopicService {
     let nextCursor: string | undefined
     if (hasMoreInTopic) {
       const last = topicRows[remaining - 1]
-      nextCursor = encodeEntityCursor(inTrash ? String(last.updatedAt) : last.orderKey, last.id)
+      nextCursor = inTrash
+        ? encodeEntityCursor(String(last.updatedAt), last.id)
+        : encodeEntityCursor(
+            sortBy === 'orderKey' ? last.orderKey : encodeURIComponent(JSON.stringify(last[sortBy])),
+            last.id
+          )
     }
 
     return { items: items.map((i) => i.topic), nextCursor }
