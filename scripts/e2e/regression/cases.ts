@@ -760,6 +760,41 @@ export const REGRESSION_CASES = [
     tasks: ['knowledge', 'daily-20261211'],
     phase: 'knowledge',
     capabilities: ['desktopAutomation']
+  },
+  {
+    id: 'MP-101',
+    title: 'Mini app details, model settings, data clearing, rollback, and uninstall',
+    tasks: ['mini-app', 'daily-20261213'],
+    phase: 'basicFeatures',
+    capabilities: []
+  },
+  {
+    id: 'MP-157',
+    title: 'Agent creates knowledge base and batch adds sources via kb_manage',
+    tasks: ['agents', 'daily-20261213'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-177',
+    title: 'Copy translation result as image in Markdown, plain text, streaming, and dark theme',
+    tasks: ['translation', 'daily-20261213'],
+    phase: 'translation',
+    capabilities: []
+  },
+  {
+    id: 'MP-135',
+    title: 'Call MCP tools in chat',
+    tasks: ['mcp-skills', 'daily-20261213'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-89',
+    title: 'Painting image edit with reference images and Grok Imagine aspect ratios',
+    tasks: ['paintings', 'daily-20261213'],
+    phase: 'images',
+    capabilities: []
   }
 ] as const
 

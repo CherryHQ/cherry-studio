@@ -20,6 +20,7 @@ import { startTranslationSettingsServer } from '../fixtures/translationSettingsS
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { selectSidebarApp } from '../helpers/navigation'
 import { closeSettings, closeOpenSettingsDrawer, openSettingsSection } from '../helpers/settings'
+import { runTranslationCopyImageScenario } from '../scenarios/translationCopyImage'
 
 const historyTest = test.extend({ profile: 'translation-history' })
 
@@ -825,4 +826,8 @@ test(...caseDefinition('MP-86'), async ({ app, mainWindow }, testInfo) => {
       { preferences, providerId }
     )
   }
+})
+
+test(...caseDefinition('MP-177'), async ({ mainWindow: page }, testInfo) => {
+  await runTranslationCopyImageScenario(page, testInfo)
 })
