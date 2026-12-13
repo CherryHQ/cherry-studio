@@ -231,13 +231,24 @@ export async function renameNode(node: NotesTreeNode, newName: string): Promise<
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
   const title = isFile ? stripMarkdownExt(newName) || newName : newName
-  if (isFile && title === node.name) {
+  if (
+    isFile &&
+    (newName === node.name ||
+      newName === node.externalPath.slice(parentDir.length + 1) ||
+      `${parentDir}/${title}${MARKDOWN_EXT}` === node.externalPath)
+  ) {
     return { path: node.externalPath, name: node.name }
   }
   const { safeName, exists } = await window.api.file.checkFileName(parentDir, title, isFile)
 
   if (safeName.startsWith('.')) {
     throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)
+  }
+  if (isFile && title === node.name) {
+    const entries = exists ? await window.api.file.listDirectory(parentDir, { recursive: false }) : []
+    if (!entries.includes(`${parentDir}/${title}${MARKDOWN_EXT}`)) {
+      return { path: node.externalPath, name: node.name }
+    }
   }
   if (exists) {
     throw new Error(`Target name already exists: ${safeName}`)

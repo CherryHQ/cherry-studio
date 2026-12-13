@@ -29,7 +29,6 @@ import {
   renameNode as renameEntry,
   resolveNotesPath,
   sortTree,
-  stripMarkdownExt,
   uploadNotes
 } from '@renderer/services/NotesService'
 import {
@@ -743,8 +742,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           failureReported = true
           return result
         }
-        const title = node.type === 'file' ? stripMarkdownExt(newName) || newName : newName
-        if (node.name === title) {
+        if (node.name === newName) {
           return { ok: true, name: node.name }
         }
 
@@ -753,6 +751,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         // content is carried through the rename (and no stale-path write races).
         prepared = await prepareMutation()
         const renamed = await renameEntry(node, newName)
+        if (renamed.path === oldPath) {
+          await prepared.finish()
+          return { ok: true, name: renamed.name }
+        }
 
         // Tell the tree primitive about the rename so it mutates the
         // existing TreeNode in place (identity preserved for downstream

@@ -39,6 +39,8 @@ describe('renameNode', () => {
     ['file', 'Existing.md', 'Existing.md', 'Existing.md'],
     ['file', 'Existing.md', 'Existing.MD', 'Existing.md'],
     ['file', 'New.md', 'Renamed.md', 'Renamed.md'],
+    ['file', 'Existing.MD', 'Existing.md', 'Existing.MD'],
+    ['file', 'Guide.md.md', 'Guide.md', 'Guide.md.md'],
     ['folder', 'New', 'Folder.md', 'Folder.md']
   ] as const)('handles a .md title when renaming a %s (%s)', async (type, sourceName, title, targetName) => {
     const { renameNode } = await import('../NotesService')
@@ -81,12 +83,49 @@ describe('renameNode', () => {
     expect([...files]).toEqual([[targetPath, 'Content']])
   })
 
-  it('rejects renaming a note to another note’s filename', async () => {
+  it('accepts the current filename when the filesystem resolves a differently cased suffix to the source', async () => {
     const { renameNode } = await import('../NotesService')
-    const externalPath = '/notes/Draft.md'
+    const files = new Map([['/notes/Existing.MD', 'Source']])
     vi.stubGlobal('api', {
       file: {
-        checkFileName: async () => ({ safeName: 'Existing1', exists: true })
+        checkFileName: async (dir: string, name: string) => ({
+          safeName: name,
+          exists: [...files.keys()].some((path) => path.toLowerCase() === `${dir}/${name}.md`.toLowerCase())
+        }),
+        listDirectory: async () => [...files.keys()]
+      }
+    })
+    await expect(
+      renameNode(
+        {
+          type: 'file',
+          id: '/notes/Existing.MD',
+          externalPath: '/notes/Existing.MD',
+          name: 'Existing',
+          treePath: '/Existing',
+          createdAt: '',
+          updatedAt: ''
+        },
+        'Existing.md'
+      )
+    ).resolves.toEqual({ path: '/notes/Existing.MD', name: 'Existing' })
+    expect([...files]).toEqual([['/notes/Existing.MD', 'Source']])
+  })
+
+  it.each(['Draft.md', 'Existing.MD'])('rejects renaming %s onto another note’s filename', async (sourceName) => {
+    const { renameNode } = await import('../NotesService')
+    const externalPath = `/notes/${sourceName}`
+    const files = new Map([
+      [externalPath, 'Source'],
+      ['/notes/Existing.md', 'Destination']
+    ])
+    vi.stubGlobal('api', {
+      file: {
+        listDirectory: async () => [...files.keys()],
+        checkFileName: async (dir: string, name: string) => ({
+          safeName: name,
+          exists: files.has(`${dir}/${name}.md`)
+        })
       }
     })
 
@@ -96,7 +135,7 @@ describe('renameNode', () => {
           type: 'file',
           externalPath,
           id: externalPath,
-          name: 'Draft',
+          name: sourceName.slice(0, -3),
           treePath: '/Draft',
           createdAt: '',
           updatedAt: ''
@@ -104,6 +143,10 @@ describe('renameNode', () => {
         'Existing.md'
       )
     ).rejects.toThrow('Target name already exists')
+    expect([...files]).toEqual([
+      [externalPath, 'Source'],
+      ['/notes/Existing.md', 'Destination']
+    ])
   })
 
   it.each(['file', 'folder'] as const)(

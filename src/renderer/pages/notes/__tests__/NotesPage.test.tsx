@@ -1329,9 +1329,60 @@ describe('NotesPage print payloads', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('keeps the displayed title when the note’s filename is entered', async () => {
-    expect(await rename('note.md')).toEqual({ ok: true, name: 'note' })
-    expect(toast.error).not.toHaveBeenCalled()
+  it.each([false, true])(
+    'finishes an unchanged filename before reporting success (cleanup fails=%s)',
+    async (fails) => {
+      mocks.renameEntry.mockResolvedValue({ path: '/notes/note.md', name: 'note' })
+      let finish!: () => void
+      const cleanup = new Promise<void>((resolve, reject) => {
+        finish = () => (fails ? reject(new Error('cleanup failed')) : resolve())
+      })
+      mocks.finishMutation.mockReturnValue(cleanup)
+      mocks.showWorkspace = true
+      await renderReadyNotesPage()
+      let operation!: ReturnType<RenameNote>
+      let settled = false
+      await act(async () => {
+        operation = mocks.renameNote!(mocks.noteNode.id, 'note.md')
+        void operation.then(() => {
+          settled = true
+        })
+      })
+      expect(settled).toBe(false)
+      await act(async () => {
+        finish()
+        expect(await operation).toEqual(fails ? { ok: false, reason: 'failed' } : { ok: true, name: 'note' })
+      })
+      expect(mocks.rewritePath).not.toHaveBeenCalled()
+      expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.tree.rename')).toEqual([])
+      expect(mocks.setActiveFilePath).not.toHaveBeenCalled()
+      expect(toast.error).toHaveBeenCalledTimes(fails ? 1 : 0)
+    }
+  )
+
+  it('reports a collision when an uppercase-extension note targets an existing lowercase filename', async () => {
+    const node = { ...mocks.noteNode, id: '/notes/Existing.MD', name: 'Existing', externalPath: '/notes/Existing.MD' }
+    mocks.projectedNodes = [
+      mocks.noteNode,
+      node,
+      { ...node, id: '/notes/Existing.md', externalPath: '/notes/Existing.md' }
+    ]
+    mocks.renameEntry.mockRejectedValue(new Error('Target name already exists: Existing'))
+    expect(await rename('Existing.md', node.id)).toEqual({ ok: false, reason: 'exists' })
+    expect(mocks.rewritePath).not.toHaveBeenCalled()
+  })
+
+  it('preserves a double-suffix note when its current title is entered through the header', async () => {
+    const node = { ...mocks.noteNode, id: '/notes/Guide.md.md', name: 'Guide.md', externalPath: '/notes/Guide.md.md' }
+    mocks.projectedNodes = [node]
+    mocks.activeFilePath = node.externalPath
+    render(<NotesPage />)
+    const input = await screen.findByDisplayValue('Guide')
+    const user = userEvent.setup()
+    await user.clear(input)
+    await user.type(input, 'Guide.md{Enter}')
+    expect(input).toHaveValue('Guide.md')
+    expect(mocks.renameEntry).not.toHaveBeenCalled()
     expect(mocks.prepareMutation).not.toHaveBeenCalled()
   })
 
@@ -1346,13 +1397,14 @@ describe('NotesPage print payloads', () => {
     if (error) expect(toast.error).toHaveBeenCalledWith(error)
   })
 
-  it.each(['missing', 'unchanged', 'metadata', 'cleanup'])(
+  it.each(['missing', 'unchanged', 'metadata', 'cleanup', 'same-path', 'same-path cleanup'])(
     'releases rename suppression after %s so a watcher removal clears selection',
     async (path) => {
       mocks.showWorkspace = true
       const { rerender } = await renderReadyNotesPage()
       if (path === 'metadata') mocks.rewritePath.mockRejectedValue(new Error('metadata failed'))
-      if (path === 'cleanup') mocks.finishMutation.mockRejectedValue(new Error('cleanup failed'))
+      if (path.includes('same-path')) mocks.renameEntry.mockResolvedValue({ path: '/notes/note.md', name: 'note' })
+      if (path.includes('cleanup')) mocks.finishMutation.mockRejectedValue(new Error('cleanup failed'))
       await act(async () => {
         await mocks.renameNote!(
           path === 'missing' ? '/notes/missing.md' : mocks.noteNode.id,
