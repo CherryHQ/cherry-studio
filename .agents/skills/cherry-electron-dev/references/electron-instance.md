@@ -1,7 +1,7 @@
 # Electron Instance Management
 
-Use this as the single runtime procedure for development and PR testing in
-`cherry-electron-dev`.
+Use this as the single runtime procedure for development, PR testing, and any
+other task that needs a development instance in `cherry-electron-dev`.
 
 ## Contents
 
@@ -20,7 +20,7 @@ Choose the caller's policy before touching Electron:
 | Policy | Use | Finish |
 | --- | --- | --- |
 | `persistent` | Ongoing development | Leave a healthy instance running |
-| `ephemeral` | A bounded PR test | Stop only the instance started by this test |
+| `ephemeral` | A bounded task in its own instance: a PR test, an issue reproduction, captures | Stop only the instance started by this task |
 
 Treat pre-existing processes as user-owned. Preserve `userData`, databases,
 caches, and preferences unless the user explicitly requests a reset.
@@ -37,7 +37,8 @@ Track the active instance in `.context/cherry-electron-dev/instance.json` with:
 
 - workspace path and Git HEAD at launch
 - `persistent` or `ephemeral` policy and `user` or `agent` ownership
-- `launch_purpose` (`development`, `pr-test:<number>`, or `external`)
+- `launch_purpose` (`development`, `pr-test:<number>`, `task:<short-name>`, or
+  `external`)
 - `workflow_relation` (`started` or `borrowed`)
 - Electron PID, runner PID/session, and process group
 - CDP and main-process inspector ports
@@ -144,7 +145,10 @@ preventing quit. Verify the old PID and ports are gone before replacement.
 
 Read `package.json` for the current debug command. If its default CDP or
 inspector port belongs to an unrelated process, choose free ports and change
-only those arguments; do not kill the owner.
+only those arguments; do not kill the owner. Append them to the script, where
+the last occurrence wins: `pnpm debug --remote-debugging-port=<CDP_PORT>
+--inspect=<INSPECTOR_PORT>`. Vite moves to the next free port by itself, and
+the main network DevTools server's `EADDRINUSE` in the log is harmless.
 
 Prefer a managed terminal session. With a terminal tool such as
 `exec_command`, request a PTY and short initial yield, retain its returned
@@ -165,8 +169,11 @@ echo $!
 Immediately record the returned runner PID. Resolve and record the real
 Electron PID and PGID after launch.
 
-Keep the existing development profile for `persistent` work. For an isolated
-PR test, set a distinct `CS_DEV_USER_DATA_SUFFIX` and record it.
+Keep the existing development profile for `persistent` work. For `ephemeral`
+work, set a distinct `CS_DEV_USER_DATA_SUFFIX` and record it. An isolated
+profile opens at onboarding, which "Set up later" skips. When the task needs
+configured model providers, such as to call a model, seed it as in
+[Seed an Isolated Profile](seed-isolated-profile.md).
 
 Wait for the selected CDP endpoint, then identify and record the exact target:
 
@@ -190,7 +197,7 @@ For `ephemeral`, stop an instance only when all of these are true:
 
 1. Its verified record has `workflow_relation: started`.
 2. Its verified record still says `ephemeral` and `agent` owned.
-3. Its PID, cwd, and launch purpose still match the current test.
+3. Its PID, cwd, and launch purpose still match the current task.
 
 Leave every borrowed instance running, regardless of whether its existing
 ownership is `user` or `agent`.

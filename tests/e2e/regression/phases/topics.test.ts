@@ -22,6 +22,7 @@ import {
 } from '../helpers/navigation'
 import { collectVirtualizedText, revealVirtualized } from '../helpers/virtualList'
 import { exportTopicFiles } from '../scenarios/exportTopicFiles'
+import { topicListGrouping } from '../scenarios/topicListGrouping'
 
 test(...caseDefinition('MP-05'), async ({ app, mainWindow }, testInfo) => {
   let page = mainWindow
@@ -773,6 +774,10 @@ test(...caseDefinition('MP-44'), async ({ app, mainWindow }, testInfo) => {
   }
 })
 
+test(...caseDefinition('MP-45'), async ({ app, mainWindow }, testInfo) => {
+  await topicListGrouping(app, mainWindow, testInfo)
+})
+
 test(...caseDefinition('MP-46'), async ({ app, mainWindow }, testInfo) => {
   let page = mainWindow
   const prefix = app.resourceName(`Bulk topics ${Date.now()}`)
@@ -822,9 +827,9 @@ test(...caseDefinition('MP-46'), async ({ app, mainWindow }, testInfo) => {
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { expanded: false }).click()
     await page
-      .getByRole('dialog')
+      .getByRole('listbox')
       .last()
-      .getByRole('button')
+      .getByRole('option')
       .filter({ hasText: `${prefix} destination` })
       .click()
     return dialog

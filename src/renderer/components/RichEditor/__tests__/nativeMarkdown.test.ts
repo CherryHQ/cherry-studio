@@ -182,6 +182,45 @@ describe('native markdown round-trip matrix', () => {
     expect(out).toContain('| 1 | 2 |')
   })
 
+  it.each([
+    [
+      'colspan',
+      '<tr><th colspan="2">Quarter</th><th>Total</th></tr><tr><td>Q1</td><td>Sales</td><td><strong>125</strong></td></tr>'
+    ],
+    [
+      'rowspan',
+      '<tr><th>Quarter</th><th>Total</th></tr><tr><td rowspan="2">Q1</td><td>125</td></tr><tr><td>5</td></tr>'
+    ]
+  ])('preserves %s and cell contents when saving and reopening a note', (span, rows) => {
+    const initial = make(`<table>${rows}</table>\n\nAfter the table`)
+    expect(initial.view.dom.querySelector(`[${span}="2"]`)).not.toBeNull()
+    expect(initial.state.doc.firstChild?.textContent).toContain('125')
+    const original = initial.getJSON()
+
+    expect(make(initial.getMarkdown()).getJSON()).toEqual(original)
+  })
+
+  it.each([
+    ['paragraphs', '<p>Install the package.</p><p>Restart the service.</p>'],
+    ['line breaks', '<p>Install the package.<br>Restart the service.</p>'],
+    ['images', '<img src="diagram.png" alt="Deployment diagram">']
+  ])('preserves %s inside a table cell after saving and reopening a note', (_name, cell) => {
+    const initial = make(`<table><tr><th>Step</th></tr><tr><td>${cell}</td></tr></table>`)
+    const original = initial.getJSON()
+    expect(make(initial.getMarkdown()).getJSON()).toEqual(original)
+  })
+
+  it('reopens pipe tables with images between text in header and body cells', () => {
+    const initial = make('| Before ![Header](header.png) after |\n| --- |\n| First ![Body](body.png) last |')
+    const reopened = make(initial.getMarkdown())
+    const cellContents = (selector: string) =>
+      Array.from(reopened.view.dom.querySelector(selector)!.children, (block) =>
+        block.tagName === 'IMG' ? block.getAttribute('src') : block.textContent?.trim()
+      )
+    expect(cellContents('th')).toEqual(['Before', 'header.png', 'after'])
+    expect(cellContents('td')).toEqual(['First', 'body.png', 'last'])
+  })
+
   it('parses and round-trips YAML front matter', () => {
     const src = '---\ntitle: Hi\n---\n\nBody text'
     const top = parse(src)[0]

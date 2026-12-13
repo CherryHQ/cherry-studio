@@ -2,6 +2,8 @@ import mime from 'mime'
 
 import { ipcApi } from '@renderer/ipc'
 import { type FileMetadata } from '@renderer/types/file'
+import { isWin } from '@renderer/utils/platform'
+import { uuid } from '@renderer/utils/uuid'
 import { AbsoluteFilePathSchema, FILE_TYPE, type FileType } from '@shared/types/file'
 import { audioExts, createFilePathHandle, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 
@@ -24,12 +26,9 @@ export function getFileDirectory(filePath: string): string {
  * @returns {string} 文件扩展名（小写），如果没有则返回 '.'
  */
 export function getFileExtension(filePath: string): string {
-  const parts = filePath.split('.')
-  if (parts.length > 1) {
-    const extension = parts.slice(-1)[0].toLowerCase()
-    return '.' + extension
-  }
-  return '.'
+  const separatorIndex = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'))
+  const dotIndex = filePath.lastIndexOf('.')
+  return dotIndex > separatorIndex ? filePath.slice(dotIndex).toLowerCase() : '.'
 }
 
 /**
@@ -54,7 +53,7 @@ export function formatFileSize(bytes: number | null | undefined): string {
   const units = ['KB', 'MB', 'GB', 'TB'] as const
   let value = bytes / 1024
   let unitIndex = 0
-  while (value >= 1024 && unitIndex < units.length - 1) {
+  while (Math.round(value) >= 1024 && unitIndex < units.length - 1) {
     value /= 1024
     unitIndex += 1
   }
@@ -123,6 +122,38 @@ export async function isSupportedFile(filePath: string, supportExts: Set<string>
   } catch (error) {
     return false
   }
+}
+
+/**
+ * Describe the file at `filePath` in the legacy `FileMetadata` shape under a fresh id.
+ * Resolves `null` when the path is not absolute or nothing readable is there.
+ */
+export async function getFileMetadataByPath(filePath: string): Promise<FileMetadata | null> {
+  const absolutePath = AbsoluteFilePathSchema.safeParse(filePath)
+  if (!absolutePath.success) return null
+  const metadata = await ipcApi.request('file.get_metadata', createFilePathHandle(absolutePath.data))
+  if (!metadata) return null
+
+  // A backslash is an ordinary file name character outside Windows.
+  const separatorIndex = Math.max(filePath.lastIndexOf('/'), isWin ? filePath.lastIndexOf('\\') : -1)
+  const name = filePath.slice(separatorIndex + 1)
+  const dotIndex = name.lastIndexOf('.')
+  return {
+    id: uuid(),
+    origin_name: name,
+    name,
+    path: filePath,
+    created_at: new Date(metadata.createdAt).toISOString(),
+    size: metadata.size,
+    ext: dotIndex > 0 ? name.slice(dotIndex) : '',
+    type: metadata.kind === 'file' ? metadata.type : FILE_TYPE.OTHER,
+    count: 1
+  }
+}
+
+/** Read a file as text. `detectEncoding` decodes files that are not UTF-8 (GBK, UTF-16, …). */
+export async function readTextFile(filePath: string, options?: { detectEncoding?: boolean }): Promise<string> {
+  return ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(filePath), ...options })
 }
 
 export async function isTextFile(filePath: string): Promise<boolean> {

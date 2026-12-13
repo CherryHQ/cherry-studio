@@ -25,13 +25,13 @@ First select the main entry point based on your goal, then add skills, MCP, chan
 | Translate text, screenshots, or long documents | [Translation] | OCR, document processing, history, and favorites |
 | Draft and continue processing content | [Notes] | Markdown, search, export, add to knowledge base |
 | Capture interface, annotate, and copy text | [Settings] → [Screenshot] enable and use global shortcut | Region screenshot, annotation, mosaic, OCR |
-| Open common web apps | [Mini Programs] | Built-in web tools and added sites |
+| Open common web apps | [Mini Apps] | Built-in web tools and added sites |
 | Browse, preview, and organize local files | [Files] | File list, preview, and subsequent processing |
 | Connect external tools or fixed work methods | Let Agent judge first, then verify in [Settings] | Skills, MCP, built-in tools |
 | Use Agent from external platforms | Let Agent guide configuration in [Work] first | Channels, allowed scope, permission mode |
 | Generate daily reports or reminders on schedule | Run Agent first, then create [Scheduled Task] | Agent, working directory, channels, run logs |
 | View materials and tasks simultaneously | Right-click tab → [Open in New Window] | Multi-window, pinned tabs, global search |
-| Manage coding command line | Launcher [Code Mate] | Code CLI, model connection, directory, and terminal |
+| Manage coding command line | **Settings → Agent services** | Code CLI, model connection, directory, and terminal |
 | Let local programs call models or troubleshoot | [Settings] → [Unified Gateway] / [General] | Compatible API, call chain, developer mode |
 
 ### Recommended Learning Order

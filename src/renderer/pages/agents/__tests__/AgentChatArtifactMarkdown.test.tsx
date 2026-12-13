@@ -130,10 +130,10 @@ describe('agent chat Markdown artifact in an empty SYSTEM workspace', () => {
     treeActivated.mockClear()
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('app.developer_mode.enabled', false)
-    Object.assign(window.api, {
-      fs: { readText: async (path: string) => readFileSync(path, 'utf8') }
-    })
     vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'file.read_text') {
+        return { ok: true, data: readFileSync((input as { path: string }).path, 'utf8') }
+      }
       if (route === 'file.get_metadata') {
         await metadataGate
         const { path } = input as { path: string }

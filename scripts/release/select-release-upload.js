@@ -3,19 +3,18 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { parse } = require('yaml')
 
-const { getExpectedReleaseArtifacts } = require('./edition')
-const { validateEditionArtifacts } = require('./validate-edition-artifacts')
+const { getExpectedReleaseArtifacts } = require('./artifacts')
+const { validateReleaseArtifacts } = require('./validate-release-artifacts')
 
-async function selectReleaseUpload({ edition, platform, tag, architecture, distDirectory = 'dist' }) {
+async function selectReleaseUpload({ platform, tag, architecture, distDirectory = 'dist' }) {
   const options = {
-    edition,
     platform,
     productName: 'Cherry Studio',
     version: tag.slice(1),
     distDirectory,
     architecture
   }
-  validateEditionArtifacts(options)
+  validateReleaseArtifacts(options)
   const expected = getExpectedReleaseArtifacts(options)
   const files = [
     ...new Set([
@@ -56,18 +55,18 @@ async function selectReleaseUpload({ edition, platform, tag, architecture, distD
         platform === 'mac' && architecture && file.endsWith('.yml')
           ? file.replace(/\.yml$/, `-${architecture}.yml`)
           : file
-      return [`${edition}/${platform}/${name}`, path.join(distDirectory, file)]
+      return [`global/${platform}/${name}`, path.join(distDirectory, file)]
     })
   )
-  if (edition === 'global' && platform === 'linux' && architecture !== 'arm64' && !tag.includes('-')) {
+  if (platform === 'linux' && architecture !== 'arm64' && !tag.includes('-')) {
     sources['common/release-history.json'] = 'resources/cherry-studio/release-history.json'
   }
   return sources
 }
 
 if (require.main === module) {
-  const [edition, platform, arch] = process.argv.slice(2)
-  selectReleaseUpload({ edition, platform, tag: process.env.TAG, architecture: arch === 'all' ? undefined : arch })
+  const [platform, arch] = process.argv.slice(2)
+  selectReleaseUpload({ platform, tag: process.env.TAG, architecture: arch === 'all' ? undefined : arch })
     .then((sources) => fs.writeFileSync('release-upload.json', JSON.stringify(sources)))
     .catch((error) => {
       process.stderr.write(`${error.message}\n`)

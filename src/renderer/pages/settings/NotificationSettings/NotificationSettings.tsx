@@ -1,7 +1,7 @@
 import { type FC, Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { HelpTooltip, InfoTooltip, InputNumber, Switch } from '@cherrystudio/ui'
+import { HelpTooltip, InputNumber, Switch } from '@cherrystudio/ui'
 import { useMultiplePreferences } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
@@ -10,11 +10,18 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import type { NotificationSource } from '@renderer/types/notification'
+import { cn } from '@renderer/utils/style'
 
 const logger = loggerService.withContext('NotificationSettings')
 
@@ -44,6 +51,8 @@ const NotificationSettings: FC = () => {
     threshold: 'app.notification.daily_budget.threshold'
   })
 
+  const budgetEnabled = notificationSettings.budget > 0
+
   const saveSettings = (values: Partial<typeof notificationSettings>) =>
     setNotificationSettings(values).catch((error) => {
       logger.error('Failed to save notification settings', error as Error)
@@ -56,9 +65,16 @@ const NotificationSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={theme}>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.notification.center')}</SettingTitle>
-        <SettingDivider />
+      <SettingsPageHeader
+        title={t('settings.notification.title')}
+        description={t('settings.notification.description')}
+        className="mb-5"
+      />
+      <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.notification.center')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         {(['system', 'usage', 'official'] as const).map((category) => (
           <Fragment key={category}>
             <SettingRow id={`setting-notifications-${category}-center`} className="scroll-mt-6">
@@ -69,7 +85,7 @@ const NotificationSettings: FC = () => {
                 onCheckedChange={(value) => void saveSettings({ [category]: value })}
               />
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
           </Fragment>
         ))}
         <SettingRow id="setting-notifications-completion-sound" className="scroll-mt-6">
@@ -80,18 +96,21 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(value) => void saveSettings({ completionSound: value })}
           />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('notification.center.usage')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('notification.center.usage')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-daily-budget" className="scroll-mt-6">
           <SettingRowTitle className="gap-1">
             <span>{t('settings.notification.daily_budget')}</span>
             <HelpTooltip content={t('settings.notification.daily_budget_hint')} placement="right" />
           </SettingRowTitle>
-          <div className="relative w-28">
+          <div className={cn('relative', settingsControlClasses.compact)}>
             <InputNumber
-              className="w-full pr-7"
+              className="h-8 w-full pr-7 text-right"
               aria-label={`${t('settings.notification.daily_budget')} (k)`}
               value={notificationSettings.budget ? notificationSettings.budget / 1000 : null}
               min={0}
@@ -104,17 +123,20 @@ const NotificationSettings: FC = () => {
               }}
             />
             <span
-              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground"
+              className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-muted-foreground"
               aria-hidden="true">
               k
             </span>
           </div>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-daily-threshold" className="scroll-mt-6">
-          <SettingRowTitle>{t('settings.notification.daily_threshold')}</SettingRowTitle>
+          <SettingRowTitle className={budgetEnabled ? undefined : 'text-muted-foreground'}>
+            {t('settings.notification.daily_threshold')}
+          </SettingRowTitle>
           <InputNumber
-            className="w-28"
+            className={cn(settingsControlClasses.compact, 'h-8 text-right')}
+            disabled={!budgetEnabled}
             aria-label={t('settings.notification.daily_threshold')}
             value={notificationSettings.threshold}
             min={1}
@@ -127,10 +149,13 @@ const NotificationSettings: FC = () => {
             }}
           />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.notification.popups')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.notification.popups')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-system-popups" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.notification.system_popups')}</SettingRowTitle>
           <Switch
@@ -139,15 +164,11 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(value) => void saveSettings({ assistant: value, backup: value, knowledge: value })}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-assistant-notification" className="scroll-mt-6">
-          <SettingRowTitle style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <SettingRowTitle>
             <span>{t('settings.notification.assistant')}</span>
-            <InfoTooltip
-              content={t('notification.tip')}
-              placement="right"
-              iconProps={{ className: 'cursor-pointer' }}
-            />
+            <HelpTooltip content={t('notification.tip')} placement="right" />
           </SettingRowTitle>
           <Switch
             aria-label={t('settings.notification.assistant')}
@@ -155,7 +176,7 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(v) => handleNotificationChange('assistant', v)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-approval-notification" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.notification.approval')}</SettingRowTitle>
           <Switch
@@ -164,7 +185,7 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(v) => handleNotificationChange('approval', v)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-scheduled-task-notification" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.notification.scheduled_task')}</SettingRowTitle>
           <Switch
@@ -173,7 +194,7 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(v) => handleNotificationChange('scheduled-task', v)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-backup-notification" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.notification.backup')}</SettingRowTitle>
           <Switch
@@ -182,7 +203,7 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(v) => handleNotificationChange('backup', v)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-knowledge-embed-notification" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.notification.knowledge_embed')}</SettingRowTitle>
           <Switch
@@ -191,7 +212,7 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(v) => handleNotificationChange('knowledge', v)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-usage-popups" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.notification.usage_popups')}</SettingRowTitle>
           <Switch
@@ -200,7 +221,7 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(value) => void saveSettings({ usagePopups: value })}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-update-notification" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.notification.update')}</SettingRowTitle>
           <Switch
@@ -209,7 +230,7 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(v) => handleNotificationChange('update', v)}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-notifications-mini-app-notification" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.notification.mini_app')}</SettingRowTitle>
           <Switch
@@ -218,6 +239,7 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(v) => handleNotificationChange('mini-app', v)}
           />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
     </SettingsContentColumn>
   )
