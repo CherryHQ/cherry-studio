@@ -12,6 +12,7 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { efficiencyImage } from '../fixtures/chatEfficiencyServer'
+import { failResponse } from '../fixtures/responseError'
 import { selectSidebarApp } from '../helpers/navigation'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -74,8 +75,8 @@ export async function chatImageGeneration(app: RegressionApp, page: Page, testIn
       res.end(`data: ${JSON.stringify(chunk({}, result ? 'stop' : 'tool_calls'))}\n\ndata: [DONE]\n\n`)
     }
     void handle().catch((error) => {
-      res.writeHead(500, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: { message: String(error) } }))
+      if (!res.headersSent) res.setHeader('Content-Type', 'application/json')
+      failResponse(res, JSON.stringify({ error: { message: String(error) } }))
     })
   })
   server.listen(0, '127.0.0.1')

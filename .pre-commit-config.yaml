@@ -10,10 +10,10 @@ repos:
         files: '\.(js|jsx|ts|tsx|cjs|mjs|cts|mts)$'
         pass_filenames: true
 
-      - id: eslint-fix
-        name: ESLint fix
+      - id: oxlint-fix
+        name: Oxlint fixes
         language: system
-        entry: pnpm eslint --fix
+        entry: pnpm exec oxlint --fix --no-error-on-unmatched-pattern
         files: '\.(js|jsx|ts|tsx|cjs|mjs|cts|mts)$'
         pass_filenames: true
 

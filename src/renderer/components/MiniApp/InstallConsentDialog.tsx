@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -182,16 +183,18 @@ export const InstallConsentDialog: FC<{
               `justify-center` because the footer stretches it to button height. */}
           {preview.kind === 'install' && installed && (
             <div className="flex min-w-0 flex-col justify-center gap-1 sm:mr-auto">
-              <label className="flex cursor-pointer items-center gap-2 text-sm">
-                <Checkbox
-                  size="sm"
-                  checked={clearData}
-                  disabled={busy}
-                  aria-label={t('miniApp.install.clear_data')}
-                  onCheckedChange={(checked) => setClearData(checked === true)}
-                />
+              <ControlRow
+                control={
+                  <Checkbox
+                    size="sm"
+                    checked={clearData}
+                    disabled={busy}
+                    aria-label={t('miniApp.install.clear_data')}
+                    onCheckedChange={(checked) => setClearData(checked === true)}
+                  />
+                }>
                 <span>{t('miniApp.install.clear_data')}</span>
-              </label>
+              </ControlRow>
               {relation === 'downgrade' && !clearData && (
                 <p className="text-warning-subtle-foreground text-xs">
                   {t('miniApp.install.downgrade_keep_data_warning', { installed: installed.version })}

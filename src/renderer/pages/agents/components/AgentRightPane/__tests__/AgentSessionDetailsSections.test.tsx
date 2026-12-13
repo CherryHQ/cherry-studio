@@ -45,13 +45,14 @@ it('keeps unknown tasks visible and separates workflows and shell tasks from sub
   expect(screen.queryByText('agent.right_pane.info.artifacts')).toBeNull()
 })
 
-// Catches completed work burying live or failing tasks and losing finished-task navigation.
-it('orders running, failed and pending tasks first and keeps finished tasks behind a disclosure', () => {
+// Catches completed work burying live or failing tasks while keeping all tasks in one flat status-ordered list.
+it('orders running, failed and pending tasks before finished tasks without a nested disclosure', () => {
   render(
     <AgentSessionDetailsSections
       onOpenFlow={() => {}}
       status={status([
         { id: 'c', title: 'Completed review', status: 'completed', taskType: 'subagent', toolUseId: 'c' },
+        { id: 's', title: 'Stopped review', status: 'stopped', taskType: 'subagent', toolUseId: 's' },
         { id: 'p', title: 'Pending review', status: 'pending', taskType: 'subagent', toolUseId: 'p' },
         { id: 'e', title: 'Failed review', status: 'error', taskType: 'subagent', toolUseId: 'e' },
         { id: 'r', title: 'Running review', status: 'in_progress', taskType: 'subagent', toolUseId: 'r' }
@@ -63,11 +64,37 @@ it('orders running, failed and pending tasks first and keeps finished tasks behi
   expect(tasks.map((task) => task.textContent)).toEqual([
     'Running reviewsubagent',
     'Failed reviewsubagent',
-    'Pending reviewsubagent'
+    'Pending reviewsubagent',
+    'Completed reviewsubagent',
+    'Stopped reviewsubagent'
   ])
-  expect(screen.queryByText('Completed review')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
-  expect(screen.getByRole('button', { name: /Completed review/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /agent.right_pane.info.finished_tasks/ })).toBeNull()
+})
+
+it('shows distinct subagent summaries without duplicating primary titles', () => {
+  render(
+    <AgentSessionDetailsSections
+      status={status([
+        {
+          id: 's1',
+          title: 'Researcher',
+          summary: 'Found 3 protocol gaps',
+          status: 'completed',
+          taskType: 'subagent'
+        },
+        {
+          id: 's2',
+          title: 'Same text',
+          summary: 'Same text',
+          status: 'in_progress',
+          taskType: 'subagent'
+        }
+      ])}
+    />
+  )
+  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
+  expect(screen.getAllByText('Same text')).toHaveLength(1)
+  expect(screen.getByText('Found 3 protocol gaps')).toBeInTheDocument()
 })
 
 describe('runtime-owned task settlement', () => {
@@ -83,9 +110,30 @@ describe('runtime-owned task settlement', () => {
     expect(screen.getByRole('img', { name: 'message.tools.status.running' })).toBeInTheDocument()
     view.rerender(<AgentSessionDetailsSections sessionId="session" status={status([{ ...task, status: 'stopped' }])} />)
     expect(screen.queryByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
     expect(screen.getByText('Review')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'message.tools.cancelled' })).toBeInTheDocument()
+  })
+
+  it('hides Stop for running subagents that declare canStop: false', () => {
+    const unstoppable: AgentRunTask = {
+      id: 'u',
+      title: 'Read-only child',
+      status: 'in_progress',
+      taskType: 'subagent',
+      canStop: false
+    }
+    const stoppable: AgentRunTask = {
+      id: 's',
+      title: 'Cancellable child',
+      status: 'in_progress',
+      taskType: 'subagent',
+      canStop: true
+    }
+    render(<AgentSessionDetailsSections sessionId="session" status={status([unstoppable, stoppable])} />)
+    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
+    expect(screen.getByText('Read-only child')).toBeInTheDocument()
+    expect(screen.getByText('Cancellable child')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toHaveLength(1)
   })
 })
 

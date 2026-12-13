@@ -120,6 +120,7 @@ describe('agent-memory MCP server', () => {
     expect(result.content[0].text).toContain('Agent not found')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX-compatible symbolic links.
   it.skipIf(process.platform === 'win32')('never follows a FACT.md symlink', async () => {
     const outsideFile = path.join(agentsDataRoot, 'outside-fact.md')
     await writeFile(outsideFile, 'outside')
@@ -131,6 +132,7 @@ describe('agent-memory MCP server', () => {
     expect(await readFile(outsideFile, 'utf-8')).toBe('outside')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX-compatible symbolic links.
   it.skipIf(process.platform === 'win32')('never follows a JOURNAL.jsonl symlink', async () => {
     const outsideFile = path.join(agentsDataRoot, 'outside-journal.jsonl')
     await writeFile(outsideFile, '{"text":"outside"}\n')
@@ -144,6 +146,7 @@ describe('agent-memory MCP server', () => {
     expect(await readFile(outsideFile, 'utf-8')).toBe('{"text":"outside"}\n')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX-compatible symbolic links.
   it.skipIf(process.platform === 'win32')('rejects a symlinked memory directory', async () => {
     const outsideDir = path.join(agentsDataRoot, 'outside-memory')
     await mkdir(outsideDir)

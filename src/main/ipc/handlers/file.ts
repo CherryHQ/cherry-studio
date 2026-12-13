@@ -20,8 +20,10 @@ import {
   writeIfUnchangedByPath
 } from '@main/services/file'
 import { DirectoryTreeStoppedError, StaleVersionError, type TreeOwner } from '@main/services/file'
+import { fileStorage } from '@main/services/FileStorage'
 import { validateNotesDirectory } from '@main/services/notesDirectory'
-import { copyNew, PathStaleVersionError, probeReadable } from '@main/utils/file'
+import { copyNew, PathStaleVersionError, probeReadable, read as readFile } from '@main/utils/file'
+import { readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { FileHandle } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
@@ -80,6 +82,9 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
         })
     )
   },
+  'file.read_text': async ({ path, detectEncoding }) =>
+    detectEncoding ? readTextFileWithAutoEncoding(path) : readFile(path, { encoding: 'text' }),
+  'file.extract_text': async ({ path }) => fileStorage.extractText(path),
   'file.write_if_unchanged': async ({ handle, data, expectedVersion, expectedContentHash }) => {
     try {
       const fileManager = application.get('FileManager')
@@ -168,6 +173,9 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
     return Object.fromEntries(pairs)
   },
   'file.batch_get_dangling_states': async ({ ids }) => application.get('FileManager').batchGetDanglingStates({ ids }),
+  'file.get_physical_path': async ({ id }) => application.get('FileManager').getPhysicalPath(id),
+  'file.create_internal_entry': async (params) => application.get('FileManager').createInternalEntry(params),
+  'file.ensure_external_entry': async (params) => application.get('FileManager').ensureExternalEntry(params),
   'file.batch_create_internal_entries': async ({ items }) =>
     application.get('FileManager').batchCreateInternalEntries(items),
   'file.batch_trash': async ({ ids }) => application.get('FileManager').batchTrash(ids),
@@ -206,10 +214,10 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
       (path) => safeOpen(path, { channel: 'file.open' })
     )
   },
-  'file.select_folder': async ({ defaultPath }) => {
+  'file.select_folder': async ({ defaultPath, title, canCreateDirectory }) => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
-      title: t('dialog.select_folder'),
-      properties: ['openDirectory'],
+      title: title ?? t('dialog.select_folder'),
+      properties: canCreateDirectory ? ['openDirectory', 'createDirectory'] : ['openDirectory'],
       defaultPath
     })
     return canceled || !filePaths[0] ? null : AbsoluteFilePathSchema.parse(filePaths[0])
