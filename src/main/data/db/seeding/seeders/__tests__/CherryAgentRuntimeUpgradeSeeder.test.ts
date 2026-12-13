@@ -99,6 +99,19 @@ describe('CherryAgentRuntimeUpgradeSeeder', () => {
     expect(rows.every((row) => row.updatedAt > 1)).toBe(true)
   })
 
+  it.each([
+    ['no environment variables', {}],
+    ['only keys that Claude Code blocks', { ANTHROPIC_API_KEY: 'sk-x', node_options: '--inspect' }]
+  ])('moves an Agent whose environment override has %s', (_case, envVars) => {
+    const assistant = insertAgent({
+      configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT, permission_mode: 'acceptEdits', env_vars: envVars }
+    })
+
+    run()
+
+    expect(typeOf(assistant.id)).toBe('pi-durable')
+  })
+
   it('also moves a soft-deleted Cherry Assistant so a restore does not bring Claude Code back', () => {
     const assistant = insertAgent({ deletedAt: 1 })
 
@@ -122,7 +135,15 @@ describe('CherryAgentRuntimeUpgradeSeeder', () => {
       { configuration: { builtin_role: 'assistant', permission_mode: 'plan' } }
     ],
     ['a hand-disabled Claude built-in tool', { disabledTools: ['Bash', 'mcp__cherry-tools__web_fetch'] }],
-    ['a Claude Code subscription model', { model: SUBSCRIPTION_MODEL_ID }]
+    ['a Claude Code subscription model', { model: SUBSCRIPTION_MODEL_ID }],
+    [
+      'a per-Agent environment variable',
+      { configuration: { builtin_role: 'assistant', permission_mode: 'acceptEdits', env_vars: { MY_TOKEN: 'x' } } }
+    ],
+    [
+      'an empty per-Agent environment value, which Claude Code still sets',
+      { configuration: { builtin_role: 'assistant', permission_mode: 'acceptEdits', env_vars: { MY_FLAG: '' } } }
+    ]
   ] satisfies [string, Partial<InsertAgentRow>][])('keeps an Agent with %s on Claude Code', (_case, overrides) => {
     insertModels()
     const assistant = insertAgent(overrides)

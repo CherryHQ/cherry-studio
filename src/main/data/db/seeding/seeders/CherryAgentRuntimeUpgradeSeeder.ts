@@ -6,6 +6,7 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
+import { hasEffectiveClaudeCodeEnvOverride } from '@shared/ai/claudeCodeEnvVars'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
@@ -63,9 +64,15 @@ export class CherryAgentRuntimeUpgradeSeeder implements ISeeder {
 }
 
 /** Name the first user setting that would not carry over to Pi Durable, or null when the move is safe. */
-function findPiDurableBlocker(tx: ReadTx, agent: AgentRow): 'permission_mode' | 'disabled_tools' | 'model' | null {
+function findPiDurableBlocker(
+  tx: ReadTx,
+  agent: AgentRow
+): 'permission_mode' | 'environment' | 'disabled_tools' | 'model' | null {
   // Pi Durable has no plan mode.
   if (agent.configuration.permission_mode === 'plan') return 'permission_mode'
+
+  // Claude Code passes the Agent's env_vars to its subprocess; Pi Durable uses the app shell environment.
+  if (hasEffectiveClaudeCodeEnvOverride(agent.configuration.env_vars)) return 'environment'
 
   // Pi maps only some Claude built-in tool names and adds its own (codemode, tool_search),
   // so a hand-disabled Claude built-in would not stay disabled. MCP names carry over.
