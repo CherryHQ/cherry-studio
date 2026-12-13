@@ -12,16 +12,18 @@ import { APICallError, generateText, streamText, type UIMessageChunk } from 'ai'
 import { Elysia } from 'elysia'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { normalizeProviderError } from '@main/ai/runtime/aiSdk/params/features/providerErrorBoundary'
 import { SseListener } from '@main/ai/streamManager/listeners/SseListener'
 import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { isDev } from '@main/core/platform'
+import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import { withIdleTimeout } from '@main/utils/withIdleTimeout'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 
 import type { OutputFormat } from '../adapters'
-import { buildStreamErrorFrame, gatewayErrorHandler, internalGatewayError } from '../errors'
+import { buildStreamErrorFrame, gatewayErrorHandler, internalGatewayError, objectGatewayError } from '../errors'
 import { CountTokensBodySchema, MessagesBodySchema } from '../routes/schemas'
 
 it('reports a status-only 413 as request_too_large to Anthropic streaming clients', () => {
@@ -75,6 +77,12 @@ const cases: Case[] = []
 function add(id: string, value: unknown, status = 500, message = genericMessage, boundary = false) {
   cases.push({ id, origin: 'constructed boundary', input: () => value, status, message, boundary })
 }
+add(
+  'oauth-sign-in-required',
+  serializeError(new OAuthAuthenticationRequiredError('openai-codex')),
+  401,
+  'Authentication required for provider "openai-codex". Sign in again in provider settings.'
+)
 for (const [id, message] of [
   ['fetch-timeout', timeoutMessage],
   ['fetch-abort', abortMessage],
@@ -922,6 +930,13 @@ it.each([
     overflow: true,
     counts: '41234 tokens > 32768 maximum'
   },
+  {
+    message: "The input (586107 tokens) is longer than the model's context length (262144 tokens).",
+    code: 'invalid_request_error',
+    status: 400,
+    overflow: true,
+    counts: '586107 tokens > 262144 maximum'
+  },
   { message: 'The request cannot be processed.', code: 'context_length_exceeded', status: 400, overflow: true },
   {
     message: 'prompt is too long: 100 tokens > 90 maximum',
@@ -1016,5 +1031,370 @@ it('preserves trusted internal validation details while classifying the request 
     code: 'bad_request',
     message: 'invalid google provider options',
     cause: { name: 'AI_TypeValidationError' }
+  })
+})
+
+describe('statusless context-overflow classification (#24258)', () => {
+  const overflowText = 'Your input exceeds the context window of this model.'
+
+  it.each([
+    {
+      id: 'provider-error-text',
+      input: () => serializeError(normalizeProviderError(overflowText)),
+      expectedMessage: `context_length_exceeded: ${overflowText}`
+    },
+    {
+      id: 'serialized-error',
+      input: () => serializeError(normalizeProviderError({ message: overflowText })),
+      expectedMessage: `context_length_exceeded: ${overflowText}`
+    },
+    {
+      id: 'statusless-apicall-error',
+      input: () =>
+        serializeError(
+          new APICallError({
+            message: overflowText,
+            url: 'https://private.invalid',
+            requestBodyValues: { secret: 'MARKER_REQUEST' }
+          })
+        ),
+      expectedMessage: `context_length_exceeded: ${overflowText}`
+    },
+    {
+      id: 'code-only-overflow',
+      input: () =>
+        serializeError(
+          normalizeProviderError({
+            ...markers,
+            type: 'error',
+            error: { code: 'context_length_exceeded', message: 'The request cannot be processed.' }
+          })
+        ),
+      expectedMessage: 'context_length_exceeded: The request cannot be processed.'
+    },
+    {
+      id: 'code-only-responses-400-overflow',
+      input: () =>
+        serializeError(
+          normalizeProviderError({
+            ...markers,
+            status: 400,
+            code: 'context_length_exceeded',
+            message: 'The request cannot be processed.'
+          })
+        ),
+      expectedMessage: 'context_length_exceeded: The request cannot be processed.'
+    },
+    {
+      id: 'redacts-secret-in-overflow',
+      input: () => serializeError(normalizeProviderError(`${overflowText} Authorization: Bearer sk-private-fixture`)),
+      expectedMessage: `context_length_exceeded: ${overflowText} Authorization: "<redacted>"`
+    },
+    {
+      id: 'redacts-bare-token-in-overflow',
+      input: () => serializeError(normalizeProviderError(`${overflowText} sk-ant-api03-fixture0123456789abcdef012345`)),
+      expectedMessage: `context_length_exceeded: ${overflowText} <redacted>`
+    },
+    {
+      id: 'redacts-bare-token-in-http-400-overflow',
+      input: () =>
+        serializeError(
+          normalizeProviderError({ status: 400, message: `${overflowText} sk-ant-api03-fixture0123456789abcdef012345` })
+        ),
+      expectedMessage: `context_length_exceeded: ${overflowText} <redacted>`
+    },
+    {
+      id: 'drops-json-container-in-overflow',
+      input: () => serializeError(normalizeProviderError(`${overflowText} {"prompt":"MARKER_PRIVATE_MESSAGE"}`)),
+      expectedMessage: 'context_length_exceeded: Context length exceeded'
+    }
+  ])('maps public statusless overflow ($id) to HTTP 400 across all dialects and stream boundaries', async (sample) => {
+    for (const dialect of dialects) {
+      for (const mode of ['non-streaming', 'before-commit', 'after-commit'] as const) {
+        const test: Case = {
+          id: `statusless-overflow-${sample.id}`,
+          origin: 'statusless overflow fixture',
+          input: sample.input,
+          status: 400,
+          message: sample.expectedMessage
+        }
+        active = { test, format: dialect.format, mode }
+        releaseError = undefined
+        const response = await fetch(`${baseUrl}${dialect.path}`, { signal: AbortSignal.timeout(5000) })
+        let content: string
+        if (mode === 'after-commit') {
+          const reader = response.body!.getReader()
+          const first = await reader.read()
+          releaseError!()
+          content = new TextDecoder().decode(first.value)
+          for (;;) {
+            const part = await reader.read()
+            if (part.done) break
+            content += new TextDecoder().decode(part.value)
+          }
+          expect(response.status).toBe(200)
+        } else {
+          expect(response.status).toBe(400)
+          content = await response.text()
+        }
+        const rawPayload =
+          mode === 'after-commit'
+            ? content
+                .split('\n')
+                .findLast((line) => line.startsWith('data: '))!
+                .slice(6)
+            : content
+        const body = JSON.parse(rawPayload)
+        if (dialect.format === 'anthropic') {
+          expect(body).toEqual({
+            type: 'error',
+            error: { type: 'invalid_request_error', message: sample.expectedMessage }
+          })
+        } else if (dialect.format === 'openai') {
+          expect(body).toEqual({
+            error: {
+              type: 'invalid_request_error',
+              code: 'context_length_exceeded',
+              message: sample.expectedMessage
+            }
+          })
+        } else if (dialect.format === 'openai-responses') {
+          expect(body).toEqual(
+            mode === 'after-commit'
+              ? { type: 'error', code: 'context_length_exceeded', message: sample.expectedMessage }
+              : {
+                  error: {
+                    type: 'invalid_request_error',
+                    code: 'context_length_exceeded',
+                    message: sample.expectedMessage
+                  }
+                }
+          )
+        } else {
+          expect(body).toEqual({
+            error: { code: 400, status: 'INVALID_ARGUMENT', message: sample.expectedMessage }
+          })
+        }
+        expect(content).not.toMatch(/MARKER_|sk-private-fixture|sk-ant-api03/)
+      }
+    }
+  })
+
+  it.each([
+    ['TypeError', () => Object.assign(new TypeError(overflowText), markers)],
+    ['local-error', () => Object.assign(new Error(overflowText), markers, { errorSource: 'local' })],
+    [
+      'rate-limit-too-many-tokens',
+      () => ({ ...markers, code: 'rate_limit_exceeded', message: 'Too many tokens; retry later.' })
+    ],
+    ['invalid-parameter-mentioning-context', () => new Error('The maximum context length parameter is invalid.')]
+  ])(
+    'keeps non-overflow or local statusless errors (%s) on HTTP 500 without leaking text',
+    async (_label, makeError) => {
+      active = {
+        test: { id: 'statusless-guard', origin: 'guard', input: makeError, status: 500, message: genericMessage },
+        format: 'anthropic',
+        mode: 'non-streaming'
+      }
+      const response = await fetch(`${baseUrl}/v1/messages`, { signal: AbortSignal.timeout(5000) })
+      expect(response.status).toBe(500)
+      const body = await response.json()
+      expect(body.error.type).toBe('api_error')
+      if (!isDev) {
+        expect(body.error.message).toBe(genericMessage)
+      }
+    }
+  )
+
+  it('shapes statusless internal runtime overflows for Claude Code compaction and OpenAI/Pi clients', () => {
+    const plainOverflow = normalizeProviderError({ message: overflowText })
+    const anthropicErr = objectGatewayError(plainOverflow, serializeError(plainOverflow), 'anthropic') as Error & {
+      status?: number
+      error?: { type: string; error: { type: string; message: string } }
+    }
+    expect(anthropicErr.status).toBe(400)
+    expect(anthropicErr.message).toBe(`Prompt is too long: ${overflowText}`)
+    expect(anthropicErr.error).toEqual({
+      type: 'error',
+      error: { type: 'invalid_request_error', message: `Prompt is too long: ${overflowText}` }
+    })
+
+    const countedOverflow = normalizeProviderError({
+      message: "This model's maximum context length is 128000 tokens. However, you requested 140000 tokens."
+    })
+    const countedErr = objectGatewayError(countedOverflow, serializeError(countedOverflow), 'anthropic') as Error & {
+      status?: number
+    }
+    expect(countedErr.status).toBe(400)
+    expect(countedErr.message).toBe(
+      "Prompt is too long: 140000 tokens > 128000 maximum. This model's maximum context length is 128000 tokens. However, you requested 140000 tokens."
+    )
+
+    const openaiErr = objectGatewayError(plainOverflow, serializeError(plainOverflow), 'openai') as Error & {
+      status?: number
+      error?: { error: { type: string; code: string; message: string } }
+    }
+    expect(openaiErr.status).toBe(400)
+    expect(openaiErr.error).toEqual({
+      error: { type: 'invalid_request_error', code: 'context_length_exceeded', message: overflowText }
+    })
+  })
+})
+
+describe('upstream proxy 413', () => {
+  const proxyMessage =
+    'Upstream proxy rejected the request (HTTP 413 Request Entity Too Large): the request body exceeded the proxy size limit.'
+  const html = '<html><h1>413 Request Entity Too Large</h1><hr>Angie</html>'
+  const json = '{"type":"error","error":{"type":"request_too_large","message":"Provider limit"}}'
+
+  function apiError(overrides: Partial<ConstructorParameters<typeof APICallError>[0]> = {}) {
+    return new APICallError({
+      message: 'Request Entity Too Large',
+      url: 'https://private.invalid',
+      requestBodyValues: {},
+      statusCode: 413,
+      ...overrides
+    })
+  }
+
+  function retain(error: unknown) {
+    return internalGatewayError(error, serializeError(error))
+  }
+
+  async function request(error: SerializedError, format: OutputFormat = 'anthropic', mode: Mode = 'before-commit') {
+    active = {
+      test: { id: 'proxy-413', origin: 'provider', input: () => error, status: 413, message: error.message ?? '' },
+      format,
+      mode
+    }
+    releaseError = undefined
+    const path = dialects.find((dialect) => dialect.format === format)!.path
+    const response = await fetch(baseUrl + path, { signal: AbortSignal.timeout(5000) })
+    if (mode !== 'after-commit') return { status: response.status, payload: await response.json() }
+
+    const reader = response.body!.getReader()
+    const first = await reader.read()
+    releaseError!()
+    const decoder = new TextDecoder()
+    let content = decoder.decode(first.value, { stream: true })
+    for (;;) {
+      const part = await reader.read()
+      if (part.done) break
+      content += decoder.decode(part.value, { stream: true })
+    }
+    expect(content).toContain('event: error\n')
+    const frame = content.split('\n').findLast((line) => line.startsWith('data: '))!
+    return { status: response.status, payload: JSON.parse(frame.slice(6)) }
+  }
+
+  it.each([
+    ['proxy HTML', { responseBody: html, responseHeaders: { 'content-type': 'text/html' } }],
+    [
+      'HTTP/2 HTML with no status text',
+      { message: '', responseBody: html, responseHeaders: { 'content-type': 'text/html; charset=utf-8' } }
+    ],
+    ['HTML mislabeled as JSON', { responseBody: html, responseHeaders: { 'content-type': 'application/json' } }],
+    ['plain text', { responseBody: '413 Payload Too Large' }],
+    [
+      'blank body with non-JSON content type',
+      { responseBody: ' \n ', responseHeaders: { 'Content-Type': 'Text/HTML; charset=utf-8' } }
+    ]
+  ] as const)('adapts an internal Anthropic HTTP rejection with %s', async (_label, options) => {
+    const error = retain(apiError(options))
+    expect(error).toMatchObject({ statusCode: 413, message: proxyMessage })
+    const { status, payload } = await request(error)
+    expect(status).toBe(400)
+    expect(payload).toMatchObject({
+      type: 'error',
+      error: { type: 'invalid_request_error', message: proxyMessage }
+    })
+    expect(JSON.stringify(payload)).not.toContain(html)
+  })
+
+  it('adapts the Anthropic SSE error after committing HTTP 200', async () => {
+    const error = retain(apiError({ responseBody: html }))
+    const { status, payload } = await request(error, 'anthropic', 'after-commit')
+    expect(status).toBe(200)
+    expect(payload).toMatchObject({
+      type: 'error',
+      error: { type: 'invalid_request_error', message: proxyMessage }
+    })
+    expect(JSON.stringify(payload)).not.toContain(html)
+  })
+
+  it.each(['anthropic', 'openai', 'gemini'] as const)('retains 413 for %s object transport', (format) => {
+    const error = apiError({ responseBody: html })
+    expect(objectGatewayError(error, serializeError(error), format)).toMatchObject({
+      status: 413,
+      message: proxyMessage,
+      error: { error: { message: proxyMessage, ...(format === 'anthropic' && { type: 'request_too_large' }) } }
+    })
+  })
+
+  it.each(['openai', 'gemini'] as const)('retains 413 for internal %s HTTP', async (format) => {
+    const { status, payload } = await request(retain(apiError({ responseBody: html })), format)
+    expect(status).toBe(413)
+    expect(payload.error.message).toBe(proxyMessage)
+    expect(JSON.stringify(payload)).not.toContain(html)
+  })
+
+  it('retains the public Anthropic HTTP and SSE error envelope', async () => {
+    const error = serializeError(apiError({ responseBody: html }))
+    const expected = {
+      type: 'error',
+      error: { type: 'request_too_large', message: error.message }
+    }
+    expect(await request(error)).toEqual({ status: 413, payload: expected })
+    expect(await request(error, 'anthropic', 'after-commit')).toEqual({ status: 200, payload: expected })
+  })
+
+  it.each([
+    ['JSON object', { responseBody: json, responseHeaders: { 'content-type': 'text/html' } }, 'Provider limit'],
+    ['JSON object with data', { responseBody: json, data: {} }, 'Provider limit'],
+    ['JSON array', { responseBody: '[]' }, 'Request Entity Too Large'],
+    ['JSON string', { responseBody: '"text"' }, 'Request Entity Too Large'],
+    ['JSON null', { responseBody: 'null' }, 'Request Entity Too Large'],
+    ['JSON number', { responseBody: '413' }, 'Request Entity Too Large'],
+    [
+      'HTML with structured data',
+      { responseBody: html, data: { message: 'Structured provider message' } },
+      'Structured provider message'
+    ],
+    ['HTML with null data', { responseBody: html, data: null }, html],
+    ['HTML with string data', { responseBody: html, data: 'provider data' }, html],
+    ['status only', {}, 'Request Entity Too Large'],
+    [
+      'empty body with JSON content type',
+      { responseBody: '', responseHeaders: { 'content-type': 'application/json' } },
+      'Request Entity Too Large'
+    ],
+    [
+      'empty body with a JSON suffix content type',
+      { responseBody: '', responseHeaders: { 'CONTENT-TYPE': ' Application/Problem+JSON ; charset=utf-8' } },
+      'Request Entity Too Large'
+    ],
+    ['HTTP 502 HTML', { statusCode: 502, responseBody: html }, html],
+    ['HTTP 400 HTML', { statusCode: 400, responseBody: html }, html]
+  ] as const)('preserves the internal Anthropic rejection for %s', async (_label, options, message) => {
+    const upstream = apiError(options)
+    const error = retain(upstream)
+    const status = upstream.statusCode
+    const type = status === 413 ? 'request_too_large' : status === 502 ? 'api_error' : 'invalid_request_error'
+    const expected = { error: { type, message } }
+    const http = await request(error)
+    expect(http.status).toBe(status)
+    expect(http.payload).toMatchObject(expected)
+    const sse = await request(error, 'anthropic', 'after-commit')
+    expect(sse.status).toBe(200)
+    expect(sse.payload).toMatchObject(expected)
+  })
+
+  it('requires a genuine AI SDK API error before adapting a 413', async () => {
+    const fallback: SerializedError = { name: 'Error', message: 'Upstream limit', stack: null, statusCode: 413 }
+    const error = internalGatewayError({ statusCode: 413, responseBody: html }, fallback)
+    expect(await request(error)).toEqual({
+      status: 413,
+      payload: { type: 'error', error: { type: 'request_too_large', message: fallback.message } }
+    })
   })
 })

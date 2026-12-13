@@ -17,6 +17,8 @@ import { createToolInspectTool } from '@main/ai/tools/adapters/aiSdk/meta/toolIn
 import { createToolInvokeTool } from '@main/ai/tools/adapters/aiSdk/meta/toolInvoke'
 import { createToolSearchTool } from '@main/ai/tools/adapters/aiSdk/meta/toolSearch'
 import { ToolRegistry } from '@main/ai/tools/adapters/aiSdk/registry'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { isPortableSchemaPattern, stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
 import { readFileInputSchema } from '@shared/ai/builtinTools'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 
@@ -199,7 +201,261 @@ const CHAT_MAP_PARAMETERS = {
 }
 
 describe('toolSchemaCompatibilityFeature', () => {
+  it('streams through CherryIN Chat Completions with a non-strict tool above its maxLength ceiling', async () => {
+    const original: JSONSchema7 = {
+      type: 'object',
+      properties: {
+        body: {
+          type: 'object',
+          properties: {
+            script: { type: 'string', minLength: 11_000, maxLength: 12_000 },
+            maxLength: { type: 'string', maxLength: 10_000 }
+          }
+        }
+      },
+      dependencies: { body: { properties: { label: { type: 'string', maxLength: 10_001 } } }, label: ['body'] }
+    }
+    const inputSchema = createMcpInputSchema(original)
+    const { requests, captureFetch } = captureChatRequest()
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(String(init?.body))
+      if (body.tools[0].function.parameters.properties.body.properties.script.maxLength > 10_000) {
+        return Response.json(
+          { error: { message: "tools[0].parameters: 'maxLength' must not exceed 10000." } },
+          {
+            status: 400
+          }
+        )
+      }
+      return captureFetch(url, init)
+    }
+    const model = wrapLanguageModel({
+      model: createCherryIn({ apiKey: 'test-key', endpointType: 'openai', fetch })('deepseek-v4-flash'),
+      middleware: await getMiddleware({
+        runtimeProviderId: 'cherryin-chat',
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      })
+    })
+
+    const result = streamText({
+      model,
+      prompt: 'Use workflow',
+      tools: { workflow: tool({ inputSchema }) },
+      maxRetries: 0
+    })
+
+    await expect(result.text).resolves.toBe('ok')
+    expect(requests[0].url).toContain('/chat/completions')
+    expect(requests[0].body.tools[0].function.parameters.properties?.body).toEqual({
+      type: 'object',
+      properties: {
+        script: { type: 'string', minLength: 11_000 },
+        maxLength: { type: 'string', maxLength: 10_000 }
+      }
+    })
+    expect(requests[0].body.tools[0].function.parameters.dependencies).toEqual({
+      body: { properties: { label: { type: 'string' } } },
+      label: ['body']
+    })
+    expect(await inputSchema.validate!({ body: { script: 'a'.repeat(12_001) } })).toMatchObject({ success: false })
+    expect(await inputSchema.validate!({ body: { script: 'a'.repeat(11_000) } })).toMatchObject({ success: true })
+  })
+
+  it.each([-1, 2.5, '12000'])(
+    'reports the tool name and keyword for an invalid CherryIN maxLength: %s',
+    async (maxLength) => {
+      await expect(
+        transform(
+          {
+            prompt: [],
+            tools: [
+              {
+                type: 'function',
+                name: 'workflow',
+                inputSchema: {
+                  type: 'object',
+                  properties: { script: { type: 'string', maxLength: maxLength as number } }
+                }
+              }
+            ]
+          },
+          {
+            runtimeProviderId: 'cherryin-chat',
+            endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+          }
+        )
+      ).rejects.toThrow(/workflow.*maxLength/)
+    }
+  )
+
+  it.each([
+    { not: { maxLength: 12_000 } },
+    { if: { maxLength: 12_000 }, then: { const: 'short' } },
+    { oneOf: [{ maxLength: 12_000 }, { const: 'long' }] },
+    { type: 'array', contains: { type: 'string', maxLength: 12_000 }, maxContains: 1 } as JSONSchema7,
+    { definitions: { short: { maxLength: 12_000 } }, not: { $ref: '#/properties/script/definitions/short' } }
+  ] satisfies JSONSchema7[])(
+    'identifies maxLength under a constraint that cannot safely be removed: %j',
+    async (script) => {
+      await expect(
+        transform(
+          {
+            prompt: [],
+            tools: [{ type: 'function', name: 'workflow', inputSchema: { type: 'object', properties: { script } } }]
+          },
+          { runtimeProviderId: 'cherryin-chat', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }
+        )
+      ).rejects.toThrow(/workflow.*maxLength.*cannot be removed safely/)
+    }
+  )
+
+  it.each(['definitions', '$defs'])(
+    'relaxes an unrelated maxLength beside a fixed reference into %s',
+    async (keyword) => {
+      const mode = { type: 'string', enum: ['read', 'write'] } satisfies JSONSchema7
+      const ref = { $ref: `#/${keyword}/mode` }
+      const schema: JSONSchema7 = {
+        type: 'object',
+        [keyword]: { mode },
+        properties: { mode: ref, script: { type: 'string', maxLength: 12_000 } },
+        not: ref
+      }
+      const result = await transform(
+        { prompt: [], tools: [{ type: 'function', name: 'workflow', inputSchema: schema }] },
+        { runtimeProviderId: 'cherryin-chat', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }
+      )
+
+      expect(result.tools?.[0]).toMatchObject({
+        inputSchema: { [keyword]: { mode }, properties: { mode: ref, script: { type: 'string' } }, not: ref }
+      })
+      expect(result.tools?.[0]).not.toHaveProperty('inputSchema.properties.script.maxLength')
+      expect(schema.properties?.script).toHaveProperty('maxLength', 12_000)
+    }
+  )
+
+  it.each<{
+    scenario: string
+    mode: JSONSchema7 | { $dynamicRef: string }
+    definitions?: Record<string, JSONSchema7>
+  }>([
+    {
+      scenario: 'a chain that reaches a changed definition',
+      mode: { $ref: '#/definitions/alias' },
+      definitions: { alias: { $ref: '#/definitions/changed' }, changed: { type: 'string', maxLength: 12_000 } }
+    },
+    {
+      scenario: 'a percent-encoded pointer',
+      mode: { $ref: '#/definitions/A%2Fproperties%2Fvalue' },
+      definitions: {
+        A: { type: 'object', properties: { value: { type: 'string', maxLength: 12_000 } } },
+        'A/properties/value': { type: 'string' }
+      }
+    },
+    { scenario: 'an unresolved pointer', mode: { $ref: '#/definitions/missing' } },
+    { scenario: 'an external reference', mode: { $ref: 'https://example.test/schema.json' } },
+    { scenario: 'a nested resource ID', mode: { $id: 'nested.json', $ref: '#/definitions/fixed' } },
+    { scenario: 'a dynamic reference', mode: { $dynamicRef: '#fixed' } }
+  ])('rejects an oversized limit when $scenario makes reference safety uncertain', async ({ mode, definitions }) => {
+    const schema: JSONSchema7 = {
+      type: 'object',
+      definitions: { fixed: { type: 'string', enum: ['read', 'write'] }, ...definitions },
+      properties: { mode: mode as JSONSchema7, script: { type: 'string', maxLength: 12_000 } }
+    }
+    await expect(
+      transform(
+        { prompt: [], tools: [{ type: 'function', name: 'workflow', inputSchema: schema }] },
+        { runtimeProviderId: 'cherryin-chat', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }
+      )
+    ).rejects.toThrow(/workflow.*maxLength.*references/)
+  })
+
+  it('preserves a bounded contains schema when removing an unrelated maxLength', async () => {
+    const boundedArray = {
+      type: 'array',
+      contains: { type: 'string', maxLength: 2_000 },
+      maxContains: 1
+    } as JSONSchema7
+    const result = await transform(
+      {
+        prompt: [],
+        tools: [
+          {
+            type: 'function',
+            name: 'workflow',
+            inputSchema: {
+              type: 'object',
+              properties: { values: boundedArray, script: { type: 'string', maxLength: 12_000 } }
+            }
+          }
+        ]
+      },
+      { runtimeProviderId: 'cherryin-chat', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }
+    )
+
+    expect(result.tools?.[0]).toMatchObject({
+      inputSchema: { type: 'object', properties: { values: boundedArray, script: { type: 'string' } } }
+    })
+    expect(result.tools?.[0]).not.toHaveProperty('inputSchema.properties.script.maxLength')
+  })
+
+  it.each([
+    { runtimeProviderId: 'openai-compatible', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS },
+    { runtimeProviderId: 'cherryin', endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES }
+  ])('preserves longer maxLength outside CherryIN Chat Completions: %j', async (scope) => {
+    const inputSchema: JSONSchema7 = { type: 'object', properties: { script: { type: 'string', maxLength: 12_000 } } }
+    const result = await transform(
+      {
+        prompt: [],
+        tools: [{ type: 'function', name: 'workflow', inputSchema }]
+      },
+      scope
+    )
+    expect(result.tools?.[0]).toMatchObject({ name: 'workflow', inputSchema })
+  })
+
   describe.each(CHAT_PROVIDER_CASES)('Gemini chat completions via $provider', ({ provider, createModel }) => {
+    it('normalizes mixed enum values in the outgoing declaration and preserves MCP validation', async () => {
+      const original: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          mode: { type: 'string', enum: ['auto', 1] },
+          level: { enum: ['auto', 1] },
+          count: { type: 'integer', enum: [1, 2] }
+        },
+        required: ['mode', 'level', 'count']
+      }
+      const before = JSON.parse(JSON.stringify(original))
+      const inputSchema = createMcpInputSchema(original)
+      const { requests, captureFetch } = captureChatRequest()
+      const model = wrapLanguageModel({
+        model: createModel(captureFetch),
+        middleware: await getMiddleware({
+          runtimeProviderId: provider,
+          endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          model: GEMINI_MODEL
+        })
+      })
+
+      await generateText({ model, prompt: 'Use lookup', tools: { lookup: tool({ inputSchema }) }, maxRetries: 0 })
+
+      expect(requests[0].body.tools[0].function.parameters).toEqual({
+        ...before,
+        properties: {
+          mode: { type: 'string', enum: ['auto'] },
+          level: {
+            anyOf: [
+              { type: 'string', enum: ['auto'] },
+              { type: 'number', description: 'Allowed values (JSON): [1].' }
+            ]
+          },
+          count: { type: 'integer', enum: [1, 2] }
+        }
+      })
+      expect(original).toEqual(before)
+      expect(await inputSchema.validate!({ mode: 'auto', level: 1, count: 1 })).toMatchObject({ success: true })
+      expect(await inputSchema.validate!({ mode: 'auto', level: 2, count: 1 })).toMatchObject({ success: false })
+    })
+
     it.each([
       { variant: 'plain', key: z.string(), expectedKey: { type: 'string' } },
       { variant: 'regex', key: z.string().regex(/^[a-z]+$/), expectedKey: { type: 'string', pattern: '^[a-z]+$' } }
@@ -1058,8 +1314,7 @@ describe('toolSchemaCompatibilityFeature', () => {
               },
               level: { type: 'integer', enum: [1, 2, 3] },
               ratio: { enum: [0.5, 1.5] },
-              flag: { type: 'boolean', const: true },
-              tagged: { enum: ['a', 1] }
+              flag: { type: 'boolean', const: true }
             }
           }
         }
@@ -1079,8 +1334,7 @@ describe('toolSchemaCompatibilityFeature', () => {
       clickCount: { default: 1, anyOf: [{ type: 'number' }, { type: 'number' }] },
       level: { type: 'integer' },
       ratio: { type: 'number' },
-      flag: { type: 'boolean' },
-      tagged: { enum: ['a', 1] }
+      flag: { type: 'boolean' }
     })
 
     const untouched = (
@@ -1090,6 +1344,90 @@ describe('toolSchemaCompatibilityFeature', () => {
       })
     ).tools?.[0]
     expect(untouched).toBe(params.tools?.[0])
+  })
+
+  it('sends mixed MCP enums through CherryIN Gemini while preserving the original input contract', async () => {
+    const original: JSONSchema7 = {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['auto', 1] },
+        level: { type: ['string', 'integer', 'null'], enum: ['auto', 1, null] },
+        detail: { enum: ['auto', true] },
+        config: { type: 'object', enum: [{ enabled: true }], description: 'Configuration.' },
+        status: { type: 'string', enum: ['ready', 'busy'] }
+      },
+      required: ['mode', 'level', 'detail', 'config', 'status']
+    }
+    const before = JSON.parse(JSON.stringify(original))
+    const schema = createMcpInputSchema(original)
+    const valid = createMcpInputSchema({ type: 'object', properties: { value: { type: 'string', enum: ['ok'] } } })
+    const requests: Array<{
+      tools: Array<{ functionDeclarations: Array<{ name: string; parameters: JSONSchema7 }> }>
+    }> = []
+    const args = { mode: 'auto', level: 1, detail: true, config: { enabled: true }, status: 'ready' }
+    const fetch: typeof globalThis.fetch = async (_input, init) => {
+      requests.push(JSON.parse(String(init?.body)))
+      return Response.json({
+        candidates: [
+          { content: { role: 'model', parts: [{ functionCall: { name: 'lookup', args } }] }, finishReason: 'STOP' }
+        ]
+      })
+    }
+    const modelId = 'google/gemini-4-argon'
+    const model = wrapLanguageModel({
+      model: createCherryIn({ apiKey: 'test-key', endpointType: 'gemini', fetch })(modelId),
+      middleware: await getMiddleware({
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        runtimeProviderId: 'cherryin',
+        model: { ...GEMINI_MODEL, id: `cherryin::${modelId}`, providerId: 'cherryin', apiModelId: modelId }
+      })
+    })
+
+    const result = await generateText({
+      model,
+      prompt: 'Use a tool',
+      tools: {
+        lookup: tool({ inputSchema: schema, execute: async (input) => input }),
+        check: tool({ inputSchema: valid })
+      }
+    })
+    expect(result.toolResults).toMatchObject([{ toolName: 'lookup', output: args }])
+
+    expect(requests).toHaveLength(1)
+    const [lookup, check] = requests[0].tools[0].functionDeclarations
+    expect(lookup.name).toBe('lookup')
+    expect(lookup.parameters.properties).toEqual({
+      mode: { type: 'string', enum: ['auto'] },
+      level: {
+        nullable: true,
+        anyOf: [
+          { type: 'string', enum: ['auto'] },
+          { type: 'integer', description: 'Allowed values (JSON): [1].' }
+        ]
+      },
+      detail: {
+        anyOf: [
+          { type: 'string', enum: ['auto'] },
+          { type: 'boolean', description: 'Allowed values (JSON): [true].' }
+        ]
+      },
+      config: { type: 'object', description: 'Configuration. Original enum values (JSON): [{"enabled":true}].' },
+      status: { type: 'string', enum: ['ready', 'busy'] }
+    })
+    expect(check.parameters).toEqual(await valid.jsonSchema)
+    expect(original).toEqual(before)
+    expect(await schema.jsonSchema).toEqual(before)
+    expect(await schema.validate!(args)).toMatchObject({ success: true })
+    expect(await schema.validate!({ ...args, level: null })).toMatchObject({ success: true })
+    expect(await schema.validate!({ ...args, level: '1' })).toMatchObject({ success: false })
+    expect(await schema.validate!({ ...args, mode: 1 })).toMatchObject({ success: false })
+    expect(await schema.validate!({ ...args, config: { enabled: false } })).toMatchObject({ success: false })
+
+    const openAI = await transform(
+      { prompt: [], tools: [{ type: 'function', name: 'lookup', strict: true, inputSchema: original }] },
+      { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }
+    )
+    expect(openAI.tools?.[0]).toMatchObject({ inputSchema: before })
   })
 
   it('keeps numeric literal unions out of the wire enum field in Google function declarations', async () => {
@@ -1133,6 +1471,71 @@ describe('toolSchemaCompatibilityFeature', () => {
     // `z.union([z.literal(1), z.literal(2)])` used to reach Gemini as
     // `anyOf: [{ enum: [1] }, { enum: [2] }]` and 400 the whole request.
     expect(declaration.parameters.properties.clickCount).toEqual({ anyOf: [{ type: 'number' }, { type: 'number' }] })
+  })
+
+  it('sends tools whose const or enum the Google adapter would reject, keeping the values in the description', async () => {
+    const requests: Array<{
+      tools: Array<{
+        functionDeclarations: Array<{ name: string; parameters: { properties: Record<string, unknown> } }>
+      }>
+    }> = []
+    const captureFetch: typeof globalThis.fetch = async (_input, init) => {
+      requests.push(JSON.parse(String(init?.body)))
+      return Response.json({ error: { message: 'captured' } }, { status: 400 })
+    }
+    const model = wrapLanguageModel({
+      model: createGoogleGenerativeAI({ apiKey: 'test-key', fetch: captureFetch })('gemini-3.5-flash'),
+      middleware: await getMiddleware({
+        aiSdkProviderId: 'google',
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      })
+    })
+
+    await expect(
+      generateText({
+        model,
+        prompt: 'hello',
+        maxRetries: 0,
+        tools: {
+          search: tool({
+            inputSchema: jsonSchema({
+              type: 'object',
+              properties: {
+                mode: { type: 'number', const: 'auto' },
+                cursor: { type: 'string', const: null },
+                scope: { type: ['string', 'null'], const: null },
+                filter: { const: { kind: 'all' }, description: 'Filter.' },
+                tags: { const: ['a'] },
+                empty: { enum: [] },
+                status: { type: 'string', enum: ['ready', 'busy'] },
+                level: { enum: [1, 2, null] },
+                flag: { enum: [true, null] },
+                optional: {
+                  anyOf: [
+                    { type: 'string', enum: ['a'] },
+                    { type: 'null', enum: [null] }
+                  ]
+                }
+              }
+            })
+          })
+        }
+      })
+    ).rejects.toMatchObject({ name: 'AI_APICallError' })
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0].tools[0].functionDeclarations[0].parameters.properties).toEqual({
+      mode: { type: 'number', description: 'Required value (JSON): "auto".' },
+      cursor: { type: 'string', description: 'Required value (JSON): null.' },
+      scope: { type: 'string', description: 'Required value (JSON): null.', nullable: true },
+      filter: { type: 'object', description: 'Filter. Required value (JSON): {"kind":"all"}.' },
+      tags: { type: 'string', description: 'Required value (JSON): ["a"].' },
+      empty: { type: 'string', description: 'Original enum values (JSON): [].' },
+      status: { type: 'string', enum: ['ready', 'busy'] },
+      level: { type: 'integer', nullable: true },
+      flag: { type: 'boolean', nullable: true },
+      optional: { type: 'string', enum: ['a'], nullable: true }
+    })
   })
 
   // Gemini's function-declaration proto has no `propertyNames` /
@@ -1423,5 +1826,362 @@ describe('toolSchemaCompatibilityFeature', () => {
     ).tools[0].functionDeclarations[0]
     expect(declaration.name).toBe('cron')
     expect(declaration.parameters.properties.timeout_minutes).toMatchObject({ type: 'number', nullable: true })
+  })
+
+  describe('Gemini anyOf required fields', () => {
+    const googleScope = { aiSdkProviderId: 'google', endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT }
+    const string = { type: 'string' } as const
+    const number = { type: 'number' } as const
+
+    async function captureGoogleTools() {
+      type Declaration = { name: string; parameters?: JSONSchema7; parametersJsonSchema?: JSONSchema7 }
+      const requests: { tools: { functionDeclarations?: Declaration[] }[] }[] = []
+      const fetch: typeof globalThis.fetch = async (_input, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        return Response.json({
+          candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }]
+        })
+      }
+      const model = wrapLanguageModel({
+        model: createGoogleGenerativeAI({ apiKey: 'test-key', fetch })('gemini-3.5-flash'),
+        middleware: await getMiddleware(googleScope)
+      })
+      return { model, requests }
+    }
+
+    it('sends generated unions with object keywords only on the object branch', async () => {
+      const { model, requests } = await captureGoogleTools()
+      const fields = { properties: { a: string }, required: ['a'], minProperties: 1 }
+      await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          lookup: tool({
+            inputSchema: jsonSchema({
+              type: 'object',
+              properties: {
+                mixed: { ...fields, type: ['object', 'string'] },
+                nullable: { ...fields, type: ['object', 'null'] },
+                single: { ...fields, type: ['string'] },
+                singleEnum: { ...fields, type: ['string'], enum: ['auto'] },
+                mode: { ...fields, enum: ['auto', true] }
+              }
+            })
+          }),
+          check: tool({ inputSchema: z.object({ value: z.string() }) })
+        }
+      })
+
+      expect(requests).toHaveLength(1)
+      const declarations = requests[0].tools.flatMap(({ functionDeclarations }) => functionDeclarations ?? [])
+      expect(declarations.map(({ name }) => name)).toEqual(expect.arrayContaining(['lookup', 'check']))
+      const object = { type: 'object', properties: fields.properties, required: fields.required }
+      expect(declarations.find(({ name }) => name === 'lookup')?.parameters?.properties).toEqual({
+        mixed: { anyOf: [object, string] },
+        nullable: { ...object, nullable: true },
+        single: string,
+        singleEnum: { ...string, enum: ['auto'] },
+        mode: {
+          anyOf: [
+            { ...string, enum: ['auto'] },
+            { type: 'boolean', description: 'Allowed values (JSON): [true].' }
+          ]
+        }
+      })
+    })
+
+    it('sends self-contained original anyOf branches and preserves MCP validation', async () => {
+      const { model, requests } = await captureGoogleTools()
+      const original: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          a: string,
+          b: number,
+          nested: {
+            properties: { own: number, inherited: string },
+            anyOf: [
+              { type: 'string', required: ['unused'] },
+              { type: 'object', properties: { own: string }, required: ['own', 'inherited'] },
+              { $ref: '#/definitions/needsInherited' }
+            ]
+          }
+        },
+        anyOf: [{ required: ['a'] }, { $ref: '#/$defs/needs~1b' }],
+        $defs: {
+          'needs/b': { required: ['b'] },
+          unused: { type: 'object', anyOf: [{ required: ['missing'] }] }
+        },
+        definitions: { needsInherited: { type: 'object', required: ['inherited'] } }
+      }
+      const before = JSON.stringify(original)
+      const inputSchema = createMcpInputSchema(original)
+      await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: { lookup: tool({ inputSchema }) }
+      })
+
+      expect(requests).toHaveLength(1)
+      const declaration = requests[0].tools
+        .flatMap(({ functionDeclarations }) => functionDeclarations ?? [])
+        .find(({ name }) => name === 'lookup')
+      expect(declaration?.parameters).toEqual({
+        type: 'object',
+        properties: {
+          a: string,
+          b: number,
+          nested: {
+            properties: { own: number, inherited: string },
+            anyOf: [
+              string,
+              {
+                type: 'object',
+                properties: { own: string, inherited: string },
+                required: ['own', 'inherited']
+              },
+              { type: 'object', properties: { inherited: string }, required: ['inherited'] }
+            ]
+          }
+        },
+        anyOf: [
+          { type: 'object', properties: { a: string }, required: ['a'] },
+          { type: 'object', properties: { b: number }, required: ['b'] }
+        ]
+      })
+      expect(JSON.stringify(original)).toBe(before)
+      const declarationSchema = createMcpInputSchema(declaration!.parameters!)
+      expect(await inputSchema.validate!({})).toMatchObject({ success: false })
+      expect(await declarationSchema.validate!({})).toMatchObject({ success: false })
+      for (const input of [{ a: 'one' }, { b: 2 }, { a: 'one', b: 2 }]) {
+        expect(await inputSchema.validate!(input)).toMatchObject({ success: true })
+        expect(await declarationSchema.validate!(input)).toMatchObject({ success: true })
+      }
+    })
+
+    it('sends anyOf branches normalized inside a definition referenced by a property', async () => {
+      const { model, requests } = await captureGoogleTools()
+      await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          lookup: tool({
+            inputSchema: jsonSchema({
+              type: 'object',
+              properties: { filter: { $ref: '#/$defs/Filter' } },
+              $defs: {
+                Filter: { type: 'object', properties: { a: string }, anyOf: [{ required: ['a'] }] }
+              }
+            })
+          })
+        }
+      })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].tools[0].functionDeclarations?.[0]).toMatchObject({
+        name: 'lookup',
+        parameters: {
+          properties: {
+            filter: {
+              type: 'object',
+              properties: { a: string },
+              anyOf: [{ type: 'object', properties: { a: string }, required: ['a'] }]
+            }
+          }
+        }
+      })
+    })
+
+    it('silently removes null required from anyOf branches sent to Gemini', async () => {
+      const { model, requests } = await captureGoogleTools()
+      await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          lookup: tool({
+            inputSchema: jsonSchema({
+              type: 'object',
+              properties: {
+                value: { anyOf: [{ type: 'object', required: null as unknown as string[] }, string] }
+              }
+            })
+          })
+        }
+      })
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0].tools[0].functionDeclarations?.[0]).toMatchObject({ name: 'lookup' })
+      expect(requests[0].tools[0].functionDeclarations?.[0]?.parameters?.properties?.value).toEqual({
+        anyOf: [{ type: 'object' }, string]
+      })
+    })
+
+    it.each([
+      { name: 'Chat Gemini', endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: GEMINI_MODEL },
+      {
+        name: 'Vertex MaaS',
+        endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        runtimeProviderId: 'google-vertex-maas'
+      },
+      { name: 'Anthropic', endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES },
+      { name: 'Responses', endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES },
+      { name: 'Ollama', endpointType: ENDPOINT_TYPE.OLLAMA_CHAT }
+    ])('leaves anyOf required fields alone on $name', async (scope) => {
+      const anyOf = [{ required: ['a'] }]
+      const mode = { enum: ['auto', true], required: ['a'] }
+      const params: LanguageModelV3CallOptions = {
+        prompt: [],
+        tools: [
+          {
+            type: 'function',
+            name: 'lookup',
+            inputSchema: { type: 'object', properties: { a: string, mode }, anyOf }
+          }
+        ]
+      }
+      const result = await transform(params, scope)
+      const expectedMode =
+        scope.name === 'Chat Gemini'
+          ? { required: ['a'], anyOf: [{ type: 'string', enum: ['auto'] }, { type: 'boolean' }] }
+          : mode
+      expect(result.tools?.find(({ type }) => type === 'function')).toMatchObject({
+        inputSchema: { anyOf, properties: { mode: expectedMode } }
+      })
+    })
+
+    it.each<{ name: string; nested: JSONSchema7; detail: string }>([
+      {
+        name: 'a property declared only on an outer object',
+        nested: { type: 'object', anyOf: [{ type: 'object', required: ['a'] }] },
+        detail: 'property "a" is not declared'
+      },
+      {
+        name: 'a malformed required list',
+        nested: { type: 'object', anyOf: [{ required: ['a', 1] as string[] }] },
+        detail: 'expected an array of property names'
+      },
+      {
+        name: 'a non-array required value',
+        nested: { type: 'object', anyOf: [{ required: 'a' as unknown as string[] }] },
+        detail: 'expected an array of property names'
+      },
+      {
+        name: 'a typeless branch without an object context',
+        nested: { properties: { a: string }, anyOf: [{ required: ['a'] }] },
+        detail: 'the branch has no object type'
+      },
+      {
+        name: 'an unresolved local reference with required siblings',
+        nested: { type: 'object', anyOf: [{ $ref: '#/$defs/missing', required: ['a'] }] },
+        detail: 'cannot resolve $ref'
+      }
+    ])('reports $name before fetch with the tool and branch location', async ({ nested, detail }) => {
+      const { model, requests } = await captureGoogleTools()
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          lookup: tool({
+            inputSchema: jsonSchema({ type: 'object', properties: { a: string, nested } })
+          })
+        }
+      }).catch((error: unknown) => serializeError(error))
+
+      expect(requests).toHaveLength(0)
+      expect(result).toMatchObject({
+        name: 'AI_UnsupportedFunctionalityError',
+        message: `Tool "lookup" anyOf[0].required: ${detail}`
+      })
+    })
+
+    it('preserves the Google adapter fallback for an unrelated recursive tool', async () => {
+      const { model, requests } = await captureGoogleTools()
+      const original: JSONSchema7 = {
+        type: 'object',
+        properties: { tree: { $ref: '#/$defs/node' } },
+        $defs: {
+          node: {
+            type: 'object',
+            properties: { label: string, next: { $ref: '#/$defs/node' } },
+            required: ['label']
+          }
+        }
+      }
+      await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: { tree: tool({ inputSchema: jsonSchema(original) }) }
+      })
+
+      expect(requests).toHaveLength(1)
+      const declarations = requests[0].tools.flatMap(({ functionDeclarations }) => functionDeclarations ?? [])
+      expect(declarations.find(({ name }) => name === 'tree')?.parametersJsonSchema).toEqual(original)
+    })
+  })
+
+  it('strips non-portable regex pattern keywords while keeping portable patterns and properties named pattern (#24524)', async () => {
+    const rawMcpSchema: JSONSchema7 = {
+      type: 'object',
+      properties: {
+        fridaEscaped: { type: 'string', pattern: '^[^\\uD800-\\uDFFF]*$', description: 'Frida script' },
+        fridaSurrogate: { type: 'string', pattern: '^[^\uD800-\uDFFF]*$' },
+        unicodeEscape: { type: 'string', pattern: '^\\u4e00+$' },
+        surrogateHex: { type: 'string', pattern: '^\\x{D800}$' },
+        brokenRegex: { type: 'string', pattern: '[unclosed' },
+        escapedBackslashThenU: { type: 'string', pattern: '^\\\\u1234$' },
+        portable: { type: 'string', pattern: '^[a-zA-Z0-9_-]+$' },
+        pattern: { type: 'string', description: 'Glob pattern parameter' }
+      },
+      $defs: {
+        Nested: {
+          type: 'array',
+          items: { type: 'string', pattern: '^[^\\uD800-\\uDFFF]*$' }
+        }
+      }
+    }
+
+    const params: LanguageModelV3CallOptions = {
+      prompt: [],
+      tools: [{ type: 'function', name: 'mcp__frida__load_frida_script', inputSchema: rawMcpSchema }]
+    }
+
+    const result = await transform(params)
+    const transformed = result.tools?.[0]
+    expect(transformed?.type).toBe('function')
+    if (transformed?.type !== 'function') throw new Error('Expected function tool')
+
+    expect(transformed.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        fridaEscaped: { type: 'string', description: 'Frida script' },
+        fridaSurrogate: { type: 'string' },
+        unicodeEscape: { type: 'string' },
+        surrogateHex: { type: 'string' },
+        brokenRegex: { type: 'string' },
+        escapedBackslashThenU: { type: 'string', pattern: '^\\\\u1234$' },
+        portable: { type: 'string', pattern: '^[a-zA-Z0-9_-]+$' },
+        pattern: { type: 'string', description: 'Glob pattern parameter' }
+      },
+      $defs: {
+        Nested: {
+          type: 'array',
+          items: { type: 'string' }
+        }
+      }
+    })
+    // Never mutate the caller's cached schema object.
+    expect((rawMcpSchema.properties?.fridaEscaped as JSONSchema7 | undefined)?.pattern).toBe('^[^\\uD800-\\uDFFF]*$')
+
+    // Portable schemas (including valid UTF-16 surrogate pairs like emoji) stay untouched by reference.
+    const portableSchema: JSONSchema7 = {
+      type: 'object',
+      properties: {
+        emoji: { type: 'string', pattern: '^😀+$' },
+        date: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }
+      }
+    }
+    expect(stripIncompatibleSchemaPatterns(portableSchema)).toBe(portableSchema)
+    expect(isPortableSchemaPattern(123)).toBe(false)
+    expect(isPortableSchemaPattern('trailing\\')).toBe(false)
+    expect(isPortableSchemaPattern('^\\\\\\uD800$')).toBe(false)
   })
 })

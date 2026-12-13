@@ -40,6 +40,9 @@ const EMPTY_GROUP_HEADER_ITEMS: ResourceListItemBase[] = []
  */
 const GROUP_HEADER_CHEVRON_SLOT_CLASS =
   '-ml-1.5 hidden size-6 shrink-0 items-center justify-center text-muted-foreground group-hover/resource-list-group:flex group-has-[:focus-visible]/resource-list-group:flex group-has-data-[state=open]/resource-list-group:flex no-hover:flex'
+// The chevron button hides with opacity, not display: Tab moving onto a display:none target drops focus to body.
+const GROUP_HEADER_CHEVRON_BUTTON_CLASS =
+  '-ml-1.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover/resource-list-group:opacity-100 group-has-[:focus-visible]/resource-list-group:opacity-100 group-has-data-[state=open]/resource-list-group:opacity-100 no-hover:opacity-100'
 
 function stopEventPropagation(event: { stopPropagation: () => void }) {
   event.stopPropagation()
@@ -169,7 +172,9 @@ export function SectionHeader({ section, className, ref, style, ...props }: Sect
           'flex w-full items-center gap-1.5 px-2.5 text-muted-foreground transition-colors duration-150',
           RESOURCE_LIST_VISUAL_ROW_CLASS,
           RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
-          RESOURCE_LIST_DESCENDANT_FOCUS_ROW_CLASS
+          RESOURCE_LIST_DESCENDANT_FOCUS_ROW_CLASS,
+          // The toggle spans the row, so the row draws its halo; actions sit in a wrapper and keep their own.
+          'has-[>button:focus-visible]:outline-3'
         )}>
         <button
           type="button"
@@ -228,9 +233,12 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   const selected = clickBehavior === 'select-first-then-toggle' && groupState.selected
   const groupHeaderContext = { collapsed }
   const groupHeaderAction = meta.getGroupHeaderAction?.(group)
-  const groupHeaderContextMenu = meta.getGroupHeaderContextMenu?.(group)
+  const hasGroupHeaderContextMenu = meta.hasGroupHeaderContextMenu
+    ? meta.hasGroupHeaderContextMenu(group)
+    : Boolean(meta.getGroupHeaderContextMenu)
   const groupHeaderLeadingAction = meta.getGroupHeaderLeadingAction?.(group, groupHeaderContext)
   const customGroupHeaderIcon = meta.getGroupHeaderIcon?.(group, groupHeaderContext)
+  const groupHeaderLabelSuffix = meta.getGroupHeaderLabelSuffix?.(group)
   const groupHeaderTooltip = meta.getGroupHeaderTooltip?.(group)
   const groupHeaderIcon = customGroupHeaderIcon ?? null
   // Default to `entity` explicitly: a list that declares no kinds at all reads as all-entity.
@@ -279,9 +287,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   )
 
   // Lazy: ContextMenuContent stays empty until right-click — stopPropagated bubbles must not reveal items.
-  const headerContextMenuItems =
-    groupHeaderContextMenu && groupHeaderContextMenu.length > 0 ? groupHeaderContextMenu : null
-  const resolveHeaderContextMenuItems = useCallback(() => headerContextMenuItems ?? [], [headerContextMenuItems])
+  const resolveHeaderContextMenuItems = useCallback(() => meta.getGroupHeaderContextMenu?.(group) ?? [], [group, meta])
 
   if (!group.label) return null
   // Type separates kinds of header, not click behaviour: rows naming a manageable entity (agent,
@@ -296,6 +302,19 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
     // in for one, so it has to read identically.
     showsSelectedSurface && 'font-medium'
   )
+  const showLabelOverflowTooltip = !groupHeaderTooltip && labelOverflow.overflowing
+  const labelSpan = (
+    <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
+      {group.label}
+    </span>
+  )
+  const groupHeaderLabel = showLabelOverflowTooltip ? (
+    <Tooltip content={group.label} placement="top" delay={500} asChild>
+      {labelSpan}
+    </Tooltip>
+  ) : (
+    labelSpan
+  )
   const chevron = (
     <ChevronRight
       size={14}
@@ -306,12 +325,13 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   const headerContent = (
     <div
       className={cn(
-        'relative flex w-full items-center gap-1.5 transition-colors duration-150',
+        'relative flex w-full items-center gap-1.5 transition-[color] duration-150',
         hasLeadingSlot ? 'px-1.5' : 'px-2.5',
         RESOURCE_LIST_VISUAL_ROW_CLASS,
         RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
         !showsSelectedSurface && RESOURCE_LIST_DESCENDANT_FOCUS_ROW_CLASS,
         showsSelectedSurface && 'has-[:focus-visible]:bg-resource-list-row-selected',
+        isCollapsible && !chevronIsOwnButton && 'has-[>button:focus-visible]:outline-3',
         isBucketHeader && 'text-muted-foreground',
         showsSelectedSurface && RESOURCE_LIST_SELECTED_ROW_CLASS
       )}>
@@ -331,22 +351,21 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
             type="button"
             aria-current={showsSelectedSurface ? 'true' : undefined}
             data-dnd-row-control
-            className="flex h-full min-w-0 items-center gap-1.5 text-left text-inherit outline-none"
+            className="flex h-full min-w-0 items-center gap-1.5 rounded-lg text-left text-inherit"
             onClick={handleClick}>
             {groupHeaderIcon && (
               <ResourceListLeadingSlot aria-hidden="true" variant="groupHeader">
                 {groupHeaderIcon}
               </ResourceListLeadingSlot>
             )}
-            <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
-              {group.label}
-            </span>
+            {groupHeaderLabel}
+            {groupHeaderLabelSuffix}
           </button>
           <button
             type="button"
             aria-expanded={!collapsed}
             aria-label={collapsed ? t('common.expand') : t('common.collapse')}
-            className={cn(GROUP_HEADER_CHEVRON_SLOT_CLASS, 'outline-none')}
+            className={GROUP_HEADER_CHEVRON_BUTTON_CLASS}
             onClick={handleChevronClick}>
             {chevron}
           </button>
@@ -375,9 +394,8 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
               {groupHeaderIcon}
             </ResourceListLeadingSlot>
           )}
-          <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
-            {group.label}
-          </span>
+          {groupHeaderLabel}
+          {groupHeaderLabelSuffix}
           <span aria-hidden="true" className={GROUP_HEADER_CHEVRON_SLOT_CLASS}>
             {chevron}
           </span>
@@ -389,9 +407,8 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
               {groupHeaderIcon}
             </ResourceListLeadingSlot>
           )}
-          <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
-            {group.label}
-          </span>
+          {groupHeaderLabel}
+          {groupHeaderLabelSuffix}
         </div>
       )}
       {groupHeaderAction && (
@@ -405,7 +422,8 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
           onContextMenu={stopEventPropagation}
           onPointerDown={stopEventPropagation}
           onPointerUp={stopEventPropagation}>
-          <div className="flex min-w-0 items-center overflow-hidden">{groupHeaderAction}</div>
+          {/* The cancelled 3px padding keeps focus halos inside the clip the reveal animation needs. */}
+          <div className="-m-[3px] flex min-w-0 items-center overflow-hidden p-[3px]">{groupHeaderAction}</div>
         </div>
       )}
     </div>
@@ -435,7 +453,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   return (
     <CommandFocusScope rootRef={headerRef} context={{ 'resource.focused': true }}>
       <GroupHeaderPermanentDelete group={group} />
-      {headerContextMenuItems ? (
+      {hasGroupHeaderContextMenu ? (
         <CommandContextMenu location="webcontents.context" getExtraItems={resolveHeaderContextMenuItems}>
           {header}
         </CommandContextMenu>
@@ -500,7 +518,7 @@ export function GroupShowMore({ groupId, className, ref, style, ...props }: Grou
       <button
         type="button"
         className={cn(
-          'flex h-5 min-w-0 items-center justify-start rounded-sm px-0 text-left text-foreground-tertiary transition-colors duration-150 hover:text-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-none',
+          '-mx-1 flex h-5 min-w-0 items-center justify-start rounded-sm px-1 text-left text-foreground-tertiary transition-colors duration-150 hover:text-foreground focus-visible:bg-accent focus-visible:text-accent-foreground',
           RESOURCE_LIST_LABEL_CLASS
         )}
         onClick={() => {

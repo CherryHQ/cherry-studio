@@ -16,6 +16,7 @@ import { app, protocol } from 'electron'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { MCP_APP_SCHEME_DECLARATION } from '@main/ai/mcp/mcpAppResource'
 import { serviceList } from '@main/core/application/serviceRegistry'
 // Preboot phase — order matters. See core/preboot/README.md.
 import { prepareBackupRestoreSession, runBackupRestoreGate } from '@main/core/preboot/backupRestoreGate'
@@ -25,6 +26,7 @@ import { runLegacyUpgradeGate } from '@main/core/preboot/legacyUpgradeGate'
 import { requireSingleInstance } from '@main/core/preboot/singleInstance'
 import { resolveUserDataLocation } from '@main/core/preboot/userDataLocation'
 import { MINI_APP_SCHEME_DECLARATION } from '@main/features/miniApp/runtime/protocol'
+import { watchDatabaseUpgradeWindow } from '@main/services/databaseUpgradeWindow'
 import { runDataReset } from '@main/services/dataReset'
 import { initSentry } from '@main/services/errorReporting'
 import { CHERRY_MEDIA_SCHEME_DECLARATION } from '@main/services/mediaProtocol'
@@ -47,7 +49,11 @@ const isolatedRestoreSession = prepareBackupRestoreSession()
 initSentry()
 // Privileged schemes must be declared before the app is ready, and only ONCE per
 // process — startApp() itself awaits app.whenReady(), so this cannot move in there.
-protocol.registerSchemesAsPrivileged([CHERRY_MEDIA_SCHEME_DECLARATION, MINI_APP_SCHEME_DECLARATION])
+protocol.registerSchemesAsPrivileged([
+  CHERRY_MEDIA_SCHEME_DECLARATION,
+  MINI_APP_SCHEME_DECLARATION,
+  MCP_APP_SCHEME_DECLARATION
+])
 
 const logger = loggerService.withContext('MainEntry')
 
@@ -76,9 +82,8 @@ const startApp = async () => {
     app.setAppUserModelId(`${getApplicationId()}${app.isPackaged ? '' : '.Development'}`)
   }
 
-  // Start lifecycle (BeforeReady runs parallel with app.whenReady)
   application.registerAll(serviceList)
-  const bootstrapPromise = application.bootstrap()
+  const bootstrapPromise = application.bootstrap(watchDatabaseUpgradeWindow)
 
   await app.whenReady()
   // Wait for lifecycle bootstrap (all core services are now ready)

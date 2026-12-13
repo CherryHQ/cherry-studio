@@ -308,6 +308,9 @@ export const kbTreeNodeSchema = z.object({
   // The item's indexing status. A node only carries a `conceptId` (readable by kb_read) once it is
   // `completed`; this field explains a missing `conceptId` (still indexing, failed, …).
   status: KnowledgeItemStatusSchema,
+  // The knowledge item id. For a folder (`type: "directory"`) it is the `groupId` that kb_manage add
+  // takes to place documents inside that folder.
+  itemId: z.string(),
   conceptId: z.string().optional()
 })
 
@@ -353,7 +356,15 @@ export const kbManageAddItemSchema = z.object({
     .trim()
     .min(1)
     .optional()
-    .describe('For type="note": optional display title (defaults to the note\'s first line).')
+    .describe('For type="note": optional display title (defaults to the note\'s first line).'),
+  groupId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'Folder to place this source in: the `itemId` of a folder (type "directory") from kb_list. Omit for the base root.'
+    )
 })
 
 export type KbManageAddItem = z.infer<typeof kbManageAddItemSchema>
@@ -417,6 +428,15 @@ export const kbManageInputSchema = z.object({
     .min(1)
     .optional()
     .describe('For action="add", type="note": optional display title (defaults to the note\'s first line).'),
+  groupId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'For action="add": folder to place the source(s) in — the `itemId` of a folder (type "directory") from kb_list. ' +
+        'Omit for the base root. Applies to every source in `items`.'
+    ),
   conceptIds: z
     .array(z.string().trim().min(1))
     .optional()
@@ -531,7 +551,7 @@ export const toMarkdownOutputSchema = z.object({
 })
 
 export const TO_MARKDOWN_DESCRIPTION =
-  'Convert a local document to Markdown in a temp file; scan-only PDFs need OCR. See path for supported formats.'
+  'Convert a local document to Markdown in a temp file. Scanned PDFs use the default processor in Document processing settings. See path for supported formats.'
 
 export type ToMarkdownInput = z.infer<typeof toMarkdownInputSchema>
 export type ToMarkdownOutput = z.infer<typeof toMarkdownOutputSchema>
@@ -544,7 +564,11 @@ export const reportArtifactsInputSchema = z.object({
   artifacts: z
     .array(
       z.object({
-        path: z.string().trim().min(1).describe('Absolute or workspace-relative path to a final deliverable file.'),
+        path: z
+          .string()
+          .trim()
+          .min(1)
+          .describe('Absolute or relative path to a final deliverable inside the session workspace.'),
         description: z.string().trim().min(1).optional().describe('One-line description of what this file is.')
       })
     )
@@ -574,6 +598,10 @@ export { GENERATE_IMAGE_TOOL_NAME, generateImageOutputItemSchema, generateImageO
 export const CRON_TOOL_NAME = 'cron'
 export const NOTIFY_TOOL_NAME = 'notify'
 export const CONFIG_TOOL_NAME = 'config'
+/** The approval-gated sibling of `config` that changes the calling Agent's own settings. */
+export const CONFIG_UPDATE_TOOL_NAME = 'config_update'
+export const AGENT_CREATE_TOOL_NAME = 'agent_create'
+export const ASSISTANT_CREATE_TOOL_NAME = 'assistant_create'
 
 // ── read_file ────────────────────────────────────────────────────
 

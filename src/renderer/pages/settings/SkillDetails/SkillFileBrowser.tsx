@@ -367,7 +367,8 @@ export const SkillFileBrowser = function SkillFileBrowser({
           <div className="flex h-10 shrink-0 items-center px-3 text-xs font-medium text-muted-foreground">
             {t('library.skill_detail.source_files')}
           </div>
-          <div className="min-h-0 flex-1 overflow-hidden">
+          {/* Rows span the full width, so trade 3px of margin for padding to keep their halos inside both clips. */}
+          <div className="-mx-[3px] min-h-0 flex-1 overflow-hidden">
             {tree.length === 0 ? (
               <div className="flex h-full items-center justify-center px-4 text-center text-xs text-foreground-tertiary">
                 {t('library.skill_detail.no_files')}
@@ -383,6 +384,7 @@ export const SkillFileBrowser = function SkillFileBrowser({
                   if (id && filePaths.has(id)) void selectFile(AbsoluteFilePathSchema.parse(id))
                 }}
                 stickyFolders={false}
+                contentProps={{ className: 'px-[3px]' }}
               />
             )}
           </div>

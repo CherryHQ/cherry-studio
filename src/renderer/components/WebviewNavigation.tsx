@@ -89,8 +89,14 @@ export function WebviewNavigation({
     url: currentUrl || initialUrl
   })
   const addressInputRef = useRef<HTMLInputElement | null>(null)
+  const autoFocusingRef = useRef(false)
+  const userEditedRef = useRef(false)
   useEffect(() => {
-    if (autoFocusAddress && isWebviewReady && isHostActive) addressInputRef.current?.focus()
+    if (!autoFocusAddress || !isWebviewReady || !isHostActive) return
+    if (document.activeElement === addressInputRef.current) return
+    autoFocusingRef.current = true
+    addressInputRef.current?.focus()
+    autoFocusingRef.current = false
   }, [autoFocusAddress, isWebviewReady, isHostActive])
   const [isAddressFocused, setIsAddressFocused] = useState(false)
   const historyListId = useId()
@@ -100,6 +106,17 @@ export function WebviewNavigation({
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [activeSuggestion, setActiveSuggestion] = useState(-1)
   const showHistory = historyEnabled && historyOpen && isHostActive && isWebviewReady
+  const previousCommittedUrlRef = useRef(currentPageUrl)
+  useEffect(() => {
+    if (previousCommittedUrlRef.current === currentPageUrl) return
+    previousCommittedUrlRef.current = currentPageUrl
+    if (userEditedRef.current || currentPageUrl === 'about:blank') return
+    isAddressEditingRef.current = false
+    setHistoryOpen(false)
+    if (document.activeElement === addressInputRef.current) {
+      addressInputRef.current?.blur()
+    }
+  }, [currentPageUrl, isAddressEditingRef])
   useEffect(() => {
     if (!showHistory) return
     const timer = setTimeout(() => setDebouncedSearch(search), 200)
@@ -161,6 +178,7 @@ export function WebviewNavigation({
       }
 
       isAddressEditingRef.current = false
+      userEditedRef.current = false
       setHistoryOpen(false)
       setAddressValue(normalizedAddress)
       addressInputRef.current?.blur()
@@ -189,9 +207,11 @@ export function WebviewNavigation({
   }, [isAddressFocused])
 
   const handleAddressFocus = useCallback(() => {
-    isAddressEditingRef.current = true
+    const programmatic = autoFocusingRef.current
+    isAddressEditingRef.current = !programmatic
+    userEditedRef.current = false
     setIsAddressFocused(true)
-    setHistoryOpen(true)
+    setHistoryOpen(!programmatic)
     setSearch('')
     setActiveSuggestion(-1)
   }, [isAddressEditingRef, setSearch])
@@ -199,6 +219,7 @@ export function WebviewNavigation({
   const handleAddressBlur = useCallback(() => {
     setIsAddressFocused(false)
     setHistoryOpen(false)
+    userEditedRef.current = false
     if (!isAddressEditingRef.current) return
     isAddressEditingRef.current = false
     restoreCurrentPageUrl()
@@ -230,6 +251,7 @@ export function WebviewNavigation({
       setHistoryOpen(false)
       event.preventDefault()
       isAddressEditingRef.current = false
+      userEditedRef.current = false
       restoreCurrentPageUrl()
       event.currentTarget.blur()
     },
@@ -297,13 +319,19 @@ export function WebviewNavigation({
               inputMode="url"
               value={isAddressFocused ? addressValue : addressDisplay}
               onChange={(event) => {
+                isAddressEditingRef.current = true
+                userEditedRef.current = true
                 setAddressValue(event.target.value)
                 setSearch(event.target.value)
                 setActiveSuggestion(-1)
                 setHistoryOpen(true)
               }}
               onMouseDown={(event) => {
-                if (event.button !== 0 || document.activeElement === event.currentTarget) return
+                if (event.button !== 0) return
+                if (document.activeElement === event.currentTarget) {
+                  if (historyEnabled && !historyOpen) setHistoryOpen(true)
+                  return
+                }
                 // Without this, pointer drift during the focusing click extends the select-all into a partial range.
                 event.preventDefault()
                 event.currentTarget.focus()
@@ -348,17 +376,18 @@ export function WebviewNavigation({
         </PopoverAnchor>
         <PopoverContent
           align="start"
-          className="w-[var(--radix-popover-trigger-width)] p-1"
+          className="w-[var(--radix-popover-trigger-width)] p-0"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => {
             if (event.target === addressInputRef.current) event.preventDefault()
           }}>
+          {/* The padding sits inside the scroller so the active option's forced-colors outline isn't clipped. */}
           <div
             id={historyListId}
             role="listbox"
             aria-label={t('settings.browser.history')}
-            className="max-h-80 overflow-y-auto">
+            className="max-h-82 overflow-y-auto p-1">
             {suggestions.map((visit, index) => (
               <Button
                 key={visit.url}
@@ -370,7 +399,8 @@ export function WebviewNavigation({
                 variant="ghost"
                 className={cn(
                   'h-auto w-full justify-start gap-2 px-2 py-2 text-start',
-                  index === activeSuggestion && 'bg-accent'
+                  // Focus stays in the address input; forced colors drop the fill, so outline the active option.
+                  index === activeSuggestion && 'bg-accent forced-colors:outline-2'
                 )}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => navigateToAddress(visit.url)}>
@@ -394,7 +424,9 @@ export function WebviewNavigation({
                   ? 'settings.browser.error'
                   : historyLoading || search !== debouncedSearch
                     ? 'common.loading'
-                    : 'settings.browser.noResults'
+                    : search
+                      ? 'settings.browser.noResults'
+                      : 'settings.browser.empty'
               )}
             </p>
           )}

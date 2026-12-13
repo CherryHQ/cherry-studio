@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-20-problem-report-chat-consent.md
+2026-11-20-problem-report-chat-consent.md: 1a95748aaf4f271dd91df6123a9f867f87c8c572
+2026-11-20-problem-report-chat-consent.zh.md: feb88850e443de96db8f2698a2033c8adf4dbfce

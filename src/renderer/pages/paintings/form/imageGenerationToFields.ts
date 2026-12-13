@@ -113,6 +113,11 @@ const OPTION_LABELS: Partial<Record<CanonicalParamKey, Record<string, string>>> 
     transparent: 'paintings.background_options.transparent',
     opaque: 'paintings.background_options.opaque'
   },
+  // Literal file formats (`png`, `webp`, ...) stay raw; only these values need words.
+  outputFormat: {
+    auto: 'paintings.output_format_options.auto',
+    svg: 'paintings.output_format_options.svg'
+  },
   moderation: {
     auto: 'paintings.moderation_options.auto',
     low: 'paintings.moderation_options.low'
@@ -207,6 +212,7 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
                   : ('encoding' as const)
             }
           : {}
+      const initialValue = key === 'size' && spec.options.includes('auto') ? 'auto' : spec.default
       // A sibling `size`-type spec lets the user pick arbitrary width × height.
       // Append the `'custom'` chip to whichever enum that widget gates on —
       // its `pairedEnumKey` (default `'size'`), the same key the size arm reads.
@@ -227,11 +233,11 @@ function specToField(key: string, spec: SupportSpec, allSupports: Record<string,
           ...labels,
           ...outputFormatKind,
           options,
-          initialValue: spec.default,
+          initialValue,
           columns: spec.columns ?? 3
         }
       }
-      return { type: 'select', key, ...labels, ...outputFormatKind, options, initialValue: spec.default }
+      return { type: 'select', key, ...labels, ...outputFormatKind, options, initialValue }
     }
     case 'size': {
       const pairedKey = spec.pairedEnumKey
