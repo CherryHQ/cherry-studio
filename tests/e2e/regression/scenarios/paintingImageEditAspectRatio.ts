@@ -239,7 +239,7 @@ export async function paintingImageEditAspectRatio(page: Page, testInfo: TestInf
     await expect(result).toBeVisible({ timeout: 60_000 })
     await expect.poll(naturalSize).toEqual([768, 1024])
     await expect(view.getByTestId('artboard-prompt-bar-measure')).toContainText(EDIT_PROMPT)
-    await screenshot('MP-89 edit result at 3:4')
+    await screenshot('MP-89 edit result at 3x4')
 
     // Draw with 16:9: without an image the request goes to the generations endpoint and is landscape.
     await view.getByRole('button', { name: 'Expand prompt', exact: true }).click()
@@ -261,7 +261,7 @@ export async function paintingImageEditAspectRatio(page: Page, testInfo: TestInf
     expect(draw?.body).not.toHaveProperty('image')
     expect(draw?.body).not.toHaveProperty('images')
     await expect.poll(naturalSize).toEqual([1280, 720])
-    await screenshot('MP-89 draw result at 16:9')
+    await screenshot('MP-89 draw result at 16x9')
 
     // Grok Imagine accepts three reference images; a fourth is rejected before any request.
     await view.getByRole('button', { name: 'Expand prompt', exact: true }).click()
