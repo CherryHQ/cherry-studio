@@ -1010,6 +1010,7 @@ export function buildClaudeAgentPrompt({
     workspacePath: cwd,
     agentDataPath,
     agent,
+    channelLinked,
     referenceTool(server, tool) {
       const name = toMcpRuntimeName({ serverName: server, toolName: tool })
       return allowsTool(server, tool) && !isToolDisallowed(name, disallowedTools) ? `\`${name}\`` : undefined

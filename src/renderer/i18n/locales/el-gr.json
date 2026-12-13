@@ -2422,6 +2422,7 @@
   "library.config.agent.prompt.block.instructions": "Προτροπή πράκτορα",
   "library.config.agent.prompt.block.language": "Γλώσσα απάντησης",
   "library.config.agent.prompt.block.memories": "Μνήμες",
+  "library.config.agent.prompt.block.pictures": "Εικόνες",
   "library.config.agent.prompt.block.project_context": "Οδηγίες χώρου εργασίας",
   "library.config.agent.prompt.block.report_artifacts": "Αναφορά παραδοτέων",
   "library.config.agent.prompt.block.skills": "Δεξιότητες",

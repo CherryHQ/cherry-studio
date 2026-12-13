@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -212,6 +212,63 @@ describe('GenUiRenderer', () => {
       elements: [{ id: 'm', type: 'Metric', props: { label: 'Cost', value: '$9', delta: '+3%', trend, tone } }]
     })
     expect(screen.getByText('+3%').className).toContain(className)
+  })
+
+  describe('Image', () => {
+    const image = (id: string, src: string, alt: string) => ({ id, type: 'Image', props: { src, alt } })
+    const sourceOf = (name: string) => screen.getByRole('img', { name }).getAttribute('src')
+
+    it('loads URLs as written and file paths through the host', () => {
+      renderUi(
+        { elements: [image('web', 'https://example.com/a.png', 'Web'), image('file', 'out/b.png', 'File')] },
+        { resolveImagePath: (path) => `file:///workspace/${path}` }
+      )
+      expect(sourceOf('Web')).toBe('https://example.com/a.png')
+      expect(sourceOf('File')).toBe('file:///workspace/out/b.png')
+    })
+
+    // Catches a stored source reaching an img the write checks would have refused, such as a UNC path.
+    it('shows the alt text for a source it may not or cannot load', () => {
+      const resolveImagePath = vi.fn((path: string) => path)
+      renderUi(
+        {
+          elements: [
+            image('unc', '\\\\host\\share\\a.png', 'Network share'),
+            image('data', 'data:image/png;base64,AAAA', 'Inline data'),
+            image('gone', 'https://example.com/gone.png', 'Gone')
+          ]
+        },
+        { resolveImagePath }
+      )
+      fireEvent.error(screen.getByRole('img', { name: 'Gone' }))
+
+      expect(screen.getAllByRole('img').map((node) => node.textContent)).toEqual([
+        'Network share',
+        'Inline data',
+        'Gone'
+      ])
+      expect(document.querySelector('img')).toBeNull()
+      expect(resolveImagePath).not.toHaveBeenCalled()
+    })
+
+    it('shows the alt text for a file path when the host has no files', () => {
+      renderUi({ elements: [image('file', 'out/b.png', 'File')] })
+      expect(screen.getByRole('img', { name: 'File' }).textContent).toBe('File')
+    })
+
+    // Catches a request for every prefix of an address while the model is still writing it.
+    it('requests a streaming picture only once its address is complete', () => {
+      const first = image('a', 'https://example.com/a.png', 'First')
+      const draw = (elements: unknown[], streaming: boolean) => (
+        <GenUiRenderer input={{ elements }} interactive={false} streaming={streaming} onSend={vi.fn()} />
+      )
+      const { rerender } = render(draw([first, image('b', 'https://exam', 'Second')], true))
+      expect(sourceOf('First')).toBe('https://example.com/a.png')
+      expect(document.querySelectorAll('img')).toHaveLength(1)
+
+      rerender(draw([first, image('b', 'https://example.com/b.png', 'Second')], false))
+      expect(sourceOf('Second')).toBe('https://example.com/b.png')
+    })
   })
 
   it('draws an Icon in its tone and hides it from assistive technology', () => {

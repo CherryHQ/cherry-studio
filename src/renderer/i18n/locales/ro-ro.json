@@ -2425,6 +2425,7 @@
   "library.config.agent.prompt.block.instructions": "Promptul agentului",
   "library.config.agent.prompt.block.language": "Limba răspunsului",
   "library.config.agent.prompt.block.memories": "Amintiri",
+  "library.config.agent.prompt.block.pictures": "Imagini",
   "library.config.agent.prompt.block.project_context": "Instrucțiunile spațiului de lucru",
   "library.config.agent.prompt.block.report_artifacts": "Raportarea livrabilelor",
   "library.config.agent.prompt.block.skills": "Abilități",

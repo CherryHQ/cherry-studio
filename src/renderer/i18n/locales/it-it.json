@@ -2422,6 +2422,7 @@
   "library.config.agent.prompt.block.instructions": "Prompt dell’agente",
   "library.config.agent.prompt.block.language": "Lingua di risposta",
   "library.config.agent.prompt.block.memories": "Memorie",
+  "library.config.agent.prompt.block.pictures": "Immagini",
   "library.config.agent.prompt.block.project_context": "Istruzioni dell’area di lavoro",
   "library.config.agent.prompt.block.report_artifacts": "Segnalare i risultati",
   "library.config.agent.prompt.block.skills": "Competenze",

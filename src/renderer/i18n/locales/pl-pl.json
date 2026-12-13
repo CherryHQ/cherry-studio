@@ -2450,6 +2450,7 @@
   "library.config.agent.prompt.block.instructions": "Prompt agenta",
   "library.config.agent.prompt.block.language": "Język odpowiedzi",
   "library.config.agent.prompt.block.memories": "Wspomnienia",
+  "library.config.agent.prompt.block.pictures": "Obrazy",
   "library.config.agent.prompt.block.project_context": "Instrukcje obszaru roboczego",
   "library.config.agent.prompt.block.report_artifacts": "Zgłaszanie wyników",
   "library.config.agent.prompt.block.skills": "Umiejętności",

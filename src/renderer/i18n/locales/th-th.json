@@ -2422,6 +2422,7 @@
   "library.config.agent.prompt.block.instructions": "พรอมต์ของเอเจนต์",
   "library.config.agent.prompt.block.language": "ภาษาที่ใช้ตอบ",
   "library.config.agent.prompt.block.memories": "ความทรงจำ",
+  "library.config.agent.prompt.block.pictures": "รูปภาพ",
   "library.config.agent.prompt.block.project_context": "คำสั่งของพื้นที่ทำงาน",
   "library.config.agent.prompt.block.report_artifacts": "รายงานผลงาน",
   "library.config.agent.prompt.block.skills": "ทักษะ",

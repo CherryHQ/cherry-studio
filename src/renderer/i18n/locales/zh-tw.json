@@ -2422,6 +2422,7 @@
   "library.config.agent.prompt.block.instructions": "智慧體提示詞",
   "library.config.agent.prompt.block.language": "回覆語言",
   "library.config.agent.prompt.block.memories": "記憶",
+  "library.config.agent.prompt.block.pictures": "配圖",
   "library.config.agent.prompt.block.project_context": "工作區指令",
   "library.config.agent.prompt.block.report_artifacts": "回報產出",
   "library.config.agent.prompt.block.skills": "技能",
