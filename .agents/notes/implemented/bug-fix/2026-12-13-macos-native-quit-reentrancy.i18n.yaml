@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-macos-native-quit-reentrancy.md
+2026-12-13-macos-native-quit-reentrancy.md: ccee5055a23615dd01ae5d3667cdda7cbdb2aea5
+2026-12-13-macos-native-quit-reentrancy.zh.md: 95dba01c048594168e66d234ab59fdb300d5fb9d

@@ -41,7 +41,9 @@ describe('Application quit guards', () => {
     application['setupQuitHandlers']()
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Approval now defers the re-quit by one macrotask; drain it so it cannot leak into the next test.
+    await nextImmediate()
     vi.restoreAllMocks()
     resetApplication()
   })
@@ -111,6 +113,7 @@ describe('Application quit guards', () => {
     expect(acceptedExits).toBe(0)
     decision.resolve(true)
     await nextImmediate()
+    await nextImmediate()
     expect(evaluations).toBe(1)
     expect(acceptedExits).toBe(1)
     expect(application.isQuitting).toBe(true)
@@ -125,6 +128,7 @@ describe('Application quit guards', () => {
       return Promise.resolve(false)
     })
     requestNativeQuit()
+    await nextImmediate()
     await nextImmediate()
     expect(acceptedExits).toBe(0)
     expect(application.isQuitting).toBe(false)
@@ -167,6 +171,7 @@ describe('Application quit guards', () => {
     const hold = application.preventQuit('critical write')
     decision.resolve(true)
     await nextImmediate()
+    await nextImmediate()
     expect(acceptedExits).toBe(0)
     hold.dispose()
     requestNativeQuit()
@@ -204,7 +209,76 @@ describe('Application quit guards', () => {
     expect(acceptedExits).toBe(1)
     decision.resolve(true)
     await nextImmediate()
+    await nextImmediate()
     expect(acceptedExits).toBe(1)
     expect(nextGuardEvaluated).toBe(false)
+  })
+})
+
+describe('native quit reentrancy model', () => {
+  let application: Application
+  let beforeQuit: (event: Event) => void
+  let depth = 0
+  let nativeIsQuitting = false
+  let completedExits = 0
+
+  const drainMicrotasks = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+  }
+
+  const nativeQuit = async () => {
+    if (nativeIsQuitting) return // Browser::Quit() early return
+    const isOutermost = depth === 0
+    depth++
+    const event = new Event('before-quit', { cancelable: true })
+    beforeQuit(event)
+    await drainMicrotasks() // V8 drains microtasks before the native call returns
+    depth--
+    if (isOutermost) {
+      nativeIsQuitting = !event.defaultPrevented // outer assignment overwrites nested ones
+      if (nativeIsQuitting) completedExits++
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetApplication()
+    depth = 0
+    nativeIsQuitting = false
+    completedExits = 0
+    Object.assign(app, {
+      on: vi.fn((event: string, listener: (event: Event) => void) => {
+        if (event === 'before-quit') beforeQuit = listener
+      }),
+      quit: vi.fn(() => {
+        void nativeQuit()
+      })
+    })
+    application = Application.getInstance()
+    application['setupQuitHandlers']()
+  })
+
+  afterEach(async () => {
+    await nextImmediate()
+    vi.restoreAllMocks()
+    resetApplication()
+  })
+
+  it('completes a native quit when guard approval resolves inside before-quit', async () => {
+    application.registerQuitGuard(() => Promise.resolve(true))
+    void nativeQuit()
+    await nextImmediate()
+    await nextImmediate()
+    expect(completedExits).toBe(1)
+    expect(application.isQuitting).toBe(true)
+  })
+
+  it('exits when the guard answer arrives in a later task', async () => {
+    application.registerQuitGuard(() => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 0)))
+    void nativeQuit()
+    await new Promise((resolve) => setTimeout(resolve, 0)) // let the guard answer in a later task
+    await nextImmediate()
+    await nextImmediate()
+    expect(completedExits).toBe(1)
   })
 })

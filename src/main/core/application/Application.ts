@@ -591,7 +591,9 @@ export class Application {
     }
     if (allowed && !this._isQuitting && !this.isShuttingDown) {
       this.quitGuardsPassed = true
-      this.quit()
+      // A native quit is still inside Electron's Browser::Quit(); re-quitting from here
+      // lets that outer attempt overwrite the new one. Start a fresh attempt next tick.
+      setImmediate(() => this.quit())
     }
   }
 
