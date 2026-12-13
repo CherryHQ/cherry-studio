@@ -56,6 +56,11 @@ export interface MediaVisionExecutionConfig {
   resolveServing: () => Promise<MediaVisionServing>
 }
 
+export interface MediaAnalysisOptions {
+  /** Analyzes frames when no Video Vision model is selected; used only if it is a selectable vision model. */
+  fallbackVisionModelId?: UniqueModelId
+}
+
 export interface MediaExecutionConfig {
   asr: MediaAsrExecutionConfig | null
   ocr: MediaOcrExecutionConfig | null
@@ -110,8 +115,23 @@ function resolveOcrExecutionConfig(): MediaOcrExecutionConfig | null {
   }
 }
 
-function resolveVisionExecutionConfig(): MediaVisionExecutionConfig | null {
-  const raw = application.get('PreferenceService').get('feature.file_processing.default_video_vision_model')
+/** Default Models offers only eligible vision models of enabled providers; anything else reads as unset. */
+function isUsableVisionModel(uniqueModelId: string): boolean {
+  const parsed = UniqueModelIdSchema.safeParse(uniqueModelId)
+  if (!parsed.success) return false
+  try {
+    const { providerId, modelId } = parseUniqueModelId(parsed.data)
+    const provider = providerService.getByProviderId(providerId)
+    return provider.isEnabled && isVideoVisionSelectableModel(modelService.getByKey(providerId, modelId), provider)
+  } catch {
+    return false
+  }
+}
+
+function resolveVisionExecutionConfig(fallbackModelId: UniqueModelId | undefined): MediaVisionExecutionConfig | null {
+  const saved = application.get('PreferenceService').get('feature.file_processing.default_video_vision_model')
+  // Settings show an unusable saved Vision Model as None, so it falls back to the chat model like an unset one.
+  const raw = [saved, fallbackModelId].find((id) => id && isUsableVisionModel(id))
   if (!raw) return null
   const parsed = UniqueModelIdSchema.safeParse(raw)
   if (!parsed.success) return null
@@ -175,11 +195,14 @@ function resolveVisionExecutionConfig(): MediaVisionExecutionConfig | null {
   }
 }
 
-export async function resolveMediaExecutionConfig(signal?: AbortSignal): Promise<MediaExecutionConfig> {
+export async function resolveMediaExecutionConfig(
+  options: MediaAnalysisOptions = {},
+  signal?: AbortSignal
+): Promise<MediaExecutionConfig> {
   return {
     asr: await resolveAsrExecutionConfig(signal),
     ocr: resolveOcrExecutionConfig(),
-    vision: resolveVisionExecutionConfig(),
+    vision: resolveVisionExecutionConfig(options.fallbackVisionModelId),
     budget: { ...DEFAULT_MEDIA_FRAME_BUDGET },
     pipelineVersion: MEDIA_PIPELINE_VERSION
   }
