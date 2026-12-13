@@ -92,6 +92,26 @@ describe('searchWithCursor', () => {
     ])
   })
 
+  it('retains a candidate whose search term is between escaped comparison operators', () => {
+    const text = 'If score \\< 100 and threshold \\> 10, continue.'
+    const row = { id: 'escaped-comparison', createdAt: 100, searchableText: text }
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: 'threshold',
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
+      getSearchableText: (candidate) => candidate.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (candidate, { snippet }) => ({
+        item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
+        sort: { createdAt: candidate.createdAt, id: candidate.id }
+      })
+    })
+
+    expect(result.items).toEqual([
+      { id: 'escaped-comparison', createdAt: 100, snippet: 'If score < 100 and threshold > 10, continue.' }
+    ])
+  })
+
   it('rejects an empty raw cursor before fetching rows', async () => {
     const fetchRows = vi.fn(() => [])
 

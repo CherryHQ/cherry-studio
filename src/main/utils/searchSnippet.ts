@@ -8,6 +8,9 @@ const SEARCH_SNIPPET_MAX_LINE_FRAGMENTS = 3
 // Format only digit-leading autolinks, which survive tag stripping, to preserve existing search matches.
 const EMAIL_AUTOLINK_REGEX =
   /<([0-9][\w.#$%&'*+/=?^`{|}~-]*@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)>/gi
+// Markdown renders an escaped ASCII punctuation character without the backslash,
+// so `score \< 100` is shown as `score < 100`. Snippets have to do the same.
+const MARKDOWN_ESCAPE_REGEX = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g
 
 export function stripMarkdownFormatting(text: string) {
   return text
@@ -90,6 +93,7 @@ export function buildSearchSnippet(text: string, terms: string[], matchMode: Key
 
   const nonEmptyTerms = terms.filter((term) => term.length > 0)
   const preserveAngleBrackets = nonEmptyTerms.some((term) => /[<>]/.test(term))
+  const preserveMarkdownEscapes = nonEmptyTerms.some((term) => term.includes('\\'))
   const regexes = buildKeywordRegexes(nonEmptyTerms, { matchMode, flags: 'gi' })
   const matchedLineIndexes: number[] = []
 
@@ -137,7 +141,8 @@ export function buildSearchSnippet(text: string, terms: string[], matchMode: Key
         break
       }
       const line = preserveAngleBrackets ? lines[i] : lines[i].replace(EMAIL_AUTOLINK_REGEX, '$1')
-      outputLines.push(buildLineSnippet(line, regexes))
+      const visibleLine = preserveMarkdownEscapes ? line : line.replace(MARKDOWN_ESCAPE_REGEX, '$1')
+      outputLines.push(buildLineSnippet(visibleLine, regexes))
     }
     if (truncated) {
       break
