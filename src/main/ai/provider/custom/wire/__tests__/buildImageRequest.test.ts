@@ -331,10 +331,11 @@ describe('buildVendorProviderOptions — dmxapi (cross-key: dmxapi body + google
     expect(engine('dmxapi', { negativePrompt: 'x', numImages: 1 })).toEqual({ dmxapi: { negative_prompt: 'x' } })
   })
 
-  it('routes Nano Banana 3 background and svg output into google.imageConfig only', () => {
+  it('routes Nano Banana 3 background and svg output into google.imageConfig and the openai sibling', () => {
     expect(engine('dmxapi', { background: 'transparent', outputFormat: 'svg', seed: 3, numImages: 1 })).toEqual({
       dmxapi: { seed: 3 },
-      google: { imageConfig: { background: 'TRANSPARENT', task: 'SVG_LAYERING' } }
+      google: { imageConfig: { background: 'TRANSPARENT', task: 'SVG_LAYERING' } },
+      openai: { background: 'transparent', outputFormat: 'svg' }
     })
   })
 })
