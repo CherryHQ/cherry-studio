@@ -1073,4 +1073,39 @@ Hidden answer
       expect(getRenderedMarkdown()).toHaveAttribute('data-content', 'What does [cite:2598d0ab-1] mean?')
     })
   })
+
+  describe('raw HTML escaping for user messages', () => {
+    it('enables escapeRawHtml for user messages rendered as markdown without composer tokens', () => {
+      mockRenderConfig.renderInputMessageAsMarkdown = true
+      renderMainTextBlock({ content: '<instruction>keep</instruction>', role: 'user' })
+
+      expect(capturedChatMarkdownProps.at(-1)?.escapeRawHtml).toBe(true)
+    })
+
+    it('enables escapeRawHtml for user messages rendered as markdown with composer tokens', () => {
+      mockRenderConfig.renderInputMessageAsMarkdown = true
+      const composer: ComposerMessageSnapshot = {
+        version: 1,
+        tokens: [
+          {
+            id: 'file-1',
+            kind: 'file',
+            label: 'notes.md',
+            index: 0,
+            textOffset: 0
+          }
+        ]
+      }
+      renderMainTextBlock({ content: ' <instruction>keep</instruction>', role: 'user', composer })
+
+      expect(capturedChatMarkdownProps.at(-1)?.escapeRawHtml).toBe(true)
+      expect(capturedChatMarkdownProps.at(-1)?.components).toBeDefined()
+    })
+
+    it('does not enable escapeRawHtml for assistant messages', () => {
+      renderMainTextBlock({ content: '<instruction>keep</instruction>', role: 'assistant' })
+
+      expect(capturedChatMarkdownProps.at(-1)?.escapeRawHtml).toBeFalsy()
+    })
+  })
 })
