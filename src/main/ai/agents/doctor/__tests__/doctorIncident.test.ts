@@ -174,7 +174,50 @@ describe('incidentRequest', () => {
 })
 
 describe('incidentLogs', () => {
-  it('keeps only lines naming this conversation, including the API gateway hop, with keys redacted', () => {
+  beforeEach(() => {
+    for (const name of fs.readdirSync(logsDir)) fs.rmSync(path.join(logsDir, name))
+  })
+
+  function localDay(ms: number): string {
+    const date = new Date(ms)
+    const pad = (value: number) => String(value).padStart(2, '0')
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  }
+
+  function writeLog(name: string, mtimeMs: number, ...entries: Record<string, unknown>[]): void {
+    const file = path.join(logsDir, name)
+    fs.writeFileSync(file, entries.map((entry) => JSON.stringify(entry) + '\n').join(''))
+    fs.utimesSync(file, mtimeMs / 1000, mtimeMs / 1000)
+  }
+
+  it('reads every shard of the incident day even when newer days rotated more files', async () => {
+    const failedAt = Date.parse('2026-10-09T00:00:03.000Z')
+    const day = (offset: number) => localDay(failedAt + offset * 24 * 60 * 60 * 1000)
+    const ours = { message: 'Gateway stream failed', sessionId: 'session-1', timestamp: '2026-10-09 00:00:03' }
+    writeLog(`app-error.${day(0)}.log`, failedAt, ours)
+    writeLog(`app.${day(0)}.log`, failedAt, { message: 'unrelated', sessionId: 'session-2' })
+    for (const name of [`app.${day(2)}.log`, `app.${day(2)}.1.log`, `app-error.${day(2)}.log`, `app.${day(3)}.log`]) {
+      writeLog(name, failedAt + 3 * 24 * 60 * 60 * 1000, { message: 'later turn', sessionId: 'session-1' })
+    }
+
+    const result = (await incidentLogs(incident, 100)) as { count: number; entries: Record<string, unknown>[] }
+
+    expect(result.count).toBe(1)
+    expect(result.entries[0]).toMatchObject({ file: `app-error.${day(0)}.log`, message: 'Gateway stream failed' })
+  })
+
+  it('reads the newest day once the incident message is gone', async () => {
+    mocks.sessionMessages = []
+    const now = Date.parse('2026-10-12T12:00:00.000Z')
+    writeLog(`app.${localDay(now - 2 * 24 * 60 * 60 * 1000)}.log`, now, { message: 'older', sessionId: 'session-1' })
+    writeLog(`app.${localDay(now)}.2.log`, now, { message: 'newest', sessionId: 'session-1' })
+
+    const result = (await incidentLogs(incident, 100)) as { count: number; entries: Record<string, unknown>[] }
+
+    expect(result.entries.map((entry) => entry.message)).toEqual(['newest'])
+  })
+
+  it('keeps only lines naming this conversation, including the API gateway hop, with keys redacted', async () => {
     // The logger writes keys alphabetically, so an id key like `agentSessionId` leads the line.
     const lines = [
       {
@@ -197,7 +240,7 @@ describe('incidentLogs', () => {
       path.join(logsDir, 'app.2026-10-09.log'),
       ['not json', ...lines.map((line) => JSON.stringify(line))].join('\n')
     )
-    const result = incidentLogs(incident, 100) as { count: number; entries: Record<string, unknown>[] }
+    const result = (await incidentLogs(incident, 100)) as { count: number; entries: Record<string, unknown>[] }
     expect(result.count).toBe(3)
     expect(result.entries.at(-1)).toMatchObject({
       message: 'Gateway stream failed',

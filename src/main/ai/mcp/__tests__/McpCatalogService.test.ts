@@ -236,6 +236,21 @@ describe('McpCatalogService', () => {
     expect(runtimeService.setServerStatus).toHaveBeenCalledWith('server-1', 'error', error)
   })
 
+  it('treats a server disabled during the listing as a cancellation, not a startup failure', async () => {
+    // Disabling aborts the connection work behind the listing and the runtime rethrows the
+    // original tools/list error. Surfacing that as a startup failure asks the user to dismiss
+    // an error for the state they just chose.
+    getById.mockReturnValueOnce(server()).mockReturnValue(server({ isActive: false }))
+    listTools.mockRejectedValue(new Error('Invalid result from tools/list'))
+
+    const service = new McpCatalogService()
+
+    await expect(service.refreshTools('server-1')).resolves.toBeUndefined()
+    expect(cacheService.setShared).toHaveBeenCalledWith('mcp.tools.server-1', [])
+    expect(runtimeService.setServerStatus).toHaveBeenCalledWith('server-1', 'disabled')
+    expect(runtimeService.setServerStatus).not.toHaveBeenCalledWith('server-1', 'error', expect.anything())
+  })
+
   it('prewarms active server tools into shared cache', async () => {
     listServers.mockReturnValue({ items: [server()], total: 1, page: 1 })
     listTools.mockResolvedValue([sdkTool('search')])
