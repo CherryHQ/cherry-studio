@@ -512,8 +512,12 @@ function RenameField<T extends ResourceListItemBase>({
   const id = getItemId(item)
   const rowState = useResourceListRowState(id)
   const didCommitRef = useRef(false)
+  const listboxRef = useRef<HTMLElement | null>(null)
   const setInputRef = useCallback(
     (node: HTMLInputElement | null) => {
+      if (node) {
+        listboxRef.current = node.closest<HTMLElement>('[role="listbox"]')
+      }
       if (typeof ref === 'function') {
         ref(node)
       } else if (ref) {
@@ -527,6 +531,25 @@ function RenameField<T extends ResourceListItemBase>({
     if (!rowState.renaming) {
       didCommitRef.current = false
     }
+  }, [rowState.renaming])
+
+  // Safety net for ends the keydown path does not see (blur to a non-focusable
+  // target, external cancel/commit): the input unmounts while focused and
+  // drops focus to <body>. Hand it back to the listbox only when focus truly
+  // landed on <body>, so a deliberate Tab/click target keeps focus.
+  const wasRenamingRef = useRef(rowState.renaming)
+  useEffect(() => {
+    const wasRenaming = wasRenamingRef.current
+    wasRenamingRef.current = rowState.renaming
+    if (!wasRenaming || rowState.renaming) return
+    const listbox = listboxRef.current
+    if (!listbox) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body && listbox.isConnected) {
+        listbox.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
   }, [rowState.renaming])
 
   const commitRename = (name: string) => {

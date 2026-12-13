@@ -113,4 +113,33 @@ describe('ResourceList rename focus return (fix/26145)', () => {
 
     expect(screen.getByRole('listbox')).toHaveFocus()
   })
+
+  it('returns focus to the listbox when blur commits and focus would land on <body>', async () => {
+    const Provider = ResourceList.Provider<TestItem>
+    render(
+      <Provider items={ITEMS}>
+        <ResourceList.Frame>
+          <RenameProbe />
+          <ResourceList.VirtualItems<TestItem> renderItem={(item) => <Row item={item} />} />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename alpha' }))
+    const input = screen.getByLabelText<HTMLInputElement>('Rename Alpha')
+    input.focus()
+    expect(input).toHaveFocus()
+
+    // Blur with no deliberate focus target: the input unmounts on commit.
+    fireEvent.blur(input)
+
+    expect(screen.queryByLabelText('Rename Alpha')).not.toBeInTheDocument()
+
+    await act(async () => {
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+    })
+
+    expect(screen.getByRole('listbox')).toHaveFocus()
+    expect(document.activeElement).not.toBe(document.body)
+  })
 })

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
@@ -34,13 +34,18 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
   }, [])
 
   // A fresh target object represents a distinct open request, even when its fields match.
-  useEffect(() => {
+  // Layout effect on purpose: Radix FocusScope moves focus into the dialog in
+  // a passive effect, so a passive capture here would already see the dialog
+  // content focused (fresh host mount) and lose the opener. Layout effects
+  // run first, while focus is still on the opener.
+  useLayoutEffect(() => {
     clearCloseTimer()
     setOpen(target !== null)
     if (target && typeof document !== 'undefined') {
       const active = document.activeElement
-      openerRef.current =
-        active instanceof HTMLElement && !active.closest('[data-slot="dialog-content"]') ? active : null
+      if (active instanceof HTMLElement && !active.closest('[data-slot="dialog-content"]')) {
+        openerRef.current = active
+      }
     }
   }, [clearCloseTimer, target])
 
@@ -55,6 +60,11 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
     const frame = requestAnimationFrame(() => {
       if (document.activeElement === document.body && opener.isConnected) {
         opener.focus({ preventScroll: true })
+      }
+      // One restore per open: a stale opener must not refocus on a later,
+      // unrelated close that Radix already handled.
+      if (openerRef.current === opener) {
+        openerRef.current = null
       }
     })
     return () => cancelAnimationFrame(frame)

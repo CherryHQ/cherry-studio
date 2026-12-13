@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Activity, useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -190,6 +190,41 @@ describe('ResourceEditDialogHost', () => {
 
     await act(() => vi.advanceTimersByTime(DIALOG_UNMOUNT_DELAY_MS))
     expect(mocks.onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it('returns focus to the opener when closing leaves focus on <body>', async () => {
+    function Workspace() {
+      const [target, setTarget] = useState<ResourceEditDialogTarget | null>(null)
+      return (
+        <>
+          <button type="button" onClick={() => setTarget({ kind: 'assistant', id: 'assistant-1' })}>
+            Edit assistant
+          </button>
+          <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
+        </>
+      )
+    }
+
+    render(<Workspace />)
+    const opener = screen.getByRole('button', { name: 'Edit assistant' })
+    opener.focus()
+    expect(opener).toHaveFocus()
+
+    fireEvent.click(opener)
+    expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
+
+    const close = screen.getByRole('button', { name: 'close' })
+    close.focus()
+    fireEvent.click(close)
+    expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'false')
+
+    // The dialog unmounts its focused content without Radix restoring focus
+    // (e.g. the tracked opener was inside the menu that opened this dialog):
+    // focus lands on <body> and the host must hand it back to the opener.
+    close.blur()
+    expect(document.activeElement).toBe(document.body)
+
+    await waitFor(() => expect(opener).toHaveFocus())
   })
 
   it('renders nothing without a target', () => {

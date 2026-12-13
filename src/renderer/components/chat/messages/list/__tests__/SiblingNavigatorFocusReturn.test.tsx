@@ -90,7 +90,10 @@ describe('SiblingNavigator focus return (fix/26145)', () => {
     // Simulate the messages pane revalidating: old navigator unmounts,
     // new navigator for the target branch mounts.
     unmount()
-    render(<SiblingNavigator messageId="last" />)
+    const { rerender } = render(<SiblingNavigator messageId="last" />)
+    // A re-render before the restoration frame (fresh `siblings` identity
+    // re-runs the consume effect) must not cancel the pending restore.
+    rerender(<SiblingNavigator messageId="last" />)
 
     const nextInNewBranch = document.querySelector('[data-sibling-nav="next"]') as HTMLButtonElement
     await waitFor(() => expect(nextInNewBranch).toHaveFocus())

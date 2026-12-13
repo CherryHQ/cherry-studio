@@ -66,33 +66,42 @@ const SiblingNavigator: FC<Props> = ({ messageId }) => {
     if (!isTargetBranch) return
     pendingSiblingNavigatorFocus = null
     // Radix menu close and list re-render settle first; then place focus.
-    const frame = requestAnimationFrame(() => focusKind(pending.kind))
-    return () => cancelAnimationFrame(frame)
+    // No cleanup cancellation: `siblings` is a fresh object per render in
+    // some adapters, so a re-render before the frame would cancel it and
+    // silently drop the restore. After unmount the refs are null and
+    // focusKind no-ops, so letting the frame fire is safe.
+    requestAnimationFrame(() => focusKind(pending.kind))
   }, [focusKind, messageId, siblings])
 
   const switchTo = useCallback(
     async (targetId: string, focusKindOnReturn?: SiblingNavFocusKind) => {
       if (!actions.setActiveBranch) return
-      if (focusKindOnReturn) {
-        pendingSiblingNavigatorFocus = { kind: focusKindOnReturn, targetId }
+      // Identity token: a later switch overwrites the slot, and this call's
+      // continuations must only clear/consume their own entry.
+      const pending: PendingSiblingNavigatorFocus | null = focusKindOnReturn
+        ? { kind: focusKindOnReturn, targetId }
+        : null
+      if (pending) {
+        pendingSiblingNavigatorFocus = pending
       }
       try {
         await actions.setActiveBranch(targetId)
         // No-remount path: the same instance is still mounted, so restore here.
         // If it unmounted for the branch switch, refs are null and the pending
         // slot survives for the newly mounted navigator's effect.
-        const pending = pendingSiblingNavigatorFocus
-        if (pending?.targetId === targetId) {
+        if (pending && pendingSiblingNavigatorFocus === pending) {
           requestAnimationFrame(() => {
             const stillMounted = prevRef.current !== null || nextRef.current !== null || triggerRef.current !== null
-            if (stillMounted) {
+            if (stillMounted && pendingSiblingNavigatorFocus === pending) {
               pendingSiblingNavigatorFocus = null
               focusKind(pending.kind)
             }
           })
         }
       } catch (error) {
-        pendingSiblingNavigatorFocus = null
+        if (pendingSiblingNavigatorFocus === pending) {
+          pendingSiblingNavigatorFocus = null
+        }
         logger.error('Failed to switch sibling branch', error as Error)
         actions.notifyError?.(error instanceof Error ? error.message : String(error))
       }

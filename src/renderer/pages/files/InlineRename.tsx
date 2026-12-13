@@ -36,8 +36,9 @@ export function InlineRename({
   const finishRename = (name: string, trigger?: HTMLInputElement | null) => {
     if (finishedRef.current) return
     finishedRef.current = true
-    // Escape unmounts the input, dropping focus to <body>. Return it to the row.
-    if (!name && trigger) {
+    // Enter/Escape unmount the input, dropping focus to <body>. Return it to
+    // the row. Blur passes no trigger: the user (or Tab) already moved focus.
+    if (trigger) {
       const row =
         trigger.closest<HTMLElement>('[data-file-entry-id]') ?? trigger.closest<HTMLElement>('[data-ui="files.row"]')
       if (row) {
@@ -62,7 +63,7 @@ export function InlineRename({
         // Browsers that do not set isComposing report an IME keydown as keyCode 229.
         // oxlint-disable-next-line no-deprecated
         if (e.nativeEvent.isComposing || e.keyCode === 229) return
-        if (e.key === 'Enter' && text.trim()) finishRename(text.trim())
+        if (e.key === 'Enter' && text.trim()) finishRename(text.trim(), e.currentTarget)
         if (e.key === 'Escape') finishRename('', e.currentTarget)
       }}
       onBlur={() => finishRename(text.trim())}

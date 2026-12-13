@@ -113,6 +113,8 @@ export const FileGrid = memo(function FileGrid({
               return (
                 <FileContextMenu key={file.id} file={file} actions={menuActions} deleteDisabled={deleteDisabled}>
                   <div
+                    data-ui="files.row"
+                    data-file-entry-id={file.id}
                     onClick={() => {
                       if (isRenaming || file.isMissing) return
                       onOpen(file)

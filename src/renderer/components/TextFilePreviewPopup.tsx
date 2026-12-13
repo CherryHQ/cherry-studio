@@ -5,26 +5,30 @@ import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 
 const FileEditor = lazy(() => import('@renderer/components/FileEditor'))
 
-// Opener captured at show() time so focus can return to the attachment card.
-// Radix would otherwise return to <body> when the opener wasn't focused at
-// mount (mouse open) or when the exit-phase unmount beats its restore.
-let lastTextPreviewOpener: HTMLElement | null = null
-
 interface OwnProps {
   text: string
   title: string
   extension?: string
+  // Opener captured at show() time so focus can return to the attachment card.
+  // Radix would otherwise return to <body> when the opener wasn't focused at
+  // mount (mouse open) or when the exit-phase unmount beats its restore.
+  // Per-instance prop (not module state) so the single-flight second show()
+  // returning the first promise cannot overwrite the first opener.
+  opener?: HTMLElement | null
 }
 
 type Props = OwnProps & PopupInjectedProps<void>
 
-const PopupContainer: React.FC<Props> = ({ text, title, extension, open, resolve }) => {
-  const handleCloseAutoFocus = useCallback((event: Event) => {
-    if (lastTextPreviewOpener?.isConnected) {
-      event.preventDefault()
-      lastTextPreviewOpener.focus({ preventScroll: true })
-    }
-  }, [])
+const PopupContainer: React.FC<Props> = ({ text, title, extension, opener, open, resolve }) => {
+  const handleCloseAutoFocus = useCallback(
+    (event: Event) => {
+      if (opener?.isConnected) {
+        event.preventDefault()
+        opener.focus({ preventScroll: true })
+      }
+    },
+    [opener]
+  )
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && resolve()}>
@@ -75,17 +79,16 @@ const TextFilePreviewPopupHandle = createPopup<OwnProps, void>(PopupContainer)
 const TextFilePreviewPopup = {
   show: async (text: string, title: string, extension?: string): Promise<void> => {
     const active = typeof document !== 'undefined' ? document.activeElement : null
-    lastTextPreviewOpener =
-      active instanceof HTMLElement && !active.closest('[data-slot="dialog-content"]') ? active : null
+    const opener = active instanceof HTMLElement && !active.closest('[data-slot="dialog-content"]') ? active : null
     try {
-      await TextFilePreviewPopupHandle.show({ text, title, extension })
+      await TextFilePreviewPopupHandle.show({ text, title, extension, opener })
     } finally {
       // Radix onCloseAutoFocus already restores synchronously; this covers
-      // the exit-phase unmount beating it or the opener ref going stale.
-      if (lastTextPreviewOpener?.isConnected) {
-        lastTextPreviewOpener.focus({ preventScroll: true })
+      // the exit-phase unmount beating it. Local to this call, so a
+      // single-flight duplicate show() cannot steal or clear it.
+      if (opener?.isConnected) {
+        opener.focus({ preventScroll: true })
       }
-      lastTextPreviewOpener = null
     }
   },
   hide: (): void => TextFilePreviewPopupHandle.hide()
