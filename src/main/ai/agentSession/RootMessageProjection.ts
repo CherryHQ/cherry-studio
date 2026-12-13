@@ -53,7 +53,7 @@ export class RootMessageProjection {
   ) {
     const context = contexts.context(contextId)
     this.sessionId = context.sessionId
-    const saved = context.checkpointMapping?.root
+    const saved = context.projectionState?.root
     for (const id of saved?.removed ?? []) this.removed.add(asNativeSourceId(id))
     for (const [rawId, range] of Object.entries(saved?.sources ?? {})) {
       const sourceId = asNativeSourceId(rawId)

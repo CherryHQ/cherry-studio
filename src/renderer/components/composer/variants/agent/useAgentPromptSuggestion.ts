@@ -20,6 +20,7 @@ export function useAgentPromptSuggestion({
   messages = EMPTY_MESSAGES,
   model,
   localModelId,
+  supported = true,
   busy,
   blocked
 }: {
@@ -27,6 +28,7 @@ export function useAgentPromptSuggestion({
   messages?: readonly CherryUIMessage[]
   model?: Model
   localModelId?: string
+  supported?: boolean
   busy: boolean
   blocked: boolean
 }) {
@@ -55,6 +57,7 @@ export function useAgentPromptSuggestion({
     )
   }, [busy, messages, modelId])
   const eligible =
+    supported &&
     enabled &&
     !busy &&
     !blocked &&

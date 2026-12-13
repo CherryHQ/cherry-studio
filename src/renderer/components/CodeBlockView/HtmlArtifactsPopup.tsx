@@ -21,11 +21,10 @@ import {
   Dialog,
   DialogContent,
   DialogTitle,
-  MenuItem,
-  MenuList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
@@ -407,46 +406,42 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
               className="flex flex-1 items-center justify-end gap-2 pr-1"
               onDoubleClick={(event) => event.stopPropagation()}>
               {effectiveCanCapturePreview && (
-                <Popover open={captureOpen} onOpenChange={setCaptureOpen}>
+                <DropdownMenu open={captureOpen} onOpenChange={setCaptureOpen}>
                   <Tooltip content={t('html_artifacts.capture.label')}>
-                    <PopoverTrigger asChild>
+                    <DropdownMenuTrigger asChild>
                       <Button
                         variant="ghost"
                         size="icon-sm"
                         aria-label={t('html_artifacts.capture.label')}
-                        className="[-webkit-app-region:no-drag] text-muted-foreground">
+                        className="text-muted-foreground [-webkit-app-region:no-drag]">
                         <Camera className="size-3.5" />
                       </Button>
-                    </PopoverTrigger>
+                    </DropdownMenuTrigger>
                   </Tooltip>
-                  <PopoverContent align="end" className="w-56 p-1.5">
-                    <MenuList>
-                      <MenuItem
-                        label={t('html_artifacts.capture.to_file')}
-                        icon={<FilePngIcon size={14} className="lucide-custom" />}
-                        onClick={() => void handleCapture('file')}
-                      />
-                      <MenuItem
-                        label={t('html_artifacts.capture.to_clipboard')}
-                        icon={<CopyIcon size={14} className="lucide-custom" />}
-                        onClick={() => void handleCapture('clipboard')}
-                      />
-                    </MenuList>
-                  </PopoverContent>
-                </Popover>
+                  <DropdownMenuContent align="end" className="w-52">
+                    <DropdownMenuItem onSelect={() => void handleCapture('file')}>
+                      <FilePngIcon size={14} className="lucide-custom" />
+                      {t('html_artifacts.capture.to_file')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void handleCapture('clipboard')}>
+                      <CopyIcon size={14} className="lucide-custom" />
+                      {t('html_artifacts.capture.to_clipboard')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               )}
               <Button
                 onClick={() => setIsFullscreen(!isFullscreen)}
                 variant="ghost"
                 size="icon-sm"
-                className="[-webkit-app-region:no-drag] text-muted-foreground">
+                className="text-muted-foreground [-webkit-app-region:no-drag]">
                 {isFullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
               </Button>
               <Button
                 onClick={onClose}
                 variant="ghost"
                 size="icon-sm"
-                className="[-webkit-app-region:no-drag] text-muted-foreground">
+                className="text-muted-foreground [-webkit-app-region:no-drag]">
                 <X className="size-3.5" />
               </Button>
             </div>

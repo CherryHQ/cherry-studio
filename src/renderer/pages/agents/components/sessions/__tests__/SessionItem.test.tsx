@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -352,5 +352,96 @@ describe('SessionItem', () => {
     expect(screen.getByRole('menuitem', { name: 'agent.session.copy.title' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'agent.session.copy.id' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'agent.session.copy.workspace_path' })).not.toBeInTheDocument()
+  })
+
+  function renderSessionRow(active: boolean, { withOpenInNewTab = true } = {}) {
+    const onOpenInNewTab = vi.fn()
+    const onPress = vi.fn()
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+
+    render(
+      <Provider items={[session]} selectedId={active ? session.id : null}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            active={active}
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onOpenInNewTab={withOpenInNewTab ? onOpenInNewTab : undefined}
+            onPress={onPress}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    return { row: screen.getByRole('option'), onOpenInNewTab, onPress }
+  }
+
+  function dispatchMouseEvent(target: HTMLElement, type: 'mousedown' | 'mouseup' | 'auxclick', button: number) {
+    const event = new MouseEvent(type, { button, bubbles: true, cancelable: true })
+    fireEvent(target, event)
+    return event
+  }
+
+  it('cancels middle-button press and release on an inactive row and opens the session once on auxclick', () => {
+    const { row, onOpenInNewTab, onPress } = renderSessionRow(false)
+
+    expect(dispatchMouseEvent(row, 'mousedown', 1).defaultPrevented).toBe(true)
+    expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(onPress).not.toHaveBeenCalled()
+
+    expect(dispatchMouseEvent(row, 'mouseup', 1).defaultPrevented).toBe(true)
+    expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(onPress).not.toHaveBeenCalled()
+
+    expect(dispatchMouseEvent(row, 'auxclick', 1).defaultPrevented).toBe(true)
+    expect(onOpenInNewTab).toHaveBeenCalledExactlyOnceWith(session)
+    expect(onPress).not.toHaveBeenCalled()
+  })
+
+  it('leaves non-middle mouse events uncancelled without opening the session', () => {
+    const { row, onOpenInNewTab, onPress } = renderSessionRow(false)
+
+    for (const button of [0, 2]) {
+      expect(dispatchMouseEvent(row, 'mousedown', button).defaultPrevented).toBe(false)
+      expect(dispatchMouseEvent(row, 'mouseup', button).defaultPrevented).toBe(false)
+    }
+    expect(dispatchMouseEvent(row, 'auxclick', 2).defaultPrevented).toBe(false)
+    expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(onPress).not.toHaveBeenCalled()
+  })
+
+  it('cancels only middle-button release on the active row without opening another tab', () => {
+    const { row, onOpenInNewTab, onPress } = renderSessionRow(true)
+
+    expect(dispatchMouseEvent(row, 'mousedown', 1).defaultPrevented).toBe(false)
+    expect(dispatchMouseEvent(row, 'mouseup', 1).defaultPrevented).toBe(true)
+    expect(dispatchMouseEvent(row, 'auxclick', 1).defaultPrevented).toBe(false)
+    expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(onPress).not.toHaveBeenCalled()
+  })
+
+  it('cancels only middle-button release on an inactive row without a new-tab callback', () => {
+    const { row, onPress } = renderSessionRow(false, { withOpenInNewTab: false })
+
+    expect(dispatchMouseEvent(row, 'mousedown', 1).defaultPrevented).toBe(false)
+    expect(dispatchMouseEvent(row, 'mouseup', 1).defaultPrevented).toBe(true)
+    expect(dispatchMouseEvent(row, 'auxclick', 1).defaultPrevented).toBe(false)
+    expect(onPress).not.toHaveBeenCalled()
+  })
+
+  it('leaves middle-button events in the inline rename field uncancelled without opening a tab', async () => {
+    const user = userEvent.setup()
+    const { onOpenInNewTab } = renderSessionRow(false)
+
+    await user.dblClick(screen.getByText(session.name))
+    const textbox = screen.getByRole('textbox', { name: 'agent.session.edit.title' })
+
+    expect(dispatchMouseEvent(textbox, 'mousedown', 1).defaultPrevented).toBe(false)
+    expect(dispatchMouseEvent(textbox, 'mouseup', 1).defaultPrevented).toBe(false)
+    expect(dispatchMouseEvent(textbox, 'auxclick', 1).defaultPrevented).toBe(false)
+    expect(onOpenInNewTab).not.toHaveBeenCalled()
+    expect(textbox).toBeInTheDocument()
   })
 })

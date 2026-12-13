@@ -4,7 +4,7 @@ Data comes from the model catalog bundled with Cherry Studio ([provider-registry
 
 Context length and max output are abbreviated with K / M and rounded (1K is roughly 1,000–1,024 tokens, 1M roughly one million), e.g. 131,072 and 128,000 both read 128K. Hover a value to see the exact number; confirm limits with the model provider.
 
-> **Data updated**: 2026-11-27 17:59:10 UTC / 2026-11-28 01:59:10 CST (Beijing time)
+> **Data updated**: 2026-12-09 23:15:48 UTC / 2026-12-10 07:15:48 CST (Beijing time)
 
 <div data-models-table="num:2,3;sort:1;search:0,1;cap:4:Function calling,Reasoning,Image recognition,Speech recognition,Video understanding,Structured output,File input,Computer use,File search;in:5:Text input=Text,Image input=Image,Audio input=Audio,Video input=Video">
 
@@ -159,6 +159,7 @@ Context length and max output are abbreviated with K / M and rounded (1K is roug
 | Muse Spark Open 816B A42B NVFP4<br><code>muse-spark-open-816b-a42b-nvfp4</code> | meta | <span title="1,048,576">1.05M</span> | - | Function calling, Reasoning, Image recognition, Speech recognition, Video understanding, File input | Text, Image, Audio, Video | Text |
 | MiniMax-M3<br><code>minimax-m3</code> | minimax | <span title="1,048,576">1.05M</span> | <span title="524,288">512K</span> | Function calling, Reasoning, Image recognition, Video understanding, Structured output, File input | Text, Image, Video | Text |
 | MiniMax-M3.1-Flash<br><code>minimax-m3-1-flash</code> | minimax | <span title="1,000,000">1M</span> | <span title="524,288">512K</span> | Reasoning, Function calling, Image recognition, Video understanding | Text, Image, Video | Text |
+| MiniMax-M4<br><code>minimax-m4</code> | minimax | <span title="1,000,000">1M</span> | <span title="262,144">256K</span> | Reasoning, Function calling, Image recognition, Video understanding | Text, Image, Video | Text |
 | MiniMax: MiniMax-01<br><code>minimax-01</code> | minimax | <span title="1,000,192">1M</span> | - | Image recognition | Text, Image | Text |
 | Devstral Small<br><code>devstral-small</code> | mistral | <span title="256,000">256K</span> | <span title="256,000">256K</span> | Function calling, Image recognition | Text, Image | Text |
 | Devstral Small 2<br><code>devstral-small-2</code> | mistral | <span title="256,000">256K</span> | <span title="256,000">256K</span> | Function calling, Image recognition | Text, Image | Text |
@@ -278,6 +279,7 @@ Context length and max output are abbreviated with K / M and rounded (1K is roug
 | Sakana Namazu<br><code>namazu</code> | sakana | <span title="262,144">256K</span> | <span title="65,536">64K</span> | Function calling, Reasoning, Image recognition, Structured output, File input | Text, Image | Text |
 | Step 3.5 Flash 2603<br><code>step-3-5-flash</code> | stepfun | <span title="262,144">256K</span> | <span title="262,114">262.11K</span> | Function calling, Reasoning, Image recognition | Text, Image | Text |
 | Step 3.7 Flash<br><code>step-3-7-flash</code> | stepfun | <span title="262,144">256K</span> | <span title="256,000">256K</span> | Function calling, Reasoning, Image recognition, Video understanding, Structured output, File input | Text, Image, Video | Text |
+| Step 5<br><code>step-5</code> | stepfun | <span title="1,048,576">1.05M</span> | <span title="65,536">64K</span> | Reasoning, Function calling, Image recognition, Video understanding | Text, Image, Video | Text |
 | Step 5 Preview<br><code>step-5-preview</code> | stepfun | <span title="1,048,576">1.05M</span> | <span title="1,048,576">1.05M</span> | Reasoning, Function calling, Image recognition, Video understanding | Text, Image, Video | Text |
 | Kat Coder Air V2.5<br><code>kat-coder-air-v2-5</code> | streamlake | <span title="256,000">256K</span> | <span title="80,000">80K</span> | Function calling, Reasoning, Image recognition | Text, Image | Text |
 | Kat Coder Pro V2.5<br><code>kat-coder-pro-v2-5</code> | streamlake | <span title="262,144">256K</span> | <span title="80,000">80K</span> | Function calling, Reasoning, Image recognition, Structured output | Text, Image | Text |
@@ -323,6 +325,7 @@ Context length and max output are abbreviated with K / M and rounded (1K is roug
 | GLM-4V-Plus<br><code>glm-4v-plus</code> | zhipu | <span title="8,192">8K</span> | - | Image recognition | Text, Image | - |
 | GLM-5.3-Flash<br><code>glm-5-3-flash</code> | zhipu | <span title="1,000,000">1M</span> | <span title="131,072">128K</span> | Function calling, Reasoning, Image recognition, Video understanding, Structured output, File input | Text, Image, Video | Text |
 | GLM-5.3-FlashX<br><code>glm-5-3-flashx</code> | zhipu | <span title="1,000,000">1M</span> | <span title="131,072">128K</span> | Function calling, Reasoning, Image recognition, Video understanding, Structured output, File input | Text, Image, Video | Text |
+| GLM-5.4<br><code>glm-5-4</code> | zhipu | <span title="1,048,576">1.05M</span> | <span title="131,072">128K</span> | Function calling, Reasoning, Image recognition, Video understanding, Structured output, File input | Text, Image, Video | Text |
 | Z.ai: GLM Flash Latest<br><code>glm-flash-latest</code> | zhipu | <span title="1,310,720">1.31M</span> | - | Function calling, Reasoning, Image recognition, Video understanding, Structured output | Text, Image, Video | Text |
 
 </div>
