@@ -1132,6 +1132,7 @@
   "chat.input.web_search.route.client": "Recherches avec {{provider}}",
   "chat.input.web_search.route.client_fallback_active": "{{provider}} est indisponible, la requête est donc envoyée à {{fallbackProvider}}.",
   "chat.input.web_search.route.client_with_fallback": "Recherches avec {{provider}}. S'il est indisponible, la requête est automatiquement envoyée à {{fallbackProvider}}.",
+  "chat.input.web_search.route.withheld_by_task_confirm": "La recherche intégrée est indisponible lorsque la confirmation des tâches est activée",
   "chat.list.custom_groups.delete": "Supprimer le groupe",
   "chat.list.custom_groups.delete_confirm_description": "Les conversations dans « {{name}} » seront conservées et replacées dans leur groupe par défaut.",
   "chat.list.custom_groups.delete_confirm_title": "Supprimer le groupe",

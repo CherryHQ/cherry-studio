@@ -9,7 +9,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
-import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
+import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet, type UIMessage } from 'ai'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -19,6 +19,7 @@ import {
   resolveLanguageModel,
   streamText
 } from '@cherrystudio/ai-core'
+import type * as AiUsageRecordServiceModule from '@data/services/AiUsageRecordService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { modelService } from '@main/data/services/ModelService'
@@ -58,7 +59,8 @@ const {
   listMcpTools,
   getMcpInstructions,
   oauthAuthenticatedFetchMock,
-  tempTopics
+  tempTopics,
+  getMessageUsageProjectionMock
 } = vi.hoisted(() => ({
   preferenceGetMock: vi.fn(),
   resolveProviderAiSdkConfigMock: vi.fn(),
@@ -66,7 +68,8 @@ const {
   listMcpTools: vi.fn(),
   getMcpInstructions: vi.fn(),
   oauthAuthenticatedFetchMock: vi.fn(),
-  tempTopics: new Set<string>()
+  tempTopics: new Set<string>(),
+  getMessageUsageProjectionMock: vi.fn()
 }))
 
 vi.mock('../../../../provider/config', () => ({
@@ -103,11 +106,23 @@ vi.mock('@data/services/TemporaryChatService', () => ({
   temporaryChatService: { hasTopic: (topicId: string) => tempTopics.has(topicId) }
 }))
 
+// Task-budget prior usage comes from the persisted usage projection; default
+// to no recorded usage so only the dedicated tests seed a prior task total.
+vi.mock('@data/services/AiUsageRecordService', async (importOriginal) => {
+  const actual = await importOriginal<typeof AiUsageRecordServiceModule>()
+  const service = Object.create(Object.getPrototypeOf(actual.aiUsageRecordService))
+  Object.assign(service, actual.aiUsageRecordService)
+  service.getMessageUsageProjection = getMessageUsageProjectionMock
+  return { ...actual, aiUsageRecordService: service }
+})
+
 const {
   applyCallOverrides,
   applyResponsesInstructions,
+  assertTaskTokenBudgetAllowsApprovalReplay,
   buildAgentParams,
   gateServerWebRoutesForTaskConfirm,
+  isTaskBudgetApprovalContinuation,
   resolveTaskConfirmRequired,
   resolveToolCallLimit,
   resolveTools
@@ -119,6 +134,7 @@ beforeEach(() => {
   getMcpInstructions.mockReturnValue(undefined)
   oauthAuthenticatedFetchMock.mockReset()
   tempTopics.clear()
+  getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 0, inputTokens: 0, outputTokens: 0 })
 })
 
 it('keeps custom wire parameters with the selected provider model on an A → B → A switch', async () => {
@@ -2467,6 +2483,162 @@ describe('buildAgentParams web-tool routing', () => {
     expect(result.tools?.web_fetch).toMatchObject({ needsApproval: true })
     // Token budget composes alongside the step cap (array with at least two conditions).
     expect(Array.isArray(result.options.stopWhen)).toBe(true)
+  })
+
+  const replyWithApproval = (approved: boolean): UIMessage =>
+    ({
+      id: 'reply-1',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'tool-web_search',
+          toolCallId: 'call-1',
+          state: 'approval-responded',
+          input: {},
+          approval: { id: 'approval-1', approved }
+        }
+      ]
+    }) as unknown as UIMessage
+  const approvedReply = replyWithApproval(true)
+  const taskBudgetAssistant = () =>
+    makeAssistant({
+      settings: { enableWebSearch: true, enableTaskTokenBudget: true, taskTokenBudget: 50_000 }
+    })
+  const taskBudgetPreferences = () =>
+    new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', false],
+      ['chat.web_search.default_search_keywords_provider', 'tavily'],
+      ['chat.web_search.default_fetch_urls_provider', 'jina'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 50_000]
+    ])
+
+  it('refuses approval replay when persisted task usage already exhausts the token budget', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // The approval-requesting step already reached the 50k cap.
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 50_000, inputTokens: 40_000, outputTokens: 10_000 })
+
+    await expect(
+      buildAgentParams({
+        request: {
+          conversation: CONVERSATION,
+          messageId: 'reply-1',
+          trigger: 'continue-conversation',
+          messages: [approvedReply]
+        },
+        signal: undefined,
+        provider,
+        model,
+        assistant: taskBudgetAssistant()
+      })
+    ).rejects.toMatchObject({ name: 'ToolLoopTerminalError', i18nKey: 'task_token_budget_reached' })
+  })
+
+  it('refuses approval replay detected from the answered approval part when the trigger is dropped', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 60_000, inputTokens: 50_000, outputTokens: 10_000 })
+
+    await expect(
+      buildAgentParams({
+        request: { conversation: CONVERSATION, messageId: 'reply-1', messages: [approvedReply] },
+        signal: undefined,
+        provider,
+        model,
+        assistant: taskBudgetAssistant()
+      })
+    ).rejects.toMatchObject({ name: 'ToolLoopTerminalError', i18nKey: 'task_token_budget_reached' })
+  })
+
+  it('allows approval replay while persisted task usage is below the token budget', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 10_000, inputTokens: 8_000, outputTokens: 2_000 })
+
+    const result = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        messageId: 'reply-1',
+        trigger: 'continue-conversation',
+        messages: [approvedReply]
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: taskBudgetAssistant()
+    })
+
+    expect(Array.isArray(result.options.stopWhen)).toBe(true)
+  })
+
+  it("does not seed a fresh attempt with a failed retry's recorded usage", async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // Historical usage on the kept reply id must not consume the retry's budget.
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 999_999, inputTokens: 0, outputTokens: 0 })
+
+    const result = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        messageId: 'reply-1',
+        trigger: 'regenerate-message',
+        messages: [{ id: 'prompt-1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }]
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: taskBudgetAssistant()
+    })
+
+    expect(Array.isArray(result.options.stopWhen)).toBe(true)
+    expect(getMessageUsageProjectionMock).not.toHaveBeenCalled()
+  })
+
+  it('detects approval continuations from the trigger or the last assistant approval part', () => {
+    expect(isTaskBudgetApprovalContinuation({ conversation: CONVERSATION, trigger: 'continue-conversation' })).toBe(
+      true
+    )
+    expect(isTaskBudgetApprovalContinuation({ conversation: CONVERSATION, messages: [approvedReply] })).toBe(true)
+    // A denied approval on the last assistant message is not an approved replay.
+    expect(isTaskBudgetApprovalContinuation({ conversation: CONVERSATION, messages: [replyWithApproval(false)] })).toBe(
+      false
+    )
+    // An answered approval on an older reply does not make a fresh submit a continuation.
+    expect(
+      isTaskBudgetApprovalContinuation({
+        conversation: CONVERSATION,
+        messages: [approvedReply, { id: 'reply-3', role: 'assistant', parts: [{ type: 'text', text: 'done' }] }]
+      })
+    ).toBe(false)
+    expect(isTaskBudgetApprovalContinuation({ conversation: CONVERSATION })).toBe(false)
+    expect(() =>
+      assertTaskTokenBudgetAllowsApprovalReplay({
+        budgetTokens: 100,
+        priorUsedTokens: 100,
+        isApprovalContinuation: false
+      })
+    ).not.toThrow()
+    expect(() =>
+      assertTaskTokenBudgetAllowsApprovalReplay({
+        budgetTokens: 100,
+        priorUsedTokens: 100,
+        isApprovalContinuation: true
+      })
+    ).toThrow('per-task token budget')
   })
 
   it('downgrades provider-native web routes to approval-gated local tools when task confirm is enabled', async () => {

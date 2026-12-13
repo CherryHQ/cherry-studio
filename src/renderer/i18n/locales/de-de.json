@@ -1132,6 +1132,7 @@
   "chat.input.web_search.route.client": "Suchen mit {{provider}}",
   "chat.input.web_search.route.client_fallback_active": "{{provider}} ist nicht verfügbar, daher wird die Suchanfrage an {{fallbackProvider}} gesendet.",
   "chat.input.web_search.route.client_with_fallback": "Suchen mit {{provider}}. Falls nicht verfügbar, wird die Suchanfrage automatisch an {{fallbackProvider}} gesendet.",
+  "chat.input.web_search.route.withheld_by_task_confirm": "Die integrierte Suche ist nicht verfügbar, solange die Aufgabenbestätigung aktiviert ist",
   "chat.list.custom_groups.delete": "Gruppe löschen",
   "chat.list.custom_groups.delete_confirm_description": "Unterhaltungen in „{{name}}“ bleiben erhalten und kehren in ihre Standardgruppe zurück.",
   "chat.list.custom_groups.delete_confirm_title": "Gruppe löschen",

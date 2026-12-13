@@ -1132,6 +1132,7 @@
   "chat.input.web_search.route.client": "Αναζητήσεις με {{provider}}",
   "chat.input.web_search.route.client_fallback_active": "Το {{provider}} δεν είναι διαθέσιμο, οπότε το ερώτημα αποστέλλεται στο {{fallbackProvider}}.",
   "chat.input.web_search.route.client_with_fallback": "Αναζήτηση με {{provider}}. Αν δεν είναι διαθέσιμο, το ερώτημα αποστέλλεται αυτόματα στο {{fallbackProvider}}.",
+  "chat.input.web_search.route.withheld_by_task_confirm": "Η ενσωματωμένη αναζήτηση δεν είναι διαθέσιμη ενώ η επιβεβαίωση εργασιών είναι ενεργή",
   "chat.list.custom_groups.delete": "Διαγραφή ομάδας",
   "chat.list.custom_groups.delete_confirm_description": "Οι συνομιλίες στην ομάδα «{{name}}» θα διατηρηθούν και θα επιστρέψουν στην προεπιλεγμένη ομάδα.",
   "chat.list.custom_groups.delete_confirm_title": "Διαγραφή ομάδας",

@@ -1132,6 +1132,7 @@
   "chat.input.web_search.route.client": "Tìm kiếm với {{provider}}",
   "chat.input.web_search.route.client_fallback_active": "{{provider}} không khả dụng, vì vậy truy vấn được gửi đến {{fallbackProvider}}.",
   "chat.input.web_search.route.client_with_fallback": "Tìm kiếm với {{provider}}. Nếu không khả dụng, truy vấn sẽ tự động được gửi đến {{fallbackProvider}}.",
+  "chat.input.web_search.route.withheld_by_task_confirm": "Tìm kiếm tích hợp không khả dụng khi xác nhận tác vụ đang bật",
   "chat.list.custom_groups.delete": "Xóa nhóm",
   "chat.list.custom_groups.delete_confirm_description": "Các cuộc trò chuyện trong \"{{name}}\" sẽ được giữ lại và trở về nhóm mặc định.",
   "chat.list.custom_groups.delete_confirm_title": "Xóa nhóm",

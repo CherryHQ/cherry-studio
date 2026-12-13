@@ -34,7 +34,7 @@ const CONTENT_FILTER_MESSAGE =
 const TOOL_CALL_LIMIT_MESSAGE =
   'The assistant reached the tool-call limit before producing a final answer. Raise "Max tool call rounds" in the assistant settings, or reduce the task scope.'
 
-const TASK_TOKEN_BUDGET_MESSAGE =
+export const TASK_TOKEN_BUDGET_MESSAGE =
   'The assistant reached the per-task token budget before producing a final answer. Raise the task token budget in the assistant settings, or reduce the task scope.'
 
 function trackStopCondition(reason: TrackedStopReason, condition: StopCondition<ToolSet>): StopCondition<ToolSet> {
@@ -73,8 +73,11 @@ function readStepTotalTokens(step: StepResult<ToolSet>): number {
  * `priorUsedTokens` carries usage recorded by earlier streams of the same
  * task (e.g. a stream that paused on tool approval): approval resumes with a
  * fresh stream whose `steps` start empty, so without the seed the task would
- * get a full fresh budget after every approval. A seed already at/over budget
- * trips on the first evaluation, before the approved call replays.
+ * get a full fresh budget after every approval. The seed is only a backstop:
+ * the AI SDK replays an approved call and starts the next model request
+ * before it ever evaluates `stopWhen`, so an already-exhausted budget must be
+ * refused before the resumed stream starts (see
+ * `createTaskTokenBudgetReachedError` and its caller in `buildAgentParams`).
  */
 export function createTokenBudgetStopCondition(
   budgetTokens: number | undefined,
@@ -144,6 +147,11 @@ export class ToolLoopTerminalError extends Error {
   }
 }
 
+/** The terminal error for an exhausted per-task token budget (`task_token_budget_reached`). */
+export function createTaskTokenBudgetReachedError(): ToolLoopTerminalError {
+  return new ToolLoopTerminalError(TASK_TOKEN_BUDGET_MESSAGE, 'task_token_budget_reached')
+}
+
 /** Convert a trusted terminal tool stop or an actually-triggered cap into an application error. */
 export function resolveToolLoopTerminalError({
   steps,
@@ -163,7 +171,7 @@ export function resolveToolLoopTerminalError({
   }
 
   if (wasStopReasonTriggered(stopWhen, 'token-budget', steps)) {
-    return new ToolLoopTerminalError(TASK_TOKEN_BUDGET_MESSAGE, 'task_token_budget_reached')
+    return createTaskTokenBudgetReachedError()
   }
 
   // A final text response can push cumulative reported usage over the cap
@@ -177,7 +185,7 @@ export function resolveToolLoopTerminalError({
     let total = pendingBudget.priorUsedTokens
     for (const step of steps) total += readStepTotalTokens(step)
     if (total >= pendingBudget.budgetTokens) {
-      return new ToolLoopTerminalError(TASK_TOKEN_BUDGET_MESSAGE, 'task_token_budget_reached')
+      return createTaskTokenBudgetReachedError()
     }
   }
 

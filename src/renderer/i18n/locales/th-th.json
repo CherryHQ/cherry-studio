@@ -1132,6 +1132,7 @@
   "chat.input.web_search.route.client": "ค้นหาด้วย {{provider}}",
   "chat.input.web_search.route.client_fallback_active": "{{provider}} ไม่พร้อมใช้งาน ดังนั้นคำสั่งค้นหาจึงถูกส่งไปที่ {{fallbackProvider}}",
   "chat.input.web_search.route.client_with_fallback": "ค้นหาด้วย {{provider}} หากไม่พร้อมใช้งาน คำสั่งจะถูกส่งไปที่ {{fallbackProvider}} โดยอัตโนมัติ",
+  "chat.input.web_search.route.withheld_by_task_confirm": "การค้นหาในตัวไม่พร้อมใช้งานขณะเปิดการยืนยันงาน",
   "chat.list.custom_groups.delete": "ลบกลุ่ม",
   "chat.list.custom_groups.delete_confirm_description": "การสนทนาใน \"{{name}}\" จะยังคงอยู่และกลับไปยังกลุ่มเริ่มต้น",
   "chat.list.custom_groups.delete_confirm_title": "ลบกลุ่ม",

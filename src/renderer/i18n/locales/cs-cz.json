@@ -1133,6 +1133,7 @@
   "chat.input.web_search.route.client": "Vyhledává pomocí {{provider}}",
   "chat.input.web_search.route.client_fallback_active": "{{provider}} není dostupný, dotaz se odešle na {{fallbackProvider}}.",
   "chat.input.web_search.route.client_with_fallback": "Vyhledává pomocí {{provider}}; pokud není dostupný, dotaz se automaticky odešle na {{fallbackProvider}}.",
+  "chat.input.web_search.route.withheld_by_task_confirm": "Vestavěné vyhledávání je nedostupné, dokud je zapnuté potvrzení úloh",
   "chat.list.custom_groups.delete": "Smazat skupinu",
   "chat.list.custom_groups.delete_confirm_description": "Konverzace ve skupině „{{name}}“ zůstanou zachovány a vrátí se do výchozí skupiny.",
   "chat.list.custom_groups.delete_confirm_title": "Smazat skupinu",

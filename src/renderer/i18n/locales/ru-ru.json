@@ -1156,6 +1156,7 @@
   "chat.input.web_search.route.client": "Поиск с {{provider}}",
   "chat.input.web_search.route.client_fallback_active": "{{provider}} недоступен, поэтому запрос отправляется в {{fallbackProvider}}.",
   "chat.input.web_search.route.client_with_fallback": "Поиск с {{provider}}. Если сервис недоступен, запрос автоматически отправляется в {{fallbackProvider}}.",
+  "chat.input.web_search.route.withheld_by_task_confirm": "Встроенный поиск недоступен при включённом подтверждении задачи",
   "chat.list.custom_groups.delete": "Удалить группу",
   "chat.list.custom_groups.delete_confirm_description": "Беседы в группе «{{name}}» сохранятся и вернутся в группу по умолчанию.",
   "chat.list.custom_groups.delete_confirm_title": "Удалить группу",

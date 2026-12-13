@@ -30,7 +30,8 @@ import {
   buildTaskToolSignals,
   describeTaskConsumptionRisk,
   resolveTaskTokenBudget as resolveSharedTaskTokenBudget,
-  shouldRequireTaskConfirm
+  shouldRequireTaskConfirm,
+  shouldTripTokenBudget
 } from '@shared/ai/taskTokenControl'
 import type { WebSearchCapability } from '@shared/data/preference/preferenceTypes'
 import { isCodexProviderId } from '@shared/data/presets/codex'
@@ -95,7 +96,11 @@ import {
 } from '../../../utils/options'
 import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
-import { createTokenBudgetStopCondition, createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
+import {
+  createTaskTokenBudgetReachedError,
+  createTokenBudgetStopCondition,
+  createToolCallLimitStopCondition
+} from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
 import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
 import { observeChatBudgetPlugin } from '../retry/chatTokenFieldRetry'
@@ -126,6 +131,14 @@ export interface BuildAgentParamsInput {
   request: AiChatRequest & {
     system?: string
     messageId?: string
+    /**
+     * Chat transport trigger (`submit-message`, `regenerate-message`,
+     * `continue-conversation`, …) when the caller is a stream dispatch.
+     * `continue-conversation` is the tool-approval resume: the SDK replays the
+     * approved call before any `stopWhen` evaluation, so the task budget is
+     * checked pre-flight on that path (see `isTaskBudgetApprovalContinuation`).
+     */
+    trigger?: string
     messages?: UIMessage[]
     /** Raw-path surviving context from the chat provider (see AiStreamRequest.retainedContext). */
     retainedContext?: RetainedContext
@@ -1061,10 +1074,18 @@ function buildAgentOptions(
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)
   const tokenBudget = request.contextOwner === 'caller' ? undefined : resolveTaskTokenBudget(assistant)
+  // Prior-task usage only seeds an approval continuation: a fresh submit has
+  // no recorded usage yet, and an in-place retry of a failed reply keeps the
+  // reply id (and its failed attempt's usage) but must start a fresh budget.
+  const isApprovalContinuation = tokenBudget !== undefined && isTaskBudgetApprovalContinuation(request)
+  const priorUsedTokens = isApprovalContinuation ? resolveTaskBudgetPriorUsedTokens(request) : 0
+  // Refuse before the resumed stream starts: AI SDK 6 replays the approved
+  // local call and opens the next billed model request before evaluating
+  // `stopWhen`, so a seed-only check would still execute the tool and spend
+  // again after the cap was already reached on the approval-requesting step.
+  assertTaskTokenBudgetAllowsApprovalReplay({ budgetTokens: tokenBudget, priorUsedTokens, isApprovalContinuation })
   const tokenBudgetStopWhen =
-    tokenBudget === undefined
-      ? undefined
-      : createTokenBudgetStopCondition(tokenBudget, resolveTaskBudgetPriorUsedTokens(request))
+    tokenBudget === undefined ? undefined : createTokenBudgetStopCondition(tokenBudget, priorUsedTokens)
   const stopWhen =
     request.contextOwner === 'caller'
       ? undefined
@@ -1284,10 +1305,50 @@ function isTemporaryConversation(topicId: string | undefined): boolean {
 }
 
 /**
+ * Whether this request resumes a task paused on tool approval. The stream
+ * dispatch carries `trigger: 'continue-conversation'`; when a caller drops
+ * the trigger, the last assistant message still carries the answered
+ * `approval-responded` tool part the SDK needs to replay the approved call.
+ * Exported for unit testing.
+ */
+export function isTaskBudgetApprovalContinuation(request: BuildAgentParamsInput['request']): boolean {
+  if (request.trigger === 'continue-conversation') return true
+  const messages = request.messages ?? []
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (message.role !== 'assistant') continue
+    return (message.parts ?? []).some((part) => {
+      const candidate = part as unknown as { state?: unknown; approval?: { approved?: unknown } }
+      return candidate.state === 'approval-responded' && candidate.approval?.approved === true
+    })
+  }
+  return false
+}
+
+/**
+ * Pre-replay budget guard (#25333): an approval continuation gets no further
+ * tool execution or billed model call once the persisted task usage has
+ * reached the cap. Throws the same terminal error the stop condition
+ * reports, before any stream (and therefore any approved-call replay) starts.
+ * Exported for unit testing.
+ */
+export function assertTaskTokenBudgetAllowsApprovalReplay(input: {
+  budgetTokens: number | undefined
+  priorUsedTokens: number
+  isApprovalContinuation: boolean
+}): void {
+  if (!input.isApprovalContinuation) return
+  if (shouldTripTokenBudget(input.priorUsedTokens, input.budgetTokens)) {
+    throw createTaskTokenBudgetReachedError()
+  }
+}
+
+/**
  * Tokens already recorded against this task's message by earlier streams.
  * Approval resumes with a fresh stream whose `steps` start empty; seeding the
  * budget stop with the persisted usage projection keeps the cap task-wide.
- * Fail-open: unreadable usage means starting from zero.
+ * Only approval continuations consult this — see the caller in
+ * `buildAgentOptions`. Fail-open: unreadable usage means starting from zero.
  */
 function resolveTaskBudgetPriorUsedTokens(request: BuildAgentParamsInput['request']): number {
   const messageId = request.messageId

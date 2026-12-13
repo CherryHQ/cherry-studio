@@ -1132,6 +1132,7 @@
   "chat.input.web_search.route.client": "使用 {{provider}} 搜索",
   "chat.input.web_search.route.client_fallback_active": "{{provider}} 不可用，查询将发送到 {{fallbackProvider}}。",
   "chat.input.web_search.route.client_with_fallback": "使用 {{provider}} 搜索；不可用时，查询将自动发送到 {{fallbackProvider}}。",
+  "chat.input.web_search.route.withheld_by_task_confirm": "任务确认开启时内置搜索不可用",
   "chat.list.custom_groups.delete": "删除分组",
   "chat.list.custom_groups.delete_confirm_description": "删除分组“{{name}}”后，其中的对话将保留并回到默认分组。",
   "chat.list.custom_groups.delete_confirm_title": "确认删除分组",

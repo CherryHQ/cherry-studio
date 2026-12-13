@@ -1133,6 +1133,7 @@
   "chat.input.web_search.route.client": "Căutări cu {{provider}}",
   "chat.input.web_search.route.client_fallback_active": "{{provider}} nu este disponibil, astfel încât interogarea este trimisă către {{fallbackProvider}}.",
   "chat.input.web_search.route.client_with_fallback": "Căutări cu {{provider}}. Dacă nu este disponibil, interogarea este trimisă automat către {{fallbackProvider}}.",
+  "chat.input.web_search.route.withheld_by_task_confirm": "Căutarea integrată este indisponibilă când confirmarea sarcinii este activată",
   "chat.list.custom_groups.delete": "Șterge grupul",
   "chat.list.custom_groups.delete_confirm_description": "Conversațiile din „{{name}}” vor fi păstrate și vor reveni în grupul implicit.",
   "chat.list.custom_groups.delete_confirm_title": "Șterge grupul",

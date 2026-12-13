@@ -1132,6 +1132,7 @@
   "chat.input.web_search.route.client": "{{provider}}로 검색합니다",
   "chat.input.web_search.route.client_fallback_active": "{{provider}}을(를) 사용할 수 없어 검색어를 {{fallbackProvider}}(으)로 전송합니다.",
   "chat.input.web_search.route.client_with_fallback": "{{provider}}로 검색합니다. 사용할 수 없으면 검색어를 {{fallbackProvider}}(으)로 자동 전송합니다.",
+  "chat.input.web_search.route.withheld_by_task_confirm": "작업 확인이 켜져 있는 동안 내장 검색을 사용할 수 없습니다",
   "chat.list.custom_groups.delete": "그룹 삭제",
   "chat.list.custom_groups.delete_confirm_description": "\"{{name}}\"의 대화는 유지되며 기본 그룹으로 돌아갑니다.",
   "chat.list.custom_groups.delete_confirm_title": "그룹 삭제",

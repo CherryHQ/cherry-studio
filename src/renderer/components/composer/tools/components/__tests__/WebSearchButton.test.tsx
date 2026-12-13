@@ -275,11 +275,62 @@ describe('WebSearchButton', () => {
     expect(button).not.toHaveFocus()
   })
 
+  it('withholds built-in search while task confirmation is on and no approval-gated route exists', async () => {
+    mocks.provider = {
+      id: 'anthropic',
+      serverTools: [{ id: 'web-search', modelScope: 'all-chat-models' }]
+    }
+    MockUsePreferenceUtils.setPreferenceValue('chat.task.confirm_enabled', true)
+    MockUsePreferenceUtils.setPreferenceValue('chat.task.auto_multi_step_enabled', true)
+    // Model has no function-call capability, so main cannot downgrade the
+    // native route to the approval-gated local tool and withholds it (`none`).
+    // The composer must surface that instead of advertising built-in search.
+
+    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
+
+    const button = screen.getByRole('button', { name: 'chat.input.web_search.label' })
+    expect(button).toBeDisabled()
+    expect(screen.getByTestId('tooltip')).toHaveAttribute(
+      'data-content',
+      'chat.input.web_search.route.withheld_by_task_confirm'
+    )
+
+    await waitFor(() => expect(launcherApi.registerLaunchers).toHaveBeenCalled())
+    const [webSearchLauncher] = vi.mocked(launcherApi.registerLaunchers).mock.calls.at(-1)![0]
+    expect(webSearchLauncher).toMatchObject({
+      disabled: true,
+      disabledReason: 'chat.input.web_search.route.withheld_by_task_confirm'
+    })
+
+    fireEvent.click(button)
+    expect(mocks.updateAssistant).not.toHaveBeenCalled()
+  })
+
+  it('withholds built-in search when the auto-multi-step master switch forces task confirmation', async () => {
+    mocks.provider = {
+      id: 'anthropic',
+      serverTools: [{ id: 'web-search', modelScope: 'all-chat-models' }]
+    }
+    MockUsePreferenceUtils.setPreferenceValue('chat.task.confirm_enabled', false)
+    MockUsePreferenceUtils.setPreferenceValue('chat.task.auto_multi_step_enabled', false)
+
+    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
+
+    expect(screen.getByRole('button', { name: 'chat.input.web_search.label' })).toBeDisabled()
+    expect(screen.getByTestId('tooltip')).toHaveAttribute(
+      'data-content',
+      'chat.input.web_search.route.withheld_by_task_confirm'
+    )
+  })
+
   it('enables model-native search when configured services are preferred but unavailable', async () => {
     mocks.provider = {
       id: 'anthropic',
       serverTools: [{ id: 'web-search', modelScope: 'all-chat-models' }]
     }
+    // Task confirmation off: main keeps the native route attached.
+    MockUsePreferenceUtils.setPreferenceValue('chat.task.confirm_enabled', false)
+    MockUsePreferenceUtils.setPreferenceValue('chat.task.auto_multi_step_enabled', true)
 
     render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
 

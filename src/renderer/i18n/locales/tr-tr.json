@@ -1132,6 +1132,7 @@
   "chat.input.web_search.route.client": "{{provider}} ile arar",
   "chat.input.web_search.route.client_fallback_active": "{{provider}} kullanılamıyor, bu nedenle sorgu {{fallbackProvider}} sağlayıcısına gönderilir.",
   "chat.input.web_search.route.client_with_fallback": "{{provider}} ile arar. Kullanılamıyorsa sorgu otomatik olarak {{fallbackProvider}} sağlayıcısına gönderilir.",
+  "chat.input.web_search.route.withheld_by_task_confirm": "Görev onayı açıkken yerleşik arama kullanılamaz",
   "chat.list.custom_groups.delete": "Grubu Sil",
   "chat.list.custom_groups.delete_confirm_description": "\"{{name}}\" içindeki sohbetler korunacak ve varsayılan gruplarına döndürülecektir.",
   "chat.list.custom_groups.delete_confirm_title": "Grubu Sil",
