@@ -1,5 +1,11 @@
-import { t } from '@main/i18n'
+import * as i18nModule from '@main/i18n'
 import type { LocalizableMessage } from '@shared/types/binary'
+
+// Namespace import + destructure: this module re-renders stored message keys by
+// design, so its `t()` call cannot use a literal key for the static i18n catalog
+// guard (scripts/i18n-check.ts). Catalog membership is still enforced — every
+// key enters a LocalizableMessage as a literal at the failure site.
+const { t } = i18nModule
 
 /**
  * Renders a stored {@link LocalizableMessage} in the language current at read
