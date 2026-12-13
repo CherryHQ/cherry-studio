@@ -1183,6 +1183,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "wowrouter",
+        "name": "WowRouter"
       }
     ]
   },

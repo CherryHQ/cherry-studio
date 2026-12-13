@@ -173,6 +173,7 @@ import { meta as volcengineMeta } from './volcengine/meta'
 import { meta as voyageMeta } from './voyage/meta'
 import { meta as wenxinMeta } from './wenxin/meta'
 import { meta as workersAiMeta } from './workers-ai/meta'
+import { meta as wowrouterMeta } from './wowrouter/meta'
 import { meta as xiaoyiMeta } from './xiaoyi/meta'
 import { meta as xinghuoMeta } from './xinghuo/meta'
 import { meta as xirangMeta } from './xirang/meta'
@@ -351,6 +352,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   voyage: voyageMeta,
   wenxin: wenxinMeta,
   'workers-ai': workersAiMeta,
+  wowrouter: wowrouterMeta,
   xiaoyi: xiaoyiMeta,
   xinghuo: xinghuoMeta,
   xirang: xirangMeta,
