@@ -337,6 +337,11 @@ the running service in a separate action. External services are open-only.
   patches share write and rollback checks. Explicit `DSH_HOME` uses its own
   profile. Managed tasks connect on first send, so the model remains editable
   until then.
+- By default, Cherry Studio waits up to 180 seconds for the managed DeepSeek
+  Harness WebUI to report a ready URL and pass its HTTP readiness check. To
+  override the startup timeout, set `CHERRY_DSH_START_TIMEOUT_MS` in Cherry
+  Studio's launch environment and restart Cherry Studio. Use a whole number of
+  milliseconds from 1 to 2,147,483,647. Unset or invalid values use the default.
 - A DeepSeek Harness gateway selection writes no route or credential to the
   DSH home. Each WebUI or ACP process gets a `--patch` overlay rendered from the
   user's current files and a credential scoped to that process, or to its

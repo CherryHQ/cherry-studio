@@ -48,7 +48,11 @@ import {
 
 const logger = loggerService.withContext('DeepSeekHarnessService')
 
-const START_TIMEOUT_MS = 30_000
+// Healthy `dsh web` starts take up to ~97 s on slower Windows machines (#23820).
+const DEFAULT_START_TIMEOUT_MS = 180_000
+const START_TIMEOUT_ENV = 'CHERRY_DSH_START_TIMEOUT_MS'
+// setTimeout fires immediately for delays above a signed 32-bit integer.
+const MAX_START_TIMEOUT_MS = 2_147_483_647
 const OUTPUT_CAPTURE_LIMIT = 32 * 1024
 const DIAGNOSTIC_LIMIT = 2000
 const NO_KEY_PLACEHOLDER = 'no-key-required'
@@ -555,7 +559,7 @@ export class DeepSeekHarnessService extends BaseService {
     })
 
     try {
-      return await waitForReady(child, secret, signal)
+      return await waitForReady(child, secret, signal, resolveStartTimeoutMs(runtime.env))
     } catch (error) {
       throw error instanceof Error ? error : new Error('DeepSeek Harness failed during startup')
     }
@@ -591,6 +595,17 @@ export class DeepSeekHarnessService extends BaseService {
 
 function sanitizeDiagnostic(value: string, secret?: string): string {
   return redactSecretText(redactLiteral(value, secret)).slice(0, DIAGNOSTIC_LIMIT)
+}
+
+function resolveStartTimeoutMs(env: NodeJS.ProcessEnv): number {
+  const raw = env[START_TIMEOUT_ENV]?.trim()
+  if (!raw) return DEFAULT_START_TIMEOUT_MS
+  const value = Number(raw)
+  if (Number.isInteger(value) && value > 0 && value <= MAX_START_TIMEOUT_MS) return value
+  logger.warn(`Ignoring invalid ${START_TIMEOUT_ENV}; using the default startup timeout`, {
+    defaultMs: DEFAULT_START_TIMEOUT_MS
+  })
+  return DEFAULT_START_TIMEOUT_MS
 }
 
 function stripManagedCredentialEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -675,7 +690,7 @@ function resolvesTo(location: string | null, baseUrl: URL, target: string): bool
   }
 }
 
-function waitForReady(child: ChildProcess, secret: string, signal: AbortSignal): Promise<string> {
+function waitForReady(child: ChildProcess, secret: string, signal: AbortSignal, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const stdout = createOutputTail(OUTPUT_CAPTURE_LIMIT)
     const stderr = createOutputTail(OUTPUT_CAPTURE_LIMIT)
@@ -722,7 +737,7 @@ function waitForReady(child: ChildProcess, secret: string, signal: AbortSignal):
     const onAbort = () => fail(new Error('DeepSeek Harness startup was cancelled'))
     const onClose = (code: number | null, signal: NodeJS.Signals | null) =>
       fail(new Error(`DeepSeek Harness exited before it was ready (code ${String(code)}, signal ${String(signal)})`))
-    const timeout = setTimeout(() => fail(new Error('DeepSeek Harness startup timed out')), START_TIMEOUT_MS)
+    const timeout = setTimeout(() => fail(new Error('DeepSeek Harness startup timed out')), timeoutMs)
 
     child.stdout?.on('data', onStdout)
     child.stderr?.on('data', onStderr)
