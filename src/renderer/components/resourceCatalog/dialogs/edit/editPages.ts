@@ -11,7 +11,6 @@ export type EditPage =
   | 'heartbeat'
   | 'memory'
   | 'context'
-  | 'parameters'
 
 export type EditSubPage = Exclude<EditPage, 'settings'>
 

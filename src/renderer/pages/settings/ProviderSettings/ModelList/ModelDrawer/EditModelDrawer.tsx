@@ -37,6 +37,7 @@ import { ModelApiKeyField } from './ModelApiKeyField'
 import { ModelBasicFields } from './ModelBasicFields'
 import { ModelClassificationControls } from './ModelClassificationControls'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
+import { ModelCustomParameters } from './ModelCustomParameters'
 import { ModelPricingFields } from './ModelPricingFields'
 import {
   applyModelPurpose,
@@ -121,9 +122,11 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [maxOutputTokens, setMaxOutputTokens] = useState<number | null>(null)
   const [apiKeyId, setApiKeyId] = useState<string | null>(null)
   const [pricing, setPricing] = useState<Model['pricing']>()
+  const [failedPricing, setFailedPricing] = useState<Model['pricing']>()
   const [initializedModel, setInitializedModel] = useState<Model | null>(null)
   const autoSavePendingItemsRef = useRef(new Map<string, AutoSaveQueueItem>())
   const autoSaveRunningRef = useRef(false)
+  const inputModalitiesEditedRef = useRef(false)
 
   const mode: ModelDrawerMode = provider ? getModelDrawerMode(provider) : 'legacy'
   const providerChatEndpointTypes = provider ? getProviderChatEndpointTypes(provider) : []
@@ -140,6 +143,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       return
     }
 
+    inputModalitiesEditedRef.current = false
     setDefaultEffort(model.reasoning?.defaultEffort)
     setName(model.name)
     setGroup(model.group ?? '')
@@ -190,13 +194,23 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       const nextClassification = overrides?.classification
       const shouldApplyPurpose = mode === 'purpose' && (hasPurposeFieldsOverride || nextClassification != null)
       const effectiveClassification = nextClassification ?? classification
+      const initialClassification = getInitialModelClassification(model)
+      const shouldApplyInputModalities =
+        inputModalitiesEditedRef.current ||
+        effectiveClassification.primaryType !== initialClassification.primaryType ||
+        effectiveClassification.inputModalities.size !== initialClassification.inputModalities.size ||
+        [...effectiveClassification.inputModalities].some(
+          (modality) => !initialClassification.inputModalities.has(modality)
+        )
       const classifiedCapabilities =
         shouldApplyPurpose || nextClassification
-          ? buildModelCapabilities(model.capabilities ?? [], effectiveClassification)
+          ? buildModelCapabilities(model.capabilities ?? [], effectiveClassification, !shouldApplyInputModalities)
           : undefined
       const classifiedInputModalities =
         shouldApplyPurpose || nextClassification
-          ? buildModelInputModalities(model.inputModalities ?? [], effectiveClassification)
+          ? shouldApplyInputModalities
+            ? buildModelInputModalities(model.inputModalities ?? [], effectiveClassification)
+            : (model.inputModalities ?? [])
           : undefined
       const resolvedPurposeFields =
         shouldApplyPurpose && classifiedCapabilities && classifiedInputModalities
@@ -204,7 +218,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
               {
                 ...nextPurposeFields,
                 capabilities: classifiedCapabilities,
-                inputModalities: classifiedInputModalities
+                ...(shouldApplyInputModalities ? { inputModalities: classifiedInputModalities } : {})
               },
               inferModelPurpose(nextPurposeFields),
               {
@@ -228,12 +242,12 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
         ...(resolvedPurposeFields
           ? {
               capabilities: resolvedPurposeFields.capabilities,
-              inputModalities: resolvedPurposeFields.inputModalities
+              ...(shouldApplyInputModalities ? { inputModalities: resolvedPurposeFields.inputModalities } : {})
             }
           : nextClassification && classifiedCapabilities && classifiedInputModalities
             ? {
                 capabilities: classifiedCapabilities,
-                inputModalities: classifiedInputModalities
+                ...(shouldApplyInputModalities ? { inputModalities: classifiedInputModalities } : {})
               }
             : {}),
         ...(hasPurposeFieldsOverride && resolvedPurposeFields
@@ -280,6 +294,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
         try {
           await handleUpdateModel(item)
         } catch {
+          if (item.patch.pricing) setFailedPricing(item.patch.pricing)
           toast.error(t('common.error'))
         }
       }
@@ -329,6 +344,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
 
   const handlePrimaryTypeChange = useCallback(
     (primaryType: ModelPrimaryType) => {
+      inputModalitiesEditedRef.current = true
       commitClassification({ ...classification, primaryType })
     },
     [classification, commitClassification]
@@ -349,6 +365,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
 
   const handleToggleInputModality = useCallback(
     (modality: ModelInputModality) => {
+      inputModalitiesEditedRef.current = true
       const inputModalities = new Set(classification.inputModalities)
       if (inputModalities.has(modality)) {
         inputModalities.delete(modality)
@@ -361,6 +378,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   )
 
   const handleResetClassification = useCallback(() => {
+    inputModalitiesEditedRef.current = true
     const nextClassification = {
       ...savedClassification,
       capabilities: new Set(savedClassification.capabilities),
@@ -441,6 +459,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 chatEndpointType={chatEndpointType}
                 chatEndpointTypes={providerChatEndpointTypes}
                 onPurposeChange={(nextPurpose) => {
+                  inputModalitiesEditedRef.current = true
                   const nextPurposeFields = applyModelPurpose(purposeFields, nextPurpose, {
                     previousPurpose: modelPurpose,
                     chatEndpointType
@@ -472,6 +491,22 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
             )}
           </div>
         </ProviderSection>
+
+        {open && (
+          <ProviderSection className={drawerClasses.section}>
+            <div className={drawerClasses.sectionCard}>
+              <ModelCustomParameters
+                key={model.id}
+                initialValue={model.customParameters}
+                onSave={(customParameters) =>
+                  updateModel(model.providerId, parseUniqueModelId(model.id).modelId, {
+                    customParameters
+                  })
+                }
+              />
+            </div>
+          </ProviderSection>
+        )}
 
         <ProviderActions>
           <Button
@@ -579,6 +614,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 <ModelPricingFields
                   key={`${providerId}:${model.id}`}
                   pricing={pricing}
+                  retrySave={!!pricing && pricing === failedPricing}
                   onCommit={handlePricingCommit}
                 />
               </div>

@@ -347,8 +347,57 @@
     {
       "idx": 49,
       "version": "6",
-      "when": 1796375756380,
-      "tag": "0049_model_api_key_routing",
+      "when": 1796369027913,
+      "tag": "0049_remove_legacy_pi_runtime_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1796409107004,
+      "tag": "0050_model_custom_parameters",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1796612468409,
+      "tag": "0051_slim_blade",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1796739756981,
+      "tag": "0052_silky_nighthawk",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1796987349040,
+      "tag": "0053_plugin_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1797009971779,
+      "tag": "0054_plugin_package_installation",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797071594775,
+      "tag": "0055_plugin_component",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797138736703,
+      "tag": "0056_model_api_key_routing",
       "breakpoints": true
     }
   ],

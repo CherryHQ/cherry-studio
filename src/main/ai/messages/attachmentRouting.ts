@@ -7,17 +7,18 @@
  *   - **non-native** → replaced with its extracted text (office/pdf/text via
  *     `extractDocumentText`, image via OCR, audio/video/binary → a note),
  *     inlined and capped. Over the cap, the head is inlined + a `read_file`
- *     pointer. A non-vision image whose OCR yields no text (or whose OCR is
- *     unconfigured/failed) stops before the provider call with a user-facing
- *     error.
+ *     pointer. A non-vision image with no readable text degrades to an omission
+ *     note; an unconfigured/failing OCR path stops before the provider call
+ *     with a user-facing error.
  *
  * Content is always inlined, so visibility never depends on the model choosing
  * to call `read_file` — weak and non-tool models see it too. Other failures
  * (missing entry, parse error, native materialization) degrade to a model-visible
- * note rather than silently dropping the file or failing the request. Unreadable
- * non-vision images stop the request. Legacy / gateway parts (no `fileEntryId`)
- * keep the eager materialization path, but their image/audio/video parts remain
- * capability-gated.
+ * note rather than silently dropping the file or failing the request. A no-text
+ * non-vision image becomes a note so a historical picture cannot block a later
+ * turn; a failing OCR path stops the request. Legacy / gateway parts (no
+ * `fileEntryId`) keep the eager materialization path, but their image/audio/video
+ * parts remain capability-gated.
  *
  * `collectFileAttachments` builds the per-request allow-list `read_file` resolves
  * handles against (unique handles; the internal `fileEntryId` never reaches the
@@ -283,18 +284,32 @@ async function prepareChatMessage<T extends UIMessage>(
         continue
       }
 
-      // Non-vision image → OCR text when available; otherwise stop before the
-      // provider request, carrying why the fallback produced nothing. Gateway-
-      // backed models can explicitly enable Vision.
+      // Non-vision image → OCR text when available. An image with no readable
+      // text is a normal outcome, not a failure: omit it with a note so a
+      // historical picture cannot make every later turn unsendable (#24989).
+      // A broken/unconfigured OCR path is still surfaced to the user, since
+      // that is actionable and reproducible with any image. Gateway-backed
+      // models can explicitly enable Vision.
       if (fileType === FILE_TYPE.IMAGE) {
         const outcome = await ocrNonVisionImage(fileEntryId, ctx.signal)
-        if (outcome.kind !== 'text') {
-          logger.warn('Non-vision image OCR produced no readable text', {
+        if (outcome.kind === 'empty') {
+          logger.warn('Non-vision image has no readable text; omitting', {
+            messageId: message.id,
+            displayName,
+            fileEntryId
+          })
+          kept.push({
+            type: 'text',
+            text: `[image attachment "${handle}" omitted: this model does not accept image input]`
+          })
+          continue
+        }
+        if (outcome.kind === 'failed') {
+          logger.warn('Non-vision image OCR failed', {
             messageId: message.id,
             displayName,
             fileEntryId,
-            outcome: outcome.kind,
-            ...(outcome.kind === 'failed' ? { reason: outcome.reason } : {})
+            reason: outcome.reason
           })
           throw new NonVisionImageOcrError(outcome)
         }

@@ -77,7 +77,7 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
         <Button
           type="button"
           variant="ghost"
-          className="group/preview h-auto min-w-0 flex-1 shrink gap-3 rounded-2xl p-3 text-left transition-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-100"
+          className="group/preview h-auto min-w-0 flex-1 shrink gap-3 rounded-2xl p-3 text-left transition-none hover:bg-transparent focus-visible:bg-transparent disabled:opacity-100"
           onClick={canPreview ? handlePreview : handleOpen}
           title={fileName}
           aria-label={fileName}
@@ -120,7 +120,7 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
           <Button
             size="icon-sm"
             variant="ghost"
-            className="mr-3 transition-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            className="mr-3 transition-none hover:bg-transparent focus-visible:bg-transparent"
             title={t('files.open')}
             aria-label={t('files.open')}
             onClick={handleOpen}>
