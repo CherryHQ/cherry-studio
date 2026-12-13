@@ -1253,6 +1253,31 @@ describe('MessageService', () => {
       expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
     })
 
+    it.each(['alice@example.invalid', 'Alice_smith+work@example.invalid'])(
+      'finds the visible email autolink %s without exposing HTML attributes',
+      async (address) => {
+        const topicId = 'topic-email'
+        const plain = messageService.create(topicId, {
+          parentId: await seedTopicWithRoot(topicId),
+          role: 'user',
+          data: partsText('Write to plain@example.invalid for details.'),
+          status: 'success'
+        })
+        const linked = messageService.create(topicId, {
+          parentId: plain.id,
+          role: 'assistant',
+          data: partsText(`Contact <${address}> or <a href="mailto:hidden@example.invalid">support</a>.`),
+          status: 'success'
+        })
+
+        expect(messageService.search({ q: address }).items).toMatchObject([
+          { messageId: linked.id, snippet: `Contact ${address} or support.` }
+        ])
+        expect(messageService.search({ q: 'plain@example.invalid' }).items).toMatchObject([{ messageId: plain.id }])
+        expect(messageService.search({ q: 'hidden@example.invalid' }).items).toEqual([])
+      }
+    )
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(

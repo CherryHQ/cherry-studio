@@ -50,6 +50,14 @@ describe('searchSnippet', () => {
     expect(buildSearchSnippet(text, ['Demand'], 'substring')).toContain('Demand > 10.')
   })
 
+  it('preserves a bracketed address query alongside HTML and literal comparisons', () => {
+    const text = '<b>Contact</b> <alice@example.invalid> if 41<42 and demand > 10.'
+
+    expect(buildSearchSnippet(text, ['<alice@example.invalid>'], 'substring')).toBe(
+      'Contact <alice@example.invalid> if 41<42 and demand > 10.'
+    )
+  })
+
   it('preserves email autolink brackets when the query includes them', () => {
     expect(buildSearchSnippet(emailAutolinkText, ['<314qa@example.invalid>'], 'substring')).toBe(emailAutolinkText)
   })
