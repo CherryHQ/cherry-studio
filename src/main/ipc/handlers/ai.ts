@@ -17,6 +17,7 @@ import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
 import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
+import { importConversations } from '@main/ai/agents/importConversations'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
@@ -375,6 +376,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }
     return agent
   },
+  'ai.agent.import_conversations': (input) => importConversations(input),
   'ai.agent.preview_config_change': async ({ approvalId }) => previewAgentConfigChange(approvalId),
   'ai.agent.restore': async ({ agentId, launchSettings }) => {
     try {
@@ -593,8 +595,5 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.temporary_topic.create': async (dto) => temporaryChatService.createTopic(dto),
   'ai.temporary_topic.delete': async ({ id }) => {
     temporaryChatService.deleteTopic(id)
-  },
-  'ai.temporary_topic.persist': async ({ id }) => {
-    temporaryChatService.persist(id)
   }
 }

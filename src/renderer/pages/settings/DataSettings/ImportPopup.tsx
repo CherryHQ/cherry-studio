@@ -90,7 +90,7 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
       const result = await importService.importConversations(fileContent, source, setImportProgress)
 
       if (result.success) {
-        await invalidate(['/assistants', '/topics'])
+        await invalidate(['/agents', '/agent-sessions'])
         toast.success(
           t(translations.success, {
             topics: result.topicsCount,

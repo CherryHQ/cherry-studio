@@ -1085,6 +1085,6 @@ describe('aiHandlers — temporary topics', () => {
     await aiHandlers['ai.temporary_topic.delete']({ id: topic.id }, ctx)
 
     expect(temporaryChatService.hasTopic(topic.id)).toBe(false)
-    await expect(aiHandlers['ai.temporary_topic.persist']({ id: topic.id }, ctx)).rejects.toThrow(/not found/i)
+    await expect(aiHandlers['ai.temporary_topic.delete']({ id: topic.id }, ctx)).rejects.toThrow(/not found/i)
   })
 })
