@@ -180,6 +180,10 @@ vi.mock('@renderer/hooks/agent/useSession', () => ({
   useUpdateSession: () => updateSessionMock
 }))
 
+vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviders: () => ({ providers: [] })
+}))
+
 vi.mock('@renderer/hooks/useModel', () => ({
   useModelById: (modelId?: string | null) => {
     activeModelMock.lookupId = modelId
