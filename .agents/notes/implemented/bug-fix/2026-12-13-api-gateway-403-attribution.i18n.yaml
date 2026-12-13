@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-api-gateway-403-attribution.md
+2026-12-13-api-gateway-403-attribution.md: c619256c16953bb699103086edf02d9e8ccca60b
+2026-12-13-api-gateway-403-attribution.zh.md: 8ca5820fe20b44cbfc55bf94e9e69875f667b2e3
