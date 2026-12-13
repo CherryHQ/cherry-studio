@@ -127,13 +127,16 @@ describe('useConversationTabTitleChangeSync', () => {
     await waitFor(() => expect(screen.getByTestId('labels')).toHaveTextContent('tab-a=Old A'))
 
     await act(async () => {
-      changeListeners.get('/topics/:id')?.([{ endpoint: '/topics/:id', entityIds: ['topic-a'] }])
+      changeListeners.get('/agent-sessions/:sessionId')?.([
+        { endpoint: '/agent-sessions/:sessionId', entityIds: ['topic-a'] }
+      ])
     })
 
     await waitFor(() => expect(screen.getByTestId('labels')).toHaveTextContent('tab-a=Other-window A'))
     expect(screen.getByTestId('labels')).toHaveTextContent('tab-b=Other B')
     // A conversation this window has no tab for is not read at all.
     expect(get).toHaveBeenCalledTimes(1)
+    expect(get).toHaveBeenCalledWith('/agent-sessions/topic-a')
     get.mockRestore()
   })
 
@@ -155,7 +158,9 @@ describe('useConversationTabTitleChangeSync', () => {
     await waitFor(() => expect(screen.getByTestId('labels')).toHaveTextContent('tab-a=Old A'))
 
     await act(async () => {
-      changeListeners.get('/topics/:id')?.([{ endpoint: '/topics/:id', entityIds: ['topic-a'] }])
+      changeListeners.get('/agent-sessions/:sessionId')?.([
+        { endpoint: '/agent-sessions/:sessionId', entityIds: ['topic-a'] }
+      ])
       await waitFor(() => expect(get).toHaveBeenCalled())
     })
 
@@ -183,7 +188,9 @@ describe('useConversationTabTitleChangeSync', () => {
     await waitFor(() => expect(screen.getByTestId('labels')).toHaveTextContent('tab-a=Old A'))
 
     await act(async () => {
-      changeListeners.get('/topics/:id')?.([{ endpoint: '/topics/:id', entityIds: ['topic-a'] }])
+      changeListeners.get('/agent-sessions/:sessionId')?.([
+        { endpoint: '/agent-sessions/:sessionId', entityIds: ['topic-a'] }
+      ])
       await waitFor(() => expect(get).toHaveBeenCalled())
     })
 
@@ -209,7 +216,9 @@ describe('useConversationTabTitleChangeSync', () => {
     renderShell(<CrossWindowRenameSync />)
 
     await act(async () => {
-      changeListeners.get('/topics/:id')?.([{ endpoint: '/topics/:id', entityIds: ['topic-a'] }])
+      changeListeners.get('/agent-sessions/:sessionId')?.([
+        { endpoint: '/agent-sessions/:sessionId', entityIds: ['topic-a'] }
+      ])
     })
 
     await waitFor(() => expect(screen.getByTestId('labels')).toHaveTextContent('tab-a=Renamed A'))
@@ -224,7 +233,9 @@ describe('useConversationTabTitleChangeSync', () => {
     renderShell(<CrossWindowRenameSync />)
 
     await act(async () => {
-      changeListeners.get('/topics/:id')?.([{ endpoint: '/topics/:id', entityIds: ['topic-a'] }])
+      changeListeners.get('/agent-sessions/:sessionId')?.([
+        { endpoint: '/agent-sessions/:sessionId', entityIds: ['topic-a'] }
+      ])
     })
 
     await waitFor(() => expect(get).toHaveBeenCalled())
@@ -233,9 +244,9 @@ describe('useConversationTabTitleChangeSync', () => {
   })
 
   it.each([
-    { kind: 'Chat', endpoint: '/topics/:id', tab: chatTab('tab-a', 'Old', 'conv-a') },
-    { kind: 'Work', endpoint: '/agent-sessions/:sessionId', tab: workTab('tab-a', 'Old', 'conv-a') }
-  ])('keeps the newest name when overlapping $kind renames resolve out of order', async ({ endpoint, tab }) => {
+    { kind: 'Chat', tab: chatTab('tab-a', 'Old', 'conv-a') },
+    { kind: 'Work', tab: workTab('tab-a', 'Old', 'conv-a') }
+  ])('keeps the newest name when overlapping $kind renames resolve out of order', async ({ tab }) => {
     // Rename to X, then another window commits Y: the read-back for X lands last
     // and must not restore the older name over the newer one.
     MockUseCacheUtils.setPersistCacheValue('ui.tab.normal_tabs', [HOME_TAB, tab])
@@ -248,8 +259,12 @@ describe('useConversationTabTitleChangeSync', () => {
     await waitFor(() => expect(screen.getByTestId('labels')).toHaveTextContent('tab-a=Old'))
 
     await act(async () => {
-      changeListeners.get(endpoint)?.([{ endpoint, entityIds: ['conv-a'] }])
-      changeListeners.get(endpoint)?.([{ endpoint, entityIds: ['conv-a'] }])
+      changeListeners.get('/agent-sessions/:sessionId')?.([
+        { endpoint: '/agent-sessions/:sessionId', entityIds: ['conv-a'] }
+      ])
+      changeListeners.get('/agent-sessions/:sessionId')?.([
+        { endpoint: '/agent-sessions/:sessionId', entityIds: ['conv-a'] }
+      ])
     })
     expect(resolvers).toHaveLength(2)
 

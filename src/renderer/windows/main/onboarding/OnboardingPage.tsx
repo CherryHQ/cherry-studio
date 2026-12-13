@@ -163,16 +163,7 @@ export default function OnboardingPage({
 
   const updateSeededResourceModels = useCallback(
     async (model: Model) => {
-      const assistantUpdate = dataApiService
-        .get('/assistants', { query: { limit: 2 } })
-        .then(async ({ items, total }) => {
-          const assistant = total === 1 ? items[0] : undefined
-          if (assistant?.modelId === CHERRYAI_DEFAULT_UNIQUE_MODEL_ID) {
-            await dataApiService.patch(`/assistants/${assistant.id}`, { body: { modelId: model.id } })
-          }
-        })
-
-      await Promise.all([assistantUpdate, updateSeededAgentModels(model.id)])
+      await updateSeededAgentModels(model.id)
     },
     [updateSeededAgentModels]
   )

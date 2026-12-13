@@ -62,16 +62,11 @@ export async function resolveAgentEntrySessionIdForMode(mode: 'chat' | 'work'): 
 }
 
 /**
- * Entity-scoped variants used by the sidebar entries: resolve the most recent
- * conversation of one specific assistant / agent. They intentionally ignore the
- * global last-focused caches — a pinned entity entry is about that entity, not
+ * Entity-scoped variant used by sidebar entries: resolve the most recent
+ * conversation of one specific agent. It intentionally ignores the
+ * global last-focused cache — a pinned entity entry is about that entity, not
  * whatever was last focused elsewhere.
  */
-export async function resolveChatEntryTopicIdForAssistant(assistantId: string): Promise<string | null> {
-  const { topic } = await dataApiService.get('/topics/latest', { query: { assistantId } })
-  return topic?.id ?? null
-}
-
 export async function resolveAgentEntrySessionIdForAgent(agentId: string): Promise<string | null> {
   const { session } = await dataApiService.get('/agent-sessions/latest', { query: { agentId } })
   return session?.id ?? null

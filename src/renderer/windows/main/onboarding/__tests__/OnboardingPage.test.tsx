@@ -218,7 +218,6 @@ describe('OnboardingPage', () => {
     updateProviderMock.mockResolvedValue(undefined)
     syncProviderModelsMock.mockResolvedValue([{ id: 'cherryin::gpt-4o-mini', providerId: 'cherryin', isEnabled: true }])
     dataApiMocks.get.mockImplementation(async (path: string) => {
-      if (path === '/assistants') return { items: [], total: 0 }
       if (path === '/agents') return { items: [], total: 0 }
       throw new Error(`Unexpected path: ${path}`)
     })
@@ -271,7 +270,6 @@ describe('OnboardingPage', () => {
   it('waits for official resources to use the selected model before completing', async () => {
     let resolveAgentUpdate: (() => void) | undefined
     dataApiMocks.get.mockImplementation(async (path: string) => {
-      if (path === '/assistants') return { items: [], total: 0 }
       if (path === '/agents') {
         return {
           items: [{ id: 'support-agent', model: null, configuration: { builtin_role: 'support' } }],
@@ -304,7 +302,6 @@ describe('OnboardingPage', () => {
   it('configures official resources beyond the first page before completing', async () => {
     let resolveSupportUpdate: (() => void) | undefined
     dataApiMocks.get.mockImplementation(async (path: string, options?: { query?: { page?: number } }) => {
-      if (path === '/assistants') return { items: [], total: 0 }
       if (path === '/agents' && options?.query?.page === 1) {
         return {
           items: Array.from({ length: 500 }, (_, index) => ({
@@ -350,7 +347,6 @@ describe('OnboardingPage', () => {
 
   it('keeps onboarding pending when an official resource update fails and retries it', async () => {
     dataApiMocks.get.mockImplementation(async (path: string) => {
-      if (path === '/assistants') return { items: [], total: 0 }
       if (path === '/agents') {
         return {
           items: [{ id: 'assistant-agent', model: null, configuration: { builtin_role: 'assistant' } }],
@@ -468,12 +464,6 @@ describe('OnboardingPage', () => {
     ['a legacy CherryAI-seeded agent', CHERRYAI_DEFAULT_UNIQUE_MODEL_ID]
   ])('configures %s after the user selects a default model', async (_description, seededAgentModel) => {
     dataApiMocks.get.mockImplementation(async (path: string) => {
-      if (path === '/assistants') {
-        return {
-          items: [{ id: 'assistant-1', modelId: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID }],
-          total: 1
-        }
-      }
       if (path === '/agents') {
         return {
           items: [
@@ -495,9 +485,7 @@ describe('OnboardingPage', () => {
       await onDefaultModelSelected?.({ id: 'openai::gpt-4o', providerId: 'openai' })
     })
 
-    expect(dataApiMocks.patch).toHaveBeenCalledWith('/assistants/assistant-1', {
-      body: { modelId: 'openai::gpt-4o' }
-    })
+    expect(dataApiMocks.patch).toHaveBeenCalledTimes(2)
     expect(dataApiMocks.patch).toHaveBeenCalledWith('/agents/assistant-agent', {
       body: { model: 'openai::gpt-4o' }
     })
@@ -506,17 +494,8 @@ describe('OnboardingPage', () => {
     })
   })
 
-  it('preserves assistant and agent models unless both replacement conditions match', async () => {
+  it('preserves non-builtin and custom-model agents when configuring default models', async () => {
     dataApiMocks.get.mockImplementation(async (path: string) => {
-      if (path === '/assistants') {
-        return {
-          items: [
-            { id: 'assistant-1', modelId: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID },
-            { id: 'assistant-2', modelId: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID }
-          ],
-          total: 2
-        }
-      }
       if (path === '/agents') {
         return {
           items: [
@@ -539,12 +518,10 @@ describe('OnboardingPage', () => {
     await act(async () => {
       await onDefaultModelSelected({ id: 'openai::gpt-4o', providerId: 'openai' })
     })
-    // The replacement decision reads both collections; they must have completed
-    // before the no-PATCH assertion means anything.
     await waitFor(() => {
-      expect(dataApiMocks.get).toHaveBeenCalledWith('/assistants', expect.anything())
       expect(dataApiMocks.get).toHaveBeenCalledWith('/agents', expect.anything())
     })
+    expect(dataApiMocks.get).not.toHaveBeenCalledWith('/assistants', expect.anything())
 
     expect(dataApiMocks.patch).not.toHaveBeenCalled()
   })

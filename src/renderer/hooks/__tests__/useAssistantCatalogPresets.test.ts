@@ -21,7 +21,6 @@ vi.mock('react-i18next', () => ({
 import {
   ASSISTANT_CATALOG_MY_TAB,
   filterAssistantCatalogPresets,
-  toCreateAssistantDtoFromCatalogPreset,
   useAssistantCatalogPresets
 } from '../useAssistantCatalogPresets'
 
@@ -95,30 +94,5 @@ describe('assistant catalog presets', () => {
       'prompt'
     ])
     expect(filterAssistantCatalogPresets(presets, 'Career', 'zk')).toEqual([])
-  })
-
-  it('builds a DataApi create payload from a catalog preset without legacy fields', () => {
-    const dto = toCreateAssistantDtoFromCatalogPreset({
-      id: '550e8400-e29b-41d4-a716-446655440000',
-      name: ' Product Manager ',
-      prompt: ' You are a product manager. ',
-      description: ' Plan requirements ',
-      emoji: ' PM ',
-      group: ['Career'],
-      defaultModel: {
-        id: 'gpt-4o',
-        provider: 'openai',
-        name: 'GPT-4o',
-        group: 'OpenAI'
-      }
-    })
-
-    expect(dto).toEqual({
-      name: 'Product Manager',
-      prompt: 'You are a product manager.',
-      description: 'Plan requirements',
-      emoji: 'PM',
-      modelId: 'openai::gpt-4o'
-    })
   })
 })
