@@ -36,6 +36,7 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { emitResourceListReveal } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
+import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type { GlobalSearchRecentEntry } from '@shared/data/cache/cacheValueTypes'
 
@@ -97,8 +98,8 @@ type GlobalSearchScope = 'all' | 'messages'
 // listbox id that the search input references via `aria-controls`.
 const GLOBAL_SEARCH_LISTBOX_ID = 'global-search-listbox'
 
-const SEARCH_FILTERS: Exclude<GlobalSearchFilter, 'all'>[] = ['topic', 'session', 'assistant', 'agent', 'knowledge']
-const MESSAGE_SOURCE_FILTER_BUTTONS: Exclude<GlobalMessageSearchSourceFilter, 'all'>[] = ['topic', 'session']
+const SEARCH_FILTERS: Exclude<GlobalSearchFilter, 'all'>[] = ['session', 'agent', 'knowledge']
+const MESSAGE_SOURCE_FILTER_BUTTONS: Exclude<GlobalMessageSearchSourceFilter, 'all'>[] = []
 const SEARCH_SCOPE_CONTROL_CLASS_NAME =
   'h-7 shrink-0 border-border-subtle bg-muted/40 p-0.5 [&_[role=radio]]:h-6 [&_[role=radio]]:px-2 [&_[role=radio]]:text-xs [&_[role=radio]]:leading-none'
 const logger = loggerService.withContext('GlobalSearchPanel')
@@ -492,36 +493,6 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     setMessagePreviewTarget(null)
   }, [])
 
-  const openTopic = useCallback(
-    async (topicId: string) => {
-      const apiTopic = await dataApiService.get(`/topics/${topicId}`)
-      const topic = mapApiTopicToRendererTopic(apiTopic)
-      const targetTabId = chatNav.openConversationTab(topic.id)
-      if (!targetTabId) {
-        logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC, topicId })
-        onClose()
-        return
-      }
-      emitResourceListReveal({ source: 'assistants', tabId: targetTabId })
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(
-          EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
-          {
-            targetTabId,
-            topic
-          } satisfies GlobalSearchTopicSelectionPayload,
-          {
-            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
-            targetTabId,
-            topicId
-          }
-        )
-      })
-      onClose()
-    },
-    [onClose, chatNav]
-  )
-
   const openSession = useCallback(
     (sessionId: string) => {
       const targetTabId = agentNav.openConversationTab(sessionId)
@@ -548,6 +519,43 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       onClose()
     },
     [onClose, agentNav]
+  )
+
+  const openTopic = useCallback(
+    async (topicId: string) => {
+      let apiTopic
+      try {
+        apiTopic = await dataApiService.get(`/topics/${topicId}`)
+      } catch (error) {
+        if (!isDataApiNotFoundError(error)) throw error
+        openSession(topicId)
+        return
+      }
+      const topic = mapApiTopicToRendererTopic(apiTopic)
+      const targetTabId = chatNav.openConversationTab(topic.id)
+      if (!targetTabId) {
+        logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC, topicId })
+        onClose()
+        return
+      }
+      emitResourceListReveal({ source: 'assistants', tabId: targetTabId })
+      window.requestAnimationFrame(() => {
+        emitGlobalSearchSelection(
+          EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
+          {
+            targetTabId,
+            topic
+          } satisfies GlobalSearchTopicSelectionPayload,
+          {
+            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
+            targetTabId,
+            topicId
+          }
+        )
+      })
+      onClose()
+    },
+    [onClose, chatNav, openSession]
   )
 
   const openTopicMessageById = useCallback(

@@ -410,7 +410,7 @@ describe('useMiniApps', () => {
 
       expect(trigger).toHaveBeenCalledWith({ params: { appId: 'custom-app' } })
       expect(MockUsePreferenceUtils.getPreferenceValue('ui.sidebar_shortcut')).toEqual([
-        sidebarShortcut('core.app', 'assistants'),
+        sidebarShortcut('core.app', 'agents'),
         sidebarShortcut('core.mini-app', 'other-app')
       ])
     })

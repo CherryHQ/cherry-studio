@@ -44,20 +44,19 @@ import type { FileRef } from '@shared/data/types/file'
 import AllArchiveSection from './AllArchiveSection'
 import {
   AgentArchiveSection,
-  AssistantArchiveSection,
   FileArchiveSection,
   PaintingArchiveSection,
   SessionArchiveSection,
-  TopicArchiveSection,
   type ArchiveDomainSectionProps
 } from './ArchiveDomainSections'
 import type { PendingPermanentDelete } from './ArchiveSection'
 
 const logger = loggerService.withContext('ArchiveSettings')
 
-type ArchiveCategory = 'all' | 'topics' | 'agents' | 'sessions' | 'assistants' | 'paintings' | 'files'
+const CATEGORIES = ['all', 'agents', 'sessions', 'paintings', 'files'] as const
+type ArchiveCategory = (typeof CATEGORIES)[number]
 
-const categoryLabelKeys: Record<ArchiveCategory, string> = {
+const categoryLabelKeys: Record<'all' | ArchiveDomain, string> = {
   all: 'common.all',
   assistants: 'settings.data.trash.domain.assistants',
   agents: 'settings.data.trash.domain.agents',
@@ -66,8 +65,6 @@ const categoryLabelKeys: Record<ArchiveCategory, string> = {
   paintings: 'settings.data.trash.domain.paintings',
   files: 'settings.data.trash.domain.files'
 }
-
-const CATEGORIES: ArchiveCategory[] = ['all', 'assistants', 'agents', 'topics', 'sessions', 'paintings', 'files']
 
 const DELETE_SCOPE_KEYS: Record<ArchiveDomain, string> = {
   topics: 'settings.data.trash.permanent_delete.scope.topics',
@@ -105,10 +102,8 @@ const DeleteScope: FC<{ domains: readonly ArchiveDomain[] }> = ({ domains }) => 
 
 const SECTION_BY_CATEGORY: Record<ArchiveCategory, FC<ArchiveDomainSectionProps>> = {
   all: AllArchiveSection,
-  topics: TopicArchiveSection,
   agents: AgentArchiveSection,
   sessions: SessionArchiveSection,
-  assistants: AssistantArchiveSection,
   paintings: PaintingArchiveSection,
   files: FileArchiveSection
 }

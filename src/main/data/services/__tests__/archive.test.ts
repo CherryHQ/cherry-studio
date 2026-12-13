@@ -19,7 +19,7 @@ function seedArchive() {
   dbh.db
     .insert(assistantTable)
     .values({
-      id: 'same',
+      id: 'legacy-assistant',
       name: 'Assistant',
       emoji: '',
       settings: DEFAULT_ASSISTANT_SETTINGS,
@@ -30,7 +30,7 @@ function seedArchive() {
   dbh.db
     .insert(topicTable)
     .values([
-      { id: 'same', name: 'Topic', orderKey: 'a0', deletedAt: 600 },
+      { id: 'legacy-topic', name: 'Topic', orderKey: 'a0', deletedAt: 600 },
       { id: 'active', name: 'Active topic', orderKey: 'a1' }
     ])
     .run()
@@ -77,11 +77,11 @@ describe('archive list', () => {
     const second = listArchives({ limit: 2, cursor: first.nextCursor })
     const third = listArchives({ limit: 2, cursor: second.nextCursor })
     expect([...first.items, ...second.items, ...third.items].map(({ id, name }) => [id, name])).toEqual([
-      ['topics:same', 'Topic'],
+      ['topics:legacy-topic', 'Topic'],
       ['sessions:same', 'Session'],
       ['agents:same', 'Agent'],
       ['paintings:same', 'Painting'],
-      ['assistants:same', 'Assistant'],
+      ['assistants:legacy-assistant', 'Assistant'],
       ['files:same', 'File.txt']
     ])
     expect(third.nextCursor).toBeUndefined()
@@ -89,13 +89,13 @@ describe('archive list', () => {
 
   it('does not skip same-time entries when the cursor row is restored between pages', () => {
     seedArchive()
-    dbh.db.update(topicTable).set({ deletedAt: 400 }).where(eq(topicTable.id, 'same')).run()
+    dbh.db.update(topicTable).set({ deletedAt: 400 }).where(eq(topicTable.id, 'legacy-topic')).run()
     dbh.db.update(agentSessionTable).set({ deletedAt: 400 }).run()
     const first = listArchives({ limit: 1 })
     expect(first.items[0].id).toBe('agents:same')
     dbh.db.update(agentTable).set({ deletedAt: null }).run()
     const second = listArchives({ limit: 2, cursor: first.nextCursor })
-    expect(second.items.map(({ id }) => id)).toEqual(['sessions:same', 'topics:same'])
+    expect(second.items.map(({ id }) => id)).toEqual(['sessions:same', 'topics:legacy-topic'])
   })
 
   it('rejects invalid page limits before querying', async () => {
@@ -105,14 +105,62 @@ describe('archive list', () => {
 
   it('attributes archived sessions and topics to their owner and filters by domain', () => {
     seedArchive()
-    dbh.db.update(topicTable).set({ assistantId: 'same' }).where(eq(topicTable.id, 'same')).run()
+    dbh.db.update(topicTable).set({ assistantId: 'legacy-assistant' }).where(eq(topicTable.id, 'legacy-topic')).run()
     dbh.db.update(agentSessionTable).set({ agentId: 'same' }).where(eq(agentSessionTable.id, 'same')).run()
 
     const byId = new Map(listArchives({ limit: 10 }).items.map((entry) => [entry.id, entry]))
     expect(byId.get('sessions:same')).toMatchObject({ parentName: 'Agent' })
-    expect(byId.get('topics:same')).toMatchObject({ parentName: 'Assistant' })
+    expect(byId.get('topics:legacy-topic')).toMatchObject({ parentName: 'Assistant' })
     expect(byId.get('agents:same')).toMatchObject({ parentName: null })
 
     expect(listArchives({ domain: 'sessions', limit: 10 }).items.map(({ domain }) => domain)).toEqual(['sessions'])
+  })
+
+  it('deduplicates soft-deleted legacy assistants and topics migrated into unified agents and sessions', () => {
+    dbh.db
+      .insert(assistantTable)
+      .values({
+        id: 'migrated-a1',
+        name: 'Migrated Assistant',
+        emoji: '',
+        settings: DEFAULT_ASSISTANT_SETTINGS,
+        orderKey: 'a0',
+        deletedAt: 200
+      })
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'migrated-a1',
+        name: 'Migrated Agent',
+        type: 'pi-durable',
+        instructions: '',
+        orderKey: 'a0',
+        deletedAt: 200
+      })
+      .run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', name: 'ws-1', path: 'system://2026-01-01/migrated-t1', type: 'system', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(topicTable)
+      .values({ id: 'migrated-t1', name: 'Migrated Topic', orderKey: 'a0', deletedAt: 300 })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'migrated-t1',
+        name: 'Migrated Session',
+        workspaceId: 'ws-1',
+        orderKey: 'a0',
+        deletedAt: 300
+      })
+      .run()
+
+    expect(listArchives({ limit: 20 }).items.map(({ id, domain }) => ({ id, domain }))).toEqual([
+      { id: 'sessions:migrated-t1', domain: 'sessions' },
+      { id: 'agents:migrated-a1', domain: 'agents' }
+    ])
   })
 })

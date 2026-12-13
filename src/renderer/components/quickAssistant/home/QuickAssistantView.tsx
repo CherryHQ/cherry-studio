@@ -7,8 +7,8 @@ import { Separator } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
-import { useAssistant } from '@renderer/hooks/useAssistant'
-import { useDefaultModel } from '@renderer/hooks/useModel'
+import { useAgent } from '@renderer/hooks/agent/useAgent'
+import { useDefaultModel, useModelById } from '@renderer/hooks/useModel'
 import { useStreamCommands } from '@renderer/hooks/useStreamCommands'
 import { useTemporaryTopic } from '@renderer/hooks/useTemporaryTopic'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -110,11 +110,12 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const inputRef = useRef<HTMLInputElement>(null)
   const featureMenusRef = useRef<FeatureMenusRef>(null)
 
-  const { quickModel: quickApiModel } = useDefaultModel()
-  const { assistant: chosenAssistant, model: chosenApiModel } = useAssistant(quickAssistantId ?? '')
+  const { defaultModel, quickModel: quickApiModel } = useDefaultModel()
+  const { agent: chosenAssistant } = useAgent(quickAssistantId || null)
+  const { model: chosenApiModel } = useModelById(chosenAssistant?.model ?? null)
   const isAssistantMode = Boolean(quickAssistantId)
   const currentAssistant = chosenAssistant
-  const currentModel = isAssistantMode ? chosenApiModel : quickApiModel
+  const currentModel = isAssistantMode ? (chosenApiModel ?? defaultModel) : quickApiModel
 
   // Lease a temporary topic for the quick-assistant conversation.
   // Lifecycle is tied to this component; resetting the conversation drops and leases a new one.

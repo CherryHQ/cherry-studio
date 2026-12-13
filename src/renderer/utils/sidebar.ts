@@ -213,14 +213,33 @@ export function isSidebarShortcutItem(value: unknown): value is SidebarShortcutI
   return isRecord(value) && value.type === 'shortcut' && isSidebarShortcutTarget(value.target)
 }
 
+function canonicalizeProviderId(providerId: string): string {
+  if (providerId === SIDEBAR_SHORTCUT_PROVIDER_IDS.ASSISTANT) return SIDEBAR_SHORTCUT_PROVIDER_IDS.AGENT
+  if (providerId === SIDEBAR_SHORTCUT_PROVIDER_IDS.TOPIC) return SIDEBAR_SHORTCUT_PROVIDER_IDS.AGENT_SESSION
+  return providerId
+}
+
+function canonicalizeShortcutTarget(target: SidebarShortcutTarget): SidebarShortcutTarget {
+  const { providerId, resourceId } = target.locator
+  if (providerId === SIDEBAR_SHORTCUT_PROVIDER_IDS.APP && resourceId === 'assistants') {
+    return createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.APP, 'agents', target.activationId)
+  }
+  const canonicalProviderId = canonicalizeProviderId(providerId)
+  if (canonicalProviderId !== providerId) {
+    return createSidebarShortcutTarget(canonicalProviderId, resourceId, target.activationId)
+  }
+  return target
+}
+
 function normalizeKnownSidebarShortcut(value: StoredSidebarItem): SidebarShortcutItem | undefined {
   if (value.type === 'shortcut') {
     if (!isSidebarShortcutTarget(value.target)) return undefined
     if (RETIRED_SIDEBAR_SHORTCUT_PROVIDER_IDS.has(value.target.locator.providerId)) return undefined
+    const target = canonicalizeShortcutTarget(value.target)
     return {
       type: 'shortcut',
-      id: createSidebarShortcutId(value.target),
-      target: value.target,
+      id: createSidebarShortcutId(target),
+      target,
       ...(typeof value.fallbackLabel === 'string' && value.fallbackLabel.length > 0
         ? { fallbackLabel: value.fallbackLabel }
         : {})
@@ -232,7 +251,7 @@ function normalizeKnownSidebarShortcut(value: StoredSidebarItem): SidebarShortcu
   if (value.type === 'app' && !isSidebarAppId(value.id)) return undefined
 
   const providerId = LEGACY_PROVIDER_BY_TYPE[value.type as keyof typeof LEGACY_PROVIDER_BY_TYPE]
-  const target = createSidebarShortcutTarget(providerId, value.id)
+  const target = canonicalizeShortcutTarget(createSidebarShortcutTarget(providerId, value.id))
   return {
     type: 'shortcut',
     id: createSidebarShortcutId(target),
@@ -314,14 +333,15 @@ export function addSidebarShortcut(
 ): SidebarShortcutItem[] {
   const items = normalizeSidebarShortcutItems(values)
   const id = createSidebarShortcutId(target)
-  if (items.some((item) => isSidebarShortcutItem(item) && item.id === id)) return items
+  const canonicalId = createSidebarShortcutId(canonicalizeShortcutTarget(target))
+  if (items.some((item) => isSidebarShortcutItem(item) && (item.id === id || item.id === canonicalId))) return items
   const chatIndex =
     isBuiltInAppShortcutTarget(target) && target.locator.resourceId === 'scheduled_tasks'
       ? items.findIndex(
           (item) =>
             isSidebarShortcutItem(item) &&
             isBuiltInAppShortcutTarget(item.target) &&
-            item.target.locator.resourceId === 'assistants'
+            item.target.locator.resourceId === 'agents'
         )
       : -1
   const insertIndex = chatIndex === -1 ? items.length : chatIndex + 1
@@ -341,7 +361,7 @@ export function removeSidebarShortcut(
   values: readonly unknown[] | undefined,
   target: SidebarShortcutTarget
 ): SidebarShortcutItem[] {
-  const id = createSidebarShortcutId(target)
+  const id = createSidebarShortcutId(canonicalizeShortcutTarget(target))
   const items = normalizeSidebarShortcutItems(values)
   return items.filter((item) => !isSidebarShortcutItem(item) || item.id !== id)
 }
@@ -375,9 +395,12 @@ export function getSidebarShortcutResourceIds(
   shortcuts: readonly SidebarShortcutItem[],
   providerId: string
 ): Set<string> {
+  const expectedProviderId = canonicalizeProviderId(providerId)
   return new Set(
     shortcuts.flatMap((shortcut) =>
-      shortcut.target.locator.providerId === providerId ? [shortcut.target.locator.resourceId] : []
+      canonicalizeProviderId(shortcut.target.locator.providerId) === expectedProviderId
+        ? [shortcut.target.locator.resourceId]
+        : []
     )
   )
 }
@@ -386,7 +409,7 @@ export function isSidebarShortcutPinned(
   values: readonly unknown[] | undefined,
   target: SidebarShortcutTarget
 ): boolean {
-  const id = createSidebarShortcutId(target)
+  const id = createSidebarShortcutId(canonicalizeShortcutTarget(target))
   return getVisibleSidebarShortcutItems(values).some((item) => item.id === id)
 }
 
