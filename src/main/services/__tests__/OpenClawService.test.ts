@@ -1344,6 +1344,29 @@ describe('OpenClawService gateway status state machine', () => {
       expect(startAndWaitSpy).not.toHaveBeenCalled()
     })
 
+    it('retains a healthy chat-started gateway for the WebUI when config preflight is unavailable', async () => {
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      startAndWaitSpy.mockRestore()
+      crossPlatformSpawnMock.mockReturnValue(child)
+      checkPortOpenSpy.mockResolvedValueOnce(false).mockResolvedValue(true)
+      checkHealthSpy.mockResolvedValue({ status: 'healthy', gatewayPort: 18790 })
+      vi.spyOn(service as any, 'checkGatewayHealthWithError').mockResolvedValue({ status: 'healthy' })
+      vi.useFakeTimers()
+
+      const acquiring = service.acquireGateway(new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(1000)
+      const lease = await acquiring
+      validateConfigSpy.mockRejectedValueOnce(new Error('OpenClaw preflight command timed out'))
+      const stopSpy = vi.spyOn(service, 'stopGateway')
+
+      await expect(service.startGateway()).resolves.toEqual({ success: true })
+      await lease.dispose()
+
+      expect(validateConfigSpy).toHaveBeenCalledTimes(1)
+      expect(crossPlatformSpawnMock).toHaveBeenCalledTimes(1)
+      expect(stopSpy).not.toHaveBeenCalled()
+    })
+
     it('runs formal config validation with the explicit OpenClaw config path', async () => {
       validateConfigSpy.mockRestore()
       runOpenClawCommandSpy.mockReset()

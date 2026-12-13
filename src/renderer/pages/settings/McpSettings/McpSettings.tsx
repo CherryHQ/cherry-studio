@@ -75,6 +75,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const { t } = useTranslation()
   const search = mcpSettingsRouteApi.useSearch<AppRouter>()
   const serverId = server.id
+  const isPluginManaged = Boolean(server.sourcePluginId) || server.installSource === 'plugin'
   const [initialFormValues] = useState(() => toMcpFormDefaultValues(server))
 
   const updateServerBody = useCallback((body: UpdateMcpServerDto) => updateMcpServer({ body }), [updateMcpServer])
@@ -106,6 +107,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const { theme } = useTheme()
 
   const navigate = useNavigate()
+  const handleManagePlugin = () =>
+    void navigate(
+      server.sourcePluginId
+        ? { to: '/settings/plugins/$pluginId', params: { pluginId: server.sourcePluginId } }
+        : { to: '/settings/plugins' }
+    )
 
   // Watch for serverType changes
   const watchedServerType = form.watch('serverType')
@@ -256,27 +263,31 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     if (!server) return
     setLoading(true)
     try {
-      const isValid = await form.trigger()
+      const isValid = isPluginManaged ? await form.trigger(['timeout', 'longRunning']) : await form.trigger()
       if (!isValid) {
         setLoading(false)
         return
       }
       const values = form.getValues()
 
-      const mcpServer: McpServer = {
-        ...server,
-        ...toMcpServerFields(values),
-        installSource: resolveMcpConfigInstallSource(server),
-        isActive: values.isActive ?? server.isActive,
-        timeout: values.timeout || server.timeout,
-        // Use nullish coalescing to allow empty strings (for deletion)
-        provider: values.provider ?? server.provider,
-        providerUrl: values.providerUrl ?? server.providerUrl,
-        logoUrl: values.logoUrl ?? server.logoUrl,
-        tags: values.tags ?? server.tags
-      }
-
-      const mcpServerDto = toUpdateMcpServerDto(mcpServer)
+      const mcpServerDto: UpdateMcpServerDto = isPluginManaged
+        ? {
+            timeout: values.timeout || server.timeout,
+            longRunning: values.longRunning ?? server.longRunning,
+            isActive: values.isActive ?? server.isActive
+          }
+        : toUpdateMcpServerDto({
+            ...server,
+            ...toMcpServerFields(values),
+            installSource: resolveMcpConfigInstallSource(server),
+            isActive: values.isActive ?? server.isActive,
+            timeout: values.timeout || server.timeout,
+            // Use nullish coalescing to allow empty strings (for deletion)
+            provider: values.provider ?? server.provider,
+            providerUrl: values.providerUrl ?? server.providerUrl,
+            logoUrl: values.logoUrl ?? server.logoUrl,
+            tags: values.tags ?? server.tags
+          })
 
       if (server.isActive) {
         try {
@@ -485,16 +496,32 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
             onChange={() => setIsFormChanged(true)}
             className="flex w-full min-w-0 flex-col gap-4 pb-6 [&_[data-slot=select-trigger]]:bg-background [&_input[data-slot=form-control]]:bg-background [&_textarea[data-slot=form-control]]:bg-background"
             id="mcp-settings-form">
-            <McpFormSection>
-              <McpIdentityFields {...fieldsProps} />
-            </McpFormSection>
+            {isPluginManaged && (
+              <Alert
+                type="info"
+                showIcon
+                message={t('settings.mcp.managedByPluginTitle')}
+                description={t('settings.mcp.managedByPluginDescription', { pluginId: server.sourcePluginId ?? '' })}
+                action={
+                  <Button type="button" variant="outline" size="sm" onClick={handleManagePlugin}>
+                    {t('settings.mcp.manageInPlugins')}
+                  </Button>
+                }
+              />
+            )}
 
-            <McpFormSection>
-              <McpFormGrid>
-                <McpEndpointField {...fieldsProps} />
-                <McpTransportFields {...fieldsProps} />
-              </McpFormGrid>
-            </McpFormSection>
+            <fieldset disabled={isPluginManaged} className="contents">
+              <McpFormSection>
+                <McpIdentityFields {...fieldsProps} />
+              </McpFormSection>
+
+              <McpFormSection>
+                <McpFormGrid>
+                  <McpEndpointField {...fieldsProps} />
+                  <McpTransportFields {...fieldsProps} />
+                </McpFormGrid>
+              </McpFormSection>
+            </fieldset>
 
             <McpFormSection>
               <McpRuntimeFields {...fieldsProps} />
@@ -691,14 +718,20 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           {activeTabValue === 'settings' && (
             <div className="flex min-h-14 shrink-0 items-center border-border-subtle border-t px-6">
               <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void onDeleteMcpServer()}
-                  className="-ml-2 -mt-1 hover:!bg-destructive hover:!text-destructive-foreground rounded-full text-destructive opacity-60 hover:opacity-100 focus-visible:opacity-100 active:opacity-100">
-                  <DeleteIcon size={14} className="lucide-custom" />
-                  {t('common.delete')}
-                </Button>
+                {isPluginManaged ? (
+                  <Button size="sm" variant="ghost" onClick={handleManagePlugin}>
+                    {t('settings.mcp.manageInPlugins')}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void onDeleteMcpServer()}
+                    className="-ml-2 -mt-1 hover:!bg-destructive hover:!text-destructive-foreground rounded-full text-destructive opacity-60 hover:opacity-100 focus-visible:opacity-100 active:opacity-100">
+                    <DeleteIcon size={14} className="lucide-custom" />
+                    {t('common.delete')}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="default"

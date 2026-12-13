@@ -90,7 +90,7 @@ export const AgentSessionDeliveryBadge: FC<{
           type="button"
           aria-label={label}
           aria-description={failureReason}
-          className="text-foreground-tertiary hover:text-link focus-visible:text-link flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center gap-1 text-xs hover:underline focus-visible:underline focus-visible:outline-none"
+          className="text-foreground-tertiary hover:text-link focus-visible:text-link flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center gap-1 text-xs hover:underline focus-visible:underline focus-visible:outline-hidden"
           onClick={openSenderSession}>
           {content}
         </button>
@@ -215,7 +215,7 @@ const MessageHeader: FC<Props> = memo(
             type="button"
             aria-label={t('chat.profile_pane.open', { name: authorName || username })}
             onClick={toggleAuthorProfile}
-            className="shrink-0 cursor-pointer rounded-full outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring">
+            className="shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-80">
             {assistantAvatar}
           </button>
         ) : isAssistantMessage ? (

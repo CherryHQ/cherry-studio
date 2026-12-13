@@ -195,7 +195,7 @@ describe('useModelSelectorData', () => {
     expect(providerRows.map((item) => item.modelId)).toEqual(['openai::gpt-3.5'])
   })
 
-  it('uses declared display-group duplicates for pinned models', () => {
+  it('disambiguates duplicates separately within pinned favorites and combined display groups', () => {
     wireDeps({
       providers: [makeProvider('vendor-two'), makeProvider('vendor-one')],
       models: [
@@ -212,8 +212,9 @@ describe('useModelSelectorData', () => {
       })
     )
 
-    expect(result.current.modelItems.find((item) => item.isPinned)?.showIdentifier).toBe(true)
-    expect(result.current.modelItems.find((item) => !item.isPinned)?.showIdentifier).toBe(true)
+    // Pinned pulls vendor-one::qwen out of 'combined', leaving one model in each section.
+    expect(result.current.modelItems.find((item) => item.isPinned)?.showIdentifier).toBe(false)
+    expect(result.current.modelItems.find((item) => !item.isPinned)?.showIdentifier).toBe(false)
   })
 
   it('keeps loading and pin-action readiness as separate states', () => {
@@ -377,12 +378,12 @@ describe('useModelSelectorData', () => {
     expect(byModelId.get('openai::unique')?.showIdentifier).toBe(false)
   })
 
-  it('flags matching names from different providers for disambiguation', () => {
+  it('keeps matching names in separate provider groups free of cross-provider disambiguation while disambiguating shared names inside pinned favorites', () => {
     wireDeps({
       providers: [makeProvider('openai'), makeProvider('anthropic')],
       models: [
-        makeModel('gpt-4', 'openai', { name: 'Shared model' }),
-        makeModel('claude-alias', 'anthropic', { name: 'Shared model' })
+        makeModel('gpt-4', 'openai', { name: 'Shared model', apiModelId: 'gpt-4-openai' }),
+        makeModel('claude-alias', 'anthropic', { name: 'Shared model', apiModelId: 'claude-anthropic' })
       ]
     })
 
@@ -391,25 +392,24 @@ describe('useModelSelectorData', () => {
       result.current.modelItems.map((item) => [item.modelId, item])
     )
 
-    expect(byModelId.get('openai::gpt-4')?.showIdentifier).toBe(true)
-    expect(byModelId.get('anthropic::claude-alias')?.showIdentifier).toBe(true)
-  })
+    expect(byModelId.get('openai::gpt-4')?.showIdentifier).toBe(false)
+    expect(byModelId.get('anthropic::claude-alias')?.showIdentifier).toBe(false)
 
-  it('flags identical model ids served by different providers for disambiguation', () => {
     wireDeps({
       providers: [makeProvider('gemini'), makeProvider('aggregator')],
       models: [
         makeModel('gemini-2.5-flash-image', 'gemini', { name: 'Gemini Flash Image' }),
         makeModel('gemini-2.5-flash-image', 'aggregator', { name: 'Gemini Flash Image' })
-      ]
+      ],
+      pinnedIds: ['gemini::gemini-2.5-flash-image', 'aggregator::gemini-2.5-flash-image']
     })
 
-    const { result } = renderHook(() => useModelSelectorData({ searchText: '' }))
-    const byModelId = new Map<string, ModelSelectorModelItem>(
-      result.current.modelItems.map((item) => [item.modelId, item])
+    const { result: pinnedResult } = renderHook(() => useModelSelectorData({ searchText: '' }))
+    const pinnedByModelId = new Map<string, ModelSelectorModelItem>(
+      pinnedResult.current.modelItems.map((item) => [item.modelId, item])
     )
 
-    expect(byModelId.get('gemini::gemini-2.5-flash-image')?.showIdentifier).toBe(true)
-    expect(byModelId.get('aggregator::gemini-2.5-flash-image')?.showIdentifier).toBe(true)
+    expect(pinnedByModelId.get('gemini::gemini-2.5-flash-image')?.showIdentifier).toBe(true)
+    expect(pinnedByModelId.get('aggregator::gemini-2.5-flash-image')?.showIdentifier).toBe(true)
   })
 })

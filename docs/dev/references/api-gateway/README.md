@@ -40,8 +40,8 @@ and the IM `ChannelAdapterListener`), and the resulting `UIMessageChunk` stream
 is translated back into the caller's dialect by the adapter system. Models,
 knowledge, and MCP routes call their owning services directly. Client tool calls with object arguments retain their names, identities and arguments even when
 input validation fails; the client harness validates them and can return a tool error for model correction.
-Invalid non-object arguments terminate the response through its error channel because they cannot be
-represented as tool argument objects without changing their meaning. The gateway never executes client
+String-argument protocols (OpenAI Chat Completions, OpenAI Responses, and streaming Anthropic Messages) also forward non-empty invalid tool arguments as wire strings so client runtimes can reject them and return a tool error to the model.
+Object-only outputs (Gemini and non-streaming Anthropic) and empty or missing tool arguments terminate the response through its error channel because they cannot be represented as malformed tool argument objects without changing their meaning. The gateway never executes client
 tools or substitutes an empty argument object for invalid input.
 
 Chat Completions, Responses, and Anthropic Messages stream the client's tool name
@@ -726,9 +726,9 @@ Public gateway clients continue to receive the sanitized errors above.
   directly, even if the newly requested model is disabled.
 - **Caller-owned loop.** Gateway requests use single-step SDK `streamText` /
   `generateText`, without `ToolLoopAgent`, local tool execution, AI tool repair,
-  or model fallback. HTTP gateway requests disable SDK request retries. Internal Pi object
-  requests use [ai-retry before content](../../../../src/main/ai/runtime/pi/README.md#model-requests).
-  Pi Durable's trusted object calls forward typed failures from the AI execution layer to
+  or model fallback. HTTP gateway requests disable SDK request retries.
+  Pi Durable's trusted object calls use [ai-retry](../../../../src/main/ai/runtime/piDurable/README.md)
+  before content and forward typed failures from the AI execution layer to
   [native generation recovery](../../../../src/main/ai/runtime/piDurable/README.md).
   Application chat retains its loop.
 - **Assistant-agnostic.** No assistant/topic context. Sampling, client tools,

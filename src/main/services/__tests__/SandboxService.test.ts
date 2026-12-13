@@ -10,10 +10,16 @@ import { getDependencies } from '@main/core/lifecycle/decorators'
 
 import { SandboxService } from '../SandboxService'
 
-const { startMock, probeMock, disposeMock } = vi.hoisted(() => ({
+const { startMock, probeMock, disposeMock, getHostSupportMock } = vi.hoisted(() => ({
   startMock: vi.fn(),
   probeMock: vi.fn(),
-  disposeMock: vi.fn(async () => [])
+  disposeMock: vi.fn(async () => []),
+  getHostSupportMock: vi.fn(() => ({
+    supported: true as const,
+    platform: process.platform,
+    osRelease: '10.0.26100',
+    limitations: [] as string[]
+  }))
 }))
 
 vi.mock('@cherrystudio/sandbox', () => ({
@@ -21,6 +27,7 @@ vi.mock('@cherrystudio/sandbox', () => ({
     start = startMock
     probe = probeMock
     dispose = disposeMock
+    getHostSupport = getHostSupportMock
   }
 }))
 
@@ -29,6 +36,12 @@ afterEach(() => {
   startMock.mockReset()
   probeMock.mockReset()
   disposeMock.mockReset().mockResolvedValue([])
+  getHostSupportMock.mockReset().mockReturnValue({
+    supported: true,
+    platform: process.platform,
+    osRelease: '10.0.26100',
+    limitations: []
+  })
   BaseService.resetInstances()
 })
 
@@ -94,7 +107,7 @@ describe('SandboxService', () => {
       if (key === 'app.exe_file') return process.execPath
       throw new Error(`Unexpected path: ${key}`)
     })
-    probeMock.mockResolvedValue({ status: 'ready', backend: { id: 'mxc', version: '1.1.0' } })
+    probeMock.mockResolvedValue({ status: 'ready', backend: { id: 'mxc', version: '1.2.0' } })
     try {
       const service = new SandboxService()
       await service._doInit()
@@ -114,5 +127,30 @@ describe('SandboxService', () => {
     } finally {
       await rm(root, { recursive: true, force: true })
     }
+  })
+
+  it('returns unavailable on probe() without reading runtime files when host OS is unsupported', async () => {
+    const unsupportedReason = 'This adapter requires Windows 11 23H2 or newer; MXC officially supports 24H2+'
+    getHostSupportMock.mockReturnValue({
+      supported: false,
+      platform: 'win32',
+      osRelease: '10.0.19045',
+      code: 'UNSUPPORTED_OS_VERSION',
+      reason: unsupportedReason
+    } as never)
+
+    const service = new SandboxService()
+    await service._doInit()
+    const assessment = await service.probe()
+
+    expect(assessment).toEqual({
+      environment: { id: 'native', kind: 'native', os: 'win32' },
+      backend: null,
+      status: 'unavailable',
+      checks: [{ feature: 'host-os', status: 'unsupported', reason: unsupportedReason }],
+      requirements: []
+    })
+    expect(probeMock).not.toHaveBeenCalled()
+    expect(application.getPath).not.toHaveBeenCalledWith('app.exe_file')
   })
 })

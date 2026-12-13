@@ -12,7 +12,12 @@
  * Note: the primary's tools + system are kept (the agent loop is built around
  * them and ai-retry can't re-shape them mid-call); the capability gate ensures a
  * skipped fallback never receives a native request shape it can't handle.
+ * Exception: GPT-6.2+ Responses fallbacks carry the prompt in `input`, so their
+ * leading system turn is rewritten to the fallback's own assembled prompt.
  */
+import type { LanguageModelV3, LanguageModelV3Prompt } from '@ai-sdk/provider'
+import { wrapLanguageModel } from 'ai'
+
 import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
@@ -22,7 +27,13 @@ import { providerService } from '@main/data/services/ProviderService'
 import { isAbortError } from '@main/utils/error'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { Assistant } from '@shared/data/types/assistant'
-import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import {
+  ENDPOINT_TYPE,
+  isUniqueModelId,
+  type Model,
+  parseUniqueModelId,
+  type UniqueModelId
+} from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isAudioModel, isFunctionCallingModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
@@ -72,11 +83,30 @@ const FALLBACK_CALL_OPTION_KEYS = [
 ] as const satisfies readonly (keyof AgentOptions & keyof FallbackCallOptions)[]
 
 /** Lifts the per-fallback call-option overrides from a fallback's resolved `AgentOptions`. */
-function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions | undefined {
-  const entries = FALLBACK_CALL_OPTION_KEYS.flatMap((key) =>
-    options[key] === undefined ? [] : ([[key, options[key]]] as const)
-  )
-  return entries.length > 0 ? Object.fromEntries(entries) : undefined
+function pickFallbackCallOptions(options: AgentOptions): FallbackCallOptions {
+  return {
+    ...Object.fromEntries(FALLBACK_CALL_OPTION_KEYS.map((key) => [key, options[key]])),
+    providerOptions: options.providerOptions ?? {}
+  }
+}
+
+/** Replaces the primary's leading system turn with the fallback's assembled prompt when the fallback sends it in `input`. */
+function withFallbackSystemPrompt(model: LanguageModelV3, system: string, providerOptionsKey: string): LanguageModelV3 {
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: 'v3',
+      transformParams: async ({ params }) => {
+        if (params.providerOptions?.[providerOptionsKey]?.instructions != null) return params
+        const [first, ...rest] = params.prompt
+        const prompt: LanguageModelV3Prompt =
+          first?.role === 'system'
+            ? [{ role: 'system', content: system }, ...rest]
+            : [{ role: 'system', content: system }, ...params.prompt]
+        return { ...params, prompt }
+      }
+    }
+  })
 }
 
 export function buildFallbackModels(args: BuildFallbackModelsArgs): FallbackResolver[] {
@@ -153,7 +183,7 @@ async function resolveFallback(
   }
 
   const repairUsagePlugins: { current?: AiPlugin[] } = {}
-  const { sdkConfig, replayRouteId, endpointType, credentialReceipt, plugins, options, nativeFileSupport } =
+  const { sdkConfig, replayRouteId, endpointType, credentialReceipt, plugins, system, options, nativeFileSupport } =
     await buildAgentParams({
       request: args.request,
       signal: args.signal,
@@ -182,8 +212,17 @@ async function resolveFallback(
     sdkConfig.modelId,
     [...plugins, usagePlugin]
   )
+  const responsesNamespace = options.providerOptions?.[sdkConfig.providerOptionsKey]
+  const fallbackModel =
+    args.request.contextOwner !== 'caller' &&
+    endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES &&
+    system &&
+    responsesNamespace?.systemMessageMode === 'developer' &&
+    responsesNamespace.instructions == null
+      ? withFallbackSystemPrompt(resolved, system, sdkConfig.providerOptionsKey)
+      : resolved
   return {
-    model: resolved,
+    model: fallbackModel,
     replayRouteId,
     requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
     options: pickFallbackCallOptions(options),

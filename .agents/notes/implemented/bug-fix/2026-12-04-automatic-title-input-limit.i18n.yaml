@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-automatic-title-input-limit.md
+2026-12-04-automatic-title-input-limit.md: 6fb4f90dddf2438c78a8a8fca553d23ecc7cd5f0
+2026-12-04-automatic-title-input-limit.zh.md: 12c4089fca3daa980ac48535f43a0d972065f0aa

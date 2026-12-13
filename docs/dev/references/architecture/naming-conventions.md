@@ -309,7 +309,7 @@ Names inside source code — separate axis from filenames.
 | Variable, function, method, parameter | `camelCase` | `fetchUser`, `isReady` |
 | Hook | `camelCase` with mandatory `use` prefix | `useChatContext` |
 | Top-level constant | `UPPER_SNAKE_CASE` | `MAX_RETRY_COUNT` |
-| Enum member | Follow the enum's established domain style | `WindowType.Main`, `ThemeMode.dark`, `IpcChannel.App_Select` |
+| Enum member | Follow the enum's established domain style | `WindowType.Main`, `ThemeMode.dark`, `IpcChannel.App_LogToMain` |
 | Private class member | no `_` prefix; use `private` modifier | `private cache` |
 | Generic type parameter | `PascalCase`, prefer descriptive | `<TItem>`, `<TError>` (avoid bare `T` for non-trivial cases) |
 
@@ -499,7 +499,7 @@ Naming a new DIRECTORY
 
 ## 8. Lint Enforcement
 
-The `naming/path-case` rule (inline plugin in `eslint.config.mjs`, modeled on the barrel rules of §6.4) enforces the **casing** of directory segments and file stems, per zone, at `error` in `pnpm lint` / `test:lint` / `ci:basic-check`. It scopes to `src/**` and `packages/ui/**`.
+The `naming/path-case` rule in `scripts/lint/naming.mjs` enforces the **casing** of directory segments and file stems, per zone, at `error` in `pnpm lint` / `test:lint` / `ci:basic-check`. It scopes to `src/**` and `packages/ui/**`.
 
 ### 8.1 Enforced
 

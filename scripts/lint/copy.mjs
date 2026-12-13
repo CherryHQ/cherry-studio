@@ -73,3 +73,33 @@ export default {
     }
   }
 }
+
+const structuredCloneMessage =
+  'Avoid synchronous deep copies. Prefer explicit construction or structural sharing; exceptions need a call-site lint suppression with a reason.'
+export const structuredCloneGlobal = { name: 'structuredClone', message: structuredCloneMessage }
+export const structuredCloneProperties = ['globalThis', 'window', 'self', 'global'].map((object) => ({
+  object,
+  property: 'structuredClone',
+  message: structuredCloneMessage
+}))
+
+export const overrides = [
+  {
+    files: [
+      '**/*.test.*',
+      '**/*.spec.*',
+      '**/__tests__/**',
+      '**/tests/**',
+      'packages/provider-registry/compat/*-validator.mjs'
+    ],
+    rules: {
+      'copy/no-json-roundtrip': 'off'
+    }
+  }
+]
+
+export const ruleSettings = {
+  'copy/no-json-roundtrip': 'error',
+  'no-restricted-globals': ['error', structuredCloneGlobal],
+  'no-restricted-properties': ['error', ...structuredCloneProperties]
+}

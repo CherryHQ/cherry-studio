@@ -14,8 +14,8 @@ describe('useTemporaryTopic', () => {
     MockDataApiUtils.resetMocks()
     vi.clearAllMocks()
     vi.mocked(ipcApi.request).mockImplementation(async (route: string) => {
-      if (route === 'ai.temporary_topic.create') return { id: 'temp-topic-1' } as never
-      if (route === 'ai.temporary_topic.persist') return undefined as never
+      if (route === 'ai.temporary_topic.create') return { id: 'temp-topic-1' }
+      if (route === 'ai.temporary_topic.persist') return undefined
       throw new Error(`Unexpected request ${route}`)
     })
   })

@@ -1,0 +1,233 @@
+import type { ToolCall as CursorToolCall, ToolType as CursorToolType } from '@cursor/sdk'
+
+import {
+  type CanonicalToolCall,
+  type GenericToolCall,
+  nonEmptyString,
+  type ToolCallStatus,
+  type ToolTodoItem
+} from '@cherrystudio/agent-runtime/tools'
+
+export type { CursorToolCall, CursorToolType }
+
+function extractCursorToolResult(result: CursorToolCall['result']): { status?: ToolCallStatus; output?: unknown } {
+  if (!result) return {}
+  if (result.status === 'error') {
+    return { status: 'failed', output: result.error }
+  }
+  const value = result.value
+  const isError = typeof value === 'object' && value !== null && 'isError' in value && value.isError === true
+  return { status: isError ? 'failed' : 'completed', output: value }
+}
+
+function mapCursorTodos(todos: Extract<CursorToolCall, { type: 'updateTodos' }>['args']['todos']): ToolTodoItem[] {
+  return todos.map((item) => ({
+    content: item.content,
+    status: item.status === 'inProgress' ? 'in_progress' : item.status === 'completed' ? 'completed' : 'pending'
+  }))
+}
+
+function genericFallback(
+  name: string,
+  title: string,
+  category: GenericToolCall['category'],
+  args: unknown,
+  status: ToolCallStatus | undefined,
+  output: unknown,
+  extra?: Partial<Pick<GenericToolCall, 'locations' | 'writtenPaths' | 'blocks'>>
+): GenericToolCall {
+  return {
+    kind: 'generic',
+    name,
+    title,
+    category,
+    ...(status && { status }),
+    ...(extra?.locations && { locations: extra.locations }),
+    ...(extra?.writtenPaths && { writtenPaths: extra.writtenPaths }),
+    ...(extra?.blocks && { blocks: extra.blocks }),
+    ...(args !== undefined && { args }),
+    ...(output !== undefined && { output })
+  }
+}
+
+export function projectCursorToolCall(toolCall: CursorToolCall): CanonicalToolCall {
+  const { status, output } = extractCursorToolResult(toolCall.result)
+  const rawName = toolCall.type.charAt(0).toUpperCase() + toolCall.type.slice(1)
+
+  switch (toolCall.type) {
+    case 'read':
+      return {
+        kind: 'read',
+        rawName,
+        ...(status && { status }),
+        ...(nonEmptyString(toolCall.args.path) && { filePath: nonEmptyString(toolCall.args.path) }),
+        ...(output !== undefined && { output })
+      }
+    case 'write':
+      return {
+        kind: 'write',
+        rawName,
+        ...(status && { status }),
+        ...(nonEmptyString(toolCall.args.path) && { filePath: nonEmptyString(toolCall.args.path) }),
+        content: toolCall.args.fileText,
+        ...(output !== undefined && { output })
+      }
+    case 'edit': {
+      const filePath = nonEmptyString(toolCall.args.path)
+      const diffString = toolCall.result?.status === 'success' ? toolCall.result.value.diffString : undefined
+      return {
+        kind: 'edit',
+        rawName,
+        ...(status && { status }),
+        ...(filePath && { filePath }),
+        ...(diffString !== undefined && { hunks: [{ newString: diffString }] }),
+        ...(output !== undefined && { output })
+      }
+    }
+    case 'delete': {
+      const filePath = nonEmptyString(toolCall.args.path)
+      return genericFallback(
+        rawName,
+        filePath ?? 'Delete file',
+        'file',
+        toolCall.args,
+        status,
+        output,
+        filePath ? { locations: [{ path: filePath }] } : undefined
+      )
+    }
+    case 'shell':
+      return {
+        kind: 'shell',
+        rawName,
+        ...(status && { status }),
+        command: toolCall.args.command,
+        ...(nonEmptyString(toolCall.args.workingDirectory) && { cwd: nonEmptyString(toolCall.args.workingDirectory) }),
+        ...(toolCall.args.timeout !== undefined && { timeout: toolCall.args.timeout }),
+        ...(output !== undefined && { output })
+      }
+    case 'grep':
+      return {
+        kind: 'grep',
+        rawName,
+        ...(status && { status }),
+        pattern: toolCall.args.pattern,
+        ...(nonEmptyString(toolCall.args.path) && { path: nonEmptyString(toolCall.args.path) }),
+        ...(nonEmptyString(toolCall.args.glob) && { glob: nonEmptyString(toolCall.args.glob) }),
+        ...(nonEmptyString(toolCall.args.outputMode) && { outputMode: nonEmptyString(toolCall.args.outputMode) }),
+        ...(nonEmptyString(toolCall.args.type) && { type: nonEmptyString(toolCall.args.type) }),
+        ...(toolCall.args.headLimit !== undefined && { headLimit: toolCall.args.headLimit }),
+        ...(toolCall.args.multiline !== undefined && { multiline: toolCall.args.multiline }),
+        ...(output !== undefined && { output })
+      }
+    case 'glob':
+      return {
+        kind: 'glob',
+        rawName,
+        ...(status && { status }),
+        pattern: toolCall.args.globPattern,
+        ...(nonEmptyString(toolCall.args.targetDirectory) && { path: nonEmptyString(toolCall.args.targetDirectory) }),
+        ...(output !== undefined && { output })
+      }
+    case 'ls': {
+      const targetPath = nonEmptyString(toolCall.args.path)
+      return genericFallback(
+        rawName,
+        targetPath ?? 'List directory',
+        'search',
+        toolCall.args,
+        status,
+        output,
+        targetPath ? { locations: [{ path: targetPath }] } : undefined
+      )
+    }
+    case 'readLints': {
+      const locations = toolCall.args.paths.filter(Boolean).map((path) => ({ path }))
+      return genericFallback(
+        rawName,
+        locations.length === 1 ? locations[0].path : `Read lints (${locations.length})`,
+        'search',
+        toolCall.args,
+        status,
+        output,
+        locations.length > 0 ? { locations } : undefined
+      )
+    }
+    case 'semSearch':
+      return genericFallback(
+        rawName,
+        nonEmptyString(toolCall.args.query) ?? 'Semantic Search',
+        'search',
+        toolCall.args,
+        status,
+        output
+      )
+    case 'mcp': {
+      const { providerIdentifier, toolName, args } = toolCall.args
+      const name = providerIdentifier && toolName ? `${providerIdentifier}:${toolName}` : (toolName ?? 'MCP')
+      const title = providerIdentifier && toolName ? `${providerIdentifier} · ${toolName}` : (toolName ?? 'MCP')
+      return genericFallback(name, title, 'other', args ?? {}, status, output)
+    }
+    case 'generateImage': {
+      const targetPath = nonEmptyString(toolCall.args.filePath)
+      return genericFallback(
+        rawName,
+        nonEmptyString(toolCall.args.description) ?? targetPath ?? 'Generate Image',
+        'other',
+        toolCall.args,
+        status,
+        output,
+        targetPath ? { locations: [{ path: targetPath }], writtenPaths: [targetPath] } : undefined
+      )
+    }
+    case 'recordScreen':
+      return genericFallback(rawName, `Record screen (${toolCall.args.mode})`, 'other', toolCall.args, status, output)
+    case 'computerUse':
+      return genericFallback(
+        rawName,
+        nonEmptyString(toolCall.args.description) ?? 'Computer Use',
+        'other',
+        toolCall.args,
+        status,
+        output
+      )
+    case 'createPlan':
+      return {
+        kind: 'exit_plan_mode',
+        rawName,
+        ...(status && { status }),
+        plan: toolCall.args.plan,
+        ...(output !== undefined && { output })
+      }
+    case 'updateTodos':
+      return {
+        kind: 'todo_write',
+        rawName,
+        ...(status && { status }),
+        todos: mapCursorTodos(toolCall.args.todos),
+        ...(output !== undefined && { output })
+      }
+    case 'task': {
+      const sessionId =
+        nonEmptyString(toolCall.args.agentId) ??
+        (toolCall.result?.status === 'success' ? nonEmptyString(toolCall.result.value.agentId) : undefined)
+      return {
+        kind: 'subagent',
+        rawName,
+        ...(status && { status }),
+        description: toolCall.args.description,
+        prompt: toolCall.args.prompt,
+        ...(nonEmptyString(toolCall.args.subagentType?.name ?? toolCall.args.subagentType?.kind) && {
+          subagentType: nonEmptyString(toolCall.args.subagentType?.name ?? toolCall.args.subagentType?.kind)
+        }),
+        ...(nonEmptyString(toolCall.args.model) && { model: nonEmptyString(toolCall.args.model) }),
+        ...(sessionId && { sessionId }),
+        ...(output !== undefined && { output })
+      }
+    }
+    default: {
+      const _exhaustive: never = toolCall
+      return _exhaustive
+    }
+  }
+}

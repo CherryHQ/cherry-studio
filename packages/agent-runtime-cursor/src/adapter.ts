@@ -8,7 +8,8 @@ import {
   type SDKAgent,
   type SDKModel,
   type SDKUserMessage,
-  type SendOptions
+  type SendOptions,
+  type ToolCall
 } from '@cursor/sdk'
 
 import type {
@@ -164,8 +165,8 @@ export function sendCursorTurn(
   host: {
     modelCallCompleted(modelCallId: string, inputTokens: number): void
     append(kind: 'text' | 'reasoning', text: string): void
-    toolStarted(id: string, name: string, args: Record<string, unknown>): void
-    toolCompleted(id: string, output: unknown, failed: boolean): void
+    toolStarted(id: string, name: string, args: Record<string, unknown>, toolCall: ToolCall): void
+    toolCompleted(id: string, output: unknown, failed: boolean, toolCall: ToolCall): void
     compactionStarted?(): void
     compactionFinished?(result: { failed: boolean; fallback: boolean; summary?: string }): void
   },
@@ -202,16 +203,17 @@ export function sendCursorTurn(
     if (tool.type === 'mcp') {
       const { providerIdentifier, toolName, args } = tool.args
       const name = providerIdentifier && toolName ? `mcp__${providerIdentifier}__${toolName}` : (toolName ?? 'MCP')
-      host.toolStarted(update.callId, name, args ?? {})
+      host.toolStarted(update.callId, name, args ?? {}, tool)
     } else {
-      host.toolStarted(update.callId, tool.type.charAt(0).toUpperCase() + tool.type.slice(1), tool.args)
+      host.toolStarted(update.callId, tool.type.charAt(0).toUpperCase() + tool.type.slice(1), tool.args, tool)
     }
     if (update.type === 'tool-call-completed' && tool.result) {
       const result = tool.result
       host.toolCompleted(
         update.callId,
         result.status === 'success' ? result.value : result.error,
-        result.status === 'error' || ('isError' in result.value && result.value.isError === true)
+        result.status === 'error' || ('isError' in result.value && result.value.isError === true),
+        tool
       )
     }
   }

@@ -272,11 +272,19 @@ export class ClaudeOwner {
               }
               this.exit = new Promise<void>((resolve) => {
                 const finish = () => {
+                  child.off('exit', finish)
+                  child.off('error', onError)
                   this.exited = true
                   resolve()
                 }
+                const onError = () => {
+                  if (!('pid' in child) || child.pid === undefined) finish()
+                }
                 if (child.exitCode !== null || child.signalCode) finish()
-                else child.once('exit', finish)
+                else {
+                  child.once('exit', finish)
+                  child.once('error', onError)
+                }
               })
               return child
             }
@@ -962,14 +970,18 @@ export class ClaudeOwner {
     if (this.sdk) {
       let timeout: ReturnType<typeof setTimeout> | undefined
       await Promise.race([
-        Promise.all([this.pump, this.exit]),
+        (async () => {
+          await this.pump
+          await this.exit
+        })(),
         new Promise<void>((resolve) => {
           // SDK 0.3.311 escalates after 2s + 5s; allow exit delivery and source drain afterward.
           timeout = setTimeout(resolve, 10_000)
         })
       ])
       clearTimeout(timeout)
-      if (!this.exited) return { status: 'unknown', error: runtimeError('shutdown', 'process-exit-unconfirmed') }
+      if (this.exit && !this.exited)
+        return { status: 'unknown', error: runtimeError('shutdown', 'process-exit-unconfirmed') }
       if (!this.drained) return { status: 'unknown', error: runtimeError('shutdown', 'source-drain-unconfirmed') }
       for (const sessionId of new Set([...this.projections.keys()].map((id) => id.split('/')[0]))) {
         try {

@@ -20,6 +20,8 @@ Pi 和 Durable 共用的网关 binding 在原生序列化前清除原生请求�
 
 binding 直接注册原生模型元数据，独立的 model-injection 构建器被移除。对上游 store 和 developer role 的兼容性推断不再配置本地回环客户端。协议路由、图片能力、上下文和输出限制，以及 CherryIN 空签名回放仍然保留。原生成本仍显式设为零，因为扩展注册不会应用配置文件加载器的默认值；Cherry 仍是计费所有者。
 
+Pi Durable 用零登记未知的模型输出上限。模型上限未知且调用没有指定额度时，Pi 在构造 Chat Completions、Responses 和 Gemini 请求时省略这一字段。Anthropic Messages 协议要求请求携带上限，因此仅在请求时应用回退值。压缩摘要和验证调用各自分配预算，并在模型上限已知时受其约束。上下文窗口和压缩阈值沿用现有策略。
+
 Pi 在协调连接时比较规范化后的原始推理选择。Gateway 的 Fast 处理只由提供商请求构建器应用一次。符合条件的 HTTP Fast 请求会清除选定 SDK 命名空间中冲突的档位选项，并通过现有请求体透传路径发送提供商声明的 `service_tier`，避免兼容 adapter 的命名空间差异和 OpenAI 模型名称白名单静默丢弃选择。关闭 Fast 时保留普通服务档位与自定义参数的优先级；原生 CLI Fast 仍由 SDK 持有。公开网关客户端保留协议定义的请求参数；外部请求头不能提供经过内部鉴权的选择。
 
 ## 备选方案
@@ -33,9 +35,11 @@ Pi 在协调连接时比较规范化后的原始推理选择。Gateway 的 Fast 
 
 桌面原生请求中的推理字段属于传输所需的协议内容。最终提供商请求承载产品选择。预热连接仍然冻结其选择；本修复不增加会话配置存储或实时修改机制。
 
-可选响应元数据、格式错误的工具调用、流截断和错误重试分类仍属于独立的兼容性工作。没有升级依赖或新增依赖补丁。
+可选响应元数据、格式错误的工具调用、流截断和错误重试分类仍属于独立的兼容性工作。输出预算修复在共用的请求选项构造代码中扩展了现有 Pi AI 补丁。
 
 ## 验证
+
+- Regression — `src/main/ai/runtime/piDurable/gatewayModelBinding.test.ts`：上限未知时省略协议的可选字段，显式上限在序列化后保留。Anthropic 仍发送协议要求的上限。Pi Durable 原生测试覆盖模型上限已知和未知时的独立压缩摘要预算。
 
 - Regression — `src/main/ai/runtime/claudeCode/__tests__/agentSessionWarmup.test.ts`：捕获的选择覆盖继承请求头，装配后 CLI Fast 变化会要求重建，捕获的请求在后续模型删除时仍可完成准备并由协调识别失效，模型槽位保留各自的回退身份，CLI 订阅保留原生 thinking 且不携带内部请求头。
 - Regression — `src/main/ai/runtime/pi/gatewayModelBinding.test.ts`：安装的原生 SDK 在原生推理冲突时仍保留 256 token 的调用上限，使用内部凭证路由受支持协议，保留原生模型容量和图片能力，并保留 Google 与 CherryIN 回放内容。

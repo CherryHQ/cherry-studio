@@ -136,7 +136,11 @@ export const FileGrid = memo(function FileGrid({
                         </span>
                       )}
                       {file.isMissing && (
-                        <span className="absolute bottom-1.5 left-1.5 rounded bg-background/80 px-1.5 py-px text-[10px] text-destructive backdrop-blur-sm">
+                        <span
+                          className="absolute bottom-1.5 left-1.5 rounded bg-background/80 px-1.5 py-px text-[10px] text-destructive backdrop-blur-sm"
+                          title={
+                            file.origin === 'internal' ? t('file_preview.unavailable.internal_description') : undefined
+                          }>
                           {t('files.missing')}
                         </span>
                       )}

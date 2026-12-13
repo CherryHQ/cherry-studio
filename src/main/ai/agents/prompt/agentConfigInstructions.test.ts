@@ -18,7 +18,7 @@ function configInstructions(
 
 describe('Agent configuration instructions', () => {
   it('sends a user-created Agent to its own create and settings tools, in the runtime call form', () => {
-    const prompt = configInstructions({ type: 'pi', configuration: {} })
+    const prompt = configInstructions({ type: 'pi-durable', configuration: {} })
 
     expect(prompt).toContain('<cherry-tools/agent_create>')
     expect(prompt).toContain('<cherry-tools/assistant_create>')
@@ -43,7 +43,7 @@ describe('Agent configuration instructions', () => {
       'assistant/update_agent'
     ]
   ])('spells out the real argument names for %s', (_name, configuration, createAgent, createAssistant, update) => {
-    const prompt = configInstructions({ type: 'pi', configuration }) ?? ''
+    const prompt = configInstructions({ type: 'pi-durable', configuration }) ?? ''
     const argsOf = (tool: string) =>
       prompt.match(new RegExp(`<${tool}>[^\`]*\`\\{ ([^}]*) \\}\``))?.[1].split(', ') ?? []
 
@@ -89,7 +89,7 @@ describe('Agent configuration instructions', () => {
 
   // Catches cron attached to every non-create request, which can persist a job for work meant to run now.
   it('asks for cron only for a scheduled or recurring request', () => {
-    const prompt = configInstructions({ type: 'pi', configuration: {} }) ?? ''
+    const prompt = configInstructions({ type: 'pi-durable', configuration: {} }) ?? ''
     const sentences = prompt.split(/(?<=\.)\s+/)
 
     expect(sentences.find((sentence) => sentence.includes('<cherry-tools/cron>'))).toMatch(

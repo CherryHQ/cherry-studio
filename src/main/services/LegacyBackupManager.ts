@@ -35,7 +35,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { logFailure } from '@main/core/logger/logFailure'
 import { WindowType } from '@main/core/window/types'
-import { readAppliedChain } from '@main/data/db/restore/appliedChain'
+import { isMigrationChainPrefix, readAppliedChain } from '@main/data/db/restore/appliedChain'
 import { checkpointTruncateAssert } from '@main/data/db/restore/checkpoint'
 import { hashDbFile } from '@main/data/db/restore/hashDbFile'
 import { readRestoreJournal, type RestoreJournal, writeRestoreJournal } from '@main/data/db/restore/restoreJournal'
@@ -1138,12 +1138,7 @@ class BackupManager {
       )
       return true
     }
-    if (chain.length > bundled.length) {
-      return false
-    }
-    return chain.every(
-      (item, index) => item.folderMillis === bundled[index].folderMillis && item.hash === bundled[index].hash
-    )
+    return isMigrationChainPrefix(chain, bundled)
   }
 
   private async createJournalResource(input: {

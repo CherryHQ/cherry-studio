@@ -67,7 +67,7 @@ A single `.ts` file is the default; promote a topic to a subdirectory only when 
 The charters imply a direction; dependencies flow toward the business-agnostic foundation:
 
 - **Foundation** — `core/` and `utils/` carry no business knowledge; nothing business sits below them.
-- **Data layer** — `data/` is the storage layer above the foundation.
+- **Data layer** — `data/` is the storage layer above the foundation. It must not import `ai/`. The `import-boundaries` lint zone enforces this outside tests; §7 tracks the one remaining exception.
 - **Business** — `ai/`, `features/`, and `services/` are the business tier; they depend **down** on `data/`, `core/`, and `utils/`.
 - **`ai/` is foundational within the business tier**: `features/` and `services/` may depend on it; it must not import a feature.
 - **Feature domains are mutually isolated**: a `features/<domain>/` must not import a **sibling** feature — share through `services/`, `ai/`, `data/`, or `@shared`.
@@ -76,7 +76,7 @@ The charters imply a direction; dependencies flow toward the business-agnostic f
 
 Two dependencies cut across **every** directory and are **not** layering edges — they are ambient infrastructure access: `@logger` (logging) and `@application` (the DI container / service locator). A raw import scan shows almost everything "depending on `core`" only because of these two; the rules above concern direct module imports between domains.
 
-There is no automated enforcement of the **internal** direction edges above yet (unlike the `import/no-restricted-paths` zones proposed for the renderer in [Renderer Architecture §5](./renderer.md)); direction is held by convention and review. The **external** main↔renderer boundary (no renderer imports) *is* enforced — see the rule above.
+Apart from the `data/` → `ai/` zone in the data-layer rule above (exception tracked in §7), the **internal** direction edges above have no automated enforcement yet (unlike the `import/no-restricted-paths` zones proposed for the renderer in [Renderer Architecture §5](./renderer.md)); direction is held by convention and review. The **external** main↔renderer boundary (no renderer imports) *is* enforced — see the rule above.
 
 ## 4. Closed Top-Level Governance
 
@@ -120,11 +120,12 @@ Per-subsystem depth lives in dedicated docs; this page owns only the directory l
 
 ## 7. Current Deviations (target vs current)
 
-This page describes the **target**. Where current code does not yet match it, the gap is tracked below — **this pass changes no code**. Only structural deviations are listed (the closed top-level set §4, bucket barrels §2.1, placement §2); a per-file naming-suffix audit (§5.2) is out of scope here.
+This page describes the **target**. Where current code does not yet match it, the gap is tracked below — **this pass changes no code**. Only structural deviations are listed (the closed top-level set §4, bucket barrels §2.1, placement §2, dependency direction §3); a per-file naming-suffix audit (§5.2) is out of scope here.
 
 | Area | Current | Target |
 |---|---|---|
 | legacy `ipc.ts` | v1 IPC registration at the process root, coexisting with IpcApi | domains migrate into `ipc/` (IpcApi) incrementally until `ipc.ts` is retired (§1) |
+| `data/` → `ai/` | The DataApi handler `data/api/handlers/agentSessionMessages.ts` imports `readHistoryActions` from `ai/agentSession/fork`. Fork and edit eligibility depends on each runtime driver's checkpoint validator. Lint allows only the `fork` barrel and only its `readHistoryActions` export | `data/` imports nothing from `ai/`. The handler returns stored rows, and `ai/` serves `historyActions` through its own read (§3) |
 
 By-design edges are **not** deviations and are deliberately omitted: `@logger` / `@application` ambient access from any tier (§3).
 

@@ -7,7 +7,6 @@ import {
 } from '@cherrystudio/agent-runtime/cli'
 import { reasoningEffortLabel } from '@renderer/utils/reasoning'
 import {
-  ACP_LAUNCH_BYPASS_VALUE,
   getLocalAgentPreset,
   getLocalPermissionChoice,
   type LocalAgentConfigChoice,
@@ -79,7 +78,7 @@ export function resolveUnifiedLocalPermissionModes(mode?: LocalAgentSelection, t
         {
           canonicalMode,
           value,
-          ...(mode.nativePermissionNames && canonicalMode !== 'plan' && value !== ACP_LAUNCH_BYPASS_VALUE
+          ...(mode.nativePermissionNames && canonicalMode !== 'plan' && !choice.usesCanonicalLabel
             ? { name, description }
             : {}),
           ...(t && descriptionKey && { description: t(descriptionKey) })

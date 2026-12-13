@@ -28,7 +28,7 @@ describe('getAgentBuiltinTools', () => {
     platform.current = 'darwin'
   })
 
-  it.each(['claude-code', 'pi', 'pi-durable'] as const)(
+  it.each(['claude-code', 'pi-durable'] as const)(
     'adds only the two knowledge switches when %s is bound',
     (runtime) => {
       const unbound = getAgentBuiltinTools(runtime, false)
@@ -41,18 +41,16 @@ describe('getAgentBuiltinTools', () => {
     }
   )
 
-  it.each([
-    ['pi', ['read', 'bash', 'edit', 'write', 'vcc_recall', 'tool_search', 'codemode'], 9],
-    ['pi-durable', ['read', 'bash', 'edit', 'write', 'tool_search', 'codemode'], 8]
-  ] as const)('preserves native %s rows and their order on macOS', (runtime, nativeIds, boundTotal) => {
-    expect(getAgentBuiltinTools(runtime, false).map((tool) => tool.id)).toEqual(nativeIds)
-    expect(getAgentBuiltinTools(runtime, true)).toHaveLength(boundTotal)
-  })
+  it.each([['pi-durable', ['read', 'bash', 'edit', 'write', 'tool_search', 'codemode'], 8]] as const)(
+    'preserves native %s rows and their order on macOS',
+    (runtime, nativeIds, boundTotal) => {
+      expect(getAgentBuiltinTools(runtime, false).map((tool) => tool.id)).toEqual(nativeIds)
+      expect(getAgentBuiltinTools(runtime, true)).toHaveLength(boundTotal)
+    }
+  )
 
   it.each(['darwin', 'linux', 'win32'])('platform-gates Pi PowerShell on %s', (os) => {
     platform.current = os
-    for (const runtime of ['pi', 'pi-durable'] as const) {
-      expect(getAgentBuiltinTools(runtime, true).some((tool) => tool.id === 'powershell')).toBe(os === 'win32')
-    }
+    expect(getAgentBuiltinTools('pi-durable', true).some((tool) => tool.id === 'powershell')).toBe(os === 'win32')
   })
 })

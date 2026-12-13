@@ -79,7 +79,7 @@ test('replayed session_create names the target Agent and preserves same-Agent co
     const parentCreated = await page.evaluate(
       ({ name, model }) =>
         window.api.ipcApi.request('ai.agent.create', {
-          type: 'pi',
+          type: 'pi-durable',
           name,
           model,
           instructions: 'Answer briefly without using tools.'
@@ -92,7 +92,7 @@ test('replayed session_create names the target Agent and preserves same-Agent co
     const targetCreated = await page.evaluate(
       ({ name, model }) =>
         window.api.ipcApi.request('ai.agent.create', {
-          type: 'pi',
+          type: 'pi-durable',
           name,
           model,
           instructions: 'Answer briefly without using tools.'

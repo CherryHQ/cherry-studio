@@ -190,7 +190,28 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         })
         if (required && required !== fallback.replayRouteId) return
         const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback))
-        return { model, options: fallback.options }
+        const initialOptions = context.attempts[0].options
+        // ai-retry inherits unset options from the initial call.
+        const inheritedKeys = Object.keys(fallback.options ?? {}).filter(
+          (key) => fallback.options?.[key as keyof FallbackCallOptions] === undefined
+        ) as (keyof FallbackCallOptions & keyof LanguageModelV3CallOptions)[]
+        const isolatedModel = inheritedKeys.length
+          ? wrapLanguageModel({
+              model,
+              middleware: {
+                specificationVersion: 'v3',
+                transformParams: async ({ params: retryParams }) => ({
+                  ...retryParams,
+                  ...Object.fromEntries(
+                    inheritedKeys
+                      .filter((key) => Object.is(retryParams[key], initialOptions[key]))
+                      .map((key) => [key, undefined])
+                  )
+                })
+              }
+            })
+          : model
+        return { model: isolatedModel, options: fallback.options }
       })
     : []
 

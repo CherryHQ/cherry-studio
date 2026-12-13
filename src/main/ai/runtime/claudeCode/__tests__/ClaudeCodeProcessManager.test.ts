@@ -270,6 +270,8 @@ describe('ClaudeCodeProcessManager', () => {
     child.stderr.write(`discarded-${'x'.repeat(2200)}\nAuthentication failed: api_key=sk-ant-private`)
     child.emitExit(1)
     expect(onExit).not.toHaveBeenCalled()
+    expect(diagnostics.exitCode).toBe(1)
+    expect(diagnostics.terminalReason).toBeUndefined()
 
     child.stderr.end()
     await vi.waitFor(() => expect(onExit).toHaveBeenCalledExactlyOnceWith(1, null))
@@ -320,11 +322,16 @@ describe('ClaudeCodeProcessManager', () => {
   it('leaves a clean exit unlogged', async () => {
     const child = createFakeChild()
     const manager = new TestProcessManager(vi.fn(() => child.process))
+    const diagnostics = createClaudeCodeProcessDiagnostics()
     const onExit = vi.fn()
-    manager.spawn(spawnOptions).once('exit', onExit)
+    manager.spawn(spawnOptions, diagnostics).once('exit', onExit)
+
+    child.emitExit(0)
+    expect(onExit).not.toHaveBeenCalled()
+    expect(diagnostics.exitCode).toBe(0)
+    expect(diagnostics.terminalReason).toBeUndefined()
 
     child.stderr.end()
-    child.emitExit(0)
     await vi.waitFor(() => expect(onExit).toHaveBeenCalled())
 
     expect(mockMainLoggerService.warn).not.toHaveBeenCalledWith('Claude Code process failed', expect.anything())

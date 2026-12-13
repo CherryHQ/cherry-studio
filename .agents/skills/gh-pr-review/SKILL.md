@@ -18,12 +18,14 @@ that limitation disclosed. PR targets add worktree setup and GitHub submission
 (`references/pr-review.md`) around the same engine-selection contract.
 
 Cherry Studio-specific review rules live in
-`references/cherry-review-guidance.md`. Target review flows must load that file
-for code, mixed, architecture-doc, and project-skill reviews so reviewers can
-apply DataApi, service-boundary, renderer hook, React, UI, and type-contract
-checks without relying on memory. That reference also defines which internal
-docs, internal skills, external skills, and official websites to consult for
-each changed area; load only the relevant subset.
+`references/cherry-review-guidance.md`, and operational first-principles review
+tests live in `references/engineering-principles.md`. Target review flows must
+load both for code, mixed, architecture-doc, and project-skill reviews so
+reviewers can apply DataApi, service-boundary, renderer hook, React, UI,
+type-contract, root-cause, and test-behavior checks without relying on memory.
+`references/cherry-review-guidance.md` also defines which internal docs,
+internal skills, external skills, and official websites to consult for each
+changed area; load only the relevant subset.
 
 All user-facing text matches the user's language.
 
@@ -35,8 +37,11 @@ preview. A leaf flow may request input only when it explicitly declares one of
 these categories:
 
 - **Product decision** — in an interactive session, the Product Demand gate may
-  ask the current user for a decision the review cannot derive. In an automated
-  session, record the impact and open decision without deciding for the user.
+  ask the current user only about a genuine unresolved product trade-off that
+  cannot be settled by `references/engineering-principles.md` (§ Experience First)
+  or an existing recorded project decision. In an automated session, record any
+  such trade-off concisely in the local report to the caller without injecting
+  third-party role-play boilerplate into public GitHub reviews.
 - **Safety or environment blocker** — continuing would require destructive
   action, new authority, or missing external configuration. Declared examples
   are a dirty/mismatched review worktree, a missing canonical remote, cleanup
@@ -64,10 +69,10 @@ leaf flow may not widen, narrow, or re-reference a stage.
 
 | # | Stage | Applies to | Reference |
 |---|-------|-----------|-----------|
-| 1 | **Product Demand** (gate) | any change whose semantics affect the product | below |
+| 1 | **Product Demand** (gate) | any change whose semantics affect the product | below, `references/engineering-principles.md` (§ Experience First) |
 | 2 | **Consumer** | any change that adds or expands shared surface | `references/consumer-review.md` |
-| 3 | **Architecture-First** | code, mixed, Cherry architecture docs, project skills | `references/cherry-review-guidance.md` |
-| 4 | **Implementation** | code, mixed | `references/code-checklist.md` (A/B) |
+| 3 | **Architecture-First** | code, mixed, Cherry architecture docs, project skills | `references/cherry-review-guidance.md`, `references/engineering-principles.md` |
+| 4 | **Implementation** | code, mixed | `references/code-checklist.md` (A/B), `references/engineering-principles.md` |
 | 4 | **Implementation** | docs | `references/doc-checklist.md` (A/B) |
 | 5 | **Style / conventions** | code, mixed | `references/code-checklist.md` (C) |
 | 5 | **Style / conventions** | docs | `references/doc-checklist.md` (C) |
@@ -86,40 +91,41 @@ refactors and non-user-facing fixes often have no product impact, while
 user-facing fixes, docs, tests, or tooling can record, lock, or alter product
 behavior.
 
-When there is product impact, determine whether the direction is already
-established in the current review context. Treat it as established only when
-the current user explicitly decided it or an authoritative project artifact
-explicitly records the accepted behavior and its approval by the responsible
-project authority, such as a specification, an ADR, or an issue containing a
-maintainer decision that settles the expected behavior. Do not infer acceptance
-from issue state, labels, milestone, assignment, or a link from the PR. A change
-label, PR body, implementation, or test demonstrates author intent or current
-behavior but does not establish product approval on its own.
+Evaluate user-facing semantics against **`references/engineering-principles.md`
+(§ Experience First)** as the default product standard—every feature, control,
+and option must be justified, tighten the core loop, and get interaction, error,
+empty, and loading states right—alongside any explicitly recorded project
+decision (a Spec, ADR, or maintainer decision on an issue) when one exists.
+Obvious UX and bug-fix details (e.g., hiding an empty state while loading,
+wrapping truncated toast titles, improving error clarity) are settled directly
+by `Experience First` and do **not** require separate product sign-off. A PR
+body, label, implementation, or test alone demonstrates author intent, not a
+binding precedent when it conflicts with a recorded decision or `Experience First`.
 
 Classify the gate into exactly one state:
 
 - **No product impact**: skip this stage entirely in both interactive and
   automated runs; say nothing about the skipped gate.
-- **Established direction**: compare the change with the recorded decision. If
-  it aligns, continue without asking for another product decision. If it
-  conflicts, report the product-direction mismatch and **stop the whole review
-  immediately** — do not run Consumer, Architecture, Implementation, or Style
-  stages, and do not report code findings. Applying an existing decision is
-  not making a new one.
-- **Open product decision**:
-  - **Interactive session (default)**: summarize the change's effect on
-    product functionality and semantics, and ask the current user for the
-    unresolved product decision. Do not infer automation from PR authorship,
-    review ownership, or whether the user authored the change. If the user
-    rejects the direction, stop the whole review as above; if the user
-    approves it, continue with the remaining stages.
-  - **Automated session (explicit only)**: use this mode only when the
-    invocation prompt or workflow context explicitly identifies a headless,
-    CI, batch, or other automated run. Make no product decision on the user's
-    behalf. Run the remaining stages, and in the final report summarize the
-    product impact, the direction the change takes, and the points needing
-    human confirmation. Never phrase this as product approval having been
-    obtained.
+- **Aligned (or clear under Experience First)**: aligns with any recorded
+  decision and satisfies `Experience First` with no genuine product trade-off →
+  continue without asking or adding confirmation notes.
+- **Direction conflict or genuine unresolved trade-off**:
+  - If it conflicts with an existing recorded decision, report the mismatch and
+    **stop the whole review immediately** — do not run Consumer, Architecture,
+    Implementation, or Style stages, and do not report code findings.
+  - If it violates `Experience First` (e.g., unjustified knob/toggle bloat,
+    offloading internal hazards onto the UI), report it as a concrete finding
+    and continue/reject at the appropriate altitude.
+  - Only when a genuine, non-obvious product trade-off remains:
+    - **Interactive session (default)**: summarize the trade-off and ask the
+      current user directly. If the user rejects the direction, stop the review;
+      if the user approves it, continue.
+    - **Automated session (explicit only)**: run the remaining stages and
+      summarize the trade-off concisely in the local report for the caller,
+      never phrased as already approved. **Never** inject third-party role-play
+      boilerplate ("awaiting product owner confirmation" / "请由产品负责人确认")
+      into public GitHub review bodies—address the PR author directly only when
+      asking them a concrete question.
 
 ## Authority model
 
@@ -145,25 +151,13 @@ is prompt-free only after it has been granted:
 ## Validation after applied fixes
 
 Never run local lint, test, or format during a review that edited nothing.
-When fixes were applied, select the validation matching the changed surface,
-following `AGENTS.md` § Operational Rules ("Check what you changed, not the
-whole repo"), and report the results:
+For applied fixes, follow [Local validation](../../../AGENTS.md#local-validation)
+for scoped lint, formatting, tests, and docs checks. Report the commands and results.
 
-- Docs/markdown-only fixes — including this skill's own files — run
-  `pnpm docs:check`.
-- Use [verification](../verification/SKILL.md) for applied fixes and include the
-  evidence specified under `Verification` in the
-  [PR template](../../../.github/pull_request_template.md). Include the
-  applicable before/after comparisons in the fix report. If collection
-  is blocked, report the missing evidence and the blocker.
-- Code fixes run `pnpm lint` (which already ends with `pnpm format`, so never
-  invoke `format` again) plus the tests covering the change: a per-project
-  wrapper such as `pnpm test:main <file>` or `pnpm exec vitest run <file>`.
-  Never `pnpm test <path>` — that script chains several vitest invocations and
-  the path reaches only the last one.
-- Reserve the full `pnpm test` for a broad change whose affected tests cannot
-  be named, and use `pnpm test:lint` when the CI-equivalent lint gate matters
-  (`pnpm lint` tolerates oxlint warnings that CI denies).
+Use [verification](../verification/SKILL.md) and include the evidence specified
+under `Verification` in the [PR template](../../../.github/pull_request_template.md).
+Include applicable before/after comparisons in the fix report. If collection
+is blocked, report the missing evidence and the blocker.
 
 ## Route
 

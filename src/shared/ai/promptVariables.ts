@@ -1,3 +1,5 @@
+import dayjs from 'dayjs'
+
 export const VOLATILE_PROMPT_VARIABLES = ['{{time}}', '{{datetime}}'] as const
 
 const SUPPORTED_VARIABLES = [
@@ -57,16 +59,7 @@ export async function replacePromptVariables(
   }
 
   if (prompt.includes('{{datetime}}')) {
-    const datetime = now.toLocaleString(undefined, {
-      weekday: 'short',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-      second: 'numeric'
-    })
-    values.set('{{datetime}}', datetime)
+    values.set('{{datetime}}', dayjs(now).format('YYYY-MM-DDTHH:mm:ssZ'))
   }
 
   for (const [variable, source, fallback] of SOURCED_VARIABLES) {

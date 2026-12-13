@@ -118,7 +118,6 @@ describe('ApiGatewaySettings', () => {
     useApiGatewayMock.mockReturnValue({ ...gatewayState(), setApiGatewayConfig })
     render(<ApiGatewaySettings />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const field = screen.getByLabelText('apiGateway.fields.port.label')
     fireEvent.change(field, { target: { value } })
     fireEvent.blur(field)
@@ -133,7 +132,6 @@ describe('ApiGatewaySettings', () => {
     useApiGatewayMock.mockReturnValue({ ...gatewayState(), setApiGatewayConfig })
     render(<ApiGatewaySettings />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const field = screen.getByLabelText('apiGateway.fields.port.label')
     fireEvent.change(field, { target: { value: '' } })
     fireEvent.blur(field)
@@ -148,7 +146,6 @@ describe('ApiGatewaySettings', () => {
     useApiGatewayMock.mockReturnValue({ ...gatewayState(), setApiGatewayConfig })
     render(<ApiGatewaySettings />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'common.advanced_settings' }))
     const field = screen.getByLabelText('apiGateway.fields.port.label')
     fireEvent.change(field, { target: { value: '8080' } })
     fireEvent.blur(field)

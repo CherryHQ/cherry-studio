@@ -37,7 +37,7 @@ interface ObservationOwner {
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['WindowManager', 'PowerService'])
 export class FileObservationService extends BaseService {
-  private readonly watcherHost = new DirectoryWatcherHost()
+  private watcherHost = new DirectoryWatcherHost()
   private readonly allScopes = new Set<WatchScope>()
   private readonly scopes = new Map<string, SharedScope>()
   private readonly subscriptions = new Map<string, Subscription>()
@@ -45,6 +45,8 @@ export class FileObservationService extends BaseService {
   private stopped = false
 
   protected override onInit(): void {
+    this.stopped = false
+    this.watcherHost = new DirectoryWatcherHost()
     this.registerDisposable(
       application.get('WindowManager').onWindowDestroyed(({ id }) => {
         for (const [subscriptionId, subscription] of this.subscriptions) {

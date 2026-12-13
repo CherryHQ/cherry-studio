@@ -9,7 +9,7 @@ import { agentDurableStoreTable } from './agentDurableStore'
 import { agentProviderTable } from './agentProvider'
 import { agentSessionTable } from './agentSession'
 
-export type AgentSessionContextRuntimeKind = 'pi-durable' | 'claude-code' | 'local' | 'pi'
+export type AgentSessionContextRuntimeKind = 'pi-durable' | 'claude-code' | 'local'
 
 export interface AgentSessionContextRuntimeMeta {
   configDir: string
@@ -48,7 +48,7 @@ export const agentSessionContextTable = sqliteTable(
     sessionId: text()
       .notNull()
       .references(() => agentSessionTable.id, { onDelete: 'cascade' }),
-    runtimeKind: text({ enum: ['pi-durable', 'claude-code', 'local', 'pi'] }).notNull(),
+    runtimeKind: text({ enum: ['pi-durable', 'claude-code', 'local'] }).notNull(),
     status: text({ enum: ['pending', 'active', 'reclaimable'] })
       .notNull()
       .default('pending'),
@@ -77,10 +77,7 @@ export const agentSessionContextTable = sqliteTable(
     uniqueIndex('agent_session_context_kind_native_uniq')
       .on(t.sessionId, t.runtimeKind, t.nativeThreadId)
       .where(sql`${t.durableStoreId} IS NULL AND ${t.localProviderId} IS NULL`),
-    check(
-      'agent_session_context_runtime_kind_check',
-      sql`${t.runtimeKind} IN ('pi-durable', 'claude-code', 'local', 'pi')`
-    ),
+    check('agent_session_context_runtime_kind_check', sql`${t.runtimeKind} IN ('pi-durable', 'claude-code', 'local')`),
     check('agent_session_context_status_check', sql`${t.status} IN ('pending', 'active', 'reclaimable')`),
     check(
       'agent_session_context_active_identity_check',

@@ -1,5 +1,5 @@
-import type { BrowserWindow as BrowserWindowType, IpcMainInvokeEvent } from 'electron'
-import { BrowserWindow, Menu } from 'electron'
+import type { BrowserWindow } from 'electron'
+import { Menu } from 'electron'
 
 import { loggerService } from '@logger'
 import { type NativeMenuItem, toElectronMenuTemplate } from '@main/services/menu/adapters/nativeMenuAdapter'
@@ -21,7 +21,7 @@ const logger = loggerService.withContext('nativePopupMenu')
  * executable and reports whether it did. Commands that can't run in main are
  * returned to the caller so the renderer runtime can handle them.
  */
-export type ExecuteCommand = (command: CommandId, window?: BrowserWindowType) => boolean
+export type ExecuteCommand = (command: CommandId, window?: BrowserWindow) => boolean
 
 const nativePopupMenuLocations = new Set([
   'webcontents.context',
@@ -144,7 +144,7 @@ const toNativeMenuItems = (
   })
 
 export function showNativePopupMenu(
-  event: IpcMainInvokeEvent,
+  window: BrowserWindow | undefined,
   model: unknown,
   anchor: unknown,
   executeCommand: ExecuteCommand
@@ -165,7 +165,6 @@ export function showNativePopupMenu(
     }
 
     const runCommand = (command: CommandId): void => {
-      const window = BrowserWindow.fromWebContents(event.sender) ?? undefined
       if (executeCommand(command, window)) {
         settle(undefined)
         return
@@ -183,7 +182,6 @@ export function showNativePopupMenu(
         return
       }
 
-      const window = BrowserWindow.fromWebContents(event.sender) ?? undefined
       const menu = Menu.buildFromTemplate(template)
       menu.popup({
         window,

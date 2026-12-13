@@ -94,7 +94,8 @@ const SearchResultsPage = () => {
             aria-selected={index === activeIndex}
             className={cn(
               'flex flex-col items-start gap-0.5 rounded-[10px] border border-transparent px-3 py-2 text-left hover:bg-muted',
-              index === activeIndex && 'border-transparent bg-muted'
+              // Forced colors drop the background, so outline the active option there.
+              index === activeIndex && 'border-transparent bg-muted forced-colors:outline-2'
             )}
             onClick={() => goTo(index)}>
             <span className="flex w-full items-baseline justify-between gap-2">

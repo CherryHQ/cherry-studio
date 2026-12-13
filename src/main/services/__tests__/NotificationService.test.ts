@@ -461,7 +461,7 @@ describe('NotificationService', () => {
         expect(notificationRecordService.list({}).items[0]).toMatchObject({
           createdAt: Date.parse('2026-10-28T01:00:00Z'),
           readAt: null,
-          message: '**中文** 😀 <b>plain text</b>',
+          message: '中文 😀 <b>plain text</b>',
           target: { content: announcement('one').content }
         })
         await vi.advanceTimersByTimeAsync(interval - 1)

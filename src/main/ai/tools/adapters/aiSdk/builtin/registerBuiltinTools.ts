@@ -12,6 +12,7 @@
 import { registry, type ToolRegistry } from '../registry'
 import { createAutomationReplToolEntries } from './AutomationReplTools'
 import { createFsReadToolEntry } from './FsReadTool'
+import { createGenUiToolEntry } from './GenUiTool'
 import { createKbListToolEntry } from './KnowledgeListTool'
 import { createKbManageToolEntry } from './KnowledgeManageTool'
 import { createKbReadToolEntry } from './KnowledgeReadTool'
@@ -36,6 +37,7 @@ export function registerBuiltinTools(reg: ToolRegistry = registry): void {
   reg.register(createMcpResourceReadToolEntry())
   reg.register(createReadFileToolEntry())
   reg.register(createGenerateImageToolEntry())
+  reg.register(createGenUiToolEntry())
   reg.register(createWebFetchToolEntry())
   reg.register(createWebSearchToolEntry())
 }

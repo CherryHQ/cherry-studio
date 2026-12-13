@@ -3,7 +3,13 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName } from '@shared/utils/mcp'
 
 export function isExportableMcpServer(server: McpServer): boolean {
-  return server.type !== 'inMemory' && server.installSource !== 'builtin' && !isBuiltinMcpServerName(server.name)
+  return (
+    server.type !== 'inMemory' &&
+    server.installSource !== 'builtin' &&
+    server.installSource !== 'plugin' &&
+    !server.sourcePluginId &&
+    !isBuiltinMcpServerName(server.name)
+  )
 }
 
 export function serializeMcpServersForExport(servers: readonly McpServer[]): string {

@@ -551,8 +551,7 @@ function AgentEditDialogContent({
     tasks: t('settings.scheduledTasks.title'),
     heartbeat: t('agent.heartbeat.tasks'),
     memory: t('agent.memory.button'),
-    context: '',
-    parameters: ''
+    context: ''
   }
 
   // Leaving Memory or the heartbeat tasks with an unsaved edit asks first, as switching tabs did.

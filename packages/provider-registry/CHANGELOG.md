@@ -1,5 +1,25 @@
 # @cherrystudio/provider-registry
 
+## 0.10.2
+
+### Patch Changes
+
+- [#26944](https://github.com/CherryHQ/cherry-studio/pull/26944) [`f2f3188`](https://github.com/CherryHQ/cherry-studio/commit/f2f3188b0227311fa7d748f89d2bd05501ee7de6) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Google Nano Banana 3 (`gemini-nano-banana-3`) with generate, edit and prompt-free upscale image modes, 8K resolution, background and SVG output controls, and Google Search grounding on Gemini, Vertex AI, CherryIN, AiHubMix, New API and Poe.
+
+## 0.10.1
+
+### Patch Changes
+
+- [#26854](https://github.com/CherryHQ/cherry-studio/pull/26854) [`dad6ff5`](https://github.com/CherryHQ/cherry-studio/commit/dad6ff57e7609ddfe1cda2677743fb7304100994) Thanks [@JoursBleu](https://github.com/JoursBleu)! - Point the AMD GPU Cloud API key and model list links at AMD's sign-in page with the Cherry Studio channel code, so new accounts are attributed to Cherry Studio.
+
+- [#26873](https://github.com/CherryHQ/cherry-studio/pull/26873) [`ef03304`](https://github.com/CherryHQ/cherry-studio/commit/ef033047ef4793510d921b3bb6fb7f922c712abc) Thanks [@JoursBleu](https://github.com/JoursBleu)! - Describe AMD GPU Cloud models by the context windows, output limits and input types of AMD's deployments, add Qwen4 35B-A3B and three MiniCPM models, and drop mappings for models AMD no longer serves.
+
+## 0.10.0
+
+### Minor Changes
+
+- [#26633](https://github.com/CherryHQ/cherry-studio/pull/26633) [`b012955`](https://github.com/CherryHQ/cherry-studio/commit/b012955e17052abdf9dc611c670909ea67d2d77a) Thanks [@ZhouYinLong-lab](https://github.com/ZhouYinLong-lab)! - Add StepFun `step-5` GA model with 5-level reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`).
+
 ## 0.9.1
 
 ### Patch Changes

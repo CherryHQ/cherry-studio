@@ -45,8 +45,9 @@
     "json-canonicalize": "3.0.1"
   },
   "devDependencies": {
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "@typescript/native": "npm:typescript@7.1.1-rc",
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc",
     "vitest": "^5.1.2",
     "zod": "4.6.6"
   },

@@ -20,6 +20,10 @@ export const readVibeAccount: AcpAccountReader = async (agent) => {
 export const vibeAcpAdapter: AcpHarnessAdapter = {
   bind: () => ({
     // Vibe's ACP controller sets this exact hint on every user-invocable Skill.
-    describeCommand: ({ input }) => (input?.hint === 'instructions for the skill' ? { skill: true } : undefined)
+    describeCommand: ({ name, input }) => {
+      if (input?.hint === 'instructions for the skill') return { skill: true }
+      if (name === 'compact' || name === 'retry') return { argsAsMessage: true }
+      return undefined
+    }
   })
 }

@@ -21,9 +21,12 @@ import { startTestHttpServer } from '@test-helpers/http/server'
 import { expect, it, vi } from 'vitest'
 
 import { wrapSteerReminder } from '@main/ai/steerReminder'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { PROXY_413_ERROR_MESSAGE, stripClaudeCodeRejectionPrefix } from '@shared/ai/providerError'
 import { AsyncEventQueue } from '@shared/utils/async/AsyncEventQueue'
 
 import { forkClaudeSession } from '../claudeFork'
+import { ClaudeCodeResultError } from '../ClaudeRuntimeState'
 
 vi.mock('../forkWorker?nodeWorker', () => ({
   default: (options: ConstructorParameters<typeof Worker>[1]) =>
@@ -98,7 +101,12 @@ async function bounded<T>(promise: Promise<T>): Promise<T> {
   }
 }
 
-async function nativeProbe(options: Pick<Options, 'agents' | 'tools' | 'allowedTools'> = {}) {
+type RequestBody = { model: string; messages: SDKUserMessage['message'][] }
+
+async function nativeProbe(
+  options: Pick<Options, 'agents' | 'tools' | 'allowedTools'> = {},
+  interceptResponse?: (res: ServerResponse) => boolean
+) {
   const directory = await mkdtemp(path.join(tmpdir(), 'cherry-claude-contract-'))
   const cwd = path.join(directory, 'work')
   const config = path.join(directory, 'config')
@@ -107,11 +115,12 @@ async function nativeProbe(options: Pick<Options, 'agents' | 'tools' | 'allowedT
   let input = new AsyncEventQueue<SDKUserMessage>()
   const requests = new AsyncEventQueue<{
     reply: ReturnType<typeof modelReply>
-    body: { messages: SDKUserMessage['message'][] }
+    body: RequestBody
   }>()
   const incoming = requests[Symbol.asyncIterator]()
   const responses = new Set<ServerResponse>()
   const failures: unknown[] = []
+  const requestBodies: RequestBody[] = []
   let count = 0
   const server = await startTestHttpServer((req, res) => {
     if (req.method !== 'POST' || req.url?.split('?')[0] !== '/v1/messages') {
@@ -123,7 +132,9 @@ async function nativeProbe(options: Pick<Options, 'agents' | 'tools' | 'allowedT
     void (async () => {
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(Buffer.from(chunk))
-      const body = JSON.parse(Buffer.concat(chunks).toString())
+      const body: RequestBody = JSON.parse(Buffer.concat(chunks).toString())
+      requestBodies.push(body)
+      if (interceptResponse?.(res)) return
       requests.push({ reply: modelReply(res, `msg_contract_${++count}`, body.model), body })
     })().catch((error) => {
       failures.push(error)
@@ -203,6 +214,7 @@ async function nativeProbe(options: Pick<Options, 'agents' | 'tools' | 'allowedT
     },
     events,
     hooks,
+    requestBodies,
     async restart(sessionId: string) {
       input.close()
       sdk.close()
@@ -211,13 +223,13 @@ async function nativeProbe(options: Pick<Options, 'agents' | 'tools' | 'allowedT
       sdk = createQuery(sessionId)
       pump = consume()
     },
-    send(text: string, priority?: SDKUserMessage['priority']) {
+    send(content: SDKUserMessage['message']['content'], priority?: SDKUserMessage['priority']) {
       const uuid = randomUUID()
       input.push({
         type: 'user',
         uuid,
         priority,
-        message: { role: 'user', content: text },
+        message: { role: 'user', content },
         session_id: '',
         parent_tool_use_id: null
       })
@@ -721,6 +733,112 @@ it('compacts through native commands without deleting the retained conversation'
       is_error: false,
       result: 'Post-compaction answer'
     })
+  } finally {
+    await probe.close()
+  }
+})
+
+const proxyRejectionImage = {
+  type: 'image',
+  source: {
+    type: 'base64',
+    media_type: 'image/png',
+    data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE1kAAAAASUVORK5CYII='
+  }
+} as const
+
+function rejectProxyRequest(res: ServerResponse): true {
+  res.writeHead(400, { 'Content-Type': 'application/json', Connection: 'close' })
+  res.end(
+    JSON.stringify({
+      type: 'error',
+      error: { type: 'invalid_request_error', message: PROXY_413_ERROR_MESSAGE }
+    })
+  )
+  return true
+}
+
+function expectMediaPreserved(probe: Awaited<ReturnType<typeof nativeProbe>>, successfulRequests = 0) {
+  expect(probe.requestBodies.length).toBeGreaterThan(successfulRequests)
+  for (const { messages } of probe.requestBodies) {
+    const blocks = messages.flatMap(({ content }) => (typeof content === 'string' ? [] : content))
+    expect(blocks).toContainEqual(proxyRejectionImage)
+  }
+  expect(JSON.stringify(probe.events)).not.toMatch(
+    /media_unstrippable|max 32MB|Accumulated images|<\/?html\b|<!doctype\s+html/i
+  )
+}
+
+it('keeps the image and cleans the synthetic status after a proxy rejection', async () => {
+  const probe = await nativeProbe({}, rejectProxyRequest)
+  try {
+    const id = probe.send([{ type: 'text', text: 'Describe this image.' }, proxyRejectionImage])
+    const result = await probe.event((event) => event.type === 'result' && event.user_message_uuid === id)
+    if (result.type !== 'result' || result.subtype !== 'success') throw new Error('Missing API error result')
+    const rawText = `API Error: 400 ${PROXY_413_ERROR_MESSAGE}`
+    expect(result).toMatchObject({
+      is_error: true,
+      terminal_reason: 'api_error',
+      api_error_status: 400,
+      result: rawText
+    })
+    const assistant = probe.events.findLast((event) => event.type === 'assistant')
+    const block = assistant?.message.content.find((item) => item.type === 'text')
+    if (!block || block.type !== 'text') throw new Error('Missing assistant error text')
+    expect(block.text).toBe(rawText)
+    expectMediaPreserved(probe)
+
+    expect(stripClaudeCodeRejectionPrefix(block.text)).toBe(PROXY_413_ERROR_MESSAGE)
+    expect(stripClaudeCodeRejectionPrefix(result.result)).toBe(PROXY_413_ERROR_MESSAGE)
+    const error = new ClaudeCodeResultError({
+      message: result.result,
+      errors: [result.result],
+      subtype: result.subtype,
+      terminalReason: result.terminal_reason,
+      statusCode: result.api_error_status
+    })
+    expect(error.message).toBe(PROXY_413_ERROR_MESSAGE)
+    expect(error.errors).toEqual([PROXY_413_ERROR_MESSAGE])
+    expect(error.statusCode).toBeUndefined()
+    expect(serializeError(error)).toMatchObject({ message: PROXY_413_ERROR_MESSAGE, statusCode: null })
+  } finally {
+    await probe.close()
+  }
+})
+
+it('keeps the image on manual compaction retries after a proxy rejection', async () => {
+  let compacting = false
+  const probe = await nativeProbe({}, (res) => compacting && rejectProxyRequest(res))
+  try {
+    const firstId = probe.send([
+      { type: 'text', text: 'Retain the original decision. ' + 'Additional context. '.repeat(500) },
+      proxyRejectionImage
+    ])
+    const first = await probe.request()
+    first.reply.block({ type: 'text', text: 'Original decision retained' })
+    first.reply.finish()
+    expect(await probe.event((event) => event.type === 'result' && event.user_message_uuid === firstId)).toMatchObject({
+      is_error: false,
+      result: 'Original decision retained'
+    })
+
+    const successfulRequests = probe.requestBodies.length
+    compacting = true
+    const id = probe.send('/compact Preserve the original decision')
+    const result = await probe.event((event) => event.type === 'result' && event.user_message_uuid === id)
+    const status = await probe.event(
+      (event) => event.type === 'system' && event.subtype === 'status' && event.compact_result === 'failed'
+    )
+    expect(status).toMatchObject({
+      compact_result: 'failed',
+      compact_error: expect.stringContaining(PROXY_413_ERROR_MESSAGE)
+    })
+    expect(result).toMatchObject({
+      is_error: false,
+      result: expect.stringContaining(PROXY_413_ERROR_MESSAGE)
+    })
+    expect(result).not.toHaveProperty('api_error_status')
+    expectMediaPreserved(probe, successfulRequests)
   } finally {
     await probe.close()
   }

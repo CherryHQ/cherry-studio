@@ -177,6 +177,24 @@ describe('ApiGatewayPanel', () => {
     expect(keyField()).toHaveAttribute('type', 'password')
   })
 
+  it('provides LAN help and describes the key transport when sharing is enabled in settings', () => {
+    const description = en['apiGateway.connections.lan_description']
+    const warning = en['apiGateway.connections.lan_http']
+    const { rerender } = render(<ApiGatewayPanel settingsLayout />)
+
+    expect(screen.getByRole('img', { name: description })).toBeVisible()
+    expect(screen.getByRole('switch', { name: en['apiGateway.connections.lan'] })).toHaveAccessibleDescription(
+      description
+    )
+    expect(screen.queryByText(warning)).not.toBeInTheDocument()
+
+    MockUsePreferenceUtils.setPreferenceValue('feature.api_gateway.lan_http_enabled', true)
+    rerender(<ApiGatewayPanel settingsLayout />)
+
+    expect(screen.getByText(warning)).toBeVisible()
+    expect(screen.getByLabelText(en['apiGateway.fields.apiKey.label'])).toHaveAccessibleDescription(warning)
+  })
+
   it('renders a labeled ghost-sm address selector when multiple LAN origins exist and updates copied endpoints', async () => {
     const firstOrigin = 'http://192.168.0.162:23335'
     const secondOrigin = 'http://10.0.0.5:23335'

@@ -1,6 +1,7 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { BeatLoader } from 'react-spinners'
+
+import { PlaceholderShimmerText } from './PlaceholderShimmerText'
 
 interface PlaceholderBlockProps {
   isProcessing: boolean
@@ -76,14 +77,9 @@ const PlaceholderBlock: React.FC<PlaceholderBlockProps> = ({ isProcessing, statu
         role="status"
         className="flex min-h-7 flex-row items-center gap-1.5 py-0.5 text-[13px] leading-5 text-foreground-tertiary select-none"
         data-testid="message-status-placeholder">
-        <span data-testid="message-status-text">{t(PLACEHOLDER_LABEL_KEYS[status])}</span>
-        <BeatLoader
-          aria-hidden="true"
-          className="motion-reduce:[&>span]:animate-none!"
-          color="currentColor"
-          size={4}
-          speedMultiplier={0.8}
-        />
+        <PlaceholderShimmerText data-testid="message-status-text">
+          {t(PLACEHOLDER_LABEL_KEYS[status])}
+        </PlaceholderShimmerText>
       </div>
     )
   }

@@ -6,12 +6,12 @@ import path from 'node:path'
 import { Document, isMap, isSeq, parseDocument, type YAMLError } from 'yaml'
 
 import { atomicWriteFile } from '@main/utils/file'
+import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { DeepSeekHarnessAgentPreset } from '@shared/types/codeCli'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { formatApiHost, withoutTrailingApiVersion } from '@shared/utils/api'
-import { CLI_CONFIG_FILE_SPECS } from '@shared/utils/cliConfig'
 
 export type DeepSeekHarnessMode = 'direct' | 'gateway'
 export type DeepSeekHarnessProtocol = 'anthropic-messages' | 'openai-responses' | 'openai-completions'
@@ -383,10 +383,10 @@ function renderProfile(
 
 function renderGatewayPatch(
   sources: readonly (readonly [id: string, file: FileSnapshot & { written: string }])[],
-  route: string,
-  baseUrl: string,
+  projection: Pick<DeepSeekHarnessProjection, 'route' | 'baseUrl' | 'modelId' | 'model'>,
   credentialRef: string,
-  catalog?: readonly { apiModel: { id: string }; model: Model }[]
+  catalog?: readonly { apiModel: { id: string }; model: Model }[],
+  options?: { replaceRouteModels?: boolean }
 ): string {
   const patch = new Document([])
   // Cordis replaces plugin configs wholesale; carry forward each effective config.
@@ -396,11 +396,15 @@ function renderGatewayPatch(
     if (!isMap(entry)) throw new Error(`Missing DeepSeek Harness ${id} configuration`)
     patch.add(patch.createNode({ id, config: entry.get('config', true)?.clone() }))
   }
-  const provider = [sources.length - 1, 'config', 'providers', route]
-  patch.setIn([...provider, 'baseURL'], baseUrl)
+  const provider = [sources.length - 1, 'config', 'providers', projection.route]
+  patch.setIn([...provider, 'baseURL'], projection.baseUrl)
   patch.setIn([...provider, 'apiKeyEnv'], credentialRef)
+  if (options?.replaceRouteModels) {
+    patch.setIn([...provider, 'models'], patch.createNode([]))
+    updateManagedModel(patch, projection, [...provider, 'models'])
+  }
   for (const { apiModel, model } of catalog ?? []) {
-    updateManagedModel(patch, { route, modelId: apiModel.id, model }, [...provider, 'models'])
+    updateManagedModel(patch, { route: projection.route, modelId: apiModel.id, model }, [...provider, 'models'])
   }
   return patch.toString()
 }
@@ -414,7 +418,8 @@ export async function renderDeepSeekHarnessGatewayPatch(
   projection: DeepSeekHarnessProjection,
   plugin: 'acp' | 'agent-default-model',
   credentialRef: string,
-  catalog?: readonly { apiModel: { id: string }; model: Model }[]
+  catalog?: readonly { apiModel: { id: string }; model: Model }[],
+  options?: { replaceRouteModels?: boolean }
 ): Promise<string> {
   const files = configFiles(configDir)
   const [settings, profile, acp] = await Promise.all([
@@ -429,10 +434,10 @@ export async function renderDeepSeekHarnessGatewayPatch(
       [plugin, selection],
       ['llm-pi-ai', rendered]
     ],
-    projection.route,
-    projection.baseUrl,
+    projection,
     credentialRef,
-    catalog?.filter(({ apiModel }) => apiModel.id !== projection.modelId)
+    catalog?.filter(({ apiModel }) => apiModel.id !== projection.modelId),
+    options
   )
 }
 

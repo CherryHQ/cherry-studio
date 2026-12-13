@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-09-custom-conversation-groups.md
+2026-12-09-custom-conversation-groups.md: d716c778fabbacae2c3a51ace4e9bb8b070bc978
+2026-12-09-custom-conversation-groups.zh.md: 8ad5014ff1b16cf176ca62fb87fba53534b7802c

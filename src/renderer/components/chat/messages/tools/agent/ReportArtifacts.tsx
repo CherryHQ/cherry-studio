@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react'
 import { type MouseEvent, useCallback, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
 import { Button } from '@cherrystudio/ui'
 import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -13,8 +14,8 @@ import { ipcApi } from '@renderer/ipc'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
-import { extractLocalAcpRawInputPaths, LocalAcpToolSchema } from '@shared/ai/localAgent'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
@@ -45,7 +46,6 @@ export function isReportArtifactsToolResponse(toolResponse: ReportArtifactsToolR
   return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
 }
 
-const LOCAL_ACP_WRITE_KINDS = new Set(['edit', 'create', 'write'])
 const LOCAL_CLAUDE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -86,24 +86,9 @@ export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): s
     const input = (part as { input?: unknown }).input
     const output = (part as { output?: unknown }).output
 
-    if (isRecord(input) && 'localAcpTool' in input) {
-      const acp = LocalAcpToolSchema.safeParse(input.localAcpTool)
-      if (acp.success && acp.data.status !== 'failed') {
-        for (const path of acp.data.diffPaths ?? []) addPath(path)
-        for (const item of acp.data.content ?? []) {
-          if (isRecord(item) && item.type === 'diff') addPath(item.path)
-        }
-        const kind = acp.data.kind?.trim().toLowerCase()
-        if (kind && LOCAL_ACP_WRITE_KINDS.has(kind)) {
-          for (const location of acp.data.locations ?? []) addPath(location.path)
-          for (const rawPath of extractLocalAcpRawInputPaths(acp.data.rawInput)) addPath(rawPath)
-        }
-      }
-      continue
-    }
-
-    if (toolName === 'ACP: Write' && isRecord(input)) {
-      addPath(input.path)
+    const canonical = readCherryCallMeta(part)?.canonicalTool
+    if (canonical) {
+      for (const written of extractCanonicalWrittenPaths(canonical)) addPath(written)
       continue
     }
 
@@ -320,15 +305,16 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
     targets
   ])
 
+  // The card shows focus for the preview button, whose own halo the card's overflow clip would cut.
   const card = (
-    <div className="group/artifact flex w-full min-w-0 items-center overflow-hidden rounded-lg border-[0.5px] border-border bg-background-subtle transition-colors hover:bg-accent">
+    <div className="group/artifact flex w-full min-w-0 items-center overflow-hidden rounded-lg border-[0.5px] border-border bg-background-subtle transition-colors hover:bg-accent has-[>button:first-child:focus-visible]:outline-3">
       <button
         type="button"
         aria-disabled={!openArtifactFile}
         onClick={openArtifactFile ? handlePreview : undefined}
         title={displayPath}
         aria-label={`${t('common.preview')} ${fileName}`}
-        className="group/preview flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent px-2.5 py-2 text-left aria-disabled:cursor-default">
+        className="group/preview flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent px-2.5 py-2 text-left outline-none aria-disabled:cursor-default">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background">
           <FileIcon path={displayPath} className="text-[20px]" />
         </span>

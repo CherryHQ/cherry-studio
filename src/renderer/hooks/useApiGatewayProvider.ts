@@ -2,9 +2,9 @@ import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
+import { createCliGatewayProvider } from '@shared/cliConfig'
 import type { Provider } from '@shared/data/types/provider'
 import { gatewayClientOrigin } from '@shared/utils/apiGateway'
-import { createCliGatewayProvider } from '@shared/utils/cliConfig'
 
 const DEFAULT_GATEWAY_HOST = '127.0.0.1'
 const DEFAULT_GATEWAY_PORT = 23333

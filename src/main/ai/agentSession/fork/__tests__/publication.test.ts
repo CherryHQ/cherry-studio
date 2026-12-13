@@ -15,13 +15,14 @@ import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessio
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
+import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { RuntimeForkInput, RuntimeForkResult } from '@main/ai/runtime/fork'
-import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
-import { preparePiBranch, reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
+import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
+import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import * as fileUtils from '@main/utils/file'
 
@@ -31,6 +32,30 @@ import { readForkResources, writeForkResources } from '../resources'
 // Catch publication without durable file ownership, partial DB commits and cleanup of a live fork.
 describe('Agent fork publication', () => {
   const dbh = setupTestDatabase()
+  const BACKEND_ID = randomUUID()
+  const CHILD_BACKEND_ID = randomUUID()
+  const durableCheckpoint = (entryId: string, backendId = BACKEND_ID) => ({
+    runtime: 'pi-durable' as const,
+    backendId,
+    conversationId: '1',
+    entryId
+  })
+  const reserveEditBranchTx = (tx: DbOrTx, anchorMessageId: string, nativeId: string) => {
+    const reserved = agentSessionContextService.reserveBranchTx(tx, {
+      sessionId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: allocateDurableBackendTx(tx).id,
+      nativeThreadId: nativeId,
+      status: 'pending',
+      handoffCutoffMessageId: anchorMessageId,
+      handoffStatus: 'pending'
+    })
+    tx.update(agentSessionMessageTable)
+      .set({ contextId: reserved.id })
+      .where(eq(agentSessionMessageTable.id, anchorMessageId))
+      .run()
+    return reserved
+  }
   let directory: string
   let forkRoot: string
   let sessionId: string
@@ -55,7 +80,10 @@ describe('Agent fork publication', () => {
     const workspaceId = randomUUID()
     sessionId = randomUUID()
     messageId = randomUUID()
-    dbh.db.insert(agentTable).values({ id: agentId, type: 'pi', name: 'Agent', instructions: '', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'pi-durable', name: 'Agent', instructions: '', orderKey: 'a0' })
+      .run()
     dbh.db
       .insert(agentWorkspaceTable)
       .values({ id: workspaceId, name: 'Workspace', path: directory, type: 'user', orderKey: 'a0' })
@@ -64,12 +92,18 @@ describe('Agent fork publication', () => {
       .insert(agentSessionTable)
       .values({ id: sessionId, agentId, workspaceId, name: 'Source', orderKey: 'a0' })
       .run()
-    const sourceCtx = preparePiBranch(sessionId, undefined, 'native-parent')
+    const sourceCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: allocateDurableBackendTx(dbh.db).id,
+      nativeThreadId: 'native-parent',
+      status: 'active'
+    })
     agentSessionMessageService.saveMessage({
       sessionId,
       nativeContextId: sourceCtx.id,
       nativeThreadId: 'native-parent',
-      runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-parent', leafId: 'leaf' } },
+      runtimeAnchor: { checkpoint: durableCheckpoint('1') },
       message: {
         id: messageId,
         role: 'assistant',
@@ -77,10 +111,10 @@ describe('Agent fork publication', () => {
         data: { parts: [{ type: 'text', text: 'Preserved answer' }] }
       }
     })
-    previous = runtimeDriverRegistry.getAgentSessionDriver('pi')
+    previous = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
     runtimeDriverRegistry.register({
-      type: 'pi',
-      isForkCheckpoint: (value) => PiForkCheckpointSchema.safeParse(value).success,
+      type: 'pi-durable',
+      isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
       validateSession() {},
       async connect() {
         throw new Error('Fork must not start a conversation')
@@ -96,7 +130,7 @@ describe('Agent fork publication', () => {
           checkpoints: input.checkpoints.map((checkpoint) => ({
             ...checkpoint,
             runtime: invalidCheckpoint ? '' : checkpoint.runtime,
-            runtimeSessionId: 'native-child'
+            backendId: CHILD_BACKEND_ID
           }))
         }
       }
@@ -112,7 +146,7 @@ describe('Agent fork publication', () => {
   })
 
   it('rejects unsupported runtimes without blaming missing checkpoints or changing history', async () => {
-    const driver = runtimeDriverRegistry.getAgentSessionDriver('pi')!
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!
     runtimeDriverRegistry.register({ ...driver, fork: undefined })
     agentSessionMessageService.saveMessage({
       sessionId,
@@ -183,17 +217,17 @@ describe('Agent fork publication', () => {
         .set({ parentId: a.id })
         .where(eq(agentSessionMessageTable.id, messageId))
         .run()
-      const reply = (text: string, parentId: string) =>
+      const reply = (text: string, parentId: string, entryId: string) =>
         agentSessionMessageService.saveMessage({
           sessionId,
           parentId,
           contextId: agentSessionContextService.resolveBranchContextTx(dbh.db, sessionId, parentId).branchContext?.row
             .id,
-          runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-parent', leafId: text } },
+          runtimeAnchor: { checkpoint: durableCheckpoint(entryId) },
           message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text }] } }
         })
-      const rb = reply('B reply', c.id)
-      const rc = reply('C reply', rb.id)
+      const rb = reply('B reply', c.id, '2')
+      const rc = reply('C reply', rb.id, '3')
       const sibling = input('Independent sibling', rb.id)
       for (const [row, pos, owner] of [
         [a, 1, messageId],
@@ -209,7 +243,7 @@ describe('Agent fork publication', () => {
       }
       dbh.db.update(agentSessionTable).set({ activeNodeId: rc.id }).where(eq(agentSessionTable.id, sessionId)).run()
       beforeForkResult = async (input) => {
-        expect(input.checkpoint).toMatchObject({ leafId: 'B reply' })
+        expect(input.checkpoint).toMatchObject({ entryId: '2' })
       }
       const version = agentSessionMessageService.readEditSnapshotTx(dbh.db, sessionId, c.id).version
       const before = dbh.db
@@ -226,7 +260,7 @@ describe('Agent fork publication', () => {
             sessionId,
             messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited C' }] } }]
           })[0]
-          reservePiBranchTx(tx, sessionId, saved.id, nativeSessionId)
+          reserveEditBranchTx(tx, saved.id, nativeSessionId)
           if (outcome === 'write failed') throw new Error('write failed')
           return saved.id
         }
@@ -255,7 +289,11 @@ describe('Agent fork publication', () => {
   )
 
   it('forks a Run without a bound unplaced queue input while retaining positionless legacy input', async () => {
-    const context = preparePiBranch(sessionId, undefined, 'native-parent')
+    const context = agentSessionContextService.resolveBranchContextTx(
+      dbh.db,
+      sessionId,
+      agentSessionMessageService.captureHead(sessionId)
+    ).branchContext!.row
     const input = (text: string) =>
       agentSessionMessageService.saveMessage({
         sessionId,
@@ -279,7 +317,7 @@ describe('Agent fork publication', () => {
     const rb = agentSessionMessageService.saveMessage({
       sessionId,
       contextId: context.id,
-      runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-parent', leafId: 'B' } },
+      runtimeAnchor: { checkpoint: durableCheckpoint('4') },
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'B reply' }] } }
     })
     dbh.db
@@ -446,7 +484,7 @@ describe('Agent fork publication', () => {
       beforeForkResult = async (input) => {
         if (outcome === 'first message') throw new Error('Empty history must not fork the old native session')
         expect(input.targetCwd).toBe(directory)
-        expect(input.checkpoint).toMatchObject({ leafId: 'leaf' })
+        expect(input.checkpoint).toMatchObject({ entryId: '1' })
         if (outcome === 'history changed')
           tail.push(
             ...dbh.db.transaction((tx) =>
@@ -468,7 +506,7 @@ describe('Agent fork publication', () => {
             sessionId,
             messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'New question' }] } }]
           })
-          const reserved = reservePiBranchTx(tx, sessionId, saved[0].id, nativeSessionId)
+          const reserved = reserveEditBranchTx(tx, saved[0].id, nativeSessionId)
           agentSessionMessageService.stampMessageContextTx(tx, sessionId, [saved[0].id], reserved.id)
           if (outcome === 'write failed') throw new Error('write failed')
           return saved[0].id
@@ -488,7 +526,7 @@ describe('Agent fork publication', () => {
               .readEditSnapshotTx(dbh.db, sessionId, newId)
               .prefix.filter((row) => row.role === 'assistant')
               .map((row) => row.forkAnchor)
-          ).toEqual([{ checkpoint: expect.objectContaining({ runtimeSessionId: 'native-child' }) }])
+          ).toEqual([{ checkpoint: expect.objectContaining({ backendId: CHILD_BACKEND_ID }) }])
         } else expect(agentSessionMessageService.getNativeSessionId(sessionId)).toMatch(/^[\da-f-]{36}$/)
         expect(agentSessionMessageService.getNativeSessionId(sessionId)).not.toBe(sessionId)
         expect(
@@ -588,7 +626,7 @@ describe('Agent fork publication', () => {
         childId,
         agentSessionMessageService.captureHead(childId)
       ).branchContext?.row.id,
-      runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native-child', leafId: 'next' } },
+      runtimeAnchor: { checkpoint: durableCheckpoint('5', CHILD_BACKEND_ID) },
       message: {
         id: nextMessageId,
         role: 'assistant',

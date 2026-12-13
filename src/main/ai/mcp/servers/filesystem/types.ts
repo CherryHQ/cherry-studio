@@ -16,6 +16,8 @@ export const DEFAULT_READ_LIMIT = 2000
 export const MAX_READ_FILE_BYTES = 50 * MB
 export const MAX_FILES_LIMIT = 100
 export const MAX_GREP_MATCHES = 100
+export const RIPGREP_TIMEOUT_MS = 30_000
+const RIPGREP_STDERR_LIMIT = 8 * 1024
 
 // Common types
 export interface FileInfo {
@@ -587,4 +589,80 @@ export async function runRipgrep(args: string[], options: RipgrepOptions = {}): 
       resolve({ ok: true, stdout, stderr, exitCode: code })
     })
   })
+}
+
+export interface RipgrepStreamResult {
+  /** `false` when the ripgrep binary could not be started. */
+  started: boolean
+  /** `null` when ripgrep was killed: by the timeout, or because the consumer stopped reading early. */
+  exitCode: number | null
+  /** The first {@link RIPGREP_STDERR_LIMIT} characters of stderr. */
+  stderr: string
+  timedOut: boolean
+}
+
+export interface RipgrepStream {
+  /** ripgrep's stdout, one line at a time. Leaving the loop early kills ripgrep. */
+  lines: AsyncGenerator<string>
+  /** Settles once ripgrep has exited. */
+  result: Promise<RipgrepStreamResult>
+}
+
+export async function streamRipgrep(
+  args: string[],
+  options: { timeoutMs: number; cwd?: string }
+): Promise<RipgrepStream> {
+  const ripgrepBinaryPath = await getRipgrepBinaryPath()
+  const child = spawn(ripgrepBinaryPath, args, {
+    cwd: options.cwd ?? process.cwd(),
+    env: { ...process.env, ...getBinaryExecutionEnv() },
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+
+  let timedOut = false
+  let stderr = ''
+  const timer = setTimeout(() => {
+    timedOut = true
+    child.kill('SIGKILL')
+  }, options.timeoutMs)
+
+  child.stderr.setEncoding('utf-8')
+  child.stderr.on('data', (chunk: string) => {
+    if (stderr.length < RIPGREP_STDERR_LIMIT) {
+      stderr += chunk.slice(0, RIPGREP_STDERR_LIMIT - stderr.length)
+    }
+  })
+
+  const result = new Promise<RipgrepStreamResult>((resolve) => {
+    child.on('error', () => {
+      clearTimeout(timer)
+      resolve({ started: false, exitCode: null, stderr, timedOut })
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ started: true, exitCode: code, stderr, timedOut })
+    })
+  })
+
+  async function* readLines(): AsyncGenerator<string> {
+    child.stdout.setEncoding('utf-8')
+    let pending = ''
+    try {
+      for await (const chunk of child.stdout as AsyncIterable<string>) {
+        // Split only the new chunk: re-splitting `pending + chunk` rescans a long line on every chunk.
+        const lines = chunk.split('\n')
+        lines[0] = pending + lines[0]
+        pending = lines.pop() ?? ''
+        yield* lines
+      }
+      // ripgrep newline-terminates every record, so a trailing fragment after the timeout kill is a half-written one.
+      if (pending && !timedOut) yield pending
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL')
+      }
+    }
+  }
+
+  return { lines: readLines(), result }
 }

@@ -18,7 +18,6 @@ import {
 } from './claudeCode'
 import { LocalRuntimeDriver } from './LocalRuntimeDriver'
 import { listEntries, reclaimStale } from './orphanSessionReclaim'
-import { PiRuntimeDriver } from './pi/PiRuntimeDriver'
 import { PiDurableRuntimeDriver } from './piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from './registry'
 import type {
@@ -60,7 +59,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
 
   private implementationPromise: Promise<AgentSessionRuntimeDriver> | undefined
 
-  validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): Promise<void> {
+  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
     return this.loadImplementation().then((driver) => driver.validateSession(session, opts))
   }
 
@@ -252,6 +251,5 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
 export function registerRuntimeDrivers(): void {
   runtimeDriverRegistry.register(new LocalRuntimeDriver())
   runtimeDriverRegistry.register(new LazyClaudeCodeRuntimeDriver())
-  runtimeDriverRegistry.register(new PiRuntimeDriver())
   runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
 }

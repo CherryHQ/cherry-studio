@@ -1,3 +1,4 @@
+import { readTextFile } from '@renderer/utils/file'
 import { matchesPinyinInitials } from '@renderer/utils/pinyin'
 import type { CreateAssistantDto } from '@shared/data/api/schemas/assistants'
 import { createUniqueModelId } from '@shared/data/types/model'
@@ -145,7 +146,7 @@ export function toCreateAssistantDtoFromCatalogPreset(preset: AssistantCatalogPr
 
 async function loadCatalogPresets(resourcesPath: string, language: string) {
   const fileName = language === 'zh-CN' ? 'agents-zh.json' : 'agents-en.json'
-  const content = await window.api.fs.read(`${resourcesPath}/data/${fileName}`, 'utf-8')
+  const content = await readTextFile(`${resourcesPath}/data/${fileName}`)
   return normalizePresets(JSON.parse(content))
 }
 

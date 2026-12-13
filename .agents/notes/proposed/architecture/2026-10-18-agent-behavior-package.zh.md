@@ -8,7 +8,7 @@ Status: proposed
 
 ## Problem
 
-Cherry 的智能体产品规则目前写成 Pi coding-agent 扩展。子智能体（前台与后台运行、续接、投递、名额、模型选择）、goal（状态、轮、停止、预算、进展、验证器、`/goal`）、`AskUserQuestion`、`todo_write`、offload、recall 和摘要接受规则都在 [agent-runtime-pi](../../../../packages/agent-runtime-pi/README.md) 里；审批规则层在[宿主 Pi 接入](../../../../src/main/ai/runtime/pi/README.md)里；plan 模式只有设计。
+Cherry 的智能体产品规则目前写成 Pi coding-agent 扩展。子智能体（前台与后台运行、续接、投递、名额、模型选择）、goal（状态、轮、停止、预算、进展、验证器、`/goal`）、`AskUserQuestion`、`todo_write`、offload、recall 和摘要接受规则都在 agent-runtime-pi 里；审批规则层在宿主 Pi 接入里；plan 模式只有设计。
 
 Cherry 正在通过 [agent-runtime-pi-durable](../../../../packages/agent-runtime-pi-durable/README.md) 接入 Pi Durable，这个适配器由另一位维护者负责。Durable 是独立的执行系统，原语也不同：钩子不能提交，绑定在工具调用上的 handle 随调用结束失效，发给忙碌会话的输入按提交策略被拒绝、插入或排队，子会话的拥有者在创建时就固定。把每条规则再移植成第二套扩展，会留下两份逐渐分叉的副本，而且哪一份都离不开自己的 harness 才能测试。
 
@@ -181,4 +181,4 @@ AC1–AC5 是评审的五条守则，AC6 概括边界守卫，AC7–AC11 是测�
 
 - [goal 文档](../feature/2026-10-11-agent-runtime-goal.md)和[后台子智能体文档](../feature/2026-10-14-agent-runtime-background-subagent.md)在 PR-3 系列更新它们之前，继续负责 Pi 专用行为。本文推翻了其中两项决定：把运行中的前台子智能体转到后台，以及后台用量在送达时计一次。
 - [Harness 边界](2026-10-17-agent-harness-boundaries.md)、[Runtime 契约](2026-10-17-agent-runtime-contract.md)和[子智能体控制](2026-10-18-agent-runtime-subagent-control.md)负责本包所依托的公共访问层。
-- 现有的规则契约在 [agent-runtime-pi README](../../../../packages/agent-runtime-pi/README.md) 里；本包本身 `packages/agent-behavior/` 由 PR-1 创建。
+- 现有的规则契约在 agent-runtime-pi README 里；本包本身 `packages/agent-behavior/` 由 PR-1 创建。

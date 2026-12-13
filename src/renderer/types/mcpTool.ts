@@ -1,3 +1,4 @@
+import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-runtime/tools'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import type { BaseTool, McpTool } from './tool'
@@ -22,6 +23,8 @@ interface BaseToolResponse {
   status: McpToolResponseStatus
   response?: any
   approval?: ToolApprovalOutcome
+  canonicalTool?: CanonicalToolCall
+  approvalPrompt?: ToolApprovalPrompt
   // Streaming arguments support
   partialArguments?: string // Accumulated partial JSON string during streaming
 }

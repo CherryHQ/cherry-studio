@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -46,7 +47,7 @@ import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 import { defaultLanguage } from '@shared/utils/languages'
 import { isNonChatModel } from '@shared/utils/model'
 
-import { PrivacyPolicyDialog } from '../privacy/PrivacyPolicyDialog'
+import { PrivacyPolicyLink } from '../privacy/PrivacyPolicyLink'
 
 type OnboardingStep = 'welcome' | 'provider' | 'select-model'
 type OnboardingCompletionStatus = Exclude<OnboardingProviderSetupStatus, 'pending'>
@@ -97,7 +98,6 @@ export default function OnboardingPage({
   const [isCompleting, setIsCompleting] = useState(false)
   const [isUpdatingPrivacy, setIsUpdatingPrivacy] = useState(false)
   const [privacyAccepted, setPrivacyAccepted] = useState(true)
-  const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false)
   const [showNoCloudModelsDialog, setShowNoCloudModelsDialog] = useState(false)
   const loginAttemptRef = useRef(0)
   const loginLoadingTimeoutRef = useRef<number | null>(null)
@@ -205,34 +205,23 @@ export default function OnboardingPage({
   }, [policyVersion, privacyAccepted, t, updateOnboardingPreferences])
 
   const updatePrivacyAcceptance = useCallback(
-    async (accepted: boolean): Promise<boolean> => {
+    async (accepted: boolean) => {
       setPrivacyAccepted(accepted)
       if (accepted) {
-        return true
+        return
       }
 
       setIsUpdatingPrivacy(true)
       try {
         await updateOnboardingPreferences({ dataCollectionEnabled: false, policyVersion: '' })
-        return true
       } catch {
         setPrivacyAccepted(true)
         toast.error(t('onboarding.privacy.update_failed'))
-        return false
       } finally {
         setIsUpdatingPrivacy(false)
       }
     },
     [t, updateOnboardingPreferences]
-  )
-
-  const handlePrivacyPolicyChoice = useCallback(
-    async (accepted: boolean) => {
-      if (await updatePrivacyAcceptance(accepted)) {
-        setShowPrivacyPolicy(false)
-      }
-    },
-    [updatePrivacyAcceptance]
   )
 
   const complete = useCallback(
@@ -587,38 +576,32 @@ export default function OnboardingPage({
 
           {step === 'welcome' && (
             <div className="nodrag flex shrink-0 justify-center px-6 py-3">
-              <div className="flex max-w-full items-center gap-2 text-center text-xs leading-relaxed text-muted-foreground">
-                <Checkbox
-                  id="onboarding-privacy-policy"
-                  size="sm"
-                  checked={privacyAccepted}
-                  disabled={isUpdatingPrivacy}
-                  aria-label={t('onboarding.privacy.accept_policy')}
-                  onCheckedChange={(checked) => void updatePrivacyAcceptance(checked === true)}
-                />
+              <ControlRow
+                as="div"
+                className="max-w-full text-center text-xs leading-relaxed text-muted-foreground"
+                control={
+                  <Checkbox
+                    id="onboarding-privacy-policy"
+                    size="sm"
+                    checked={privacyAccepted}
+                    disabled={isUpdatingPrivacy}
+                    aria-label={t('onboarding.privacy.accept_policy')}
+                    onCheckedChange={(checked) => void updatePrivacyAcceptance(checked === true)}
+                  />
+                }>
                 <div>
                   <span>{t('onboarding.privacy.notice')}</span>
-                  <button
-                    type="button"
-                    className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-xs text-link hover:underline"
-                    onClick={() => setShowPrivacyPolicy(true)}>
+                  <PrivacyPolicyLink className="ml-1 min-h-0 p-0 align-baseline text-xs text-link">
                     {t('onboarding.privacy.policy')}
-                  </button>
+                  </PrivacyPolicyLink>
                   <span>{t('onboarding.privacy.period')}</span>
                 </div>
-              </div>
+              </ControlRow>
             </div>
           )}
         </section>
       </div>
 
-      <PrivacyPolicyDialog
-        open={showPrivacyPolicy}
-        onAccept={() => handlePrivacyPolicyChoice(true)}
-        onDecline={() => handlePrivacyPolicyChoice(false)}
-        acceptButtonText={t('onboarding.privacy.accept_and_continue')}
-        isPending={isUpdatingPrivacy}
-      />
       <Dialog
         open={showNoCloudModelsDialog}
         onOpenChange={(open) => !open && openProviderSetupAfterCloudModelUnavailable()}>
