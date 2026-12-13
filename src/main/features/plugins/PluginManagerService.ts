@@ -628,6 +628,14 @@ export class PluginManagerService extends BaseService {
           )
         }
 
+        // An entry with nothing installable would look enabled but expose no component; fail before any write.
+        if (finalParsed.skills.length === 0 && finalParsed.mcpServers.length === 0) {
+          throw new IpcError(
+            IpcErrorCode.VALIDATION_FAILED,
+            `Plugin "${pluginId}" has no installable components; nothing was installed`
+          )
+        }
+
         this.assertUniqueProjectedSkillFolders(pluginId, finalParsed.skills)
 
         const stdioCwds = finalParsed.mcpServers.filter((s) => s.type === 'stdio').map((s) => s.cwd)
