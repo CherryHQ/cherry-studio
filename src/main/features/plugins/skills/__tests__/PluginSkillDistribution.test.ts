@@ -387,6 +387,23 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(agentGlobalSkillService.getById(secondInstalled.id)).not.toBeNull()
     })
 
+    it('installs the same local directory twice without duplicating the skill row', async () => {
+      const dir = path.join(tempRoot, 'local-dedup')
+      await fs.promises.mkdir(dir, { recursive: true })
+      await fs.promises.writeFile(
+        path.join(dir, 'SKILL.md'),
+        '---\nname: local-dedup\ndescription: Double install fixture\n---\n# Skill\n'
+      )
+
+      const first = await installSkillFromDirectory(manager, { directoryPath: dir })
+      const second = await installSkillFromDirectory(manager, { directoryPath: dir })
+
+      expect(second.id).toBe(first.id)
+      expect(dbh.db.select().from(agentGlobalSkillTable).all()).toEqual([
+        expect.objectContaining({ id: first.id, name: 'local-dedup' })
+      ])
+    })
+
     it('imports a directory with root SKILL.md and metadata-only plugin.json without leaking an orphan plugin row', async () => {
       const dir = path.join(tempRoot, 'skill-with-stray-manifest')
       await fs.promises.mkdir(dir, { recursive: true })
