@@ -20,10 +20,11 @@ Status: implemented
 - `load` 给每次请求打上代号。请求返回前如果发生了 `discard()` 或卸载，结果会在 main 端被取消，`load` 返回 `null`；这类请求的报错直接丢弃。
 - `discard()` 取消当前持有的预览。宿主在关闭、切换来源（tab、拖入新文件、导入方式）和返回时调用它，卸载时也会取消。
 - `consume()` 在发送 `plugin.install.confirm` 之前把预览交出去。`confirmInstall` 在提交前就删除待确认条目，所以安装过程中关闭宿主不会再发送取消。
+- `plugin.install.confirm` 执行期间 `AddMcpServerModal` 仍然可以关闭，因为 main 拿走预览后安装就无法取消。关闭后才结束的安装只通过已有的成功或失败 toast 告知用户，不再写回弹窗，所以重新打开时不会看到旧错误，也不会被重置。
 
 ## 考虑过的方案
 
-- 预览加载时禁止关闭：远程拉取耗时没有上限，对话框会一直开着，关闭按钮点了也没有反应。
+- 预览加载时禁止关闭：远程拉取耗时没有上限，对话框会一直开着，关闭按钮点了也没有反应。安装时禁止关闭同样保护不了什么，因为安装会继续执行。
 - 在 main 端中断拉取：需要给 `plugin.install.preview` 增加取消 id，并把信号传进 `fetchPluginSource`。现在被放弃的拉取会跑完，结束后立刻删除暂存目录，对这个问题已经足够。
 - 复用 `useMiniAppInstallPreview`：要把它的安装/更新 token 区分、`expectAppId` 和 confirm 路由都改成参数，真正能共用的只有代号守卫。
 
@@ -35,4 +36,4 @@ Status: implemented
 
 - Regression — `src/renderer/hooks/__tests__/usePluginInstallPreview.test.ts`：`discard()` 之后才返回的预览会被取消且不显示；被放弃请求的报错会被丢弃；卸载时会取消持有的预览，但不会取消已经交给 confirm 的预览。
 - Regression — `src/renderer/pages/settings/PluginsSettings/__tests__/PluginsSettings.test.tsx`：预览进行中关闭安装对话框，晚到的预览会被取消，重新打开时显示空的来源表单。
-- Regression — `src/renderer/components/mcp/__tests__/AddMcpServerModal.test.tsx`：预览进行中关闭导入弹窗，晚到的预览会被取消，并且不会调用 `plugin.install.confirm`。
+- Regression — `src/renderer/components/mcp/__tests__/AddMcpServerModal.test.tsx`：预览进行中关闭导入弹窗，晚到的预览会被取消，并且不会调用 `plugin.install.confirm`；安装进行中用取消按钮关闭弹窗、随后安装失败时，只显示失败 toast，弹窗内没有错误提示，并且可以继续导入新文件。

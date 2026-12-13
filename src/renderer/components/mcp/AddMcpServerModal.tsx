@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ImportIcon } from 'lucide-react'
 import type { FC } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -104,6 +104,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   const { t } = useTranslation()
   const [fontSize] = usePreference('chat.message.font_size')
   const [loading, setLoading] = useState(false)
+  const closeCountRef = useRef(0)
   const [importMethod, setImportMethod] = useState<'json' | 'dxt' | 'mcpb'>(initialImportMethod)
 
   const [packageFile, setPackageFile] = useState<File | null>(null)
@@ -179,6 +180,8 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   }
 
   const handleOk = async (jsonValues?: JsonFieldType) => {
+    const closesAtSubmit = closeCountRef.current
+    const closedSinceSubmit = () => closeCountRef.current !== closesAtSubmit
     try {
       setLoading(true)
 
@@ -206,7 +209,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
             installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
           } catch (confirmError) {
             await ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => {})
-            discardPackagePreview()
+            if (!closedSinceSubmit()) discardPackagePreview()
             throw confirmError
           }
 
@@ -220,6 +223,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
           }
 
           toast.success(t('settings.plugins.installSuccess', { name: installed.display.displayName }))
+          if (closedSinceSubmit()) return
           form.reset({ serverConfig: '' })
           setPackageFile(null)
           discardPackagePreview()
@@ -247,7 +251,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
           await finalizePackageInstall(preview)
         } catch (error) {
           logger.error(`${isMcpbImport ? 'MCPB' : 'DXT'} processing error:`, error as Error)
-          setPackageError(error instanceof Error ? error.message : null)
+          if (!closedSinceSubmit()) setPackageError(error instanceof Error ? error.message : null)
           toast.error(
             t(
               isMcpbImport
@@ -255,7 +259,6 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
                 : 'settings.mcp.addServer.importFrom.dxtProcessFailed'
             )
           )
-          setLoading(false)
           return
         }
       } else {
@@ -298,11 +301,13 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
         }
       }
     } finally {
-      setLoading(false)
+      if (!closedSinceSubmit()) setLoading(false)
     }
   }
 
   const handleClose = () => {
+    closeCountRef.current += 1
+    setLoading(false)
     discardPackagePreview()
     setPackageError(null)
     form.reset({ serverConfig: '' })
@@ -438,7 +443,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
               {t('common.back')}
             </Button>
           )}
-          <Button variant="outline" disabled={loading} onClick={handleClose}>
+          <Button variant="outline" onClick={handleClose}>
             {t('common.cancel')}
           </Button>
           {importMethod === 'json' ? (

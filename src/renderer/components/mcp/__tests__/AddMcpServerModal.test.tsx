@@ -360,6 +360,44 @@ describe('AddMcpServerModal', () => {
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
   })
 
+  it('reports an install that fails after the modal was closed only through a toast', async () => {
+    const onSuccess = vi.fn()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    let rejectConfirm!: (reason: unknown) => void
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.install.preview_archive') return { previewId: 'prev-closed', isUpgrade: false }
+      if (route === 'plugin.install.confirm') return new Promise((_, reject) => (rejectConfirm = reject))
+      return undefined
+    })
+
+    render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="dxt" />)
+    const file = new File([new Uint8Array([80, 75, 3, 4])], 'closed.dxt', { type: 'application/octet-stream' })
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => new Uint8Array([80, 75, 3, 4]).buffer
+    })
+
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file)
+    await user.click(screen.getByRole('button', { name: 'common.confirm' }))
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.confirm', { previewId: 'prev-closed' })
+    )
+
+    await user.click(screen.getByRole('button', { name: 'common.cancel' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    rejectConfirm(new Error('disk full'))
+
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith('settings.mcp.addServer.importFrom.dxtProcessFailed')
+    )
+    expect(screen.queryByText('disk full')).not.toBeInTheDocument()
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file)
+    expect(screen.getByRole('button', { name: 'common.confirm' })).toBeEnabled()
+  })
+
   it('surfaces preview_archive identity mismatch errors inline without calling confirm', async () => {
     const onSuccess = vi.fn()
     const onClose = vi.fn()
