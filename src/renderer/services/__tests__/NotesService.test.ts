@@ -301,6 +301,65 @@ describe('addNoteInDirectory', () => {
     }
   )
 
+  it('reuses the note already stored under the title when the content is identical', async () => {
+    const directory = '/default-notes/Projects'
+    const existingPath = `${directory}/Reply.md`
+    checkFileName.mockResolvedValue({ safeName: 'Reply1', exists: true })
+    mocks.request.mockImplementation(async (channel: string, input: { path: string }) => {
+      if (channel === 'file.read_text' && input.path === existingPath) return 'Same body'
+      throw new Error(`Unexpected IPC route: ${channel}`)
+    })
+
+    await expect(addNoteInDirectory('Reply', 'Same body', directory, { reuseIdentical: true })).resolves.toEqual({
+      path: existingPath,
+      name: 'Reply'
+    })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('compares the sanitised file name a title with invalid characters is saved under', async () => {
+    const directory = '/default-notes/Projects'
+    const existingPath = `${directory}/What is it_.md`
+    checkFileName.mockResolvedValue({ safeName: 'What is it_1', exists: true })
+    mocks.request.mockImplementation(async (channel: string, input: { path: string }) => {
+      if (channel === 'file.read_text' && input.path === existingPath) return 'Same body'
+      throw new Error(`Unexpected IPC route: ${channel}`)
+    })
+
+    await expect(addNoteInDirectory('What is it?', 'Same body', directory, { reuseIdentical: true })).resolves.toEqual({
+      path: existingPath,
+      name: 'What is it_'
+    })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('writes a suffixed copy when the note stored under the title has different content', async () => {
+    const directory = '/default-notes/Projects'
+    checkFileName.mockResolvedValue({ safeName: 'Reply1', exists: true })
+    mocks.request.mockImplementation(async (channel: string) => {
+      if (channel === 'file.read_text') return 'Old body'
+      throw new Error(`Unexpected IPC route: ${channel}`)
+    })
+
+    await expect(addNoteInDirectory('Reply', 'New body', directory, { reuseIdentical: true })).resolves.toEqual({
+      path: `${directory}/Reply1.md`,
+      name: 'Reply1'
+    })
+    expect(write).toHaveBeenCalledExactlyOnceWith(`${directory}/Reply1.md`, 'New body')
+  })
+
+  it('keeps creating empty notes under a taken title', async () => {
+    const directory = '/default-notes/Projects'
+    checkFileName.mockResolvedValue({ safeName: 'Untitled Note1', exists: true })
+
+    await expect(addNoteInDirectory('Untitled Note', '', directory, { reuseIdentical: true })).resolves.toEqual({
+      path: `${directory}/Untitled Note1.md`,
+      name: 'Untitled Note1'
+    })
+    expect(mocks.request).not.toHaveBeenCalled()
+    expect(write).toHaveBeenCalledExactlyOnceWith(`${directory}/Untitled Note1.md`, '')
+  })
+
   it('propagates the write error from the specified subdirectory', async () => {
     const error = new Error('Permission denied')
     write.mockRejectedValueOnce(error)
