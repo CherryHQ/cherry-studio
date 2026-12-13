@@ -733,6 +733,43 @@ describe('ResourceList', () => {
     expect(screen.getByTestId('beta-controlled-state')).toHaveTextContent('idle')
   })
 
+  it.each(['VirtualItems', 'VirtualDraggableItems'] as const)(
+    'reveals the active row without changing selection when tabbing back into %s',
+    async (kind) => {
+      const user = userEvent.setup()
+      const Provider = ResourceList.Provider<TestItem>
+      const onSelectItem = vi.fn()
+      const List = ResourceList[kind]
+      render(
+        <Provider items={ITEMS} selectedId="alpha" onSelectItem={onSelectItem}>
+          <ResourceList.Frame>
+            <List<TestItem>
+              renderItem={(item) => (
+                <ResourceList.Item item={item}>
+                  <button type="button">{item.id}</button>
+                </ResourceList.Item>
+              )}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      )
+
+      const listbox = screen.getByRole('listbox')
+      listbox.focus()
+      await user.keyboard('{End}')
+      virtualMocks.scrollToIndex.mockClear()
+      screen.getByRole('button', { name: 'alpha' }).focus()
+      expect(virtualMocks.scrollToIndex).not.toHaveBeenCalled()
+
+      await user.tab({ shift: true })
+      expect(listbox).toHaveFocus()
+      expect(onSelectItem).not.toHaveBeenCalled()
+      expect(listbox).toHaveAttribute('aria-activedescendant', 'resource-list-option-gamma')
+      expect(screen.getByRole('option', { selected: true })).toHaveTextContent('alpha')
+      expect(virtualMocks.scrollToIndex).toHaveBeenCalledWith(2, { align: 'auto' })
+    }
+  )
+
   it('moves listbox active descendant with keyboard before selecting on Enter', () => {
     const onSelectItem = vi.fn()
     const Provider = ResourceList.Provider<TestItem>
