@@ -854,7 +854,8 @@ describe('DataSourcePanel', () => {
     expect(screen.getByText('季度报告.pdf')).toBeInTheDocument()
   })
 
-  it('opens the add dialog when selecting the file source from the header menu', () => {
+  it('opens the add dialog when selecting the file source from the header menu', async () => {
+    const user = userEvent.setup()
     const onAdd = vi.fn()
 
     render(
@@ -870,13 +871,14 @@ describe('DataSourcePanel', () => {
 
     expect(document.querySelector('input[type="file"]')).toBeNull()
 
-    fireEvent.mouseEnter(screen.getByRole('button', { name: '添加数据源' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '文件' }))
+    await user.click(screen.getByRole('button', { name: '添加数据源' }))
+    await user.click(await screen.findByRole('menuitem', { name: '文件' }))
 
     expect(onAdd).toHaveBeenCalledWith('file')
   })
 
-  it('shows source choices on header add hover and forwards the selected source', () => {
+  it('shows source choices when opening the header add menu and forwards the selected source', async () => {
+    const user = userEvent.setup()
     const onAdd = vi.fn()
 
     render(
@@ -890,8 +892,8 @@ describe('DataSourcePanel', () => {
       />
     )
 
-    fireEvent.mouseEnter(screen.getByRole('button', { name: '添加数据源' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '目录' }))
+    await user.click(screen.getByRole('button', { name: '添加数据源' }))
+    await user.click(await screen.findByRole('menuitem', { name: '目录' }))
 
     expect(onAdd).toHaveBeenCalledWith('directory')
   })

@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -39,7 +39,8 @@ jobs:
       - name: Build candidate documentation with the pinned website renderer
         env:
           COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
-        run: corepack pnpm website-docs:build
+        # Run the Node entry point directly to avoid pnpm's implicit desktop workspace install.
+        run: node scripts/websiteDocs/render.mjs build
 
   plan:
     name: Website docs plan
@@ -47,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4

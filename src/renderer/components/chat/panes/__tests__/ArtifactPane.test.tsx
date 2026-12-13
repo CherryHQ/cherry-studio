@@ -743,8 +743,12 @@ vi.mock('@renderer/ipc', async () => {
       // existing `getMetadata` mock so per-test size/type overrides keep driving the preview gates, and
       // `mocks.ipcRequest` stays reserved for the read/write routes its per-test queues expect.
       // The `file.tree.*` routes fan out to the per-operation tree mocks the tests drive directly.
-      request: (route: string, input: { rootPath?: string; options?: unknown; treeId?: string; revision?: number }) => {
+      request: (
+        route: string,
+        input: { rootPath?: string; options?: unknown; treeId?: string; revision?: number; path?: string }
+      ) => {
         if (route === 'file.get_metadata') return mocks.getMetadata(input)
+        if (route === 'file.read_text') return mocks.fsReadText(input.path)
         if (route === 'file.tree.create') return mocks.treeCreate(input.rootPath, input.options)
         if (route === 'file.tree.activate') return mocks.treeActivate(input.treeId, input.revision)
         if (route === 'file.tree.dispose') return mocks.treeDispose(input.treeId)
@@ -816,9 +820,6 @@ describe('ArtifactPane', () => {
           isDirectory: mocks.isDirectory,
           listDirectory: mocks.listDirectory,
           listDirectoryEntries: mocks.listDirectoryEntries
-        },
-        fs: {
-          readText: mocks.fsReadText
         }
       }
     })
@@ -1739,25 +1740,22 @@ describe('ArtifactPane', () => {
     const overlay = await screen.findByTestId('artifact-file-preview-overlay')
     const editor = await within(overlay).findByTestId('code-editor')
     expect(within(overlay).queryByText('common.saved')).not.toBeInTheDocument()
+    vi.useFakeTimers()
     fireEvent.change(editor, { target: { value: 'second' } })
     expect(within(overlay).getByRole('status')).toHaveTextContent('agent.preview_pane.edit.waiting')
-    await waitFor(
-      () => expect(within(overlay).getByRole('status')).toHaveTextContent('agent.preview_pane.edit.saving'),
-      { timeout: 3000 }
-    )
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    expect(within(overlay).getByRole('status')).toHaveTextContent('agent.preview_pane.edit.saving')
     fireEvent.change(editor, { target: { value: 'latest' } })
     await act(async () => {
       firstWrite.resolve({ mtime: 2, size: 6 })
       await firstWrite.promise
     })
     expect(within(overlay).getByRole('status')).not.toHaveTextContent('common.saved')
-    await waitFor(() => expect(within(overlay).getByRole('status')).toHaveTextContent('common.saved'), {
-      timeout: 3000
-    })
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    expect(within(overlay).getByRole('status')).toHaveTextContent('common.saved')
     expect(editor).toHaveValue('latest')
-    await waitFor(() => expect(within(overlay).queryByText('common.saved')).not.toBeInTheDocument(), {
-      timeout: 3000
-    })
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(within(overlay).queryByText('common.saved')).not.toBeInTheDocument()
     expect(editor).toBeInTheDocument()
   })
 
@@ -1812,14 +1810,15 @@ describe('ArtifactPane', () => {
 
     const overlay = await screen.findByTestId('artifact-file-preview-overlay')
     const editor = await within(overlay).findByTestId('code-editor')
+    vi.useFakeTimers()
     fireEvent.change(editor, { target: { value: 'unsaved' } })
 
-    const alert = await within(overlay).findByRole('alert', undefined, { timeout: 3000 })
-    fireEvent.click(within(alert).getByRole('button', { name: 'common.retry' }))
-
-    await waitFor(() =>
-      expect(within(alert).getByRole('button', { name: 'agent.preview_pane.edit.discard' })).toBeDisabled()
-    )
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    const alert = within(overlay).getByRole('alert')
+    await act(async () => {
+      fireEvent.click(within(alert).getByRole('button', { name: 'common.retry' }))
+    })
+    expect(within(alert).getByRole('button', { name: 'agent.preview_pane.edit.discard' })).toBeDisabled()
     expect(editor).not.toHaveAttribute('readonly')
     fireEvent.change(editor, { target: { value: 'queued edit' } })
     expect(editor).toHaveValue('queued edit')
@@ -1827,9 +1826,8 @@ describe('ArtifactPane', () => {
     await act(async () => {
       resolveRetry({ mtime: 2, size: 7 })
     })
-    await waitFor(() =>
-      expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(3)
-    )
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(3)
   })
 
   it('switches a rendered text file between preview and the editor; plain text has no toggle', async () => {

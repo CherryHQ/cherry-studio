@@ -7,6 +7,30 @@ another scheduler, submission queue, or agent loop. The
 [desktop driver](../../src/main/ai/runtime/piDurable/README.md) supplies Cherry's
 storage bindings, gateway models and host services.
 
+## Native Bash background contract
+
+The pinned SDK patch adds an opt-in `background` executor to `createBashTool`.
+The desktop adapter currently uses the foreground API. Ordinary Bash and
+PowerShell schemas and direct executable-array handling are unchanged.
+
+An enabled Bash tool accepts `run_in_background`. The executor receives the
+prepared command, environment options, execution timeout, native `callId` and
+`taskId`, and call context. It returns the existing completed result or a typed
+running receipt with an `executionId` and output cursor. Before returning running,
+the backend must commit session retention and revoke turn cancellation, including
+for in-flight promotion. This hook does not implement process ownership or
+cancellation fencing, and does not change Harness task cancellation.
+
+The native tool retains output limits and error diagnostics. Running structured
+output uses `status: "running"`, `executionId` and `outputCursor`, with no exit
+code. `outputSnapshotPath`, when supplied, names only output before handoff.
+Later executor output cannot update the original result. Completed execution
+keeps the existing output and nonzero-exit behavior.
+
+`tests/bashBackground.test.ts` exercises native Harness nested calls, programmatic
+running results and reopen without repeated execution. Host deduplication after
+acknowledgement loss, process cleanup and Agent Stop races need separate coverage.
+
 ## Configuration and ownership
 
 The factory takes a stable `backendId`, an `openStorage()` factory, native typed
@@ -118,9 +142,12 @@ publish the input facts they changed. Admission and input facts leave committed 
 Completion rides the update's last frame, or `activity.changed` when nothing else changed.
 Slow observers retain terminal batches through bounded recovery; final persistence must
 await `Observation.drain()` after native production stops.
-`runtime.settled()` joins admitted submissions, all native tasks including background work,
-and tracked relation delivery without closing storage. Shutdown completes admitted relation reads
-before closing storage and delivers their facts before closing feeds. The desktop backup barrier
+`runtime.settled()` joins all admitted submissions, all native tasks including background work,
+and tracked relation delivery without closing storage. `runtime.settled('writes')` waits for the same
+work except for queued follow-ups whose IDs match their conversation's inbox and whose queue is
+paused (`followUpsPaused`) or deferred (`followUpsDeferred`) with an `editHold` on its first
+follow-up. Those submissions remain queued for the next user action. Shutdown completes admitted
+relation reads before closing storage and delivers their facts before closing feeds. The desktop backup barrier
 joins settlement before draining observation callbacks and writing archives.
 
 Observations normalize committed `ConversationView` revisions, live assistant
@@ -177,7 +204,7 @@ of polling retained inputs or deriving completion from idle activity.
 ## Shared behavior
 
 The optional `behavior` factory option installs `agent-behavior` with Cherry's
-`HostPorts` and a `configureChild({ thread, parent, modelKey })` model-binding callback. Native tools, transactional
+`HostPorts` and a `configureChild({ thread, parent, modelKey, fork })` callback. Native tools, transactional
 records, hooks, memo, jobs and waits implement the harness ports. Product rules remain
 in `agent-behavior`; this adapter contains no second subagent or goal policy engine.
 

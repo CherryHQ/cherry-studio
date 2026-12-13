@@ -200,7 +200,8 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
           toolName: chunk.toolName,
-          args: chunk.input
+          args: chunk.input,
+          allowRawString: chunk.type === 'tool-input-error'
         })
         break
 
@@ -326,15 +327,19 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
   private handleToolCall({
     toolCallId,
     toolName,
-    args
+    args,
+    allowRawString
   }: {
     toolCallId: string
     toolName: string
     args: unknown
+    allowRawString: boolean
   }): void {
-    const call = this.toolCalls.get(toolCallId) ?? this.startToolCall(toolCallId, toolName, JSON.stringify(args ?? {}))
+    const call =
+      this.toolCalls.get(toolCallId) ??
+      this.startToolCall(toolCallId, toolName, remainingToolArguments('', args, allowRawString))
     if (call.completed) return
-    this.appendToolArguments(toolCallId, remainingToolArguments(call.arguments, args))
+    this.appendToolArguments(toolCallId, remainingToolArguments(call.arguments, args, allowRawString))
     call.completed = true
     this.finishReason = 'tool_calls'
   }

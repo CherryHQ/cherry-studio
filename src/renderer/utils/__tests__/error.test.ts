@@ -10,7 +10,6 @@ import {
   formatAiSdkError,
   formatErrorMessage,
   formatErrorMessageWithPrefix,
-  getErrorDetails,
   getErrorMessage,
   isAbortError,
   isTimeoutError,
@@ -73,44 +72,6 @@ describe('error', () => {
     expect(formatErrorMessageWithPrefix(error, 'Failed to delete the session')).toBe(
       'recycle_bin.move.blocked_generation'
     )
-  })
-
-  describe('getErrorDetails', () => {
-    it('should handle null or non-object values', () => {
-      expect(getErrorDetails(null)).toBeNull()
-      expect(getErrorDetails('string error')).toBe('string error')
-      expect(getErrorDetails(123)).toBe(123)
-    })
-
-    it('should extract properties from Error objects', () => {
-      const error = new Error('Test error')
-      const result = getErrorDetails(error)
-
-      expect(result.message).toBe('Test error')
-      expect(result.stack).toBeDefined()
-    })
-
-    it('should skip function properties', () => {
-      const objWithFunction = {
-        prop: 'value',
-        func: () => 'function'
-      }
-
-      const result = getErrorDetails(objWithFunction)
-      expect(result.prop).toBe('value')
-      expect(result.func).toBeUndefined()
-    })
-
-    it('should handle nested objects', () => {
-      const nestedError = {
-        message: 'Outer error',
-        cause: new Error('Inner error')
-      }
-
-      const result = getErrorDetails(nestedError)
-      expect(result.message).toBe('Outer error')
-      expect(result.cause.message).toBe('Inner error')
-    })
   })
 
   describe('formatErrorMessage', () => {

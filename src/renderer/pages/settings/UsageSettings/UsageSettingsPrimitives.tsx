@@ -41,7 +41,7 @@ export function UsageModelAvatar({
 
   return (
     <Avatar className="shrink-0" style={{ width: size, height: size }}>
-      <AvatarFallback className="bg-muted font-medium text-[10px] text-muted-foreground">
+      <AvatarFallback className="bg-muted text-[10px] font-medium text-muted-foreground">
         {(modelName || providerId || '?').slice(0, 1).toUpperCase()}
       </AvatarFallback>
     </Avatar>
@@ -90,7 +90,7 @@ export function UsageSourceLabel({
         <EmojiIcon emoji={sourceIcon} size={size} />
       ) : (
         <Avatar className="shrink-0" style={{ width: size, height: size }}>
-          <AvatarFallback className="bg-muted font-medium text-[10px] text-muted-foreground">{fallback}</AvatarFallback>
+          <AvatarFallback className="bg-muted text-[10px] font-medium text-muted-foreground">{fallback}</AvatarFallback>
         </Avatar>
       )}
       <span className="min-w-0 break-words">{children}</span>
@@ -119,16 +119,16 @@ export function MetricCell({
 
   return (
     <div className="flex min-h-24 min-w-0 flex-col bg-background p-3 @[640px]/usage:px-4">
-      <div className="text-muted-foreground text-xs leading-5">{label}</div>
+      <div className="text-xs leading-5 text-muted-foreground">{label}</div>
       <div className="mt-2 flex min-h-8 min-w-0 items-center gap-3">
-        <div className="min-w-0 flex-1 text-pretty break-words font-semibold text-foreground text-xl leading-6">
+        <div className="min-w-0 flex-1 text-xl leading-6 font-semibold text-pretty break-words text-foreground">
           {value}
         </div>
         {hasTrend && <MetricSparkline values={trendValues} />}
       </div>
       <div className="mt-auto flex min-w-0 flex-col gap-1 pt-2">
         <MetricDelta change={delta} label={deltaLabel} formatDelta={formatDelta} />
-        {helper && <div className="min-w-0 text-pretty text-foreground-tertiary text-xs leading-5">{helper}</div>}
+        {helper && <div className="min-w-0 text-xs leading-5 text-pretty text-foreground-tertiary">{helper}</div>}
       </div>
     </div>
   )
@@ -136,7 +136,7 @@ export function MetricCell({
 
 export function MetricStripSkeleton() {
   return (
-    <div className="grid min-w-0 @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4 grid-cols-1 gap-px bg-border">
+    <div className="grid min-w-0 grid-cols-1 gap-px bg-border @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4">
       {Array.from({ length: 4 }, (_, index) => (
         <div key={index} className="bg-background p-3 @[640px]/usage:px-4">
           <Skeleton className="h-20 rounded-md" />
@@ -210,10 +210,10 @@ export function MetricDelta({
 export function InsightCell({ label, value, helper }: { label: string; value: ReactNode; helper?: ReactNode }) {
   return (
     <div className="flex min-h-24 min-w-0 flex-col bg-background p-3 @[640px]/usage:px-4">
-      <div className="text-muted-foreground text-xs leading-5">{label}</div>
-      <div className="mt-1 min-w-0 break-words font-semibold text-base text-foreground leading-6">{value}</div>
+      <div className="text-xs leading-5 text-muted-foreground">{label}</div>
+      <div className="mt-1 min-w-0 text-base leading-6 font-semibold break-words text-foreground">{value}</div>
       {helper && (
-        <div className="mt-auto min-w-0 break-words pt-1 text-foreground-tertiary text-xs leading-5">{helper}</div>
+        <div className="mt-auto min-w-0 pt-1 text-xs leading-5 break-words text-foreground-tertiary">{helper}</div>
       )}
     </div>
   )
@@ -225,9 +225,10 @@ export function UsageResponsiveShell({ children }: { children: ReactNode }) {
   return (
     <SettingsContentColumn
       theme={theme}
+      width="wide"
       className="min-w-0 overflow-x-hidden"
       // Wider than form settings so 4-col metrics and the year heatmap fit, but still capped on ultrawide windows.
-      innerClassName="min-w-0 w-full">
+      innerClassName="min-w-0">
       <div className="@container/usage flex min-w-0 flex-col gap-6">{children}</div>
     </SettingsContentColumn>
   )
@@ -247,15 +248,15 @@ export function UsagePanel({ className, ...props }: ComponentPropsWithoutRef<'di
 }
 
 export function UsagePanelHeader({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
-  return <div className={cn('border-border border-b p-3', className)} {...props} />
+  return <div className={cn('border-b border-border p-3', className)} {...props} />
 }
 
 export function UsageSectionTitle({ className, ...props }: ComponentPropsWithoutRef<'h2'>) {
-  return <h2 className={cn('font-semibold text-base text-foreground', className)} {...props} />
+  return <h2 className={cn('text-base font-semibold text-foreground', className)} {...props} />
 }
 
 export function UsagePanelTitle({ className, ...props }: ComponentPropsWithoutRef<'h3'>) {
-  return <h3 className={cn('font-medium text-foreground text-sm', className)} {...props} />
+  return <h3 className={cn('text-sm font-medium text-foreground', className)} {...props} />
 }
 
 export function UsageControlRow({
@@ -269,7 +270,7 @@ export function UsageControlRow({
 }) {
   return (
     <div className={cn('min-w-0', className)}>
-      <div className="mb-1 text-muted-foreground text-xs">{label}</div>
+      <div className="mb-1 text-xs text-muted-foreground">{label}</div>
       <div className="-mx-1 max-w-[calc(100%+0.5rem)] overflow-x-auto px-1">{children}</div>
     </div>
   )
@@ -277,7 +278,7 @@ export function UsageControlRow({
 
 export function UsageSectionHeader({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-w-0 @[640px]/usage:flex-row flex-col @[640px]/usage:items-start @[640px]/usage:justify-between gap-3">
+    <div className="flex min-w-0 flex-col gap-3 @[640px]/usage:flex-row @[640px]/usage:items-start @[640px]/usage:justify-between">
       {children}
     </div>
   )

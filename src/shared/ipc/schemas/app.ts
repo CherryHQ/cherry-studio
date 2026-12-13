@@ -86,6 +86,13 @@ export const appRequestSchemas = {
     })
   }),
   'app.relaunch': defineRoute({ input: z.void(), output: z.void() }),
+  // `resolve` expands a leading `~` to the home directory before resolving to an absolute path.
+  'app.path.resolve': defineRoute({ input: z.string(), output: z.string() }),
+  'app.path.is_inside': defineRoute({
+    input: z.strictObject({ childPath: z.string(), parentPath: z.string() }),
+    output: z.boolean()
+  }),
+  'app.path.has_write_permission': defineRoute({ input: z.string(), output: z.boolean() }),
   'app.adjust_zoom': defineRoute({
     input: z.object({ delta: z.number(), reset: z.boolean().optional() }),
     output: z.number()

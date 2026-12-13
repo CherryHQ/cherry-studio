@@ -5,7 +5,7 @@ sources:
   - src/main/ai/runtime
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/identityHooks.ts
-  - src/main/ai/runtime/pi/identityExtension.ts
+  - src/main/ai/runtime/piDurable/durableDesktop.ts
   - src/main/ai/agents/bootstrap.ts
   - src/main/ai/mcp/servers/agentMemory.ts
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
@@ -62,7 +62,9 @@ actual exposure: `tools.mcp__cherry_tools__…()` inside `codemode` while codemo
 is enabled; otherwise, on Pi Durable only, a direct call after `tool_search`
 loads the tool, because Durable defers MCP tools while Pi exposes them to
 codemode only and leaves `tool_search` inactive. With no path left, the
-guidance that names those tools is omitted.
+guidance that names those tools is omitted. The Inline UI section is the exception:
+`render_ui` carries the always-load key, so Pi Durable offers it upfront and the
+section names a direct call on every runtime. Scripts cannot call it.
 
 Pi and Pi Durable send the current workspace path in a `<cwd>` section.
 The Agent editor shows the workspace path as read-only. A preview opened from
@@ -131,17 +133,17 @@ Saving `agent.instructions` invalidates the connection rebuild signature. Change
 
 System Prompt variables are resolved by `buildAgentPrompt` when an Agent
 runtime connection is created or rebuilt. `{{model_name}}` uses the effective connection model name: the session override
-when configured for an interactive turn, otherwise the Agent default. Headless
-(scheduled or responder-less) runs use the Agent default and ignore session
-overrides. Volatile values such as `{{date}}`, `{{time}}`,
+when configured for an interactive turn or a cross-session delivery, otherwise
+the Agent default. Other headless runs, including scheduled turns, use the Agent
+default and ignore session overrides. Volatile values such as `{{date}}`, `{{time}}`,
 and `{{datetime}}` remain connection snapshots until another rebuild; they do
 not force a rebuild every turn.
 
 ## Implementation map
 
 - `src/main/ai/agents/prompt` owns shared precedence, variable materialization, and the `{ base, append }` contract.
-- Runtime drivers under `src/main/ai/runtime/{claudeCode,pi,piDurable}/` map that contract into their SDK/composition.
+- Runtime drivers under `src/main/ai/runtime/{claudeCode,piDurable}/` map that contract into their SDK/composition.
 - `src/main/ai/agents/prompt/promptContext.ts` owns workspace base selection and persona/memory context.
-- `src/main/ai/runtime/claudeCode/identityHooks.ts`, `src/main/ai/runtime/pi/identityExtension.ts` and `src/main/ai/runtime/piDurable/durableDesktop.ts` deliver live identity through native hooks or prompt sections.
+- `src/main/ai/runtime/claudeCode/identityHooks.ts` and `src/main/ai/runtime/piDurable/durableDesktop.ts` deliver live identity through native hooks or prompt sections.
 - `src/main/ai/agents/bootstrap.ts` owns first-run persona and user onboarding guidance.
 - `src/main/ai/agentSession/AgentSessionRuntimeService.ts` owns next-turn connection reconciliation.

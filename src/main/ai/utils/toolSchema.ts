@@ -30,7 +30,7 @@ function decodePointerSegment(segment: string): string {
   return decoded.replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
-function resolveLocalPointer(root: Record<string, unknown>, ref: string): unknown {
+export function resolveLocalPointer(root: unknown, ref: string): unknown {
   if (!ref.startsWith('#/')) return undefined
   const segments = ref.slice(2).split('/').map(decodePointerSegment)
   let current: unknown = root
@@ -53,7 +53,7 @@ function hasObjectCompatibleType(type: unknown): boolean {
   return Array.isArray(type) && type.includes('object')
 }
 
-function resolveRefTarget(
+export function resolveRefTarget(
   node: Record<string, unknown>,
   root: Record<string, unknown>,
   visited: Set<string>

@@ -37,6 +37,7 @@ interface AgentChatMainProps {
   selectAllPagination?: MessageListSelectAllPagination
   onOpenCitationsPanel: (payload: { citations: Citation[] }) => void
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
+  sendMessage?: MessageListActions['sendMessage']
   getMessageSiblings?: MessageListState['getMessageSiblings']
   setActiveBranch?: MessageListActions['setActiveBranch']
   deleteMessage: (messageId: string) => Promise<void>
@@ -65,6 +66,7 @@ export default function AgentChatMain({
   selectAllPagination,
   onOpenCitationsPanel,
   openDiagnosticReport,
+  sendMessage,
   deleteMessage,
   getMessageSiblings,
   setActiveBranch,
@@ -104,6 +106,7 @@ export default function AgentChatMain({
           selectAllPagination={selectAllPagination}
           onOpenCitationsPanel={onOpenCitationsPanel}
           openDiagnosticReport={openDiagnosticReport}
+          sendMessage={agentId && !readOnly ? sendMessage : undefined}
           getMessageSiblings={getMessageSiblings}
           setActiveBranch={setActiveBranch}
           deleteMessage={agentId && !readOnly ? deleteMessage : undefined}

@@ -16,9 +16,10 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, Tooltip } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
+import { loggerService } from '@logger'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
@@ -48,6 +49,8 @@ import {
 } from './sidebarShortcuts'
 
 const FeedbackDialog = lazy(() => import('../feedback/FeedbackDialog'))
+
+const logger = loggerService.withContext('Sidebar')
 
 function applyEntryOrder(entries: ResolvedSidebarEntry[], orderedKeys: readonly string[]): ResolvedSidebarEntry[] {
   const byKey = new Map(entries.map((entry) => [entry.key, entry]))
@@ -84,8 +87,9 @@ export default function Sidebar({
   const [feedbackDialogMounted, setFeedbackDialogMounted] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
-  const userMenuOpenedByPointerRef = useRef(false)
   const openingNotificationsRef = useRef(false)
+  const restoreFocusAfterActionRef = useRef(false)
+  const pendingMenuActionRef = useRef<(() => void | Promise<void>) | null>(null)
   const [hoverVisible, setHoverVisible] = useState(false)
   const activeSidebarWidth = previewSidebarWidth ?? sidebarWidth
   const layout = getSidebarLayout(activeSidebarWidth)
@@ -120,9 +124,13 @@ export default function Sidebar({
     },
     [layout]
   )
-  const handleUserMenuToggle = useCallback(
-    () => handleUserMenuOpenChange(!userMenuOpen),
-    [handleUserMenuOpenChange, userMenuOpen]
+  const runAfterUserMenuClose = useCallback(
+    (action: () => void | Promise<void>, options?: { restoreFocus?: boolean }) => {
+      pendingMenuActionRef.current = action
+      restoreFocusAfterActionRef.current = options?.restoreFocus === true
+      handleUserMenuOpenChange(false)
+    },
+    [handleUserMenuOpenChange]
   )
   useEffect(() => {
     if (!userMenuOpen) return
@@ -137,7 +145,7 @@ export default function Sidebar({
       avatar: avatar || undefined,
       indicator:
         notificationCenter?.hasUnread || showSubscribeDot ? (
-          <span className="pointer-events-none absolute right-0.5 top-0.5 size-1.5 rounded-full bg-destructive">
+          <span className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-destructive">
             <span id={unreadDescriptionId} className="sr-only" aria-hidden="true">
               {[
                 notificationCenter?.hasUnread && t('notification.center.unread'),
@@ -147,41 +155,44 @@ export default function Sidebar({
                 .join(' · ')}
             </span>
           </span>
-        ) : undefined,
-      onClick: handleUserMenuToggle
+        ) : undefined
     }),
-    [avatar, handleUserMenuToggle, notificationCenter?.hasUnread, showSubscribeDot, unreadDescriptionId, t, userName]
+    [avatar, notificationCenter?.hasUnread, showSubscribeDot, unreadDescriptionId, t, userName]
   )
   const renderSidebarUserTrigger = useCallback(
     (trigger: ReactElement) => (
-      <PopoverTrigger
+      <DropdownMenuTrigger
         asChild
         className="relative"
         data-notification-anchor="left"
-        aria-describedby={notificationCenter?.hasUnread || showSubscribeDot ? unreadDescriptionId : undefined}
-        onPointerDown={() => (userMenuOpenedByPointerRef.current = true)}
-        onKeyDown={() => (userMenuOpenedByPointerRef.current = false)}>
+        aria-describedby={notificationCenter?.hasUnread || showSubscribeDot ? unreadDescriptionId : undefined}>
         {trigger}
-      </PopoverTrigger>
+      </DropdownMenuTrigger>
     ),
     [notificationCenter?.hasUnread, showSubscribeDot, unreadDescriptionId]
   )
   const renderUserMenu = () =>
     userMenuOpen ? (
-      <PopoverContent
+      <DropdownMenuContent
         aria-label={t('sidebar.account_menu')}
         align="start"
         side={showUserInFooter ? 'top' : 'bottom'}
         sideOffset={8}
-        className="w-56 rounded-md p-0"
-        onOpenAutoFocus={(event) => {
-          if (userMenuOpenedByPointerRef.current) event.preventDefault()
-        }}
+        className="w-56"
         onCloseAutoFocus={(event) => {
           if (openingNotificationsRef.current) {
             event.preventDefault()
             openingNotificationsRef.current = false
           }
+          const action = pendingMenuActionRef.current
+          if (!action) return
+          pendingMenuActionRef.current = null
+          // Actions that only open a tab leave focus on the avatar; dialogs take focus themselves.
+          if (!restoreFocusAfterActionRef.current) event.preventDefault()
+          restoreFocusAfterActionRef.current = false
+          void Promise.resolve()
+            .then(action)
+            .catch((error) => logger.error('Failed to run account menu action', error as Error))
         }}
         onClick={(event) => event.stopPropagation()}>
         <UserAccountPanel
@@ -189,9 +200,9 @@ export default function Sidebar({
           onNotificationsOpen={() => {
             openingNotificationsRef.current = true
           }}>
-          <HelpMenu onFeedbackClick={handleOpenFeedback} onRequestClose={() => handleUserMenuOpenChange(false)} />
+          <HelpMenu onFeedbackClick={handleOpenFeedback} runAfterClose={runAfterUserMenuClose} />
         </UserAccountPanel>
-      </PopoverContent>
+      </DropdownMenuContent>
     ) : null
 
   const resolvedEntries = useMemo(
@@ -260,7 +271,7 @@ export default function Sidebar({
           ]
         }
       }),
-    [activateShortcut, navigation, registry, remove, resolutions, shortcuts, t]
+    [activateShortcut, navigation, registry, remove, resolutions, t]
   )
   const [entries, setOptimisticEntryOrder] = useOptimistic(resolvedEntries, applyEntryOrder)
 
@@ -322,7 +333,7 @@ export default function Sidebar({
 
   return (
     <div ref={ref} id="app-sidebar" data-ui="app.sidebar" className="relative h-full [-webkit-app-region:no-drag]">
-      <Popover open={layout !== 'hidden' && userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
+      <DropdownMenu modal={false} open={layout !== 'hidden' && userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
         <UISidebar
           width={activeSidebarWidth}
           setWidth={setSidebarWidth}
@@ -331,9 +342,9 @@ export default function Sidebar({
           {...sidebarProps}
         />
         {layout !== 'hidden' && renderUserMenu()}
-      </Popover>
+      </DropdownMenu>
       {hoverVisible && layout === 'hidden' && (
-        <Popover open={userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
+        <DropdownMenu modal={false} open={userMenuOpen} onOpenChange={handleUserMenuOpenChange}>
           <UISidebar
             width={activeSidebarWidth}
             setWidth={setSidebarWidth}
@@ -344,7 +355,7 @@ export default function Sidebar({
             {...sidebarProps}
           />
           {renderUserMenu()}
-        </Popover>
+        </DropdownMenu>
       )}
       {feedbackDialogMounted ? (
         <Suspense fallback={null}>

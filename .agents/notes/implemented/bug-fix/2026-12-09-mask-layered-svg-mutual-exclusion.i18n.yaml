@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-09-mask-layered-svg-mutual-exclusion.md
+2026-12-09-mask-layered-svg-mutual-exclusion.md: 047dd339d1f946dee066ed2ae605617296f12dca
+2026-12-09-mask-layered-svg-mutual-exclusion.zh.md: a16ca3e133468ae667c4fdd01edab699e97c0d6a

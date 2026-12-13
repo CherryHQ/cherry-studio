@@ -57,6 +57,18 @@ export const PoeModelsResponseSchema = z
     return { ...response, data, skippedModelCount: response.data.length - data.length }
   })
 
+// === OpenAI Codex (/models?client_version=) ===
+export const CodexModelsResponseSchema = z.object({
+  models: z.array(
+    z.looseObject({
+      slug: z.string(),
+      display_name: z.string().nullish(),
+      visibility: z.string().nullish(),
+      context_window: z.number().nullish()
+    })
+  )
+})
+
 // === GitHub Copilot (/models) ===
 export const CopilotModelsResponseSchema = z.object({
   data: z.array(

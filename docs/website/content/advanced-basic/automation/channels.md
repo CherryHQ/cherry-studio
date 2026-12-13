@@ -4,17 +4,17 @@ icon: comment-dots
 
 # 频道
 
-频道把一个智能体连接到外部消息平台。当前可配置飞书、Telegram、QQ、微信、Discord 和 Slack；各平台需要的机器人凭据和会话标识不同。
+频道把一个智能体连接到外部消息平台。各平台需要的机器人凭据和会话标识不同。
 
 {% hint style="success" %}
 推荐先在【工作】中告诉智能体：“为当前智能体配置飞书频道，用于接收群消息并发送任务结果。”智能体会按用途询问必要信息，比直接面对所有平台字段更快。需要精确修改时，再使用【设置】→【频道】。
 {% endhint %}
 
-<figure><img src="../../assets/ba51e18db6977f0202c709b4.webp" alt="频道设置中的飞书、Telegram、QQ、微信、Discord 和 Slack 平台入口"><figcaption><p>先选择要接入的平台，再点击【添加】；不同平台需要准备的账号和凭据不同。</p></figcaption></figure>
+<figure><img src="../../assets/channels-overview-zh.webp" alt="频道总览中的平台、连接状态、开关与更多操作"><figcaption><p>同一个列表显示各平台已添加的频道。</p></figcaption></figure>
 
 ## 手动配置路径
 
-【设置】→【频道】→选择平台→【添加】。
+打开【设置】→【频道】。首次接入时直接选择平台。已有频道时，点击右上角【添加】再选择平台。通过列表中的开关启停频道，在【更多】菜单中编辑配置或查看日志。
 
 {% stepper %}
 {% step %}

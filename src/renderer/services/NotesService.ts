@@ -1,13 +1,23 @@
+import { Mutex } from 'async-mutex'
+
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import type { NotesSortType, NotesTreeNode } from '@renderer/types/note'
 import { getFileDirectory } from '@renderer/utils/file'
+import { joinPath } from '@renderer/utils/path'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { TreeDirRoot, TreeNode } from '@shared/utils/file'
+import {
+  decodeMarkdownNote,
+  isMarkdownNote,
+  MarkdownNoteEncodingError,
+  type MarkdownNoteFallbackEncodingMap
+} from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('NotesService')
 
 const MARKDOWN_EXT = '.md'
+const importWriteLock = new Mutex()
 let defaultNotesPathPromise: Promise<string> | null = null
 
 export interface UploadResult {
@@ -91,9 +101,16 @@ export function sortTree(nodes: NotesTreeNode[], sortType: NotesSortType): Notes
 
 export async function addDir(name: string, parentPath: string): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
-  const basePath = resolved.path
+  return addDirInDirectory(name, resolved.path)
+}
+
+export async function addDirInDirectory(name: string, directory: string): Promise<{ path: string; name: string }> {
+  const basePath = normalizeDirectoryPath(directory)
+  if (!basePath) {
+    throw new Error('Target notes directory is required')
+  }
   const { safeName } = await window.api.file.checkFileName(basePath, name, false)
-  const fullPath = `${basePath}/${safeName}`
+  const fullPath = joinPath(basePath, safeName)
   await window.api.file.mkdir(fullPath)
   return { path: fullPath, name: safeName }
 }
@@ -104,9 +121,25 @@ export async function addNote(
   parentPath: string
 ): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
-  const basePath = resolved.path
-  const { safeName } = await window.api.file.checkFileName(basePath, name, true)
-  const notePath = `${basePath}/${safeName}${MARKDOWN_EXT}`
+  return addNoteInDirectory(name, content, resolved.path)
+}
+
+export async function addNoteInDirectory(
+  name: string,
+  content: string,
+  directory: string
+): Promise<{ path: string; name: string }> {
+  const basePath = normalizeDirectoryPath(directory)
+  if (!basePath) {
+    throw new Error('Target notes directory is required')
+  }
+  const title = stripMarkdownExt(name) || name
+  let { safeName } = await window.api.file.checkFileName(basePath, title, true)
+  // Notes hides dotfiles. Check the visible name for collisions before writing it.
+  if (safeName.startsWith('.')) {
+    safeName = (await window.api.file.checkFileName(basePath, `_${safeName}`, true)).safeName
+  }
+  const notePath = joinPath(basePath, `${safeName}${MARKDOWN_EXT}`)
   await window.api.file.write(notePath, content)
   return { path: notePath, name: safeName }
 }
@@ -192,11 +225,17 @@ export async function delNode(node: NotesTreeNode): Promise<void> {
   }
 }
 
+export class HiddenNoteNameError extends Error {}
+
 export async function renameNode(node: NotesTreeNode, newName: string): Promise<{ path: string; name: string }> {
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
-  const { safeName, exists } = await window.api.file.checkFileName(parentDir, newName, isFile)
+  const title = isFile ? stripMarkdownExt(newName) || newName : newName
+  const { safeName, exists } = await window.api.file.checkFileName(parentDir, title, isFile)
 
+  if (safeName.startsWith('.')) {
+    throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)
+  }
   if (exists) {
     throw new Error(`Target name already exists: ${safeName}`)
   }
@@ -210,7 +249,40 @@ export async function renameNode(node: NotesTreeNode, newName: string): Promise<
   return { path: `${parentDir}/${safeName}`, name: safeName }
 }
 
-export async function uploadNotes(files: File[], targetPath: string): Promise<UploadResult> {
+export interface PendingEncodingNote {
+  fileIndex: number
+  name: string
+  bytes: Uint8Array
+}
+
+export async function findNotesNeedingEncoding(files: File[]): Promise<PendingEncodingNote[]> {
+  const pending: PendingEncodingNote[] = []
+  for (const [fileIndex, file] of files.entries()) {
+    if (!isMarkdownNote(file.name) || typeof file.arrayBuffer !== 'function') continue
+    let bytes: Uint8Array
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer())
+    } catch (error) {
+      // Let the uploader report unreadable files individually instead of aborting the batch.
+      logger.warn('Failed to pre-scan Markdown note encoding:', error as Error)
+      continue
+    }
+    try {
+      decodeMarkdownNote(bytes)
+    } catch (error) {
+      if (error instanceof MarkdownNoteEncodingError) {
+        pending.push({ fileIndex, name: file.webkitRelativePath || file.name, bytes })
+      }
+    }
+  }
+  return pending
+}
+
+export async function uploadNotes(
+  files: File[],
+  targetPath: string,
+  fallbackEncodings?: MarkdownNoteFallbackEncodingMap
+): Promise<UploadResult> {
   const basePath = normalizePath(targetPath)
   const totalFiles = files.length
 
@@ -240,7 +312,7 @@ export async function uploadNotes(files: File[], targetPath: string): Promise<Up
         // For browser File API, we'd need to use FileReader and create temp files
         // For now, fall back to the old method for these cases
         logger.warn('File without path detected, using fallback method')
-        return uploadNotesLegacy(files, targetPath)
+        return uploadNotesLegacy(files, targetPath, fallbackEncodings)
       }
     }
 
@@ -249,7 +321,7 @@ export async function uploadNotes(files: File[], targetPath: string): Promise<Up
     // gone with the FileStorage chokidar singleton. The new per-tree
     // chokidar instance still fires N `add` events; the renderer's
     // projection effect debounces them implicitly via React batching.
-    const result = await window.api.file.batchUploadMarkdown(filePaths, basePath)
+    const result = await window.api.file.batchUploadMarkdown(filePaths, basePath, fallbackEncodings)
 
     return {
       uploadedNodes: [],
@@ -269,12 +341,21 @@ export async function uploadNotes(files: File[], targetPath: string): Promise<Up
  * Legacy upload method using Renderer process
  * Kept as fallback for browser File API files without paths
  */
-async function uploadNotesLegacy(files: File[], targetPath: string): Promise<UploadResult> {
+async function uploadNotesLegacy(
+  files: File[],
+  targetPath: string,
+  fallbackEncodings?: MarkdownNoteFallbackEncodingMap
+): Promise<UploadResult> {
   const basePath = normalizePath(targetPath)
-  const markdownFiles = filterMarkdown(files)
-  const skippedFiles = files.length - markdownFiles.length
+  const markdownEntries: Array<{ file: File; sourceIndex: number }> = []
+  for (const [sourceIndex, file] of files.entries()) {
+    if (isMarkdownNote(file.name)) {
+      markdownEntries.push({ file, sourceIndex })
+    }
+  }
+  const skippedFiles = files.length - markdownEntries.length
 
-  if (markdownFiles.length === 0) {
+  if (markdownEntries.length === 0) {
     return {
       uploadedNodes: [],
       totalFiles: files.length,
@@ -285,7 +366,10 @@ async function uploadNotesLegacy(files: File[], targetPath: string): Promise<Upl
     }
   }
 
-  const folders = collectFolders(markdownFiles, basePath)
+  const folders = collectFolders(
+    markdownEntries.map(({ file }) => file),
+    basePath
+  )
   await createFolders(folders)
 
   let fileCount = 0
@@ -293,19 +377,19 @@ async function uploadNotesLegacy(files: File[], targetPath: string): Promise<Upl
   const BATCH_SIZE = 5 // Process 5 files concurrently to balance performance and responsiveness
 
   // Process files in batches to avoid blocking the UI thread
-  for (let i = 0; i < markdownFiles.length; i += BATCH_SIZE) {
-    const batch = markdownFiles.slice(i, i + BATCH_SIZE)
+  for (let i = 0; i < markdownEntries.length; i += BATCH_SIZE) {
+    const batch = markdownEntries.slice(i, i + BATCH_SIZE)
 
     // Process current batch in parallel
     const results = await Promise.allSettled(
-      batch.map(async (file) => {
+      batch.map(async ({ file, sourceIndex }) => {
         const { dir, name } = resolveFileTarget(file, basePath)
-        const { safeName } = await window.api.file.checkFileName(dir, name, true)
-        const finalPath = `${dir}/${safeName}${MARKDOWN_EXT}`
-
-        const content = await file.text()
-        await window.api.file.write(finalPath, content)
-        return true
+        const content = decodeMarkdownNote(new Uint8Array(await file.arrayBuffer()), fallbackEncodings?.[sourceIndex])
+        // Two accepted extensions can map to the same note. Let the next name check see this write.
+        await importWriteLock.runExclusive(async () => {
+          const { safeName } = await window.api.file.checkFileName(dir, name, true)
+          await window.api.file.write(`${dir}/${safeName}${MARKDOWN_EXT}`, content)
+        })
       })
     )
 
@@ -320,7 +404,7 @@ async function uploadNotesLegacy(files: File[], targetPath: string): Promise<Upl
     })
 
     // Yield to the event loop between batches to keep UI responsive
-    if (i + BATCH_SIZE < markdownFiles.length) {
+    if (i + BATCH_SIZE < markdownEntries.length) {
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
   }
@@ -362,8 +446,18 @@ function normalizePath(value: string): string {
   return value.replace(/\\/g, '/')
 }
 
-function filterMarkdown(files: File[]): File[] {
-  return files.filter((file) => file.name.toLowerCase().endsWith(MARKDOWN_EXT))
+function normalizeDirectoryPath(value: string): string {
+  if (!value.trim()) {
+    return ''
+  }
+  const normalized = normalizePath(value)
+  if (/^\/+$/.test(normalized)) {
+    return '/'
+  }
+  if (/^[A-Za-z]:\/+$/.test(normalized)) {
+    return `${normalized.slice(0, 2)}/`
+  }
+  return normalized.replace(/\/+$/, '')
 }
 
 function collectFolders(files: File[], basePath: string): Set<string> {
@@ -402,15 +496,8 @@ async function createFolders(folders: Set<string>): Promise<void> {
 }
 
 function resolveFileTarget(file: File, basePath: string): { dir: string; name: string } {
-  if (!file.webkitRelativePath || !file.webkitRelativePath.includes('/')) {
-    const nameWithoutExt = file.name.endsWith(MARKDOWN_EXT) ? file.name.slice(0, -MARKDOWN_EXT.length) : file.name
-    return { dir: basePath, name: nameWithoutExt }
-  }
-
-  const parts = file.webkitRelativePath.split('/')
-  const fileName = parts.pop() || file.name
-  const dirPath = `${basePath}/${parts.join('/')}`
-  const nameWithoutExt = fileName.endsWith(MARKDOWN_EXT) ? fileName.slice(0, -MARKDOWN_EXT.length) : fileName
-
-  return { dir: dirPath, name: nameWithoutExt }
+  const relativePath = file.webkitRelativePath || ''
+  const slash = relativePath.lastIndexOf('/')
+  const dir = slash < 0 ? basePath : `${basePath}/${relativePath.slice(0, slash)}`
+  return { dir, name: file.name.slice(0, file.name.lastIndexOf('.')) }
 }

@@ -179,7 +179,7 @@ the older Hugging Face decoder is not a fallback for it.
 
 Bundle files and shared artifacts are scanned separately, and callers compose them. A
 bundle whose weights are complete but whose runtime is missing keeps the `not_downloaded`
-status and includes a `missing_shared_runtime` hint so the model card can explain why it is
+status and includes a `missing_shared_runtime` hint so the model row can explain why it is
 unavailable. Download installs only the missing runtime rather than re-fetching the model files.
 
 ### Superseded layouts
@@ -199,6 +199,21 @@ disk would then read as incomplete and be fetched again. `resolveInstalledDir` r
 directories afterwards rather than trusting the attempt's own verdict, so the one case that
 cannot be repaired reports "nothing installed" instead of handing out a path that has since
 lost files.
+
+### Offline copies
+
+A machine without network access can be seeded by copying files from a connected one, but both
+parts are required. The bundle's files alone leave its shared runtime missing, so the bundle
+still reports not-installed.
+
+- Model files: `{userData}/Runtime/models/pp-ocrv6/` (for the OCR bundle; the files sit directly
+  in that directory, with the names from its `files` list).
+- Shared runtime: `{userData}/Toolchain/onnxruntime/<installSubdir>/` for the platform in
+  `catalog.ts`, such as `napi-v6/linux/x64`. This part is platform- and architecture-specific,
+  so copy it from a machine that matches the target.
+
+Model files are platform-independent and can come from any machine. The `Toolchain` contents
+must match the target's OS and architecture.
 
 ## Installing and removing
 
@@ -334,9 +349,9 @@ The renderer observes the map with the read-only `useSharedCacheValue` hook. On 
 snapshot; it ignores the response body. Disk remains the durable fact, Shared Cache is the
 cross-window projection, and an old RPC completion has no renderer state to overwrite.
 
-The settings cards render from `list`, one card per capability bundle, with name and subtitle
-read from the capability's i18n keys. Shipping a new capability therefore needs no new route
-or handler, but does require the catalog, shared vocabulary and presentation described below.
+The settings list renders one row per bundle reported by `list`. Each row shows the capability
+icon, localized model name, and links to its sources. The existing route and handlers use the
+catalog, shared vocabulary, and presentation described below.
 
 ## Adding a model
 
@@ -349,8 +364,8 @@ or handler, but does require the catalog, shared vocabulary and presentation des
 4. Add its id — and, for a new capability, that capability and its bundle mapping — to
    `src/shared/data/presets/localModel.ts`.
 5. Add its removal hooks in `capabilities/capabilityHooks.ts`.
-6. For a new capability, add its card icon in `LocalModelsSection` and its `name`/`subtitle`
-   i18n keys.
+6. Add the model's name key and source links in `LocalModelsSection`. Add an icon for a new
+   capability.
 7. For a new capability, add a directory under `capabilities/` containing its request/result
    maps and facade service, plus a typed utility-process entry and handlers.
 

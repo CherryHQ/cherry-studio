@@ -15,6 +15,8 @@ Moving Cherry-owned chat prompts to Responses instructions remains intentional: 
 
 `contextOwner: 'caller'` covers prompts and tools as well as history. Caller requests retain `request.system` and client tool definitions without Cherry's prompt assembly, registry selection, deferred exposition, or web-tool routing. `disableTools` remains effective. Normal chat retains its existing prompt assembly and Responses instructions behavior.
 
+For authenticated internal Anthropic Agent requests targeting Anthropic Messages in the `anthropic` provider options namespace, the gateway applies a Provider's explicitly saved cache TTL to existing `ephemeral` breakpoints during AI SDK conversion when caching is enabled (`1h` sets `ttl: '1h'`, and `5m` removes the `ttl` field). A missing saved TTL, disabled caching (including `tokenThreshold: 0`), or an external gateway request preserves the incoming breakpoints, and the TTL override only applies to existing breakpoints.
+
 For Responses input targeting Responses output, adapters that consume `providerOptions.instructions` receive top-level `instructions` independently of the input messages, including empty instructions and trusted reasoning overrides. Open Responses and xAI Responses derive instructions from messages instead: keep the converter's leading system message for those adapters. Endpoint protocol alone does not establish support for the provider option. Cross-protocol requests retain converter-based prompt mapping. System/developer turns stay in the message sequence; AI SDK may normalize their wire roles.
 
 The existing AI SDK execution path, `messageRules`, feature collection, compatibility middleware, and tracing remain active. Context ownership is not a raw HTTP bypass or a guarantee that unknown protocol fields survive SDK conversion.
@@ -45,3 +47,5 @@ Gateway clients own tool discovery and agent context. Cherry no longer adds defe
 - Regression — `src/main/ai/runtime/aiSdk/loop/__tests__/singleStep.test.ts` exercises real AI SDK execution: one outgoing call, no local execution or repair, no retry after HTTP 503, preserved middleware and message normalization, cancellation before invocation, and ordinary chat tool continuation.
 
 - Regression — `src/main/ai/runtime/pi/gatewayIntegration.test.ts` captures production gateway output through the actual Open Responses, xAI Responses and OpenAI adapters, including default adapter selection. The Open Responses and xAI cases lost caller instructions before the fix; all four routes now preserve the instructions and developer catalog.
+
+- Regression — `src/main/features/apiGateway/__tests__/anthropicAgent.integration.test.ts` checks the positions and values of outbound `/v1/messages` cache breakpoints, TTL precedence, and external request isolation. `src/main/features/apiGateway/adapters/__tests__/AnthropicMessageConverter.test.ts` checks TTL precedence for top-level and tool history breakpoints.

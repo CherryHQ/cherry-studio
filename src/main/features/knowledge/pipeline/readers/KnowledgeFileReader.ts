@@ -4,6 +4,7 @@ import { Document, FileReader as VectorStoreFileReader } from '@vectorstores/cor
 import { PDFReader } from '@vectorstores/readers/pdf'
 
 import { getFileExt } from '@main/utils/legacyFile'
+import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
 import { decodeTextBufferIfText } from '@main/utils/textEncoding'
 import type { KnowledgeItemOf, KnowledgeSourceMetadata } from '@shared/data/types/knowledge'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -27,6 +28,14 @@ class LazyTextFileReader extends VectorStoreFileReader<Document> {
       if (decoded !== null) return reader.loadDataAsContent(Buffer.from(decoded), filename)
     }
     return reader.loadDataAsContent(fileContent, filename)
+  }
+}
+
+class XlsReader extends AnydocReader {
+  override async loadDataAsContent(fileContent: Uint8Array, filename?: string): Promise<Document[]> {
+    const text = await tryExtractLegacyXlsText(fileContent)
+    if (text === null) return super.loadDataAsContent(fileContent, filename)
+    return text ? [new Document({ text })] : []
   }
 }
 
@@ -55,9 +64,10 @@ export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorSto
         const { EpubReader } = await import('./files/EpubReader')
         return new EpubReader()
       }, true)
+    case '.xls':
+      return new XlsReader()
     case '.ppt':
     case '.pptx':
-    case '.xls':
     case '.xlsx':
     case '.odt':
     case '.odp':
@@ -77,7 +87,7 @@ export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorSto
     case '.md':
     case '.mdx':
       return new LazyTextFileReader(async () =>
-        import('@vectorstores/readers/markdown').then(({ MarkdownReader }) => new MarkdownReader())
+        import('./files/KnowledgeMarkdownReader').then(({ KnowledgeMarkdownReader }) => new KnowledgeMarkdownReader())
       )
     case '.draftsexport':
       return new LazyTextFileReader(async () =>

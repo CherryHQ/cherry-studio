@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
@@ -229,5 +230,134 @@ describe('ComposerDockTransitionFrame', () => {
     )
 
     expect(insetRectCalls).toBe(1)
+  })
+
+  describe('docked scroller alignment', () => {
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+        function getBoundingClientRect(this: HTMLElement) {
+          if (this.hasAttribute('data-composer-inputbar')) return rect(400, 558, 262, 960)
+          if (this.hasAttribute('data-composer-dock-surface')) return rect(380, 578, 262, 960)
+          return this.hidden ? rect(0, 0, 0, 0) : rect(0, 578, 262, 960)
+        }
+      )
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function clientWidth(this: HTMLElement) {
+        return this.hidden ? 0 : Number(this.dataset.clientWidth ?? 698)
+      })
+    })
+
+    const dockedFrame = (main: ReactNode) => (
+      <ComposerDockTransitionFrame
+        placement="docked"
+        main={main}
+        composer={<div data-composer-inputbar="" data-testid="inset-target" />}
+      />
+    )
+
+    function expectInlineInsets(dockLayer: HTMLElement | null, paddingInlineEnd: string) {
+      // jsdom preserves React's unitless zero for logical padding.
+      expect({
+        paddingInlineStart: dockLayer?.style.paddingInlineStart.replace(/^0$/, '0px'),
+        paddingInlineEnd: dockLayer?.style.paddingInlineEnd.replace(/^0$/, '0px')
+      }).toEqual({ paddingInlineStart: '0px', paddingInlineEnd })
+    }
+
+    function mockScrollerResize() {
+      const observers = new Set<TestResizeObserver>()
+
+      class TestResizeObserver {
+        readonly targets = new Set<Element>()
+
+        constructor(readonly callback: ResizeObserverCallback) {
+          observers.add(this)
+        }
+
+        observe(target: Element) {
+          this.targets.add(target)
+        }
+
+        unobserve(target: Element) {
+          this.targets.delete(target)
+        }
+
+        disconnect() {
+          this.targets.clear()
+          observers.delete(this)
+        }
+      }
+
+      vi.spyOn(globalThis, 'ResizeObserver').mockImplementation(TestResizeObserver)
+
+      return (target: Element) =>
+        act(async () => {
+          for (const observer of observers) {
+            if (observer.targets.has(target)) observer.callback([], observer)
+          }
+          await new Promise((resolve) => requestAnimationFrame(resolve))
+        })
+    }
+
+    it('skips hidden scrollers and aligns to the first laid-out scroller', () => {
+      const { container } = render(
+        dockedFrame(
+          <>
+            <div data-message-virtual-list-scroller="" hidden />
+            <div data-message-virtual-list-scroller="" data-client-width={683} />
+          </>
+        )
+      )
+
+      // A hidden slot's zero rect must not turn the stage's right edge into padding.
+      const dockLayer = container.querySelector<HTMLElement>('[data-composer-dock-layer]')
+      expectInlineInsets(dockLayer, '15px')
+    })
+
+    it('falls back to zero inline insets when only hidden scrollers or no scrollers exist', async () => {
+      const triggerResize = mockScrollerResize()
+      const visibleScroller = <div data-message-virtual-list-scroller="" data-client-width={683} />
+      const { container, rerender } = render(dockedFrame(visibleScroller))
+      const dockLayer = container.querySelector<HTMLElement>('[data-composer-dock-layer]')
+      const insetTarget = screen.getByTestId('inset-target')
+
+      expectInlineInsets(dockLayer, '15px')
+      rerender(dockedFrame(null))
+      await triggerResize(insetTarget)
+      expectInlineInsets(dockLayer, '0px')
+
+      rerender(dockedFrame(visibleScroller))
+      await triggerResize(insetTarget)
+      expectInlineInsets(dockLayer, '15px')
+      rerender(dockedFrame(<div data-message-virtual-list-scroller="" hidden />))
+      await triggerResize(insetTarget)
+      expectInlineInsets(dockLayer, '0px')
+    })
+
+    it('rebinds ResizeObserver to the newly active scroller after switching visible targets', async () => {
+      const triggerResize = mockScrollerResize()
+      const scrollers = (switched: boolean) => (
+        <>
+          <div
+            data-message-virtual-list-scroller=""
+            data-testid="scroller-a"
+            data-client-width={683}
+            hidden={switched}
+          />
+          {switched && <div data-message-virtual-list-scroller="" data-testid="scroller-b" data-client-width={680} />}
+        </>
+      )
+      const { container, rerender } = render(dockedFrame(scrollers(false)))
+      const dockLayer = container.querySelector<HTMLElement>('[data-composer-dock-layer]')
+      const scrollerA = screen.getByTestId('scroller-a')
+
+      expectInlineInsets(dockLayer, '15px')
+      rerender(dockedFrame(scrollers(true)))
+      await triggerResize(scrollerA)
+      expectInlineInsets(dockLayer, '18px')
+
+      const scrollerB = screen.getByTestId('scroller-b')
+      scrollerB.dataset.clientWidth = '660'
+      await triggerResize(scrollerB)
+      expectInlineInsets(dockLayer, '38px')
+    })
   })
 })

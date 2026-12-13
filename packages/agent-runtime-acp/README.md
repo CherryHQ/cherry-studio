@@ -16,7 +16,7 @@ Settings use `connectAcpManagementStdio`. Its handshake returns agent informatio
 
 Chat and thread handles use the same implementation. Each native session has one control state within its connection. Advertised model candidates, standard configuration and legacy model writes use the same validation and confirmation. A notification processed during a write takes precedence over its later response. Only one control write can be pending per session.
 
-The package pins the TypeScript SDK to 2.4.0. Its default import selects stable ACP v1 and the handshake sends protocol version 1.
+The package pins the TypeScript SDK to 2.12.1. Its default import selects stable ACP v1 and the handshake sends protocol version 1.
 
 The desktop handle’s `acp.runPrompt` returns the stop reason, validated token usage and any harness-reported context reading for the submitted revision. Some v1 agents include a top-level `usage` extension. The Grok Build adapter can also read its native response metadata or a live completion for that exact prompt. Custom ACP presets use the generic path.
 

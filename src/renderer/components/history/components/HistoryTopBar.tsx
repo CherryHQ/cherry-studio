@@ -198,6 +198,7 @@ const HistoryTopBar = ({
               selectedId={moveTargetId}
               onSelect={setMoveTargetId}
               placeholder={t('history.records.bulkMoveTopics.placeholder')}
+              listboxLabel={t('history.records.bulkMoveTopics.target')}
               emptyText={t('history.records.bulkMoveTopics.empty')}
               triggerClassName="h-8 rounded-md border-border-subtle bg-card text-xs shadow-none"
               renderSelected={(target) => <HistoryBulkMoveTargetLabel target={target} />}

@@ -2,6 +2,7 @@ import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
@@ -14,8 +15,10 @@ import type { LocalAgentLaunchSettings } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type {
+  AgentSessionEntity,
   ReusableAgentSessionPlaceholdersResponse,
-  ReuseOrCreateAgentSessionDto
+  ReuseOrCreateAgentSessionDto,
+  UpdateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
 import { KeyedMutex } from '@shared/utils/async'
 
@@ -23,7 +26,7 @@ import {
   AGENT_WORKSPACE_ARCHIVE_QUEUE,
   ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX
 } from './agentArchiveWorkspaceJobHandler'
-import { reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
+import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
 import { agentWorkspaceStorageService } from './AgentWorkspaceStorageService'
 import { reclaimHeartbeatWorkspacesTx } from './heartbeatSchedule'
 
@@ -68,11 +71,47 @@ export class AgentLifecycleService extends BaseService {
 
   protected override onReady(): void {
     application.get('DbService').withWriteTx((tx) => this.reconcileSchedulesTx(tx))
+    agentSessionContextService.setReclaimableObserver((targets) => enqueueScopedAutoGc(targets))
   }
 
   protected override async onStop(): Promise<void> {
     this.isShuttingDown = true
+    agentSessionContextService.setReclaimableObserver(undefined)
     while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight.keys()])
+  }
+
+  /**
+   * Reassign a settled Session to another Agent without mutating existing contexts, checkpoints, or messages.
+   * Closes incompatible live runtime connections; actual harness cutover waits for the next committed turn.
+   */
+  reassignSession(sessionId: string, patch: UpdateAgentSessionDto): Promise<AgentSessionEntity> {
+    return this.runOperation('reassign-session:' + sessionId, () =>
+      this.sessionLocks.runExclusive(sessionId, async () => {
+        const current = agentSessionService.getConversationById(sessionId)
+        if (patch.agentId === undefined || patch.agentId === current.agentId) {
+          return agentSessionService.update(sessionId, patch)
+        }
+        const targetAgent = agentService.getAgent(patch.agentId)
+        if (!targetAgent) throw DataApiErrorFactory.notFound('Agent', patch.agentId)
+
+        const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
+        if (runtimeService?.assertSessionEditable) {
+          try {
+            runtimeService.assertSessionEditable(sessionId)
+          } catch {
+            throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'an active turn or queued input')
+          }
+        }
+        if (agentSessionMessageService.hasUnsettledWork(sessionId)) {
+          throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'unsettled work')
+        }
+
+        if (runtimeService?.closeSessionForArchive) {
+          await runtimeService.closeSessionForArchive(sessionId)
+        }
+        return agentSessionService.update(sessionId, patch)
+      })
+    )
   }
 
   archiveAgent(agentId: string, options: { archiveSessions: boolean }) {

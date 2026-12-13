@@ -16,4 +16,5 @@ cherry-regression-test
 product-guide
 cherry-miniapp
 gh-attach
-capture-ui
+verification
+cherry-settings-ui

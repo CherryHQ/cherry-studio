@@ -55,8 +55,7 @@ export function getLanguageByExtension(extension: string): string {
   // Normalize extension: remove leading dot and lowercase
   const normalizedExt = extension.startsWith('.') ? extension.slice(1).toLowerCase() : extension.toLowerCase()
 
-  const override = PRIMARY_EXTENSION_OVERRIDES[normalizedExt]
-  if (override) return override
+  if (Object.hasOwn(PRIMARY_EXTENSION_OVERRIDES, normalizedExt)) return PRIMARY_EXTENSION_OVERRIDES[normalizedExt]
 
   const cache = buildExtensionCache()
   return cache.get(normalizedExt) || normalizedExt

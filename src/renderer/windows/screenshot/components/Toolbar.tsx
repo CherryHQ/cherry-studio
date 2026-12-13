@@ -259,7 +259,7 @@ function SubmitResult({
         align="end"
         sideOffset={10}
         collisionPadding={16}
-        className="w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl p-0"
+        className="w-80 max-w-[calc(100vw-2rem)] overflow-hidden p-0"
         onPointerDown={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}>
@@ -275,7 +275,7 @@ function SubmitResult({
           </Button>
         </div>
         <Textarea.Input
-          className="min-h-24 max-h-48 resize-none rounded-none border-0 px-4 py-2 text-sm leading-relaxed focus-visible:ring-0"
+          className="min-h-24 max-h-48 resize-none rounded-none border-0 px-4 py-2 text-sm leading-relaxed focus-visible:ring-0 focus-visible:outline-none"
           autoFocus
           value={text}
           maxLength={10000}

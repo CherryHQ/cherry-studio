@@ -31,6 +31,7 @@ const logger = loggerService.withContext('Utils:File:Search')
 // stay literal-faithful to the legacy `FileStorage` implementation.
 interface DirectoryListOptionsInternal extends DirectoryListOptions {
   fuzzy?: boolean
+  respectGitignore?: boolean
 }
 
 type ResolvedOptions = Required<DirectoryListOptionsInternal>
@@ -41,6 +42,7 @@ const DEFAULT_DIRECTORY_LIST_OPTIONS: ResolvedOptions = {
   includeHidden: false,
   includeFiles: true,
   includeDirectories: true,
+  respectGitignore: true,
   // Was `20` in the legacy FileStorage impl — that turned list-mode calls
   // (ArtifactPane workspace tree) into silently-truncated 20-entry stubs.
   // Truncation is a search-mode concern; callers that want a cap pass
@@ -157,8 +159,10 @@ function getUsableRipgrepOutput(result: RipgrepResult): string {
   return result.stdout
 }
 
-function buildRipgrepBaseArgs(options: ResolvedOptions): string[] {
+function buildRipgrepBaseArgs(options: ResolvedOptions, filenamePattern?: string): string[] {
   const args: string[] = ['--files']
+
+  if (!options.respectGitignore) args.push('--no-ignore')
 
   if (options.includeHidden) {
     // ripgrep skips dotfiles by default; opt-in to surface them.
@@ -167,6 +171,7 @@ function buildRipgrepBaseArgs(options: ResolvedOptions): string[] {
     args.push('--glob', '!.*')
   }
 
+  if (filenamePattern && filenamePattern !== '.') args.push('--iglob', `*${filenamePattern}*`)
   args.push(...defaultRipgrepGlobArgs())
 
   if (!options.recursive) {
@@ -226,29 +231,7 @@ async function searchByFilename(resolvedPath: string, options: ResolvedOptions):
   const directories: string[] = []
 
   if (options.includeFiles) {
-    const args: string[] = ['--files']
-
-    if (options.includeHidden) {
-      args.push('--hidden')
-    } else {
-      args.push('--glob', '!.*')
-    }
-
-    // ripgrep filters by filename (case-insensitive)
-    if (options.searchPattern && options.searchPattern !== '.') {
-      args.push('--iglob', `*${options.searchPattern}*`)
-    }
-
-    args.push(...defaultRipgrepGlobArgs())
-
-    if (!options.recursive) {
-      args.push('--max-depth', '1')
-    } else if (options.maxDepth > 0) {
-      args.push('--max-depth', options.maxDepth.toString())
-    }
-
-    args.push('.')
-
+    const args = buildRipgrepBaseArgs(options, options.searchPattern)
     const output = getUsableRipgrepOutput(await executeRipgrep(args, resolvedPath))
 
     files.push(...parseRipgrepPaths(output, resolvedPath))
@@ -420,7 +403,7 @@ async function listDirectoryWithRipgrep(resolvedPath: string, options: ResolvedO
  */
 export async function listDirectory(
   dirPath: AbsoluteFilePath | string,
-  options?: DirectoryListOptions
+  options?: Omit<DirectoryListOptionsInternal, 'fuzzy'>
 ): Promise<string[]> {
   const mergedOptions: ResolvedOptions = {
     ...DEFAULT_DIRECTORY_LIST_OPTIONS,

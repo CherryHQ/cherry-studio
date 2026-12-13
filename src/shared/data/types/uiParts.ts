@@ -23,8 +23,15 @@
  * - data-retry (transient model-retry/fallback status; shown live, never persisted)
  */
 
+import type { JSONObject, SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import * as z from 'zod'
 
+import {
+  CanonicalToolCallSchema,
+  type CanonicalToolCall,
+  ToolApprovalPromptSchema,
+  type ToolApprovalPrompt
+} from '@cherrystudio/agent-runtime/tools'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType, FileTypeSchema } from '@shared/types/file'
@@ -86,6 +93,7 @@ export interface AgentTaskEventPartData {
   error?: string
   /** Per-task edge authority for whether this task has detached from its spawning turn. */
   isBackgrounded?: boolean
+  canStop?: boolean
   skipTranscript?: boolean
   usage?: {
     totalTokens?: number
@@ -139,7 +147,6 @@ export type RetryPartData = z.infer<typeof RetryPartDataSchema>
  * Used with `useChat({ dataPartSchemas })` to enable type-safe custom parts.
  */
 export type CherryDataPartTypes = {
-  'acp-content': { content: unknown; reasoning: boolean; messageId?: string }
   'agent-plan': LocalAgentPlan
   'imported-status': { status: string }
   error: ErrorPartData
@@ -160,12 +167,26 @@ export type CherryDataPartTypes = {
 // Cherry per-part providerMetadata.cherry shapes
 // ============================================================================
 
+/** Structured sender/recipient identity carried in `providerMetadata.cherry.subagentMessage`. */
+export interface CherrySubagentMessageMeta {
+  messageId: string
+  direction?: 'incoming' | 'outgoing' | 'peer'
+  senderSessionId?: string
+  senderTitle?: string
+  recipientSessionId?: string
+  recipientTitle?: string
+}
+
 /** Cherry metadata on a TextUIPart. */
 export interface CherryTextMeta {
   /** Content references (citations, mentions). */
   references?: unknown[]
   /** Composer inline token display snapshot — on user TextUIPart by convention. */
   composer?: ComposerMessageSnapshot
+  /** Runtime-neutral subagent linkage: the spawning tool call this part nests under. */
+  parentToolCallId?: string
+  /** Inter-session / subagent message envelope carried on standard text parts. */
+  subagentMessage?: CherrySubagentMessageMeta
 }
 
 /** Cherry metadata on a ReasoningUIPart. */
@@ -174,12 +195,18 @@ export interface CherryReasoningMeta {
   thinkingMs?: number
   /** Thinking start timestamp in epoch ms. */
   startedAt?: number
+  /** Runtime-neutral subagent linkage: the spawning tool call this part nests under. */
+  parentToolCallId?: string
 }
 
 /** Cherry metadata on a ToolUIPart / DynamicToolUIPart. */
 export interface CherryToolMeta {
   /** Host-computed command policy evidence; presentation only, never an authorization source. */
   commandPolicy?: CommandApprovalDetails
+  /** Canonical runtime-neutral tool representation projected by owning runtime/builtin package. */
+  canonicalTool?: CanonicalToolCall
+  /** Decoupled approval options/prompt carried outside `part.input`. */
+  approval?: ToolApprovalPrompt
   /** Approval bridge transport. */
   transport?: string
   /** Tool name (used by approval bridge before the part has been finalized). */
@@ -198,7 +225,8 @@ export interface CommandApprovalDetails {
   cwd?: string
   revision: string
   reason: string
-  rules: { ruleId: string; reasonCode: string; evidence: string }[]
+  /** `label` is the localized rule name; approvals persisted before it existed omit it. */
+  rules: { ruleId: string; reasonCode: string; evidence: string; label?: string }[]
 }
 
 /** A single actionable step in an AI error diagnosis. */
@@ -238,6 +266,12 @@ export interface CherryFileMeta {
   /** Safe composer-only source marker used to restore sent-message token previews. */
   composerFileKind?: 'pasted-text'
   originalPath?: AbsoluteFilePath
+  /** Runtime-neutral subagent linkage: the spawning tool call this part nests under. */
+  parentToolCallId?: string
+  /** Inter-session / subagent message envelope carried on standalone file parts. */
+  subagentMessage?: CherrySubagentMessageMeta
+  /** Set when an agent thought stream (`reasoning`) emitted a standalone media file. */
+  reasoning?: boolean
 }
 
 /**
@@ -306,17 +340,33 @@ const ComposerMessageSnapshotSchema: z.ZodType<ComposerMessageSnapshot> = z.obje
   tokens: z.array(ComposerMessageTokenSchema)
 })
 
+export const CherrySubagentMessageMetaSchema: z.ZodType<CherrySubagentMessageMeta> = z.object({
+  messageId: z.string(),
+  direction: z.enum(['incoming', 'outgoing', 'peer']).optional(),
+  senderSessionId: z.string().optional(),
+  senderTitle: z.string().optional(),
+  recipientSessionId: z.string().optional(),
+  recipientTitle: z.string().optional()
+})
+
 export const CherryTextMetaSchema: z.ZodType<CherryTextMeta> = z.object({
   references: z.array(z.unknown()).optional(),
-  composer: ComposerMessageSnapshotSchema.optional()
+  composer: ComposerMessageSnapshotSchema.optional(),
+  parentToolCallId: z.string().optional(),
+  subagentMessage: CherrySubagentMessageMetaSchema.optional(),
+  reasoning: z.boolean().optional()
 })
 
 export const CherryReasoningMetaSchema: z.ZodType<CherryReasoningMeta> = z.object({
   thinkingMs: z.number().optional(),
-  startedAt: z.number().optional()
+  startedAt: z.number().optional(),
+  parentToolCallId: z.string().optional()
 })
 
 export const CherryToolMetaSchema: z.ZodType<CherryToolMeta> = z.object({
+  canonicalTool: CanonicalToolCallSchema.optional(),
+  approval: ToolApprovalPromptSchema.optional(),
+  parentToolCallId: z.string().optional(),
   transport: z.string().optional(),
   toolName: z.string().optional(),
   tool: z
@@ -336,7 +386,10 @@ export const CherryFileMetaSchema: z.ZodType<CherryFileMeta> = z.object({
     .optional(),
   fileTokenSourceId: z.string().optional(),
   composerFileKind: z.literal('pasted-text').optional(),
-  originalPath: AbsoluteFilePathSchema.optional()
+  originalPath: AbsoluteFilePathSchema.optional(),
+  parentToolCallId: z.string().optional(),
+  subagentMessage: CherrySubagentMessageMetaSchema.optional(),
+  reasoning: z.boolean().optional()
 })
 
 const DiagnosisStepSchema: z.ZodType<DiagnosisStep> = z.object({
@@ -497,5 +550,43 @@ export function withCherryMeta<P extends CherryMessagePart>(
       ...existingMeta,
       cherry: { ...existingCherry, ...(patch as Record<string, unknown>) }
     }
+  }
+}
+
+export function readCherryCallMeta(part: { callProviderMetadata?: unknown }): CherryToolMeta | undefined {
+  const callMeta = part.callProviderMetadata
+  if (!callMeta || typeof callMeta !== 'object') return undefined
+  const raw = (callMeta as Record<string, unknown>).cherry
+  if (!raw || typeof raw !== 'object') return undefined
+  const result = CherryToolMetaSchema.safeParse(raw)
+  return result.success ? result.data : undefined
+}
+
+export function withCherryCallMeta<P extends { callProviderMetadata?: Record<string, unknown> }>(
+  part: P,
+  patch: Partial<CherryToolMeta>
+): P {
+  const existingMeta = part.callProviderMetadata
+  const existingCherry =
+    existingMeta?.cherry && typeof existingMeta.cherry === 'object'
+      ? (existingMeta.cherry as Record<string, unknown>)
+      : {}
+  return {
+    ...part,
+    callProviderMetadata: {
+      ...existingMeta,
+      cherry: { ...existingCherry, ...patch }
+    }
+  }
+}
+
+export function buildCherryProviderMetadata(
+  patch: Partial<CherryToolMeta>,
+  base?: SharedV3ProviderMetadata
+): SharedV3ProviderMetadata {
+  const existingCherry = base?.cherry && typeof base.cherry === 'object' ? base.cherry : {}
+  return {
+    ...base,
+    cherry: { ...existingCherry, ...(patch as unknown as JSONObject) }
   }
 }

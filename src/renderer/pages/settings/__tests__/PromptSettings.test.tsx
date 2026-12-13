@@ -128,6 +128,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@cherrystudio/ui', () => ({
   Alert: ({ message }: { message: ReactNode }) => <div role="alert">{message}</div>,
   Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  PageHeader: ({ title }: { title: ReactNode }) => <h2>{title}</h2>,
   Button: ({
     children,
     loading,
@@ -196,6 +197,7 @@ vi.mock('@cherrystudio/ui', () => ({
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
   EmojiIcon: ({ emoji }: { emoji: string }) => <span>{emoji}</span>,
   EmptyState: ({ title }: { title: ReactNode }) => <div>{title}</div>,
+  HelpTooltip: MockCherrystudioUI.HelpTooltip,
   Input: (props: ComponentProps<'input'>) => <input {...props} />,
   ReorderableList: ({
     items,

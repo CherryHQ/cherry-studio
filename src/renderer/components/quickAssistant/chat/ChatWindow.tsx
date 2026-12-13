@@ -1,6 +1,6 @@
 import type { FC } from 'react'
 
-import type { MessageListItem } from '@renderer/components/chat/messages/types'
+import type { MessageListActions, MessageListItem } from '@renderer/components/chat/messages/types'
 import type { Assistant } from '@renderer/types/assistant'
 import { cn } from '@renderer/utils/style'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -14,9 +14,18 @@ interface Props {
   isOutputted: boolean
   messages: MessageListItem[]
   partsByMessageId: Record<string, CherryMessagePart[]>
+  sendMessage?: MessageListActions['sendMessage']
 }
 
-const ChatWindow: FC<Props> = ({ draggable, route, assistant, isOutputted, messages, partsByMessageId }) => {
+const ChatWindow: FC<Props> = ({
+  draggable,
+  route,
+  assistant,
+  isOutputted,
+  messages,
+  partsByMessageId,
+  sendMessage
+}) => {
   return (
     <div className="bubble mb-auto flex min-h-0 max-h-full w-full flex-col bg-transparent! [-webkit-app-region:no-drag]">
       <div className={cn('h-1.5 w-full shrink-0', draggable && 'drag')} aria-hidden="true" />
@@ -26,6 +35,7 @@ const ChatWindow: FC<Props> = ({ draggable, route, assistant, isOutputted, messa
         isOutputted={isOutputted}
         messages={messages}
         partsByMessageId={partsByMessageId}
+        sendMessage={sendMessage}
       />
     </div>
   )

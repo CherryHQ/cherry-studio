@@ -1,5 +1,5 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -20,7 +20,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const actual = await importOriginal<typeof CherryUi>()
   return {
     ...actual,
-    PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>
+    PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>
   }
 })
 vi.mock('@renderer/components/SelectionContextMenu', () => ({
@@ -1274,7 +1275,12 @@ describe('MessageGroup', () => {
     expect(container.querySelector('#message-user-bubble-editing-1 .message-menubar')).toBeNull()
   })
 
-  it('shows delivery attribution for bubble-style user messages', () => {
+  it('renders delivered user messages as left-aligned collapsible IncomingAgentMessage in bubble mode', () => {
+    const navigateToRoute = vi.fn()
+    mocks.messageListActions.mockReturnValue({
+      navigateToRoute,
+      updateMessageUiState: vi.fn()
+    })
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'vertical',
       gridColumns: 2,
@@ -1305,9 +1311,157 @@ describe('MessageGroup', () => {
       }
     } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
 
-    render(<MessageGroup messages={[message]} />)
+    const { container } = render(<MessageGroup messages={[message]} />)
 
-    expect(screen.getByTestId('agent-session-delivery-badge')).toHaveTextContent('consumed')
+    const messageElement = container.querySelector('#message-delivered-user-1 .message')
+    expect(messageElement).toHaveClass('message-delivered')
+    expect(messageElement).not.toHaveClass('message-user')
+
+    const card = screen.getByTestId('delivered-agent-message')
+    expect(screen.queryByTestId('agent-session-delivery-badge')).not.toBeInTheDocument()
+    const trigger = within(card).getByRole('button', { expanded: false })
+    expect(trigger).toHaveTextContent('agent.session_delivery.from')
+    expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
+
+    fireEvent.click(within(card).getByRole('button', { name: 'message.tools.sessionCreate.open' }))
+    expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/agents', query: { sessionId: 'sender' } })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('message-parts-content')).toBeVisible()
+  })
+
+  it('starts failed delivered agent messages expanded with failed badge', () => {
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const message = {
+      ...createMessage('delivered-user-failed', 0, 'vertical'),
+      role: 'user',
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'sender-2' },
+        receiver: { agentId: 'agent-b', sessionId: 'target' },
+        senderSnapshot: { agentName: 'Agent A', sessionName: 'Sender' },
+        receiverSnapshot: { agentName: 'Agent B', sessionName: 'Target' },
+        replyPolicy: 'none',
+        turnRef: null,
+        sourceMessageId: null,
+        outcome: 'failed',
+        error: { message: 'Delivery timed out' },
+        statusAt: new Date().toISOString(),
+        status: 'failed',
+        inReplyTo: null
+      }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    const { container } = render(<MessageGroup messages={[message]} />)
+
+    const messageElement = container.querySelector('#message-delivered-user-failed .message')
+    expect(messageElement).toHaveClass('message-delivered')
+    expect(messageElement).not.toHaveClass('message-user')
+
+    const card = screen.getByTestId('delivered-agent-message')
+    const trigger = within(card).getByRole('button', { expanded: true })
+    expect(within(trigger).getByText('agent.session_delivery.status.failed')).toBeVisible()
+    expect(screen.getByTestId('message-parts-content')).toBeVisible()
+  })
+
+  it('expands unopened multiline delivered messages and attachments in capture mode without altering interactive state', () => {
+    mocks.messageListActions.mockReturnValue({
+      openFile: vi.fn(),
+      updateMessageUiState: vi.fn()
+    })
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const message = {
+      ...createMessage('delivered-capture-1', 0, 'vertical'),
+      role: 'user',
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        receiver: { agentId: 'agent-b', sessionId: 'target' },
+        senderSnapshot: { agentName: 'Agent A', sessionName: 'Sender' },
+        receiverSnapshot: { agentName: 'Agent B', sessionName: 'Target' },
+        replyPolicy: 'none',
+        turnRef: null,
+        sourceMessageId: null,
+        outcome: 'success',
+        error: null,
+        statusAt: new Date().toISOString(),
+        status: 'consumed',
+        inReplyTo: null
+      }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+    const parts: Record<string, CherryMessagePart[]> = {
+      'delivered-capture-1': [
+        { type: 'text', text: 'First line preview\nSecond line details\nThird line details' },
+        { type: 'file', url: 'file:///tmp/report.pdf', mediaType: 'application/pdf', filename: 'report.pdf' }
+      ]
+    }
+
+    render(
+      <>
+        <MessageGroup messages={[message]} partsByMessageId={parts} />
+        <MessageGroup captureMode messages={[message]} partsByMessageId={parts} />
+      </>
+    )
+
+    const cards = screen.getAllByTestId('delivered-agent-message')
+    expect(cards).toHaveLength(2)
+
+    const [interactiveCard, captureCard] = cards
+    expect(within(interactiveCard).getByRole('button', { expanded: false })).toHaveAttribute('aria-expanded', 'false')
+    expect(within(interactiveCard).queryByTestId('message-parts-content')).not.toBeInTheDocument()
+    expect(within(interactiveCard).queryByTestId('hoisted-attachment')).not.toBeInTheDocument()
+
+    expect(within(captureCard).getByRole('button', { expanded: true })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(captureCard).getByTestId('message-parts-content')).toHaveAttribute(
+      'data-part-text',
+      'First line preview\nSecond line details\nThird line details'
+    )
+    expect(within(captureCard).getByTestId('hoisted-attachment')).toHaveTextContent('report.pdf')
+  })
+
+  it('keeps component-owned user bubble surface classes without leaking message-user onto delivered messages', () => {
+    mocks.messageListActions.mockReturnValue({
+      updateMessageUiState: vi.fn()
+    })
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const userMessage = {
+      ...createMessage('plain-bubble-user-1', 0, 'vertical'),
+      role: 'user'
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    const { container } = render(<MessageGroup messages={[userMessage]} />)
+    const messageElement = container.querySelector('#message-plain-bubble-user-1 .message')
+    const bubbleContainer = container.querySelector('#message-plain-bubble-user-1 .message-content-container')
+
+    expect(messageElement).toHaveClass('message-user')
+    expect(messageElement).not.toHaveClass('message-delivered')
+    expect(bubbleContainer).toHaveClass('bg-[var(--chat-user)]', 'self-end')
   })
 
   it('selects a message when clicking message content in multi-select mode', () => {

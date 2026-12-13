@@ -1,6 +1,6 @@
 import type { AgentPermissionMode } from '../../data/api/schemas/agents'
 import type { ToolApproval, ToolOrigin } from '../tool'
-import { buildMcpWireToolId, buildMcpWireWildcard } from '../tools/mcpSourcePolicy'
+import { buildMcpWireWildcard } from '../tools/mcpSourcePolicy'
 
 export interface ClaudeToolDescriptor {
   id: string
@@ -27,10 +27,6 @@ const ACCEPT_EDITS_TOOLS = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'
 
 export function normalizeClaudeBuiltinName(name: string): string {
   return name.startsWith('builtin_') ? name.slice('builtin_'.length) : name
-}
-
-export function buildClaudeMcpToolName(serverName: string, toolName: string): string {
-  return buildMcpWireToolId(serverName, toolName)
 }
 
 export function buildClaudeMcpWildcard(serverName: string): string {

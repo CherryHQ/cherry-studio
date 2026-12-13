@@ -217,6 +217,19 @@ describe('loadKnowledgeItemDocuments', () => {
     })
   })
 
+  it.for(['.md', '.markdown', '.mdx'])(
+    'keeps prose between wiki embeds in %s files',
+    async (ext, { onTestFinished }) => {
+      const source =
+        '![[before.png]] Hold for 30 seconds. ![[after.png]] See [[Checklist]].\n![[map.png]] Read [the guide](guide.md).'
+      const read = vi.spyOn(fs, 'readFile').mockResolvedValueOnce(Buffer.from(source))
+      onTestFinished(() => read.mockRestore())
+
+      const docs = await loadKnowledgeItemDocuments(createFileItem(ext))
+      expect(docs.map((doc) => doc.text.trim())).toEqual(['Hold for 30 seconds.  See [[Checklist]].\n Read the guide.'])
+    }
+  )
+
   it.each(['.ppt', '.pptx', '.xls', '.xlsx', '.odt', '.odp', '.ods', '.rtf'])(
     'throws instead of falling back to TextFileReader for %s when anydoc conversion fails',
     async (ext) => {

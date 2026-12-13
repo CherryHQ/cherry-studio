@@ -3,11 +3,11 @@ icon: terminal
 ---
 <a id="code-mate"></a>
 
-# Code Mate (Code CLI)
+# Agent services (Code CLI)
 
-**Code Mate** is used to install, configure, and launch common programming command-line tools. Cherry Studio distinguishes between app-managed versions, versions already present in the system PATH, and the tool's own account login. It does not automatically overwrite system installations.
+**Agent services** (Beta) is used to install, configure, and launch common programming command-line tools. Cherry Studio distinguishes between app-managed versions, versions already present in the system PATH, and the tool's own account login. It does not automatically overwrite system installations.
 
-<figure><img src="../../../../assets/89205960ae6b644b6c066317.webp" alt="Code Mate with the CLI list and installation status on the left and Model Providers on the right"><figcaption><p>① Select the tool on the left and confirm its installation status; ② Select the Unified Gateway, the tool's official account, or a compatible model service on the right. </p></figcaption></figure>
+<figure><img src="../../../../assets/1c9579cffbe34237aa089ba2.webp" alt="Settings → Agent services: coding tools such as Claude Code, Codex and Kimi with their installation status on the left; Claude Code's program path, sign-in status and models grouped by provider on the right"><figcaption><p>① Select the tool on the left and confirm its installation status; ② On the right, check the program path and account status, and pick a model from the official subscription or a compatible provider. </p></figcaption></figure>
 
 <a id="what-the-page-does"></a>
 
@@ -18,11 +18,12 @@ icon: terminal
 * Detect tools already present in the system PATH;
 * Select a provider, model, and parameters for CLIs that require model services;
 * Preserve native login methods for CLIs that use their own account login;
-* Select a working directory and a system-detected terminal to launch.
+* Open the CLI in a terminal;
+* Adjust the executable path, launch arguments and environment variables in **Advanced Settings**.
 
 The page includes tools such as Claude Code, OpenAI Codex, Antigravity CLI, OpenCode, Qwen Code, Kimi Code, Qoder CLI, GitHub Copilot CLI, Pi, Hermes Agent, OpenClaw, DeepSeek Harness and MiniMax Code. The actual visible items may change with product updates; refer to the page list for the current status.
 
-For CLIs that use Cherry Studio model services, the **Model Providers** list on the right shows the compatible providers. It also includes **Unified Gateway** ("Any CLI, every model"), which routes the CLI through Cherry Studio's gateway so it can use any model you have configured. You can drag providers to reorder them, and search the list with **Search providers…**.
+For CLIs that use Cherry Studio model services, the **Models** list on the right is grouped by compatible provider. It also includes **Unified Gateway** ("Any CLI, every model"), which routes the CLI through Cherry Studio's gateway so it can use any model you have configured. You can drag providers to reorder them, and search the list with **Search providers…**.
 
 <a id="usage-flow"></a>
 
@@ -32,48 +33,48 @@ For CLIs that use Cherry Studio model services, the **Model Providers** list on 
 {% step %}
 <a id="1-open-code-mate-from-the-launchpad"></a>
 
-### 1. Open **Code Mate** from **Launchpad**
+### 1. Open **Agent services**
 
-Select the required tool and check whether its status is Not Installed, Managed by Cherry Studio, or from the System.
+Go to **Settings → Agent services**, or click **Agent services** in **Launchpad**. Select the required tool on the left and check whether its status is Not Installed, Managed by Cherry Studio, or from the System (the program path on the right shows the executable actually in use).
 {% endstep %}
 
 {% step %}
 ### 2. Complete Installation or Login
 
-If not installed, click **Install**. For CLIs that provide their own account login, follow the page prompts to complete native login. You do not need to select a provider from Cherry Studio.
+If not installed, click **Install**. For CLIs that provide their own account login, follow the page prompts to complete native login (the page then shows **Signed in**). You do not need to select a provider from Cherry Studio.
 {% endstep %}
 
 {% step %}
-### 3. Configure Model Connection
+### 3. Choose a Model
 
-For tools that require Cherry Studio model services, you can select **Unified Gateway** or a compatible provider and model. The page filters by the interface type required by the CLI; incompatible providers are not listed.
+The **Models** list is grouped by provider; click a model to select it, and click **Sync models** to refresh the list. For tools that require Cherry Studio model services, you can select **Unified Gateway** or a compatible provider and model. The page filters by the interface type required by the CLI; incompatible providers are not listed.
 {% endstep %}
 
 {% step %}
-### 4. Select Directory and Terminal
+### 4. Open in a Terminal
 
-The working directory determines where the CLI launches. The terminal can only be selected from the list detected by the system; after launching, use read-only commands first to confirm the current path.
+Click **Terminal** and choose the working directory and terminal when prompted. The working directory determines where the CLI launches; after launching, use read-only commands first to confirm the current path.
 {% endstep %}
 
 {% step %}
 ### 5. Launch and Verify
 
-Click **Launch**, confirm that the account or model is correct, then execute file modifications or commands. If you need to adjust reasoning intensity, permissions, or tool-specific options, open **Configuration**.
+Confirm that the account or model is correct, then execute file modifications or commands. To change the executable path, launch arguments or environment variables, open **Advanced Settings** next to the tool name; the tool's own config file opens from **CLI Config File**.
 {% endstep %}
 {% endstepper %}
 
-## Claude Code Model Modes
+## Choosing a Model for Claude Code
 
-When configuring Claude Code, **Model** offers two modes:
+With Claude Code selected, the top of the model list is the **Official Subscription** group:
 
-* **General**: All requests use the same model, offering simple configuration;
-* **Detailed**: Set Fable, Opus, Sonnet, Haiku, and Subagent separately in **Model Role Mapping**. The **Actual Request Model** in the table is the model ultimately used for each role; you can also enable **1M** context for specific roles if needed. Auto mode's permission classifier follows the Sonnet model when set, otherwise the main model; Haiku only serves background titles/summaries and does not steer auto mode (since SDK 0.3.284).
+* **Use native configuration**: keep Claude Code's own settings and signed-in account; Cherry Studio doesn't change the model;
+* **Default (recommended)**, **Opus**, **Haiku** and **Fable**: pick a model from your Claude subscription directly.
 
-Use **Detailed** only when you specifically need to assign different models to roles such as background subtasks, compression, or titles. Roles left blank will follow the main model. After making changes, use a small task to confirm that each role can request normally.
+The groups below are your configured model providers. Selecting one of their models makes Claude Code use that provider instead. After a change, run a small task to confirm requests work.
 
 ## DeepSeek Harness
 
-<figure><img src="../../../../assets/ba57e2ad9e537c6554067a60.webp" alt="DeepSeek Harness selected in Code Mate, with an Install button and its model providers"><figcaption><p>① If not installed, complete the managed installation first; after installation, configure the compatible provider, default permissions, and Agent mode, then launch the Web UI. </p></figcaption></figure>
+<figure><img src="../../../../assets/4fec4a20de47fb6e9b9fcad0.webp" alt="DeepSeek Harness selected in Agent services: Not installed, with an Install button and models grouped by provider"><figcaption><p>① If not installed, click <strong>Install</strong> to complete the managed installation; after installation, pick a model from a compatible provider, configure default permissions and Agent mode, then launch the Web UI. </p></figcaption></figure>
 
 The process for DeepSeek Harness differs from standard terminal CLIs: after installation and provider selection, it is run under Cherry Studio management, and a standalone Web UI can be opened. In the parameters, you can select the default Agent mode and default permissions:
 
@@ -90,7 +91,7 @@ The process for DeepSeek Harness differs from standard terminal CLIs: after inst
 
 | Source | What Cherry Studio Does | How You Should Maintain It |
 | ---------------- | ------------------ | ----------------- |
-| Cherry Studio Managed | Installs, updates, and uninstalls the corresponding managed copy | Manage in **Code Mate** or **Dependencies** |
+| Cherry Studio Managed | Installs, updates, and uninstalls the corresponding managed copy | Manage in **Agent services** or **Dependencies** |
 | System PATH | Detects and uses directly, without overwriting | Update or uninstall using the original package manager |
 | Tool Official Account | Preserves the tool's own login flow | Manage account and authorization in the tool's interface |
 | App Built-in | Uses directly, does not provide system-level uninstallation | Updates with Cherry Studio |

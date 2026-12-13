@@ -20,6 +20,10 @@ Preserve session identity, native history, cancellation, manual and automatic co
 
 Token-estimation changes, global tool-batch budgeting, and a new compression plugin are outside this change. Research external extensions separately and report their compatibility and evidence without enabling one in production.
 
+Aggregate native compaction results into the shared `data-compaction-anchor` UI part. In-turn compaction updates its part in the active reply. Standalone compaction uses an independent timeline marker and saves it to the branch after confirmed completion.
+
+Antigravity uses a matching ACP compaction update when available. Its local CLI can also confirm bare `/compact` through a new checkpoint for that command in the same native session. Read that receipt without changing native history. Request usage does not supply the post-compaction context size.
+
 ## Alternatives considered
 
 - Keep the shared JSON summarizer and imitate upstream serialization: this retains duplicate compaction logic and can drift again.

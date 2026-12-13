@@ -40,13 +40,18 @@ describe('tool response classification', () => {
   })
 })
 
-it('renders ACP tool calls through the agent tool card', async () => {
+it('renders canonical generic tool calls through the agent tool card', async () => {
   const response = buildToolResponseFromPart({
     type: 'dynamic-tool',
     toolCallId: 'acp-edit',
-    toolName: 'ACP: Edit example',
+    toolName: 'Edit example',
     state: 'input-available',
-    input: { localAcpTool: { title: 'Edit example' } }
+    input: { path: '/example' },
+    callProviderMetadata: {
+      cherry: {
+        canonicalTool: { kind: 'generic', title: 'Edit example', category: 'file' }
+      }
+    }
   })
   if (!response) throw new Error('Expected ACP tool response')
   render(<MessageTools toolResponse={response} />)

@@ -29,8 +29,8 @@ Opening reports `native-storage-missing` when the archive is absent and
 The host may supply a reserved `sessionId` to `create`. `claude.start()` initializes
 the connection without model input, optionally taking exclusive ownership of a
 matching SDK `WarmQuery` and its process-exit Promise. The host must match its
-captured configuration and credentials. Command and model discovery, permission mode, and session effort use the same live
-Query. Clearing the effort override restores the model default. The runtime owns the Query iterator.
+captured configuration and credentials. Command and model discovery, permission mode, session effort and reading the settings the CLI
+loaded use the same live Query. Clearing the effort override restores the model default. The runtime owns the Query iterator.
 
 `claudeThread(backendId, sessionId, agentId?)` constructs a reference from established
 native identity. Hosts store the opaque `Thread.id`; they do not parse its encoding.

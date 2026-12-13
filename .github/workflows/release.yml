@@ -24,6 +24,10 @@ on:
         description: "Clean signing runner node_modules before build"
         type: boolean
         default: false
+      rebuild_bundle:
+        description: "Force rebuild JS bundle without using cache"
+        type: boolean
+        default: false
       platform:
         description: "Build platform"
         required: true
@@ -88,9 +92,9 @@ jobs:
       - name: Check out workflow scripts
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.workflow_sha }}
+          sparse-checkout: scripts/release
 
       - name: Check out release metadata
         uses: actions/checkout@v7
@@ -214,29 +218,29 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.expected_sha }}
+      - name: Check out trusted cache scripts
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: release-tools
+          sparse-checkout: scripts/release
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - uses: pnpm/action-setup@v5
-      - name: Locate pnpm store
-        id: store
-        shell: bash
-        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v6
-        id: dependencies
+      - uses: actions/setup-python@v6
         with:
-          path: ${{ steps.store.outputs.path }}
-          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-pnpm-
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || 'unknown' }}"
-        run: ":"
-      - name: Install Dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build JS bundle
-        run: pnpm run build:release
+          python-version: "3.12"
+      - name: Install Tencent COS SDK
+        run: python -m pip install cos-python-sdk-v5==1.9.44
+      - name: Restore JS bundle unit caches
+        id: js-cache
+        shell: bash
         env:
-          NODE_OPTIONS: --max-old-space-size=8192
+          CHERRY_BUNDLE_CACHE_HELPER: release-tools/scripts/release/release-cos.py
+          CHERRY_REBUILD_BUNDLE: ${{ inputs.rebuild_bundle }}
+          TENCENT_CLOUD_SECRET_ID: ${{ secrets.TENCENT_CLOUD_SECRET_ID }}
+          TENCENT_CLOUD_SECRET_KEY: ${{ secrets.TENCENT_CLOUD_SECRET_KEY }}
           MAIN_VITE_CHERRYAI_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRYAI_CLIENT_SECRET }}
           MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET }}
           SENTRY_SOURCE_MAP_UPLOAD: "true"
@@ -246,6 +250,76 @@ jobs:
           MAIN_VITE_MINERU_API_KEY: ${{ secrets.MAIN_VITE_MINERU_API_KEY }}
           RENDERER_VITE_AIHUBMIX_SECRET: ${{ secrets.RENDERER_VITE_AIHUBMIX_SECRET }}
           RENDERER_VITE_PPIO_APP_SECRET: ${{ secrets.RENDERER_VITE_PPIO_APP_SECRET }}
+        run: |
+          if node -e 'process.exit(Number(require("./scripts/release/js-bundle.js").BUNDLE_CACHE_VERSION) >= 1 ? 0 : 1)' 2>/dev/null; then
+            node scripts/release/js-bundle.js restore-cache
+          else
+            echo "all-hit=false" >> "$GITHUB_OUTPUT"
+            echo "needs-agent-runtimes=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: pnpm/action-setup@v5
+        if: steps.js-cache.outputs.all-hit != 'true'
+      - name: Locate pnpm store
+        id: store
+        if: steps.js-cache.outputs.all-hit != 'true'
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: dependencies
+        if: steps.js-cache.outputs.all-hit != 'true'
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-pnpm-
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || (steps.dependencies.outputs.cache-matched-key != '' && 'restore-key-hit' || 'miss') }}"
+        if: steps.js-cache.outputs.all-hit != 'true'
+        run: ":"
+      - name: Install Dependencies
+        if: steps.js-cache.outputs.all-hit != 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Restore agent-runtimes cache
+        id: agent-runtimes-cache
+        if: steps.js-cache.outputs.all-hit != 'true' && steps.js-cache.outputs.needs-agent-runtimes == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            packages/agent-behavior/dist
+            packages/agent-runtime*/dist
+          key: agent-runtimes-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'patches/**', 'packages/agent-behavior/**', 'packages/agent-runtime*/**', '!**/dist/**', '!**/node_modules/**') }}
+      - name: Build JS bundle
+        shell: bash
+        run: |
+          if [ "${{ steps.js-cache.outputs.all-hit }}" = "true" ]; then
+            node scripts/release/js-bundle.js build
+          else
+            pnpm run build:release
+          fi
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+          CHERRY_SKIP_AGENT_RUNTIMES: ${{ steps.agent-runtimes-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}
+          MAIN_VITE_CHERRYAI_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRYAI_CLIENT_SECRET }}
+          MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET }}
+          SENTRY_SOURCE_MAP_UPLOAD: "true"
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+          MAIN_VITE_MINERU_API_KEY: ${{ secrets.MAIN_VITE_MINERU_API_KEY }}
+          RENDERER_VITE_AIHUBMIX_SECRET: ${{ secrets.RENDERER_VITE_AIHUBMIX_SECRET }}
+          RENDERER_VITE_PPIO_APP_SECRET: ${{ secrets.RENDERER_VITE_PPIO_APP_SECRET }}
+
+      - name: Save JS bundle unit caches
+        if: steps.js-cache.outputs.all-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          CHERRY_BUNDLE_CACHE_HELPER: release-tools/scripts/release/release-cos.py
+          TENCENT_CLOUD_SECRET_ID: ${{ secrets.TENCENT_CLOUD_SECRET_ID }}
+          TENCENT_CLOUD_SECRET_KEY: ${{ secrets.TENCENT_CLOUD_SECRET_KEY }}
+        run: |
+          if node -e 'process.exit(Number(require("./scripts/release/js-bundle.js").BUNDLE_CACHE_VERSION) >= 1 ? 0 : 1)' 2>/dev/null; then
+            node scripts/release/js-bundle.js save-cache
+          fi
 
       - uses: actions/upload-artifact@v7
         with:
@@ -258,7 +332,7 @@ jobs:
           retention-days: 3
 
       - name: Save pnpm dependencies
-        if: steps.dependencies.outputs.cache-hit != 'true'
+        if: steps.js-cache.outputs.all-hit != 'true' && steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.store.outputs.path }}
@@ -300,9 +374,9 @@ jobs:
       - name: Check out trusted workflow scripts
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.workflow_sha }}
+          sparse-checkout: scripts/release
 
       - name: Check out release metadata
         uses: actions/checkout@v7
@@ -592,8 +666,10 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
           ref: ${{ github.workflow_sha }}
+          sparse-checkout: scripts/release
 
       - name: Install Node.js
         uses: actions/setup-node@v7

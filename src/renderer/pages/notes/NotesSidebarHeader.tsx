@@ -96,7 +96,7 @@ const NotesSidebarHeader: FC<NotesSidebarHeaderProps> = ({
                   <ArrowUpNarrowWide size={18} />
                 </HeaderIconButton>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="center" className="w-52 p-1.5">
+              <DropdownMenuContent align="center" className="w-52">
                 <DropdownMenuRadioGroup value={sortType}>
                   {sortMenuItems.map((item) =>
                     'type' in item ? (

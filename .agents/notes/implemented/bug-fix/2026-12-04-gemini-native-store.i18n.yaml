@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-gemini-native-store.md
+2026-12-04-gemini-native-store.md: 88edf71631469dc8443c1d62490b4b3c83ef78c5
+2026-12-04-gemini-native-store.zh.md: c6054b7066790faddcd7e153a66bd62be18740c9

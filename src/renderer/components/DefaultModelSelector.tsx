@@ -73,6 +73,7 @@ export const DefaultModelSelector: FC<DefaultModelSelectorProps> = ({
   providers,
   placeholder,
   compact,
+  className,
   filter,
   isModelDisabled,
   includeAgentOnlyModels,
@@ -92,7 +93,13 @@ export const DefaultModelSelector: FC<DefaultModelSelectorProps> = ({
     showSubscriptionOffers={showSubscriptionOffers}
     forUtilityTask={forUtilityTask}
     trigger={
-      <ModelSelectorTriggerButton model={model} providers={providers} placeholder={placeholder} compact={compact} />
+      <ModelSelectorTriggerButton
+        model={model}
+        providers={providers}
+        placeholder={placeholder}
+        compact={compact}
+        className={className}
+      />
     }
   />
 )

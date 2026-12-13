@@ -86,7 +86,7 @@ describe('local history import dialog', () => {
     await user.click(screen.getByRole('option', { name }))
   }
   it('keeps successful imports and exposes skipped content with source locations', async () => {
-    agents([{ id: 'a', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'a', name: 'Alpha', type: 'pi-durable' }])
     const normal = request.getMockImplementation()!
     request.mockImplementation(async (...args) => {
       const result = await normal(...args)
@@ -127,7 +127,7 @@ describe('local history import dialog', () => {
     expect(screen.getByRole('button', { name: enUS['history_import.confirm'] })).toBeEnabled()
   })
   it('enables Codex import on selection and validates before committing in one action', async () => {
-    agents([{ id: 'a', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'a', name: 'Alpha', type: 'pi-durable' }])
     const user = userEvent.setup()
     render(<LocalHistoryImportDialog open source="codex" resolve={() => {}} />)
     await chooseAgent(user)
@@ -147,8 +147,8 @@ describe('local history import dialog', () => {
   })
   it('shows blocking validation and revalidates with the changed target before writing', async () => {
     agents([
-      { id: 'a', name: 'Alpha', type: 'pi' },
-      { id: 'b', name: 'Beta', type: 'pi' }
+      { id: 'a', name: 'Alpha', type: 'pi-durable' },
+      { id: 'b', name: 'Beta', type: 'pi-durable' }
     ])
     const original = request.getMockImplementation()!
     let blocked = true
@@ -194,7 +194,7 @@ describe('local history import dialog', () => {
     expect(request).toHaveBeenCalledWith('conversation_import.commit', { previewId: 'fresh', refs: ['ref'] })
   })
   it('keeps batch successes and retries only the remaining selection', async () => {
-    agents([{ id: 'a', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'a', name: 'Alpha', type: 'pi-durable' }])
     const original = request.getMockImplementation()!
     let blocked = true
     request.mockImplementation(async (route, payload) => {
@@ -236,7 +236,7 @@ describe('local history import dialog', () => {
     ).toEqual([['ref', 'bad'], ['bad']])
   })
   it('offers no repair choices or retry when an unsupported history also reports directory and branch conflicts', async () => {
-    agents([{ id: 'a', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'a', name: 'Alpha', type: 'pi-durable' }])
     const original = request.getMockImplementation()!
     request.mockImplementation(async (route, payload) => {
       const result = await original(route, payload)
@@ -271,7 +271,7 @@ describe('local history import dialog', () => {
     expect(screen.queryByRole('button', { name: enUS['history_import.confirm'] })).toBeNull()
   })
   it('keeps branch selection available when choosing a branch can resolve the empty preview', async () => {
-    agents([{ id: 'a', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'a', name: 'Alpha', type: 'pi-durable' }])
     const original = request.getMockImplementation()!
     request.mockImplementation(async (route, payload) => {
       const result = await original(route, payload)
@@ -296,7 +296,7 @@ describe('local history import dialog', () => {
     expect(within(issues).getByRole('button', { name: enUS['common.retry'] })).toBeEnabled()
   })
   it('opens commit failures separately and keeps the result summary available after closing', async () => {
-    agents([{ id: 'a', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'a', name: 'Alpha', type: 'pi-durable' }])
     const original = request.getMockImplementation()!
     request.mockImplementation(async (...args) =>
       args[0] === 'conversation_import.commit'
@@ -315,7 +315,7 @@ describe('local history import dialog', () => {
     expect(screen.getByText(enUS['history_import.results.failed'])).toBeInTheDocument()
   })
   it('supports select all, mixed selection and deselect all', async () => {
-    agents([{ id: 'a', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'a', name: 'Alpha', type: 'pi-durable' }])
     const original = request.getMockImplementation()!
     request.mockImplementation(async (...args) => {
       const result = await original(...args)
@@ -343,7 +343,7 @@ describe('local history import dialog', () => {
     expect(screen.getByRole('button', { name: enUS['history_import.confirm'] })).toBeDisabled()
   })
   it('finds the default source automatically without requiring folder selection', async () => {
-    agents([{ id: 'a', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'a', name: 'Alpha', type: 'pi-durable' }])
     render(<LocalHistoryImportDialog open source="claude-code" resolve={() => {}} />)
     expect(await screen.findByText('Original task')).toBeInTheDocument()
     expect(screen.getByLabelText(enUS['history_import.storage'])).toHaveValue('/source')
@@ -351,7 +351,7 @@ describe('local history import dialog', () => {
   })
   it('allows a custom source after automatic discovery fails', async () => {
     request.mockRejectedValueOnce(new Error('ENOENT'))
-    agents([{ id: 'a', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'a', name: 'Alpha', type: 'pi-durable' }])
     const user = userEvent.setup()
     render(<LocalHistoryImportDialog open source="claude-code" resolve={() => {}} />)
     const issues = await screen.findByRole('dialog', { name: enUS['history_import.error_title'] })
@@ -363,7 +363,7 @@ describe('local history import dialog', () => {
     expect(request).toHaveBeenLastCalledWith('conversation_import.discover', { source: 'claude-code', root: '/custom' })
   })
   it('selects unloaded conversations, reveals them on scroll and imports in bounded batches', async () => {
-    agents([{ id: 'a', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'a', name: 'Alpha', type: 'pi-durable' }])
     const original = request.getMockImplementation()!
     request.mockImplementation(async (...args) => {
       const result = await original(...args)
@@ -402,7 +402,7 @@ describe('local history import dialog', () => {
       candidates: [],
       filtered: { codex_guardian_review: 3, claude_no_user_task: 0 }
     })
-    agents([{ id: 'pi', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'pi', name: 'Alpha', type: 'pi-durable' }])
     render(<LocalHistoryImportDialog open source="codex" resolve={() => {}} />)
     expect(await screen.findByText(enUS['history_import.filtered_empty'])).toBeVisible()
     expect(screen.queryByText(/Guardian reviews/)).not.toBeInTheDocument()
@@ -417,7 +417,7 @@ describe('local history import dialog', () => {
         return [{ ref: 'ref', status: 'filtered', reason: 'claude_no_user_task' }]
       return original(route, input)
     })
-    agents([{ id: 'pi', name: 'Alpha', type: 'pi' }])
+    agents([{ id: 'pi', name: 'Alpha', type: 'pi-durable' }])
     const user = userEvent.setup()
     render(<LocalHistoryImportDialog open source="claude-code" resolve={() => {}} />)
     await chooseAgent(user)
