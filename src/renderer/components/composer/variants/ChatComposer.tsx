@@ -1898,7 +1898,7 @@ const ChatComposerInner = ({
       // this callback, and editing during a pending send would lose the restored draft when the
       // send completes and clears the composer.
       if (!item || editingMessageForCurrentTopic || hasPendingReference || isAssistantLoading) return
-      if (inFlightDirectSendScopeKeysRef.current.has(draftCacheScopeKeyRef.current)) return
+      if (inFlightDirectSendScopeKeysRef.current.has(draftCacheScopeKey)) return
       // Exit any history preview first: the visible draft is the recalled entry while the
       // composer's own unsent draft and tool state live in the history snapshots — park those,
       // not the preview, so the swap below loses nothing. This also resets the history nav state.
