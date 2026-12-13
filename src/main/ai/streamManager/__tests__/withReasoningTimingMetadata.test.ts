@@ -344,4 +344,147 @@ describe('withReasoningTimingMetadata', () => {
       thinkingMs: 350
     })
   })
+
+  it('merges same-namespace provider and cherry metadata across start, delta, and end without dropping prior fields', async () => {
+    const baseTime = 1780913860200
+    vi.spyOn(Date, 'now').mockReturnValue(baseTime)
+    vi.spyOn(performance, 'now').mockReturnValueOnce(100).mockReturnValueOnce(320).mockReturnValueOnce(1000)
+
+    const startOpenaiMeta = {
+      itemId: 'rs_1',
+      rawReasoningContent: false,
+      reasoningEncryptedContent: 'enc-1'
+    }
+    const startCherryMeta = { transport: 'claude-agent' }
+    const deltaOpenaiMeta = { itemId: 'rs_1', rawReasoningContent: false }
+    const deltaCherryMeta = { replayRouteId: 'route-1', replayBinding: 'opaque-state' }
+
+    const broadcastChunks: UIMessageChunk[] = []
+    const result = await pipeStreamLoop(
+      withReasoningTimingMetadata(
+        streamFrom([
+          { type: 'start' },
+          {
+            type: 'reasoning-start',
+            id: 'rs_1:0',
+            providerMetadata: {
+              openai: startOpenaiMeta,
+              cherry: startCherryMeta
+            }
+          },
+          {
+            type: 'reasoning-delta',
+            id: 'rs_1:0',
+            delta: 'summary step',
+            providerMetadata: {
+              openai: deltaOpenaiMeta,
+              cherry: deltaCherryMeta
+            }
+          },
+          {
+            type: 'reasoning-end',
+            id: 'rs_1:0',
+            providerMetadata: {
+              openai: { itemId: 'rs_1', rawReasoningContent: false }
+            }
+          },
+          { type: 'finish' }
+        ])
+      ),
+      new AbortController().signal,
+      { onChunk: (chunk) => broadcastChunks.push(chunk) }
+    )
+
+    const broadcastEnd = broadcastChunks.find((chunk) => chunk.type === 'reasoning-end') as
+      | (UIMessageChunk & { providerMetadata?: Record<string, unknown> })
+      | undefined
+    const finalReasoningPart = result.finalMessage?.parts.find((part) => part.type === 'reasoning') as
+      | { providerMetadata?: Record<string, unknown> }
+      | undefined
+
+    const expectedOpenai = {
+      itemId: 'rs_1',
+      rawReasoningContent: false,
+      reasoningEncryptedContent: 'enc-1'
+    }
+    const expectedCherry = {
+      transport: 'claude-agent',
+      replayRouteId: 'route-1',
+      replayBinding: 'opaque-state',
+      startedAt: baseTime,
+      thinkingMs: 220
+    }
+
+    expect(broadcastEnd?.providerMetadata?.openai).toEqual(expectedOpenai)
+    expect(broadcastEnd?.providerMetadata?.cherry).toEqual(expectedCherry)
+    expect(finalReasoningPart?.providerMetadata?.openai).toEqual(expectedOpenai)
+    expect(finalReasoningPart?.providerMetadata?.cherry).toEqual(expectedCherry)
+
+    // Input chunk metadata objects must not be mutated during accumulation
+    expect(startOpenaiMeta).toEqual({
+      itemId: 'rs_1',
+      rawReasoningContent: false,
+      reasoningEncryptedContent: 'enc-1'
+    })
+    expect(startCherryMeta).toEqual({ transport: 'claude-agent' })
+    expect(deltaOpenaiMeta).toEqual({ itemId: 'rs_1', rawReasoningContent: false })
+    expect(deltaCherryMeta).toEqual({ replayRouteId: 'route-1', replayBinding: 'opaque-state' })
+  })
+
+  it('merges same-namespace fields across delta and end while letting defined later values override and ignoring undefined keys', async () => {
+    vi.spyOn(performance, 'now').mockReturnValueOnce(10).mockReturnValueOnce(60)
+
+    const chunks = await collect(
+      withReasoningTimingMetadata(
+        streamFrom([
+          {
+            type: 'reasoning-start',
+            id: 'r1',
+            providerMetadata: {
+              openai: { itemId: 'rs_2', reasoningEncryptedContent: null },
+              anthropic: { redactedData: 'r-1' }
+            }
+          },
+          {
+            type: 'reasoning-delta',
+            id: 'r1',
+            delta: '',
+            providerMetadata: {
+              anthropic: { signature: 'sig-abc' }
+            }
+          },
+          {
+            type: 'reasoning-end',
+            id: 'r1',
+            providerMetadata: {
+              openai: { itemId: 'rs_2', reasoningEncryptedContent: 'enc-final' },
+              anthropic: { signature: undefined, cacheScope: 'ephemeral' }
+            }
+          }
+        ])
+      )
+    )
+
+    const reasoningEnd = chunks[2] as UIMessageChunk & {
+      providerMetadata: {
+        openai: Record<string, unknown>
+        anthropic: Record<string, unknown>
+        cherry: Record<string, unknown>
+      }
+    }
+
+    expect(reasoningEnd.providerMetadata.openai).toEqual({
+      itemId: 'rs_2',
+      reasoningEncryptedContent: 'enc-final'
+    })
+    expect(reasoningEnd.providerMetadata.anthropic).toEqual({
+      redactedData: 'r-1',
+      signature: 'sig-abc',
+      cacheScope: 'ephemeral'
+    })
+    expect(reasoningEnd.providerMetadata.cherry).toEqual({
+      startedAt: expect.any(Number),
+      thinkingMs: 50
+    })
+  })
 })

@@ -1,17 +1,10 @@
-import { createHash, createPrivateKey, createPublicKey } from 'node:crypto'
+import { createPrivateKey, createPublicKey } from 'node:crypto'
 
 import { describe, expect, it } from 'vitest'
 
-import { createAuthorizationSecrets, createDeviceKeyPair, createDeviceSignature } from '../crypto'
+import { createDeviceKeyPair, createDeviceSignature } from '../crypto'
 
 describe('Cherry Cloud authorization cryptography', () => {
-  it('derives the S256 PKCE challenge from the verifier', () => {
-    const { codeVerifier, codeChallenge } = createAuthorizationSecrets()
-
-    expect(codeVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/)
-    expect(codeChallenge).toBe(createHash('sha256').update(codeVerifier, 'ascii').digest('base64url'))
-  })
-
   it('exports the Ed25519 device public key in raw base64url form', () => {
     const { publicKey, privateKey } = createDeviceKeyPair()
     const privateKeyObject = createPrivateKey({

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-10-cherryai-default-model-context-window.md
+2026-12-10-cherryai-default-model-context-window.md: 0b7e835dbb3e62454bc4a03df1207e42e5ddb85d
+2026-12-10-cherryai-default-model-context-window.zh.md: defe16e754258f8f6882a469a747c11109a0b50f

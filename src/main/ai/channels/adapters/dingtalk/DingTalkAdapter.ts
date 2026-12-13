@@ -20,7 +20,40 @@ import {
   type SendMessageOptions
 } from '../../ChannelAdapter'
 import { FlushController } from '../../FlushController'
+import { findMessageSplitIndex } from '../../utils'
 import { DINGTALK_FILE_BYTES, DingTalkApi, type DingTalkWebhook } from './DingTalkApi'
+
+const DINGTALK_TEXT_CHUNK_BYTES = 1800
+
+function splitDingTalkText(text: string): string[] {
+  if (!text) return []
+
+  let remainingBytes = Buffer.byteLength(text)
+  if (remainingBytes <= DINGTALK_TEXT_CHUNK_BYTES) return [text]
+
+  // Each chunk contains at least one byte of source text, bounding the digits in [i/n].
+  const labelBytes = 2 * String(remainingBytes).length + 4
+  const contentLimit = DINGTALK_TEXT_CHUNK_BYTES - labelBytes
+  const chunks: string[] = []
+  let remaining = text
+  while (remainingBytes > contentLimit) {
+    let bytes = 0
+    let end = 0
+    for (const character of remaining) {
+      bytes += Buffer.byteLength(character)
+      if (bytes > contentLimit) break
+      end += character.length
+    }
+
+    const splitAt = findMessageSplitIndex(remaining.slice(0, end))
+    const chunk = remaining.slice(0, splitAt)
+    chunks.push(chunk)
+    remaining = remaining.slice(splitAt)
+    remainingBytes -= Buffer.byteLength(chunk)
+  }
+  if (remaining) chunks.push(remaining)
+  return chunks.map((chunk, index) => `[${index + 1}/${chunks.length}] ${chunk}`)
+}
 
 const TextContentSchema = z.object({ content: z.string() }) satisfies z.ZodType<RobotTextMessage['text']>
 
@@ -349,16 +382,9 @@ export class DingTalkAdapter extends ChannelAdapter {
   async sendMessage(chatId: string, text: string, opts?: SendMessageOptions): Promise<void> {
     this.requireSend(chatId)
     const context = this.replies.get(this.key(chatId, opts?.replyToMessageId))
-    // Keep UTF-8 code points intact; 1800 bytes leaves room under the text API's 2 KB limit.
-    let chunk = ''
-    for (const character of text) {
-      if (Buffer.byteLength(chunk + character) > 1800) {
-        await this.api.sendText(chatId, chunk, context?.webhook)
-        chunk = ''
-      }
-      chunk += character
+    for (const chunk of splitDingTalkText(text)) {
+      await this.api.sendText(chatId, chunk, context?.webhook)
     }
-    if (chunk) await this.api.sendText(chatId, chunk, context?.webhook)
   }
 
   override async sendFile(chatId: string, file: FileAttachment): Promise<void> {

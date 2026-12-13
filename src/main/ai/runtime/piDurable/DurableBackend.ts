@@ -75,6 +75,10 @@ export class DurableBackend {
 
   private constructor(private readonly registry: Registry) {}
 
+  get isStopping(): boolean {
+    return this.stopping
+  }
+
   static async restoredInput(context: AgentSessionContextRow, storage: Storage): Promise<AgentRuntimeConnectInput> {
     const session = agentSessionService.getById(context.sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
@@ -164,12 +168,14 @@ export class DurableBackend {
           recovery,
           owns: (thread) => owner.nativeRoots.has(thread),
           configureRoot: (thread) => owner.forThread(thread).agent,
-          configureChild: async ({ thread, parent, modelKey }) => {
+          configureChild: async ({ thread, parent, modelKey, fork }) => {
             const host = owner.forThread(parent.id)
             owner.nativeRoots.set(thread.id, host.context.id)
             const binding = await host.behavior.configureChild({ thread, modelKey })
+            const inheritParentContext =
+              fork || host.desktop.snapshot.agent.configuration?.subagent_context === 'inherit'
             return {
-              ...host.desktop.agentConfig,
+              ...(inheritParentContext ? host.desktop.agentConfig : host.desktop.childAgentConfig),
               model: { provider: binding.model.provider, modelId: binding.model.id }
             }
           }
@@ -417,6 +423,32 @@ export class DurableBackend {
     this.nativeRoots.set(thread, rootContextId)
   }
 
+  registerRootThread(thread: ThreadId, contextId: string): void {
+    this.nativeRoots.set(thread, contextId)
+  }
+
+  retireRoot(root: DurableRoot): Promise<void> {
+    return this.hostOperations.queue(async () => {
+      root.sink = undefined
+      if (this.roots.get(root.context.id) === root) this.roots.delete(root.context.id)
+      for (const [thread, contextId] of this.nativeRoots) {
+        if (contextId === root.context.id) this.nativeRoots.delete(thread)
+      }
+      for (const extension of root.desktop.registry.snapshot().installed()) {
+        this.registry.uninstall(extension)
+      }
+      try {
+        await root.desktop.close()
+      } catch (error) {
+        this.retired.add(root)
+        logger.warn('Failed to close retired durable desktop; retaining for shutdown', {
+          contextId: root.context.id,
+          error
+        })
+      }
+    })
+  }
+
   private forThread(thread: ThreadId): DurableRoot {
     const id = this.nativeRoots.get(thread)
     const root = id && this.roots.get(id)
@@ -527,18 +559,18 @@ export class DurableBackend {
       import('@cherrystudio/agent-runtime-pi-durable')
     ])
 
-    const retiredExtensionNames = new Set(
-      candidates.flatMap((candidate) =>
-        candidate.desktop.registry
-          .snapshot()
-          .installed()
-          .map((extension) => extension.name)
-      )
+    const currentByBase = new Map(
+      root.desktop.registry
+        .snapshot()
+        .installed()
+        .map((extension) => [extensionBaseName(extension.name), extension.name] as const)
     )
-    const currentExtensionNames = root.desktop.registry
-      .snapshot()
-      .installed()
-      .map((extension) => extension.name)
+    const retiredReplacements = new Map<string, string | undefined>()
+    for (const candidate of candidates) {
+      for (const extension of candidate.desktop.registry.snapshot().installed()) {
+        retiredReplacements.set(extension.name, currentByBase.get(extensionBaseName(extension.name)))
+      }
+    }
     const rootConversationId = Number(rootThreadId) as ConversationId
 
     const reclaimed = await this.runtime.durable.commit(async (tx) => {
@@ -575,7 +607,7 @@ export class DurableBackend {
       for (const conversationId of subtree) {
         if (conversationId === rootConversationId) continue
         const doc = await tx.doc(AgentDoc, conversationId)
-        const updated = rewriteRetiredExtensions(doc.extensions, retiredExtensionNames, currentExtensionNames)
+        const updated = rewriteRetiredExtensions(doc.extensions, retiredReplacements)
         if (updated !== undefined) doc.extensions = updated
       }
       return true
@@ -638,13 +670,16 @@ export class DurableBackend {
   }
 }
 
+function extensionBaseName(name: string): string {
+  const slash = name.indexOf('/')
+  return slash === -1 ? name : name.slice(slash + 1)
+}
+
 function replaceExtensionList(
   names: readonly string[],
-  retired: ReadonlySet<string>,
-  replacement: readonly string[]
+  retired: ReadonlyMap<string, string | undefined>
 ): string[] | undefined {
   let matched = false
-  let inserted = false
   const result: string[] = []
   const seen = new Set<string>()
   const pushUnique = (name: string) => {
@@ -658,23 +693,20 @@ function replaceExtensionList(
       continue
     }
     matched = true
-    if (!inserted) {
-      inserted = true
-      for (const nextName of replacement) pushUnique(nextName)
-    }
+    const replacement = retired.get(name)
+    if (replacement) pushUnique(replacement)
   }
   return matched ? result : undefined
 }
 
 function rewriteRetiredExtensions(
   extensions: readonly string[] | { readonly add?: readonly string[]; readonly remove?: readonly string[] } | undefined,
-  retired: ReadonlySet<string>,
-  replacement: readonly string[]
+  retired: ReadonlyMap<string, string | undefined>
 ): string[] | { add?: string[]; remove?: string[] } | undefined {
-  if (Array.isArray(extensions)) return replaceExtensionList(extensions, retired, replacement)
+  if (Array.isArray(extensions)) return replaceExtensionList(extensions, retired)
   if (!extensions || typeof extensions !== 'object') return undefined
   const patch = extensions as { readonly add?: readonly string[]; readonly remove?: readonly string[] }
-  const nextAdd = patch.add ? replaceExtensionList(patch.add, retired, replacement) : undefined
+  const nextAdd = patch.add ? replaceExtensionList(patch.add, retired) : undefined
   const nextRemove = patch.remove?.some((name) => retired.has(name))
     ? patch.remove.filter((name) => !retired.has(name))
     : undefined

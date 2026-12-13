@@ -32,7 +32,7 @@ import { DialogModelFrame, DialogModelTrigger } from './DialogFormFields'
 // Vertical submenu / nav item preset — kept in sync with the settings sidebar's
 // settingsSubmenuItemClassName so the create wizard's rail and settings nav read identically.
 const submenuItemClassName =
-  'h-8 rounded-[10px] border-transparent px-2.5 font-normal text-muted-foreground text-sm hover:!bg-foreground/[0.04] hover:!text-foreground focus-visible:!border-transparent focus-visible:!ring-1 focus-visible:!ring-foreground/20 focus-visible:!ring-offset-0 data-[active=true]:!border-transparent data-[active=true]:!bg-foreground/[0.08] data-[active=true]:!font-medium data-[active=true]:!text-foreground [&_svg]:size-4 [&_svg]:text-current'
+  'h-8 rounded-[10px] border-transparent px-2.5 font-normal text-muted-foreground text-sm hover:!bg-foreground/[0.04] hover:!text-foreground data-[active=true]:!border-transparent data-[active=true]:!bg-foreground/[0.08] data-[active=true]:!font-medium data-[active=true]:!text-foreground [&_svg]:size-4 [&_svg]:text-current'
 
 // Neutralize TabsTrigger's default-variant layout leak (justify-center + flex-1) when a
 // MenuItem is rendered as a vertical tab via `asChild`, keeping rail items left-aligned at h-8.
@@ -47,7 +47,7 @@ export const editDialogFormRowClassName =
   'grid min-w-0 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1 py-2.5'
 export const editDialogFormRowLabelClassName = 'justify-self-end font-normal text-muted-foreground text-[13px]'
 export const resourceDialogCloseButtonClassName =
-  '[&_[data-slot=dialog-close]]:top-[9px] [&_[data-slot=dialog-close]]:right-3 [&_[data-slot=dialog-close]]:flex [&_[data-slot=dialog-close]]:size-[30px] [&_[data-slot=dialog-close]]:items-center [&_[data-slot=dialog-close]]:justify-center [&_[data-slot=dialog-close]]:rounded-lg [&_[data-slot=dialog-close]]:hover:bg-foreground/[0.08] [&_[data-slot=dialog-close]]:focus-visible:bg-foreground/[0.08] [&_[data-slot=dialog-close]]:focus-visible:ring-1 [&_[data-slot=dialog-close]]:focus-visible:ring-foreground/20 [&_[data-slot=dialog-close]]:focus-visible:ring-offset-0'
+  '[&_[data-slot=dialog-close]]:top-[9px] [&_[data-slot=dialog-close]]:right-3 [&_[data-slot=dialog-close]]:flex [&_[data-slot=dialog-close]]:size-[30px] [&_[data-slot=dialog-close]]:items-center [&_[data-slot=dialog-close]]:justify-center [&_[data-slot=dialog-close]]:rounded-lg [&_[data-slot=dialog-close]]:hover:bg-foreground/[0.08] [&_[data-slot=dialog-close]]:focus-visible:bg-foreground/[0.08]'
 export const resourceDialogHeaderClassName =
   'flex shrink-0 items-center gap-3 border-border-subtle border-b px-6 py-3.5 pr-12'
 export const resourceDialogTitleClassName = 'truncate text-sm'
@@ -166,7 +166,7 @@ const HelpIconButton = ({
       size="icon-sm"
       aria-label={ariaLabel}
       className={cn(
-        'flex size-4 min-h-0 shrink-0 items-center justify-center rounded-full border border-border-subtle p-0 text-muted-foreground shadow-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-0',
+        'flex size-4 min-h-0 shrink-0 items-center justify-center rounded-full border border-border-subtle p-0 text-muted-foreground shadow-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:border-ring focus-visible:ring-0',
         className
       )}>
       <HelpCircle className="size-[11px]" />
@@ -468,7 +468,7 @@ export function PromptVariablesPopover({ portalContainer }: { portalContainer: H
         <Button
           type="button"
           variant="ghost"
-          className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 font-normal text-muted-foreground! text-xs shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0">
+          className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 font-normal text-muted-foreground! text-xs shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:border-ring focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0">
           <Braces className="size-3" aria-hidden="true" />
           {t('library.config.prompt.variables_title')}
         </Button>
@@ -495,7 +495,7 @@ export function PromptVariablesPopover({ portalContainer }: { portalContainer: H
                 <div key={variable.name} className="contents">
                   <button
                     type="button"
-                    className="rounded px-1 text-left text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                    className="rounded px-1 text-left text-foreground transition-colors hover:bg-accent focus-visible:bg-accent"
                     aria-label={t('library.config.prompt.copy_variable', { variable: variable.name })}
                     onClick={() => copyVariable(variable.name)}>
                     {variable.name}

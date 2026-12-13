@@ -45,6 +45,28 @@ export function reserveDurableBranchTx(
   })
 }
 
+export function reserveClearedDurableContextTx(
+  tx: DbOrTx,
+  params: {
+    id: string
+    sessionId: string
+    durableStoreId: string
+    nativeThreadId: string
+    handoffCutoffMessageId: string
+  }
+) {
+  return contexts.reserveBranchTx(tx, {
+    id: params.id,
+    sessionId: params.sessionId,
+    runtimeKind: 'pi-durable',
+    durableStoreId: params.durableStoreId,
+    nativeThreadId: params.nativeThreadId,
+    status: 'active',
+    handoffCutoffMessageId: params.handoffCutoffMessageId,
+    handoffStatus: 'delivered'
+  })
+}
+
 export function prepareDurableBranch(sessionId: string, messageId?: string, missingContextId?: string) {
   agentSessionService.assertIndependentSession(sessionId)
   let detached: AgentSessionContextRow | undefined

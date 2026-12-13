@@ -314,6 +314,7 @@ const Chat: FC<Props> = (props) => {
                   }
                   selectModelLabel={assistantContext.isModelPending ? t('common.loading') : t('button.select_model')}
                   useMentionedModelSelector
+                  showModelControl={false}
                   shouldAutoSelectCreatedAssistant={false}
                   assistantTriggerAction={topicDisplayMode === 'assistant' ? 'edit' : 'select'}
                   onDialogCloseAutoFocus={handleRestoreComposerFocus}

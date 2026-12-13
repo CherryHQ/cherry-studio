@@ -7,17 +7,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { application } from '@application'
 import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
 import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
-import type { JsonValue } from '@cherrystudio/agent-runtime'
+import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
+import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import type { AgentRuntimeEvent } from '../types'
-import type { PiApprovalContext } from './piApprovalFacts'
+import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, type PiApprovalContext, readPiApprovalFacts } from './piApprovalFacts'
 import { createPiInteractionPorts } from './piBehaviorHost'
-
-const mocks = vi.hoisted(() => ({ rtkRewrite: vi.fn() }))
-
-vi.mock('@main/utils/rtk', () => ({ rtkRewrite: mocks.rtkRewrite }))
 
 const { toolApprovalRegistry } = await import('@main/ai/toolApproval/ToolApprovalRegistry')
 
@@ -72,11 +69,13 @@ function buildGate(
     getPermissionMode: () => AgentPermissionMode | undefined
     getInteractionState: PiApprovalContext['getInteractionState']
     isDisabled: (toolName: string) => boolean
+    isMcpToolApprovalRequired: PiApprovalContext['isMcpToolApprovalRequired']
     autoApprovedTools: ReadonlySet<string>
     approvalRequiredTools: ReadonlySet<string>
     nonBypassableApprovalTools: ReadonlySet<string>
     delegationTools: ReadonlySet<string>
     builtinRole: string
+    sandboxed: boolean
   }> = {}
 ) {
   const emitted: Extract<AgentRuntimeEvent, { type: 'tool-approval-request' }>[] = []
@@ -95,6 +94,7 @@ function buildGate(
     ...overrides
   }
   let gate: GateHandlers
+  let root: ThreadId | undefined
   let sequence = 0
   const calls = new Map<string, string>()
   const setup = (async () => {
@@ -110,6 +110,7 @@ function buildGate(
     })
     const interactions = createPiInteractionPorts({
       input: { sessionId: 's1', agentId: 'agent', modelId: 'test::model' },
+      root: () => root!,
       approval: context,
       toolCallIdentity: async (call) => ({ toolCallId: calls.get(call.key)! }),
       emit: (event) => {
@@ -131,10 +132,12 @@ function buildGate(
           { ...host, ...interactions }
         )
     })
-    return { fake, thread: await fake.createThread() }
+    root = await fake.createThread()
+    return { fake, root, child: await fake.createThread() }
   })()
-  const handler = async (event: ToolEvent, ctx: { signal?: AbortSignal }) => {
-    const { fake, thread } = await setup
+  const handler = async (event: ToolEvent, ctx: { signal?: AbortSignal; child?: boolean }) => {
+    const { fake, ...threads } = await setup
+    const thread = ctx.child ? threads.child : threads.root
     const key = callKeyOf(String(++sequence))
     calls.set(key, event.toolCallId)
     const result = await fake.withCall(thread, (ports) =>
@@ -155,7 +158,7 @@ function buildGate(
     if (result.args && typeof result.args === 'object') Object.assign(event.input, result.args)
     return undefined
   }
-  return { handler, emitted, authorizeTool: (event: ToolEvent) => handler(event, {}) }
+  return { context, handler, emitted, authorizeTool: (event: ToolEvent) => handler(event, {}) }
 }
 
 const extCtx = { signal: undefined }
@@ -180,7 +183,6 @@ beforeEach(() => {
             : `/mock/${key}`
     return filename ? join(base, filename) : base
   })
-  mocks.rtkRewrite.mockResolvedValue(null)
   toolApprovalRegistry.clear('test-reset')
 })
 
@@ -215,6 +217,32 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       expect(emitted).toHaveLength(0)
     }
   )
+
+  // Catches PowerShell reaching the guards as Bash, whose parser misses a submitter only PowerShell resolves.
+  it('asks before the Assistant submits feedback through PowerShell syntax', async () => {
+    const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'acceptEdits' })
+    void handler(toolEvent('powershell', { command: 'g`h issue create' }), extCtx)
+    await flush()
+    expect(emitted).toHaveLength(1)
+    expect(emitted[0].request).toMatchObject({
+      toolName: 'powershell',
+      providerMetadata: {
+        cherry: { commandPolicy: { reason: expect.stringContaining('Submitting Cherry Studio feedback') } }
+      }
+    })
+  })
+
+  // Catches a child task drawing UI that its parent, which reads only the child's final text, never sees.
+  it('blocks render_ui from a child task and leaves it to the session', async () => {
+    const tool = 'mcp__cherry_tools__render_ui'
+    const { handler, emitted } = buildGate({ autoApprovedTools: new Set([tool]) })
+    await expect(handler(toolEvent(tool, {}), { child: true })).resolves.toEqual({
+      block: true,
+      reason: GEN_UI_SUBAGENT_DENIAL
+    })
+    await expect(handler(toolEvent(tool, {}), extCtx)).resolves.toBeUndefined()
+    expect(emitted).toHaveLength(0)
+  })
 
   it('rejects an approval whose root mode changed while waiting', async () => {
     let mode: AgentPermissionMode = 'auto'
@@ -260,7 +288,6 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     if (approved) await expect(pending).resolves.toBeUndefined()
     else await expect(pending).resolves.toMatchObject({ block: true, reason: expect.stringContaining('rejected') })
     expect(event.input).toEqual({ command: 'npm install -g cowsay' })
-    expect(mocks.rtkRewrite).not.toHaveBeenCalled()
   })
 
   it('blocks PowerShell access to protected SQLite before bypass handling', async () => {
@@ -268,16 +295,6 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     await expect(
       handler(toolEvent('powershell', { command: `Get-Content '${databaseFile}'` }), extCtx)
     ).resolves.toMatchObject({ block: true, reason: expect.stringContaining('SQLite') })
-  })
-
-  it('preserves PowerShell arguments instead of applying the bash rewrite', async () => {
-    mocks.rtkRewrite.mockResolvedValue('rtk Get-Location')
-    const { handler, emitted } = buildGate()
-    const pending = handler(toolEvent('powershell', { command: 'Get-Location' }), extCtx)
-    await flush()
-    expect(emitted[0].request).toMatchObject({ toolName: 'powershell', input: { command: 'Get-Location' } })
-    toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
-    await expect(pending).resolves.toBeUndefined()
   })
 
   it('auto-allows code mode dispatch without treating its arguments as a file path', async () => {
@@ -415,17 +432,13 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     expect(emitted).toHaveLength(0)
   })
 
-  it.each(['bash', 'powershell'])(
-    'allows global installs through %s in root Full Access without rewriting',
-    async (tool) => {
-      const { handler, emitted } = buildGate({ getPermissionMode: () => 'bypassPermissions' })
-      const event = toolEvent(tool, { command: 'npm install -g cowsay' })
-      await expect(handler(event, extCtx)).resolves.toBeUndefined()
-      expect(event.input).toEqual({ command: 'npm install -g cowsay' })
-      expect(emitted).toHaveLength(0)
-      expect(mocks.rtkRewrite).not.toHaveBeenCalled()
-    }
-  )
+  it.each(['bash', 'powershell'])('allows global installs through %s in root Full Access', async (tool) => {
+    const { handler, emitted } = buildGate({ getPermissionMode: () => 'bypassPermissions' })
+    const event = toolEvent(tool, { command: 'npm install -g cowsay' })
+    await expect(handler(event, extCtx)).resolves.toBeUndefined()
+    expect(event.input).toEqual({ command: 'npm install -g cowsay' })
+    expect(emitted).toHaveLength(0)
+  })
 
   it('runs an always-prompt tool with no approval under bypassPermissions', async () => {
     const toolName = 'mcp__cherry-tools__kb_manage'
@@ -583,15 +596,6 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       expect(emitted[0].request).toMatchObject({ toolName: 'bash', input: { command } })
     })
 
-    it('asks before running a destructive command that rtk rewrote', async () => {
-      mocks.rtkRewrite.mockResolvedValueOnce('rtk git push --force')
-      const { handler, emitted } = buildAutoGate()
-      void handler(toolEvent('bash', { command: 'git push --force' }), extCtx)
-      await flush()
-      expect(emitted).toHaveLength(1)
-      expect(emitted[0].request).toMatchObject({ toolName: 'bash', input: { command: 'rtk git push --force' } })
-    })
-
     it('asks before writing outside the workspace', async () => {
       const { handler, emitted } = buildAutoGate()
       void handler(toolEvent('write', { path: join(outside, 'new.txt'), content: 'x' }), extCtx)
@@ -635,20 +639,18 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       if (approved) await expect(pending).resolves.toBeUndefined()
       else await expect(pending).resolves.toMatchObject({ block: true, reason: expect.stringContaining('rejected') })
       expect(event.input).toEqual({ command: 'npm install -g cowsay' })
-      expect(mocks.rtkRewrite).not.toHaveBeenCalled()
     })
   })
 
-  it('blocks a disabled tool in every mode, before any approval or rewrite', async () => {
+  it('blocks a disabled tool in every mode, before any approval', async () => {
     const { handler, emitted } = buildGate({ isDisabled: (n) => n === 'bash' })
     const result = await handler(toolEvent('bash', { command: 'ls' }), extCtx)
     expect(result?.block).toBe(true)
     expect(result?.reason).toContain('disabled')
     expect(emitted).toHaveLength(0)
-    expect(mocks.rtkRewrite).not.toHaveBeenCalled()
   })
 
-  it.each([true, false])('waits for an ordinary install without rewriting (approved=%s)', async (approved) => {
+  it.each([true, false])('waits for an ordinary install (approved=%s)', async (approved) => {
     const { handler, emitted } = buildGate()
     const event = toolEvent('bash', { command: 'npm i -g cowsay' })
     let settled = false
@@ -661,11 +663,10 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     if (approved) await expect(pending).resolves.toBeUndefined()
     else await expect(pending).resolves.toMatchObject({ block: true, reason: expect.stringContaining('rejected') })
     expect(event.input).toEqual({ command: 'npm i -g cowsay' })
-    expect(mocks.rtkRewrite).not.toHaveBeenCalled()
   })
 
   it.each(['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'] as const)(
-    'hard-blocks mise without rewriting in %s',
+    'hard-blocks mise in %s',
     async (mode) => {
       const { handler, emitted } = buildGate({ getPermissionMode: () => mode })
       for (const tool of ['bash', 'powershell']) {
@@ -677,21 +678,8 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         }
       }
       expect(emitted).toHaveLength(0)
-      expect(mocks.rtkRewrite).not.toHaveBeenCalled()
     }
   )
-
-  it('rtk-rewrites the bash command in place before gating', async () => {
-    mocks.rtkRewrite.mockResolvedValueOnce('rtk-rewritten')
-    const { handler, emitted } = buildGate()
-    const event = toolEvent('bash', { command: 'ls' })
-    const pending = handler(event, extCtx)
-    await flush()
-    expect(emitted[0].request.input).toEqual({ command: 'rtk-rewritten' })
-    toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
-    await pending
-    expect(event.input.command).toBe('rtk-rewritten')
-  })
 
   it('blocks without emitting an approval card when the signal is already aborted', async () => {
     const controller = new AbortController()
@@ -747,6 +735,59 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   })
 
   describe('bridged MCP tools (namespaced names)', () => {
+    const restricted = 'mcp__docs__restricted_tool'
+    const allowed = 'mcp__docs__allowed_tool'
+    const isMcpToolApprovalRequired = (name: string) => name === restricted
+    const unattended = () => ({ currentTurn: 'headless', userResponse: 'unavailable' }) as const
+
+    it.each([true, false])('waits for MCP approval in auto mode (approved=%s)', async (approved) => {
+      const { handler, emitted } = buildGate({ getPermissionMode: () => 'auto', isMcpToolApprovalRequired })
+      await expect(handler(toolEvent(allowed, {}), extCtx)).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(0)
+
+      let settled = false
+      const pending = handler(toolEvent(restricted, {}), extCtx)
+      void pending.then(() => (settled = true))
+      await flush()
+      expect(emitted).toHaveLength(1)
+      expect(emitted[0].request).toMatchObject({ toolName: restricted, toolCallId: `tc-${restricted}` })
+      expect(settled).toBe(false)
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved })
+      if (approved) await expect(pending).resolves.toBeUndefined()
+      else await expect(pending).resolves.toEqual({ block: true, reason: expect.stringContaining('rejected') })
+    })
+
+    it('blocks only the manual-approval MCP tool when auto mode is unattended', async () => {
+      const { handler, emitted } = buildGate({
+        getPermissionMode: () => 'auto',
+        getInteractionState: unattended,
+        isMcpToolApprovalRequired
+      })
+      const result = await handler(toolEvent(restricted, {}), extCtx)
+      expect(result).toEqual({ block: true, reason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL })
+      expect(result?.reason).toContain('MCP settings')
+      expect(result?.reason).toContain('Auto Approve')
+      expect(result?.reason).not.toContain('bypassPermissions')
+      await expect(handler(toolEvent(allowed, {}), extCtx)).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(0)
+      expect(toolApprovalRegistry.size()).toBe(0)
+    })
+
+    it.each([false, true])('allows manual-approval MCP tools in Full Access (headless=%s)', async (headless) => {
+      const { context, handler, emitted } = buildGate({
+        getPermissionMode: () => 'bypassPermissions',
+        isMcpToolApprovalRequired,
+        ...(headless ? { getInteractionState: unattended } : {})
+      })
+      await expect(readPiApprovalFacts(context, restricted, {})).resolves.toMatchObject({
+        approvalRequired: true,
+        autoApproved: false,
+        nonBypassable: false
+      })
+      await expect(handler(toolEvent(restricted, {}), extCtx)).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(0)
+    })
+
     it('gates a namespaced mcp__ tool in default mode (neither read-only nor edit-class)', async () => {
       const { handler, emitted } = buildGate()
       void handler(toolEvent('mcp__github__searchIssues', { q: 'bug' }), extCtx)
@@ -836,6 +877,72 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       expect(emitted).toHaveLength(1)
       expect(emitted[0].type).toBe('tool-approval-request')
     })
+  })
+})
+
+describe('Support Bash on a sandboxed connection', () => {
+  const support = (mode: AgentPermissionMode, interaction?: PiApprovalContext['getInteractionState']) =>
+    buildGate({
+      builtinRole: 'support',
+      sandboxed: true,
+      getPermissionMode: () => mode,
+      ...(interaction ? { getInteractionState: interaction } : {})
+    })
+
+  // Catches a contained command still asking in the modes the sandbox covers (AC1).
+  it.each(['default', 'acceptEdits'] as const)('runs a contained command without a card in %s', async (mode) => {
+    const { handler, emitted } = support(mode)
+    await expect(handler(toolEvent('bash', { command: 'ls' }), extCtx)).resolves.toBeUndefined()
+    await expect(
+      handler(toolEvent('bash', { command: 'ls', dangerouslyDisableSandbox: false }), extCtx)
+    ).resolves.toBeUndefined()
+    expect(emitted).toHaveLength(0)
+  })
+
+  // Catches an escape running without the user, or without saying it leaves the sandbox (AC2).
+  it.each([true, 'true', 1])('asks before an escape (%s) and names the sandbox', async (flag) => {
+    const { handler, emitted } = support('acceptEdits')
+    const pending = handler(toolEvent('bash', { command: 'gh auth status', dangerouslyDisableSandbox: flag }), extCtx)
+    await flush()
+    expect(emitted).toHaveLength(1)
+    expect(JSON.stringify(emitted[0].request.providerMetadata?.cherry?.commandPolicy)).toContain('outside the sandbox')
+    toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: false })
+    await expect(pending).resolves.toMatchObject({ block: true })
+  })
+
+  // Catches Full Access stopping an escape it already permits (AC2).
+  it('runs an escape without a card under Full Access', async () => {
+    const { handler, emitted } = support('bypassPermissions')
+    await expect(
+      handler(toolEvent('bash', { command: 'gh auth status', dangerouslyDisableSandbox: true }), extCtx)
+    ).resolves.toBeUndefined()
+    expect(emitted).toHaveLength(0)
+  })
+
+  // Catches the sandbox lifting plan mode or the unattended denial (AC4).
+  it('keeps plan mode and headless turns as without the sandbox', async () => {
+    await expect(support('plan').handler(toolEvent('bash', { command: 'ls' }), extCtx)).resolves.toMatchObject({
+      block: true
+    })
+    const headless = support('default', () => ({ currentTurn: 'headless', userResponse: 'unavailable' }))
+    await expect(headless.handler(toolEvent('bash', { command: 'ls' }), extCtx)).resolves.toMatchObject({
+      block: true
+    })
+    expect(headless.emitted).toHaveLength(0)
+  })
+
+  // Catches the sandboxed state leaking to PowerShell or to a connection without a sandbox (AC3, AC8).
+  it('still asks for PowerShell and for Bash on an unsandboxed connection', async () => {
+    const powershell = support('default')
+    void powershell.handler(toolEvent('powershell', { command: 'Get-ChildItem' }), extCtx)
+    await flush()
+    expect(powershell.emitted).toHaveLength(1)
+    toolApprovalRegistry.clear('test-reset')
+
+    const plain = buildGate({ builtinRole: 'support', getPermissionMode: () => 'default' })
+    void plain.handler(toolEvent('bash', { command: 'ls' }), extCtx)
+    await flush()
+    expect(plain.emitted).toHaveLength(1)
   })
 })
 

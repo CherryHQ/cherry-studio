@@ -90,6 +90,7 @@ const CHART_TYPE_ICONS: Record<UsageChartType, LucideIcon> = {
 
 interface UsageEntryFilter {
   selectionKey: string
+  windowScope: string
   range?: BoundedTimeRange
   groupFilter?: AiUsageRecordGroupFilter
   label: string
@@ -195,6 +196,10 @@ function UsageSettings() {
 
   const today = useCurrentDayStart()
   const windowRange = useMemo(() => getWindowRange(windowKey, today), [windowKey, today])
+  const windowScope = `${windowRange.from}:${windowRange.to}`
+  if (entryFilter && entryFilter.windowScope !== windowScope) {
+    setEntryFilter(undefined)
+  }
   const previousWindowRange = useMemo(
     () => getWindowRange(windowKey, windowRange.from - 1),
     [windowKey, windowRange.from]
@@ -218,6 +223,7 @@ function UsageSettings() {
     exploreTotals,
     timelineLoading,
     overviewLoading,
+    exploreTimelineError,
     exploreTimelineLoading
   } = useUsageData({
     windowRange,
@@ -451,13 +457,6 @@ function UsageSettings() {
     },
     [getApiKeyLabel, getProviderName, getSourceLabel, groupBy, t]
   )
-  const handleWindowChange = useCallback(
-    (nextWindowKey: typeof windowKey) => {
-      setWindowKey(nextWindowKey)
-      setEntryFilter(undefined)
-    },
-    [setWindowKey]
-  )
   const handleClearEntryFilter = useCallback(() => setEntryFilter(undefined), [])
   const handleSelectChartPoint = useCallback(
     (selection: UsageChartPointSelection) => {
@@ -470,13 +469,14 @@ function UsageSettings() {
         if (!range && !groupFilter) return
         return {
           selectionKey: selection.selectionKey,
+          windowScope,
           range,
           groupFilter,
           label
         }
       })
     },
-    [getBucketLabel, groupBy, rollup, windowRange]
+    [getBucketLabel, groupBy, rollup, windowRange, windowScope]
   )
 
   const formatChartValue = (value: number) =>
@@ -487,7 +487,7 @@ function UsageSettings() {
       <UsageResponsiveShell>
         <div id="setting-usage-overview" className="scroll-mt-6">
           <SettingsPageHeader
-            className="mb-0"
+            className="mb-0 pl-0"
             title={t('settings.usage.overview.title')}
             description={t('settings.usage.summary', {
               window: t(WINDOW_LABEL_KEYS[windowKey]),
@@ -505,12 +505,7 @@ function UsageSettings() {
                     size="sm"
                   />
                 )}
-                <SegmentedControl
-                  options={windowOptions}
-                  value={windowKey}
-                  onValueChange={handleWindowChange}
-                  size="sm"
-                />
+                <SegmentedControl options={windowOptions} value={windowKey} onValueChange={setWindowKey} size="sm" />
               </>
             }
           />
@@ -736,6 +731,7 @@ function UsageSettings() {
                 chartType={chartType}
                 topCount={topCount}
                 costCurrency={costCurrency}
+                exploreTimelineError={exploreTimelineError}
                 exploreTimelineLoading={exploreTimelineLoading}
                 dateFormatter={dateFormatter}
                 monthFormatter={monthFormatter}
