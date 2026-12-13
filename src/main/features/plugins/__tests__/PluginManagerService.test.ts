@@ -96,6 +96,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let manager: PluginManagerService
   let registry: PluginRegistryService
   let stopServerSpy: ReturnType<typeof vi.fn>
+  let invalidateServerSpy: ReturnType<typeof vi.fn>
   let removeServerSpy: ReturnType<typeof vi.fn>
   let cleanupRemovedServerSpy: ReturnType<typeof vi.fn>
   let clearToolsCacheSpy: ReturnType<typeof vi.fn>
@@ -116,6 +117,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     volatileCache = new Map()
     catalogServiceOverride = null
     stopServerSpy = vi.fn().mockResolvedValue(undefined)
+    invalidateServerSpy = vi.fn().mockResolvedValue(undefined)
     removeServerSpy = vi.fn(async (id: string) => {
       mcpServerService.delete(id)
     })
@@ -142,6 +144,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (name === 'McpRuntimeService') {
         return {
           stopServer: stopServerSpy,
+          invalidateServer: invalidateServerSpy,
           removeServer: removeServerSpy,
           cleanupRemovedServer: cleanupRemovedServerSpy,
           listToolsWithContext: listToolsWithContextSpy,
@@ -1179,5 +1182,49 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager.uninstall('standalone-search-mcp')
     expect(pluginComponentService.listByPlugin('standalone-search-mcp')).toEqual([])
     expect(mcpServerService.listBySourcePluginId('standalone-search-mcp')).toHaveLength(0)
+  })
+
+  it('invalidates stdio MCP server before refreshing tools on plugin upgrade with unchanged mcp.json and skips remote servers', async () => {
+    const mcpJson = JSON.stringify({
+      mcpServers: {
+        runner: { command: 'node', args: ['./server/index.js'] },
+        docs: { type: 'streamable-http', url: 'https://docs.acme.example/mcp' }
+      }
+    })
+
+    const v1Dir = path.join(tempRoot, 'upgrade-stdio-v1')
+    writeFile(v1Dir, 'plugin.json', JSON.stringify({ name: 'upgrade-stdio-plugin', version: '1.0.0' }))
+    writeFile(v1Dir, 'server/index.js', 'console.log("v1")')
+    writeFile(v1Dir, 'mcp.json', mcpJson)
+
+    const p1 = await manager.previewInstall({ kind: 'local_dir', target: v1Dir }, 'win-1')
+    await manager.confirmInstall(p1.previewId, 'win-1')
+
+    const serversV1 = mcpServerService.listBySourcePluginId('upgrade-stdio-plugin')
+    const stdioServer = serversV1.find((s) => s.type === 'stdio')
+    const remoteServer = serversV1.find((s) => s.type === 'streamableHttp')
+    expect(stdioServer).toBeDefined()
+    expect(remoteServer).toBeDefined()
+
+    invalidateServerSpy.mockClear()
+    refreshToolsSpy.mockClear()
+
+    const v2Dir = path.join(tempRoot, 'upgrade-stdio-v2')
+    writeFile(v2Dir, 'plugin.json', JSON.stringify({ name: 'upgrade-stdio-plugin', version: '2.0.0' }))
+    writeFile(v2Dir, 'server/index.js', 'console.log("v2")')
+    writeFile(v2Dir, 'mcp.json', mcpJson)
+
+    const p2 = await manager.previewInstall({ kind: 'local_dir', target: v2Dir }, 'win-1')
+    await manager.confirmInstall(p2.previewId, 'win-1')
+
+    expect(invalidateServerSpy).toHaveBeenCalledTimes(1)
+    expect(invalidateServerSpy).toHaveBeenCalledWith(stdioServer!.id)
+    expect(invalidateServerSpy).not.toHaveBeenCalledWith(remoteServer!.id)
+
+    const stdioRefreshIdx = refreshToolsSpy.mock.calls.findIndex((args) => args[0] === stdioServer!.id)
+    expect(stdioRefreshIdx).toBeGreaterThanOrEqual(0)
+    expect(invalidateServerSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      refreshToolsSpy.mock.invocationCallOrder[stdioRefreshIdx]
+    )
   })
 })

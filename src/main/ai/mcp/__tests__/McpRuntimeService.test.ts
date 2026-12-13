@@ -1453,3 +1453,56 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     expect(mcpCatalogMock.refreshTools).not.toHaveBeenCalled()
   })
 })
+
+describe('McpRuntimeService.invalidateServer', () => {
+  beforeEach(() => {
+    BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
+    getByIdMock.mockReset()
+    mcpCatalogMock.clearSharedToolsCache.mockReset()
+    getByIdMock.mockReturnValue({
+      id: 'server-1',
+      name: 'plugin-stdio',
+      type: 'stdio',
+      command: 'node',
+      args: ['./server/index.js'],
+      isActive: true
+    })
+  })
+
+  it('closes live connections, clears shared tools cache without marking disabled, and reconnects lazily on next listTools', async () => {
+    const service = new McpRuntimeService()
+    const conn1 = {
+      era: 'modern',
+      listTools: vi.fn().mockResolvedValue([{ name: 'v1_tool' }]),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    const conn2 = {
+      era: 'modern',
+      listTools: vi.fn().mockResolvedValue([{ name: 'v2_tool' }]),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    const createConnectionSpy = vi
+      .spyOn(service as any, 'createConnection')
+      .mockResolvedValueOnce(conn1)
+      .mockResolvedValueOnce(conn2)
+    const setServerStatusSpy = vi.spyOn(service, 'setServerStatus')
+
+    const v1Tools = await service.listTools('server-1')
+    expect(v1Tools).toEqual([{ name: 'v1_tool' }])
+    expect(createConnectionSpy).toHaveBeenCalledTimes(1)
+
+    setServerStatusSpy.mockClear()
+    await service.invalidateServer('server-1')
+
+    expect(conn1.close).toHaveBeenCalledTimes(1)
+    expect(mcpCatalogMock.clearSharedToolsCache).toHaveBeenCalledWith('server-1')
+    expect(setServerStatusSpy).not.toHaveBeenCalledWith('server-1', 'disabled', expect.anything())
+    expect(setServerStatusSpy).not.toHaveBeenCalledWith('server-1', 'disabled')
+    expect(createConnectionSpy).toHaveBeenCalledTimes(1)
+
+    const v2Tools = await service.listTools('server-1')
+    expect(createConnectionSpy).toHaveBeenCalledTimes(2)
+    expect(v2Tools).toEqual([{ name: 'v2_tool' }])
+  })
+})

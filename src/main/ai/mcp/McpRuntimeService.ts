@@ -1454,6 +1454,13 @@ export class McpRuntimeService extends BaseService {
     this.setServerStatus(server.id, 'disabled')
   }
 
+  /** Drop live connections and cached tools after on-disk server code changes; reconnects lazily on next request. */
+  public async invalidateServer(serverId: string): Promise<void> {
+    const server = this.getServerById(serverId)
+    await this.closeConnectionsForServer(server.id)
+    application.get('McpCatalogService').clearSharedToolsCache(server.id)
+  }
+
   public async restartServer(serverId: string): Promise<void> {
     const server = this.getServerById(serverId)
     await this.closeConnectionsForServer(server.id)
