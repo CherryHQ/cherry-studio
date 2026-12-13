@@ -54,6 +54,7 @@ export function MessageGenUi({ toolResponse }: Props) {
       chartUnnamedCategoryLabel={t('common.unnamed')}
       input={input}
       interactive={toolResponse.status === 'done' && !generating && !sending && sendMessage !== undefined}
+      missingFieldHint={t('chat.genUi.missingFieldHint')}
       onSend={onSend}
       initialValues={initialValues}
       onValuesChange={saveDraft}

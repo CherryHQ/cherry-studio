@@ -670,6 +670,8 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       false,
       [],
       'standard',
+      true,
+      undefined,
       true
     )
     expect(request?.settings.env).toMatchObject({
@@ -685,11 +687,103 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       false,
       [],
       'standard',
+      true,
+      undefined,
       true
     )
     expect(current.ok).toBe(true)
     if (!request || !current.ok) throw new Error('expected request and current config')
     expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
+  })
+
+  it('keeps the target Session primary and configured Plan/Small aliases for headless delivery', async () => {
+    mocks.preferenceGet.mockImplementation((key) => (key === 'agent.input.suggestions.enabled' ? true : undefined))
+    mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
+      id: modelId,
+      apiModelId: `${modelId}-api`
+    }))
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-X',
+      planModel: 'provider-1::model-P',
+      smallModel: 'provider-1::model-S'
+    })
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      model: 'provider-1::model-Y',
+      workspace: { type: 'user', path: '/workspace/project' }
+    })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession(
+      'session-1',
+      undefined,
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    expect(request?.settings.env).toMatchObject({
+      ANTHROPIC_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'provider-1:model-P-api',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'provider-1:model-S-api'
+    })
+    expect(request?.options.promptSuggestions).toBe(false)
+    const current = await deriveConnectionConfig(
+      'session-1',
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    if (!request || !current.ok) throw new Error('expected request and current config')
+    expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
+
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      model: 'provider-1::model-X',
+      workspace: { type: 'user', path: '/workspace/project' }
+    })
+    const stale = await buildClaudeCodeQueryRequestForAgentSession(
+      'session-1',
+      undefined,
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    expect(stale?.settings.env).toMatchObject({
+      ANTHROPIC_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'provider-1:model-Y-api'
+    })
+    const staleConfig = await deriveConnectionConfig(
+      'session-1',
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    if (!stale || !staleConfig.ok) throw new Error('expected stale request and config')
+    expect(stale.connectionConfig.rebuildSignature).toBe(staleConfig.config.rebuildSignature)
   })
 
   it('pins aliases to the captured default when an interactive turn captured it before a session switch (inv_d81d8d063f588b6a)', async () => {

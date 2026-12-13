@@ -6,6 +6,7 @@ import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
 import { agentTable } from './agent'
 import { agentWorkspaceTable } from './agentWorkspace'
+import { groupTable } from './group'
 import { jobScheduleTable } from './job'
 import { userModelTable } from './userModel'
 
@@ -18,6 +19,8 @@ export const agentSessionTable = sqliteTable(
       .notNull()
       .default('conversation'),
     agentId: text().references(() => agentTable.id, { onDelete: 'set null' }),
+    // Optional custom group for organizing sessions across all group views.
+    groupId: text().references(() => groupTable.id, { onDelete: 'set null' }),
     /** Per-session model override; null follows the parent agent's model. */
     model: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     /** Per-session Local Agent model override; null follows the Local Agent's default. */
@@ -50,7 +53,8 @@ export const agentSessionTable = sqliteTable(
     check('agent_session_task_reuse_owner_check', sql`${t.isTaskReuseTarget} = 0 OR ${t.taskId} IS NOT NULL`),
     index('agent_session_owner_idx').on(t.ownerSessionId),
     index('agent_session_last_activity_at_idx').on(t.lastActivityAt),
-    index('agent_session_updated_at_idx').on(t.updatedAt)
+    index('agent_session_updated_at_idx').on(t.updatedAt),
+    index('agent_session_group_id_idx').on(t.groupId)
   ]
 )
 

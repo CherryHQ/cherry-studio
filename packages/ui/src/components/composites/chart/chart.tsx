@@ -27,8 +27,6 @@ export function Chart(props: ChartProps) {
     return [...new Set(props.data.map(({ name }) => nameFor(name)))]
   }, [props])
   const [legendAllDeselected, setLegendAllDeselected] = useState(false)
-  // A rebuilt option replaces the legend, which reselects every category.
-  useEffect(() => setLegendAllDeselected(false), [option])
 
   // Keyboard-accessible legend for pie charts: the canvas legend cannot be
   // focused, so each category also gets a real button that drives the same
@@ -74,7 +72,7 @@ export function Chart(props: ChartProps) {
   return (
     <div className="relative">
       {chart}
-      {legendAllDeselected && (
+      {!props.loading && legendAllDeselected && (
         <div
           role="status"
           className="pointer-events-none absolute inset-0 flex items-center justify-center pb-8 text-sm text-muted-foreground">

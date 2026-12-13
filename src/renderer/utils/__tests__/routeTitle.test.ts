@@ -26,11 +26,17 @@ vi.mock('@renderer/i18n/resolver', () => ({
   }
 }))
 
+import { getSidebarIconLabelKey } from '@renderer/i18n/label'
+
 import { getDefaultRouteTitle, getRouteTitleKey, isTopLevelRoute } from '../routeTitle'
 
 describe('routeTitle', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('names the mini app tab like its sidebar entry', () => {
+    expect(getRouteTitleKey('/app/mini-app')).toBe(getSidebarIconLabelKey('mini_app'))
   })
 
   it('localizes the gateway tab title', () => {
