@@ -5,6 +5,7 @@ import type { GenUiField } from '@cherrystudio/gen-ui-protocol'
 export interface GenUiContextValue {
   /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
   interactive: boolean
+  missingFieldHint?: string
   fields: ReadonlyMap<string, GenUiField>
   /** A field's current value; undefined until the user touches it. */
   valueOf: (name: string) => unknown

@@ -389,8 +389,15 @@
     {
       "idx": 55,
       "version": "6",
-      "when": 1797029509930,
-      "tag": "0055_add_user_model_preferred_endpoint_type",
+      "when": 1797071594775,
+      "tag": "0055_plugin_component",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797176535987,
+      "tag": "0056_add_user_model_preferred_endpoint_type",
       "breakpoints": true
     }
   ],

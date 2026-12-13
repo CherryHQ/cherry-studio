@@ -101,8 +101,48 @@ describe('withReasoningParamFallback', () => {
     expect(retryBody).toEqual({ model: 'gpt-6-luna', input: [] })
   })
 
+  it.each([
+    { message: "The 'reasoning_effort' parameter is not supported by this endpoint." },
+    { message: 'The "reasoning_effort" parameter is not supported by this endpoint.' },
+    {
+      message: 'The reasoning_effort parameter is not supported by this endpoint.',
+      reasoning: { effort: 'medium' }
+    }
+  ])('retries after a reasoning parameter rejection: $message', async ({ message, reasoning }) => {
+    const requestBody = { model: 'gpt-6-luna', messages: [{ role: 'user', content: 'hi' }] }
+    const firstBody = { ...requestBody, reasoning_effort: 'medium', reasoning }
+    const headers = { Authorization: 'Bearer key' }
+    const reply = { choices: [{ message: { role: 'assistant', content: 'Hello!' } }] }
+    const ok = jsonResponse(200, reply)
+    const baseFetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(400, { error: { message } }))
+      .mockResolvedValueOnce(ok)
+
+    const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(firstBody)
+    })
+
+    expect(baseFetch).toHaveBeenCalledTimes(2)
+    expect(baseFetch.mock.calls[0][1].body).toBe(JSON.stringify(firstBody))
+    const retryInit = baseFetch.mock.calls[1][1] as RequestInit
+    expect(retryInit.headers).toEqual(headers)
+    expect(JSON.parse(retryInit.body as string)).toEqual(requestBody)
+    expect(result).toBe(ok)
+    expect(await result.json()).toEqual(reply)
+  })
+
   it('retries at most once when the stripped request is also rejected', async () => {
-    const baseFetch = vi.fn(async () => badReasoning())
+    const secondBody = { error: { message: 'Invalid top_p', param: 'top_p' } }
+    const secondRejection = jsonResponse(400, secondBody)
+    const baseFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(400, { error: { message: "The 'reasoning_effort' parameter is not supported by this endpoint." } })
+      )
+      .mockResolvedValueOnce(secondRejection)
     const wrapped = withReasoningParamFallback(baseFetch)
 
     const result = await wrapped('https://api.example.com/v1/chat/completions', {
@@ -110,8 +150,39 @@ describe('withReasoningParamFallback', () => {
       body: JSON.stringify({ model: 'gpt-6-luna', reasoning_effort: 'medium' })
     })
 
-    expect(result.status).toBe(400)
     expect(baseFetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(baseFetch.mock.calls[1][1].body)).toEqual({ model: 'gpt-6-luna' })
+    expect(result).toBe(secondRejection)
+    expect(result.status).toBe(400)
+    expect(await result.json()).toEqual(secondBody)
+  })
+
+  it.each([
+    { message: "The 'top_p' parameter is not supported by this endpoint." },
+    { message: "The 'max_tokens' parameter is not supported by this endpoint." },
+    { message: "The 'store' parameter is not supported by this endpoint." },
+    { message: "The 'reasoning_effort_extra' parameter is not supported by this endpoint." },
+    { message: "The 'reasoning_effort-v2' parameter is not supported by this endpoint." },
+    { message: "The 'top_p' parameter is not supported for model 'reasoning_effort'." },
+    { message: "For model 'reasoning_effort', the 'top_p' parameter is not supported." },
+    { message: "The 'reasoning_effort' model is not supported by this endpoint." },
+    { message: "The model ID 'reasoning_effort' field is invalid." },
+    { message: "The model ID 'reasoning_effort' parameter is invalid." },
+    { message: 'Unsupported parameter for this endpoint.' },
+    { param: 'top_p', message: "The 'reasoning_effort' parameter is not supported by this endpoint." }
+  ])('preserves the original 400 for $message', async (error) => {
+    const responseBody = { error }
+    const original = jsonResponse(400, responseBody)
+    const baseFetch = vi.fn(async () => original)
+
+    const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'gpt-6-luna', reasoning_effort: 'medium' })
+    })
+
+    expect(baseFetch).toHaveBeenCalledTimes(1)
+    expect(result).toBe(original)
+    expect(await result.json()).toEqual(responseBody)
   })
 
   it('never inspects or rewrites a non-string body', async () => {
@@ -202,6 +273,99 @@ describe('withReasoningParamFallback', () => {
     expect(JSON.parse(baseFetch.mock.calls[1][1].body)).toEqual({ model: 'test-model', input: [] })
   })
 
+  it('drops the encrypted reasoning include on retry and returns the Responses reply', async () => {
+    const body = {
+      model: 'gpt-6-luna',
+      input: [{ role: 'user', content: [{ type: 'input_text', text: 'Hello' }] }],
+      store: false,
+      reasoning: { effort: 'high' },
+      include: ['reasoning.encrypted_content']
+    }
+    const reply = {
+      id: 'resp_1',
+      output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Hi there!' }] }]
+    }
+    const ok = jsonResponse(200, reply)
+    const baseFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(400, { error: { param: 'reasoning.effort', message: 'Unsupported parameter: reasoning.effort' } })
+      )
+      .mockResolvedValueOnce(ok)
+
+    const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/responses', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    })
+
+    expect(baseFetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(baseFetch.mock.calls[0][1].body)).toEqual(body)
+    expect(JSON.parse(baseFetch.mock.calls[1][1].body)).toEqual({
+      model: body.model,
+      input: body.input,
+      store: false
+    })
+    expect(result).toBe(ok)
+    expect(result.ok).toBe(true)
+    expect(await result.json()).toEqual(reply)
+  })
+
+  it('keeps other Responses includes in order and returns a second rejection', async () => {
+    const body = {
+      model: 'gpt-6-luna',
+      input: [{ role: 'user', content: [{ type: 'input_text', text: 'Search docs' }] }],
+      store: false,
+      reasoning: { effort: 'high' },
+      include: [
+        'reasoning.encrypted_content',
+        'web_search_call.action.sources',
+        'file_search_call.results',
+        'reasoning.encrypted_content'
+      ]
+    }
+    const secondError = { error: { param: 'include', message: 'web_search_call.action.sources is not supported' } }
+    const secondRejection = jsonResponse(400, secondError)
+    const baseFetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(400, { error: { param: 'reasoning.effort', message: 'Unsupported value' } }))
+      .mockResolvedValueOnce(secondRejection)
+
+    const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/responses', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    })
+
+    expect(baseFetch).toHaveBeenCalledTimes(2)
+    const retryBody = JSON.parse(baseFetch.mock.calls[1][1].body)
+    expect(retryBody).not.toHaveProperty('reasoning')
+    expect(retryBody.store).toBe(false)
+    expect(retryBody.include).toEqual(['web_search_call.action.sources', 'file_search_call.results'])
+    expect(result).toBe(secondRejection)
+    expect(result.status).toBe(400)
+    expect(await result.json()).toEqual(secondError)
+  })
+
+  it('returns the original Responses rejection when only the encrypted reasoning include is present', async () => {
+    const body = {
+      model: 'o3',
+      input: [{ role: 'user', content: [{ type: 'input_text', text: 'Hello' }] }],
+      store: false,
+      include: ['reasoning.encrypted_content']
+    }
+    const error = { error: { param: 'reasoning.effort', message: 'Unsupported parameter' } }
+    const rejection = jsonResponse(400, error)
+    const baseFetch = vi.fn(async () => rejection)
+
+    const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/responses', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    })
+
+    expect(baseFetch).toHaveBeenCalledTimes(1)
+    expect(result).toBe(rejection)
+    expect(await result.json()).toEqual(error)
+  })
+
   it.each([
     "Unsupported reasoning model 'reasoning'.",
     'Invalid model id: reasoning_effort-v2',
@@ -267,6 +431,59 @@ describe('withReasoningParamFallback', () => {
     const result = await wrapped('https://api.example.com/v1/models', { method: 'GET' })
 
     expect(result).toBe(rejection)
+    expect(baseFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [
+      'empty param string',
+      { error: { message: 'Invalid reasoning_effort', type: 'invalid_request_error', param: '', code: '' } }
+    ],
+    ['whitespace param string', { error: { message: 'Invalid reasoning_effort', param: '   ' } }],
+    [
+      'empty param with valid parameter field',
+      { error: { param: '', parameter: 'reasoning_effort', message: 'unsupported value' } }
+    ],
+    ['string error envelope', { error: 'Invalid reasoning_effort' }],
+    ['FastAPI detail string envelope', { detail: 'Invalid reasoning_effort' }],
+    ['empty string error with top-level message', { error: '', message: 'Invalid reasoning_effort' }]
+  ])('falls back when reasoning rejection uses %s', async (_label, responseBody) => {
+    const ok = jsonResponse(200, { choices: [] })
+    const baseFetch = vi.fn().mockResolvedValueOnce(jsonResponse(400, responseBody)).mockResolvedValueOnce(ok)
+    const wrapped = withReasoningParamFallback(baseFetch)
+
+    const result = await wrapped('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'gpt-6-luna', reasoning_effort: 'medium' })
+    })
+
+    expect(result).toBe(ok)
+    expect(baseFetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual({ model: 'gpt-6-luna' })
+  })
+
+  it.each([
+    [
+      'non-empty model param overrides reasoning message',
+      { error: { param: 'model', message: 'Invalid reasoning_effort' } }
+    ],
+    [
+      'empty param still preserves model-subject error',
+      { error: { param: '', message: 'The model `reasoning_effort` is not supported' } }
+    ],
+    ['string error preserves model-subject error', { error: 'The model `reasoning_effort` is not supported' }],
+    ['detail string preserves model-subject error', { detail: 'Unknown model "reasoning"' }]
+  ])('preserves original 400 when %s', async (_label, responseBody) => {
+    const original = jsonResponse(400, responseBody)
+    const baseFetch = vi.fn(async () => original)
+    const wrapped = withReasoningParamFallback(baseFetch)
+
+    const result = await wrapped('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'reasoning_effort-v2', reasoning_effort: 'medium' })
+    })
+
+    expect(result).toBe(original)
     expect(baseFetch).toHaveBeenCalledTimes(1)
   })
 })
