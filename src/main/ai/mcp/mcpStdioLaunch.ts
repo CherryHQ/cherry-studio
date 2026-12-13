@@ -1,5 +1,5 @@
-import { application } from '@application'
 import type { LoggerService } from '@logger'
+import { mcpPackageService } from '@main/ai/mcp/McpPackageService'
 import { getShellEnv } from '@main/utils/shellEnv'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -36,9 +36,7 @@ export async function resolveStdioLaunch({
   const serverEnv: Record<string, string> = { ...server.env }
 
   if (server.dxtPath) {
-    const packages = application.get('McpPackageService')
-    if (!packages.isReady) throw new Error('MCP package service is not ready')
-    const resolvedConfig = packages.getResolvedMcpConfig(server.dxtPath)
+    const resolvedConfig = mcpPackageService.getResolvedMcpConfig(server.dxtPath)
     if (resolvedConfig) {
       command = resolvedConfig.command
       launchArgs = resolvedConfig.args

@@ -19,6 +19,7 @@ type ResourceCatalogDialogsProps = {
   onOpenAgentChat?: (agentId: string) => void
   onRefetch: ReturnType<typeof useResourceCatalogController>['refetch']
   resourceType: Extract<ResourceType, 'assistant' | 'agent' | 'skill'>
+  settingsLayout: boolean
 }
 
 export function ResourceCatalogDialogs({
@@ -26,7 +27,8 @@ export function ResourceCatalogDialogs({
   onOpenAssistantChat,
   onOpenAgentChat,
   onRefetch,
-  resourceType
+  resourceType,
+  settingsLayout
 }: ResourceCatalogDialogsProps) {
   return (
     <>
@@ -54,7 +56,11 @@ export function ResourceCatalogDialogs({
         />
       ) : null}
       <ImportSkillDialog open={dialogs.skillImportOpen} onOpenChange={dialogs.setSkillImportOpen} />
-      <SkillMarketplaceDialog open={dialogs.skillMarketplaceOpen} onOpenChange={dialogs.setSkillMarketplaceOpen} />
+      <SkillMarketplaceDialog
+        open={dialogs.skillMarketplaceOpen}
+        onOpenChange={dialogs.setSkillMarketplaceOpen}
+        settingsLayout={settingsLayout}
+      />
       {resourceType === 'skill' ? (
         <SystemSkillDialog mode="manage" open={dialogs.systemSkillOpen} onOpenChange={dialogs.setSystemSkillOpen} />
       ) : null}

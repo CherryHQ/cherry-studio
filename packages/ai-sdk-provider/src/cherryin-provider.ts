@@ -120,7 +120,11 @@ const isQwenImageModel = (modelId: string) => {
 const stripGooglePrefix = (modelId: string) => modelId.replace(/^google\//i, '')
 const isGoogleImageModel = (modelId: string) => {
   const normalized = stripGooglePrefix(modelId).toLowerCase()
-  return normalized.startsWith('imagen-') || (normalized.startsWith('gemini-') && normalized.includes('image'))
+  return (
+    normalized.startsWith('imagen-') ||
+    normalized.startsWith('gemini-nano-banana-') ||
+    (normalized.startsWith('gemini-') && normalized.includes('image'))
+  )
 }
 const isGoogleGeminiImageModel = (modelId: string) => stripGooglePrefix(modelId).toLowerCase().startsWith('gemini-')
 
@@ -184,7 +188,19 @@ const normalizeAspectRatio = (value: unknown): `${number}:${number}` | undefined
 const normalizeImageSize = (value: unknown) => {
   if (typeof value !== 'string') return undefined
   const normalized = value.toUpperCase()
-  return ['512', '1K', '2K', '4K'].includes(normalized) ? normalized : undefined
+  return ['512', '1K', '2K', '4K', '8K'].includes(normalized) ? normalized : undefined
+}
+
+const normalizeImageBackground = (value: unknown) => {
+  if (typeof value !== 'string') return undefined
+  const normalized = value.toUpperCase()
+  return normalized === 'TRANSPARENT' || normalized === 'OPAQUE' ? normalized : undefined
+}
+
+const normalizeImageTask = (task: unknown, outputFormat: unknown) => {
+  const normalized = typeof task === 'string' ? task.toUpperCase() : undefined
+  if (normalized === 'UPSCALE' || normalized === 'SVG_LAYERING') return normalized
+  return typeof outputFormat === 'string' && outputFormat.toLowerCase() === 'svg' ? 'SVG_LAYERING' : undefined
 }
 
 const withGoogleImageOptions = (model: ImageModelV3, providerKey: string, isGeminiImage: boolean): ImageModelV3 => ({
@@ -199,16 +215,23 @@ const withGoogleImageOptions = (model: ImageModelV3, providerKey: string, isGemi
       ...(providerOptions[providerKey] as Record<string, unknown> | undefined)
     } as Record<string, unknown>
     const existingGoogle = (providerOptions.google ?? {}) as Record<string, unknown>
-    const existingImageConfig = (existingGoogle.imageConfig ?? {}) as Record<string, unknown>
+    const rawImageConfig = (existingGoogle.imageConfig ?? {}) as Record<string, unknown>
+    const task = normalizeImageTask(rawImageConfig.task ?? source.task, source.outputFormat ?? source.output_format)
+    // UPSCALE works from the source image alone; an aspectRatio would conflict with it.
+    const isUpscale = task === 'UPSCALE'
+    const existingImageConfig = { ...rawImageConfig }
+    if (isUpscale) delete existingImageConfig.aspectRatio
 
-    const aspectRatio =
-      options.aspectRatio ??
-      normalizeAspectRatio(options.size) ??
-      normalizeAspectRatio(source.aspectRatio ?? source.aspect_ratio)
+    const aspectRatio = isUpscale
+      ? undefined
+      : (options.aspectRatio ??
+        normalizeAspectRatio(options.size) ??
+        normalizeAspectRatio(source.aspectRatio ?? source.aspect_ratio))
     const personGeneration = normalizePersonGeneration(source.personGeneration ?? source.person_generation)
     const imageSize = normalizeImageSize(
       source.imageResolution ?? source.imageSize ?? source.image_size ?? source.resolution
     )
+    const background = normalizeImageBackground(existingImageConfig.background ?? source.background)
 
     const googleOptions: Record<string, unknown> = {
       ...(aspectRatio ? { aspectRatio } : {}),
@@ -216,17 +239,23 @@ const withGoogleImageOptions = (model: ImageModelV3, providerKey: string, isGemi
       ...existingGoogle
     }
 
-    if (isGeminiImage && (aspectRatio || imageSize || Object.keys(existingImageConfig).length > 0)) {
+    if (
+      isGeminiImage &&
+      (aspectRatio || imageSize || background || task || Object.keys(existingImageConfig).length > 0)
+    ) {
       googleOptions.imageConfig = {
         ...existingImageConfig,
         ...(aspectRatio ? { aspectRatio } : {}),
-        ...(imageSize ? { imageSize } : {})
+        ...(imageSize ? { imageSize } : {}),
+        ...(background ? { background } : {}),
+        ...(task ? { task } : {})
       }
     }
 
     return model.doGenerate({
       ...options,
       ...(aspectRatio ? { aspectRatio, size: undefined } : {}),
+      ...(isUpscale ? { aspectRatio: undefined } : {}),
       providerOptions: {
         ...providerOptions,
         google: googleOptions as Record<string, JSONValue>
@@ -440,7 +469,7 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
     })
 
   const createImageModel = (modelId: string, settings: OpenAIProviderSettings = {}) => {
-    if (isGoogleImageModel(modelId)) {
+    if (endpointType === 'gemini' || isGoogleImageModel(modelId)) {
       const googleProvider = createGoogleGenerativeAI({
         apiKey: resolveApiKey(options),
         baseURL: geminiBaseURL,

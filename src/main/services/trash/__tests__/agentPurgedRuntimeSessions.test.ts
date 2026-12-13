@@ -4,14 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
+import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -88,19 +88,22 @@ describe('permanent Agent Session transcript reclaim', () => {
         deletedAt: options.archived ? Date.now() - 1000 : null
       })
       .run()
-    dbh.db
-      .insert(agentSessionMessageTable)
-      .values({
-        parentId: seedSessionRoot(dbh.db, id),
-        id: `msg-${id}`,
-        sessionId: id,
-        role: 'user',
-        data: { parts: [{ type: 'text', text: 'hi' }] },
-        searchableText: 'hi',
-        status: 'success',
-        runtimeResumeToken: token
-      })
-      .run()
+    const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: id,
+      runtimeKind: 'claude-code',
+      nativeThreadId: token,
+      status: 'active'
+    })
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, id),
+      id: `msg-${id}`,
+      sessionId: id,
+      contextId: ctx.id,
+      role: 'user',
+      data: { parts: [{ type: 'text', text: 'hi' }] },
+      searchableText: 'hi',
+      status: 'success'
+    })
   }
 
   function seedTranscript(token: string) {

@@ -48,9 +48,7 @@ const CitationSup: React.FC<CitationSupProps> = (props) => {
 
   // The badge is the Radix trigger itself, so these semantics make it keyboard reachable.
   // `role="button"` is required, not decoration: `sup` maps to the `superscript` role, whose
-  // name-from is prohibited, so a bare `aria-label` would be dropped. The focus ring has to be a
-  // ring (box-shadow) rather than an outline — the `app` layer resets `*:focus { outline-style:
-  // none }` and, being last, beats any `utilities`-layer outline utility.
+  // name-from is prohibited, so a bare `aria-label` would be dropped.
   //
   // The label must carry the number: `role="button"` also turns on name-from-content, so a
   // constant string would override the badge's own text and make every citation on the page
@@ -63,7 +61,7 @@ const CitationSup: React.FC<CitationSupProps> = (props) => {
         role="button"
         tabIndex={0}
         aria-label={t('message.citation_source', { number: citation.number })}
-        className={cn(supProps.className, 'rounded-sm focus-visible:bg-accent focus-visible:outline-none')}
+        className={cn(supProps.className, 'rounded-sm focus-visible:bg-accent')}
       />
     </CitationTooltip>
   )

@@ -8,16 +8,21 @@ import type * as MessageFind from '@renderer/utils/message/find'
 
 // --- Mocks Setup ---
 
-// Mock window.api
+const readTextMock = vi.fn()
+
 beforeEach(() => {
+  readTextMock.mockReset().mockResolvedValue('')
   Object.defineProperty(window, 'api', {
     value: {
       file: {
         read: vi.fn().mockResolvedValue('[]'),
         writeWithId: vi.fn()
       },
-      fs: {
-        readText: vi.fn().mockResolvedValue('')
+      ipcApi: {
+        request: async (route: string, input: { path: string; detectEncoding?: boolean }) => {
+          if (route !== 'file.read_text' || !input.detectEncoding) throw new Error(`Unexpected request: ${route}`)
+          return { ok: true, data: await readTextMock(input.path) }
+        }
       }
     },
     configurable: true
@@ -321,7 +326,7 @@ describe('export', () => {
     it('should copy the stored pasted text instead of the file token label', async () => {
       // A long paste becomes a `.txt` attachment whose display name ("Pasted text.txt")
       // is the only thing the old copy produced — the actual pasted text must win.
-      ;(window.api.fs.readText as any).mockResolvedValue('the full pasted content')
+      readTextMock.mockResolvedValue('the full pasted content')
       const testMessage = createExportView(
         [
           {
@@ -354,11 +359,11 @@ describe('export', () => {
 
       expect(result).toBe('Look at this:the full pasted content')
       expect(result).not.toContain('Pasted text.txt')
-      expect(window.api.fs.readText).toHaveBeenCalledWith('/tmp/pasted_text.txt')
+      expect(readTextMock).toHaveBeenCalledWith('/tmp/pasted_text.txt')
     })
 
     it('should keep the token label when the pasted text file is unreadable', async () => {
-      ;(window.api.fs.readText as any).mockRejectedValue(new Error('ENOENT'))
+      readTextMock.mockRejectedValue(new Error('ENOENT'))
       const testMessage = createExportView(
         [
           {
@@ -414,7 +419,7 @@ describe('export', () => {
     it('starts independent pasted-text reads concurrently and keeps message order', async () => {
       const started: string[] = []
       const resolvers = new Map<string, (value: string) => void>()
-      ;(window.api.fs.readText as any).mockImplementation((path: string) => {
+      readTextMock.mockImplementation((path: string) => {
         started.push(path)
         return new Promise<string>((resolve) => {
           resolvers.set(path, resolve)
@@ -443,7 +448,7 @@ describe('export', () => {
 
     // Catches eager dedupe that skips later paths after a failed first read for the same sourceId.
     it('retries the next path when a duplicate sourceId fails on the first read', async () => {
-      ;(window.api.fs.readText as any).mockImplementation((path: string) => {
+      readTextMock.mockImplementation((path: string) => {
         if (path === '/tmp/missing.txt') return Promise.reject(new Error('ENOENT'))
         return Promise.resolve(`from:${path}`)
       })
@@ -464,14 +469,14 @@ describe('export', () => {
       const result = await messagesToPlainText([message])
 
       expect(result).toContain('from:/tmp/recovered.txt')
-      expect(window.api.fs.readText).toHaveBeenCalledWith('/tmp/missing.txt')
-      expect(window.api.fs.readText).toHaveBeenCalledWith('/tmp/recovered.txt')
+      expect(readTextMock).toHaveBeenCalledWith('/tmp/missing.txt')
+      expect(readTextMock).toHaveBeenCalledWith('/tmp/recovered.txt')
     })
 
     // Catches fileUrlToPath throwing on a malformed or non-file pasted-text URL and
     // rejecting the whole export instead of leaving that token's display label.
     it('falls back to the token label when a pasted-text URL is malformed or not a file', async () => {
-      ;(window.api.fs.readText as any).mockImplementation((path: string) => {
+      readTextMock.mockImplementation((path: string) => {
         if (path === '/tmp/ok.txt') return Promise.resolve('recovered body')
         return Promise.reject(new Error(`unexpected read ${path}`))
       })
@@ -492,13 +497,13 @@ describe('export', () => {
       expect(result).toContain('Bad:Broken paste.txt')
       expect(result).toContain('Remote:Remote paste.txt')
       expect(result).toContain('Ok:recovered body')
-      expect(window.api.fs.readText).toHaveBeenCalledTimes(1)
-      expect(window.api.fs.readText).toHaveBeenCalledWith('/tmp/ok.txt')
+      expect(readTextMock).toHaveBeenCalledTimes(1)
+      expect(readTextMock).toHaveBeenCalledWith('/tmp/ok.txt')
     })
 
     // Catches parallel fan-out that re-reads every duplicate path after the first success.
     it('does not re-read a duplicate sourceId after the first successful read', async () => {
-      ;(window.api.fs.readText as any).mockResolvedValue('first-success')
+      readTextMock.mockResolvedValue('first-success')
       ;(markdownToPlainText as any).mockImplementation((str: string) => str)
 
       const message = createPastedTextExportView('dup-src', 'file:///tmp/first.txt', { preface: 'Dup:' })
@@ -516,8 +521,8 @@ describe('export', () => {
       const result = await messagesToPlainText([message])
 
       expect(result).toContain('first-success')
-      expect(window.api.fs.readText).toHaveBeenCalledTimes(1)
-      expect(window.api.fs.readText).toHaveBeenCalledWith('/tmp/first.txt')
+      expect(readTextMock).toHaveBeenCalledTimes(1)
+      expect(readTextMock).toHaveBeenCalledWith('/tmp/first.txt')
     })
   })
 })
@@ -579,6 +584,16 @@ describe('processCitations', () => {
     expect(processCitations(input, 'normalize')).toBe(expected)
   })
 
+  test('uses the custom footnote label for every citation form', () => {
+    const input =
+      "[<sup data-citation='a'>1</sup>](https://example.com) [<sup>2</sup>](https://example.com) " +
+      "<sup data-citation='b'>3</sup> [4]"
+
+    expect(processCitations(input, 'normalize', (num) => `answer-${num}`)).toBe(
+      '[^answer-1] [^answer-2] [^answer-3] [^answer-4]'
+    )
+  })
+
   test('should not normalize bracketed numbers in links', () => {
     const input = 'This is a link to [a document](http://example.com/doc[1])'
     const expected = 'This is a link to [a document](http://example.com/doc[^1])'
@@ -613,6 +628,31 @@ describe('processCitations', () => {
 
     expect(processCitations(input, 'remove')).toBe(expectedRemove)
     expect(processCitations(input, 'normalize')).toBe(expectedNormalize)
+  })
+
+  test.each([
+    { name: 'LF', newline: '\n' },
+    { name: 'CRLF', newline: '\r\n' }
+  ])('preserves array subscripts in a fenced C++ example with $name line endings', ({ newline }) => {
+    const code = ['```c++', 'int first = values[1];', '```'].join(newline)
+    const input = `Example [2].\n${code}`
+
+    expect(processCitations(input, 'remove')).toBe(`Example .\n${code}`)
+    expect(processCitations(input, 'normalize')).toBe(`Example [^2].\n${code}`)
+  })
+
+  test('preserves bracketed numbers inside inline code spans while processing surrounding citations', () => {
+    const input = 'Compare `values[1]` and `` `items[2]` `` [3].'
+
+    expect(processCitations(input, 'remove')).toBe('Compare `values[1]` and `` `items[2]` `` .')
+    expect(processCitations(input, 'normalize')).toBe('Compare `values[1]` and `` `items[2]` `` [^3].')
+  })
+
+  test('preserves inline and fenced code when formatting footnote labels', () => {
+    const code = '```js\nconst arr = [1]\n```'
+    const input = `Read \`arr[1]\` [1].\n${code}`
+
+    expect(processCitations(input, 'normalize', (num) => `answer-${num}`)).toBe(`Read \`arr[1]\` [^answer-1].\n${code}`)
   })
 
   test('should handle multiple code blocks and citations', () => {

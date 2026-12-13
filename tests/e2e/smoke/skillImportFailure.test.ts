@@ -101,7 +101,10 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     await testInfo.attach(name, { path: file, contentType: 'image/png' })
   }
   const openImport = async () => {
-    await settings.getByRole('button', { name: '添加技能', exact: true }).first().click({ timeout: 15_000 })
+    await settings
+      .getByRole('button', { name: /^(添加|添加技能)$/ })
+      .first()
+      .click({ timeout: 15_000 })
     await page.getByRole('menuitem', { name: '本地导入', exact: true }).first().click({ timeout: 15_000 })
     await expect(dialog).toBeVisible({ timeout: 15_000 })
     await expect(results).toHaveCount(0, { timeout: 15_000 })
@@ -177,7 +180,7 @@ test('local skill import reports complete Chinese failures and installs valid ZI
       .filter({ hasText: /^技能$/ })
       .first()
       .click({ timeout: 15_000 })
-    await expect(settings.getByRole('button', { name: '添加技能', exact: true }).first()).toBeVisible({
+    await expect(settings.getByRole('button', { name: /^(添加|添加技能)$/ }).first()).toBeVisible({
       timeout: 15_000
     })
 

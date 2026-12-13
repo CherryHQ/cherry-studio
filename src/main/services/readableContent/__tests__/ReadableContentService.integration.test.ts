@@ -5,7 +5,10 @@ vi.mock('../readableContentWorker?nodeWorker', async () => {
 
   return {
     default: (options: ConstructorParameters<typeof Worker>[1]) =>
-      new Worker(`${process.cwd()}/src/main/services/readableContent/readableContentWorker.ts`, options)
+      new Worker(`${process.cwd()}/src/main/services/readableContent/readableContentWorker.ts`, {
+        ...options,
+        execArgv: ['--require', 'tsx/cjs']
+      })
   }
 })
 
@@ -38,6 +41,20 @@ describe('ReadableContentService integration', () => {
       title: 'Example article',
       content: expect.stringContaining('The primary sentence is extracted from the article body.')
     })
+  })
+
+  it('preserves which limit a value belongs to when an article table has empty cells', async () => {
+    const { content } = await service.extractReadableMarkdown(`
+      <article><p>The table lists minimum and maximum parcel weights for each shipping class.</p>
+        <table><thead><tr><th>Class</th><th>Minimum</th><th>Maximum</th></tr></thead><tbody>
+          <tr><td>Priority</td><td>125</td><td></td></tr>
+          <tr><td>Economy</td><td></td><td>125</td></tr>
+        </tbody></table>
+      </article>`)
+
+    expect(content).toContain(
+      '| Class | Minimum | Maximum |\n| --- | --- | --- |\n| Priority | 125 |  |\n| Economy |  | 125 |'
+    )
   })
 
   it('cleans and truncates preview text in a real worker', async () => {

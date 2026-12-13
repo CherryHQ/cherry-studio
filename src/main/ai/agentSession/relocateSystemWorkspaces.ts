@@ -7,7 +7,6 @@ import { application } from '@application'
 import { RuntimeForkAnchorSchema } from '@data/services/agentSessionForkContract'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { listRetiredAgentSessionMigrations } from '@data/services/retiredAgentRuntimeMigration'
 import { loggerService } from '@logger'
 import {
   assertAgentStorageDirectory,
@@ -17,6 +16,7 @@ import {
 } from '@main/ai/agents/agentDataDirectory'
 import {
   digestRelocationArtifact as digest,
+  isSameRelocationArtifact as sameArtifact,
   relocationArtifactExists as exists
 } from '@main/ai/agents/agentRelocationFiles'
 import {
@@ -78,11 +78,12 @@ function artifactPath(root: string, relative: string, workspacePath: string): st
   const runtimeOwned = runtimeDriverRegistry
     .getAgentSessionDrivers()
     .some((driver) => driver.workspaceRelocation?.ownsArtifact(segments))
-  // Older journals may still need to restore retired DSH artifacts.
+  // Older journals may still need to restore retired DSH / legacy Pi artifacts.
   const dsh = segments.length === 4 && segments[0] === '.dsh' && segments[1] === 'sessions'
+  const legacyPi = segments.length === 3 && segments[0] === '.pi' && segments[1] === 'sessions'
   const storage =
     path.join(...segments) === path.join('system', `${workspaceLayout(workspacePath).suffix}.storage.json`)
-  if (!runtimeOwned && !dsh && !storage) throw new Error('Artifact is outside managed relocation storage')
+  if (!runtimeOwned && !dsh && !legacyPi && !storage) throw new Error('Artifact is outside managed relocation storage')
   return path.join(root, ...segments)
 }
 
@@ -240,7 +241,8 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
       artifactPath(root, targetRelative, newPath)
       await assertNoPendingRelocation(sourceRelative, targetRelative)
       await assertAgentStoragePath(root, target)
-      if (source !== target && (await exists(target))) throw new Error(`Relocation target already exists: ${target}`)
+      if ((await exists(target)) && !(await sameArtifact(source, target)))
+        throw new Error(`Relocation target already exists: ${target}`)
       const before = await digest(root, source)
       const staged = path.join(directory, 'staged', String(journal.operations.length))
       if (prepared) {
@@ -274,9 +276,6 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
         } else await cp(from, to, { recursive: true, force: false, errorOnExist: true })
       }
     }
-    const retiredSessions = new Set(
-      listRetiredAgentSessionMigrations(application.get('DbService').getDb()).map((migration) => migration.sessionId)
-    )
     const checkpoints: RelocatedCheckpoint[] = []
     for (const driver of runtimeDriverRegistry.getAgentSessionDrivers()) {
       if (!driver.workspaceRelocation) continue
@@ -286,7 +285,7 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
           newPath,
           oldDataRoot,
           directory,
-          history: history.filter((row) => !retiredSessions.has(row.sessionId)),
+          history,
           stage,
           assertAvailable: (...files) => assertNoPendingRelocation(...files.map((file) => path.relative(root, file)))
         }))
@@ -308,7 +307,8 @@ async function relocate(root: string, workspace: { id: string; path: string }, n
       }
       const target = artifactPath(root, operation.target, newPath)
       await ensureAgentStorageDirectory(root, path.dirname(target))
-      if (source !== target && (await exists(target))) throw new Error('Runtime history target conflict')
+      if ((await exists(target)) && !(await sameArtifact(source, target)))
+        throw new Error('Runtime history target conflict')
       await rename(source, path.join(directory, 'backup', String(index)))
       if (await exists(target)) throw new Error('Runtime history target conflict')
       await rename(path.join(directory, 'staged', String(index)), target)

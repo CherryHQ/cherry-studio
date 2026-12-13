@@ -245,6 +245,52 @@ describe('DingTalk channel contract', () => {
     })
   })
 
+  it('numbers long replies without cutting a price or losing the paragraph separator', async () => {
+    const { instance, client } = await adapter()
+    client.callback(frame('long-reply'))
+    await tick()
+    const firstParagraph = `${'x'.repeat(1786)}\n\n`
+    const secondParagraph = 'The price: 100 CNY per person.  '
+
+    await instance.onStreamComplete('dm:alice', firstParagraph + secondParagraph, reply('long-reply'))
+
+    const chunks = requests.filter(({ url }) => url.includes('sendBySession')).map(({ body }) => body.text.content)
+    expect(chunks).toEqual([`[1/2] ${firstParagraph}`, `[2/2] ${secondParagraph}`])
+    expect(chunks.every((chunk) => Buffer.byteLength(chunk) <= 1800)).toBe(true)
+  })
+
+  it('sends a reply at the byte limit without adding a segment label', async () => {
+    const { instance } = await adapter()
+    const text = '你'.repeat(600)
+
+    await instance.sendMessage('dm:alice', text)
+
+    const chunks = requests.filter(({ body }) => body.msgKey === 'sampleText')
+    expect(chunks.map(({ body }) => JSON.parse(body.msgParam).content)).toEqual([text])
+  })
+
+  it('keeps UTF-8 characters intact when a long reply has no break opportunity', async () => {
+    const { instance } = await adapter()
+    const text = '你好😀'.repeat(1800)
+
+    await instance.sendMessage('dm:alice', text)
+
+    const chunks: string[] = requests
+      .filter(({ body }) => body.msgKey === 'sampleText')
+      .map(({ body }) => JSON.parse(body.msgParam).content)
+    expect(chunks.length).toBeGreaterThanOrEqual(10)
+    expect(chunks.every((chunk) => Buffer.byteLength(chunk) <= 1800 && !chunk.includes('�'))).toBe(true)
+    expect(
+      chunks
+        .map((chunk, index) => {
+          const label = `[${index + 1}/${chunks.length}] `
+          expect(chunk.startsWith(label)).toBe(true)
+          return chunk.slice(label.length)
+        })
+        .join('')
+    ).toBe(text)
+  })
+
   it('refuses signed reply URLs outside the trusted endpoint without leaking credentials', async () => {
     const { instance, client } = await adapter()
     client.callback(frame('1', { sessionWebhook: 'https://attacker.example/robot/sendBySession?session=secret' }))

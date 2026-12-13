@@ -13,7 +13,7 @@ import {
 import { hasReportingOwner, isCancellation } from '@shared/utils/errorReporting'
 import { getSentryBuildContext, getSentryLogContext, sanitizeSentryEvent } from '@shared/utils/sentry'
 
-import { name, version } from '../../../package.json'
+import { name } from '../../../package.json'
 import { loggerService, resolveWindowSourceFromMeta } from './LoggerService'
 
 /**
@@ -23,6 +23,8 @@ import { loggerService, resolveWindowSourceFromMeta } from './LoggerService'
  */
 export function initSentry(): void {
   if (import.meta.env.DEV) return
+  const version =
+    typeof __APP_RELEASE_VERSION__ === 'string' && __APP_RELEASE_VERSION__ ? __APP_RELEASE_VERSION__ : '0.0.0'
   const buildContext = getSentryBuildContext(name, version, __APP_EDITION__)
   const windowSource = resolveWindowSourceFromMeta(document) || 'UNKNOWN'
 

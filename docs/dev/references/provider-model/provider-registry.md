@@ -133,6 +133,20 @@ Custom rows store their complete config. This lets catalog changes reach
 existing rows without a data migration. Explicit empty strings and arrays
 remain valid overrides.
 
+The model editor displays effective input support: a recognition capability or
+its corresponding input modality enables Vision, Audio or Video, matching the
+runtime predicates. Unrelated Reasoning or chat-protocol edits do not submit
+input modalities or clear untouched recognition capabilities. Intentional
+modality or purpose edits do submit the updated input support, including
+repeated ON/save/OFF changes in the same drawer.
+
+The existing storage-only `inputModalitiesExplicit` column and non-empty stored
+lists protect saved custom input support during registry enrichment. Custom
+rows with a legacy recognition capability and no stored modality list also
+retain that choice instead of acquiring registry input modalities. This PR
+adds that legacy-recognition enrichment guard; it does not expose a runtime
+provenance field or redesign database/catalog ownership.
+
 ### User Override Protection
 
 When a user changes a registry-enrichable field (for example `name`), the value
@@ -168,7 +182,8 @@ Cached, indexed access to registry JSON with idle auto-expiry.
 - **Pre-computed indexes**: Model and override indexes are built on first load for O(1) lookups
 - **Idle TTL**: Auto-invalidates after 30s of no access
 - **Touch on access**: Every `findModel/findOverride/loadModels` resets the timer
-- **Service-scoped cache**: `ProviderRegistryService` shares one loader across its queries; the provider seeder creates its own loader
+- **Fallback retry**: A file served from the in-bundle catalog is retried on its first access after 30s, even while other cached files stay active.
+- **Downloaded snapshots**: `ProviderRegistryService` validates both model files before serving either. If either fails, both come from the bundled directory until the downloaded pair can be read again. Provider routing stays bundled, and the provider seeder owns its own loader.
 
 ### Indexes
 
@@ -240,6 +255,7 @@ Implemented in `normalizeModelId()` (`packages/provider-registry/src/utils/norma
 | `presetModelId` | Links to models.json entry (null = custom model) |
 | `name` / `capabilities` / `supportsStreaming` | Required for custom rows; nullable preset deltas |
 | `inputModalities` / `outputModalities` | Complete custom config or nullable preset deltas |
+| `inputModalitiesExplicit` | Provenance flag for explicit input-modality values |
 | `contextWindow` / `maxOutputTokens` | Complete custom config or nullable preset deltas |
 | `reasoning` | Custom-model intrinsic controls/token limits and user `defaultEffort` overrides; preset controls resolve from the registry |
 | `pricing` | Complete custom config or nullable preset delta |

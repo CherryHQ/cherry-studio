@@ -40,7 +40,9 @@ export type ClaudeControl =
       sessionId: string
       messageUuid?: string
       terminal: boolean
-      usage: SDKResultMessage['usage']
+      stopReason?: SDKResultMessage['stop_reason']
+      permissionDenied?: true
+      usage?: SDKResultMessage['usage']
       reasoningTokens?: number
       failure?: ClaudeResultFailure
     }
@@ -49,11 +51,10 @@ export type ClaudeControl =
   | { type: 'background-results'; result: OperationResult<readonly string[]> }
   | { type: 'background-tasks'; tasks: BackgroundTask[] }
   | { type: 'background-task-event'; data: ClaudeTaskFact }
-  | { type: 'archive-changed' }
   | { type: 'compaction-start' }
   | {
       type: 'compaction-complete'
-      anchor?: SDKCompactBoundaryMessage['compact_metadata'] & { completedAt: string }
+      anchor?: SDKCompactBoundaryMessage['compact_metadata'] & { completedAt: string; summary?: string }
     }
   | { type: 'compaction-error'; error: string }
   | {
@@ -119,7 +120,10 @@ export class ClaudeControlState {
   private backgroundWorkReleasePending = false
   private backgroundTasks: BackgroundTask[] = []
   private readonly backgroundTaskToolCallIds = new Map<string, string>()
-  private readonly pendingResults = new Map<string, { toolCallId?: string; notified: boolean; answered: boolean }>()
+  private readonly pendingResults = new Map<
+    string,
+    { toolCallId?: string; notified: boolean; answered: boolean; awaitingWake: boolean; hasParent: boolean }
+  >()
   private readonly notificationRuns = new Set<string>()
   private reasoningTokens?: number
   private readonly taskTools = new Map<string, string>()
@@ -131,10 +135,7 @@ export class ClaudeControlState {
     return {
       active: this.isTurnActive,
       aborted: this.sawAbortedMessage,
-      backgroundTasks: this.backgroundTasks.map((task) => {
-        const toolCallId = this.backgroundTaskToolCallIds.get(task.run_id ?? task.task_id)
-        return toolCallId ? { ...task, toolCallId } : task
-      }),
+      backgroundTasks: this.readBackgroundTasks(),
       backgroundWorkActive: this.backgroundTasks.length > 0 || this.backgroundWorkReleasePending,
       backgroundResults: this.resultSources()
     }
@@ -149,7 +150,40 @@ export class ClaudeControlState {
     this.notificationRuns.clear()
   }
 
-  accept(message: SDKMessage): void {
+  private beginAutonomousTurn(runIds: readonly string[]): void {
+    this.beginTurn()
+    this.autonomousTurn = true
+    for (const id of runIds) this.notificationRuns.add(id)
+    const sources = [...this.notificationRuns].flatMap((id) => this.pendingResults.get(id)?.toolCallId ?? [])
+    this.emit({
+      type: 'autonomous-turn-state',
+      state: 'started',
+      ...(sources.length && { sourceToolCallIds: sources })
+    })
+  }
+
+  private finishTurn(failed: boolean): void {
+    if (!this.isTurnActive) return
+    this.isTurnActive = false
+    for (const [id, pending] of this.pendingResults) {
+      if (this.notificationRuns.has(id)) {
+        pending.answered = true
+        pending.awaitingWake = false
+      } else if (!failed && pending.notified && (!this.autonomousTurn || pending.hasParent)) {
+        pending.awaitingWake = false
+      }
+    }
+    if (this.autonomousTurn) {
+      this.autonomousTurn = false
+      this.emit({ type: 'autonomous-turn-state', state: 'finished' })
+    }
+  }
+
+  flushPendingResults(): void {
+    this.publishBackgroundResults('if-unknown')
+  }
+
+  accept(message: SDKMessage, compactionSummary?: string): void {
     if (message.type === 'assistant' && isSyntheticClaudeModel(message.message.model)) {
       this.sawAbortedMessage ||= message.aborted === true
       return
@@ -166,45 +200,47 @@ export class ClaudeControlState {
       return
     }
     if (message.type === 'result') {
-      if (message.origin?.kind === 'task-notification' && !this.autonomousTurn) return
+      const failure = resultFailure(message)
+      if (message.origin?.kind === 'task-notification' && !this.autonomousTurn) {
+        if (this.isTurnActive || !failure || message.origin.subkind) return
+        const runId = message.origin.runId
+        if (runId !== undefined) {
+          const pending = this.pendingResults.get(runId)
+          if (!pending || pending.answered) return
+          this.beginAutonomousTurn([runId])
+        } else {
+          const notified = [...this.pendingResults].filter(([, pending]) => pending.notified && !pending.answered)
+          if (notified.length === 0) return
+          if (notified.length === 1) this.beginAutonomousTurn([notified[0][0]])
+        }
+      }
+      this.publishBackgroundResults('if-unknown')
       this.emit({ type: 'session', sessionId: message.session_id })
       this.emit({
         type: 'result',
         sessionId: message.session_id,
-        messageUuid: this.messageUuid,
+        messageUuid: this.isTurnActive ? this.messageUuid : undefined,
         terminal: this.isTurnActive,
+        ...(message.stop_reason && { stopReason: message.stop_reason }),
+        ...(message.permission_denials?.length && { permissionDenied: true as const }),
         usage: message.usage,
-        reasoningTokens: this.reasoningTokens,
-        failure: resultFailure(message)
+        reasoningTokens: this.isTurnActive ? this.reasoningTokens : undefined,
+        failure
       })
-      if (!this.isTurnActive) return
-      this.isTurnActive = false
-      for (const id of this.notificationRuns) {
-        const pending = this.pendingResults.get(id)
-        if (pending) pending.answered = true
-      }
-      if (this.autonomousTurn) {
-        this.autonomousTurn = false
-        this.emit({ type: 'autonomous-turn-state', state: 'finished' })
-      }
+      this.finishTurn(!!failure)
       return
     }
     if (
       !this.isTurnActive &&
       (message.type === 'assistant' || message.type === 'stream_event' || message.type === 'user')
     ) {
-      this.beginTurn()
-      this.autonomousTurn = true
       const run =
         message.type === 'user' && message.origin?.kind === 'task-notification' ? message.origin.runId : undefined
-      for (const [id, pending] of this.pendingResults)
-        if (run ? run === id : pending.notified && !pending.answered) this.notificationRuns.add(id)
-      const sources = [...this.notificationRuns].flatMap((id) => this.pendingResults.get(id)?.toolCallId ?? [])
-      this.emit({
-        type: 'autonomous-turn-state',
-        state: 'started',
-        ...(sources.length && { sourceToolCallIds: sources })
-      })
+      this.beginAutonomousTurn(
+        [...this.pendingResults].flatMap(([id, pending]) =>
+          (run ? run === id : pending.notified && !pending.answered) ? [id] : []
+        )
+      )
     }
     if (message.type === 'user' && message.origin?.kind === 'task-notification' && message.origin.runId)
       this.notificationRuns.add(message.origin.runId)
@@ -221,16 +257,26 @@ export class ClaudeControlState {
           this.taskTools.set(block.id, block.name)
     }
     if (message.type === 'user' && Array.isArray(message.message.content)) {
-      for (const block of message.message.content) {
-        if (block.type !== 'tool_result' || block.is_error) continue
+      const results = message.message.content.filter((block) => block.type === 'tool_result')
+      for (const block of results) {
+        if (block.is_error) continue
         const name = this.taskTools.get(block.tool_use_id)
         if (!name || name === 'Bash') continue
-        const receipt = taskReceipt(block.content)
+        const receipt = taskReceipt(block.content) ?? (results.length === 1 ? message.tool_use_result : undefined)
         if (typeof receipt !== 'object' || receipt === null || Array.isArray(receipt)) continue
-        if (name === 'Workflow' && receipt.taskType !== 'local_workflow') continue
-        const id = receipt.taskId ?? receipt.agentId
-        if ((receipt.status === 'async_launched' || receipt.status === 'remote_launched') && typeof id === 'string')
-          this.registerBackgroundTaskToolCallId(id, block.tool_use_id)
+        const { status, taskType, taskId, agentId, runId } = receipt as Record<string, unknown>
+        if (status !== 'async_launched' && status !== 'remote_launched') continue
+        if (name === 'Workflow') {
+          if (taskType === 'local_workflow' && typeof taskId === 'string')
+            this.registerBackgroundTaskToolCallId(
+              taskId,
+              block.tool_use_id,
+              typeof runId === 'string' ? runId : undefined
+            )
+        } else if (name === 'Agent' || name === 'Task') {
+          const id = status === 'async_launched' ? agentId : taskId
+          if (typeof id === 'string') this.registerBackgroundTaskToolCallId(id, block.tool_use_id)
+        }
       }
     }
     if (message.type === 'tool_progress') this.handleToolProgressMessage(message)
@@ -253,8 +299,7 @@ export class ClaudeControlState {
         this.handleStatusSystemMessage(message)
         return
       case 'compact_boundary':
-        this.handleCompactBoundarySystemMessage(message)
-        this.emit({ type: 'archive-changed' })
+        this.handleCompactBoundarySystemMessage(message, compactionSummary)
         return
       case 'session_state_changed':
         this.handleSessionStateChangedSystemMessage(message)
@@ -277,20 +322,29 @@ export class ClaudeControlState {
             this.pendingResults.set(id, {
               toolCallId: this.backgroundTaskToolCallIds.get(id),
               notified: false,
-              answered: false
+              answered: false,
+              awaitingWake: false,
+              hasParent: Boolean(task.parent_task_id)
             })
         }
         this.publishBackgroundTasks()
-        this.emit({ type: 'background-results', result: this.resultSources() })
+        this.publishBackgroundResults()
         this.backgroundWorkReleasePending = message.tasks.length === 0
         if (message.tasks.length) this.emit({ type: 'background-work-state', active: true })
     }
     return undefined
   }
+  private readBackgroundTasks() {
+    return this.backgroundTasks.map((task) => {
+      const toolCallId = this.backgroundTaskToolCallIds.get(task.run_id ?? task.task_id)
+      return toolCallId ? { ...task, toolCallId } : task
+    })
+  }
+
   private publishBackgroundTasks(): void {
     this.emit({
       type: 'background-tasks',
-      tasks: this.snapshot.backgroundTasks
+      tasks: this.readBackgroundTasks()
     })
   }
 
@@ -312,23 +366,33 @@ export class ClaudeControlState {
   }
 
   private registerBackgroundTaskToolCallId(taskId: string, toolCallId: string, runId?: string): void {
-    const task = this.backgroundTasks.find((task) => task.task_id === taskId)
-    const id = runId ?? task?.run_id ?? taskId
+    if (
+      runId === undefined &&
+      (this.backgroundTaskToolCallIds.has(taskId) ||
+        this.backgroundTasks.some((task) => task.task_id === taskId && task.run_id))
+    )
+      return
+    const id = runId ?? taskId
+    const task = this.backgroundTasks.find(
+      (entry) => (runId !== undefined && entry.run_id === runId) || (!entry.run_id && entry.task_id === taskId)
+    )
     if (this.backgroundTaskToolCallIds.get(id) === toolCallId) return
     this.backgroundTaskToolCallIds.set(id, toolCallId)
     const pending = this.pendingResults.get(id)
     if (pending) {
       pending.toolCallId = toolCallId
-      this.emit({ type: 'background-results', result: this.resultSources() })
+      this.publishBackgroundResults()
     }
     if (task) this.publishBackgroundTasks()
   }
 
   private handleTaskSystemMessage(message: SdkTaskSystemMessage): void {
+    const id = message.run_id ?? message.task_id
     const toolUseId = 'tool_use_id' in message ? message.tool_use_id : undefined
     if (
       toolUseId &&
       (this.taskTools.has(toolUseId) ||
+        this.pendingResults.has(id) ||
         (message.subtype === 'task_started' &&
           ['subagent', 'local_agent', 'local_workflow'].includes(message.task_type ?? '')) ||
         ('subagent_type' in message && message.subagent_type))
@@ -337,21 +401,28 @@ export class ClaudeControlState {
     }
 
     if (message.subtype === 'task_notification') {
-      const id = message.run_id ?? message.task_id
-      let pending = this.pendingResults.get(id)
+      const pending = this.pendingResults.get(id)
       const toolCallId = this.backgroundTaskToolCallIds.get(id)
-      if (
-        !pending &&
+      if (pending) {
+        if (!pending.notified && !this.isTurnActive && !message.ambient && !message.skip_transcript)
+          pending.awaitingWake = true
+        pending.notified = true
+        if (!pending.toolCallId) this.publishBackgroundResults('if-unknown')
+      } else if (
         toolCallId &&
         this.taskTools.get(toolCallId) === 'Bash' &&
         !message.ambient &&
         !message.skip_transcript
       ) {
-        pending = { toolCallId, notified: true, answered: false }
-        this.pendingResults.set(id, pending)
-        this.emit({ type: 'background-results', result: this.resultSources() })
+        this.pendingResults.set(id, {
+          toolCallId,
+          notified: true,
+          answered: false,
+          awaitingWake: false,
+          hasParent: false
+        })
+        this.publishBackgroundResults()
       }
-      if (pending) pending.notified = true
     }
     const status =
       message.subtype === 'task_updated'
@@ -393,19 +464,50 @@ export class ClaudeControlState {
 
   private handleSessionStateChangedSystemMessage(message: SDKSessionStateChangedMessage): void {
     if (message.state !== 'idle') return
-    for (const [id, pending] of this.pendingResults)
-      if (pending.notified && !this.backgroundTasks.some((task) => (task.run_id ?? task.task_id) === id))
-        this.pendingResults.delete(id)
-    this.emit({ type: 'background-results', result: this.resultSources() })
+    const leaving = [...this.pendingResults].filter(
+      ([id, pending]) => pending.notified && !this.backgroundTasks.some((task) => (task.run_id ?? task.task_id) === id)
+    )
+    const unanswered = leaving.flatMap(([id, pending]) => (pending.awaitingWake && !pending.answered ? [id] : []))
+    if (unanswered.length) {
+      this.beginAutonomousTurn(unanswered)
+      const blocker = 'Claude Code ended idle without continuing after background task completion'
+      this.emit({ type: 'session', sessionId: message.session_id })
+      this.emit({
+        type: 'result',
+        sessionId: message.session_id,
+        terminal: true,
+        failure: { message: blocker, subtype: 'error_during_execution', errors: [blocker] }
+      })
+      this.finishTurn(true)
+    }
+    for (const [id] of leaving) this.pendingResults.delete(id)
+    this.publishBackgroundResults('always')
     if (!this.backgroundWorkReleasePending || this.pendingResults.size > 0) return
     this.backgroundWorkReleasePending = false
     this.emit({ type: 'background-work-state', active: false })
   }
 
-  private handleCompactBoundarySystemMessage(message: SDKCompactBoundaryMessage): void {
+  private publishBackgroundResults(mode: 'defer-active' | 'always' | 'if-unknown' = 'defer-active'): void {
+    const result = this.resultSources()
+    if (result.status === 'confirmed') {
+      if (mode === 'if-unknown') return
+    } else if (
+      mode === 'defer-active' &&
+      [...this.pendingResults].every(
+        ([id, pending]) =>
+          pending.toolCallId ||
+          (!pending.notified && this.backgroundTasks.some((task) => (task.run_id ?? task.task_id) === id))
+      )
+    ) {
+      return
+    }
+    this.emit({ type: 'background-results', result })
+  }
+
+  private handleCompactBoundarySystemMessage(message: SDKCompactBoundaryMessage, summary?: string): void {
     this.emit({
       type: 'compaction-complete',
-      anchor: { ...message.compact_metadata, completedAt: new Date().toISOString() }
+      anchor: { ...message.compact_metadata, completedAt: new Date().toISOString(), ...(summary && { summary }) }
     })
   }
 }

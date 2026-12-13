@@ -5,8 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const { installMock, toggleMock } = vi.hoisted(() => ({ installMock: vi.fn(), toggleMock: vi.fn() }))
 const fetchMock = vi.hoisted(() => vi.fn())
 
+vi.mock('@application', () => ({
+  application: {
+    get: vi.fn((name: string) => {
+      if (name === 'PluginManagerService') {
+        return { installRemoteSkill: installMock }
+      }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+  }
+}))
 vi.mock('@main/ai/skills/SkillService', () => ({
-  skillService: { install: installMock, toggle: toggleMock }
+  skillService: { toggle: toggleMock }
 }))
 vi.mock('electron', () => ({ net: { fetch: fetchMock } }))
 
@@ -204,7 +214,7 @@ describe('skills MCP server', () => {
   })
 
   describe('install_skill', () => {
-    it('installs the exact install_source via SkillService and enables it for the current agent', async () => {
+    it('installs the exact install_source via PluginManagerService and enables it for the current agent', async () => {
       const server = createServer('agent-42')
       mockMarketplace([
         {
@@ -245,7 +255,7 @@ describe('skills MCP server', () => {
       expect(installMock).not.toHaveBeenCalled()
     })
 
-    it('errors when install_source is missing (never touches SkillService)', async () => {
+    it('errors when install_source is missing (never touches PluginManagerService)', async () => {
       const result = await callTool(createServer(), 'install_skill', {})
       expect(result.isError).toBe(true)
       expect(result.content[0].text).toContain('Input validation error')

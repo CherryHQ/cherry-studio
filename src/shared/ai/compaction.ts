@@ -24,6 +24,9 @@ export type CompactionPhase =
 
 export type CompactionTrigger = 'manual' | 'auto'
 
+/** Text-summary capability of a harness. Individual compactions can omit the summary. */
+export type CompactionSummaryCapability = 'available' | 'if-reported' | 'unavailable'
+
 /**
  * Streamed twice under the SAME part id: once as `compacting` when the work
  * starts, then replaced by a terminal state when it finishes. AI SDK data parts
@@ -48,6 +51,7 @@ export interface CompactionAnchorData {
   trigger?: CompactionTrigger
   startedAt?: string
   completedAt?: string
+  summary?: string
   /** Prompt size before/after the fold, when the path can measure it. */
   preTokens?: number
   postTokens?: number

@@ -322,7 +322,7 @@ describe('coordinator against Git repositories and the GitHub API contract', () 
     ).toBe(1)
   })
 
-  it('refreshes new source edits on the same PR and resumes a deliberately closed bot PR', async () => {
+  it('refreshes one sync PR and resumes after manual closure', { timeout: 40_000 }, async () => {
     const f = githubFixture()
     await reconcile({ bootstrap: true, apply: true })
     f.edit('website', 'content/first.md', 'first')

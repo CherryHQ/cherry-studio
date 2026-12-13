@@ -71,7 +71,8 @@ export class BundleInstaller {
     private readonly bundle: ModelBundle,
     private readonly hooks: CapabilityHooks,
     private readonly publishStatus: PublishLocalModelStatus,
-    private readonly finalizeSharedArtifacts: () => Promise<void>
+    private readonly finalizeSharedArtifacts: () => Promise<void>,
+    private readonly waitForStartupSweep?: (signal: AbortSignal) => Promise<void>
   ) {}
 
   getStatus(): LocalModelStatus {
@@ -150,6 +151,7 @@ export class BundleInstaller {
     let failure: { error: unknown } | null = null
 
     try {
+      await this.waitForStartupSweep?.(signal)
       releaseReservations = await localModelStorageService.reserveArtifacts(this.bundle.requires, signal)
       const preference = await this.waitForSourcePreference(resolvePreference, signal)
       signal.throwIfAborted()
@@ -332,6 +334,7 @@ export class BundleInstaller {
 
     try {
       await this.cancel()
+      await this.waitForStartupSweep?.(new AbortController().signal)
       const root = localModelStorageService.bundleRootDir(this.bundle)
       await this.hooks.terminateRuntimeThen(() => fs.promises.rm(root, { recursive: true, force: true }))
       await this.hooks.afterRemove?.()

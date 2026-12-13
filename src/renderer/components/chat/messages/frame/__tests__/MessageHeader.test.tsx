@@ -89,7 +89,7 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-const createMessage = (role: 'assistant' | 'user' = 'assistant', extra: Record<string, unknown> = {}) =>
+const createMessage = (role: 'assistant' | 'user' | 'system' = 'assistant', extra: Record<string, unknown> = {}) =>
   ({
     id: 'message-1',
     role,
@@ -103,6 +103,25 @@ describe('MessageHeader', () => {
     providerState.actions = {}
     providerState.selection = undefined
     providerState.meta = {}
+  })
+
+  it('attributes historical system records to the system instead of the user', () => {
+    render(<MessageHeader message={createMessage('system')} />)
+    expect(screen.getByText('chat.message.system')).toBeInTheDocument()
+    expect(screen.queryByText('User')).not.toBeInTheDocument()
+  })
+
+  it('keeps the body DOM and focus when the Run identity slot becomes visible', () => {
+    const message = createMessage('assistant', { messageSnapshot: { id: 'agent', name: 'Run author' } })
+    const body = <button type="button">Tool approval</button>
+    const view = render(<MessageHeader message={message} showHeader={false} contentSlot={body} />)
+    const tool = screen.getByRole('button', { name: 'Tool approval' })
+    tool.focus()
+    expect(screen.queryByText('Run author')).not.toBeInTheDocument()
+    view.rerender(<MessageHeader message={message} showHeader contentSlot={body} />)
+    expect(screen.getByText('Run author')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Tool approval' })).toBe(tool)
+    expect(tool).toHaveFocus()
   })
 
   it('updates historical author avatars and restores the snapshot after deletion', () => {
@@ -229,9 +248,10 @@ describe('MessageHeader', () => {
     expect(queryByText('agent.session_turn_origin.background_work')).toBeNull()
   })
 
-  it('shows durable sender attribution without transport status on a received message', () => {
+  it.each(['accepted', 'failed'] as const)('shows sender attribution for a %s delivery', (status) => {
+    providerState.actions = { navigateToRoute: vi.fn() }
     const sender = { agentId: 'agent-a', sessionId: 'session-a' }
-    const { getByText } = render(
+    render(
       <MessageHeader
         message={createMessage('user', {
           delivery: {
@@ -243,17 +263,23 @@ describe('MessageHeader', () => {
             replyPolicy: 'none',
             turnRef: null,
             sourceMessageId: null,
-            outcome: null,
-            error: null,
+            outcome: status === 'failed' ? 'failed' : null,
+            error: status === 'failed' ? { code: 'TARGET_UNAVAILABLE', message: 'No model configured' } : null,
             statusAt: '2026-06-06T00:00:01.000Z',
-            status: 'accepted',
+            status,
             inReplyTo: null
           }
         })}
       />
     )
 
-    expect(getByText('From Agent A / Research')).toBeTruthy()
+    expect(screen.getByText('From Agent A / Research')).toBeVisible()
+    if (status === 'failed') {
+      expect(screen.getByText('agent.session_delivery.status.failed')).toBeVisible()
+      expect(screen.getByRole('button', { name: /From Agent A/ })).toHaveAccessibleDescription('No model configured')
+    } else {
+      expect(screen.queryByText('agent.session_delivery.status.failed')).not.toBeInTheDocument()
+    }
   })
 
   it('opens the sending session from durable attribution', async () => {

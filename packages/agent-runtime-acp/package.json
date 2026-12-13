@@ -9,6 +9,14 @@
     "./v1": {
       "types": "./dist/v1.d.mts",
       "default": "./dist/v1.mjs"
+    },
+    "./profile": {
+      "types": "./dist/profile.d.mts",
+      "default": "./dist/profile.mjs"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.mts",
+      "default": "./dist/tools.mjs"
     }
   },
   "scripts": {
@@ -16,14 +24,15 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-acp/tsconfig.json"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "2.4.0",
+    "@agentclientprotocol/sdk": "2.12.1",
     "@cherrystudio/agent-runtime": "workspace:*",
-    "zod": "4.4.3"
+    "yaml": "^2.8.1",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "^24.10.4",
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.1"
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc",
+    "vitest": "^5.1.2"
   }
 }

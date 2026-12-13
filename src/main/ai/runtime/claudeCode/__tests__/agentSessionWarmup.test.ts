@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   getLastRuntimeResumeToken: vi.fn(),
   resolveEffectiveEndpoint: vi.fn(),
   buildSessionSettings: vi.fn(),
-  buildSkillWhitelist: vi.fn(),
+  buildClaudeSkillScope: vi.fn(),
   findChannelBySessionId: vi.fn(),
   findMcpServerByIdOrName: vi.fn(),
   getMcpInstructions: vi.fn(),
@@ -111,7 +111,7 @@ vi.mock('../../../provider/endpoint', () => ({
 
 vi.mock('../settingsBuilder', () => ({
   buildClaudeCodeSessionSettings: mocks.buildSessionSettings,
-  buildSkillWhitelist: mocks.buildSkillWhitelist,
+  buildClaudeSkillScope: mocks.buildClaudeSkillScope,
   getClaudeCodeLoginShellEnvironment: mocks.getClaudeCodeLoginShellEnvironment
 }))
 
@@ -163,7 +163,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       apiKeySelection: { attribution: 'explicit', id: 'key-a', masked: 'api-****-key' }
     })
     mocks.getApiKeys.mockReturnValue([{ key: 'api-key', isEnabled: true }])
-    mocks.buildSkillWhitelist.mockResolvedValue([])
+    mocks.buildClaudeSkillScope.mockResolvedValue({ skills: [], skillRoots: [] })
     mocks.findChannelBySessionId.mockReturnValue(null)
     mocks.findMcpServerByIdOrName.mockReturnValue(undefined)
     mocks.preferenceGet.mockReturnValue(undefined)
@@ -384,6 +384,21 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
         CLAUDE_CODE_SUBAGENT_MODEL: 'openai:gpt-captured-api'
       })
     }
+  })
+
+  // Catches the provider key, which joins env only here, reaching a contained command that runs without a card.
+  it('unsets the final env for sandboxed commands except the allowlist', async () => {
+    mocks.buildSessionSettings.mockResolvedValue({
+      env: { PATH: '/usr/bin', HOME: '/home/user', GITHUB_TOKEN: 'token' },
+      sandbox: { enabled: true }
+    })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
+
+    expect(request?.settings.env).toMatchObject({ ANTHROPIC_API_KEY: 'gateway-key', GITHUB_TOKEN: 'token' })
+    const denied = request?.settings.sandbox?.credentials?.envVars?.map(({ name, mode }) => `${name}:${mode}`)
+    expect(denied).toEqual(expect.arrayContaining(['ANTHROPIC_API_KEY:deny', 'GITHUB_TOKEN:deny']))
+    expect(denied).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(PATH|HOME):/)]))
   })
 
   it('strips ENABLE_TOOL_SEARCH when the connection model rejects dynamically-loaded tools', async () => {
@@ -655,6 +670,8 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       false,
       [],
       'standard',
+      true,
+      undefined,
       true
     )
     expect(request?.settings.env).toMatchObject({
@@ -670,11 +687,103 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       false,
       [],
       'standard',
+      true,
+      undefined,
       true
     )
     expect(current.ok).toBe(true)
     if (!request || !current.ok) throw new Error('expected request and current config')
     expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
+  })
+
+  it('keeps the target Session primary and configured Plan/Small aliases for headless delivery', async () => {
+    mocks.preferenceGet.mockImplementation((key) => (key === 'agent.input.suggestions.enabled' ? true : undefined))
+    mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
+      id: modelId,
+      apiModelId: `${modelId}-api`
+    }))
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-X',
+      planModel: 'provider-1::model-P',
+      smallModel: 'provider-1::model-S'
+    })
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      model: 'provider-1::model-Y',
+      workspace: { type: 'user', path: '/workspace/project' }
+    })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession(
+      'session-1',
+      undefined,
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    expect(request?.settings.env).toMatchObject({
+      ANTHROPIC_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'provider-1:model-P-api',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'provider-1:model-S-api'
+    })
+    expect(request?.options.promptSuggestions).toBe(false)
+    const current = await deriveConnectionConfig(
+      'session-1',
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    if (!request || !current.ok) throw new Error('expected request and current config')
+    expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
+
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      model: 'provider-1::model-X',
+      workspace: { type: 'user', path: '/workspace/project' }
+    })
+    const stale = await buildClaudeCodeQueryRequestForAgentSession(
+      'session-1',
+      undefined,
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    expect(stale?.settings.env).toMatchObject({
+      ANTHROPIC_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'provider-1:model-Y-api'
+    })
+    const staleConfig = await deriveConnectionConfig(
+      'session-1',
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    if (!stale || !staleConfig.ok) throw new Error('expected stale request and config')
+    expect(stale.connectionConfig.rebuildSignature).toBe(staleConfig.config.rebuildSignature)
   })
 
   it('pins aliases to the captured default when an interactive turn captured it before a session switch (inv_d81d8d063f588b6a)', async () => {
@@ -1045,10 +1154,12 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       ANTHROPIC_DEFAULT_HAIKU_MODEL: 'loveapi:claude-opus-5-5[1m]'
     })
     expect(request?.settings.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('loveapi:claude-opus-5-5[1m]')
+    expect.soft(request?.settings.env?.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL).toBe('loveapi:claude-opus-5-5[1m]')
     expect(request?.options.env).toMatchObject({
       CLAUDE_CODE_SUBAGENT_MODEL: 'loveapi:claude-opus-5-5[1m]',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'openai:gpt-plan-api'
     })
+    expect.soft(request?.options.env?.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL).toBe('loveapi:claude-opus-5-5[1m]')
   })
 
   it('keeps the gateway route unsuffixed on the first-party Anthropic endpoint', async () => {
@@ -1176,7 +1287,9 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
         ANTHROPIC_DEFAULT_HAIKU_MODEL: 'other:small-api',
         CLAUDE_CODE_SUBAGENT_MODEL: 'openai:gpt-main-api'
       })
+      expect.soft(env).toMatchObject({ CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL: 'openai:gpt-main-api' })
       expect(env).not.toHaveProperty('CLAUDE_CODE_SUBAGENT_MODEL_FORCE')
+      expect(env).not.toHaveProperty('CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL_FORCE')
     }
     expect(request?.usageCapture).toEqual({ owner: 'provider-calls' })
   })
@@ -1217,6 +1330,77 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
         ANTHROPIC_DEFAULT_HAIKU_MODEL: 'other:small-api',
         CLAUDE_CODE_SUBAGENT_MODEL: expected,
         CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1'
+      })
+    }
+  })
+
+  it.each([
+    [undefined, 'openai:gpt-main-api'],
+    ['', 'openai:gpt-main-api'],
+    [' \t ', 'openai:gpt-main-api'],
+    ['other:wf-api', 'other:wf-api'],
+    ['openrouter:anthropic/claude:beta', 'openrouter:anthropic/claude:beta'],
+    ['sonnet', 'sonnet'],
+    [' sonnet ', ' sonnet '],
+    ['claude-sonnet-4-6-code', 'claude-sonnet-4-6-code'],
+    ['inherit', 'inherit']
+  ])(
+    'resolves the gateway workflow sub-agent pin %j to %j, preserving explicit bare IDs and inherit',
+    async (pin, expected) => {
+      mocks.getAgent.mockReturnValue({
+        id: 'agent-1',
+        model: 'openai::gpt-main',
+        planModel: 'openai::gpt-plan',
+        smallModel: 'other::small'
+      })
+      mocks.getProviderByProviderId.mockImplementation((providerId: string) => ({
+        id: providerId,
+        endpointConfigs: { 'openai-chat-completions': { baseUrl: `https://${providerId}.example.com` } }
+      }))
+      mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
+        id: modelId,
+        apiModelId: `${modelId}-api`
+      }))
+      mocks.buildSessionSettings.mockResolvedValue({ env: { CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL: pin } })
+
+      const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
+
+      for (const env of [request?.settings.env, request?.options.env]) {
+        expect.soft(env).toMatchObject({
+          ANTHROPIC_MODEL: 'openai:gpt-main-api',
+          ANTHROPIC_DEFAULT_OPUS_MODEL: 'openai:gpt-main-api',
+          ANTHROPIC_DEFAULT_SONNET_MODEL: 'openai:gpt-plan-api',
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: 'other:small-api',
+          CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL: expected,
+          CLAUDE_CODE_SUBAGENT_MODEL: 'openai:gpt-main-api'
+        })
+      }
+    }
+  )
+
+  it('defaults the gateway workflow sub-agent independently of an explicit Task pin', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'openai::gpt-main',
+      planModel: 'openai::gpt-plan',
+      smallModel: 'other::small'
+    })
+    mocks.getProviderByProviderId.mockImplementation((providerId: string) => ({
+      id: providerId,
+      endpointConfigs: { 'openai-chat-completions': { baseUrl: `https://${providerId}.example.com` } }
+    }))
+    mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
+      id: modelId,
+      apiModelId: `${modelId}-api`
+    }))
+    mocks.buildSessionSettings.mockResolvedValue({ env: { CLAUDE_CODE_SUBAGENT_MODEL: 'other:task-api' } })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
+
+    for (const env of [request?.settings.env, request?.options.env]) {
+      expect.soft(env).toMatchObject({
+        CLAUDE_CODE_SUBAGENT_MODEL: 'other:task-api',
+        CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL: 'openai:gpt-main-api'
       })
     }
   })
@@ -1484,6 +1668,8 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     })
     expect(request?.settings.env).not.toHaveProperty('CLAUDE_CODE_SUBAGENT_MODEL')
     expect(request?.options.env).not.toHaveProperty('CLAUDE_CODE_SUBAGENT_MODEL')
+    expect(request?.settings.env).not.toHaveProperty('CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL')
+    expect(request?.options.env).not.toHaveProperty('CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL')
     expect(request?.settings.env).not.toHaveProperty('ANTHROPIC_API_KEY')
     expect(request?.settings.env).not.toHaveProperty('ANTHROPIC_BASE_URL')
     expect(request?.settings.env).not.toHaveProperty('ANTHROPIC_CUSTOM_HEADERS')
@@ -1604,7 +1790,7 @@ describe('deriveConnectionConfig', () => {
     }))
     mocks.resolveEffectiveEndpoint.mockImplementation(resolveTestEffectiveEndpoint)
     mocks.getApiKeys.mockReturnValue([{ key: 'api-key', isEnabled: true }])
-    mocks.buildSkillWhitelist.mockResolvedValue([])
+    mocks.buildClaudeSkillScope.mockResolvedValue({ skills: [], skillRoots: [] })
     mocks.findChannelBySessionId.mockReturnValue(null)
     mocks.findMcpServerByIdOrName.mockReturnValue(undefined)
     mocks.preferenceGet.mockReturnValue(undefined)
@@ -1803,6 +1989,21 @@ describe('deriveConnectionConfig', () => {
         (name) => english.rebuildFactFingerprints[name] !== chinese.rebuildFactFingerprints[name]
       )
     ).toEqual(['language'])
+  })
+
+  // Catches a warm connection that keeps offering, or keeps hiding, render_ui after the switch flips.
+  it('changes the rebuild signature when the inline UI switch changes', async () => {
+    mocks.preferenceGet.mockImplementation((key: string) => (key === 'chat.gen_ui.enabled' ? true : undefined))
+    const on = await deriveSignature()
+
+    mocks.preferenceGet.mockImplementation((key: string) => (key === 'chat.gen_ui.enabled' ? false : undefined))
+    const off = await deriveSignature()
+
+    expect(
+      Object.keys(on.rebuildFactFingerprints).filter(
+        (name) => on.rebuildFactFingerprints[name] !== off.rebuildFactFingerprints[name]
+      )
+    ).toEqual(['genUiEnabled'])
   })
 
   it('picks up a lower task threshold on the next warm connection reconcile', async () => {
@@ -2043,10 +2244,13 @@ describe('deriveConnectionConfig', () => {
     expect(workspaceChanged.rebuildSignature).not.toBe(base.rebuildSignature)
     mocks.getSessionById.mockReturnValue(sessionWithWorkspace)
 
-    mocks.buildSkillWhitelist.mockResolvedValue(['new-skill'])
+    mocks.buildClaudeSkillScope.mockResolvedValue({ skills: ['new-skill'], skillRoots: [] })
     const skillsChanged = await deriveSignature()
     expect(skillsChanged.rebuildSignature).not.toBe(base.rebuildSignature)
-    mocks.buildSkillWhitelist.mockResolvedValue([])
+    mocks.buildClaudeSkillScope.mockResolvedValue({ skills: ['new-skill'], skillRoots: ['/skills/new-skill'] })
+    const skillRootsChanged = await deriveSignature()
+    expect(skillRootsChanged.rebuildSignature).not.toBe(skillsChanged.rebuildSignature)
+    mocks.buildClaudeSkillScope.mockResolvedValue({ skills: [], skillRoots: [] })
 
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',
@@ -2169,7 +2373,7 @@ describe('deriveConnectionConfig', () => {
     expect(secondSelection.config.rebuildSignature).toBe(firstSelection.config.rebuildSignature)
   })
 
-  it('keeps permission mode live-only while disabled tools also require a rebuild', async () => {
+  it('rebuilds across Plan Only and disabled tool changes while other permission mode changes stay live', async () => {
     const base = await deriveSignature()
 
     mocks.getAgent.mockReturnValue({
@@ -2188,6 +2392,19 @@ describe('deriveConnectionConfig', () => {
       mcps: []
     })
     expect(base.live.toolPolicy.permissionMode).toBeNull()
+
+    const plan = await deriveConnectionConfig(
+      'session-1',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      'plan'
+    )
+    if (!plan.ok) throw new Error('expected Plan Only configuration')
+    expect(plan.config.rebuildSignature).not.toBe(policyChanged.rebuildSignature)
 
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',

@@ -1,6 +1,7 @@
 import type { ProgressInfo, UpdateInfo } from 'builder-util-runtime'
 import * as z from 'zod'
 
+import { APP_EDITIONS, type AppEdition } from '../../types/appEdition'
 import {
   CACHE_CLEANUP_GROUPS,
   CACHE_CLEANUP_RESULT_STATUSES,
@@ -32,6 +33,7 @@ const cacheCleanupGroupsInputSchema = z
   })
 
 export const appRequestSchemas = {
+  'app.edition.get': defineRoute({ input: z.void(), output: z.enum(APP_EDITIONS) }),
   'app.mobile.get_android_download_url': defineRoute({ input: z.void(), output: z.url() }),
   'app.get_info': defineRoute({
     input: z.void(),
@@ -84,6 +86,13 @@ export const appRequestSchemas = {
     })
   }),
   'app.relaunch': defineRoute({ input: z.void(), output: z.void() }),
+  // `resolve` expands a leading `~` to the home directory before resolving to an absolute path.
+  'app.path.resolve': defineRoute({ input: z.string(), output: z.string() }),
+  'app.path.is_inside': defineRoute({
+    input: z.strictObject({ childPath: z.string(), parentPath: z.string() }),
+    output: z.boolean()
+  }),
+  'app.path.has_write_permission': defineRoute({ input: z.string(), output: z.boolean() }),
   'app.adjust_zoom': defineRoute({
     input: z.object({ delta: z.number(), reset: z.boolean().optional() }),
     output: z.number()
@@ -123,6 +132,7 @@ export type AppUpdaterNotAvailablePayload = {
 export type AppEventSchemas = {
   'app.updater.error': Error
   'app.updater.available': UpdateInfo
+  'app.edition_changed': AppEdition
   'app.updater.not_available': AppUpdaterNotAvailablePayload
   'app.updater.download_progress': ProgressInfo
   'app.updater.downloaded': UpdateInfo

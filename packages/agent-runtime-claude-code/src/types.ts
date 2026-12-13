@@ -6,22 +6,27 @@ import type {
   SDKPartialAssistantMessage,
   SDKUserMessage,
   SessionMessage,
+  Settings,
   WarmQuery
 } from '@anthropic-ai/claude-agent-sdk'
 
 import type {
   AgentRuntime,
+  LookupInput,
   BackendId,
-  BusyPolicy,
+  ThreadInput,
   RuntimeMessage,
   InputId,
   Observation,
   ObservationPayload,
   OperationResult,
+  RuntimeCommand,
+  RuntimeCommandInvocation,
   SubmitResult,
   Subagent,
   Thread,
-  ThreadHandle
+  ThreadHandle,
+  ThreadSnapshot
 } from '@cherrystudio/agent-runtime'
 
 import type { ClaudeControl } from './control'
@@ -92,6 +97,8 @@ export interface ClaudeObservation {
   readonly replaces?: Readonly<Record<string, string>>
   /** Full mapping on baseline/recovery or a binding change; omission retains the last mapping. */
   readonly legacy?: Readonly<Record<string, { messageId: string; parts: number[] }>>
+  /** Captured at the same revision when the observer requests display recovery. */
+  readonly recovery?: ThreadSnapshot
   readonly events: readonly ObservationPayload[]
   /** Native payload captured with this batch, never looked up at delivery time. */
   readonly native: readonly ClaudeNativeMessage[]
@@ -103,11 +110,23 @@ export type ClaudeObservationSink = (batch: ClaudeObservation) => void | Promise
 
 export interface ClaudeArchive {
   readonly content: readonly RuntimeMessage[]
+  /** Native message UUID to its earlier live source when their identities differ. */
+  readonly aliases?: Readonly<Record<string, string>>
   readonly legacy: Readonly<Record<string, { messageId: string; parts: number[] }>>
   /** Explicit native retractions; absence from the selected view is not a deletion. */
   readonly retracted: readonly string[]
 }
 
+export interface ClaudeLoadedSettings {
+  readonly effective: Settings
+  /** Each settings tier that contributed, low to high precedence, e.g. `policySettings` or `flagSettings`. */
+  readonly sources: readonly { readonly source: string; readonly settings: Settings }[]
+}
+
+export interface ClaudeInput {
+  readonly inputId: InputId
+  readonly content: SDKUserMessage['message']['content']
+}
 export interface ClaudeThreadHandle extends ThreadHandle {
   readonly claude: {
     state(): { readonly active: boolean }
@@ -124,10 +143,18 @@ export interface ClaudeThreadHandle extends ThreadHandle {
     readonly sessionId: string
     /** Start the native connection without submitting input; a warm handoff transfers sole ownership. */
     start(warm?: { query: WarmQuery; exited: Promise<void> }): OperationResult<void>
-    supportedCommands(): Promise<OperationResult<Awaited<ReturnType<Query['supportedCommands']>>>>
+    supportedCommands(refresh?: boolean): Promise<OperationResult<RuntimeCommand[]>>
+    executeCommand?(command: RuntimeCommandInvocation): Promise<SubmitResult>
+    supportedModels(): Promise<OperationResult<Awaited<ReturnType<Query['supportedModels']>>>>
+    setEffort(effort: NonNullable<Options['effort']> | null): Promise<OperationResult<void>>
     setPermissionMode(mode: Parameters<Query['setPermissionMode']>[0]): Promise<OperationResult<void>>
-    submit(inputId: InputId, content: SDKUserMessage['message']['content'], whenBusy: BusyPolicy): Promise<SubmitResult>
-    observe(sink: ClaudeObservationSink): Promise<OperationResult<Observation>>
+    /** The settings the running CLI loaded, as its `get_settings` control request reports them. */
+    settings(): Promise<OperationResult<ClaudeLoadedSettings>>
+    readonly input?: ThreadInput<ClaudeInput>
+    observe(
+      sink: ClaudeObservationSink,
+      needsRecovery?: (batch: ClaudeObservation) => boolean
+    ): Promise<OperationResult<Observation>>
     /** Without refresh, reads already observed committed sources without producing new observation events. */
     archive(options?: { readonly refresh: boolean }): Promise<OperationResult<ClaudeArchive>>
     stopTask(taskId: string): Promise<OperationResult<void>>
@@ -135,6 +162,7 @@ export interface ClaudeThreadHandle extends ThreadHandle {
 }
 
 export interface ClaudeCodeRuntime extends AgentRuntime {
+  readonly lookupInput: LookupInput
   /** Join admitted native input and background work without closing the owner. */
   settled(): Promise<void>
   create(options: ClaudeSessionOptions): Promise<OperationResult<ClaudeThreadHandle>>

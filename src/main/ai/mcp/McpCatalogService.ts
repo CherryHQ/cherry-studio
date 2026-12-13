@@ -10,6 +10,7 @@ import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
 
+import { isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
 import { buildMcpToolWireId } from './mcpToolId'
 
 const logger = loggerService.withContext('McpCatalogService')
@@ -18,7 +19,12 @@ const failedToolsBackoffKey = (serverId: string) => `mcp:tools-failed-backoff:${
 const PREWARM_CONCURRENCY = 3
 const FAILED_TOOLS_RETRY_MS = 30 * 1000
 
-type ListToolsOptions = { includeDisabled?: boolean; cacheMode?: CacheMode; windowId?: string | null }
+type ListToolsOptions = {
+  includeDisabled?: boolean
+  cacheMode?: CacheMode
+  windowId?: string | null
+  audience?: McpToolAudience
+}
 
 @Injectable('McpCatalogService')
 @ServicePhase(Phase.WhenReady)
@@ -172,6 +178,20 @@ export class McpCatalogService extends BaseService {
       this.runtimeService().setServerStatus(server.id, 'connected')
       return options.includeDisabled ? tools : this.filterEnabledTools(server, tools)
     } catch (error) {
+      // Disabling the server mid-attempt aborts the connection work behind it, so the
+      // interrupted attempt must land on the state the user just chose instead of a
+      // startup failure they would have to dismiss.
+      let current: McpServer | undefined
+      try {
+        current = this.getServerById(server.id)
+      } catch {
+        current = undefined
+      }
+      if (current && !current.isActive) {
+        this.writeToolsCache(server.id, [])
+        this.runtimeService().setServerStatus(server.id, 'disabled')
+        return []
+      }
       if (this.projectionRevisions.get(server.id) !== revision) throw error
       this.writeToolsCache(server.id, [], FAILED_TOOLS_RETRY_MS)
       this.runtimeService().setServerStatus(server.id, 'error', error)
@@ -197,7 +217,8 @@ export class McpCatalogService extends BaseService {
     // their `[]` and are not re-probed here. Routed through the single-flighted warm so a kick
     // racing an in-flight session warm doesn't open a second connection to the same server.
     if (cached === undefined) void this.warmToolsCache(serverId)
-    const tools = cached ?? []
+    const audience = options.audience
+    const tools = audience ? (cached ?? []).filter((tool) => isMcpToolVisibleTo(tool, audience)) : (cached ?? [])
     if (options.includeDisabled || tools.length === 0) return tools
     let server: McpServer | undefined
     try {

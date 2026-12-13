@@ -57,6 +57,11 @@ const NO_OP_RUNTIME: CommandRuntime = {
 export const CommandRuntimeContext = createContext<CommandRuntime | null>(null)
 export const CommandSharedPreferencesContext = createContext<CommandSharedPreferences | null>(null)
 
+const UNSET_MENU_PRESENTATION_MODE = Symbol('CommandMenuPresentationMode.unset')
+export const CommandMenuPresentationModeContext = createContext<
+  MenuPresentationMode | undefined | typeof UNSET_MENU_PRESENTATION_MODE
+>(UNSET_MENU_PRESENTATION_MODE)
+
 export function useCommandRuntime(): CommandRuntime {
   return use(CommandRuntimeContext) ?? NO_OP_RUNTIME
 }
@@ -98,6 +103,10 @@ export function useCommandShortcutPreferences(): Partial<Record<CommandId, Prefe
 }
 
 export function useCommandMenuPresentationMode(): MenuPresentationMode | undefined {
+  const mode = use(CommandMenuPresentationModeContext)
+  if (mode !== UNSET_MENU_PRESENTATION_MODE) {
+    return mode
+  }
   return use(CommandSharedPreferencesContext)?.menuPresentationMode
 }
 

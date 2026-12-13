@@ -36,12 +36,15 @@ export function assistantMessage(
       content,
       container: null,
       context_management: null,
+      diagnostics: null,
       stop_details: null,
       stop_reason: 'end_turn',
       stop_sequence: null,
       usage: {
         input_tokens: 1,
         output_tokens: 1,
+        output_tokens_details: null,
+        fallback_credit: null,
         cache_creation: null,
         cache_creation_input_tokens: null,
         cache_read_input_tokens: null,
@@ -114,7 +117,18 @@ export function wireProcess(contextUsage?: () => Promise<SDKControlGetContextUsa
             response: {
               subtype: 'success',
               request_id: frame.request_id,
-              response: { commands: [], models: [], agents: [] }
+              response: {
+                commands: [],
+                models: [
+                  {
+                    value: 'sonnet',
+                    displayName: 'Sonnet',
+                    description: '',
+                    supportedEffortLevels: ['low', 'medium', 'high']
+                  }
+                ],
+                agents: []
+              }
             }
           }) + '\n'
         )
@@ -151,7 +165,7 @@ export async function wireFixture(
     await runtime.create({ cwd: directory, env: {}, model: options.model, spawnClaudeCodeProcess: () => process })
   )
   const view = await observe(root)
-  await root.input!.submit({ inputId: inputId(), text: 'Start wire replay', whenBusy: 'steer' })
+  await root.input!.steer!.submit({ inputId: inputId(), text: 'Start wire replay' })
   const sessionId = root.claude.sessionId
   return {
     root,

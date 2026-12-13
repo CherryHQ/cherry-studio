@@ -134,7 +134,7 @@ export const skillRequestSchemas = {
       z.strictObject({
         rootPath: AbsoluteFilePathSchema,
         access: z.literal('read_only'),
-        readOnlyReason: z.literal('builtin')
+        readOnlyReason: z.enum(['builtin', 'plugin'])
       })
     ])
   })

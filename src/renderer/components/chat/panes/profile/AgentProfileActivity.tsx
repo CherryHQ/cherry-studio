@@ -6,7 +6,7 @@ import { Switch } from '@cherrystudio/ui'
 import { requestComposerPrefill } from '@renderer/components/composer/variants/shared/useComposerPrefill'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
-import { TaskFormDialog } from '@renderer/components/ScheduledTask/TaskFormDialog'
+import { SelectableTaskFormDialog } from '@renderer/components/ScheduledTask/SelectableTaskFormDialog'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useSetTaskEnabled, useUpdateTask } from '@renderer/hooks/agent/useTasks'
@@ -151,7 +151,7 @@ function ScheduledTasksSection({
             <button
               type="button"
               onClick={() => setEditingTask(task)}
-              className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              className="-ml-2 flex min-w-0 flex-1 items-center gap-2.5 self-stretch rounded-lg pl-2 text-left">
               <Clock
                 className={cn('size-4 shrink-0', task.enabled ? 'text-muted-foreground' : 'text-foreground-tertiary')}
               />
@@ -174,7 +174,7 @@ function ScheduledTasksSection({
         <div className="py-3 text-center text-foreground-tertiary text-xs">{t('chat.profile_pane.tasks.empty')}</div>
       )}
       {editingTask ? (
-        <TaskFormDialog
+        <SelectableTaskFormDialog
           open
           task={editingTask}
           agents={agents}
@@ -324,7 +324,7 @@ function WorkspaceSection({ workspace, sessionId }: { workspace: AgentProfileWor
         <button
           type="button"
           onClick={workspace.open}
-          className="flex min-h-12 w-full items-center gap-3 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          className="-mx-2 flex min-h-12 w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-1.5 text-left">
           {content}
         </button>
       ) : (

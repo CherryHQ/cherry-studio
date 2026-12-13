@@ -1,8 +1,8 @@
 /**
  * Orphan-sweep wire types — shared between the main-process implementation
- * (`src/main/services/file/internal/orphanSweep.ts`) and the `File_RunSweep`
- * IPC channel. The channel is exposed on preload but has no renderer caller
- * today; the FS half also runs unattended from `FileManager.fileSweepTick`.
+ * (`src/main/services/file/internal/orphanSweep.ts`) and its main-process
+ * callers. No renderer surface reaches the sweep; the FS half runs unattended
+ * from `FileManager.fileSweepTick`.
  *
  * Living in shared so the FileIpcApi interface can name `OrphanReport`
  * without crossing the main / renderer boundary.
@@ -18,8 +18,7 @@ export interface OrphanReportCounts {
 }
 
 /**
- * Public shape returned by `FileManager.runSweep()` and carried over the
- * `File_RunSweep` IPC channel. Keeps the wire surface
+ * Public shape returned by `FileManager.runSweep()`. Keeps the surface
  * narrower than the full internal `DbSweepReport` (e.g. omits
  * `scanDurationMs`) while preserving the `outcome` discriminator so a
  * `partial` / `failed` run is distinguishable from a clean `completed` run
@@ -53,7 +52,7 @@ export interface OrphanReportCounts {
  * "all clear". The discriminator forces the caller to acknowledge the state.
  *
  * That consumer is the log line today, not a screen: cleanup is a silent
- * mechanism with no UI (file-entry-cleanup.md §4.3) and `File_RunSweep` has no
+ * mechanism with no UI (file-entry-cleanup.md §4.3) and `runSweep()` has no
  * renderer caller. These shapes are typed for whoever reads them next; nothing
  * here promises a dashboard.
  */

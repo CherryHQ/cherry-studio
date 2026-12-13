@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-07-user-data-sqlite-guard-command-parser.md
+2026-12-07-user-data-sqlite-guard-command-parser.md: e8559421d2b945a20adbca6d8583eafbf578ef8c
+2026-12-07-user-data-sqlite-guard-command-parser.zh.md: c7c18d4a0a5aedc77a370a56fdef703693cd02b6

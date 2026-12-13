@@ -119,7 +119,7 @@ Pi 包通过原生扩展实现了这项能力。桌面仍使用现有的 `PiRunt
 
 ## Current implementation and evidence
 
-[包内 README](../../../../packages/agent-runtime-pi/README.md) 描述已实现的包 API。[桌面 Pi README](../../../../src/main/ai/runtime/pi/README.md) 明确区分现有生产连接和独立的包接入。目标不要求每个宿主回合重建原生会话，后台子智能体运行时这样做还会违反其所有权契约。
+包内 README 描述已实现的包 API。桌面 Pi README 明确区分现有生产连接和独立的包接入。目标不要求每个宿主回合重建原生会话，后台子智能体运行时这样做还会违反其所有权契约。
 
 | 证据位置 | 覆盖的契约 |
 | --- | --- |

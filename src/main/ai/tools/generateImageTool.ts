@@ -116,9 +116,13 @@ function resolveToolModes(support: ImageGenerationSupport | null | undefined): T
   return modes
 }
 
-/** Build the runtime tool contract from one model capability block. */
+/**
+ * Build the runtime tool contract from one model capability block. Pass `reconfigurable` when the
+ * schema is registered once and the painting model can change underneath it.
+ */
 export function buildGenerateImageToolSchema(
-  support: ImageGenerationSupport | null | undefined
+  support: ImageGenerationSupport | null | undefined,
+  options: { reconfigurable?: boolean } = {}
 ): z.ZodObject<Record<string, z.ZodType>> {
   const modes = resolveToolModes(support)
   const params = new Map<CanonicalParamKey, Array<{ mode: ToolMode; spec: SupportSpec }>>()
@@ -156,7 +160,10 @@ export function buildGenerateImageToolSchema(
     const describedImageIds = limitedImageIds.describe(
       'FileEntry ids of existing images to edit or use as references. Omit to generate a new image.'
     )
-    const editOnly = !modes.includes('generate')
+    // A schema registered once per session cannot follow a later model switch, so a reconfigurable
+    // contract keeps `image_ids` optional even for an edit-only model; the handler re-resolves the
+    // model and rejects a generate call the current model cannot serve.
+    const editOnly = !modes.includes('generate') && !options.reconfigurable
     inputShape.image_ids = editOnly ? describedImageIds : describedImageIds.optional()
   }
 

@@ -8,8 +8,9 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { preparePiBranch, reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
+import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
 import type { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
@@ -53,23 +54,21 @@ describe('durable delivery native branch admission', () => {
         const source = runtime.openTurnStream({ ...request, signal: new AbortController().signal })
         if (source.kind !== 'messages') throw new Error('Expected message projections')
         completion = (async () => {
-          let text = ''
           for await (const event of source.stream) {
             if (event.type === 'error') throw event.error
-            if (event.type === 'message')
-              text = event.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
           }
+          const entries = source.readParts()
           runtime.markTurnTerminal(request.sessionId, 'success')
-          return text
+          return entries.flatMap(({ payload: part }) => (part.type === 'text' ? [part.text] : [])).join('')
         })()
       }
     })
     runtimeDriverRegistry.register({
-      type: 'pi',
+      type: 'pi-durable',
       validateSession: async () => {},
       connect: async ({ sessionId, branchHead, resumeToken }) => {
         const branch = resumeToken ?? 'missing-history'
-        const context = preparePiBranch(sessionId, branchHead, resumeToken)
+        const context = prepareDurableBranch(sessionId, branchHead, resumeToken)
         const events = new AsyncEventQueue<AgentRuntimeEvent>()
         return {
           events,
@@ -93,7 +92,6 @@ describe('durable delivery native branch admission', () => {
                 replaces: {}
               }
             })
-            events.push({ type: 'chunk', chunk: { type: 'finish', finishReason: 'stop' } })
             events.push({ type: 'turn-complete' })
           },
           close: async () => {
@@ -119,7 +117,7 @@ describe('durable delivery native branch admission', () => {
       .run()
     dbh.db
       .insert(agentTable)
-      .values({ id: 'agent', type: 'pi', name: 'Agent', instructions: 'test', model: modelId, orderKey: 'a0' })
+      .values({ id: 'agent', type: 'pi-durable', name: 'Agent', instructions: 'test', model: modelId, orderKey: 'a0' })
       .run()
     dbh.db
       .insert(agentWorkspaceTable)
@@ -145,19 +143,23 @@ describe('durable delivery native branch admission', () => {
     const a = messages.saveMessage({
       sessionId: 'target',
       parentId: root,
-      runtimeResumeToken: 'native-A',
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'A history' }] } }
     })
-    application.get('DbService').withWriteTx((tx) => reservePiBranchTx(tx, 'target', a.id, 'native-A'))
-    await runtime.primeConnection('target')
+    application.get('DbService').withWriteTx((tx) => {
+      const ctxA = reserveDurableBranchTx(tx, 'target', a.id, 'native-A')
+      agentSessionContextService.activateContextTx(tx, ctxA.id, 'native-A', { supersedeSession: false })
+    })
+    await runtime['ensureSessionConnection']('target')
     expect(runtime.getExecutionHead('target')).toBe(a.id)
     const b = messages.saveMessage({
       sessionId: 'target',
       parentId: root,
-      runtimeResumeToken: 'native-B',
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'B history' }] } }
     })
-    application.get('DbService').withWriteTx((tx) => reservePiBranchTx(tx, 'target', b.id, 'native-B'))
+    application.get('DbService').withWriteTx((tx) => {
+      const ctxB = reserveDurableBranchTx(tx, 'target', b.id, 'native-B')
+      agentSessionContextService.activateContextTx(tx, ctxB.id, 'native-B', { supersedeSession: false })
+    })
     messages.selectBranch('target', b.id)
     const delivery = messages.acceptSessionDelivery({
       senderAgentId: 'agent',
@@ -203,7 +205,7 @@ describe('durable delivery native branch admission', () => {
     expect(completion).toBeUndefined()
   })
 
-  it('keeps B history when a warm lease recreates A while its old connection closes', async () => {
+  it('keeps B history when a concurrent command requests the closing branch A while its old connection closes', async () => {
     const { delivery, b } = await prepare()
     const closing = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
@@ -214,7 +216,7 @@ describe('durable delivery native branch admission', () => {
     const service = new AgentSessionDeliveryService()
     service.kick('target')
     await closing.promise
-    runtime.acquireWarmLease('target', undefined)
+    await expect(runtime['ensureSessionConnection']('target')).rejects.toThrow('busy')
     release.resolve()
     await service.drainSessionQueues(['target'])
 

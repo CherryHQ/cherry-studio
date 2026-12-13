@@ -6,7 +6,7 @@ import { ClaudeControlState, type ClaudeControl } from '../src/control'
 // A newly added SDK variant must receive an explicit owner before upgrading the dependency.
 const systemMessages = {
   init: 'control: native session identity',
-  compact_boundary: 'control: compaction and archive revision',
+  compact_boundary: 'control: completed compaction and its native anchor',
   status: 'control: compaction outcome',
   api_retry: 'control: retry status',
   control_request_progress: 'native-only: request progress does not settle input',
@@ -74,8 +74,278 @@ function fixture() {
     usage: { input_tokens: 3, output_tokens: 5, cache_creation_input_tokens: 7, cache_read_input_tokens: 11 },
     ...extra
   })
-  return { events, state, accept, result }
+  const system = (subtype: string, fields: object = {}) => accept({ type: 'system', subtype, ...fields })
+  const membership = (...tasks: object[]) => system('background_tasks_changed', { tasks })
+  const start = (runId: string, callId: string, taskId = 'child') =>
+    system('task_started', { ...agentTask(runId, taskId), tool_use_id: callId })
+  const notify = (runId: string, taskId = 'child', toolUseId?: string) =>
+    system('task_notification', { task_id: taskId, run_id: runId, status: 'completed', tool_use_id: toolUseId })
+  const tool = (name: string, id: string) =>
+    accept({ type: 'assistant', message: { content: [{ type: 'tool_use', name, id, input: {} }] } })
+  const receipt = (id: string, value: object, structured = true, extraBlocks: object[] = []) =>
+    accept({
+      type: 'user',
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: id, content: structured ? 'Launched' : JSON.stringify(value) },
+          ...extraBlocks
+        ]
+      },
+      ...(structured && { tool_use_result: value })
+    })
+  const wakeFailure = (origin: object = {}) =>
+    result({
+      origin: { kind: 'task-notification', ...origin },
+      is_error: true,
+      api_error_status: 400,
+      terminal_reason: 'api_error',
+      result: 'Wake rejected'
+    })
+  return { events, state, accept, result, system, membership, start, notify, tool, receipt, wakeFailure }
 }
+
+function agentTask(runId?: string, taskId = 'child') {
+  return { task_id: taskId, run_id: runId, task_type: 'local_agent', description: 'work' }
+}
+
+const unknownResults = {
+  type: 'background-results',
+  result: { status: 'unknown', error: expect.objectContaining({ code: 'missing-result-origin' }) }
+}
+const releasedResults = { type: 'background-results', result: { status: 'confirmed', value: [] } }
+
+describe('Claude background result attribution', () => {
+  it.each([false, true])(
+    'defers membership warnings while launch frames can still resolve them (parallel: %s)',
+    (parallel) => {
+      const f = fixture()
+      f.state.beginTurn()
+      f.tool('Agent', 'call1')
+      if (parallel) f.tool('Agent', 'call2')
+      f.membership(agentTask('r1'))
+      expect(f.state.snapshot.backgroundResults.status).toBe('unknown')
+      if (parallel) f.membership(agentTask('r1'), agentTask('r2', 'other'))
+      f.start('r1', 'call1')
+      if (parallel) {
+        expect(f.state.snapshot.backgroundResults.status).toBe('unknown')
+        f.start('r2', 'call2', 'other')
+      }
+      f.accept(f.result())
+      expect(f.events).not.toContainEqual(unknownResults)
+      expect(f.events).toContainEqual({
+        type: 'background-results',
+        result: { status: 'confirmed', value: parallel ? ['call1', 'call2'] : ['call1'] }
+      })
+    }
+  )
+
+  it.each(['result', 'notification', 'flush', 'departure'])('publishes unresolved attribution at %s', (boundary) => {
+    const f = fixture()
+    f.state.beginTurn()
+    f.membership(agentTask('r1'))
+    expect(f.events).not.toContainEqual(unknownResults)
+    if (boundary === 'result') {
+      f.accept(f.result())
+      expect(f.events.slice(-3)).toEqual([
+        unknownResults,
+        { type: 'session', sessionId: 'native' },
+        expect.objectContaining({ type: 'result', terminal: true })
+      ])
+    } else if (boundary === 'notification') f.notify('r1')
+    else if (boundary === 'flush') f.state.flushPendingResults()
+    else f.membership()
+    expect(f.events).toContainEqual(unknownResults)
+  })
+
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true]
+  ])('rejects task-level receipts for a newer run (assigned: %s, structured: %s)', (assigned, structured) => {
+    const f = fixture()
+    f.tool('Agent', 'spawn')
+    f.membership(agentTask('run-2'))
+    if (assigned) f.start('run-2', 'continue')
+    f.receipt('spawn', { status: 'async_launched', agentId: 'child' }, structured)
+    expect(f.state.snapshot.backgroundResults).toEqual(
+      assigned ? { status: 'confirmed', value: ['continue'] } : unknownResults.result
+    )
+  })
+
+  it.each(['task_notification', 'task_progress'])(
+    'backfills only the matching run from %s without a start frame',
+    (subtype) => {
+      const f = fixture()
+      f.membership(agentTask('run-2'))
+      f.system(subtype, { task_id: 'child', run_id: 'run-1', tool_use_id: 'spawn', status: 'completed' })
+      expect(f.state.snapshot.backgroundResults).toEqual(unknownResults.result)
+      f.system(subtype, { task_id: 'child', run_id: 'run-2', tool_use_id: 'continue', status: 'completed' })
+      expect(f.events).toContainEqual({
+        type: 'background-results',
+        result: { status: 'confirmed', value: ['continue'] }
+      })
+    }
+  )
+
+  it('recovers a workflow run from its structured receipt', () => {
+    const f = fixture()
+    f.tool('Workflow', 'wf-call')
+    f.membership({ ...agentTask('wf-run', 'wf'), task_type: 'local_workflow' })
+    f.receipt('wf-call', { status: 'async_launched', taskType: 'local_workflow', taskId: 'wf', runId: 'wf-run' })
+    expect(f.state.snapshot.backgroundResults).toEqual({ status: 'confirmed', value: ['wf-call'] })
+  })
+
+  it('only fills a missing legacy origin from one successful structured tool result', () => {
+    const f = fixture()
+    f.tool('Agent', 'spawn')
+    f.tool('Agent', 'other')
+    f.membership(agentTask())
+    const receipt = { status: 'async_launched', agentId: 'child' }
+    f.receipt('spawn', receipt, true, [{ type: 'tool_result', tool_use_id: 'other', is_error: true }])
+    f.receipt('spawn', { status: 'async_launched', taskId: 'child' })
+    expect(f.state.snapshot.backgroundResults).toEqual(unknownResults.result)
+    f.receipt('spawn', receipt)
+    f.receipt('other', receipt)
+    expect(f.state.snapshot.backgroundResults).toEqual({ status: 'confirmed', value: ['spawn'] })
+  })
+
+  it.each([{ runId: 'r1' }, {}])('surfaces an early wake failure without inheriting parent metadata (%j)', (origin) => {
+    const f = fixture()
+    f.state.beginTurn()
+    f.tool('Agent', 'spawn')
+    f.system('thinking_tokens', { estimated_tokens: 4 })
+    f.membership(agentTask('r1'))
+    f.start('r1', 'spawn')
+    f.accept(f.result())
+    f.notify('r1')
+    f.membership()
+    f.accept({ type: 'assistant', message: { model: '<synthetic>', content: [] } })
+    const beforeFailure = f.events.length
+    f.accept(f.wakeFailure(origin))
+    expect(f.events.slice(beforeFailure)).toEqual([
+      { type: 'autonomous-turn-state', state: 'started', sourceToolCallIds: ['spawn'] },
+      { type: 'session', sessionId: 'native' },
+      expect.objectContaining({
+        type: 'result',
+        terminal: true,
+        failure: expect.objectContaining({ statusCode: 400 }),
+        messageUuid: undefined,
+        reasoningTokens: undefined
+      }),
+      { type: 'autonomous-turn-state', state: 'finished' }
+    ])
+    const afterFailure = f.events.length
+    f.accept(f.wakeFailure({ runId: 'r1' }))
+    expect(f.events).toHaveLength(afterFailure)
+    f.system('session_state_changed', { state: 'idle' })
+    expect(f.state.snapshot.backgroundResults).toEqual(releasedResults.result)
+    const afterIdle = f.events.length
+    f.accept(f.wakeFailure({ runId: 'r1' }))
+    expect(f.events).toHaveLength(afterIdle)
+  })
+
+  it('leaves ambiguous wake failures nonterminal and keeps both identified wakes available', () => {
+    const f = fixture()
+    f.state.beginTurn()
+    f.tool('Agent', 'call1')
+    f.system('thinking_tokens', { estimated_tokens: 4 })
+    f.membership(agentTask('r1'), agentTask('r2', 'other'))
+    f.start('r1', 'call1')
+    f.start('r2', 'call2', 'other')
+    const beforeReplay = f.events.length
+    f.accept(f.wakeFailure({ runId: 'r1' }))
+    expect(f.state.isTurnActive).toBe(true)
+    expect(f.events).toHaveLength(beforeReplay)
+    f.accept(f.result())
+    f.notify('r1')
+    f.notify('r2', 'other')
+    const beforeFailure = f.events.length
+    f.accept(f.wakeFailure({ subkind: 'scheduled-trigger' }))
+    f.accept(f.wakeFailure({ runId: 'unknown' }))
+    expect(f.events).toHaveLength(beforeFailure)
+    f.accept(f.wakeFailure())
+    expect(f.events.slice(beforeFailure)).toEqual([
+      { type: 'session', sessionId: 'native' },
+      expect.objectContaining({
+        type: 'result',
+        terminal: false,
+        failure: expect.objectContaining({ statusCode: 400 }),
+        messageUuid: undefined,
+        reasoningTokens: undefined
+      })
+    ])
+    f.accept(f.wakeFailure({ runId: 'r1' }))
+    f.accept(f.wakeFailure({ runId: 'r2' }))
+    expect(
+      f.events
+        .slice(beforeFailure)
+        .filter((event) => event.type === 'autonomous-turn-state' && event.state === 'started')
+    ).toEqual([
+      { type: 'autonomous-turn-state', state: 'started', sourceToolCallIds: ['call1'] },
+      { type: 'autonomous-turn-state', state: 'started', sourceToolCallIds: ['call2'] }
+    ])
+  })
+
+  it.each(['parent', 'nested', 'later user'])(
+    'releases background work at idle without a false blocker (%s)',
+    (owner) => {
+      const f = fixture()
+      f.state.beginTurn()
+      const outer = agentTask('r1')
+      if (owner === 'nested') {
+        f.membership(outer, { ...agentTask('r2', 'inner'), parent_task_id: outer.task_id })
+        f.start('r2', 'inner-call', 'inner')
+      } else f.membership(outer)
+      f.start('r1', 'spawn')
+      if (owner === 'parent') f.notify('r1')
+      f.accept(f.result())
+      if (owner === 'nested') {
+        f.notify('r2', 'inner')
+        f.membership(outer)
+        f.notify('r1')
+        f.accept({ type: 'user', origin: { kind: 'task-notification', runId: 'r1' }, message: { content: [] } })
+        f.accept(f.result({ origin: { kind: 'task-notification', runId: 'r1' } }))
+      } else if (owner === 'later user') {
+        f.notify('r1')
+        f.state.beginTurn()
+        f.accept(f.result())
+      }
+      f.membership()
+      f.system('session_state_changed', { state: 'idle' })
+      expect(f.state.snapshot.backgroundResults).toEqual(releasedResults.result)
+      expect(f.events.filter((event) => event.type === 'result' && event.failure)).toEqual([])
+    }
+  )
+
+  it('fails the held reply before idle releases an unanswered background result', () => {
+    const f = fixture()
+    f.state.beginTurn()
+    f.membership(agentTask('r1'))
+    f.start('r1', 'spawn')
+    f.accept(f.result())
+    f.notify('r1')
+    f.membership()
+    const beforeIdle = f.events.length
+    f.system('session_state_changed', { state: 'idle' })
+    expect(f.events.slice(beforeIdle)).toEqual([
+      { type: 'autonomous-turn-state', state: 'started', sourceToolCallIds: ['spawn'] },
+      { type: 'session', sessionId: 'native' },
+      expect.objectContaining({
+        type: 'result',
+        terminal: true,
+        failure: expect.objectContaining({
+          message: 'Claude Code ended idle without continuing after background task completion'
+        })
+      }),
+      { type: 'autonomous-turn-state', state: 'finished' },
+      releasedResults,
+      { type: 'background-work-state', active: false }
+    ])
+    expect(f.events[beforeIdle + 2]).not.toHaveProperty('usage')
+    expect(f.state.snapshot.backgroundWorkActive).toBe(false)
+  })
+})
 
 describe('Claude native lifecycle', () => {
   // A replayed notification result must not finish the newly submitted user input.

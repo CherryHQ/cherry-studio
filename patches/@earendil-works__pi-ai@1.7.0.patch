@@ -1,0 +1,948 @@
+diff --git a/dist/api/anthropic-messages.js b/dist/api/anthropic-messages.js
+index e54a4db..fd6af9a 100644
+--- a/dist/api/anthropic-messages.js
++++ b/dist/api/anthropic-messages.js
+@@ -3,7 +3,7 @@ import { ANTHROPIC_FEDERATION_RULE_ID_ENV, ANTHROPIC_IDENTITY_TOKEN_FILE_ENV, AN
+ import { calculateCost } from "../models.js";
+ import { registerSessionResourceCleanup } from "../session-resources.js";
+ import { appendAssistantMessageDiagnostic } from "../utils/diagnostics.js";
+-import { withCauseDetail } from "../utils/error-body.js";
++import { withCauseDetail, normalizeProviderError, formatProviderError } from "../utils/error-body.js";
+ import { AssistantMessageEventStream } from "../utils/event-stream.js";
+ import { shortHash } from "../utils/hash.js";
+ import { headersToRecord } from "../utils/headers.js";
+@@ -463,6 +463,9 @@ export const stream = (model, context, options) => {
+     const stream = new AssistantMessageEventStream();
+     const compat = getAnthropicCompat(model);
+     const normalizedContext = resolveTranscript(context, compat.supportsMidConvoSystemMessages);
++    if (options?.skipCacheWrite) {
++        options = { ...options, cacheReadPrefix: resolveTranscript({ ...context, messages: context.messages.slice(0, options.cacheReadPrefix ?? 0) }, compat.supportsMidConvoSystemMessages).messages.length };
++    }
+     const currentTools = getCurrentTools(normalizedContext.messages);
+     (async () => {
+         const output = {
+@@ -482,6 +485,7 @@ export const stream = (model, context, options) => {
+             stopReason: "pending",
+             timestamp: Date.now(),
+         };
++        let objectResponse;
+         try {
+             let client;
+             let isOAuth;
+@@ -519,7 +523,10 @@ export const stream = (model, context, options) => {
+                 ...(options?.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
+                 maxRetries: 0,
+             };
+-            const send = (body) => retryProviderRequest(() => client.beta.messages.create(body, requestOptions).asResponse(), {
++            const objectTransport = options?.objectTransports?.["anthropic-messages"];
++            const send = (body) => objectTransport
++                ? objectTransport(body, { signal: options?.signal, timeoutMs: options?.timeoutMs }).then(response => { objectResponse = response; return response; })
++                : retryProviderRequest(() => client.beta.messages.create(body, requestOptions).asResponse(), {
+                 maxRetries: options?.maxRetries,
+                 maxRetryDelayMs: options?.maxRetryDelayMs,
+                 signal: options?.signal,
+@@ -583,7 +590,7 @@ export const stream = (model, context, options) => {
+                 const open = openBlocks.get(anthropicIndex);
+                 return open === undefined ? undefined : { ...open, block: output.content[open.contentIndex] };
+             };
+-            for await (const event of iterateAnthropicEvents(response, options?.signal)) {
++            for await (const event of objectTransport ? response.events : iterateAnthropicEvents(response, options?.signal)) {
+                 await options?.onProviderStreamEvent?.(event, model);
+                 if (event.type === "message_start") {
+                     output.responseId = event.message.id;
+@@ -808,10 +815,13 @@ export const stream = (model, context, options) => {
+         }
+         catch (error) {
+             output.stopReason = options?.signal?.aborted ? "aborted" : "error";
+-            output.errorMessage = error instanceof Error ? withCauseDetail(error) : JSON.stringify(error);
++            output.errorMessage = options?.objectTransports?.["anthropic-messages"] ? formatProviderError(normalizeProviderError(error)) : error instanceof Error ? withCauseDetail(error) : JSON.stringify(error);
+             stream.push({ type: "error", reason: output.stopReason, error: output });
+             stream.end();
+         }
++        finally {
++            objectResponse?.cancel?.();
++        }
+     })();
+     return stream;
+ };
+@@ -1125,6 +1135,14 @@ function buildParams(model, context, isOAuthToken, options, flags) {
+     if (allowedFallbackModels && allowedFallbackModels.length > 0) {
+         params.fallbacks = allowedFallbackModels.map((fallback) => ({ model: fallback.model }));
+     }
++    if (options?.skipCacheWrite) {
++        const parent = buildParams(model, { ...context, messages: context.messages.slice(0, options.cacheReadPrefix ?? 0) }, isOAuthToken, { ...options, skipCacheWrite: false }, flags).params;
++        for (const message of params.messages) {
++            if (Array.isArray(message.content))
++                for (const block of message.content) delete block.cache_control;
++        }
++        params.messages.splice(0, parent.messages.length, ...parent.messages);
++    }
+     return { params, hasPreferredStrictTools, providerThinkingLevel: effortMessages ? activeEffort : undefined };
+ }
+ // Normalize tool call IDs to match Anthropic's required pattern and length
+diff --git a/dist/api/bedrock-converse-stream.js b/dist/api/bedrock-converse-stream.js
+index 127be2f..c96fec9 100644
+--- a/dist/api/bedrock-converse-stream.js
++++ b/dist/api/bedrock-converse-stream.js
+@@ -27,6 +27,9 @@ export const stream = (model, context, options = {}) => {
+     const stream = new AssistantMessageEventStream();
+     // Bedrock has no mid-conversation system messages; fold them into the leading prompt.
+     const normalizedContext = collapseSystemMessages(context);
++    if (options?.skipCacheWrite) {
++        options = { ...options, cacheReadPrefix: collapseSystemMessages({ ...context, messages: context.messages.slice(0, options.cacheReadPrefix ?? 0) }).messages.length };
++    }
+     (async () => {
+         const output = {
+             role: "assistant",
+@@ -160,7 +163,7 @@ export const stream = (model, context, options = {}) => {
+                 const tools = convertToolConfig(getCurrentTools(normalizedContext.messages), options.toolChoice, supportsStrictMode, disablePreferredStrictTools);
+                 let commandInput = {
+                     modelId: model.id,
+-                    messages: convertMessages(normalizedContext, model, cacheRetention, options.env),
++                    messages: convertMessages(normalizedContext, model, cacheRetention, options.env, options.skipCacheWrite ? options.cacheReadPrefix ?? 0 : undefined),
+                     system: buildSystemPrompt(initialSystemPrompt, model, cacheRetention, options.env),
+                     inferenceConfig: {
+                         ...(inferenceMaxTokens !== undefined && { maxTokens: inferenceMaxTokens }),
+@@ -793,7 +796,7 @@ function convertToolResultContent(content) {
+         result.push({ text: EMPTY_TEXT_PLACEHOLDER });
+     return result;
+ }
+-function convertMessages(context, model, cacheRetention, env) {
++function convertMessages(context, model, cacheRetention, env, cacheReadPrefix) {
+     const result = [];
+     const transformedMessages = transformMessages(withoutInitialSystemMessage(context.messages), model, normalizeToolCallId);
+     for (let i = 0; i < transformedMessages.length; i++) {
+@@ -952,6 +955,14 @@ function convertMessages(context, model, cacheRetention, env) {
+             });
+         }
+     }
++    if (cacheReadPrefix !== undefined) {
++        const parent = convertMessages({ ...context, messages: context.messages.slice(0, cacheReadPrefix) }, model, cacheRetention, env);
++        for (const [index, message] of result.entries()) {
++            message.content = message.content.filter(block => !block.cachePoint);
++            const point = parent[index]?.content.find(block => block.cachePoint);
++            if (point) message.content.push(point);
++        }
++    }
+     return result;
+ }
+ function convertToolConfig(tools, toolChoice, supportsStrictMode, disablePreferredStrictTools) {
+diff --git a/dist/api/google-generative-ai.js b/dist/api/google-generative-ai.js
+index 47af0d3..83d1673 100644
+--- a/dist/api/google-generative-ai.js
++++ b/dist/api/google-generative-ai.js
+@@ -32,6 +32,7 @@ export const stream = (model, context, options) => {
+             stopReason: "pending",
+             timestamp: Date.now(),
+         };
++        let objectResponse;
+         try {
+             const apiKey = options?.apiKey;
+             if (!apiKey) {
+@@ -43,7 +44,10 @@ export const stream = (model, context, options) => {
+             if (nextParams !== undefined) {
+                 params = nextParams;
+             }
+-            const googleStream = await retryGoogleRequest(() => client.models.generateContentStream(params), model, options);
++            const objectTransport = options?.objectTransports?.["google-generative-ai"];
++            objectResponse = objectTransport ? await objectTransport(params, { signal: options?.signal, timeoutMs: options?.timeoutMs }) : undefined;
++            const googleStream = objectResponse?.events ?? await retryGoogleRequest(() => client.models.generateContentStream(params), model, options);
++            if (objectResponse) await options?.onResponse?.({ status: objectResponse.status, headers: Object.fromEntries(objectResponse.headers) }, model);
+             stream.push({ type: "start", partial: output });
+             let currentBlock = null;
+             let receivedChunkCount = 0;
+@@ -230,6 +234,9 @@ export const stream = (model, context, options) => {
+             stream.push({ type: "error", reason: output.stopReason, error: output });
+             stream.end();
+         }
++        finally {
++            objectResponse?.cancel?.();
++        }
+     })();
+     return stream;
+ };
+diff --git a/dist/api/google-shared.d.ts b/dist/api/google-shared.d.ts
+index 58d29c4..c6a400a 100644
+--- a/dist/api/google-shared.d.ts
++++ b/dist/api/google-shared.d.ts
+@@ -9,7 +9,7 @@ type GoogleApiType = "google-generative-ai" | "google-vertex";
+  * Mirrors Google's ThinkingLevel enum values.
+  */
+ export type GoogleApiThinkingLevel = "THINKING_LEVEL_UNSPECIFIED" | "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" | "XHIGH";
+-export type ResolvedGoogleThinkingLevel = Exclude<ThinkingLevel, "max">;
++export type ResolvedGoogleThinkingLevel = Exclude<ThinkingLevel, "max" | "ultra">;
+ /** Resolve a supported pi level or model-specific Google mapping to a standard Google level. */
+ export declare function resolveGoogleThinkingLevel<T extends GoogleApiType>(model: Model<T>, level: ThinkingLevel): ResolvedGoogleThinkingLevel;
+ /**
+diff --git a/dist/api/openai-codex-responses.d.ts b/dist/api/openai-codex-responses.d.ts
+index 704476d..3f755ff 100644
+--- a/dist/api/openai-codex-responses.d.ts
++++ b/dist/api/openai-codex-responses.d.ts
+@@ -1,7 +1,7 @@
+ import type { ResponseCreateParamsStreaming } from "openai/resources/responses/responses.js";
+ import type { SimpleStreamOptions, StreamFunction, StreamOptions } from "../types.ts";
+ export interface OpenAICodexResponsesOptions extends StreamOptions {
+-    reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
++    reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+     reasoningSummary?: "auto" | "concise" | "detailed" | "off" | "on" | null;
+     serviceTier?: ResponseCreateParamsStreaming["service_tier"];
+     textVerbosity?: "low" | "medium" | "high";
+diff --git a/dist/api/openai-completions-reasoning.d.ts b/dist/api/openai-completions-reasoning.d.ts
+index 9dc5bce..a038032 100644
+--- a/dist/api/openai-completions-reasoning.d.ts
++++ b/dist/api/openai-completions-reasoning.d.ts
+@@ -36,6 +36,10 @@ export type CompletionsThinkingSignature = {
+ } | {
+     kind: "details";
+     details: OpenAIReasoningDetail[];
++} | {
++    kind: "encrypted";
++    encryptedContent: string;
++    details?: OpenAIReasoningDetail[];
+ } | {
+     kind: "opaque";
+     field?: OpenAICompletionsReasoningField;
+diff --git a/dist/api/openai-completions-reasoning.js b/dist/api/openai-completions-reasoning.js
+index 4311c71..b06c4c5 100644
+--- a/dist/api/openai-completions-reasoning.js
++++ b/dist/api/openai-completions-reasoning.js
+@@ -12,7 +12,7 @@ export function decodeThinkingSignature(signature) {
+         case "[":
+             return decodeDetailsSignature(signature);
+         case "{":
+-            return decodeOpaqueSignature(signature);
++            return decodeObjectSignature(signature);
+         default:
+             return undefined;
+     }
+@@ -24,6 +24,8 @@ export function encodeThinkingSignature(signature) {
+             return signature.field;
+         case "details":
+             return JSON.stringify(signature.details);
++        case "encrypted":
++            return JSON.stringify({ encrypted_content: signature.encryptedContent, reasoning_details: signature.details });
+         case "opaque":
+             return JSON.stringify({ field: signature.field, reasoning_opaque: signature.opaque });
+     }
+@@ -37,11 +39,14 @@ function decodeDetailsSignature(signature) {
+         ? { kind: "details", details: parsed }
+         : undefined;
+ }
+-function decodeOpaqueSignature(signature) {
++function decodeObjectSignature(signature) {
+     const parsed = parseJson(signature);
+     if (!isJsonObject(parsed))
+         return undefined;
+-    const { field, reasoning_opaque: opaque } = parsed;
++    const { encrypted_content: encryptedContent, reasoning_details: details, field, reasoning_opaque: opaque } = parsed;
++    if (typeof encryptedContent === "string" && encryptedContent.length > 0) {
++        return { kind: "encrypted", encryptedContent, details: Array.isArray(details) && details.length > 0 && details.every(isOpenAIReasoningDetail) ? details : undefined };
++    }
+     if (typeof opaque !== "string" || opaque.length === 0)
+         return undefined;
+     if (field === undefined)
+diff --git a/dist/api/openai-completions.js b/dist/api/openai-completions.js
+index 433aa30..5c667d5 100644
+--- a/dist/api/openai-completions.js
++++ b/dist/api/openai-completions.js
+@@ -78,6 +78,9 @@ function resolveCacheRetention(cacheRetention, env) {
+ export const stream = (model, context, options) => {
+     const stream = new AssistantMessageEventStream();
+     const normalizedContext = resolveTranscript(context, getCompat(model).supportsMidConvoSystemMessages);
++    if (options?.skipCacheWrite) {
++        options = { ...options, cacheReadPrefix: resolveTranscript({ ...context, messages: context.messages.slice(0, options.cacheReadPrefix ?? 0) }, getCompat(model).supportsMidConvoSystemMessages).messages.length };
++    }
+     (async () => {
+         const output = {
+             role: "assistant",
+@@ -103,9 +106,16 @@ export const stream = (model, context, options) => {
+         // Copilot sends one opaque value per reasoning segment; like its VS Code client, the latest one is
+         // replayed with the concatenated reasoning text.
+         let streamedReasoningOpaque;
++        let encryptedContent;
++        let reasoningReplayBlock;
+         // Without either, the block keeps the reasoning field name it was created with.
+         const applyStreamedReplayData = (block) => {
+-            if (streamedReasoningDetails !== undefined) {
++            if (!block || block !== reasoningReplayBlock)
++                return;
++            if (encryptedContent) {
++                block.thinkingSignature = encodeThinkingSignature({ kind: "encrypted", encryptedContent, details: streamedReasoningDetails });
++            }
++            else if (streamedReasoningDetails !== undefined) {
+                 block.thinkingSignature = encodeThinkingSignature({ kind: "details", details: streamedReasoningDetails });
+             }
+             else if (streamedReasoningOpaque !== undefined) {
+@@ -116,6 +126,7 @@ export const stream = (model, context, options) => {
+                 });
+             }
+         };
++        let objectResponse;
+         try {
+             const apiKey = getClientApiKey(model.provider, options?.apiKey, options?.headers);
+             const compat = getCompat(model);
+@@ -133,7 +144,10 @@ export const stream = (model, context, options) => {
+                 ...(options?.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
+                 maxRetries: 0,
+             };
+-            const { data: openaiStream, response } = await retryProviderRequest(() => client.chat.completions.create(params, requestOptions).withResponse(), {
++            const objectTransport = options?.objectTransports?.["openai-completions"];
++            const { data: openaiStream, response } = objectTransport
++                ? await objectTransport(params, { signal: options?.signal, timeoutMs: options?.timeoutMs }).then(response => { objectResponse = response; return { data: response.events, response }; })
++                : await retryProviderRequest(() => client.chat.completions.create(params, requestOptions).withResponse(), {
+                 maxRetries: options?.maxRetries,
+                 maxRetryDelayMs: options?.maxRetryDelayMs,
+                 signal: options?.signal,
+@@ -206,6 +220,12 @@ export const stream = (model, context, options) => {
+                     });
+                 }
+             };
++            const endThinkingBlock = () => {
++                if (thinkingBlock) {
++                    finishBlock(thinkingBlock);
++                    thinkingBlock = null;
++                }
++            };
+             const ensureTextBlock = () => {
+                 if (!textBlock) {
+                     textBlock = { type: "text", text: "" };
+@@ -226,6 +246,9 @@ export const stream = (model, context, options) => {
+                 }
+                 return thinkingBlock;
+             };
++            const retainReasoningReplayBlock = () => {
++                reasoningReplayBlock ??= thinkingBlock ?? blocks.find(block => block.type === "thinking") ?? ensureThinkingBlock("");
++            };
+             const ensureToolCallBlock = (toolCall) => {
+                 const streamIndex = typeof toolCall.index === "number" ? toolCall.index : undefined;
+                 const name = toolCall.function?.name ?? toolCall.custom?.name ?? "";
+@@ -351,15 +374,19 @@ export const stream = (model, context, options) => {
+                     }
+                     const reasoningOpaque = deltaFields.reasoning_opaque;
+                     if (typeof reasoningOpaque === "string" && reasoningOpaque.length > 0) {
+-                        ensureThinkingBlock("");
++                        retainReasoningReplayBlock();
+                         streamedReasoningOpaque = reasoningOpaque;
+                     }
++                    if (typeof deltaFields.encrypted_content === "string" && deltaFields.encrypted_content) {
++                        retainReasoningReplayBlock();
++                        encryptedContent = deltaFields.encrypted_content;
++                    }
+                     const reasoningDetails = choice.delta.reasoning_details;
+                     if (Array.isArray(reasoningDetails)) {
+                         for (const detail of reasoningDetails) {
+                             if (!isOpenAIReasoningDetail(detail))
+                                 continue;
+-                            ensureThinkingBlock("");
++                            retainReasoningReplayBlock();
+                             streamedReasoningDetails ??= [];
+                             appendOpenAIReasoningDetail(streamedReasoningDetails, detail);
+                         }
+@@ -367,6 +394,7 @@ export const stream = (model, context, options) => {
+                     if (choice.delta.content !== null &&
+                         choice.delta.content !== undefined &&
+                         choice.delta.content.length > 0) {
++                        endThinkingBlock();
+                         const block = ensureTextBlock();
+                         block.text += choice.delta.content;
+                         stream.push({
+@@ -378,6 +406,7 @@ export const stream = (model, context, options) => {
+                     }
+                     if (choice?.delta?.tool_calls) {
+                         for (const toolCall of choice.delta.tool_calls) {
++                            endThinkingBlock();
+                             const { block, state } = ensureToolCallBlock(toolCall);
+                             if (!block.id && toolCall.id) {
+                                 block.id = toolCall.id;
+@@ -408,8 +437,11 @@ export const stream = (model, context, options) => {
+                     }
+                 }
+             }
++            applyStreamedReplayData(reasoningReplayBlock);
+             for (const block of blocks) {
+-                finishBlock(block);
++                if (block.type !== "thinking" || block === thinkingBlock) {
++                    finishBlock(block);
++                }
+             }
+             if (options?.signal?.aborted) {
+                 throw new Error("Request was aborted");
+@@ -433,11 +465,7 @@ export const stream = (model, context, options) => {
+             stream.end();
+         }
+         catch (error) {
+-            for (const block of output.content) {
+-                if (block.type === "thinking") {
+-                    applyStreamedReplayData(block);
+-                }
+-            }
++            applyStreamedReplayData(reasoningReplayBlock);
+             output.stopReason = options?.signal?.aborted ? "aborted" : "error";
+             output.errorMessage = formatProviderError(normalizeProviderError(error));
+             // Some providers via OpenRouter give additional information in this field.
+@@ -451,6 +479,9 @@ export const stream = (model, context, options) => {
+             stream.push({ type: "error", reason: output.stopReason, error: output });
+             stream.end();
+         }
++        finally {
++            objectResponse?.cancel?.();
++        }
+     })();
+     return stream;
+ };
+@@ -553,6 +584,14 @@ function buildParams(model, context, options, compat = getCompat(model), cacheRe
+     }
+     if (cacheControl) {
+         applyAnthropicCacheControl(messages, params.tools, cacheControl);
++        if (options?.skipCacheWrite) {
++            const parent = buildParams(model, { ...context, messages: context.messages.slice(0, options.cacheReadPrefix ?? 0) }, { ...options, skipCacheWrite: false }, compat).messages;
++            for (const message of messages) {
++                if (Array.isArray(message.content))
++                    for (const block of message.content) delete block.cache_control;
++            }
++            messages.splice(0, parent.length, ...parent);
++        }
+     }
+     if (options?.toolChoice) {
+         params.tool_choice = options.toolChoice;
+@@ -915,9 +954,12 @@ export function convertMessages(model, context, compat, options) {
+             const thinkingBlocks = msg.content.filter(isThinkingContentBlock);
+             const toolCalls = msg.content.filter(isToolCallBlock);
+             const reasoningReplay = resolveReasoningReplay(thinkingBlocks, toolCalls);
++            const encryptedContent = reasoningReplay?.kind === "encrypted" ? reasoningReplay.encryptedContent : undefined;
++            if (encryptedContent)
++                assistantMsg.encrypted_content = encryptedContent;
+             const nonEmptyThinkingBlocks = thinkingBlocks.filter((block) => block.thinking.trim().length > 0);
+             if (nonEmptyThinkingBlocks.length > 0) {
+-                if (compat.requiresThinkingAsText) {
++                if (compat.requiresThinkingAsText && !encryptedContent) {
+                     // Convert thinking blocks to plain text (no tags to avoid model mimicking them)
+                     const thinkingText = nonEmptyThinkingBlocks
+                         .map((block) => sanitizeSurrogates(block.thinking))
+@@ -935,7 +977,7 @@ export function convertMessages(model, context, compat, options) {
+                     }
+                     // reasoning_details is the structured alternative to a raw reasoning field.
+                     if (reasoningReplay?.kind !== "details") {
+-                        let field = reasoningReplay?.field;
++                        let field = encryptedContent ? "reasoning_content" : reasoningReplay?.field;
+                         if (model.provider === "opencode-go" && field === "reasoning") {
+                             field = "reasoning_content";
+                         }
+@@ -976,7 +1018,7 @@ export function convertMessages(model, context, compat, options) {
+                     };
+                 });
+             }
+-            if (reasoningReplay?.kind === "details") {
++            if (reasoningReplay?.kind === "details" || (reasoningReplay?.kind === "encrypted" && reasoningReplay.details !== undefined)) {
+                 assistantMsg.reasoning_details = reasoningReplay.details;
+             }
+             else if (reasoningReplay?.kind === "opaque") {
+@@ -1073,6 +1115,9 @@ export function convertMessages(model, context, compat, options) {
+  */
+ function resolveReasoningReplay(thinkingBlocks, toolCalls) {
+     const signatures = thinkingBlocks.map((block) => decodeThinkingSignature(block.thinkingSignature));
++    const encrypted = signatures.find((signature) => signature?.kind === "encrypted");
++    if (encrypted)
++        return encrypted;
+     const details = signatures.find((signature) => signature?.kind === "details");
+     if (details)
+         return details;
+@@ -1314,4 +1359,4 @@ function getCompat(model) {
+         vllmPriority: model.compat.vllmPriority,
+     };
+ }
+-//# sourceMappingURL=openai-completions.js.map
+\ No newline at end of file
++//# sourceMappingURL=openai-completions.js.map
+diff --git a/dist/api/openai-responses.d.ts b/dist/api/openai-responses.d.ts
+index 41267bd..f29497b 100644
+--- a/dist/api/openai-responses.d.ts
++++ b/dist/api/openai-responses.d.ts
+@@ -1,7 +1,7 @@
+ import type { ResponseCreateParamsStreaming } from "openai/resources/responses/responses.js";
+ import type { SimpleStreamOptions, StreamFunction, StreamOptions } from "../types.ts";
+ export interface OpenAIResponsesOptions extends StreamOptions {
+-    reasoningEffort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
++    reasoningEffort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+     reasoningSummary?: "auto" | "detailed" | "concise" | null;
+     serviceTier?: ResponseCreateParamsStreaming["service_tier"];
+     toolChoice?: ResponseCreateParamsStreaming["tool_choice"];
+diff --git a/dist/api/openai-responses.js b/dist/api/openai-responses.js
+index 78abc6e..e522f2a 100644
+--- a/dist/api/openai-responses.js
++++ b/dist/api/openai-responses.js
+@@ -130,6 +130,7 @@ export const stream = (model, context, options) => {
+             stopReason: "pending",
+             timestamp: Date.now(),
+         };
++        let objectResponse;
+         try {
+             // Create OpenAI client
+             const apiKey = getClientApiKey(model.provider, options?.apiKey, options?.headers);
+@@ -147,7 +148,10 @@ export const stream = (model, context, options) => {
+                 ...(options?.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
+                 maxRetries: 0,
+             };
+-            const { data: openaiStream, response } = await retryProviderRequest(() => client.responses.create(params, requestOptions).withResponse(), {
++            const objectTransport = options?.objectTransports?.["openai-responses"];
++            const { data: openaiStream, response } = objectTransport
++                ? await objectTransport(params, { signal: options?.signal, timeoutMs: options?.timeoutMs }).then(response => { objectResponse = response; return { data: response.events, response }; })
++                : await retryProviderRequest(() => client.responses.create(params, requestOptions).withResponse(), {
+                 maxRetries: options?.maxRetries,
+                 maxRetryDelayMs: options?.maxRetryDelayMs,
+                 signal: options?.signal,
+@@ -190,6 +194,9 @@ export const stream = (model, context, options) => {
+             stream.push({ type: "error", reason: output.stopReason, error: output });
+             stream.end();
+         }
++        finally {
++            objectResponse?.cancel?.();
++        }
+     })();
+     return stream;
+ };
+diff --git a/dist/api/simple-options.js b/dist/api/simple-options.js
+index a119bf9..aadba47 100644
+--- a/dist/api/simple-options.js
++++ b/dist/api/simple-options.js
+@@ -31,15 +31,20 @@
+ export function buildBaseOptions(model, context, options, apiKey) {
+     const samplingParams = resolveSamplingParams(model, options?.reasoning ?? "off", options?.samplingParams);
++    const maxTokens = options?.maxTokens ?? (model.maxTokens > 0 ? model.maxTokens : undefined);
+     return {
+         temperature: options?.temperature,
+         samplingParams,
+-        maxTokens: clampMaxTokensToContext(model, context, options?.maxTokens ?? model.maxTokens),
++        maxTokens: maxTokens === undefined ? undefined : clampMaxTokensToContext(model, context, maxTokens),
+         signal: options?.signal,
+         telemetry: options?.telemetry,
+         apiKey: apiKey || options?.apiKey,
+         fetch: options?.fetch,
++        objectTransports: options?.objectTransports,
+         transport: options?.transport,
+         cacheRetention: options?.cacheRetention,
++        skipCacheWrite: options?.skipCacheWrite,
++        cacheReadPrefix: options?.cacheReadPrefix,
++        readOnlyFork: options?.readOnlyFork,
+         sessionId: options?.sessionId,
+         disableContinuation: options?.disableContinuation,
+         headers: options?.headers,
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 5d104ef..b0a0ff5 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -36,4 +36,5 @@ export * from "./utils/transcript.ts";
+ export { uuidv7 } from "./utils/uuid.ts";
+ export * from "./utils/validation.ts";
+ export { PI_AI_VERSION } from "./utils/version.ts";
++export { retainNestedToolCall } from "./nested-tool-records.js";
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
+diff --git a/dist/index.js b/dist/index.js
+index a45b616..ea4a06b 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -22,4 +22,5 @@ export * from "./utils/transcript.js";
+ export { uuidv7 } from "./utils/uuid.js";
+ export * from "./utils/validation.js";
+ export { PI_AI_VERSION } from "./utils/version.js";
++export { retainNestedToolCall } from "./nested-tool-records.js";
+ //# sourceMappingURL=index.js.map
+\ No newline at end of file
+diff --git a/dist/models.js b/dist/models.js
+index 4738726..7406e06 100644
+--- a/dist/models.js
++++ b/dist/models.js
+@@ -713,7 +713,7 @@ export function calculateCost(model, usage) {
+     usage.cost.totalFromProvider = false;
+     return usage.cost;
+ }
+-const EXTENDED_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
++const EXTENDED_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+ export function getSupportedThinkingLevels(model) {
+     if (!model.reasoning)
+         return ["off"];
+@@ -721,7 +721,7 @@ export function getSupportedThinkingLevels(model) {
+         const mapped = model.thinkingLevelMap?.[level];
+         if (mapped === null)
+             return false;
+-        if (level === "xhigh" || level === "max")
++        if (level === "xhigh" || level === "max" || level === "ultra")
+             return mapped !== undefined;
+         return true;
+     });
+diff --git a/dist/nested-tool-records.d.ts b/dist/nested-tool-records.d.ts
+new file mode 100644
+index 0000000..38224a5
+--- /dev/null
++++ b/dist/nested-tool-records.d.ts
+@@ -0,0 +1,2 @@
++import type { NestedToolCallRecord, NestedToolCalls } from "./types.js";
++export declare function retainNestedToolCall(previous: NestedToolCalls | undefined, call: NestedToolCallRecord): NestedToolCalls;
+diff --git a/dist/nested-tool-records.js b/dist/nested-tool-records.js
+new file mode 100644
+index 0000000..5392b2f
+--- /dev/null
++++ b/dist/nested-tool-records.js
+@@ -0,0 +1,25 @@
++const encoder = new TextEncoder();
++export function retainNestedToolCall(previous, call) {
++    const record = previous ?? { version: 1, calls: [], complete: true };
++    const index = record.calls.findIndex((item) => item.id === call.id);
++    if (index < 0 && record.calls.length >= 256) {
++        return { ...record, complete: false, omittedCalls: (record.omittedCalls ?? 0) + 1 };
++    }
++    const next = JSON.parse(JSON.stringify(call));
++    for (const [field, perCall, total] of [["arguments", 8192, 32768], ["result", 65536, 1048576]]) {
++        if (next[field] === undefined) continue;
++        delete next[field + "Bytes"];
++        delete next[field + "Omitted"];
++        const bytes = encoder.encode(JSON.stringify(next[field])).length;
++        const used = record.calls.reduce((sum, item, i) => sum + (i === index || item[field] === undefined ? 0 : encoder.encode(JSON.stringify(item[field])).length), 0);
++        if (bytes > perCall || used + bytes > total) {
++            delete next[field];
++            next[field + "Bytes"] = bytes;
++            next[field + "Omitted"] = "budget";
++        }
++    }
++    const calls = record.calls.slice();
++    if (index < 0) calls.push(next);
++    else calls[index] = next;
++    return { ...record, version: 1, calls, complete: !record.omittedCalls && calls.every((item) => item.status !== "unfinished" && item.arguments !== undefined && item.result !== undefined) };
++}
+diff --git a/dist/providers/model-schema.d.ts b/dist/providers/model-schema.d.ts
+index c40837f..d883946 100644
+--- a/dist/providers/model-schema.d.ts
++++ b/dist/providers/model-schema.d.ts
+@@ -1,11 +1,11 @@
+ import { type Static } from "@earendil-works/pi-schema";
+-export declare const THINKING_LEVELS: readonly ["minimal", "low", "medium", "high", "xhigh", "max"];
+-export declare const MODEL_THINKING_LEVELS: readonly ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
++export declare const THINKING_LEVELS: readonly ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
++export declare const MODEL_THINKING_LEVELS: readonly ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+ export declare const MODEL_INPUT_MODALITIES: readonly ["text", "image"];
+ export declare const CACHE_RETENTIONS: readonly ["none", "short", "long"];
+ export declare const MODEL_PROMPT_CACHE_RETENTIONS: readonly ["short", "long"];
+-export declare const ThinkingLevelSchema: import("@earendil-works/pi-schema").Schema<"high" | "low" | "max" | "medium" | "minimal" | "xhigh">;
+-export declare const ModelThinkingLevelSchema: import("@earendil-works/pi-schema").Schema<"high" | "low" | "max" | "medium" | "minimal" | "off" | "xhigh">;
++export declare const ThinkingLevelSchema: import("@earendil-works/pi-schema").Schema<"high" | "low" | "max" | "medium" | "minimal" | "xhigh" | "ultra">;
++export declare const ModelThinkingLevelSchema: import("@earendil-works/pi-schema").Schema<"high" | "low" | "max" | "medium" | "minimal" | "off" | "xhigh" | "ultra">;
+ export declare const ModelInputModalitySchema: import("@earendil-works/pi-schema").Schema<"image" | "text">;
+ export declare const CacheRetentionSchema: import("@earendil-works/pi-schema").Schema<"long" | "none" | "short">;
+ export declare const ThinkingLevelMapSchema: import("@earendil-works/pi-schema").Schema<{
+@@ -16,6 +16,7 @@ export declare const ThinkingLevelMapSchema: import("@earendil-works/pi-schema")
+     high?: string | null | undefined;
+     xhigh?: string | null | undefined;
+     max?: string | null | undefined;
++    ultra?: string | null | undefined;
+ }>;
+ export declare const ModelPromptCacheSchema: import("@earendil-works/pi-schema").Schema<{
+     short?: number | undefined;
+diff --git a/dist/providers/model-schema.js b/dist/providers/model-schema.js
+index f83eee5..4d9cb2a 100644
+--- a/dist/providers/model-schema.js
++++ b/dist/providers/model-schema.js
+@@ -1,6 +1,6 @@
+ import { arr, int, nul, num, oneOf, opt, str, union, } from "@earendil-works/pi-schema";
+ import { openObject as object } from "./schema-builders.js";
+-export const THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
++export const THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+ export const MODEL_THINKING_LEVELS = ["off", ...THINKING_LEVELS];
+ export const MODEL_INPUT_MODALITIES = ["text", "image"];
+ export const CACHE_RETENTIONS = ["none", "short", "long"];
+@@ -18,6 +18,7 @@ export const ThinkingLevelMapSchema = object({
+     high: opt(ThinkingLevelMapValueSchema),
+     xhigh: opt(ThinkingLevelMapValueSchema),
+     max: opt(ThinkingLevelMapValueSchema),
++    ultra: opt(ThinkingLevelMapValueSchema),
+ }, {
+     description: "Provider value sent for each thinking level. A string is sent to the provider; null hides the level. Levels left out use the provider's default value for off through high; xhigh and max are opt-in and only offered when mapped to a string.",
+ });
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index da7e14b..a0db8ae 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -106,7 +106,10 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
+      */
+     maxRetryDelayMs?: number;
+ }
++export type { ObjectTransport, ObjectTransportResponse, ObjectTransports } from "./utils/object-transport.js";
+ export interface StreamOptions extends ProviderRequestOptions<Model<Api>> {
++    /** Bypass HTTP codecs while preserving each native protocol. */
++    objectTransports?: import("./utils/object-transport.js").ObjectTransports;
+     /**
+      * Optional callback invoked after each HTTP response is received, including error responses and
+      * responses to retried attempts. Successful responses are reported before their body stream is consumed.
+@@ -139,6 +142,12 @@ export interface StreamOptions extends ProviderRequestOptions<Model<Api>> {
+      * Default: "short".
+      */
+     cacheRetention?: CacheRetention;
++    /** Preserve inherited cache breakpoints, without marking the appended fork suffix for caching. */
++    skipCacheWrite?: boolean;
++    /** Detached query: do not attribute its usage or request budget to a parent turn. */
++    readOnlyFork?: boolean;
++    /** Number of native messages in the parent request, excluding its response and the fork prompt. */
++    cacheReadPrefix?: number;
+     /**
+      * Optional session identifier for providers that support session-based caching.
+      * Providers can use this to enable prompt caching, request routing, or other
+@@ -370,7 +379,18 @@ export interface DeferredHandle {
+  * accept system messages mid-conversation send each one in place; other providers
+  * rebuild the leading system message from the replayed state.
+  */
++export interface ContextSource {
++    kind: string;
++    source?: string;
++    resources?: { id: string; name: string; source?: string; characters: number }[];
++}
++export interface SystemContextSources {
++    sections: Record<string, ContextSource>;
++    tools: Record<string, ContextSource>;
++}
+ export interface SystemMessage {
++    /** Display provenance only; never rendered into the provider prompt. */
++    contextSources?: SystemContextSources;
+     role: "system";
+     /** Instruction text. On the leading message this is the base prompt; later, additional instructions. */
+     content: string | TextContent[];
+@@ -426,6 +446,11 @@ export interface AssistantMessage {
+ }
+ /** A tool call that another tool made while it ran, for example from a codemode script. */
+ export interface NestedToolCallRecord {
++    parentToolCallId?: string;
++    result?: JsonValue;
++    resultBytes?: number;
++    argumentsOmitted?: "budget";
++    resultOmitted?: "budget";
+     id: string;
+     name: string;
+     /** Omitted when over the size limits; `argumentsBytes` then gives their size. */
+@@ -438,10 +463,12 @@ export interface NestedToolCallRecord {
+     /** Error text, truncated. */
+     error?: string;
+ }
+-/** Bounded record of the nested calls a tool made. Results are not recorded. */
++/** Bounded presentation evidence of the nested calls a tool made. */
+ export interface NestedToolCalls {
++    version?: 1;
++    omittedCalls?: number;
+     calls: NestedToolCallRecord[];
+-    /** False when calls were dropped, arguments omitted, or calls had not finished. */
++    /** False when calls or payloads were omitted, or calls had not finished. */
+     complete: boolean;
+ }
+ export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails> extends true ? {
+@@ -450,6 +477,8 @@ export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails>
+     toolName: string;
+     content: (TextContent | ImageContent)[];
+     details?: JsonRepresentation<TDetails>;
++    /** Structured tool output retained for session replay and tool consumers. */
++    structuredContent?: JsonValue;
+     /** Usage from the tool execution itself, if available. Not part of main LLM context accounting. */
+     usage?: Usage;
+     /** Calls this tool made to other tools. Kept for the session record; not sent to the model. */
+diff --git a/dist/utils/context-usage.d.ts b/dist/utils/context-usage.d.ts
+new file mode 100644
+index 0000000..c2422f3
+--- /dev/null
++++ b/dist/utils/context-usage.d.ts
+@@ -0,0 +1,10 @@
++import type { ContextSource, SystemMessage, Tool } from "../types.ts";
++export interface ContextPart {
++    id: string;
++    kind: string;
++    tokens: number;
++    state?: "loaded" | "deferred";
++    source?: string;
++    resources?: ContextSource["resources"];
++}
++export declare function measureSystemContext(system: SystemMessage | undefined, deferred?: readonly (Tool & { contextSource?: ContextSource })[], estimate?: (promptCharacters: number, toolCharacters: number) => number, separator?: string): ContextPart[];
+diff --git a/dist/utils/context-usage.js b/dist/utils/context-usage.js
+new file mode 100644
+index 0000000..a37f8e8
+--- /dev/null
++++ b/dist/utils/context-usage.js
+@@ -0,0 +1,35 @@
++import { contentText } from "./text.js";
++import { estimateSystemCharacters } from "./estimate.js";
++export function measureSystemContext(system, deferred = [], estimate = estimateSystemCharacters, separator = "\n\n") {
++    const parts = [];
++    let promptCharacters = 0;
++    let measured = 0;
++    const addText = (id, value, source) => {
++        if (!value) return;
++        promptCharacters += (promptCharacters ? separator.length : 0) + value.length;
++        const next = estimate(promptCharacters, 0);
++        parts.push({ id, kind: source?.kind ?? "system-prompt", tokens: next - measured,
++            resources: source?.resources ?? [{ id, name: id, characters: value.length, source: source?.source }] });
++        measured = next;
++    };
++    if (system) {
++        addText("prompt", contentText(system.content));
++        for (const [key, value] of Object.entries(system.sections ?? {}))
++            addText(key, value, system.contextSources?.sections[key]);
++    }
++    for (const [state, tools] of [["loaded", system?.toolsAdded ?? []], ["deferred", deferred]]) {
++        let tokens = state === "loaded" ? measured : 0;
++        let schemaCharacters = 0;
++        for (const tool of tools) {
++            const declaration = { name: tool.name, description: tool.description, parameters: tool.parameters,
++                ...(tool.constrainedSampling === undefined ? {} : { constrainedSampling: tool.constrainedSampling }) };
++            schemaCharacters += JSON.stringify(declaration).length + (schemaCharacters ? 1 : 2);
++            const next = estimate(state === "loaded" ? promptCharacters : 0, schemaCharacters);
++            const source = state === "loaded" ? system?.contextSources?.tools[tool.name] : tool.contextSource;
++            parts.push({ id: tool.name, kind: source?.kind ?? "system-tools", tokens: next - tokens,
++                state, source: source?.source });
++            tokens = next;
++        }
++    }
++    return parts;
++}
+diff --git a/dist/utils/estimate.d.ts b/dist/utils/estimate.d.ts
+index 6dcca6e..1992950 100644
+--- a/dist/utils/estimate.d.ts
++++ b/dist/utils/estimate.d.ts
+@@ -14,4 +14,5 @@ export declare function estimateTextTokens(text: string): number;
+ export declare function estimateTextAndImageContentTokens(content: string | Array<TextContent | ImageContent>): number;
+ export declare function estimateMessageTokens(message: Message): number;
+ export declare function estimateContextTokens(context: TranscriptContext | readonly Message[]): ContextUsageEstimate;
++export declare function estimateSystemCharacters(promptCharacters: number, toolCharacters: number): number;
+ //# sourceMappingURL=estimate.d.ts.map
+\ No newline at end of file
+diff --git a/dist/utils/estimate.js b/dist/utils/estimate.js
+index 45be26d..cfaf2b0 100644
+--- a/dist/utils/estimate.js
++++ b/dist/utils/estimate.js
+@@ -20,6 +20,9 @@ function estimateTextAndImageContentChars(content) {
+         chars += block.type === "text" ? block.text.length : ESTIMATED_IMAGE_CHARS;
+     return chars;
+ }
++export function estimateSystemCharacters(promptCharacters, toolCharacters) {
++    return Math.ceil(promptCharacters / CHARS_PER_TOKEN) + Math.ceil(toolCharacters / CHARS_PER_TOKEN);
++}
+ export function estimateTextTokens(text) {
+     return Math.ceil(text.length / CHARS_PER_TOKEN);
+ }
+@@ -29,8 +32,7 @@ export function estimateTextAndImageContentTokens(content) {
+ export function estimateMessageTokens(message) {
+     let chars = 0;
+     if (message.role === "system") {
+-        return (estimateTextTokens(getSystemMessageText(message)) +
+-            estimateToolsTokens(message.toolsAdded) +
++        return (estimateSystemCharacters(getSystemMessageText(message).length, message.toolsAdded?.length ? safeJsonStringify(message.toolsAdded).length : 0) +
+             estimateToolsTokens(message.toolsRemoved));
+     }
+     if (message.role === "user")
+diff --git a/dist/utils/object-transport.d.ts b/dist/utils/object-transport.d.ts
+new file mode 100644
+index 0000000..9f3ea43
+--- /dev/null
++++ b/dist/utils/object-transport.d.ts
+@@ -0,0 +1,18 @@
++import type { MessageCreateParamsStreaming, RawMessageStreamEvent } from "@anthropic-ai/sdk/resources/messages/messages.js";
++import type { GenerateContentParameters, GenerateContentResponse } from "@google/genai";
++import type { ChatCompletionChunk, ChatCompletionCreateParamsStreaming } from "openai/resources/chat/completions.js";
++import type { ResponseCreateParamsStreaming, ResponseStreamEvent } from "openai/resources/responses/responses.js";
++export interface ObjectTransportResponse<TEvent> {
++    status: number;
++    headers: Headers;
++    cancel?(): void;
++    events: AsyncIterable<TEvent>;
++}
++export type ObjectTransport<TRequest, TEvent> = (request: TRequest, options: { signal?: AbortSignal; timeoutMs?: number }) => Promise<ObjectTransportResponse<TEvent>>;
++/** Optional protocol-object transports; native request construction and event handling remain unchanged. */
++export interface ObjectTransports {
++    "anthropic-messages"?: ObjectTransport<MessageCreateParamsStreaming, RawMessageStreamEvent>;
++    "openai-completions"?: ObjectTransport<ChatCompletionCreateParamsStreaming, ChatCompletionChunk>;
++    "openai-responses"?: ObjectTransport<ResponseCreateParamsStreaming, ResponseStreamEvent>;
++    "google-generative-ai"?: ObjectTransport<GenerateContentParameters, GenerateContentResponse>;
++}
+diff --git a/dist/utils/query-fork.d.ts b/dist/utils/query-fork.d.ts
+new file mode 100644
+index 0000000..9b0cb9b
+--- /dev/null
++++ b/dist/utils/query-fork.d.ts
+@@ -0,0 +1,8 @@
++import type { Api, AssistantMessage, Message, Model, SimpleStreamOptions, AssistantMessageEventStream, Context } from '../types.js';
++export interface QueryFork {
++    readonly model: Model<Api>;
++    readonly messages: readonly Message[];
++    query(prompt: string, signal: AbortSignal): Promise<{ calledTool: boolean; message: AssistantMessage | undefined }>;
++}
++export declare function createQueryFork(model: Model<Api>, messages: readonly Message[], stream: (model: Model<Api>, context: Context, options: SimpleStreamOptions) => AssistantMessageEventStream, options?: SimpleStreamOptions): QueryFork;
++export declare function canSuggestPrompt(messages: readonly Message[]): boolean;
+diff --git a/dist/utils/query-fork.js b/dist/utils/query-fork.js
+new file mode 100644
+index 0000000..e0610ab
+--- /dev/null
++++ b/dist/utils/query-fork.js
+@@ -0,0 +1,40 @@
++/** A detached single-response query. It owns no session, transcript, tools or durable tasks. */
++export function createQueryFork(model, messages, stream, options = {}) {
++    const snapshot = structuredClone(messages);
++    const parentRequestEnd = snapshot.findLastIndex(message => message.role === 'assistant');
++    return {
++        model,
++        messages: snapshot,
++        async query(prompt, signal) {
++            signal.throwIfAborted();
++            const controller = new AbortController();
++            const requestSignal = AbortSignal.any([signal, controller.signal]);
++            const context = { messages: [...structuredClone(snapshot), { role: 'user', content: prompt, timestamp: Date.now() }] };
++            const response = stream(model, context, {
++                ...options,
++                signal: requestSignal,
++                disableContinuation: true,
++                readOnlyFork: true,
++                skipCacheWrite: true,
++                cacheReadPrefix: Math.max(0, parentRequestEnd),
++            });
++            for await (const event of response) {
++                if (event.type === 'toolcall_start' || ('partial' in event && event.partial.content.some(part => part.type === 'toolCall'))) {
++                    controller.abort();
++                    return { calledTool: true, message: undefined };
++                }
++            }
++            const message = await response.result();
++            return { calledTool: message.content.some(part => part.type === 'toolCall'), message };
++        },
++    };
++}
++/** Claude's documented early-conversation and cold-cache gates, without private feature flags. */
++export function canSuggestPrompt(messages) {
++    const responses = messages.filter(message => message.role === 'assistant');
++    if (responses.length < 2) return false;
++    const last = responses.at(-1);
++    if (last.stopReason !== 'stop') return false;
++    const tokens = last.usage.input + last.usage.output;
++    return tokens <= 10000 && tokens + last.usage.cacheWrite <= 10000;
++}
+diff --git a/dist/utils/transcript.js b/dist/utils/transcript.js
+index ac638f4..b4d16a8 100644
+--- a/dist/utils/transcript.js
++++ b/dist/utils/transcript.js
+@@ -58,11 +58,16 @@ export function getCurrentTools(messages) {
+ export function getCurrentSystemMessage(messages) {
+     const content = [];
+     const sections = new Map();
++    let contextSources;
+     let timestamp;
+     for (const message of messages) {
+         if (!isSystemMessage(message))
+             continue;
+         timestamp ??= message.timestamp;
++        if (message.contextSources) contextSources = structuredClone(message.contextSources);
++        else if (contextSources) {
++            for (const name of Object.keys(message.sections ?? {})) delete contextSources.sections[name];
++        }
+         const text = contentText(message.content);
+         if (text.length > 0)
+             content.push(text);
+@@ -79,6 +84,7 @@ export function getCurrentSystemMessage(messages) {
+     return {
+         role: "system",
+         content: content.join("\n\n"),
++        ...(contextSources ? { contextSources } : {}),
+         ...(sections.size > 0 ? { sections: Object.fromEntries(sections) } : {}),
+         ...(tools.length > 0 ? { toolsAdded: tools } : {}),
+         timestamp: timestamp ?? 0,

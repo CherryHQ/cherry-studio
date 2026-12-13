@@ -132,11 +132,12 @@ export function MarketplaceGrid<T extends { id: string }>({
         ))}
       </div>
     )
+  // Negative margins with matching padding leave focus halos 3px of room inside the clip.
   return (
     <ScrollArea
       viewportProps={{ ref: setElement }}
-      className="min-h-0 flex-1"
-      contentProps={{ className: 'pr-5 pb-4' }}
+      className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
+      contentProps={{ className: 'pt-[3px] pr-5 pb-4 pl-[3px]' }}
       data-testid="marketplace-virtual-grid">
       <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
         {rows.getVirtualItems().map((row) => (

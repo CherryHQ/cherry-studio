@@ -71,14 +71,13 @@ const handlers = {
 
 describe('PaintingComposer painting switch', () => {
   beforeEach(() => {
-    window.api = {
-      ...window.api,
-      file: {
-        ...window.api.file,
-        getPhysicalPath: vi.fn(async ({ id }: { id: string }) => `/p/${id}.png` as AbsoluteFilePath),
-        createInternalEntry: vi.fn(async ({ path }: { path: AbsoluteFilePath }) => makeEntry(path))
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'file.get_physical_path') return { ok: true, data: `/p/${(input as { id: string }).id}.png` }
+      if (route === 'file.create_internal_entry') {
+        return { ok: true, data: makeEntry((input as { path: AbsoluteFilePath }).path) }
       }
-    } as typeof window.api
+      return undefined
+    })
   })
 
   // The provider key lives on ComposerToolRuntimeProvider (which owns `files`), so a

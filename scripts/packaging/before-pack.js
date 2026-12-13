@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto')
 const { Arch } = require('electron-builder')
 const { rebuild } = require('@electron/rebuild')
 const { execSync } = require('child_process')
@@ -48,6 +49,15 @@ const packages = [
   '@napi-rs/canvas-darwin-arm64',
   '@napi-rs/canvas-win32-x64-msvc',
   '@napi-rs/canvas-win32-arm64-msvc',
+  '@node-datachannel/android-arm64',
+  '@node-datachannel/darwin-arm64',
+  '@node-datachannel/darwin-x64',
+  '@node-datachannel/linux-arm64-gnu',
+  '@node-datachannel/linux-arm64-musl',
+  '@node-datachannel/linux-x64-gnu',
+  '@node-datachannel/linux-x64-musl',
+  '@node-datachannel/win32-arm64-msvc',
+  '@node-datachannel/win32-x64-msvc',
   '@node-rs/xxhash-darwin-arm64',
   '@node-rs/xxhash-darwin-x64',
   '@node-rs/xxhash-linux-arm64-gnu',
@@ -126,6 +136,27 @@ async function prepareNativeModulesForElectron(
   }
 
   const moduleRoot = path.dirname(require.resolve('better-sqlite3/package.json', { paths: [projectRoot] }))
+  const targetPrebuild = path.join(moduleRoot, `prebuilds/${platform}-${arch}.node`)
+  const nativeCacheDir = process.env.CHERRY_ELECTRON_NATIVE_CACHE?.trim()
+  let cachedBinary = null
+  if (nativeCacheDir) {
+    const hash = createHash('sha256').update(`${platform}\0${arch}\0${electronVersion}`)
+    for (const relPath of ['package.json', 'binding.gyp']) {
+      const candidate = path.join(moduleRoot, relPath)
+      if (fs.existsSync(candidate)) {
+        hash.update('\0').update(fs.readFileSync(candidate))
+      }
+    }
+    const cacheKey = hash.digest('hex').slice(0, 12)
+    cachedBinary = path.join(nativeCacheDir, `better-sqlite3-${platform}-${arch}-e${electronVersion}-${cacheKey}.node`)
+    if (fs.existsSync(cachedBinary) && fs.statSync(cachedBinary).size > 0) {
+      fs.mkdirSync(path.dirname(targetPrebuild), { recursive: true })
+      fs.copyFileSync(cachedBinary, targetPrebuild)
+      process.stdout.write(`Restored cached Electron better-sqlite3 for ${platform}-${arch} (${cacheKey})\n`)
+      return
+    }
+  }
+
   const sourceBinding = path.join(moduleRoot, 'build/Release/better_sqlite3.node')
   fs.rmSync(sourceBinding, { force: true })
   const forceBuild = process.env.npm_package_config_node_gyp_force_build
@@ -142,7 +173,13 @@ async function prepareNativeModulesForElectron(
       buildFromSource: true
     })
     // The v13 loader prefers this file over build/Release, even after a source rebuild.
-    fs.copyFileSync(sourceBinding, path.join(moduleRoot, `prebuilds/${platform}-${arch}.node`))
+    fs.copyFileSync(sourceBinding, targetPrebuild)
+    if (cachedBinary) {
+      fs.mkdirSync(nativeCacheDir, { recursive: true })
+      const tempCachePath = `${cachedBinary}.tmp.${process.pid}`
+      fs.copyFileSync(targetPrebuild, tempCachePath)
+      fs.renameSync(tempCachePath, cachedBinary)
+    }
   } finally {
     if (forceBuild === undefined) delete process.env.npm_package_config_node_gyp_force_build
     else process.env.npm_package_config_node_gyp_force_build = forceBuild
@@ -205,12 +242,28 @@ function prepareSystemSpeechHelper(
 }
 exports.prepareSystemSpeechHelper = prepareSystemSpeechHelper
 
+const CURSOR_SDK_NATIVE_PACKAGES = [
+  '@cursor/sdk-darwin-arm64',
+  '@cursor/sdk-darwin-x64',
+  '@cursor/sdk-linux-arm64',
+  '@cursor/sdk-linux-x64',
+  '@cursor/sdk-win32-x64'
+]
+
 const getNativeModuleFilters = (platform, arch) => {
   const keptPackages = keepPackages(platform, arch)
+  const keptCursorSdkPackage =
+    platform === 'win32' && arch === 'arm64' ? '@cursor/sdk-win32-x64' : `@cursor/sdk-${platform}-${arch}`
   return [
     ...packages.filter((name) => !keptPackages.includes(name)).map((name) => `!**/node_modules/${name}/**`),
+    ...CURSOR_SDK_NATIVE_PACKAGES.filter((name) => name !== keptCursorSdkPackage).map(
+      (name) => `!**/node_modules/${name}/**`
+    ),
     `!**/node_modules/better-sqlite3/prebuilds/!(${platform}-${arch}.node)`,
-    `!**/node_modules/selection-hook/prebuilds/!(${platform}-${arch})/**`
+    `!**/node_modules/selection-hook/prebuilds/!(${platform}-${arch})/**`,
+    `!**/node_modules/node-pty/prebuilds/!(${platform}-${arch})/**`,
+    `!**/node_modules/@earendil-works/pi-tui/native/!(${platform})/**`,
+    `!**/node_modules/@earendil-works/pi-tui/native/${platform}/prebuilds/!(${platform}-${arch})/**`
   ]
 }
 exports.getNativeModuleFilters = getNativeModuleFilters

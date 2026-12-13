@@ -15,51 +15,35 @@ vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab }))
 vi.mock('@renderer/services/cherryCloudSubscription', () => ({ startCherryCloudSubscription }))
 
 const request = vi.mocked(window.api.ipcApi.request)
-const tracked = () =>
-  request.mock.calls
-    .filter(([route]) => route === 'cherry_cloud.analytics.track')
-    .map(([, event]) => (event && typeof event === 'object' && 'payload' in event ? event.payload : undefined))
-
 beforeEach(() => vi.clearAllMocks())
 
 describe('CherryCloudQuotaNotice', () => {
-  it('reports the exhausted free quota and a subscription started from the notice', async () => {
+  it('explains the daily free limit and starts a subscription from it', async () => {
     render(
       <CherryCloudQuotaNotice exhaustion={{ reason: 'quota_exhausted', isFreeModel: true, isSubscribed: false }} />
     )
 
-    expect(tracked()).toContainEqual({
-      event: 'subscription_quota_exhausted_view',
-      modelType: 'free',
-      subscribed: false
-    })
+    expect(screen.getByText('这是免费模型，每天有使用次数限制，请明天再试或切换订阅模型')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '去订阅' }))
 
-    expect(tracked()).toContainEqual({ event: 'subscription_quota_action', action: 'subscribe', modelType: 'free' })
-    expect(startCherryCloudSubscription).toHaveBeenCalledWith('quota_notice')
+    expect(startCherryCloudSubscription).toHaveBeenCalledOnce()
   })
 
-  it('reports viewing usage and switching models from a paid quota notice', async () => {
+  it('opens usage settings and switches models from a paid quota notice', async () => {
     render(
       <CherryCloudQuotaNotice exhaustion={{ reason: 'quota_exhausted', isFreeModel: false, isSubscribed: true }} />
     )
 
+    expect(screen.getByText('套餐额度已用完，待重置')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '查看用量' }))
     await userEvent.click(screen.getByRole('button', { name: '切换模型' }))
 
-    expect(tracked()).toEqual(
-      expect.arrayContaining([
-        { event: 'subscription_quota_exhausted_view', modelType: 'paid', subscribed: true },
-        { event: 'subscription_quota_action', action: 'view_usage', modelType: 'paid' },
-        { event: 'subscription_quota_action', action: 'switch_model', modelType: 'paid' }
-      ])
-    )
     expect(openSettingsTab).toHaveBeenCalledWith('/settings/profile')
     expect(execute).toHaveBeenCalledWith('chat.model.select')
     expect(startCherryCloudSubscription).not.toHaveBeenCalled()
   })
 
-  it('asks a signed-out user to sign in, without reporting a quota notice', async () => {
+  it('asks a signed-out user to sign in', async () => {
     render(
       <CherryCloudQuotaNotice exhaustion={{ reason: 'sign_in_required', isFreeModel: false, isSubscribed: false }} />
     )
@@ -68,7 +52,6 @@ describe('CherryCloudQuotaNotice', () => {
     await userEvent.click(screen.getByRole('button', { name: '登录' }))
 
     expect(request).toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
-    expect(tracked()).toEqual([])
     expect(startCherryCloudSubscription).not.toHaveBeenCalled()
   })
 
@@ -100,7 +83,6 @@ describe('CherryCloudQuotaNotice', () => {
     await userEvent.click(screen.getByRole('button', { name: 'AMD 授权' }))
 
     expect(request).toHaveBeenCalledWith('cherry_cloud.amd_entry.open', { modelId: 'amd/qwen' })
-    expect(tracked()).toContainEqual(expect.objectContaining({ event: 'amd_entry_clicked', modelId: 'amd/qwen' }))
     expect(startCherryCloudSubscription).not.toHaveBeenCalled()
   })
 
@@ -116,9 +98,6 @@ describe('CherryCloudQuotaNotice', () => {
       expect(screen.queryByRole('button', { name: '去订阅' }) !== null).toBe(offers)
       await userEvent.click(screen.getByRole('button', { name: '切换模型' }))
       expect(execute).toHaveBeenCalledWith('chat.model.select')
-      expect(tracked()).not.toContainEqual(
-        expect.objectContaining({ event: expect.stringMatching(/^subscription_quota/) })
-      )
     }
   )
 })
@@ -129,7 +108,6 @@ it('offers no purchase or login while quota subscription facts are unknown', () 
   )
   expect(screen.queryByRole('button', { name: '去订阅' })).toBeNull()
   expect(screen.queryByRole('button', { name: '登录' })).toBeNull()
-  expect(tracked()).not.toContainEqual(expect.objectContaining({ event: 'subscription_quota_exhausted_view' }))
 })
 
 it.each(['loading', 'error', 'stale'] as const)('keeps %s session/plan facts neutral', (state) => {

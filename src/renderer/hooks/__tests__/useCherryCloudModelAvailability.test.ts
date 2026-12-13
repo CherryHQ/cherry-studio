@@ -139,6 +139,7 @@ describe('useCherryCloudModelAvailability', () => {
     const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
 
     expect(result.current.isAvailabilityReady).toBe(false)
+    expect(result.current.isAvailabilityLoading).toBe(true)
     expect(result.current.availabilityError).toBeUndefined()
   })
 
@@ -147,6 +148,7 @@ describe('useCherryCloudModelAvailability', () => {
     const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
 
     await waitFor(() => expect(result.current.isAvailabilityReady).toBe(true))
+    expect(result.current.isAvailabilityLoading).toBe(false)
     expect(result.current.availabilityError).toBeUndefined()
   })
 
@@ -157,6 +159,7 @@ describe('useCherryCloudModelAvailability', () => {
 
     await waitFor(() => expect(result.current.availabilityError).toEqual(failure))
     expect(result.current.isAvailabilityReady).toBe(false)
+    expect(result.current.isAvailabilityLoading).toBe(false)
     expect(result.current.isModelHidden(cloud('deepseek-go'), true)).toBe(true)
   })
 
@@ -167,6 +170,17 @@ describe('useCherryCloudModelAvailability', () => {
     expect(result.current.isModelHidden(cloud('deepseek-go'), true)).toBe(true)
     expect(result.current.isModelHidden(cloud('deepseek-go'), false)).toBe(true)
     expect(result.current.isModelHidden(regular, false)).toBe(false)
+  })
+
+  it('allows gateway models from the entitlement list regardless of feature and excludes old local records', async () => {
+    const entitled = cloud('entitled')
+    const delisted = cloud('delisted')
+    mocks.ipcRequest.mockResolvedValue(snapshot({ entitledModelIds: [entitled.id] }))
+    const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
+
+    await waitFor(() => expect(result.current.isModelEntitled(entitled)).toBe(true))
+    expect(result.current.isModelEntitled(delisted)).toBe(false)
+    expect(result.current.isModelEntitled(regular)).toBe(true)
   })
 
   it('shows a Work-only model only in Agent pickers and a shared model everywhere', async () => {
