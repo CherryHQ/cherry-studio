@@ -230,7 +230,6 @@ export async function mcpConversation(app: RegressionApp, page: Page, testInfo: 
         .filter({ hasText: `${name} : fetch` })
         .last()
       await expect(toolCard).toBeVisible()
-      await toolCard.click()
       if (index === 0) {
         await expect(messageView).toContainText('Example Domain')
       } else {

@@ -390,7 +390,7 @@ export async function agentKnowledgeManage(app: RegressionApp, page: Page, testI
       createdBaseId!
     )
     expect(initialItemsRes.status).toBe(200)
-    expect(initialItemsRes.data).toEqual([])
+    expect(initialItemsRes.data).toMatchObject({ items: [], total: 0 })
 
     await selectSidebarApp(page, 'Knowledge')
     await expect(page.getByText(kbName, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
@@ -420,8 +420,9 @@ export async function agentKnowledgeManage(app: RegressionApp, page: Page, testI
               }),
             createdBaseId!
           )
-          if (res.status !== 200 || !Array.isArray(res.data)) return { count: 0, done: false }
-          const items = res.data.map((raw) => KnowledgeItemSchema.parse(raw))
+          const rawItems = (res.data as { items?: unknown[] } | null)?.items
+          if (res.status !== 200 || !Array.isArray(rawItems)) return { count: 0, done: false }
+          const items = rawItems.map((raw) => KnowledgeItemSchema.parse(raw))
           return {
             count: items.length,
             done: items.length === 3 && items.every((item) => item.type === 'file' && item.status === 'completed')
@@ -494,7 +495,7 @@ export async function agentKnowledgeManage(app: RegressionApp, page: Page, testI
       createdBaseId!
     )
     expect(afterRestartItems.status).toBe(200)
-    const persistedItems = (Array.isArray(afterRestartItems.data) ? afterRestartItems.data : []).map((raw) =>
+    const persistedItems = ((afterRestartItems.data as { items?: unknown[] } | null)?.items ?? []).map((raw) =>
       KnowledgeItemSchema.parse(raw)
     )
     expect(persistedItems).toHaveLength(3)

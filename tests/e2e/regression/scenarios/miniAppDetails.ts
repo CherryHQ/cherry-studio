@@ -78,8 +78,20 @@ export async function miniAppDetails(page: Page, testInfo: TestInfo): Promise<vo
   const openGuest = async () => {
     await openLaunchpadApp(page, 'Mini Apps')
     await page.getByRole('main').getByRole('button', { name, exact: true }).click()
-    await expect(page.locator(`webview[src^="cherry-miniapp://${appId}/"]`)).toBeAttached()
-    await expect.poll(() => guest('typeof window.cherry').catch(() => 'not-ready')).toBe('object')
+    const view = page.locator(`webview[src^="cherry-miniapp://${appId}/"]`)
+    await expect(view).toBeAttached()
+    await view.evaluate(async (element) => {
+      const webview = element as unknown as {
+        isLoading?: () => boolean
+        addEventListener: (type: string, listener: () => void, options?: { once?: boolean }) => void
+      }
+      if (webview.isLoading?.()) {
+        await new Promise<void>((resolve) => webview.addEventListener('dom-ready', () => resolve(), { once: true }))
+      }
+    })
+    await expect
+      .poll(() => guest('typeof window.cherry').catch((error) => `not-ready: ${String(error)}`), { timeout: 60_000 })
+      .toBe('object')
   }
   const guest = (script: string) =>
     page.evaluate(
