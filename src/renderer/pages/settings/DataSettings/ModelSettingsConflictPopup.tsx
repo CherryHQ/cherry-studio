@@ -45,7 +45,9 @@ const PopupContainer: React.FC<ConflictPopupProps> = ({ conflicts, open, resolve
               <div className="min-w-0">
                 <div className="truncate text-sm">{conflict.label}</div>
                 <div className="text-muted-foreground text-xs">
-                  {t(`settings.data.model_settings.conflict_${conflict.kind}`)}
+                  {conflict.kind === 'model'
+                    ? t('settings.data.model_settings.conflict_model')
+                    : t('settings.data.model_settings.conflict_provider')}
                 </div>
               </div>
               <div className="flex shrink-0 gap-1">
@@ -58,7 +60,9 @@ const PopupContainer: React.FC<ConflictPopupProps> = ({ conflicts, open, resolve
                       variant={selected ? 'secondary' : 'ghost'}
                       aria-pressed={selected}
                       onClick={() => setDecisions((prev) => ({ ...prev, [conflict.key]: decision }))}>
-                      {t(`settings.data.model_settings.${decision}`)}
+                      {decision === 'replace'
+                        ? t('settings.data.model_settings.replace')
+                        : t('settings.data.model_settings.skip')}
                     </Button>
                   )
                 })}

@@ -336,10 +336,15 @@ const BasicDataSettings: React.FC = () => {
             <ul className="max-h-80 list-disc space-y-2 overflow-y-auto break-all pl-5">
               {importDetails.map((failure, index) => (
                 <li key={`${failure.kind}:${failure.id}:${index}`}>
-                  {t(`settings.data.model_settings.conflict_${failure.kind}`)}: {failure.id},{' '}
-                  {failure.reason === 'provider_not_imported' || failure.reason === 'adapter_family_dropped'
-                    ? t(`settings.data.model_settings.${failure.reason}`)
-                    : failure.reason}
+                  {failure.kind === 'model'
+                    ? t('settings.data.model_settings.conflict_model')
+                    : t('settings.data.model_settings.conflict_provider')}
+                  : {failure.id},{' '}
+                  {failure.reason === 'provider_not_imported'
+                    ? t('settings.data.model_settings.provider_not_imported')
+                    : failure.reason === 'adapter_family_dropped'
+                      ? t('settings.data.model_settings.adapter_family_dropped')
+                      : failure.reason}
                 </li>
               ))}
             </ul>

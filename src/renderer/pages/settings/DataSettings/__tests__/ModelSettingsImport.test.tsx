@@ -16,7 +16,7 @@ vi.mock('@cherrystudio/ui', () => {
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   return {
     Button: ({ children, onClick, disabled }: ComponentProps<'button'>) => (
-      <button onClick={onClick} disabled={disabled}>
+      <button type="button" onClick={onClick} disabled={disabled}>
         {children}
       </button>
     ),
