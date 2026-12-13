@@ -300,8 +300,7 @@ describe('Agent create and configure tools', () => {
     it.each([
       ['skill', { skillIds: ['missing-skill'] }, 'Unknown skill ID: missing-skill'],
       ['knowledge base', { knowledgeBaseIds: ['missing-kb'] }, 'Unknown knowledge base ID: missing-kb'],
-      ['MCP server', { mcpServerIds: ['missing-mcp'] }, 'Unknown MCP server ID: missing-mcp'],
-      ['built-in skill', { skillIds: [BUILTIN_SKILL] }, `Unknown skill ID: ${BUILTIN_SKILL}`]
+      ['MCP server', { mcpServerIds: ['missing-mcp'] }, 'Unknown MCP server ID: missing-mcp']
     ])('rejects an uninstalled %s ID without creating an Agent', async (_kind, fields, message) => {
       const result = await callBuiltinTool(assistantServer, 'create_agent', {
         name: 'Reviewer',
@@ -312,6 +311,36 @@ describe('Agent create and configure tools', () => {
       expect(result.isError).toBe(true)
       expect(toolText(result)).toContain(message)
       expect(liveAgents()).toEqual([])
+    })
+
+    it('accepts a built-in skill ID when creating an Agent', async () => {
+      const result = await callBuiltinTool(assistantServer, 'create_agent', {
+        name: 'Reviewer',
+        instructions: 'Review.',
+        skillIds: [BUILTIN_SKILL, USER_SKILL]
+      })
+
+      expect(result.isError, toolText(result)).not.toBe(true)
+      const { agentId } = result.structuredContent as { agentId: string }
+      expect(skillEnabledFor(agentId, BUILTIN_SKILL)).toBe(true)
+      expect(skillEnabledFor(agentId, USER_SKILL)).toBe(true)
+    })
+
+    it('previews an update carrying skillIds instead of collapsing to an unusable preview', () => {
+      seedAgent('target')
+
+      expect(
+        previewAgentConfigChange(
+          pendingApproval('mcp__assistant__update_agent', { agentId: 'target', skillIds: [USER_SKILL] })
+        )
+      ).toMatchObject({ ok: true })
+      // Builtin skills are enabled by default, so a builtin-only payload is a
+      // no-op; pairing it with a new skill proves the builtin id validates.
+      expect(
+        previewAgentConfigChange(
+          pendingApproval('mcp__assistant__update_agent', { agentId: 'target', skillIds: [USER_SKILL, BUILTIN_SKILL] })
+        )
+      ).toMatchObject({ ok: true })
     })
 
     it('refuses bypassPermissions', async () => {

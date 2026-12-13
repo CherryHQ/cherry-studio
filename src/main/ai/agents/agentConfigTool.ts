@@ -147,10 +147,11 @@ function resolvePermissionMode(mode: AgentPermissionMode, agentType: AgentType):
 }
 
 function listSkillCatalog(): CatalogItem[] {
-  return agentGlobalSkillService
-    .listAll()
-    .filter((skill) => skill.source !== 'builtin' && skill.isGlobalEnabled)
-    .map(({ id, name }) => ({ id, name }))
+  // Match AgentService validation (existence in `agent_global_skill`) and the
+  // settings UI (SkillCatalogPicker shows every globally-enabled skill including
+  // builtins): any installed skill id is approvable. Filtering out builtins here
+  // collapsed the config preview to `{ ok: false }` and left Allow disabled.
+  return agentGlobalSkillService.listAll().map(({ id, name }) => ({ id, name }))
 }
 
 function listKnowledgeBaseCatalog(): CatalogItem[] {

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-agent-config-skill-catalog.md
+2026-12-13-agent-config-skill-catalog.md: 4aadd785d6794b97d7f4e3ef6dc51fcf74fc1f72
+2026-12-13-agent-config-skill-catalog.zh.md: 896a590cd4410afcf54baf5d77eb77b0ce71df81
