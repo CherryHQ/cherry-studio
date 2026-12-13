@@ -7,6 +7,7 @@ import { loggerService } from '@logger'
 import { AgentContextUsageSummary } from '@renderer/components/chat/agent/AgentContextUsageSummary'
 import { ContextUsageMeter } from '@renderer/components/chat/contextUsage'
 import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
+import type { OpenAgentToolFlowInput } from '@renderer/components/chat/messages/types'
 import { useConversationTopBarPortalLayout } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import ComposerSurface, {
   type ComposerSurfaceActions,
@@ -105,6 +106,7 @@ import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/fil
 import type { LocalSkill } from '@shared/types/skill'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 
+import { AgentBackgroundTasksDock } from '../AgentBackgroundTasksDock'
 import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { useComposerLayerActive } from '../ComposerContext'
@@ -250,6 +252,8 @@ type Props = {
   sendDisabled?: boolean
   compactWhenSingleLine?: boolean
   previewInputFile?: ComposerInputFilePreviewAction
+  /** Opens a background subagent's Flow view from the background tasks card. */
+  onOpenTaskFlow?: (input: OpenAgentToolFlowInput) => void
   launchOptions?: AgentComposerLaunchOptions
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   /** Sends during a running turn steer it instead of queueing, for windows that cannot keep a queue alive. */
@@ -289,6 +293,7 @@ const AgentComposerRoot = ({
   sendDisabled = false,
   compactWhenSingleLine = false,
   previewInputFile,
+  onOpenTaskFlow,
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy = false,
@@ -530,6 +535,7 @@ const AgentComposerRoot = ({
         sendDisabled={sendDisabled}
         compactWhenSingleLine={compactWhenSingleLine}
         previewInputFile={previewInputFile}
+        onOpenTaskFlow={onOpenTaskFlow}
         launchOptions={launchOptions}
         onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
@@ -588,6 +594,7 @@ interface InnerProps {
   sendDisabled: boolean
   compactWhenSingleLine: boolean
   previewInputFile?: ComposerInputFilePreviewAction
+  onOpenTaskFlow?: Props['onOpenTaskFlow']
   launchOptions?: AgentComposerLaunchOptions
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
@@ -687,6 +694,7 @@ const AgentComposerInner = ({
   sendDisabled,
   compactWhenSingleLine,
   previewInputFile,
+  onOpenTaskFlow,
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy,
@@ -2435,6 +2443,7 @@ const AgentComposerInner = ({
                   description={compaction.error}
                 />
               )}
+              {sessionId ? <AgentBackgroundTasksDock sessionId={sessionId} onOpenFlow={onOpenTaskFlow} /> : null}
               {hasDurableFollowUp && onEditQueuedFollowup ? (
                 <NativeQueuedFollowups
                   key={runtimeTopicId}

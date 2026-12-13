@@ -188,7 +188,6 @@ const MessageLayer = memo(MessageGroupLayer, (previous, next) => {
     previous.registerMessageElement === next.registerMessageElement &&
     previous.isLatestAssistantGroup === next.isLatestAssistantGroup &&
     previous.directAssistantModelsByUserId === next.directAssistantModelsByUserId &&
-    previous.messageTail === next.messageTail &&
     previous.messageHead === next.messageHead
   )
 })
@@ -211,7 +210,7 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
   // message column; this component both writes it (via the resize observer
   // below) and renders from it.
   const { setForceWideLayout, railGutterPx, setRailGutterPx, sidePaddingPx, messageEndInsetPx } = useChatLayoutMode()
-  const { topic, beforeList, afterMessages, messageHead, messageTail, hasOlder = false, messageNavigation } = data
+  const { topic, beforeList, afterMessages, messageHead, hasOlder = false, messageNavigation } = data
   const historicalProcessCache = useRef(new WeakMap<MessageListItem, MessageListItem>())
   const messages = useMemo(
     () => withHistoricalProcessGroups(data.messages, partsByMessageId, historicalProcessCache.current),
@@ -867,10 +866,6 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
                 )
               }
               const [key, groupMessages] = item
-              const groupMessageTail =
-                messageTail && groupMessages.some((message) => message.id === messageTail.messageId)
-                  ? messageTail
-                  : undefined
               const groupMessageHead = messageHead?.messageId === groupMessages[0]?.id ? messageHead.content : undefined
               const props: MessageGroupLayerProps = {
                 groupKey: key,
@@ -882,7 +877,6 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
                 quoteTopicId: actions.locateMessage ? topic.id : undefined,
                 isLatestAssistantGroup: key === latestAssistantGroupKey,
                 directAssistantModelsByUserId,
-                messageTail: groupMessageTail,
                 messageHead: groupMessageHead,
                 messages: groupMessages,
                 partsByMessageId:

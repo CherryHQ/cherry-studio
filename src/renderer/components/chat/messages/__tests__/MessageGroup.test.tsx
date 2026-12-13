@@ -793,34 +793,6 @@ describe('MessageGroup', () => {
     expect(bubble?.contains(attachment)).toBe(false)
   })
 
-  it('renders adapter-owned tail content only after its target assistant message', () => {
-    const messages = [createMessage('msg-1', 0, 'vertical'), createMessage('msg-2', 1, 'vertical')]
-
-    const { container } = render(
-      <MessageGroup
-        messages={messages}
-        messageTail={{ messageId: 'msg-2', content: <div data-testid="message-tail">background tasks</div> }}
-      />
-    )
-
-    expect(container.querySelector('#message-msg-1 [data-testid="message-tail"]')).toBeNull()
-    expect(container.querySelector('#message-msg-2 [data-testid="message-tail"]')).toHaveTextContent('background tasks')
-  })
-
-  it('moves adapter-owned tail content without leaving the previous message memoized', () => {
-    const messages = [createMessage('msg-1', 0, 'vertical'), createMessage('msg-2', 1, 'vertical')]
-    const tailContent = <div data-testid="message-tail">background tasks</div>
-    const { container, rerender } = render(
-      <MessageGroup messages={messages} messageTail={{ messageId: 'msg-1', content: tailContent }} />
-    )
-
-    rerender(<MessageGroup messages={messages} messageTail={{ messageId: 'msg-2', content: tailContent }} />)
-
-    expect(container.querySelector('#message-msg-1 [data-testid="message-tail"]')).toBeNull()
-    expect(container.querySelector('#message-msg-2 [data-testid="message-tail"]')).toHaveTextContent('background tasks')
-    expect(container.querySelectorAll('[data-testid="message-tail"]')).toHaveLength(1)
-  })
-
   it('makes horizontal message content keyboard focusable', () => {
     const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
 
