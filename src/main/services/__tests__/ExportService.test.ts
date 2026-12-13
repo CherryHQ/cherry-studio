@@ -3,6 +3,7 @@ import * as os from 'os'
 import * as path from 'path'
 
 import { dialog } from 'electron'
+import { JSDOM } from 'jsdom'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -126,6 +127,19 @@ describe('ExportService.exportToWord', () => {
       const documentXml = await readZipEntry(tmpFile)
       expect(documentXml).toContain('Title')
       expect(documentXml).toContain('Body paragraph')
+    })
+
+    it.each([
+      ['a colored terminal log', '```text\nBuild: \u001b[32mPASS\u001b[0m\n```', 'Build: PASS'],
+      ['a page separator', '| Status |\n| --- |\n| 第一页\f第二页 🚀 |', '第一页 第二页 🚀']
+    ])('writes well-formed document XML for %s', async (_label, markdown, expected) => {
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: tmpFile })
+      const service = await freshService()
+      await service.exportToWord(markdown, 'report.docx')
+
+      const xml = await readZipEntry(tmpFile)
+      const { document } = new JSDOM(xml, { contentType: 'application/xml' }).window
+      expect(document.documentElement.textContent).toContain(expected)
     })
 
     describe('blockquotes', () => {

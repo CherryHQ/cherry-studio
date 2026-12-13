@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-dingtalk-text-chunks.md
+2026-12-05-dingtalk-text-chunks.md: f7490bc8988a3aef23f70381b4a4a9693ea0c88c
+2026-12-05-dingtalk-text-chunks.zh.md: f941ba93a4bd48d61648f1e93fe52e7f2d6ef45c

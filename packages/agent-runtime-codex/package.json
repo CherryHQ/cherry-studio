@@ -21,21 +21,26 @@
     "./launcher": {
       "types": "./dist/launcher.d.mts",
       "default": "./dist/launcher.mjs"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.mts",
+      "default": "./dist/tools.mjs"
     }
   },
   "scripts": {
-    "build": "tsdown src/session.ts src/appServerClient.ts src/cli.ts src/launcher.ts --format esm --dts --clean",
+    "build": "tsdown src/session.ts src/appServerClient.ts src/cli.ts src/launcher.ts src/tools.ts --format esm --dts --clean",
     "generate:protocol": "node scripts/generate-protocol.mjs && pnpm --workspace-root exec oxfmt --write packages/agent-runtime-codex/src/protocol.ts",
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-codex/tsconfig.json"
   },
   "dependencies": {
     "@cherrystudio/agent-runtime": "workspace:*",
     "json-rpc-2.0": "1.8.1",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "^24.10.4",
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2"
+    "@typescript/native": "npm:typescript@7.1.1-rc",
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc"
   }
 }

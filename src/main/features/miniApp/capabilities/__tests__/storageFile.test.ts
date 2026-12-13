@@ -122,4 +122,30 @@ describe('mini app storage file', () => {
     // let a thousand long keys sit outside the quota while `usage()` reads near zero.
     expect(storageUsage(APP).bytes).toBeGreaterThan('v'.length + 'a-long-key-name'.length)
   })
+
+  it('preserves __proto__ and constructor keys on a null-prototype map across disk reads', async () => {
+    const { readStorage } = await import('../storageFile')
+    const file = miniAppStorageFile(APP)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, '{"__proto__":"kept","constructor":"word"}', 'utf8')
+
+    const map = readStorage(APP)
+    expect(Object.getPrototypeOf(map)).toBeNull()
+    expect(Object.hasOwn(map, '__proto__')).toBe(true)
+    expect(map['__proto__']).toBe('kept')
+    expect(map['constructor']).toBe('word')
+    expect(map['toString']).toBeUndefined()
+  })
+
+  it('discards a save file with non-string values without polluting Object.prototype', async () => {
+    const { readStorage } = await import('../storageFile')
+    const file = miniAppStorageFile(APP)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, '{"__proto__":{"polluted":true},"ok":"yes"}', 'utf8')
+
+    const map = readStorage(APP)
+    expect(Object.getPrototypeOf(map)).toBeNull()
+    expect(map).toEqual({})
+    expect('polluted' in ({} as Record<string, unknown>)).toBe(false)
+  })
 })

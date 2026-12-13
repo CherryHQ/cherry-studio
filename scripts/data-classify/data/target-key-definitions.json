@@ -293,6 +293,13 @@
       "description": "Prefer model-native web search and URL fetching over configured services when both are available"
     },
     {
+      "targetKey": "chat.gen_ui.enabled",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Offer the render_ui tool and its prompt section in Assistant topics and Agent sessions (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "chat.web_search.compression.cutoff_limit",
       "type": "number",
       "defaultValue": 2000,
@@ -1258,6 +1265,13 @@
       "description": "Check installed mini apps for updates when they are opened (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "feature.plugins.disabled_ids",
+      "type": "string[]",
+      "defaultValue": [],
+      "status": "classified",
+      "description": "Plugin IDs explicitly disabled by the user; plugins default to enabled unless listed here (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "data.backup.webdav.allow_self_signed_tls",
       "type": "boolean",
       "defaultValue": false,
@@ -1298,6 +1312,27 @@
       "defaultValue": "none",
       "status": "classified",
       "description": "Reasoning effort for the translate model; 'none' reproduces the hardcoded behaviour that predates this setting (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.remote_access.relay_enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Enable outbound Relay connections independently of the LAN listener."
+    },
+    {
+      "targetKey": "feature.remote_access.relay_origin",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Explicit HTTPS origin of the Relay service; contains no credentials."
+    },
+    {
+      "targetKey": "feature.remote_access.relay_mode",
+      "type": "PreferenceTypes.RemoteRelayMode",
+      "defaultValue": "auto",
+      "status": "classified",
+      "description": "Official or self-hosted Relay. Auto preserves an existing custom origin and otherwise uses Official."
     },
     {
       "targetKey": "feature.remote_access.advertised_endpoint",
@@ -1625,6 +1660,20 @@
       },
       "status": "classified",
       "description": "Independent conversation list sorting"
+    },
+    {
+      "targetKey": "chat.narrow_mode.resizable",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Allow dragging conversation edges to resize centered column width when wide layout mode is off"
+    },
+    {
+      "targetKey": "chat.input.context_usage_format",
+      "type": "PreferenceTypes.ContextUsageDisplayFormat",
+      "defaultValue": "compact",
+      "status": "classified",
+      "description": "Display format for token counts in composer context usage indicator"
     }
   ]
 }

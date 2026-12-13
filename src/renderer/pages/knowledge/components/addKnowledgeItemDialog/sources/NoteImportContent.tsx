@@ -19,7 +19,10 @@ interface NoteImportContentProps {
 const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteImportContentProps) => {
   const { t } = useTranslation()
   const { notesPath } = useNotesSettings()
-  const { root, version, isLoading, error } = useDirectoryTree(notesPath || undefined)
+  const { root, version, isLoading, error } = useDirectoryTree(notesPath || undefined, {
+    extensions: ['.md'],
+    respectGitignore: false
+  })
 
   const noteFiles = useMemo(() => {
     if (!root || !notesPath) {

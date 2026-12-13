@@ -28,6 +28,7 @@ this run did not confirm.
 | `code-checklist.md` | Code review checklist |
 | `doc-checklist.md` | Document review checklist |
 | `cherry-review-guidance.md` | Cherry Studio project-specific review boundaries and reference routing |
+| `engineering-principles.md` | First-principles operational review tests and rationalization guards |
 | `judgment-matrix.md` | Worth-fixing criteria and special rules |
 | `checklist-evolution.md` | Checklist update flow and rules |
 
@@ -214,14 +215,15 @@ submission packaging for either engine.
 Coordinator duties around the selected engine:
 
 0. Run the **Product Demand gate** (`SKILL.md` § Review Stages, stage 1)
-   before implementation review, using `PR_BODY`, the diff, and authoritative
-   decision artifacts they reference. Apply its no-impact,
-   established-direction, and open-decision states exactly; the PR body alone
-   demonstrates author intent, not product approval. Only an open decision may
-   prompt in an interactive run or use record-only behavior in an explicitly
-   automated run; carry the latter's impact, direction, and open product
-   questions into the Step 4 report and, when submitting, the review body as
-   awaiting human confirmation.
+   before implementation review, evaluating user-facing semantics against
+   `engineering-principles.md` (§ Experience First) alongside `PR_BODY`, the
+   diff, and any recorded decision artifacts. Do not treat obvious UX or
+   bug-fix details as open product decisions. Only a genuine unresolved product
+   trade-off may prompt in an interactive run or be carried concisely into the
+   Step 4 local report for an explicitly automated run—**never** emit
+   third-party "awaiting product owner confirmation" / "请由产品负责人确认"
+   role-play boilerplate in submitted GitHub review bodies (speak directly as
+   the reviewer only when asking the PR author a concrete question).
    This coordinator gate satisfies stage 1 for the selected engine; do not run
    it a second time inside local-review or teams-review.
 1. Read `PR_BODY` to understand the stated motivation and include it in
@@ -243,6 +245,33 @@ Coordinator duties around the selected engine:
    draft comment, but never describe that draft as submitted or visible to
    others.
 
+### PR verification evidence
+
+Use the scope and claimed outcomes to identify every user-visible UI fix and
+performance optimization, regardless of which files changed. Use
+[verification](../../verification/SKILL.md) to assess the evidence and, when
+needed, replay the smallest decisive scenario. Check the PR body and
+accessible conversation for the evidence required under
+`Verification` in the [PR template](../../../../.github/pull_request_template.md).
+
+- Open the screenshots or video and confirm that they show the affected
+  scenario before and after the fix. A screenshot of the fixed state alone
+  leaves the before/after comparison incomplete.
+- Check that the performance results compare the baseline and reviewed head
+  under comparable conditions and measure the claimed improvement. Timing
+  estimates, code inspection, and a passing CI status leave the measurement
+  requirement unmet.
+- Verify claimed behavior and fallback paths directly against the diff and real
+  end-to-end evidence rather than mock-only tests or passing CI alone; report
+  contradictions between PR claims and code as PR-level findings.
+- For performance results, check run count, spread/noise, and profiler or
+  counter attribution ("why not double?") to rule out skipped work, caching
+  artifacts, or narrow proxy measurements.
+- Report missing, inaccessible, stale, or non-comparable evidence as a
+  PR-level verification finding and state what the author needs to supply.
+  Continue the code review. In an authorized submission, put PR-level
+  findings in the review body without an inline anchor.
+
 ### Agent Note / Spec review
 
 Read the PR body's `Agent Note`, `Spec PR`, and `Acceptance criteria` fields.
@@ -254,6 +283,15 @@ Read the PR body's `Agent Note`, `Spec PR`, and `Acceptance criteria` fields.
 - A proposed note is an approved target, not a frozen implementation. A factual implementation detail may differ and must be reflected in the final note. A change to behavior, ownership, ACs, alternatives, or risks belongs on the Spec branch and requires re-approval.
 - Implemented notes describe shipped reality in present tense. Never require a worse implementation merely to preserve stale note prose.
 - Verify every new note searched for existing owners and handled partial/full supersession without erasing unique rationale.
+
+### PR scope and unit granularity
+
+Evaluate reviewability and unit coherence separately from `SMALL_SCOPE` engine
+selection. Report a PR-level finding (and recommend splitting into independent
+verifiable units or stacked PRs) when a PR bundles unrelated features or fixes,
+mixes large refactors with new behavior so units cannot be independently
+verified, or embeds an unapproved `proposed/` Agent Note inside an
+implementation PR.
 
 **Output rule**: only present the final confirmed issues to the user. Do not
 output analysis process, exclusion reasoning, or issues that were considered
@@ -281,19 +319,22 @@ Present results to user:
 - Summary: one paragraph describing the purpose and scope of the change.
 - Overall assessment: code quality evaluation and key improvement directions.
 - Issue list (or "no issues found" if clean).
+- For applicable UI fixes and performance optimizations, link the reviewed
+  comparisons, summarize the measured before/after values, and list any
+  verification findings.
 - When `LIMITED_SINGLE_AGENT = true`: explicitly disclose that a non-small PR
   received single-agent review without independent adversarial verification
   because the runtime has no subagent capability.
-- In an automated session with an open product decision: include the Product
-  Demand summary — impact, direction, and points needing human confirmation —
-  explicitly marked as awaiting a product decision, never as approved.
+- In an automated session with a genuine unresolved product trade-off: include a
+  concise summary of the trade-off in the local report for the caller (never
+  marked as approved, and omitted from public GitHub review bodies unless
+  asking the PR author a direct question).
 - Checklist candidates: include any valid recurring-pattern candidates as
   `proposed`; regular PR review never accepts, inserts, or claims to persist
   checklist rules.
 
-If no issues → report that the review found no issues and stop. Do not submit
-an approval and do not merge; only run these when the user explicitly asks
-afterwards:
+If no confirmed findings remain, report that and stop. Submit
+an approval or merge only when the user explicitly asks afterwards:
 
 ```bash
 # Reuse the viewer's PENDING review id when one exists; otherwise start one
@@ -303,7 +344,7 @@ gh pr-review review submit --repo {OWNER_REPO} --pr {number} \
 gh pr merge {number} --squash --delete-branch
 ```
 
-If issues found → present them to the user in the following format:
+Present code findings with a diff anchor in the following format:
 
 ```
 {N}. [{priority}] {file}:{line} — {description and fix guidance}
@@ -312,6 +353,10 @@ If issues found → present them to the user in the following format:
 Where `{priority}` is the checklist item ID (e.g., A2, B1, C7).
 For Medium/High risk, fix guidance lists feasible options, key trade-offs, and
 an optional reviewer recommendation; it never presents an option as chosen.
+
+Include PR-level findings such as missing verification or invalid Agent Note
+transitions in the issue list and, for an authorized submission, in the review
+body. These findings require no inline anchor.
 
 - **`AUTHORIZED_SUBMIT` = false** (default): stop here — no GitHub writes.
   If the user then asks to submit, that grants authorization; continue below.
@@ -355,7 +400,7 @@ comments. Do not use `gh pr comment` or raw `gh api` for review submission.
    against `CURRENT_REVIEWER_PENDING_COMMENTS` so a drafted point is not
    repeated.
 
-2. Add inline comments for each selected issue:
+2. Add inline comments for each confirmed code issue:
    ```bash
    gh pr-review review add-comment --repo {OWNER_REPO} --pr {number} \
      --review-id "{REVIEW_ID}" \
@@ -372,9 +417,10 @@ comments. Do not use `gh pr comment` or raw `gh api` for review submission.
      --body "**[{priority}]** {description and suggested fix}"
    ```
 
-3. Preview before submitting. `review preview` accepts only `--repo`, `--pr`,
-   and `--thread-id` — it has no `--review-id`, so preview the PR's pending
-   comments and, when needed, narrow to a single thread:
+3. If there are pending inline comments, preview them before submitting.
+   `review preview` accepts only `--repo`, `--pr`, and `--thread-id` — it has
+   no `--review-id`, so preview the PR's pending comments and, when needed,
+   narrow to a single thread:
    ```bash
    gh pr-review review preview --repo {OWNER_REPO} --pr {number}
    ```

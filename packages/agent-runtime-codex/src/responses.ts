@@ -2,10 +2,13 @@ import * as z from 'zod'
 
 import type { CodexRequestParams } from './protocol'
 
+const approvalsReviewer = z.enum(['user', 'auto_review', 'guardian_subagent']).nullish().catch(undefined)
+
 const thread = z.object({
   thread: z.object({ id: z.string() }),
   model: z.string().optional(),
   approvalPolicy: z.unknown().optional(),
+  approvalsReviewer,
   sandbox: z.looseObject({ type: z.string().optional() }).optional(),
   collaborationMode: z.object({ mode: z.enum(['default', 'plan']) }).nullish(),
   reasoningEffort: z.string().nullish()
@@ -45,17 +48,41 @@ const rateLimitSnapshot = z.object({
   primary: rateLimitWindow.nullish(),
   secondary: rateLimitWindow.nullish()
 })
-export const goalSchema = z.object({ threadId: z.string(), objective: z.string(), status: z.string() })
+export const goalSchema = z.object({
+  threadId: z.string(),
+  objective: z.string(),
+  status: z.string(),
+  createdAt: z.number().optional(),
+  tokensUsed: z.number().optional(),
+  tokenBudget: z.number().nullish()
+})
+export type CodexThreadGoal = z.infer<typeof goalSchema>
+
 export const responses = {
   'model/list': z.looseObject({ data: z.array(model), nextCursor: z.string().nullish() }),
   'skills/list': z.looseObject({ data: z.array(z.looseObject({ skills: z.array(skill) })) }),
   'config/read': z.looseObject({
     config: z.looseObject({
+      approvals_reviewer: approvalsReviewer,
       model_provider: z.string().nullish(),
       mcp_servers: z.record(z.string().regex(/^[\w-]+$/), z.unknown()).nullish()
     })
   }),
   'thread/start': thread,
+  'thread/read': z.looseObject({
+    thread: z.looseObject({
+      id: z.string(),
+      turns: z
+        .array(
+          z.looseObject({
+            id: z.string(),
+            status: z.string().optional(),
+            items: z.array(z.looseObject({ id: z.string(), type: z.string() })).default([])
+          })
+        )
+        .default([])
+    })
+  }),
   'thread/resume': thread,
   'thread/fork': thread,
   'thread/name/set': empty,

@@ -23,7 +23,7 @@ The shared ScrollArea contract assigns padding to content rather than root or vi
 
 ## Consequences
 
-Use `pnpm exec oxlint --deny-warnings <changed-files>` for scoped checks. Rule severity and import recognition live in `.oxlintrc.json`. The ScrollArea rule blocks CI; the two shadcn rules are currently off. Existing declared primitive palette tokens remain declared tokens; this integration does not enforce semantic-color-only usage or detect visual layout mistakes such as scrollbar placement.
+Use `pnpm exec oxlint --deny-warnings <changed-files>` for scoped checks. Rule severity and import recognition live in `oxlint.config.mts`. The ScrollArea rule blocks CI; the two shadcn rules are currently off. Existing declared primitive palette tokens remain declared tokens; this integration does not enforce semantic-color-only usage or detect visual layout mistakes such as scrollbar placement.
 
 ## Verification
 

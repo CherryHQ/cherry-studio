@@ -5,6 +5,7 @@
  * Uses types from @cherrystudio/openai SDK.
  */
 
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, TextUIPart, ToolSet } from 'ai'
 import { jsonSchema, tool } from 'ai'
@@ -15,9 +16,10 @@ import { loggerService } from '@logger'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { parseDataUrl } from '@shared/utils/dataUrl'
+import { type DataUrlParts, parseDataUrl } from '@shared/utils/dataUrl'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
+import { openAiOutput } from './openAiOutput'
 import type { ReasoningEffort } from './providerOptionsMapper'
 import { mapReasoningEffortToProviderOptions } from './providerOptionsMapper'
 import { isBlankToolName } from './toolName'
@@ -74,6 +76,47 @@ interface FunctionOutputConversion {
   relocatedParts: Array<TextUIPart | FileUIPart>
 }
 
+function hasBase64PdfHeader(data: string): boolean {
+  return Buffer.from(data.trimStart().slice(0, 16), 'base64').toString('latin1', 0, 5) === '%PDF-'
+}
+
+function normalizeInlineFileDataUrl(fileData: string, parsed: DataUrlParts | null, mediaType: string): string {
+  if (parsed === null) return `data:${mediaType};base64,${fileData}`
+  // AI SDK's splitDataUrl overwrites part.mediaType with '' when a data URL omits it;
+  // only backfill PDF when the base64 payload itself carries a %PDF- header.
+  const isPdfDataUrl =
+    parsed.mediaType === 'application/pdf' ||
+    (!parsed.mediaType && mediaType === 'application/pdf' && parsed.isBase64 && hasBase64PdfHeader(parsed.data))
+  if (isPdfDataUrl) {
+    const mediaTypeEnd = fileData.search(/[;,]/)
+    if (fileData.slice(0, mediaTypeEnd) !== 'data:application/pdf') {
+      return `data:application/pdf${fileData.slice(mediaTypeEnd)}`
+    }
+  }
+  return fileData
+}
+
+function inputFilePart(item: {
+  file_id?: string | null
+  file_data?: string | null
+  file_url?: string | null
+  filename?: string | null
+}): FileUIPart {
+  if (!item.file_data && !item.file_url) {
+    throw new UnsupportedFunctionalityError({ functionality: 'Responses file_id without file_data or file_url' })
+  }
+  const parsed = item.file_data ? parseDataUrl(item.file_data) : null
+  const dataUrlType = parsed?.mediaType
+  const filePath = item.file_url?.split(/[?#]/, 1)[0]
+  const mediaType =
+    dataUrlType ||
+    (item.filename && mime.getType(item.filename)) ||
+    (filePath && mime.getType(filePath)) ||
+    'application/pdf'
+  const url = item.file_data ? normalizeInlineFileDataUrl(item.file_data, parsed, mediaType) : item.file_url!
+  return { type: 'file', mediaType, url, ...(item.filename && { filename: item.filename }) }
+}
+
 function functionOutputAttachmentAnchor(callId: string, kind: string, index: number): string {
   return `[tool-result attachment call_id=${JSON.stringify(callId)} ${kind}=${index}]`
 }
@@ -107,9 +150,15 @@ function functionOutputToConversion(callId: string, output: FunctionCallOutput['
       const mediaType = parseDataUrl(item.image_url)?.mediaType ?? 'image/*'
       attach('image', { type: 'file', mediaType, url: item.image_url })
     } else if (item.type === 'input_file' && (item.file_data || item.file_url)) {
-      const dataUrlType = item.file_data ? parseDataUrl(item.file_data)?.mediaType : undefined
-      const mediaType = dataUrlType ?? mime.getType(item.filename ?? item.file_url ?? '') ?? 'application/octet-stream'
-      const url = item.file_url ?? (dataUrlType ? item.file_data! : `data:${mediaType};base64,${item.file_data}`)
+      const parsed = item.file_data ? parseDataUrl(item.file_data) : null
+      const dataUrlType = parsed?.mediaType
+      const filePath = item.file_url?.split(/[?#]/, 1)[0]
+      const mediaType =
+        dataUrlType ||
+        (item.filename && mime.getType(item.filename)) ||
+        (filePath && mime.getType(filePath)) ||
+        'application/octet-stream'
+      const url = item.file_url || normalizeInlineFileDataUrl(item.file_data!, parsed, mediaType)
       attach('file', { type: 'file', mediaType, url, ...(item.filename ? { filename: item.filename } : {}) })
     } else {
       // file_id-only items reference provider-hosted files we can't resolve.
@@ -210,7 +259,9 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
       }
     }
 
+    let functionGroup: CherryUIMessage | undefined
     for (const item of inputArray) {
+      if (item.type !== 'function_call') functionGroup = undefined
       // reasoning → assistant reasoning part. Emitted just ahead of the message or
       // function_call it belongs to, and `coalesceConsecutiveSameRole` merges the two.
       if ('type' in item && item.type === 'reasoning') {
@@ -263,7 +314,11 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
         const part: DynamicToolUIPart = result
           ? { ...base, state: 'output-available', input: call.input, output: result.output }
           : { ...base, state: 'input-available', input: call.input }
-        messages.push({ id: nextUIMessageId(), role: 'assistant', parts: [part] })
+        if (!functionGroup) {
+          functionGroup = { id: nextUIMessageId(), role: 'assistant', parts: [] }
+          messages.push(functionGroup)
+        }
+        functionGroup.parts.push(part)
         continue
       }
       // function_call_output: the string output is folded into its function_call
@@ -290,7 +345,7 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
       case 'user':
         return this.convertUserMessage(msg.content)
       case 'assistant':
-        return this.convertAssistantMessage(msg.content)
+        return this.convertAssistantMessage(msg.content, 'phase' in msg ? msg.phase : undefined)
       default:
         return null
     }
@@ -327,7 +382,11 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
           const mediaType = parseDataUrl(img.image_url)?.mediaType ?? 'image/*'
           const p: FileUIPart = { type: 'file', mediaType, url: img.image_url }
           parts.push(p)
+        } else if (img.file_id) {
+          throw new UnsupportedFunctionalityError({ functionality: 'Responses image file_id without image_url' })
         }
+      } else if (part.type === 'input_file') {
+        parts.push(inputFilePart(part))
       }
     }
 
@@ -336,7 +395,8 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
   }
 
   private convertAssistantMessage(
-    content: EasyInputMessage['content'] | OpenAI.Responses.ResponseOutputMessage['content']
+    content: EasyInputMessage['content'] | OpenAI.Responses.ResponseOutputMessage['content'],
+    phase: unknown
   ): CherryUIMessage | null {
     const parts: CherryUIMessage['parts'] = []
 
@@ -348,6 +408,11 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
       }
     }
 
+    if (phase === 'commentary' || phase === 'final_answer') {
+      for (const part of parts) {
+        if (part.type === 'text') part.providerMetadata = { openai: { phase }, azure: { phase }, xai: { phase } }
+      }
+    }
     if (parts.length > 0) return { id: nextUIMessageId(), role: 'assistant', parts }
     return null
   }
@@ -441,7 +506,8 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
     return {
       maxOutputTokens: params.max_output_tokens ?? undefined,
       temperature: params.temperature ?? undefined,
-      topP: params.top_p ?? undefined
+      topP: params.top_p ?? undefined,
+      ...(params.text?.format && { output: openAiOutput(params.text.format) })
     }
   }
 

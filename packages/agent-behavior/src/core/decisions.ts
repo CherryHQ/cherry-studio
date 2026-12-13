@@ -3,6 +3,7 @@ import type { ItemId, JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 import { encodeEntry } from './entryCodec'
 import type {
   GoalNotice,
+  GoalSnapshot,
   MarkerFact,
   PolicyRecord,
   RoundDetails,
@@ -44,10 +45,26 @@ export type SubagentView = {
   readonly status: 'running' | 'finished'
   readonly outcome?: SubagentOutcome
 }
+export type GoalStatus = Pick<
+  GoalSnapshot,
+  'id' | 'objective' | 'phase' | 'armed' | 'roundsStarted' | 'maxGoalRounds' | 'budget' | 'lastStop'
+> & {
+  readonly canResume: boolean
+  readonly tokensUsed: number
+  readonly costUsed: number
+  readonly runningBackground: number
+}
+
 /** [plan choice] Display-only events for `Observation.emit`. */
 export type BehaviorEvent =
   | { readonly type: 'subagents'; readonly thread: ThreadId; readonly views: readonly SubagentView[] }
-  | { readonly type: 'goal-notice'; readonly thread: ThreadId; readonly notice: GoalNotice }
+  | { readonly type: 'goal-status'; readonly thread: ThreadId; readonly status: GoalStatus | null }
+  | {
+      readonly type: 'goal-notice'
+      readonly thread: ThreadId
+      readonly requestKey: string
+      readonly notice: GoalNotice
+    }
   | { readonly type: 'goal-round'; readonly thread: ThreadId; readonly round: RoundDetails }
 export type TxOp =
   | { readonly type: 'append-record'; readonly thread: ThreadId; readonly record: PolicyRecord; readonly key: Key }
