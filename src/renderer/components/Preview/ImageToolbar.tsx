@@ -70,11 +70,9 @@ const ImageToolbar = ({ pan, zoom, dialog, enablePanZoom = true, className }: Im
       role="toolbar"
       aria-label={t('preview.label')}
       onKeyDown={handleKeyDown}
-      onFocus={(event) => {
-        if (!enablePanZoom) return
-        const index = Array.from(event.currentTarget.querySelectorAll('button')).findIndex(
-          (button) => button === event.target
-        )
+      onFocus={({ currentTarget, target }) => {
+        if (!enablePanZoom || !(target instanceof HTMLButtonElement)) return
+        const index = Array.from(currentTarget.querySelectorAll('button')).indexOf(target)
         if (index >= 0) setActiveIndex(index)
       }}>
       {enablePanZoom ? (
