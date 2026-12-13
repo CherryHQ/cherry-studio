@@ -58,7 +58,7 @@ import {
   AgentWorkspaceEntitySchema,
   AgentWorkspaceNameSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
-import { JobScheduleNameAtomSchema, TriggerSchema } from '@shared/data/api/schemas/jobs'
+import { CatchUpPolicySchema, JobScheduleNameAtomSchema, TriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { ContentHashSchema, CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -154,6 +154,8 @@ const agentTaskFormSchema = z.strictObject({
    * enable and save in a separate update.
    */
   reuseSession: z.boolean().optional(),
+  /** Missed-fire handling. Defaults to `skip-missed`; `after-startup` runs one make-up fire after launch. */
+  catchUpPolicy: CatchUpPolicySchema.optional(),
   channelIds: z.array(z.string()).optional()
 })
 export type AgentTaskForm = z.infer<typeof agentTaskFormSchema>

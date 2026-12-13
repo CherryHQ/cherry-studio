@@ -24,7 +24,13 @@ import {
   type AgentSessionWorkspaceSource,
   AgentSessionWorkspaceSourceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
-import { triggersEqual, type JobScheduleSnapshot, type UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
+import {
+  catchUpPoliciesEqual,
+  DEFAULT_CATCH_UP_POLICY,
+  triggersEqual,
+  type JobScheduleSnapshot,
+  type UpdateJobScheduleDto
+} from '@shared/data/api/schemas/jobs'
 import type { AgentTaskForm, AgentTaskPatch, HeartbeatDocument, HeartbeatRunResult } from '@shared/ipc/schemas/ai'
 import { KeyedMutex } from '@shared/utils/async'
 
@@ -274,7 +280,7 @@ export class AgentJobsService extends BaseService {
           enabled: form.reuseSession === true,
           revision: 0
         }),
-        catchUpPolicy: { kind: 'skip-missed' }
+        catchUpPolicy: form.catchUpPolicy ?? DEFAULT_CATCH_UP_POLICY
       })
       if (channelIds.length > 0) {
         agentChannelService.replaceTaskSubscriptionsTx(tx, created.id, channelIds)
@@ -305,6 +311,10 @@ export class AgentJobsService extends BaseService {
     // saves, and JobManager's field-presence re-arm would reset the phase.
     if (patch.trigger !== undefined && !triggersEqual(patch.trigger, existing.trigger)) {
       schedulePatch.trigger = patch.trigger
+    }
+    // Only the startup catch-up sweep reads the policy, so the armed timer needs no re-arm.
+    if (patch.catchUpPolicy !== undefined && !catchUpPoliciesEqual(patch.catchUpPolicy, existing.catchUpPolicy)) {
+      schedulePatch.catchUpPolicy = patch.catchUpPolicy
     }
     const nextTimeoutMinutes = patch.timeoutMinutes === null ? 0 : (patch.timeoutMinutes ?? existing.timeoutMinutes)
     const templateChanged =

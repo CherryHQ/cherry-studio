@@ -2,7 +2,12 @@ import { Cron } from 'croner'
 import type { TFunction } from 'i18next'
 
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
-import { IntervalTriggerSchema, type Trigger } from '@shared/data/api/schemas/jobs'
+import {
+  type CatchUpPolicy,
+  DEFAULT_CATCH_UP_POLICY,
+  IntervalTriggerSchema,
+  type Trigger
+} from '@shared/data/api/schemas/jobs'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
 export type ScheduleKind = 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'interval' | 'once' | 'cron'
@@ -20,7 +25,15 @@ export type TaskDraftSnapshot = {
   channelIds: string[]
   workspaceId: string | null
   reuseSession: boolean
+  catchUpPolicy: CatchUpPolicy
 }
+
+export type CatchUpFormState = {
+  enabled: boolean
+  delayMinutes: string
+}
+
+const DEFAULT_CATCH_UP_DELAY_MINUTES = '3'
 
 export const DEFAULT_SCHEDULE: ScheduleFormState = {
   kind: 'daily',
@@ -178,8 +191,21 @@ export function taskToDraftSnapshot(task: ScheduledTaskEntity): TaskDraftSnapsho
     },
     channelIds: task.channelIds ?? [],
     workspaceId: task.workspace.type === AGENT_WORKSPACE_TYPE.USER ? task.workspace.workspaceId : null,
-    reuseSession: task.reuseSession
+    reuseSession: task.reuseSession,
+    catchUpPolicy: task.catchUpPolicy
   }
+}
+
+export function catchUpPolicyToFormState(policy: CatchUpPolicy = DEFAULT_CATCH_UP_POLICY): CatchUpFormState {
+  return policy.kind === 'after-startup'
+    ? { enabled: true, delayMinutes: String(policy.minutes) }
+    : { enabled: false, delayMinutes: DEFAULT_CATCH_UP_DELAY_MINUTES }
+}
+
+export function formStateToCatchUpPolicy(state: CatchUpFormState): CatchUpPolicy {
+  if (!state.enabled) return DEFAULT_CATCH_UP_POLICY
+  // The field accepts digits only, so a blank delay is the one non-number case: it means no delay.
+  return { kind: 'after-startup', minutes: Number(state.delayMinutes || '0') }
 }
 
 export function scheduleInputsEqual(a: ScheduleFormState, b: ScheduleFormState): boolean {

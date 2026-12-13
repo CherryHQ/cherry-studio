@@ -628,6 +628,7 @@ export class AgentTaskService {
       workspace: tmpl.workspace,
       reuseSession: reuse.enabled,
       reuseSessionId: reuse.enabled ? reuseSessionId : null,
+      catchUpPolicy: snapshot.catchUpPolicy,
       channelIds: channelRows.map((c) => c.id),
       nextRun: snapshot.nextRun,
       lastRun: snapshot.lastRun,

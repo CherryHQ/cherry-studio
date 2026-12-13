@@ -5,6 +5,7 @@ sources:
   - src/renderer/pages/agents/AgentChat.tsx
   - src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx
   - src/renderer/components/app/sidebarIcons.tsx
+  - src/renderer/components/ScheduledTask/TaskFormDialog.tsx
   - src/renderer/hooks/agent/useTaskConversation.ts
   - src/renderer/services/taskConversation.ts
   - src/main/data/services/AgentTaskService.ts
@@ -20,6 +21,8 @@ English | [中文](scheduled-tasks-page.zh.md)
 Open Scheduled tasks from the global sidebar. Select a task in Active, Paused, or Completed to read its associated conversation. If the ACP agent cannot restore the session, the page keeps the history visible and offers to start a new conversation with that agent. Paused includes missed tasks, identified by “Missed scheduled time” on the row. Each group has its own pagination, total, loading state, and retry action. Settings no longer has a Scheduled tasks entry. Old settings links redirect here and preserve the selected task and notification. A run notification opens the run that produced it. The error summary belongs to that run.
 
 Add scheduled task opens the shared creation form in the current window. Successful creation selects the returned task without an extra run command. An active or ordinary paused task with no execution shows a waiting state. A completed or missed task without an available conversation shows the unavailable-conversation feedback. Pausing affects future scheduling; it does not cancel an execution already in progress.
+
+By default, a scheduled time that passes while Cherry Studio is closed or the computer is asleep is skipped. The form's Catch up missed runs switch changes this per task: after the next launch, the task runs once after the chosen delay in minutes, however many times were skipped. Different delays let several tasks start one after another. One-time schedules do not show the switch. The [Spec](../../../../.agents/notes/proposed/feature/2026-12-12-scheduled-task-catch-up-policy.md) owns the rationale.
 
 Any enabled local Agent can own a scheduled task. Disabling a local Agent suspends its active schedules and prevents manual runs. Re-enabling it restores the schedules that were active before disablement. Keep Cherry Studio running on the machine that has the installed and authenticated CLI. Scheduled Codex runs use a read-only shell sandbox with shell network access and native integrations disabled. Local Claude Code uses the configured model connection and exposes read tools only. For ACP, Cherry Studio restricts delegated reads to the workspace and denies delegated writes, terminal calls, and requests that need interactive approval or user input. Tools the ACP CLI runs directly follow its native permission settings.
 

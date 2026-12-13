@@ -103,6 +103,11 @@ export const CatchUpPolicySchema = z.discriminatedUnion('kind', [
 ])
 export type CatchUpPolicy = z.infer<typeof CatchUpPolicySchema>
 
+export const DEFAULT_CATCH_UP_POLICY: CatchUpPolicy = { kind: 'skip-missed' }
+
+export const catchUpPoliciesEqual = (a: CatchUpPolicy, b: CatchUpPolicy): boolean =>
+  a.kind === 'after-startup' && b.kind === 'after-startup' ? a.minutes === b.minutes : a.kind === b.kind
+
 // ============================================================================
 // RetryPolicy
 // ============================================================================

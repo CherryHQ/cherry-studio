@@ -35,6 +35,7 @@ function scheduledTask(overrides: Partial<ScheduledTaskListItem> = {}): Schedule
     workspace: { type: 'system' },
     reuseSession: false,
     reuseSessionId: null,
+    catchUpPolicy: { kind: 'skip-missed' },
     channelIds: [],
     nextRun: '2026-10-16T13:00:00.000Z',
     lastRun: null,

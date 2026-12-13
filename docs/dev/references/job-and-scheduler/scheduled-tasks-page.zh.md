@@ -5,6 +5,7 @@ sources:
   - src/renderer/pages/agents/AgentChat.tsx
   - src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx
   - src/renderer/components/app/sidebarIcons.tsx
+  - src/renderer/components/ScheduledTask/TaskFormDialog.tsx
   - src/renderer/hooks/agent/useTaskConversation.ts
   - src/renderer/services/taskConversation.ts
   - src/main/data/services/AgentTaskService.ts
@@ -20,6 +21,8 @@ sources:
 从全局侧边栏打开“定时任务”。选择“活跃”“已暂停”或“已完成”中的任务，查看关联对话。ACP 智能体无法恢复会话时，页面保留历史消息，并提供使用该智能体新建对话的入口。已错过任务归入已暂停，并在任务行显示“已错过执行时间”。每组分别维护分页、总数、加载状态和重试操作。设置页不再提供定时任务入口。旧设置链接跳转到本页，并保留选中的任务和通知。运行通知会打开产生该通知的运行。错误摘要对应这次运行。
 
 “添加定时任务”在当前窗口打开共享创建表单。创建成功后选中返回的任务，不额外发送立即执行命令。尚未执行的活跃或普通暂停任务显示等待状态。已完成或已错过任务缺少可用对话时，显示对话不可用反馈。暂停影响后续调度，不取消已经开始的执行。
+
+默认情况下，Cherry Studio 关闭或电脑睡眠期间经过的计划时间会被跳过。表单中的“补跑错过的任务”开关可按任务修改此行为：下次启动后，无论跳过了多少次，任务都会在所选分钟数的延迟后运行一次。设置不同的延迟可以让多个任务依次启动。一次性计划不显示该开关。[Spec](../../../../.agents/notes/proposed/feature/2026-12-12-scheduled-task-catch-up-policy.md) 记录了设计依据。
 
 所有已启用的本地智能体都可以执行定时任务。停用本地智能体会暂停它的活跃任务，并阻止手动运行。重新启用后，停用前处于活跃状态的任务会恢复。请在已安装并登录对应 CLI 的设备上保持 Cherry Studio 运行。定时运行的 Codex 使用只读 Shell 沙箱，关闭 Shell 联网和原生集成。本地 Claude Code 沿用已配置的模型连接，且只提供读取工具。对于 ACP，Cherry Studio 只接受工作目录内的委托读取，拒绝委托写入、终端调用，以及需要人工审批或输入的请求。ACP CLI 直接运行的工具遵循其原生权限设置。
 

@@ -21,7 +21,7 @@ import { isSensitiveKey } from '@shared/utils/redaction'
 import type { OffsetPaginationResponse } from '../types'
 import type { OrderEndpoints } from './_endpointHelpers'
 import { AgentSessionWorkspaceSourceSchema } from './agentWorkspaces'
-import { type JobSnapshot, TriggerSchema } from './jobs'
+import { CatchUpPolicySchema, type JobSnapshot, TriggerSchema } from './jobs'
 
 // ============================================================================
 // Field atoms (shared validators reused across entity and DTO schemas)
@@ -212,6 +212,8 @@ export const ScheduledTaskEntitySchema = z.strictObject({
   reuseSession: z.boolean(),
   /** The sticky session bound by the last fire; null until the first fire (or while `reuseSession` is off). */
   reuseSessionId: z.string().nullable(),
+  /** What happens to a fire that elapsed while the app was closed: skip it, or run it once after startup. */
+  catchUpPolicy: CatchUpPolicySchema,
   channelIds: z.array(z.string()).optional(),
   nextRun: z.string().nullable().optional(),
   lastRun: z.string().nullable().optional(),

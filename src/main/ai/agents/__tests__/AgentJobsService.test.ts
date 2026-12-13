@@ -28,7 +28,8 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { JobManager } from '@main/core/job/JobManager'
-import type { JobScheduleRegistrationInput } from '@main/core/job/types'
+import { computeCatchUpAction } from '@main/core/job/runtime/catchUp'
+import type { JobHandler, JobScheduleRegistrationInput } from '@main/core/job/types'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import type { Trigger } from '@shared/data/api/schemas/jobs'
@@ -470,6 +471,26 @@ describe('AgentJobsService', () => {
       }
     })
 
+    it('skips missed runs unless the form opts into catch-up', () => {
+      const task = service.createTask(AGENT_ID, form)
+
+      expect(task.catchUpPolicy).toEqual({ kind: 'skip-missed' })
+      expect(jobScheduleService.getById(task.id)?.catchUpPolicy).toEqual({ kind: 'skip-missed' })
+    })
+
+    it('stores an after-startup policy that the startup sweep turns into one delayed make-up run', () => {
+      const task = service.createTask(AGENT_ID, { ...form, catchUpPolicy: { kind: 'after-startup', minutes: 8 } })
+      const now = Date.now()
+      const overdue = { ...jobScheduleService.getById(task.id)!, nextRun: new Date(now - 60_000).toISOString() }
+      const handler: JobHandler = { recovery: 'abandon', execute: async () => null }
+
+      expect(task.catchUpPolicy).toEqual({ kind: 'after-startup', minutes: 8 })
+      expect(computeCatchUpAction(overdue, handler, now)).toMatchObject({
+        shouldEnqueue: true,
+        enqueueDelayMs: 8 * 60_000
+      })
+    })
+
     it('stores an explicitly empty timeout as unlimited', () => {
       const task = service.createTask(AGENT_ID, { ...form, timeoutMinutes: null })
 
@@ -623,6 +644,22 @@ describe('AgentJobsService', () => {
       expect(updated?.prompt).toBe('new prompt')
       expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toMatchObject({ prompt: 'new prompt' })
       expect(getIntervalEntry(task.id)).toBe(originalEntry)
+    })
+
+    it('changes the catch-up policy without touching the timer or the job input template', () => {
+      const task = service.createTask(AGENT_ID, form)
+      const originalEntry = getIntervalEntry(task.id)
+      const originalTemplate = jobScheduleService.getById(task.id)?.jobInputTemplate
+
+      const updated = service.updateTask(AGENT_ID, task.id, { catchUpPolicy: { kind: 'after-startup', minutes: 3 } })
+
+      expect(updated?.catchUpPolicy).toEqual({ kind: 'after-startup', minutes: 3 })
+      expect(jobScheduleService.getById(task.id)?.catchUpPolicy).toEqual({ kind: 'after-startup', minutes: 3 })
+      expect(jobScheduleService.getById(task.id)?.jobInputTemplate).toEqual(originalTemplate)
+      expect(getIntervalEntry(task.id)).toBe(originalEntry)
+
+      const reverted = service.updateTask(AGENT_ID, task.id, { catchUpPolicy: { kind: 'skip-missed' } })
+      expect(reverted?.catchUpPolicy).toEqual({ kind: 'skip-missed' })
     })
 
     it('broadcasts the projection after a pure rename — IM/MCP edits have no renderer invalidation to fall back on', () => {

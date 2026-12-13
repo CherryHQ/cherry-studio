@@ -32,6 +32,7 @@ const task = (id: string, name: string, extra: Record<string, unknown> = {}) => 
   workspace: { type: 'system' },
   reuseSession: false,
   reuseSessionId: null,
+  catchUpPolicy: { kind: 'skip-missed' },
   enabled: true,
   status: 'active',
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -142,6 +143,27 @@ describe('AgentTasksPage', () => {
     completed = true
     view.rerender(<AgentTasksPage agentId="agent-1" agentName="Reviewer" onCreateWithAgent={vi.fn()} />)
     expect(within(form).queryByRole('button', { name: /立即执行/ })).not.toBeInTheDocument()
+  })
+
+  it('saves an opted-in catch-up delay as the only edited field', async () => {
+    const user = userEvent.setup()
+    render(<AgentTasksPage agentId="agent-1" agentName="Reviewer" onCreateWithAgent={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: /Daily review/ }))
+    const form = await screen.findByRole('dialog')
+    await user.click(within(form).getByRole('switch', { name: '补跑错过的任务' }))
+    const delay = within(form).getByRole('textbox', { name: '启动后延迟' })
+    await user.clear(delay)
+    await user.type(delay, '8')
+    await user.click(within(form).getByRole('button', { name: '保存' }))
+
+    await waitFor(() =>
+      expect(ipcRequest).toHaveBeenCalledWith('ai.agent.task.update', {
+        agentId: 'agent-1',
+        taskId: 't1',
+        patch: { catchUpPolicy: { kind: 'after-startup', minutes: 8 } }
+      })
+    )
   })
 
   it('offers run history, Run now, and Delete when editing a task', async () => {

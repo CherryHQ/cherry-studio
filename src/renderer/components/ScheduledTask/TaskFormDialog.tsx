@@ -53,12 +53,16 @@ import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { catchUpPoliciesEqual, DEFAULT_CATCH_UP_POLICY } from '@shared/data/api/schemas/jobs'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
 
 import {
+  type CatchUpFormState,
+  catchUpPolicyToFormState,
   DEFAULT_SCHEDULE,
   formatTimes,
+  formStateToCatchUpPolicy,
   formStateToTrigger,
   getWeekdayLabel,
   parseScheduleDate,
@@ -428,6 +432,51 @@ const TaskSessionReuseField: FC<{
   )
 }
 
+const TaskCatchUpField: FC<{
+  value: CatchUpFormState
+  onChange: (value: CatchUpFormState) => void
+  disabled?: boolean
+}> = ({ value, onChange, disabled }) => {
+  const { t } = useTranslation()
+
+  return (
+    <Field>
+      <RowFlex className="items-center justify-between gap-3">
+        <div className="min-w-0">
+          <FieldLabel htmlFor="task-form-catch-up">{t('agent.tasks.catchUp.label')}</FieldLabel>
+          <ItemDescription>{t('agent.tasks.catchUp.description')}</ItemDescription>
+        </div>
+        <Switch
+          id="task-form-catch-up"
+          className="shrink-0"
+          checked={value.enabled}
+          disabled={disabled}
+          onCheckedChange={(enabled) => onChange({ ...value, enabled })}
+        />
+      </RowFlex>
+      {value.enabled && (
+        <InputGroup data-disabled={disabled || undefined}>
+          <InputGroupInput
+            id="task-form-catch-up-delay"
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            value={value.delayMinutes}
+            aria-label={t('agent.tasks.catchUp.delay')}
+            disabled={disabled}
+            onChange={(event) =>
+              updatePositiveIntegerInput(event.target.value, (delayMinutes) => onChange({ ...value, delayMinutes }))
+            }
+          />
+          <InputGroupAddon align="inline-end">
+            <InputGroupText>{t('agent.tasks.catchUp.delayUnit')}</InputGroupText>
+          </InputGroupAddon>
+        </InputGroup>
+      )}
+    </Field>
+  )
+}
+
 export type TaskFormDialogProps = {
   agentNotice?: ReactNode
   agentSelector?: ComponentType<AgentSelectorSingleIdProps>
@@ -466,6 +515,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   const [channelIds, setChannelIds] = useState<string[]>([])
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [reuseSession, setReuseSession] = useState(false)
+  const [catchUp, setCatchUp] = useState<CatchUpFormState>(() => catchUpPolicyToFormState())
   const [saving, setSaving] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [promptPreviewKey, setPromptPreviewKey] = useState(0)
@@ -490,6 +540,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
       setChannelIds(draft?.channelIds ?? [])
       setWorkspaceId(draft?.workspaceId ?? null)
       setReuseSession(draft?.reuseSession ?? false)
+      setCatchUp(catchUpPolicyToFormState(draft?.catchUpPolicy))
       setSaving(false)
       setSubmitted(false)
       setConfirmDiscard(false)
@@ -523,6 +574,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     scheduleInputsEqual(schedule, initialDraftRef.current?.schedule ?? taskToDraftSnapshot(props.task).schedule)
   const resolvedTrigger = trigger ?? (unchangedExistingSchedule ? props.task?.trigger : null)
   const initialDraft = initialDraftRef.current
+  const catchUpPolicy = useMemo(() => formStateToCatchUpPolicy(catchUp), [catchUp])
   const hasDraft =
     agentId !== initialAgentId ||
     name !== (initialDraft?.name ?? '') ||
@@ -532,6 +584,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     !stringArraysEqual(channelIds, initialDraft?.channelIds ?? []) ||
     workspaceId !== (initialDraft?.workspaceId ?? null) ||
     reuseSession !== (initialDraft?.reuseSession ?? false) ||
+    !catchUpPoliciesEqual(catchUpPolicy, initialDraft?.catchUpPolicy ?? DEFAULT_CATCH_UP_POLICY) ||
     polishing
   const requestClose = () => {
     if (saving) return
@@ -564,6 +617,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
         }
         if (workspaceId !== initialDraft.workspaceId) updates.workspace = workspace
         if (reuseSession !== initialDraft.reuseSession) updates.reuseSession = reuseSession
+        if (!catchUpPoliciesEqual(catchUpPolicy, initialDraft.catchUpPolicy)) updates.catchUpPolicy = catchUpPolicy
         if (!stringArraysEqual(channelIds, initialDraft.channelIds)) updates.channelIds = channelIds
         if (!scheduleInputsEqual(schedule, initialDraft.schedule)) {
           const nextTrigger = preserveCompatibleTriggerMetadata(props.task.trigger, resolvedTrigger)
@@ -579,6 +633,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
           workspace,
           timeoutMinutes,
           reuseSession,
+          catchUpPolicy,
           channelIds: channelIds.length > 0 ? channelIds : undefined
         })
       }
@@ -586,7 +641,19 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     } finally {
       setSaving(false)
     }
-  }, [agentId, channelIds, name, onOpenChange, prompt, props, reuseSession, schedule, resolvedTrigger, workspaceId])
+  }, [
+    agentId,
+    catchUpPolicy,
+    channelIds,
+    name,
+    onOpenChange,
+    prompt,
+    props,
+    reuseSession,
+    schedule,
+    resolvedTrigger,
+    workspaceId
+  ])
 
   const agentTrigger = (
     <Button
@@ -707,6 +774,8 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
             />
 
             <TaskSessionReuseField value={reuseSession} disabled={saving} onChange={setReuseSession} />
+
+            {schedule.kind !== 'once' && <TaskCatchUpField value={catchUp} disabled={saving} onChange={setCatchUp} />}
 
             <TaskChannelSelector
               channels={availableChannels}
