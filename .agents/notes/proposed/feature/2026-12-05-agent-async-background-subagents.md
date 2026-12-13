@@ -42,7 +42,7 @@ A background result can wake an idle main agent after the launching reply has se
 
 ### Stop ends only the current turn
 
-Session Stop on an interactive turn stops that turn and its foreground subagents. Background subagents keep running, and their results still wake the main agent afterwards, including a result that was already waiting when Stop arrived. A single background task is stopped with the existing per-task Stop in the right pane (`ai.agent.session.stop_background_task`), which the task's Flow view also shows while the task runs.
+Session Stop on an interactive turn stops that turn and its foreground subagents. Background subagents keep running, and their results still wake the main agent afterwards, including a result that was already waiting when Stop arrived. A single background task is stopped with the existing per-task Stop in the right pane (`ai.agent.session.stop_background_task`), which the task's Flow view also shows while the task runs, or with the same Stop on its row in the background tasks card.
 
 Stop also means that nothing the user sent starts on its own. A steer that the model has not read yet is withdrawn and shown as not sent, with Resend and Edit. Queued follow-ups do not start on their own either.
 
@@ -91,9 +91,9 @@ Pi Durable's `subagent` tool description also permits `background: true` when th
 
 ### Where running background tasks are shown
 
-Running background tasks are listed in a one-line card styled like the queued follow-ups dock and placed directly above it (prototype variant B2). The card lists the running task names, expands in place, and each row opens the task's Flow view. It hides when no task is running. It replaces the task chips under the latest message. The existing task cards in the launching message and the Flow view are unchanged.
+Running background tasks are listed in a one-line card styled like the queued follow-ups dock and placed directly above it (prototype variant B2). The card lists the running task names and expands in place. A subagent's row opens the task's Flow view; shells and workflows have no Flow view. It hides when no task is running. It replaces the task chips under the latest message. The existing task cards in the launching message and the Flow view are unchanged.
 
-One detail is still open: whether the card's expanded rows carry their own Stop, which would sit next to the queued follow-ups' Remove. This Spec is updated with it before the renderer layer.
+The row of a task that can be stopped also carries a Stop, which appears on hover like the queued follow-ups' row actions. It stops only that task through the same route as the right pane's Stop, and like that Stop it asks no confirmation. The task's card in the launching message then shows it as cancelled, and its row leaves the card.
 
 ## Alternatives considered
 
@@ -131,6 +131,7 @@ One detail is still open: whether the card's expanded rows carry their own Stop,
 - AC13 — On Claude Code and on Pi Durable, editing a user message while a background task runs shows a confirmation that names the running tasks instead of a busy error. Confirming stops them and applies the edit; cancelling leaves the conversation and the tasks unchanged. (verification: unit — Main runtime service owner with `setupTestDatabase`; renderer — message editor owner; Electron — runtime integration owner)
 - AC14 — On Claude Code and on Pi Durable, Main refuses to reassign a session to another agent while a background task runs, and leaves the session and the tasks unchanged. The desktop offers reassignment only in an empty conversation, which has no background tasks. (verification: unit — Main agent lifecycle owner)
 - AC15 — On a paired mobile client, a result row shows the background-work label, and running background tasks are listed with live updates. A background approval that arrives after its reply settled appears live and can be answered. An older mobile client with a newer desktop, and a newer mobile client with an older desktop, keep working without these additions. (verification: unit — remote protocol and remote access owners; interoperability — desktop and mobile client owners)
+- AC16 — While a session runs background tasks, a one-line card directly above the queued follow-ups dock names them, and it hides when none runs; no task chips appear under the latest message. Expanding the card lists one row per running task. Clicking a subagent's row opens its Flow view, and a row's Stop stops only that task: its card in the launching message shows it as cancelled, and the other tasks keep running. (verification: renderer — agent composer owner; Electron — runtime integration owner)
 
 ## Risks
 
