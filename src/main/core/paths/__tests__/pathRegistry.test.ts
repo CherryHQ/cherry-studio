@@ -364,13 +364,6 @@ describe('buildPathRegistry', () => {
     expect(registry['external.deepseek_harness.config']).toBe(path.join(os.homedir(), '.dsh'))
   })
 
-  it('registers standalone Pi settings as external data', () => {
-    expect(buildPathRegistry()['external.pi.settings_file']).toBe(
-      path.join(os.homedir(), '.pi', 'agent', 'settings.json')
-    )
-    expect(shouldAutoEnsure('external.pi.settings_file')).toBe(false)
-  })
-
   it('registers the platform-native default Hermes home as external data', () => {
     const registry = buildPathRegistry()
     const windowsBase = process.env.LOCALAPPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Local')
@@ -560,6 +553,10 @@ describe('pathRegistry.shouldAutoEnsure', () => {
 
     it('returns false for app.exe_file', () => {
       expect(shouldAutoEnsure('app.exe_file')).toBe(false)
+    })
+
+    it('returns false for app.portable_executable', () => {
+      expect(shouldAutoEnsure('app.portable_executable')).toBe(false)
     })
 
     it('returns false for app.root', () => {

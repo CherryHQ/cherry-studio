@@ -11,6 +11,7 @@ import { loggerService } from '@logger'
 import {
   CHERRY_CLOUD_PROVIDER_ID,
   CHERRYAI_API_BASE_URL,
+  CHERRYAI_DEFAULT_MODEL_CONTEXT_WINDOW,
   CHERRYAI_DEFAULT_MODEL_GROUP,
   CHERRYAI_DEFAULT_MODEL_ID,
   CHERRYAI_DEFAULT_MODEL_NAME,
@@ -84,7 +85,7 @@ function createCherryAiDefaultModelRow(): CherryAiDefaultModelRow {
     inputModalities: null,
     outputModalities: null,
     endpointTypes: null,
-    contextWindow: null,
+    contextWindow: CHERRYAI_DEFAULT_MODEL_CONTEXT_WINDOW,
     maxInputTokens: null,
     maxOutputTokens: null,
     supportsStreaming: true,
@@ -111,13 +112,22 @@ export function ensureCherryAiDefaultProviderAndModelTx(tx: TxLike): void {
   }
 
   const [existing] = tx
-    .select({ id: userModelTable.id })
+    .select({ id: userModelTable.id, contextWindow: userModelTable.contextWindow })
     .from(userModelTable)
     .where(eq(userModelTable.id, CHERRYAI_DEFAULT_UNIQUE_MODEL_ID))
     .limit(1)
     .all()
 
-  if (existing) return
+  if (existing) {
+    // Rows seeded before the window was known disable compaction and overflow recovery for this model.
+    if (existing.contextWindow == null) {
+      tx.update(userModelTable)
+        .set({ contextWindow: CHERRYAI_DEFAULT_MODEL_CONTEXT_WINDOW })
+        .where(eq(userModelTable.id, CHERRYAI_DEFAULT_UNIQUE_MODEL_ID))
+        .run()
+    }
+    return
+  }
 
   logger.warn('Self-healed missing CherryAI default model', { modelId: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID })
   insertManyWithOrderKey(tx, userModelTable, [createCherryAiDefaultModelRow()], {

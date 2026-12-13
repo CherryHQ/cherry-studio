@@ -149,7 +149,7 @@ test(...caseDefinition('MP-22'), async ({ app, mainWindow }, testInfo) => {
       await addTopic(assistant.id, `${name} topic`)
     }
     const agent = await page.evaluate(
-      ({ name, model }) => window.api.ipcApi.request('ai.agent.create', { name, model, type: 'pi' }),
+      ({ name, model }) => window.api.ipcApi.request('ai.agent.create', { name, model, type: 'pi-durable' }),
       { name: app.resourceName(`Archive agent ${suffix}`), model: modelId }
     )
     const agentResult = agent as IpcResult<AgentEntity>

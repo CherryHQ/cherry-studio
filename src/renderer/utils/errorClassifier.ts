@@ -1,7 +1,14 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
-import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
+import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import {
+  classifyErrorCategory,
+  type ErrorCategory,
+  extractProviderRequestStatus,
+  isErrorCategory
+} from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
 
@@ -101,6 +108,13 @@ function readStructuredStatus(value: unknown): number | undefined {
   const status = record.statusCode ?? record.status
   const parsed = typeof status === 'number' ? status : typeof status === 'string' ? parseInt(status, 10) : undefined
   return typeof parsed === 'number' && !Number.isNaN(parsed) ? parsed : undefined
+}
+
+// A completed provider HTTP 400 rejection can quote a downstream connection reset (#27372).
+function isProviderBadRequest(error: SerializedError): boolean {
+  const status = readStructuredStatus(error)
+  if (status !== undefined) return status === 400
+  return typeof error.message === 'string' && extractProviderRequestStatus(error.message) === 400
 }
 
 /**
@@ -220,9 +234,21 @@ function isLocalAgentAuthenticationMessage(error: SerializedError): boolean {
   return /^(?:(?:IpcError|Error):\s*)*(?:Authentication required|No authentication method selected)\b/i.test(message)
 }
 
+function isPiGatewayRoutingRefusal(error: SerializedError): boolean {
+  return (
+    getErrorHttpStatus(error) === undefined &&
+    typeof error.message === 'string' &&
+    /cannot be routed through the internal gateway for pi agents/i.test(error.message)
+  )
+}
+
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
   const authentication = getProviderAuthenticationFailure(error)
   if (authentication) {
+    // Managed Cherry providers have no provider-settings page; their sign-in lives in Account settings.
+    if (isManagedCherryProviderId(authentication.providerId)) {
+      return { category: 'auth', i18nKey: 'chat.input.quota_notice.sign_in_required', navTarget: '/settings/profile' }
+    }
     return {
       category: 'auth',
       i18nKey: 'error.chat.provider_sign_in_required',
@@ -236,13 +262,26 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     navTarget: navTargetFor(category, providerSuffix)
   })
 
-  if (!error || error.errorSource === 'local') return classify('unknown')
+  if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
+
+  if (
+    getErrorHttpStatus(error) === undefined &&
+    error.message?.includes('GitHub Copilot CLI: no platform package found.')
+  ) {
+    return {
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.local_agent_host_required',
+      navTarget: '/settings/local-agents?id=copilot'
+    }
+  }
 
   if (
     /model is not supported when using Codex with a ChatGPT account/i.test(
       [error.message, getSafeProviderErrorMessage(error)].join('\n')
     )
   ) {
+    if (providerId === OPENAI_CODEX_PROVIDER_ID) return classify('model')
+
     return {
       category: 'model',
       i18nKey: 'error.diagnosis.codex_model_unsupported',
@@ -269,6 +308,9 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   if (claudeCodeExitCategory) return classify(claudeCodeExitCategory)
 
+  const resolveProviderCategory = (category: ErrorCategory, source: SerializedError = error): ErrorCategory =>
+    category === 'stream' && isProviderBadRequest(source) ? 'bad_request' : category
+
   const errorBag = error as Record<string, unknown>
   const numStatus = getErrorHttpStatus(error)
   const providerCategory = errorBag.providerErrorCategory
@@ -280,7 +322,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     return { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
   }
   if (isErrorCategory(providerCategory) && providerCategory !== 'unknown') {
-    return classify(providerCategory)
+    return classify(resolveProviderCategory(providerCategory))
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
@@ -300,11 +342,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
-  const category = classifyErrorCategory({
-    text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
-    status: numStatus,
-    finishReason: String(errorBag.finishReason ?? '')
-  })
+  const category = resolveProviderCategory(
+    classifyErrorCategory({
+      text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
+      status: numStatus,
+      finishReason: String(errorBag.finishReason ?? '')
+    })
+  )
   if (
     isSerializedAiSdkRetryError(error) &&
     readStructuredStatus(error) === undefined &&
@@ -316,7 +360,8 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         ? terminal.providerErrorCategory
         : undefined
     // A retry wrapper's copied prose cannot override its terminal attempt's normalized identity.
-    if (isErrorCategory(terminalCategory) && terminalCategory !== 'unknown') return classify(terminalCategory)
+    if (isErrorCategory(terminalCategory) && terminalCategory !== 'unknown')
+      return classify(resolveProviderCategory(terminalCategory, terminal as SerializedError))
   }
   if (category !== 'unknown' && category !== 'bad_request') return classify(category)
 
@@ -330,10 +375,6 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     if (!nestedRecovery && nestedClassification.navTarget) nestedRecovery = nestedClassification
   }
   if (nestedRecovery) return nestedRecovery
-
-  if (category === 'unknown' && error.streamStage === 'response-stream' && !error.i18nKey) {
-    return classify('stream')
-  }
 
   return classify(category)
 }
