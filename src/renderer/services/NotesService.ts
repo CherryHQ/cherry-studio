@@ -245,7 +245,9 @@ export async function renameNode(node: NotesTreeNode, newName: string): Promise<
     throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)
   }
   if (isFile && title === node.name) {
-    const entries = exists ? await window.api.file.listDirectory(parentDir, { recursive: false }) : []
+    const entries = exists
+      ? await window.api.file.listDirectory(parentDir, { recursive: false, respectGitignore: false })
+      : []
     if (!entries.includes(`${parentDir}/${title}${MARKDOWN_EXT}`)) {
       return { path: node.externalPath, name: node.name }
     }

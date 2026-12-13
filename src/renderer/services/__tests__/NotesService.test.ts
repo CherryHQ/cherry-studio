@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { DirectoryListOptions } from '@shared/types/file'
+
 import type {
   addDir as AddDir,
   addDirInDirectory as AddDirInDirectory,
@@ -112,42 +114,50 @@ describe('renameNode', () => {
     expect([...files]).toEqual([['/notes/Existing.MD', 'Source']])
   })
 
-  it.each(['Draft.md', 'Existing.MD'])('rejects renaming %s onto another note’s filename', async (sourceName) => {
-    const { renameNode } = await import('../NotesService')
-    const externalPath = `/notes/${sourceName}`
-    const files = new Map([
-      [externalPath, 'Source'],
-      ['/notes/Existing.md', 'Destination']
-    ])
-    vi.stubGlobal('api', {
-      file: {
-        listDirectory: async () => [...files.keys()],
-        checkFileName: async (dir: string, name: string) => ({
-          safeName: name,
-          exists: files.has(`${dir}/${name}.md`)
-        })
-      }
-    })
+  it.each([
+    { sourceName: 'Draft.md', ignored: false },
+    { sourceName: 'Existing.MD', ignored: false },
+    { sourceName: 'Existing.MD', ignored: true }
+  ])(
+    'rejects renaming $sourceName onto another note’s filename (ignored=$ignored)',
+    async ({ sourceName, ignored }) => {
+      const { renameNode } = await import('../NotesService')
+      const externalPath = `/notes/${sourceName}`
+      const files = new Map([
+        [externalPath, 'Source'],
+        ['/notes/Existing.md', 'Destination']
+      ])
+      vi.stubGlobal('api', {
+        file: {
+          listDirectory: async (_dir: string, options?: DirectoryListOptions) =>
+            ignored && options?.respectGitignore !== false ? [externalPath] : [...files.keys()],
+          checkFileName: async (dir: string, name: string) => ({
+            safeName: name,
+            exists: files.has(`${dir}/${name}.md`)
+          })
+        }
+      })
 
-    await expect(
-      renameNode(
-        {
-          type: 'file',
-          externalPath,
-          id: externalPath,
-          name: sourceName.slice(0, -3),
-          treePath: '/Draft',
-          createdAt: '',
-          updatedAt: ''
-        },
-        'Existing.md'
-      )
-    ).rejects.toThrow('Target name already exists')
-    expect([...files]).toEqual([
-      [externalPath, 'Source'],
-      ['/notes/Existing.md', 'Destination']
-    ])
-  })
+      await expect(
+        renameNode(
+          {
+            type: 'file',
+            externalPath,
+            id: externalPath,
+            name: sourceName.slice(0, -3),
+            treePath: '/Draft',
+            createdAt: '',
+            updatedAt: ''
+          },
+          'Existing.md'
+        )
+      ).rejects.toThrow('Target name already exists')
+      expect([...files]).toEqual([
+        [externalPath, 'Source'],
+        ['/notes/Existing.md', 'Destination']
+      ])
+    }
+  )
 
   it.each(['file', 'folder'] as const)(
     'keeps a %s at its current path when the new name would hide it',

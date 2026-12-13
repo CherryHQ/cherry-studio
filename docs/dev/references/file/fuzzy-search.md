@@ -34,7 +34,7 @@ and result-limit options. Returned paths use forward slashes on every platform.
 
 ## Fuzzy Matching
 
-Ripgrep enumerates eligible files with its native ignore discovery, including
+By default, ripgrep enumerates eligible files with its native ignore discovery, including
 nested `.gitignore` exceptions even outside a Git repository. JavaScript then
 applies the same case-insensitive subsequence rule used for directories and
 scores every match. Search queries are not passed as positive ripgrep globs,
@@ -66,6 +66,7 @@ The public `DirectoryListOptions` contract is defined in
 
 ```typescript
 interface DirectoryListOptions {
+  respectGitignore?: boolean // default: true
   recursive?: boolean // default: true
   maxDepth?: number // default: 10; 0 means unlimited
   includeHidden?: boolean // default: false
@@ -75,6 +76,10 @@ interface DirectoryListOptions {
   searchPattern?: string // default: '.'
 }
 ```
+
+Set `respectGitignore: false` to include files excluded by user ignore rules.
+Notes uses this when checking for filename collisions so the check sees the
+same notes as the sidebar. Built-in exclusions still apply.
 
 Fuzzy matching is the main-process behavior for a non-default search pattern;
 it is not a renderer-configurable option.
