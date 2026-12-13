@@ -181,7 +181,7 @@ export function MarketplaceMcp({
         <Dialog open={Boolean(selectedProvider) && active} onOpenChange={(open) => !open && onProviderChange()}>
           {providerPresence.value ? (
             <DialogContent
-              className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0"
+              className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0"
               showCloseButton={false}
               onCloseAutoFocus={(event) => {
                 event.preventDefault()
@@ -190,7 +190,7 @@ export function MarketplaceMcp({
               <DialogTitle className="sr-only">{getProviderDisplayName(providerPresence.value, t)}</DialogTitle>
               <DialogDescription className="sr-only">{t('settings.mcp.providers')}</DialogDescription>
               <MarketplaceMcpProvider provider={providerPresence.value} existingServers={catalog.mcpServers} />
-              <DialogFooter className="shrink-0 border-t border-border-subtle px-6 py-3">
+              <DialogFooter className="border-t border-border-subtle px-5 py-3.5">
                 <Button variant="outline" onClick={() => onProviderChange()}>
                   {t('common.close')}
                 </Button>
@@ -307,7 +307,6 @@ export function MarketplaceMcp({
           {selected ? (
             <>
               <MarketplaceDetailHeader
-                curated
                 name={selected.name}
                 description={description(selected)}
                 type={t('marketplace.type.mcp')}

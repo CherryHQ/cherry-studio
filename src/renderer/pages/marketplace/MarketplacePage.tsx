@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import { ResourceCatalogSearchInput } from '@renderer/components/resourceCatalog/ResourceCatalogSearchInput'
+import { workspaceMenuItemClassName, workspaceMenuListClassName } from '@renderer/components/workspaceLayoutStyles'
 import { useAgentCatalogPresets } from '@renderer/hooks/useAgentCatalogPresets'
 import { buildAssistantCatalogTabs, useAssistantCatalogPresets } from '@renderer/hooks/useAssistantCatalogPresets'
 import { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
@@ -147,10 +148,14 @@ export default function MarketplacePage() {
   }
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="marketplace-page">
-      <div className="flex min-h-0 w-full flex-1 gap-6 px-4 pt-4">
-        <aside className="w-36 shrink-0 pt-1 lg:w-44" aria-label={t('marketplace.resource_types')}>
-          <h2 className="text-foreground-tertiary mb-3 px-3 text-xs">{t('marketplace.resource_types')}</h2>
-          <nav className="space-y-1">
+      <div className="flex min-h-0 w-full flex-1">
+        <aside
+          className="w-44 shrink-0 overflow-y-auto border-r-[0.5px] border-border lg:w-52"
+          aria-label={t('marketplace.resource_types')}>
+          <h2 className="flex h-(--navbar-height) items-center px-4 text-sm font-medium text-foreground">
+            {t('marketplace.resource_types')}
+          </h2>
+          <nav className={workspaceMenuListClassName}>
             {RESOURCE_TYPES.map(({ id, label, icon: Icon }) => (
               <Button
                 key={id}
@@ -158,25 +163,25 @@ export default function MarketplacePage() {
                 aria-pressed={id === resourceType}
                 onClick={() => selectResourceType(id)}
                 data-testid={'marketplace-type-' + id}
-                className={
-                  'h-9 w-full justify-start rounded-xl px-3 text-sm ' +
-                  (id === resourceType ? 'bg-accent' : 'text-muted-foreground')
-                }>
+                data-active={id === resourceType}
+                className={`${workspaceMenuItemClassName} w-full justify-start gap-2.5`}>
                 <Icon className="size-4" strokeWidth={1.5} />
-                <span>{t(label)}</span>
-                <span className="text-foreground-tertiary ml-auto text-xs font-normal">{counts[id] ?? '—'}</span>
+                <span className="min-w-0 truncate">{t(label)}</span>
+                <span className="ml-auto shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
+                  {counts[id] ?? '—'}
+                </span>
               </Button>
             ))}
           </nav>
         </aside>
-        <main className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+        <main className="@container flex min-h-0 min-w-0 flex-1 flex-col pt-1.5 pl-4">
           <ResourceCatalogSearchInput
             value={query}
             onValueChange={(value) => setQueries((current) => ({ ...current, [resourceType]: value }))}
             placeholder={t('marketplace.search_placeholder')}
             aria-label={t('marketplace.search_placeholder')}
             className={
-              'shrink-0 [&_input]:h-10 [&_input]:rounded-xl ' +
+              'mr-4 shrink-0 [&_input]:rounded-lg [&_input]:text-[13px] ' +
               (resourceType === 'skill' || resourceType === 'mcp' ? '' : 'mb-3')
             }
           />
@@ -189,7 +194,7 @@ export default function MarketplacePage() {
               onRefresh={() => void skills.catalog.mutate().catch(() => {})}
             />
           ) : resourceType === 'mcp' ? (
-            <div className="flex shrink-0 items-center gap-2 py-3">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 py-2 pr-4">
               <Button
                 size="sm"
                 variant={moreMcpSources ? 'ghost' : 'default'}
@@ -232,10 +237,10 @@ export default function MarketplacePage() {
             />
           ) : null}
           {resourceType === 'all' ? (
-            <ScrollArea className="-mr-4 min-h-0 flex-1" contentProps={{ className: 'space-y-7 pr-5 pb-4' }}>
+            <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'space-y-5 pr-4 pb-4' }}>
               {OVERVIEW_TYPES.map((type) => (
                 <section key={type} data-testid={'marketplace-section-' + type}>
-                  <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="mb-2 flex items-center justify-between gap-3">
                     <h2 className="text-sm font-medium">{t('marketplace.type.' + type)}</h2>
                     <Button variant="ghost" size="sm" onClick={() => browse(type)}>
                       {t('marketplace.view_all')}
@@ -248,14 +253,14 @@ export default function MarketplacePage() {
           ) : (
             <div
               key={resourceType + ':' + (skillSourceId ?? '') + ':' + moreMcpSources}
-              className="-mr-4 flex min-h-0 flex-1 flex-col overflow-hidden">
+              className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {resourceType === 'agent' ? (
                 renderCatalog(resourceType)
               ) : (
                 <ScrollArea
                   key={resourceType === 'skill' ? curatedSkillCategory : undefined}
                   className="min-h-0 flex-1"
-                  contentProps={{ className: 'pr-5 pb-4' }}>
+                  contentProps={{ className: 'pr-4 pb-4' }}>
                   {renderCatalog(resourceType)}
                 </ScrollArea>
               )}

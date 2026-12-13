@@ -8,6 +8,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   Input,
@@ -53,7 +54,7 @@ export function SkillSubscriptionBar({
     []
   )
   return (
-    <div className="flex shrink-0 items-center gap-2 py-3">
+    <div className="flex shrink-0 items-center gap-2 py-2 pr-4">
       <ScrollArea
         orientation="horizontal"
         className="min-w-0 flex-1"
@@ -194,21 +195,18 @@ function AddSubscriptionDialog({
         if (!open && !pending.current) onClose()
       }}>
       <DialogContent
-        className="max-h-[90vh] gap-0 rounded-3xl p-6 pb-10 sm:max-w-lg"
+        size="compact"
         showCloseButton={!busy}
         closeLabel={t('common.close')}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           onReturnFocus()
         }}>
-        <DialogHeader className="text-left">
-          <DialogTitle className="text-xl font-medium">{t('marketplace.subscription.add')}</DialogTitle>
-          <DialogDescription className="text-xs leading-5">
-            {t('marketplace.subscription.description')}
-          </DialogDescription>
+        <DialogHeader>
+          <DialogTitle>{t('marketplace.subscription.add')}</DialogTitle>
+          <DialogDescription>{t('marketplace.subscription.description')}</DialogDescription>
         </DialogHeader>
         <form
-          className="mt-6"
           onSubmit={async (event) => {
             event.preventDefault()
             if (pending.current || !normalizeSubscriptionUrl(url)) return
@@ -241,7 +239,7 @@ function AddSubscriptionDialog({
             autoFocus
             value={url}
             disabled={busy}
-            className="h-9 min-w-17 rounded-xl"
+            className="h-8"
             placeholder="https://example.com/feed.json"
             aria-invalid={Boolean(error)}
             aria-describedby={error ? 'skill-subscription-error' : undefined}
@@ -255,23 +253,14 @@ function AddSubscriptionDialog({
               {error}
             </p>
           ) : null}
-          <div className="mt-5 flex justify-end gap-2 border-t border-border-subtle pt-5">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={onClose}
-              className="h-9 min-w-17 rounded-xl">
+          <DialogFooter className="mt-4">
+            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
               {t('common.cancel')}
             </Button>
-            <Button
-              type="submit"
-              disabled={!normalizeSubscriptionUrl(url) || busy}
-              loading={busy}
-              className="h-9 min-w-17 rounded-xl">
+            <Button type="submit" disabled={!normalizeSubscriptionUrl(url) || busy} loading={busy}>
               {t('common.add')}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
