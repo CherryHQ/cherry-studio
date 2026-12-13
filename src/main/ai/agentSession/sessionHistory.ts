@@ -84,7 +84,8 @@ export async function readSessionHistory(
         state: part.state,
         input: part.input,
         output: part.state === 'output-available' ? historyToolOutput(part.output) : undefined,
-        errorText: part.state === 'output-error' ? part.errorText.slice(0, 256) : undefined
+        errorText:
+          part.state === 'output-error' && typeof part.errorText === 'string' ? part.errorText.slice(0, 256) : undefined
       }
     })
     history.push(JSON.stringify({ role: row.role, status: row.status, parts }))
