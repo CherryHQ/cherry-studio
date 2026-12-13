@@ -9,7 +9,7 @@ import { AgentBrowserRuntimeService } from '../AgentBrowserRuntimeService'
 
 // These cases protect retained page state and selection from unrelated open/navigation requests.
 describe('conversation browser pages', () => {
-  const runtime = new AgentBrowserRuntimeService('topic')
+  const runtime = new AgentBrowserRuntimeService()
   beforeEach(() => {
     mockPreferenceService._resetMockState()
     MockCacheUtils.setInitialState({ persist: [] })
@@ -18,8 +18,8 @@ describe('conversation browser pages', () => {
   })
   afterEach(() => runtime.dispose())
 
-  it.each(['agent', 'topic'] as const)('uses the configured start page only for manual %s page creation', (scope) => {
-    const browser = new AgentBrowserRuntimeService(scope)
+  it('uses the configured start page only for manual page creation', () => {
+    const browser = new AgentBrowserRuntimeService()
     browser.declare('conversation', 'app-tab')
     mockPreferenceState.set('app.browser.start_page.mode', 'custom')
     mockPreferenceState.set('app.browser.start_page.custom_url', 'HTTPS://Home.test:443/start')
@@ -36,23 +36,23 @@ describe('conversation browser pages', () => {
     }
   })
 
-  it('remembers only the selected ordinary page in last-page mode and keeps conversation scopes separate', () => {
+  it('remembers only the selected ordinary page in last-page mode and keeps session scopes separate', () => {
     mockPreferenceState.set('app.browser.start_page.mode', 'last')
     MockCacheUtils.setInitialState({
-      persist: [['ui.browser.last_urls', { 'topic:one': 'https://topic.test/', 'agent:one': 'https://agent.test/' }]]
+      persist: [['ui.browser.last_urls', { 'agent:one': 'https://agent.test/', 'agent:two': 'https://other.test/' }]]
     })
     const first = runtime.openStartPage('one')!
-    expect(runtime.get('one')?.sourceUrl).toBe('https://topic.test/')
+    expect(runtime.get('one')?.sourceUrl).toBe('https://agent.test/')
     const background = runtime.openPage('one', 'https://background.test/', undefined, { activate: false })!
     runtime.update('one', { url: 'https://background.test/changed' }, background)
-    expect(cacheService.getPersist('ui.browser.last_urls')['topic:one']).toBe('https://topic.test/')
-    runtime.update('one', { url: 'https://topic.test/path?token=secret&lang=en#section', ready: true }, first)
+    expect(cacheService.getPersist('ui.browser.last_urls')['agent:one']).toBe('https://agent.test/')
+    runtime.update('one', { url: 'https://agent.test/path?token=secret&lang=en#section', ready: true }, first)
     expect(cacheService.getPersist('ui.browser.last_urls')).toEqual({
-      'topic:one': 'https://topic.test/path?lang=en#section',
-      'agent:one': 'https://agent.test/'
+      'agent:one': 'https://agent.test/path?lang=en#section',
+      'agent:two': 'https://other.test/'
     })
     runtime.update('one', { url: 'file:///workspace/index.html' }, first)
-    expect(cacheService.getPersist('ui.browser.last_urls')['topic:one']).toBe('https://topic.test/path?lang=en#section')
+    expect(cacheService.getPersist('ui.browser.last_urls')['agent:one']).toBe('https://agent.test/path?lang=en#section')
   })
 
   it('keeps independent state when switching pages and conversations', () => {
@@ -145,9 +145,10 @@ describe('conversation browser pages', () => {
   it('releases every page only after the last application tab relinquishes the conversation', () => {
     runtime.openPage('one')
     runtime.openPage('one')
-    runtime.syncOwners(new Map([['app-two', 'one']]))
+    runtime.declare('one', 'app-two')
+    runtime.reconcileOwners(new Set(['app-two']))
     expect(runtime.getPages('one')).toHaveLength(2)
-    runtime.syncOwners(new Map())
+    runtime.reconcileOwners(new Set())
     expect(runtime.getPages('one')).toEqual([])
     expect(runtime.openPage('one')).toBeUndefined()
   })
