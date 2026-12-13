@@ -1118,7 +1118,7 @@ describe('local agent settings navigation', () => {
     })
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/test/cli' }] as never
-      return { models: [] } as never
+      return { models: [] }
     })
     const user = userEvent.setup()
     render(<LocalAgentDirectory />)
@@ -1139,10 +1139,23 @@ describe('local agent settings navigation', () => {
       deletedAt: new Date().toISOString()
     }
     publishAgent(agent)
+    for (const method of [
+      'hasPointerCapture',
+      'setPointerCapture',
+      'releasePointerCapture',
+      'scrollIntoView'
+    ] as const) {
+      if (!(method in HTMLElement.prototype)) {
+        Object.defineProperty(HTMLElement.prototype, method, {
+          configurable: true,
+          value: method === 'hasPointerCapture' ? () => false : () => {}
+        })
+      }
+    }
     const restores: unknown[] = []
     vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/test/cli' }] as never
-      if (route === 'ai.local_agents.check') return { ok: true, status: 'ready' } as never
+      if (route === 'ai.local_agents.check') return { ok: true, status: 'ready' }
       if (route === 'ai.agent.restore') {
         restores.push(input)
         agent = {
@@ -1154,13 +1167,13 @@ describe('local agent settings navigation', () => {
             executableOverride: '/test/edited-cli',
             args: ['edited-arg'],
             env: { EDITED: '1' },
-            browserControl: 'readonly'
+            browserControl: 'disabled'
           }
         }
         publishAgent(agent)
         return agent
       }
-      return { models: [] } as never
+      return { models: [] }
     })
     const user = userEvent.setup()
     render(<LocalAgentDirectory />)
@@ -1169,6 +1182,8 @@ describe('local agent settings navigation', () => {
     fireEvent.change(dialog.getByRole('textbox', { name: /可执行程序/ }), { target: { value: '/test/edited-cli' } })
     fireEvent.change(dialog.getByLabelText('启动参数（JSON 数组）'), { target: { value: '["edited-arg"]' } })
     fireEvent.change(dialog.getByLabelText('环境变量（JSON 对象）'), { target: { value: '{"EDITED":"1"}' } })
+    await user.click(dialog.getByRole('combobox', { name: '内置浏览器控制' }))
+    await user.click(await screen.findByRole('option', { name: '禁用' }))
     await user.click(dialog.getByRole('button', { name: '启用此智能体' }))
     await waitFor(() => expect(restores).toHaveLength(1))
     expect(restores[0]).toEqual({
@@ -1177,7 +1192,7 @@ describe('local agent settings navigation', () => {
         executableOverride: '/test/edited-cli',
         args: ['edited-arg'],
         env: { EDITED: '1' },
-        browserControl: 'readonly'
+        browserControl: 'disabled'
       }
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())

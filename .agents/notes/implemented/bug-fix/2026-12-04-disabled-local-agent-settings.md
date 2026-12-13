@@ -12,8 +12,8 @@ Separately, installing Pi, Kimi, and other npm/uv agents failed with a managed-e
 
 ## Decision
 
-- Archived preset agents keep the Advanced settings entry enabled. Opening settings, restoring (save re-enables), and uninstalling a detected system CLI all work while the agent is disabled. Restore accepts edited launch settings for presets as well as custom agents, so the Advanced settings Enable action persists executable, args, and env edits while restoring the same agent.
-- Managed-environment install failures now distinguish the offending path: a Cherry-managed manager executable reports `managed_executable` and asks for a system manager executable, while a managed install destination reports `managed_runtime` with the managed target as `detail` and asks to point the manager at a system install location instead. Registry-installed agents (e.g. opencode) go through the same managed-environment guard as preset npm packages.
+- Archived preset agents keep the Advanced settings entry enabled. Opening settings, restoring (save re-enables), and uninstalling an eligible detected CLI (a system or mise installation) all work while the agent is disabled. Restore accepts edited launch settings for presets as well as custom agents, so the Advanced settings Enable action persists executable, args, env, and browser-control edits while restoring the same agent.
+- Managed-environment install failures now distinguish the offending path: a Cherry-managed manager executable reports `managed_executable` and asks for a system manager executable, while a managed install destination reports `managed_runtime` with the managed target as `detail` and asks to point the manager at a system install location instead. Registry-installed agents that use an npm/uv distribution go through the same managed-environment guard as preset npm packages.
 
 ## Alternatives considered
 
@@ -22,7 +22,7 @@ Separately, installing Pi, Kimi, and other npm/uv agents failed with a managed-e
 
 ## Consequences
 
-Preset rows remain permanent; disabling archives the Agent and uninstall removes only the detected system CLI. Installations with a `bundled` detection source still expose no uninstall control, consistent with [the SDK-fallback note](2026-11-28-claude-cli-sdk-fallback.md): Cherry Studio does not remove its own shipped binaries through the package-manager path.
+Preset rows remain permanent; disabling archives the Agent and uninstall removes only the eligible detected CLI (a system or mise installation). Installations with a `bundled` detection source still expose no uninstall control, consistent with [the SDK-fallback note](2026-11-28-claude-cli-sdk-fallback.md): Cherry Studio does not remove its own shipped binaries through the package-manager path.
 
 ## Verification
 
