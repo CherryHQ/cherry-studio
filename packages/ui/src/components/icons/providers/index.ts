@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-11-14T13:47:05.390Z
- * Total icons: 175
+ * Generated at: 2026-11-28T21:51:04.000Z
+ * Total icons: 176
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -40,6 +40,7 @@ export { ClaudeCodeIcon as ClaudeCode } from './claude-code'
 export { CloudflareIcon as Cloudflare } from './cloudflare'
 export { CohereIcon as Cohere } from './cohere'
 export { ComfyuiIcon as Comfyui } from './comfyui/comfyui'
+export { CommandcodeIcon as Commandcode } from './commandcode/commandcode'
 export { ComposioIcon as Composio } from './composio'
 export { CozeIcon as Coze } from './coze'
 export { DangbeiIcon as Dangbei } from './dangbei'

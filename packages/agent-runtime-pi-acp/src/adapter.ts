@@ -4,16 +4,19 @@ import { type AcpJsonModelProfile } from '@cherrystudio/agent-runtime-acp/profil
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { bindPiContextUsage } from './contextUsage'
+import { projectPiAcpToolCall } from './tools'
 
 const startup = z.object({ piAcp: z.object({ startupInfo: z.string().min(1) }) })
 
-export const piAcpAdapter: Required<Pick<AcpHarnessAdapter, 'bind' | 'setupUpdate'>> = {
+export const piAcpAdapter: Required<Pick<AcpHarnessAdapter, 'bind' | 'setupUpdate' | 'projectToolCall'>> = {
   setupUpdate: 'agent_message_chunk',
+  projectToolCall: projectPiAcpToolCall,
   bind({ agentCapabilities, agent, sessionId, newSessionMetadata, currentModel }) {
     let banner = startup.safeParse(newSessionMetadata).data?.piAcp.startupInfo
     const context = bindPiContextUsage(agentCapabilities?._meta, agent, sessionId, currentModel)
     return {
       ...context,
+      describeCommand: ({ name }) => (/^skill:\S+$/.test(name) ? { skill: true } : undefined),
       consumeAssistantText(text) {
         if (text !== banner) return false
         banner = undefined
@@ -58,6 +61,10 @@ export async function preparePiAcpLaunch<Source extends string>(
     executable: node.path,
     source: node.source,
     args: [host.bridgeEntry(), ...command.args],
-    env: { ...node.env, PI_ACP_PI_COMMAND: command.env.PI_ACP_PI_COMMAND || command.executable }
+    env: {
+      ...node.env,
+      PI_ACP_PI_COMMAND: command.env.PI_ACP_PI_COMMAND || command.executable,
+      PI_ACP_COMPACTION_EVENTS: '1'
+    }
   }
 }

@@ -33,4 +33,4 @@ Return application icons as PNG data URLs using NSWorkspace, Windows Shell resou
 
 ## Risks
 
-System registrations describe declared support, not parsing correctness. Linux enumeration follows the current desktop's XDG registrations and visibility rules. Build hosts need platform SDKs; Linux release artifacts build in Ubuntu 22.04 containers with QEMU for foreign architectures. Native crashes affect the hosting process. Native launch success does not prove that the destination application rendered the document. Keep the note proposed until platform and packaged acceptance are complete.
+System registrations describe declared support, not parsing correctness. Linux enumeration follows the current desktop's XDG registrations and visibility rules. Build hosts need platform SDKs; Linux release artifacts build in AlmaLinux 8 containers (aligned with the glibc 2.28 baseline) with QEMU for foreign architectures. Native crashes affect the hosting process. Native launch success does not prove that the destination application rendered the document. Keep the note proposed until platform and packaged acceptance are complete.

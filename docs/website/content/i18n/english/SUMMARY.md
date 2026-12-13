@@ -73,7 +73,7 @@
   * [Automation and External Triggers](advanced-basic/automation/README.md)
     * [Channels](advanced-basic/automation/channels.md)
     * [Scheduled Tasks, Heartbeats, and Run History](advanced-basic/automation/scheduled-heartbeat.md)
-  * [Code Mate (Code CLI)](advanced-basic/developer-tools/code-cli.md)
+  * [Agent services (Code CLI)](advanced-basic/developer-tools/code-cli.md)
 * **Configuration & Data**
   * [Model Service Configuration](pre-basic/providers/README.md)
     * [Model Service Settings](pre-basic/settings/providers.md)
@@ -113,7 +113,7 @@
         * [Free Internet Mode](pre-basic/websearch/free-search.md)
         * [Web Search Blacklist Configuration](pre-basic/websearch/blacklist.md)
         * [SearXNG Local Deployment and Configuration](pre-basic/websearch/searxng.md)
-      * [Document Processing](pre-basic/settings/doc-process.md)
+      * [Doc Parsing](pre-basic/settings/doc-process.md)
       * [OCR](pre-basic/settings/ocr.md)
     * **Appearance & Productivity**
       * [Display Settings](pre-basic/settings/display.md)
@@ -122,6 +122,7 @@
       * [Notifications](pre-basic/settings/notification.md)
       * [Usage Statistics](pre-basic/settings/usage.md)
       * [Shortcut Settings](pre-basic/settings/key-shortcut.md)
+      * [Device Connections](pre-basic/settings/device-connections.md)
     * **System**
       * [General Settings](pre-basic/settings/general.md)
       * [Environment Dependencies](pre-basic/settings/env-dependencies.md)
@@ -160,15 +161,13 @@
   * [MCP Troubleshooting](advanced-basic/extensions/mcp/troubleshooting.md)
   * [Trace and Developer Mode](advanced-basic/developer-tools/trace.md)
   * [Effective Questioning Methods](question-contact/ask.md)
-  * [Feedback & Suggestions](question-contact/suggestions.md)
+  * [Feedback](question-contact/suggestions.md)
 * **Developers & Contribution**
   * [Development and Diagnostics](advanced-basic/developer-tools/README.md)
   * [Contribute Code](contribution/code.md)
   * [Contribute to Documentation](contribution/docs.md)
 * **About**
   * [Business Cooperation](contact-us/questions.md)
-  * [Privacy Policy](about/privacypolicy.md)
-  * [Open Source License](contact-us/questions/license.md)
 
 ## Mobile
 

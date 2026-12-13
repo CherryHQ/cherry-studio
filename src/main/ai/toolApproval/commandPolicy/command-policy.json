@@ -92,7 +92,7 @@
       "id": "forced-overwrite",
       "selector": {
         "kind": "command",
-        "executables": ["mv", "cp"],
+        "executables": ["mv", "cp", "move-item", "copy-item"],
         "options": {
           "anyOf": ["-f", "--force"]
         }
