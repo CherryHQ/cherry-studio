@@ -129,6 +129,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gpt-6-sol-pro',
           'o3',
           'o3-mini',
+          'o3-pro',
           'o4-mini'
         ]
       }
@@ -332,6 +333,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gpt-5-pro',
           'o3',
           'o3-mini',
+          'o3-pro',
           'o4-mini'
         ]
       }
@@ -436,6 +438,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gpt-5-pro',
           'o3',
           'o3-mini',
+          'o3-pro',
           'o4-mini'
         ]
       }
@@ -517,7 +520,11 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
         ids: [
           'deepseek-r1',
           'deepseek-r1-distill-llama-70b',
+          'deepseek-r1-distill-llama-8b',
+          'deepseek-r1-distill-qwen-1-5b',
           'deepseek-r1-distill-qwen-14b',
+          'deepseek-r1-distill-qwen-32b',
+          'deepseek-r1-distill-qwen-7b',
           'deepseek-v3',
           'deepseek-v3-1',
           'deepseek-v3-1-terminus',
@@ -880,6 +887,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gpt-5-pro',
           'o3',
           'o3-mini',
+          'o3-pro',
           'o4-mini'
         ]
       }
@@ -982,6 +990,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gpt-6-sol',
           'o3',
           'o3-mini',
+          'o3-pro',
           'o4-mini'
         ]
       }
@@ -1012,7 +1021,11 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-sonnet-4-6',
           'deepseek-r1',
           'deepseek-r1-distill-llama-70b',
+          'deepseek-r1-distill-llama-8b',
+          'deepseek-r1-distill-qwen-1-5b',
           'deepseek-r1-distill-qwen-14b',
+          'deepseek-r1-distill-qwen-32b',
+          'deepseek-r1-distill-qwen-7b',
           'deepseek-v3',
           'deepseek-v3-1',
           'deepseek-v3-1-terminus',
@@ -1157,6 +1170,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'minimax-m2-1',
           'o3',
           'o3-mini',
+          'o3-pro',
           'o4-mini',
           'qwen-flash',
           'qwen-flash-character',
