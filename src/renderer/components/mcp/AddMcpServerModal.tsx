@@ -1,12 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ImportIcon } from 'lucide-react'
 import type { FC } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
 import {
+  Alert,
+  Badge,
   Button,
   Dialog,
   DialogContent,
@@ -27,7 +29,6 @@ import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { LazyCodeEditor } from '@renderer/components/LazyCodeEditor'
-import { useTimer } from '@renderer/hooks/useTimer'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
@@ -37,8 +38,7 @@ import { toCreateMcpServerDto } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
-
-import { resolveMcpPackageIconUrl, resolveMcpPackagePathPlaceholders, resolveMcpPackageVersion } from './mcpPackage'
+import type { PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 
 const logger = loggerService.withContext('AddMcpServerModal')
 
@@ -106,8 +106,16 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   const [importMethod, setImportMethod] = useState<'json' | 'dxt' | 'mcpb'>(initialImportMethod)
 
   const [packageFile, setPackageFile] = useState<File | null>(null)
-  const { setTimeoutTimer } = useTimer()
+  const [pendingUpgradePreview, setPendingUpgradePreview] = useState<PluginInstallPreview | null>(null)
+  const [packageError, setPackageError] = useState<string | null>(null)
+  const pendingUpgradePreviewRef = useRef<PluginInstallPreview | null>(null)
+  pendingUpgradePreviewRef.current = pendingUpgradePreview
   const invalidateCache = useInvalidateCache()
+
+  const cancelUpgradePreview = async (preview: PluginInstallPreview | null) => {
+    if (!preview) return
+    await ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => {})
+  }
 
   // A failed connect stays enabled on purpose: the server card only surfaces the runtime error for
   // active servers, so disabling it again would hide why the import did not work.
@@ -131,6 +139,11 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   // Update import method when initialImportMethod changes
   useEffect(() => {
     setImportMethod(initialImportMethod)
+    setPackageError(null)
+    if (pendingUpgradePreviewRef.current) {
+      void cancelUpgradePreview(pendingUpgradePreviewRef.current)
+      setPendingUpgradePreview(null)
+    }
   }, [initialImportMethod])
 
   /**
@@ -175,7 +188,9 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
       if (importMethod === 'dxt' || importMethod === 'mcpb') {
         const isMcpbImport = importMethod === 'mcpb'
 
-        if (!packageFile) {
+        if (pendingUpgradePreview) {
+          // Proceed directly to confirmation with the pending preview
+        } else if (!packageFile) {
           toast.error(
             t(
               isMcpbImport
@@ -187,88 +202,57 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
           return
         }
 
-        // Process package file
-        try {
-          const installTimestamp = Date.now()
-          const packageBuffer = await packageFile.arrayBuffer()
-          const result = isMcpbImport
-            ? await ipcApi.request('mcp.package.upload_mcpb', { buffer: packageBuffer, fileName: packageFile.name })
-            : await ipcApi.request('mcp.package.upload_dxt', { buffer: packageBuffer, fileName: packageFile.name })
+        const finalizePackageInstall = async (preview: PluginInstallPreview) => {
+          let installed
+          try {
+            installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
+          } catch (confirmError) {
+            await ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => {})
+            setPendingUpgradePreview(null)
+            throw confirmError
+          }
 
-          if (!result.success) {
-            toast.error(
-              result.error ||
-                t(
-                  isMcpbImport
-                    ? 'settings.mcp.addServer.importFrom.mcpbProcessFailed'
-                    : 'settings.mcp.addServer.importFrom.dxtProcessFailed'
-                )
+          await invalidateCache('/mcp-servers').catch((cacheError) =>
+            logger.warn('Failed to refresh MCP server list after plugin package install', cacheError as Error)
+          )
+          if (installed.skills.length > 0) {
+            await invalidateCache('/skills').catch((cacheError) =>
+              logger.warn('Failed to refresh skills list after plugin package install', cacheError as Error)
             )
-            setLoading(false)
+          }
+
+          toast.success(t('settings.plugins.installSuccess', { name: installed.display.displayName }))
+          form.reset({ serverConfig: '' })
+          setPackageFile(null)
+          setPendingUpgradePreview(null)
+          setPackageError(null)
+          onClose()
+        }
+
+        // Process package file via the unified plugin pipeline
+        try {
+          setPackageError(null)
+          if (pendingUpgradePreview) {
+            await finalizePackageInstall(pendingUpgradePreview)
+            return
+          }
+          if (!packageFile) return
+
+          const packageBuffer = await packageFile.arrayBuffer()
+          const preview = await ipcApi.request('plugin.install.preview_archive', {
+            buffer: packageBuffer,
+            fileName: packageFile.name
+          })
+
+          if (preview.isUpgrade) {
+            setPendingUpgradePreview(preview)
             return
           }
 
-          const { manifest, extractDir } = result.data
-
-          // Process args with variable substitution
-          const processedArgs = manifest.server.mcp_config.args
-            .map((arg) => {
-              // Replace ${__dirname} with the extraction directory
-              let processedArg = resolveMcpPackagePathPlaceholders(arg, extractDir)
-
-              // For now, remove user_config variables and their values
-              processedArg = processedArg.replace(/--[^=]*=\$\{user_config\.[^}]+\}/g, '')
-
-              return processedArg.trim()
-            })
-            .filter((arg) => arg.trim() !== '' && arg !== '--' && arg !== '=' && !arg.startsWith('--='))
-
-          logger.debug(`Processed ${isMcpbImport ? 'MCPB' : 'DXT'} args:`, processedArgs)
-
-          // Create MCP server DTO from package manifest (ID auto-generated by DB)
-          const serverDto: CreateMcpServerDto = toCreateMcpServerDto({
-            name: manifest.display_name || manifest.name,
-            description: `${manifest.description || manifest.long_description || ''}`,
-            baseUrl: '',
-            command: manifest.server.mcp_config.command,
-            args: processedArgs,
-            env: manifest.server.mcp_config.env || {},
-            isActive: false,
-            type: 'stdio' as const,
-            // Add package-specific metadata
-            dxtVersion: resolveMcpPackageVersion(manifest),
-            dxtPath: extractDir,
-            // Add additional metadata from manifest
-            logoUrl: resolveMcpPackageIconUrl(manifest.icon, extractDir),
-            provider: manifest.author?.name,
-            providerUrl: manifest.author?.url || manifest.homepage || manifest.repository?.url,
-            tags: manifest.keywords,
-            installSource: 'manual' as const,
-            isTrusted: true,
-            installedAt: installTimestamp,
-            trustedAt: installTimestamp
-          })
-
-          const [createdServer] = await onSuccess([serverDto])
-          form.reset({ serverConfig: '' })
-          setPackageFile(null)
-          onClose()
-
-          setTimeoutTimer(
-            'handleOk',
-            () => {
-              activateImportedServer(createdServer).catch((connError: any) => {
-                // Don't show error for package servers as they might need additional setup
-                logger.warn(
-                  `Package server ${createdServer.name} failed to start, this is normal for servers requiring additional configuration`,
-                  connError
-                )
-              })
-            },
-            1000
-          ) // Delay to ensure server is properly added to store
+          await finalizePackageInstall(preview)
         } catch (error) {
           logger.error(`${isMcpbImport ? 'MCPB' : 'DXT'} processing error:`, error as Error)
+          setPackageError(error instanceof Error ? error.message : null)
           toast.error(
             t(
               isMcpbImport
@@ -324,10 +308,19 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   }
 
   const handleClose = () => {
+    void cancelUpgradePreview(pendingUpgradePreview)
+    setPendingUpgradePreview(null)
+    setPackageError(null)
     form.reset({ serverConfig: '' })
     setPackageFile(null)
     setImportMethod(initialImportMethod)
     onClose()
+  }
+
+  const handleBackFromUpgradePreview = () => {
+    void cancelUpgradePreview(pendingUpgradePreview)
+    setPendingUpgradePreview(null)
+    setPackageError(null)
   }
 
   return (
@@ -379,6 +372,33 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
               />
             </form>
           </Form>
+        ) : pendingUpgradePreview ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="truncate text-sm font-semibold text-foreground">
+                {pendingUpgradePreview.display.displayName}
+              </span>
+              <span className="text-xs text-muted-foreground tabular-nums">v{pendingUpgradePreview.version}</span>
+              <Badge
+                variant="secondary"
+                className="border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
+                {t('settings.plugins.upgradeBadge', {
+                  version: pendingUpgradePreview.existingVersion ?? '0.0.0'
+                })}
+              </Badge>
+            </div>
+            <Alert
+              type="warning"
+              showIcon
+              description={t('settings.mcp.addServer.importFrom.upgradeConfirmDescription', {
+                name: pendingUpgradePreview.display.displayName,
+                pluginId: pendingUpgradePreview.pluginId,
+                existingVersion: pendingUpgradePreview.existingVersion ?? '0.0.0',
+                version: pendingUpgradePreview.version
+              })}
+            />
+            {packageError && <Alert type="error" showIcon description={packageError} />}
+          </div>
         ) : (
           <div className="flex flex-col gap-2">
             <Label>
@@ -392,7 +412,12 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
               accept={{ 'application/octet-stream': [importMethod === 'mcpb' ? '.mcpb' : '.dxt'] }}
               maxFiles={1}
               src={packageFile ? [packageFile] : undefined}
-              onDrop={(files) => setPackageFile(files[0] ?? null)}>
+              onDrop={(files) => {
+                void cancelUpgradePreview(pendingUpgradePreview)
+                setPendingUpgradePreview(null)
+                setPackageError(null)
+                setPackageFile(files[0] ?? null)
+              }}>
               <div className="flex flex-col items-center gap-1 text-sm">
                 <ImportIcon className="size-5 text-muted-foreground" />
                 <span>
@@ -412,15 +437,25 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
                   : 'settings.mcp.addServer.importFrom.dxtHelp'
               )}
             </p>
+            {packageError && <Alert type="error" showIcon description={packageError} />}
           </div>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={handleClose}>
+          {pendingUpgradePreview && (
+            <Button variant="ghost" className="mr-auto" disabled={loading} onClick={handleBackFromUpgradePreview}>
+              {t('common.back')}
+            </Button>
+          )}
+          <Button variant="outline" disabled={loading} onClick={handleClose}>
             {t('common.cancel')}
           </Button>
           {importMethod === 'json' ? (
             <Button type="submit" form="add-mcp-server-form" disabled={loading}>
               {t('common.confirm')}
+            </Button>
+          ) : pendingUpgradePreview ? (
+            <Button onClick={() => handleOk()} disabled={loading}>
+              {t('settings.plugins.confirmUpdate')}
             </Button>
           ) : (
             <Button onClick={() => handleOk()} disabled={loading || !packageFile}>

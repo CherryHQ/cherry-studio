@@ -581,6 +581,35 @@ describe('SlackAdapter', () => {
     expect(updateBody.text).toBe('partial text...')
   })
 
+  it('delivers the full final reply through the Slack draft and follow-up messages', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    await adapter.onTextUpdate('C0ALLOWED', 'preview')
+    mockNetFetch.mockClear()
+    const text = '**' + 'a'.repeat(3998) + '**' + 'b'.repeat(4000) + 'last line'
+    const delivery = adapter.onStreamComplete('C0ALLOWED', text)
+    await vi.runAllTimersAsync()
+    expect(await delivery).toBe(true)
+    expect(mockNetFetch.mock.calls.map(([url, init]) => [url.split('/').at(-1), JSON.parse(init.body).text])).toEqual([
+      ['chat.update', '*' + 'a'.repeat(3998) + '*'],
+      ['chat.postMessage', 'b'.repeat(4000)],
+      ['chat.postMessage', 'last line']
+    ])
+  })
+
+  it('reports a failed Slack continuation without requesting a replay of the delivered prefix', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    await adapter.onTextUpdate('C0ALLOWED', 'preview')
+    mockNetFetch.mockClear()
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true }))
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: false, error: 'ratelimited' }))
+    const failure = expect(adapter.onStreamComplete('C0ALLOWED', 'a'.repeat(4001))).rejects.toThrow('ratelimited')
+    await vi.runAllTimersAsync()
+    await failure
+    expect(mockNetFetch.mock.calls.map(([, init]) => JSON.parse(init.body).text)).toEqual(['a'.repeat(4000), 'a'])
+  })
+
   it('onStreamComplete() edits the final message and returns true', async () => {
     const adapter = await connectAdapter()
     vi.useFakeTimers()

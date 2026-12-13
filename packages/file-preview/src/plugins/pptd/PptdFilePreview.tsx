@@ -165,8 +165,7 @@ function PptdFilePreview({ document }: FilePreviewPluginProps) {
               </pre>
             ) : (
               <div className="flex flex-1 items-center justify-center overflow-auto p-4">
-                // Keyed by page path: two pages may reuse element ids and array // positions, and without a page-bound
-                key per-element state (image // failure, natural size) leaks into the next page.
+                {/* Pages can share element IDs, so scope per-element image state to the page path. */}
                 <PptdSlideCanvas
                   key={page.path}
                   presentation={project.presentation}

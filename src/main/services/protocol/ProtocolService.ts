@@ -43,6 +43,8 @@ export class ProtocolService extends BaseService {
     const panel = application.startupPanel
     if (panel) {
       focusNativeWindow(panel)
+      // Record pre-ready activation so a tray launch opens Main after dismissing the panel.
+      if (!this.areServicesReady) this.pendingActivation = true
     } else if (this.areServicesReady) {
       // A global shortcut activates the app through Quick Assistant; don't redirect focus to Main.
       const quickAssistantIsFocused = application
@@ -50,9 +52,7 @@ export class ProtocolService extends BaseService {
         .getWindowsByType(WindowType.QuickAssistant)
         .some((window) => window.isFocused())
       if (!quickAssistantIsFocused) application.get('MainWindowService').showMainWindow()
-    } else {
-      this.pendingActivation = true
-    }
+    } else this.pendingActivation = true
   }
 
   protected async onInit() {

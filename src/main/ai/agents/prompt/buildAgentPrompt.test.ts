@@ -127,6 +127,53 @@ describe('Agent prompt onboarding', () => {
     })
   })
 
+  // Catches a render_ui name the runtime cannot call, or a Pi call routed through codemode, which draws nothing.
+  describe('render_ui guidance through each runtime prompt entry point', () => {
+    const established = (type: 'claude-code' | 'pi-durable') => ({
+      type,
+      name: 'Agent',
+      instructions: 'Help.',
+      configuration: { bootstrap_completed: true },
+      modelName: null
+    })
+    const piPrompt = (genUiEnabled: boolean, disabledTools: string[] = []) =>
+      buildPiAgentPrompt({
+        agent: established('pi-durable'),
+        workspacePath,
+        agentDataPath: workspacePath,
+        channelLinked: false,
+        genUiEnabled,
+        disabledTools: new Set(disabledTools),
+        knowledgeBaseScope: []
+      })
+
+    it('Claude Code names the direct tool', async () => {
+      const { append } = await buildClaudeAgentPrompt({
+        agent: established('claude-code'),
+        cwd: workspacePath,
+        agentDataPath: workspacePath,
+        disallowedTools: [],
+        genUiEnabled: true
+      })
+
+      expect(append).toContain('## Inline UI\n`mcp__cherry-tools__render_ui` draws UI')
+      expect(append).toContain('use AskUserQuestion rather than fields and Buttons')
+    })
+
+    it('Pi Durable names the direct tool, which scripts cannot call', async () => {
+      const { append } = await piPrompt(true)
+
+      expect(append).toContain('## Inline UI\n`mcp__cherry_tools__render_ui` draws UI')
+      expect(append).not.toContain('tools.mcp__cherry_tools__render_ui')
+    })
+
+    it('leaves the section out when the switch is off or the tool is disabled', async () => {
+      for (const { blocks } of [await piPrompt(false), await piPrompt(true, ['mcp__cherry_tools__render_ui'])]) {
+        expect(blocks.some(({ key }) => key === 'gen_ui')).toBe(false)
+      }
+    })
+  })
+
   it('personalizes a new Agent with a configured role without replacing that role', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)

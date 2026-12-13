@@ -2,7 +2,7 @@ import { Bell, CalendarClock, Check, ChevronRight } from 'lucide-react'
 import { createContext, lazy, Suspense, use, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Drawer, DrawerContent, DrawerTitle, ScrollArea } from '@cherrystudio/ui'
+import { Button, Drawer, DrawerContent, DrawerTitle, DropdownMenuItem, ScrollArea } from '@cherrystudio/ui'
 import { useDataChange, useInfiniteFlatItems, useInfiniteQuery, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
@@ -315,17 +315,14 @@ export function NotificationCenterButton({
   const center = useNotificationCenter()
   if (!center) return null
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
+    <DropdownMenuItem
       data-notification-trigger={drawerSide}
-      className="h-8 min-h-8 w-full justify-start gap-2 rounded-md bg-transparent px-2 py-0 text-[13px] text-foreground leading-5"
+      className="h-8 min-h-8 gap-2 py-0"
       aria-label={t('settings.notification.title')}
       aria-describedby={center.hasUnread ? unreadDescriptionId : undefined}
       aria-expanded={center.open}
       aria-controls="notification-center"
-      onClick={() => {
+      onSelect={() => {
         center.toggle(drawerSide)
         onRequestClose?.()
       }}>
@@ -341,7 +338,7 @@ export function NotificationCenterButton({
       <span className="shrink-0 text-muted-foreground">
         <ChevronRight className="size-4" aria-hidden="true" />
       </span>
-    </Button>
+    </DropdownMenuItem>
   )
 }
 

@@ -9,8 +9,11 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { application } from '@application'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
-import { ENDPOINT_TYPE, type Model, ModelSchema } from '@shared/data/types/model'
+import { providerService } from '@data/services/ProviderService'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY, ModelSchema } from '@shared/data/types/model'
 import { type AuthConfig, type Provider, ProviderSchema } from '@shared/data/types/provider'
 import { getRawModelId } from '@shared/utils/model'
 
@@ -44,6 +47,7 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
         name: model.name,
         capabilities: model.capabilities,
         endpointTypes: model.endpointTypes,
+        maxOutputTokens: model.maxOutputTokens,
         supportsStreaming: model.supportsStreaming,
         isEnabled: true,
         orderKey: `a${index}`
@@ -116,7 +120,11 @@ beforeEach(() => {
   vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
     key === 'feature.provider_registry.data' && filename
       ? resolve(process.cwd(), 'packages/provider-registry/data', filename)
-      : getPath(key, filename)
+      : key === 'app.root'
+        ? filename
+          ? resolve(process.cwd(), filename)
+          : process.cwd()
+        : getPath(key, filename)
   )
   providerRegistryService.clearCache()
 })
@@ -127,17 +135,24 @@ afterEach(() => {
 })
 
 it.each([
-  ['anthropic-messages', 'anthropic', '/v1/messages'],
-  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions'],
-  ['openai-responses', 'openai', '/v1/responses'],
-  ['google-generate-content', 'google', '/v1beta/'],
+  ['anthropic-messages', 'anthropic', '/v1/messages', { expected: 8192 }],
+  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { expected: undefined }],
+  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { model: 32768, expected: 32768 }],
+  ['openai-chat-completions', 'openai-compatible', '/v1/chat/completions', { call: 4096, expected: 4096 }],
+  [undefined, 'openai-compatible', '/v1/chat/completions', { expected: undefined }],
+  [undefined, 'openai-compatible', '/v1/chat/completions', { model: 32768, expected: 32768 }],
+  [undefined, 'openai-compatible', '/v1/chat/completions', { call: 4096, expected: 4096 }],
+  ['openai-responses', 'openai', '/v1/responses', { expected: undefined }],
+  ['openai-responses', 'openai', '/v1/responses', { call: 12000, expected: 12000 }],
+  ['google-generate-content', 'google', '/v1beta/', { expected: undefined }],
+  ['google-generate-content', 'google', '/v1beta/', { call: 12000, expected: 12000 }],
   ['openai-chat-completions', 'azure', '/v1/chat/completions'],
   ['openai-responses', 'azure-responses', '/v1/chat/completions'],
   ['anthropic-messages', 'bedrock', '/v1/chat/completions'],
   ['google-generate-content', 'google-vertex', '/v1/chat/completions'],
   ['anthropic-messages', 'google-vertex-anthropic', '/v1/chat/completions'],
   ['ollama-chat', 'ollama', '/v1/chat/completions']
-] as const)('routes %s / %s through protocol objects', async (endpointType, adapterFamily, path) => {
+] as const)('routes %s / %s through %s (%j)', async (endpointType, adapterFamily, path, budget?) => {
   const provider = ProviderSchema.parse({
     isEnabled: true,
     apiKeys: [],
@@ -147,7 +162,9 @@ it.each([
     name: 'Route fixture',
     reportsActualCost: false,
     defaultChatEndpoint: endpointType,
-    endpointConfigs: { [endpointType]: { adapterFamily, baseUrl: 'https://upstream.invalid' } }
+    endpointConfigs: {
+      [endpointType ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily, baseUrl: 'https://upstream.invalid' }
+    }
   })
   const model = ModelSchema.parse({
     isEnabled: true,
@@ -157,6 +174,7 @@ it.each([
     providerId: provider.id,
     name: 'Route fixture',
     apiModelId: 'wire-model',
+    maxOutputTokens: budget && 'model' in budget ? budget.model : undefined,
     capabilities: []
   })
   registerGatewayModels(
@@ -169,7 +187,8 @@ it.each([
   const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
   const reply = await binding.modelRuntime.completeSimple(
     binding.model,
-    normalizeContext({ messages: [{ role: 'user', content: 'fixture', timestamp: 1 }] })
+    normalizeContext({ messages: [{ role: 'user', content: 'fixture', timestamp: 1 }] }),
+    { maxTokens: budget && 'call' in budget ? budget.call : undefined }
   )
   expect(gateway.requests, reply.errorMessage).toHaveLength(1)
   expect(gateway.requests[0].api).toBe(
@@ -182,6 +201,13 @@ it.each([
           : 'openai-completions'
   )
   expect(gateway.requests[0].body).toMatchObject({ model: 'route-fixture:wire-model' })
+  if (budget) {
+    const body = JSON.parse(JSON.stringify(gateway.requests[0].body))
+    expect(
+      body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens ?? body.config?.maxOutputTokens
+    ).toBe(budget.expected)
+  }
+  if (budget && budget.expected === undefined) expect(binding.model.maxTokens).toBe(0)
 })
 
 it.each(['grok-cli', 'openai-codex'])('registers %s OAuth models with internal credentials', async (providerId) => {
@@ -341,29 +367,108 @@ it('does not set supportsUsageInStreaming for non-completions protocols', async 
   )
 })
 
-it.each(['custom:anthropic', 'claude-code'])('rejects an unroutable provider %s', async (providerId) => {
+it('routes built-in deepseek deepseek-flash through the internal gateway', async () => {
+  dbh.db
+    .insert(userProviderTable)
+    .values({
+      providerId: 'deepseek',
+      presetProviderId: 'deepseek',
+      name: 'DeepSeek',
+      isEnabled: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'deepseek::deepseek-flash',
+      providerId: 'deepseek',
+      modelId: 'deepseek-flash',
+      presetModelId: 'deepseek-flash',
+      isEnabled: true,
+      orderKey: 'a0'
+    })
+    .run()
+  const provider = providerService.getByProviderId('deepseek')
+  const model = modelService.getByKey('deepseek', 'deepseek-flash')
+  const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
+  const reply = await binding.modelRuntime.completeSimple(
+    binding.model,
+    normalizeContext({ messages: [{ role: 'user', content: 'fixture', timestamp: 1 }] })
+  )
+  expect(gateway.requests, reply.errorMessage).toHaveLength(1)
+  expect(gateway.requests[0].api).toBe('anthropic-messages')
+  expect(gateway.requests[0].body).toMatchObject({ model: 'deepseek:deepseek-flash' })
+})
+
+it.each(['custom:anthropic', 'claude-code'])(
+  'rejects an unroutable provider %s as a local error',
+  async (providerId) => {
+    const provider = ProviderSchema.parse({
+      isEnabled: true,
+      apiKeys: [],
+      authType: 'api-key',
+      settings: {},
+      id: providerId,
+      name: 'Fixture',
+      reportsActualCost: false,
+      ...(providerId === 'claude-code' ? { authMethods: ['external-cli'] } : {})
+    })
+    const model = ModelSchema.parse({
+      isEnabled: true,
+      isHidden: false,
+      supportsStreaming: true,
+      id: `${providerId}::model`,
+      providerId,
+      name: 'Fixture',
+      capabilities: []
+    })
+    let failure: unknown
+    try {
+      await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).toBeInstanceOf(Error)
+    expect(serializeError(failure)).toMatchObject({
+      errorSource: 'local',
+      message: `Provider "${providerId}" cannot be routed through the internal gateway for pi agents`
+    })
+  }
+)
+
+it('names the model and provider in a local error when a model on a routable provider is rejected', async () => {
   const provider = ProviderSchema.parse({
     isEnabled: true,
     apiKeys: [],
     authType: 'api-key',
     settings: {},
-    id: providerId,
-    name: 'Fixture',
+    id: 'deepseek',
+    name: 'DeepSeek',
     reportsActualCost: false,
-    ...(providerId === 'claude-code' ? { authMethods: ['external-cli'] } : {})
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   })
   const model = ModelSchema.parse({
     isEnabled: true,
     isHidden: false,
     supportsStreaming: true,
-    id: `${providerId}::model`,
-    providerId,
-    name: 'Fixture',
-    capabilities: []
+    id: 'deepseek::deepseek-flash',
+    providerId: 'deepseek',
+    apiModelId: 'deepseek-flash',
+    name: 'DeepSeek V4.1 Flash',
+    capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
   })
-  await expect(createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)).rejects.toThrow(
-    'cannot be routed through the internal gateway'
-  )
+  let failure: unknown
+  try {
+    await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
+  } catch (error) {
+    failure = error
+  }
+  expect(failure).toBeInstanceOf(Error)
+  expect(serializeError(failure)).toMatchObject({
+    errorSource: 'local',
+    message: 'Model "deepseek-flash" on provider "deepseek" cannot be routed through the internal gateway for pi agents'
+  })
 })
 
 it('preserves a per-call output cap when native reasoning disagrees with the gateway selection', async () => {

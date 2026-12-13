@@ -157,7 +157,8 @@ vi.mock('react-i18next', () => ({
           'openclaw.title': 'OpenClaw',
           'paintings.title': 'Paintings',
           'title.launchpad': 'Launchpad',
-          'translate.title': 'Translate'
+          'translate.title': 'Translate',
+          'settings.usage.title': 'Usage'
         }[key] ??
         options?.defaultValue ??
         key
@@ -209,6 +210,12 @@ describe('LaunchpadPage', () => {
     render(<LaunchpadPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Unified Gateway' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
+  })
+
+  it('opens the usage page from its launchpad tile', async () => {
+    render(<LaunchpadPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Usage' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/usage' })
   })
 
   it('opens the marketplace from its launchpad tile', async () => {
