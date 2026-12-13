@@ -7,9 +7,11 @@
  *   - **non-native** → replaced with its extracted text (office/pdf/text via
  *     `extractDocumentText`, image via OCR, audio/video/binary → a note),
  *     inlined and capped. Over the cap, the head is inlined + a `read_file`
- *     pointer. A non-vision image with no readable text degrades to an omission
- *     note; an unconfigured/failing OCR path stops before the provider call
- *     with a user-facing error.
+ *     pointer. For a vision model, a non-native PDF's pages without a text
+ *     layer (scans) are also rendered and sent as capped page images. A
+ *     non-vision image with no readable text degrades to an omission note; an
+ *     unconfigured/failing OCR path stops before the provider call with a
+ *     user-facing error.
  *
  * Content is always inlined, so visibility never depends on the model choosing
  * to call `read_file` — weak and non-tool models see it too. Other failures
@@ -45,6 +47,7 @@ import { extractDocumentText, noExtractableTextNote } from './attachmentTextExtr
 import { runAttachmentWorker } from './attachmentWorkerClient'
 import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composerFileParts'
 import { materializeNativeFilePart } from './fileProcessor'
+import { preparePdfPageImageParts } from './pdfPageImageParts'
 
 const logger = loggerService.withContext('ai:attachmentRouting')
 
@@ -332,7 +335,13 @@ async function prepareChatMessage<T extends UIMessage>(
         continue
       }
 
-      // Non-native first-party attachment → inline its (capped) text.
+      if (bareExt === 'pdf' && ctx.nativeSupport.image) {
+        const { text, parts } = await preparePdfPageImageParts(fileEntryId, handle, ctx.signal)
+        defer(kept, pending, handle, text || noExtractableTextNote(handle))
+        kept.push(...parts)
+        continue
+      }
+
       const body = await extractNonNativeText(fileEntryId, fileType, handle, ctx.signal)
       defer(kept, pending, handle, body)
     } catch (error) {
