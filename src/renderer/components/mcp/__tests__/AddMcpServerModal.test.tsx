@@ -326,7 +326,43 @@ describe('AddMcpServerModal', () => {
     expect(onSuccess).not.toHaveBeenCalled()
   })
 
-  it('does not install a package whose preview arrives after the modal was closed', async () => {
+  it('still installs a new package whose preview arrives after the modal was closed', async () => {
+    const onSuccess = vi.fn()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    let resolvePreview!: (value: unknown) => void
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.install.preview_archive') return new Promise((resolve) => (resolvePreview = resolve))
+      if (route === 'plugin.install.confirm') {
+        return { id: 'late-dxt', display: { displayName: 'Late DXT' }, skills: [], mcpServers: [] }
+      }
+      return undefined
+    })
+
+    render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="dxt" />)
+    const file = new File([new Uint8Array([80, 75, 3, 4])], 'late.dxt', { type: 'application/octet-stream' })
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => new Uint8Array([80, 75, 3, 4]).buffer
+    })
+
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file)
+    await user.click(screen.getByRole('button', { name: 'common.confirm' }))
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.preview_archive', expect.anything())
+    )
+
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+    resolvePreview({ previewId: 'prev-late', isUpgrade: false })
+
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith('settings.plugins.installSuccess'))
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.confirm', { previewId: 'prev-late' })
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.cancel', expect.anything())
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('releases an upgrade preview that arrives after the modal was closed', async () => {
     const onSuccess = vi.fn()
     const onClose = vi.fn()
     const user = userEvent.setup()
@@ -350,14 +386,52 @@ describe('AddMcpServerModal', () => {
     )
 
     await user.keyboard('{Escape}')
-    expect(onClose).toHaveBeenCalledTimes(1)
-    resolvePreview({ previewId: 'prev-late', isUpgrade: false })
+    resolvePreview({
+      previewId: 'prev-late-upgrade',
+      isUpgrade: true,
+      existingVersion: '1.0.0',
+      version: '2.0.0',
+      display: { displayName: 'Late DXT' },
+      skills: [],
+      mcpServers: []
+    })
 
     await waitFor(() =>
-      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'prev-late' })
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'prev-late-upgrade' })
     )
     expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
-    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'settings.plugins.confirmUpdate' })).not.toBeInTheDocument()
+  })
+
+  it('releases an upgrade preview that arrives after the modal unmounted', async () => {
+    const user = userEvent.setup()
+    let resolvePreview!: (value: unknown) => void
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.install.preview_archive') return new Promise((resolve) => (resolvePreview = resolve))
+      return undefined
+    })
+
+    const { unmount } = render(
+      <AddMcpServerModal visible onClose={vi.fn()} onSuccess={vi.fn()} initialImportMethod="dxt" />
+    )
+    const file = new File([new Uint8Array([80, 75, 3, 4])], 'late.dxt', { type: 'application/octet-stream' })
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => new Uint8Array([80, 75, 3, 4]).buffer
+    })
+
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file)
+    await user.click(screen.getByRole('button', { name: 'common.confirm' }))
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.preview_archive', expect.anything())
+    )
+
+    unmount()
+    resolvePreview({ previewId: 'prev-unmounted-upgrade', isUpgrade: true })
+
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'prev-unmounted-upgrade' })
+    )
   })
 
   it('reports an install that fails after the modal was closed only through a toast', async () => {

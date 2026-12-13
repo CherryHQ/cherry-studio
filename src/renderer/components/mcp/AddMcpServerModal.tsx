@@ -105,6 +105,13 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
   const [fontSize] = usePreference('chat.message.font_size')
   const [loading, setLoading] = useState(false)
   const closeCountRef = useRef(0)
+  // Unmounting ends the modal like a close, so a late upgrade preview is released instead of held by a dead hook.
+  useEffect(
+    () => () => {
+      closeCountRef.current += 1
+    },
+    []
+  )
   const [importMethod, setImportMethod] = useState<'json' | 'dxt' | 'mcpb'>(initialImportMethod)
 
   const [packageFile, setPackageFile] = useState<File | null>(null)
@@ -204,7 +211,6 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
 
         const finalizePackageInstall = async (preview: PluginInstallPreview) => {
           let installed
-          consumePackagePreview()
           try {
             installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
           } catch (confirmError) {
@@ -235,18 +241,25 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
         try {
           setPackageError(null)
           if (pendingUpgradePreview) {
+            consumePackagePreview()
             await finalizePackageInstall(pendingUpgradePreview)
             return
           }
           if (!packageFile) return
 
-          const preview = await loadPackagePreview(async () =>
-            ipcApi.request('plugin.install.preview_archive', {
-              buffer: await packageFile.arrayBuffer(),
-              fileName: packageFile.name
-            })
-          )
-          if (!preview || preview.isUpgrade) return
+          const preview = await ipcApi.request('plugin.install.preview_archive', {
+            buffer: await packageFile.arrayBuffer(),
+            fileName: packageFile.name
+          })
+          if (preview.isUpgrade) {
+            // An upgrade still needs a second confirmation, which a closed modal can no longer ask for.
+            if (closedSinceSubmit()) {
+              void ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => {})
+              return
+            }
+            await loadPackagePreview(async () => preview)
+            return
+          }
 
           await finalizePackageInstall(preview)
         } catch (error) {
