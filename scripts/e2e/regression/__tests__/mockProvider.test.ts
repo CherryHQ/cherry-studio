@@ -18,6 +18,7 @@ import {
 } from '../mockProvider'
 import { ensureRunDirectories, getRunPaths } from '../paths'
 import { findListeningPid, isAlive } from '../process'
+import * as processUtils from '../process'
 import { createRun, readRun, writeRun } from '../state'
 
 let paths: ReturnType<typeof getRunPaths>
@@ -79,6 +80,45 @@ it('refuses a stale PID identity and never terminates the process named by a for
   } finally {
     writeFileSync(join(paths.root, 'mock.json'), JSON.stringify(record))
   }
+})
+
+it('accepts a worker whose reported identity matches even when the command probe cannot read the process', async () => {
+  const record = await startMockProvider(paths)
+  const probe = vi.spyOn(processUtils, 'processCommand').mockReturnValue('')
+  try {
+    await expect(verifyMockProvider(paths)).resolves.toEqual(record)
+    expect((await startMockProvider(paths)).pid).toBe(record.pid)
+  } finally {
+    probe.mockRestore()
+  }
+})
+
+it('refuses a record that neither the worker identity nor the command probe confirms', async () => {
+  const record = await startMockProvider(paths)
+  writeFileSync(join(paths.root, 'mock.json'), JSON.stringify({ ...record, pid: process.pid }))
+  const probe = vi.spyOn(processUtils, 'processCommand').mockReturnValue('C:\\Windows\\System32\\notepad.exe')
+  try {
+    await expect(verifyMockProvider(paths)).rejects.toThrow('Refusing to control unowned mock PID')
+    await expect(stopMockProvider(paths)).rejects.toThrow('Refusing to control unowned mock PID')
+    expect(isAlive(process.pid)).toBe(true)
+    expect(isAlive(record.pid)).toBe(true)
+  } finally {
+    probe.mockRestore()
+    writeFileSync(join(paths.root, 'mock.json'), JSON.stringify(record))
+  }
+})
+
+it('replaces an unconfirmed live record without terminating the process it names', async () => {
+  const original = await startMockProvider(paths)
+  writeFileSync(join(paths.root, 'mock.json'), JSON.stringify({ ...original, pid: process.pid }))
+  const probe = vi.spyOn(processUtils, 'processCommand').mockReturnValue('C:\\Windows\\System32\\notepad.exe')
+  const replacement = await startMockProvider(paths).finally(() => probe.mockRestore())
+  expect(replacement.pid).not.toBe(original.pid)
+  expect(isAlive(process.pid)).toBe(true)
+  expect(isAlive(original.pid)).toBe(true)
+  await stopMockProvider(paths)
+  writeFileSync(join(paths.root, 'mock.json'), JSON.stringify(original))
+  await stopMockProvider(paths)
 })
 
 it('restarts an exited owned worker and keeps its evidence', async () => {
