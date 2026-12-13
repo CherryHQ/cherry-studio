@@ -67,7 +67,7 @@ function task(status: ScheduledTaskListItem['status'], index = 0): ScheduledTask
 
 async function openPage(
   withHistory = true,
-  legacy?: 'missing' | 'unlinked' | 'error' | 'empty' | 'outside' | 'pending' | 'delayed' | 'one-time-skipped'
+  legacy?: 'missing' | 'unlinked' | 'error' | 'empty' | 'outside' | 'pending' | 'delayed'
 ) {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   const availability = { recent: true }
@@ -137,7 +137,7 @@ async function openPage(
         id: path.split('/').at(-1),
         name: path.endsWith('older-session') ? 'Older report' : 'Recent report'
       } as never
-    if (path === '/jobs/one-time-skipped' && legacy === 'one-time-skipped') {
+    if (path === '/jobs/one-time-skipped') {
       return {
         id: 'one-time-skipped',
         status: 'completed',
@@ -342,7 +342,7 @@ it('renders mixed legacy and executed history rows and opens the legacy result w
 })
 
 it('shows one-time guard recovery instructions in the skipped run result without a conversation', async () => {
-  const { router } = await openPage(false, 'one-time-skipped')
+  const { router } = await openPage(false)
   await act(async () =>
     router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'completed-0', runId: 'one-time-skipped' } })
   )
