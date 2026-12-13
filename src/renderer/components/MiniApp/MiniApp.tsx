@@ -379,7 +379,7 @@ const MiniApp: FC<Props> = ({
             className={cn(
               'w-full select-none text-center text-muted-foreground',
               isLaunchpad
-                ? 'mt-2 min-h-9 max-w-[92px] truncate text-[13px] leading-[18px]'
+                ? 'mt-2 line-clamp-2 min-h-9 max-w-[92px] text-[13px] leading-[18px] break-words whitespace-normal'
                 : 'mt-[5px] max-w-20 text-xs leading-normal'
             )}>
             {isLaunchpad ? displayName : <MarqueeText>{displayName}</MarqueeText>}
