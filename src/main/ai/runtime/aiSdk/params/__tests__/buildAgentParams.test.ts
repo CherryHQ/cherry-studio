@@ -59,7 +59,7 @@ const {
   listMcpServers: vi.fn(),
   listMcpTools: vi.fn(),
   getMcpInstructions: vi.fn(),
-  agentSessionGetByIdMock: vi.fn()
+  agentSessionGetByIdMock: vi.fn(),
   oauthAuthenticatedFetchMock: vi.fn()
 }))
 
