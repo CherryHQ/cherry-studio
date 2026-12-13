@@ -4,7 +4,7 @@ This page shows the top 30 models on the [Arena AI](https://arena.ai/leaderboard
 
 This leaderboard measures how models perform on document understanding and analysis tasks, such as long documents, charts and scans.
 
-> **Data updated**: 2026-12-04 16:44:51 UTC / 2026-12-05 00:44:51 CST (Beijing time)
+> **Data updated**: 2026-12-12 01:19:36 UTC / 2026-12-12 09:19:36 CST (Beijing time)
 
 {% hint style="info" %}
 A leaderboard reflects one particular evaluation and the preferences of its voters, so a high rank does not mean a model will do better on your tasks. Weigh price, speed, context, tool calling, privacy and regional availability as well.
@@ -25,7 +25,7 @@ A leaderboard reflects one particular evaluation and the preferences of its vote
 |      9 | 5-16          | Gemini 3.8 Flash (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/3-8-flash-and-3-8-flash-cyber/)                   | 1484 (±7)  |   9,219 | $0.75 / $3.75 | 1M        |
 |     10 | 8-16          | Claude Sonnet 4.6 [<sup>1</sup>](https://www.anthropic.com/news/claude-sonnet-4-6)                                                                               | 1482 (±6)  |  60,926 | $1.5 / $7.5   | 1M        |
 |     11 | 8-17          | GPT-5.5 [<sup>1</sup>](https://openai.com/index/introducing-gpt-5-5/)                                                                                            | 1481 (±5)  |  27,656 | $5 / $30      | 1.1M      |
-|     12 | 8-19          | GPT-5.6 Sol (xHigh) [<sup>1</sup>](https://openai.com/index/gpt-5-6/)                                                                                            | 1480 (±7)  |  11,429 | $4 / $20      | N/A       |
+|     12 | 8-19          | GPT-5.6 Sol (xHigh) [<sup>1</sup>](https://openai.com/index/gpt-5-6/)                                                                                            | 1480 (±7)  |  11,429 | $5 / $30      | N/A       |
 |     13 | 8-20          | Gemini 3.7 Flash (High) [<sup>1</sup>](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-3-7-flash/)                    | 1479 (±7)  |  10,005 | $0.75 / $3.75 | 1M        |
 |     14 | 8-23          | Claude Opus 4.8 (High) [<sup>1</sup>](https://www.anthropic.com/news/claude-opus-4-8)                                                                            | 1474 (±7)  |  12,037 | $5 / $25      | 1M        |
 |     15 | 9-23          | GPT-5.4 [<sup>1</sup>](https://platform.openai.com/docs/models/gpt-5.4)                                                                                          | 1472 (±6)  |  35,077 | $2.5 / $15    | 1.1M      |

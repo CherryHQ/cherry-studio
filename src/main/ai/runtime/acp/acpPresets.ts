@@ -33,6 +33,7 @@ import { copilotCli } from '@cherrystudio/agent-runtime-copilot-acp/cli'
 import { deepAgentsPreset } from '@cherrystudio/agent-runtime-deepagents-acp'
 import { dshEnvironment, dshPreset, prepareDshChat } from '@cherrystudio/agent-runtime-deepseek-harness-acp'
 import {
+  factoryAcpAdapter,
   factoryModelProfile,
   readFactoryAccount,
   readFactorySubscriptionUsage
@@ -95,8 +96,8 @@ import {
   usesPresetAcpLaunch
 } from '@shared/ai/localAgent'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
+import type { CliConfigTarget } from '@shared/cliConfig'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
 
 import { readAntigravityCheckpoint } from './antigravityCheckpoint'
 import { createAntigravityTranscriptWatcher } from './antigravitySubagent'
@@ -245,9 +246,9 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     copilotCli.id,
     {
+      protocol: copilotAcpAdapter,
       profile: copilotModelProfile,
       readSkills: readCopilotSkills,
-      protocol: copilotAcpAdapter,
       account: { transport: 'cli', read: readCopilotAccount },
       subscriptionUsage: { transport: 'cli', executable: copilotCli.executable, read: readCopilotSubscriptionUsage }
     }
@@ -255,6 +256,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     factoryCli.id,
     {
+      protocol: factoryAcpAdapter,
       profile: factoryModelProfile,
       account: { transport: 'acp', read: readFactoryAccount, args: factoryCli.accountArgs },
       subscriptionUsage: { transport: 'cli', executable: factoryCli.executable, read: readFactorySubscriptionUsage }

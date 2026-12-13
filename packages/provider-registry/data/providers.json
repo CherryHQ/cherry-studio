@@ -1077,7 +1077,6 @@
           "official": "https://openai.com/codex"
         }
       },
-      "modelListSource": "registry",
       "name": "OpenAI Codex"
     },
     {
@@ -3033,5 +3032,5 @@
       "name": "IteraCompute"
     }
   ],
-  "version": "af2a1e1bbde55b1b"
+  "version": "75ef1e429c7bbdd2"
 }
