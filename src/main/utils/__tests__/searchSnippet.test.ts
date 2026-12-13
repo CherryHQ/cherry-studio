@@ -44,10 +44,18 @@ describe('searchSnippet', () => {
     expect(snippet).toBe('Contact 314qa@example.invalid if 41<42 and demand > 10.')
   })
 
-  it('keeps the keyword after a tag-like comparison followed by an email autolink', () => {
+  it('keeps both the comparison and the following email autolink', () => {
     const text = 'If x<y, email <314qa@example.invalid>. Demand > 10.'
 
-    expect(buildSearchSnippet(text, ['Demand'], 'substring')).toContain('Demand > 10.')
+    expect(buildSearchSnippet(text, ['314qa@example.invalid'], 'substring')).toBe(
+      'If x<y, email 314qa@example.invalid. Demand > 10.'
+    )
+  })
+
+  it('keeps addresses inside quoted HTML attributes out of search results', () => {
+    const text = `<span title="x < y > z and <hidden@example.invalid>" data-note='other > value'>Contact</span>`
+
+    expect(stripMarkdownFormatting(text)).toBe('Contact')
   })
 
   it('preserves a bracketed address query alongside HTML and literal comparisons', () => {

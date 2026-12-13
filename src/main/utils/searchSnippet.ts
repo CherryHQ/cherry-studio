@@ -5,6 +5,8 @@ const SEARCH_SNIPPET_MAX_LINES = 12
 const SEARCH_SNIPPET_MAX_LINE_LENGTH = 160
 const SEARCH_SNIPPET_LINE_FRAGMENT_RADIUS = 40
 const SEARCH_SNIPPET_MAX_LINE_FRAGMENTS = 3
+// A second "<" starts a new candidate. Only quoted attributes may contain literal angle brackets.
+const HTML_TAG_REGEX = /<(?:[!?][^>]*|\/?[A-Za-z][^\s<>]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?)>/g
 // Keep email autolinks intact for literal queries. Snippets unwrap them after matching.
 const EMAIL_AUTOLINK_REGEX =
   /<([\w.!#$%&'*+/=?^`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)>/gi
@@ -18,7 +20,7 @@ export function stripMarkdownFormatting(text: string) {
     .replace(/\*(.*?)\*/g, '$1')
     .replace(/`(.*?)`/g, '$1')
     .replace(/^#{1,6}\s/gm, '')
-    .replace(/<(?:\/?[A-Za-z]|!|\?)[^>]*>/g, (tag) => (tag.search(EMAIL_AUTOLINK_REGEX) === 0 ? tag : ''))
+    .replace(HTML_TAG_REGEX, (tag) => (tag.search(EMAIL_AUTOLINK_REGEX) === 0 ? tag : ''))
 }
 
 const normalizeText = (text: string) => text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
