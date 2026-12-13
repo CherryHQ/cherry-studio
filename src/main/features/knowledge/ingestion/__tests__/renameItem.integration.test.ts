@@ -182,6 +182,7 @@ describe('renameKnowledgeFileItem', () => {
 
   // Case-sensitive storage only: on macOS/Windows the orphan IS the source file (same inode),
   // which is the allowed case-only rename covered above.
+  // oxlint-disable-next-line native-platform/explicit-tags -- Linux-only: case-sensitive storage behavior has no macOS/Windows contract.
   it.skipIf(process.platform !== 'linux')(
     'rejects a case-only rename onto a disk-only orphan on case-sensitive storage',
     async () => {
