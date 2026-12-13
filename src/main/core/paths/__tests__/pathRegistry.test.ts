@@ -182,6 +182,23 @@ describe('buildPathRegistry', () => {
     expect(shouldAutoEnsure('feature.voice.helper_file')).toBe(false)
   })
 
+  it.each([
+    ['arm64', false, '/mock/app/native/apple-calendar/dist/native/darwin-arm64/cherry-apple-calendar'],
+    ['x64', true, '/mock/Cherry Studio.app/Contents/Helpers/cherry-apple-calendar']
+  ] as const)('resolves the darwin/%s packaged=%s Apple Calendar helper', (arch, packaged, expected) => {
+    vi.stubGlobal(
+      'process',
+      Object.defineProperties(Object.create(process), {
+        platform: { value: 'darwin' },
+        arch: { value: arch },
+        resourcesPath: { value: '/mock/Cherry Studio.app/Contents/Resources' }
+      })
+    )
+    packagedState.value = packaged
+    expect(buildPathRegistry()['feature.mcp.apple_calendar_helper_file']).toBe(path.normalize(expected))
+    expect(shouldAutoEnsure('feature.mcp.apple_calendar_helper_file')).toBe(false)
+  })
+
   it('keeps the database and restore journal together under userData Data', () => {
     const registry = buildPathRegistry()
     const dataRoot = path.join('/mock/userData', 'Data')

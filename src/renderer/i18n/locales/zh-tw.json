@@ -6061,6 +6061,7 @@
   "settings.mcp.argsTooltip": "每個參數佔一行",
   "settings.mcp.baseUrlTooltip": "遠端 URL 位址",
   "settings.mcp.builtinServers": "內建伺服器",
+  "settings.mcp.builtinServersDescriptions.apple_calendar": "讀取和管理 Mac「行事曆」App 裡的行程，包括 iCloud、Google、Exchange 帳號。需要授權取用行事曆。",
   "settings.mcp.builtinServersDescriptions.brave_search": "一個整合了 Brave 搜尋 API 的 MCP 伺服器實作，提供網頁與本機搜尋雙重功能。需要設定 BRAVE_API_KEY 環境變數",
   "settings.mcp.builtinServersDescriptions.browser": "透過頁面快照瀏覽網頁，點擊和輸入、切換分頁及處理對話框。預設在背景執行。",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "滴滴 MCP 伺服器，提供叫車服務，包括地圖搜尋、車資預估、訂單管理與駕駛追蹤。僅適用於中國大陸；需要設定 DIDI_API_KEY 環境變數。",

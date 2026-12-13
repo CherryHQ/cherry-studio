@@ -406,6 +406,17 @@ export function buildPathRegistry() {
           `${process.platform}-${process.arch}`,
           voiceHelperFilename
         ),
+    'feature.mcp.apple_calendar_helper_file': app.isPackaged
+      ? path.join(appExtraResources, '..', 'Helpers', 'cherry-apple-calendar')
+      : path.join(
+          app.getAppPath(),
+          'native',
+          'apple-calendar',
+          'dist',
+          'native',
+          `${process.platform}-${process.arch}`,
+          'cherry-apple-calendar'
+        ),
     // FileManager's `withTempCopy` escape hatch parent dir; each call mkdtemps a
     // unique sub-directory under here.
     'feature.files.tempcopy.temp': path.join(appTemp, 'files-tempcopy'),
@@ -577,6 +588,7 @@ const NO_ENSURE = [
   'feature.terminal.scope_helper_file',
   'feature.terminal.ghostty',
   'feature.terminal.integration',
+  'feature.mcp.apple_calendar_helper_file',
   'feature.external_app.native_file',
   'app.root.resources',
   'app.root.resources.scripts',

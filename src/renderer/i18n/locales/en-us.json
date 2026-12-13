@@ -6061,6 +6061,7 @@
   "settings.mcp.argsTooltip": "Each argument on a new line",
   "settings.mcp.baseUrlTooltip": "Remote server base URL",
   "settings.mcp.builtinServers": "Builtin Servers",
+  "settings.mcp.builtinServersDescriptions.apple_calendar": "Read and manage events in the Mac Calendar app, including iCloud, Google, and Exchange accounts. Requires calendar access.",
   "settings.mcp.builtinServersDescriptions.brave_search": "An MCP server implementation integrating the Brave Search API, providing both web and local search functionalities. Requires configuring the BRAVE_API_KEY environment variable",
   "settings.mcp.builtinServersDescriptions.browser": "Browse pages with snapshots, click and type into elements, navigate tabs, and handle dialogs. Runs in the background by default.",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "DiDi MCP server providing ride-hailing services including map search, price estimation, order management, and driver tracking. Only available in Mainland China. Requires configuring the DIDI_API_KEY environment variable",

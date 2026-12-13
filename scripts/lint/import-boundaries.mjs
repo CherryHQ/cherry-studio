@@ -600,6 +600,7 @@ export const overrides = [
     files: [
       'packages/**/*.{ts,tsx,mts,mjs}',
       'native/system-speech/**/*.{ts,tsx}',
+      'native/apple-calendar/**/*.{ts,tsx}',
       'scripts/**/*.{ts,tsx,mts,mjs}',
       'tests/**/*.{ts,tsx}',
       'v2-refactor-temp/**/*.{ts,tsx}'

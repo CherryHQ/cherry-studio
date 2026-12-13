@@ -145,6 +145,12 @@ describe('validation selection', () => {
     expect(plan.tasks).toContain('types-agent-runtime-acp')
     expect(createPlan(['packages/agent-runtime/src/contracts.ts']).tasks).toContain('types-agent-runtime-acp')
   })
+  it('checks the Apple Calendar helper package without falling back to full validation', () => {
+    const plan = createPlan(['native/apple-calendar/native/Sources/AppleCalendarHelper/CalendarService.swift'])
+    expect(plan.projects).toEqual(['apple-calendar'])
+    expect(plan.tasks).toContain('types-apple-calendar')
+    expect(selectedGroups(plan).platform).toBe(false)
+  })
   it('selects the portable web search typecheck alongside its Desktop consumers', () => {
     const plan = createPlan(['packages/web-search/src/providers/tavily.ts'])
     expect(plan.tasks).toEqual(expect.arrayContaining(['types-web-search', 'types-node', 'types-web']))

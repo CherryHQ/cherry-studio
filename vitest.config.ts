@@ -201,6 +201,14 @@ export default defineConfig({
       {
         extends: true,
         test: {
+          name: 'apple-calendar',
+          environment: 'node',
+          include: ['native/apple-calendar/tests/**/*.test.ts']
+        }
+      },
+      {
+        extends: true,
+        test: {
           name: 'sandbox',
           environment: 'node',
           include: ['packages/sandbox/tests/**/*.test.ts'],

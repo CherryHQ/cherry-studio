@@ -4,6 +4,7 @@ import { loggerService } from '@logger'
 import type { LaunchResolutionCache } from '@main/ai/mcp/mcpLaunch'
 import { resolveStdioLaunch } from '@main/ai/mcp/mcpStdioLaunch'
 import { mcpTransportKind } from '@main/ai/mcp/mcpTransportKind'
+import { resolveBuiltinExternalMcpServer } from '@main/ai/mcp/servers/factory'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { DoctorEvidenceItem } from '@shared/types/doctor'
 
@@ -83,7 +84,10 @@ export const mcpLaunchCommands = defineDoctorCheck({
   id: 'mcp-launch-commands',
   timeoutMs: 20_000,
   async run({ signal, subject }) {
-    const servers = enabledServers(subject).filter((server) => mcpTransportKind(server) === 'stdio')
+    // Check what the runtime launches: built-in rows store placeholders that Main resolves at launch.
+    const servers = enabledServers(subject)
+      .map(resolveBuiltinExternalMcpServer)
+      .filter((server) => mcpTransportKind(server) === 'stdio')
     const failed: McpServer[] = []
     const unresolved: { serverId: string; command: string }[] = []
     const errors: DoctorEvidenceItem[] = []

@@ -2,6 +2,7 @@ packages:
   - "packages/*"
   - "plugins/*"
   - "native/system-speech"
+  - "native/apple-calendar"
 
 engineStrict: true
 
