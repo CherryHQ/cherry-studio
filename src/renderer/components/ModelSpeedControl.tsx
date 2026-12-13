@@ -657,8 +657,6 @@ function computeModelSpeedState(
   const effortLabel = displayedEffort ? reasoningEffortLabel(displayedEffort, t) : ''
   const mappedEffortLabel =
     mappedEffort && mappedEffort !== displayedEffort ? reasoningEffortLabel(mappedEffort, t) : undefined
-  const effortControlLabel = t('agent.speed.effort')
-  const serviceTierControlLabel = t('agent.speed.service_tier.label')
   const effectiveServiceTier = resolveSupportedServiceTier(model, serviceTier)
   const serviceTierDiffers = storedServiceTier !== effectiveServiceTier
   const defaultServiceTier = model.requestControls?.serviceTier?.default ?? 'standard'

@@ -9,7 +9,6 @@ import {
   Command,
   Crop,
   FileBox,
-  FileCode,
   FileText,
   Gauge,
   Globe,
