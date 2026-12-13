@@ -1,3 +1,4 @@
+import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
 import type { LucideProps } from 'lucide-react'
 import type { ForwardRefExoticComponent, RefAttributes } from 'react'
@@ -9,7 +10,7 @@ import { Tooltip } from '@cherrystudio/ui'
 import { getCommandsByGroup } from './command'
 import { ImageUploader } from './components/ImageUploader'
 import MathInputDialog from './components/MathInputDialog'
-import { ToolbarButton, ToolbarDivider, ToolbarWrapper } from './styles'
+import { ToolbarButton, ToolbarDivider } from './styles'
 import type { FormattingCommand, FormattingState, ToolbarProps } from './types'
 
 interface ToolbarItemInternal {
@@ -162,7 +163,13 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const toolbarItems = getToolbarItems(enableImageInsertion, disabledCommands)
 
   return (
-    <ToolbarWrapper data-testid="rich-editor-toolbar">
+    <RovingFocusGroup.Root
+      role="toolbar"
+      aria-label={t('richEditor.toolbar.label')}
+      orientation="horizontal"
+      loop
+      className="ToolbarWrapper"
+      data-testid="rich-editor-toolbar">
       {toolbarItems.map((item) => {
         if (item.type === 'divider') {
           return <ToolbarDivider key={item.id} />
@@ -196,7 +203,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
         return (
           <Tooltip key={item.id} content={tooltipText}>
-            {buttonElement}
+            <RovingFocusGroup.Item asChild focusable={!isDisabled}>
+              {buttonElement}
+            </RovingFocusGroup.Item>
           </Tooltip>
         )
       })}
@@ -273,7 +282,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           }
         }}
       />
-    </ToolbarWrapper>
+    </RovingFocusGroup.Root>
   )
 }
 

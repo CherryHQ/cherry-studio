@@ -16,7 +16,7 @@ settings, hitting which URL. Three pieces of state determine that:
 | Field | Lives on | Example |
 |---|---|---|
 | `provider.id` | `Provider` row | `minimax`, `silicon`, `my-relay` |
-| `endpointType` | `model.endpointTypes[0]` or `provider.defaultChatEndpoint` | `openai-chat-completions`, `anthropic-messages` |
+| `endpointType` | Model endpoints, gateway route, or provider chat default | `openai-chat-completions`, `anthropic-messages` |
 | `adapterFamily` | `provider.endpointConfigs[endpointType].adapterFamily` | `openai-compatible`, `anthropic`, `azure-responses` |
 
 `adapterFamily` is the actual SDK selector. `provider.id` is the user-facing
@@ -27,10 +27,11 @@ See [Adapter Family](./adapter-family.md) for the full design.
 
 ## Resolver
 
-`src/main/ai/provider/endpoint.ts` exposes four pure helpers:
+`src/main/ai/provider/endpoint.ts` exposes these endpoint and SDK helpers:
 
 ```ts
 resolveEffectiveEndpoint(provider, model): { endpointType, baseUrl, providerOptionsKey? }
+resolveEmbeddingEndpoint(provider, model): { endpointType, baseUrl, providerOptionsKey? }
 resolveProviderVariant(baseProviderId, endpointType): AppProviderId
 resolveAiSdkProviderId(provider, endpointType): AppProviderId
 resolveProviderOptionsKey(aiSdkProviderId, context): string
@@ -93,6 +94,8 @@ rule — it is selected inside `buildAzureConfig` when the model is a Claude
 model (see below). `resolveProviderVariant(baseId, endpointType)` is
 idempotent when the base id is already a variant.
 
+Embedding requests select `openai-embeddings` when the resolved model declares it, even if a chat endpoint comes first. They use the embedding endpoint URL when configured. Models without an explicit embedding endpoint keep standard resolution.
+
 ## Provider config
 
 `providerToAiSdkConfig(provider, model, { apiKeyOverride?, resolvedEndpoint? })`
@@ -127,7 +130,7 @@ The builder table (`config.ts`, first match wins):
 | Match | Builder | Notes |
 |---|---|---|
 | `id === copilot` | `buildCopilotConfig` | async — fetches a Copilot token |
-| `id === 'cherryai'` | `buildCherryAIConfig` | HMAC-signs requests; refuses them before sending unless signed in to Cherry AI |
+| `id === 'cherryai'` | `buildCherryAIConfig` | HMAC-signs requests; refuses them before sending unless signed in to Cherry AI or the request is a `utilityTask` (a helper call such as naming or translation, not a conversation turn) |
 | `isOllamaProvider` | `buildOllamaConfig` | |
 | `isAzureOpenAIProvider` | `buildAzureConfig` | returns `azure` / `azure-responses` / `azure-anthropic` (Claude on Azure) |
 | `id === 'bedrock'` | `buildBedrockConfig` | |

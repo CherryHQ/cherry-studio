@@ -58,30 +58,25 @@ describe('release tool preparation', () => {
     const prepare = job.steps.find((step: { name?: string }) => step.name === 'Prepare bundled tools')
     const save = job.steps.find((step: { name?: string }) => step.name === 'Save bundled tool assets')
 
-    it(`${file} saves verified tools before packaging and only through the permitted writer`, () => {
-      for (const { platform } of getReleaseTargets('all')) {
+    it(`${file} saves verified tools on a cache miss for each eligible packaging target`, () => {
+      const matrix = workflow.jobs[jobName].strategy.matrix
+      expect(Object.keys(matrix)).toEqual(['target'])
+      for (const target of getReleaseTargets('all')) {
+        const local = file === 'release.yml' && target.platform === 'windows'
         for (const cacheHit of ['true', 'false']) {
-          let writers = 0
-          let readers = 0
-          for (const edition of ['global', 'cn']) {
-            const matrix = { target: { platform }, edition }
-            const steps = { toolAssets: { outputs: { 'cache-hit': cacheHit } } }
-            const inputs = { target: JSON.stringify(matrix.target), edition }
-            const enabled = (condition: string | undefined) =>
-              condition === undefined ||
-              Function(
-                'matrix',
-                'steps',
-                'inputs',
-                'fromJSON',
-                `return (${condition.replaceAll('steps.tool-assets', 'steps.toolAssets').replaceAll('outputs.cache-hit', "outputs['cache-hit']")})`
-              )(matrix, steps, inputs, JSON.parse)
-            if (enabled(restore.if)) readers += 1
-            if (enabled(save.if)) writers += 1
-          }
-          const local = file === 'release.yml' && platform === 'windows'
-          expect(readers).toBe(local ? 0 : 2)
-          expect(writers).toBe(local || cacheHit === 'true' ? 0 : 1)
+          const steps = { toolAssets: { outputs: { 'cache-hit': cacheHit } } }
+          const inputs = { target: JSON.stringify(target) }
+          const enabled = (condition: string | undefined) =>
+            condition === undefined ||
+            Function(
+              'matrix',
+              'steps',
+              'inputs',
+              'fromJSON',
+              `return (${condition.replaceAll('steps.tool-assets', 'steps.toolAssets').replaceAll('outputs.cache-hit', "outputs['cache-hit']")})`
+            )({ target }, steps, inputs, JSON.parse)
+          expect(enabled(restore.if)).toBe(!local)
+          expect(enabled(save.if)).toBe(!local && cacheHit === 'false')
         }
       }
       expect(job.steps.indexOf(prepare)).toBeLessThan(job.steps.indexOf(save))
