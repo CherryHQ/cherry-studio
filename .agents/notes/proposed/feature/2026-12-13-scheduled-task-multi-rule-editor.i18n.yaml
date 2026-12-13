@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-13-scheduled-task-multi-rule-editor.md
+2026-12-13-scheduled-task-multi-rule-editor.md: 2458ea8bb5f85fbb27c62996f41f694d19fb25aa
+2026-12-13-scheduled-task-multi-rule-editor.zh.md: ed0c5311ee3fe40f79271fe95a249ba14d3595e3
