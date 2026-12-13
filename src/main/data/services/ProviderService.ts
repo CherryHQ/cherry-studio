@@ -23,6 +23,7 @@ import {
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import type { ProviderDisplayMetadata, ReasoningProviderContext } from '@data/services/ProviderRegistryService'
 import { applyMoves, insertManyWithOrderKey, insertWithOrderKey } from '@data/services/utils/orderKey'
 import {
@@ -967,11 +968,8 @@ class ProviderService {
         .all()
 
       providerModelIds.push(...models.map((model) => model.id))
-      pinService.purgeForEntitiesTx(
-        tx,
-        'model',
-        models.map((model) => model.id)
-      )
+      pinService.purgeForEntitiesTx(tx, 'model', providerModelIds)
+      pluginStorageService.purgeForEntitiesTx(tx, 'model', providerModelIds)
       // Read affected session overrides before the provider-row delete: the FK
       // cascade clears agent_session.model (via user_model) inside this same tx.
       affectedSessionIds = [

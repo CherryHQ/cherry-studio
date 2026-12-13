@@ -136,7 +136,7 @@ it('cancels on user input and never resurrects the suggestion after clearing the
     () =>
       new Promise((done) => {
         resolve = done
-      }) as never
+      })
   )
   const { result, rerender } = renderHook(useAgentPromptSuggestion, { initialProps: initial })
   await complete(rerender)
@@ -157,7 +157,7 @@ it('ignores a late prediction after switching sessions', async () => {
     () =>
       new Promise((done) => {
         resolve = done
-      }) as never
+      })
   )
   const { result, rerender } = renderHook(useAgentPromptSuggestion, { initialProps: initial })
   await complete(rerender)
@@ -243,7 +243,7 @@ it('does not request predictions when supported is false and aborts when support
     () =>
       new Promise((done) => {
         resolve = done
-      }) as never
+      })
   )
   const { result, rerender } = renderHook(
     (props: typeof initial & { supported: boolean }) => useAgentPromptSuggestion(props),

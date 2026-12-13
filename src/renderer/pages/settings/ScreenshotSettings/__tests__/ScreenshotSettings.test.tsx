@@ -35,7 +35,10 @@ const { mockRequest, platform } = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: (...args: unknown[]) => mockRequest(...args) }
+  ipcApi: { request: (...args: unknown[]) => mockRequest(...args) },
+  useIpcOn: (event: string, handler: ConflictListener) => {
+    if (event === 'shortcut.registration_conflict') conflictListener = handler
+  }
 }))
 
 vi.mock('@renderer/utils/platform', () => ({
@@ -107,18 +110,8 @@ describe('ScreenshotSettings', () => {
     platform.isMac = true
     platform.isWin = false
 
-    // The row subscribes on mount; tests that need a conflict call the captured listener.
+    // The row subscribes on render; tests that need a conflict call the captured listener.
     conflictListener = null
-    window.api = {
-      shortcut: {
-        onRegistrationConflict: (callback: ConflictListener) => {
-          conflictListener = callback
-          return () => {
-            conflictListener = null
-          }
-        }
-      }
-    } as unknown as typeof window.api
   })
 
   it('requires the local OCR model on Linux before enabling auto OCR', async () => {

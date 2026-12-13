@@ -401,7 +401,15 @@ test('normal Chat pads a thin image before provider dispatch', async ({ electron
     ).data.parts
     const fileEntryId = parts.find((part) => part.type === 'file')?.providerMetadata?.cherry?.fileEntryId
     expect(fileEntryId).toBeTruthy()
-    const managedPath = await page.evaluate((id) => window.api.file.getPhysicalPath({ id }), fileEntryId!)
+    const managedPath = await page.evaluate(async (id) => {
+      const response = (await window.api.ipcApi.request('file.get_physical_path', { id })) as {
+        ok: boolean
+        data?: string
+        error?: unknown
+      }
+      if (!response.ok || !response.data) throw new Error(JSON.stringify(response.error ?? response))
+      return response.data
+    }, fileEntryId!)
     expect(await readFile(managedPath)).toEqual(original)
   } finally {
     try {

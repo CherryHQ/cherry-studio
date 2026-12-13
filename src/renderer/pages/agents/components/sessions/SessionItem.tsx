@@ -8,6 +8,7 @@ import { Kbd, Tooltip } from '@cherrystudio/ui'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
   SessionActionContext,
+  SessionCustomGroupTarget,
   SessionExportMenuOptions
 } from '@renderer/components/chat/actions/sessionItemActions'
 import { useSessionMenuActions } from '@renderer/components/chat/actions/useSessionMenuActions'
@@ -35,6 +36,9 @@ interface SessionItemProps {
   shortcutHint?: string
   active?: boolean
   channelType?: string
+  customGroupTargets?: readonly SessionCustomGroupTarget[]
+  onCreateCustomGroup?: (session: AgentSessionEntity) => void
+  onMoveToCustomGroup?: (session: AgentSessionEntity, groupId: string | null) => void | Promise<void>
   onDelete: (id: string) => void | Promise<void>
   onDeletePermanently?: (id: string) => void | Promise<void>
   permanentDeleteShortcut?: string
@@ -79,8 +83,11 @@ export interface SessionItemMenuActions {
 const SessionItem = ({
   active = false,
   channelType,
+  customGroupTargets,
+  onCreateCustomGroup,
   onDelete,
   onDeletePermanently,
+  onMoveToCustomGroup,
   permanentDeleteShortcut,
   isDeleting = false,
   onOpenInNewTab,
@@ -182,13 +189,24 @@ const SessionItem = ({
   const handleOpenInNewWindow = useCallback(() => {
     onOpenInNewWindow?.(session)
   }, [onOpenInNewWindow, session])
+  const handleCreateCustomGroup = useCallback(() => {
+    onCreateCustomGroup?.(session)
+  }, [onCreateCustomGroup, session])
+  const handleMoveToCustomGroup = useCallback(
+    (groupId: string | null) => onMoveToCustomGroup?.(session, groupId),
+    [onMoveToCustomGroup, session]
+  )
 
   const actionContext = useMemo<SessionActionContext>(
     () => ({
+      currentGroupId: session.groupId ?? null,
+      customGroupTargets,
       exportMenuOptions: sessionMenuActions.exportMenuOptions,
       isActiveInCurrentTab: active,
       isRenaming,
       onAutoRename: () => sessionMenuActions.onAutoRename(session),
+      onCreateCustomGroup: onCreateCustomGroup ? handleCreateCustomGroup : undefined,
+      onMoveToCustomGroup: onMoveToCustomGroup ? handleMoveToCustomGroup : undefined,
       onCopyId: () => sessionMenuActions.onCopyId(session),
       onCopyImage: () => sessionMenuActions.onCopyImage(session),
       onCopyMarkdown: () => sessionMenuActions.onCopyMarkdown(session),
@@ -230,12 +248,17 @@ const SessionItem = ({
       isDeleting,
       isStreamPending,
       showAwaitingApprovalBadge,
+      handleCreateCustomGroup,
+      handleMoveToCustomGroup,
       handleOpenInNewTab,
       handleOpenInNewWindow,
       handleTogglePin,
       handleToggleSidebar,
       active,
+      customGroupTargets,
       isRenaming,
+      onCreateCustomGroup,
+      onMoveToCustomGroup,
       onOpenInNewTab,
       onOpenInNewWindow,
       onSetPanePosition,

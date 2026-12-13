@@ -19,4 +19,10 @@ describe('SkillSourceBadge', () => {
 
     expect(screen.getByText('settings.skills.source.marketplace')).toBeInTheDocument()
   })
+
+  it('renders localized plugin source badge', () => {
+    render(<SkillSourceBadge source="plugin" />)
+
+    expect(screen.getByText('settings.skills.source.plugin')).toBeInTheDocument()
+  })
 })

@@ -103,10 +103,10 @@ export interface AgentRuntimeConnectInput {
   resumeToken?: string
   /** Independent native identity for an edited first turn with no history to resume. */
   nativeSessionId?: string
-  /** True when this connection's turn is headless: headless turns resolve against the agent
-   *  default and ignore session model overrides, which decides which resolution a captured
-   *  connection model is compared against for stale-capture pinning. */
+  /** Whether this turn has no interactive responder. */
   headless?: boolean
+  /** Resolve model freshness against the Agent default instead of the Session override. */
+  useAgentDefaultModel?: boolean
   localPermissionMode?: AgentPermissionMode
   /** Explicit channel policy for this turn, independent of the Agent's stored configuration. */
   permissionModeOverride?: AgentPermissionMode
@@ -379,6 +379,7 @@ export interface AgentRuntimeConnection {
     knowledgeBaseIds?: readonly string[]
     fastMode?: boolean
     headless?: boolean
+    useAgentDefaultModel?: boolean
     permissionModeOverride?: AgentPermissionMode
   }): Promise<AgentRuntimeReconcileResult>
   /**
@@ -401,6 +402,8 @@ export interface AgentRuntimeConnection {
    * shutdown alone may preserve durable work.
    */
   interrupt?(): Promise<void>
+  /** True only when the connection confirms no native work is in flight and idle Stop can skip teardown. */
+  isIdleForStop?(): boolean
   /**
    * User Stop only interrupts: the owner and this connection stay open for later input. After each
    * `interrupt()`, emit `stop-confirmed` once the stopped turn's terminal event has been emitted.
@@ -449,10 +452,9 @@ export interface AgentSessionRuntimeDriver {
    * Per-driver session prerequisite check: throws if the session can't be
    * served (e.g. workspace path missing, credentials absent). Hosts call
    * this before `connect()` instead of hard-coding driver-specific guards.
-   * Headless runs execute the agent default, so drivers must preflight that
-   * model when `opts.headless` is set instead of the session override.
+   * `useAgentDefaultModel` selects the Agent default for preflight.
    */
-  validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): void | Promise<void>
+  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): void | Promise<void>
   connect(input: AgentRuntimeConnectInput): Promise<AgentRuntimeConnection>
   /**
    * Notified when a session goes idle and its runtime is torn down. Lets a

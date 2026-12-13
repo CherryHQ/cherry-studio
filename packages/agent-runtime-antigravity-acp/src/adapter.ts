@@ -11,6 +11,7 @@ import {
 import { antigravityCli } from './cli'
 import { antigravityPermissions } from './permissions'
 import { ANTIGRAVITY_UUID_PATTERN, AntigravitySubagentBridge, type AntigravityTranscriptWatcher } from './subagent'
+import { projectAntigravityToolCall } from './tools'
 
 export { ANTIGRAVITY_UUID_PATTERN, AntigravitySubagentBridge, type AntigravityTranscriptWatcher }
 
@@ -215,6 +216,7 @@ export function createAntigravityAdapter(
   return {
     ...antigravityPermissions,
     hostMutations: 'disabled',
+    projectToolCall: projectAntigravityToolCall,
     bind({ agent, agentInfo, sessionId, emitUpdate, nativeTurn, backgroundTasks }) {
       const subagents = new AntigravitySubagentBridge(sessionId, emitUpdate, watchTranscript)
       let advertisesCompact = false

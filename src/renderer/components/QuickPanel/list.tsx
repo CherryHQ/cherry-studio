@@ -296,6 +296,8 @@ export function QuickPanelRow<T extends QuickPanelRowData>({
         // token value, so a selected tint would read as a second keyboard cursor on the row.
         !isReadOnlyLocked && active && 'bg-accent',
         canHover && 'hover:bg-accent',
+        // Focus stays in the composer; forced colors drop the fill, so outline the active row.
+        !isReadOnlyLocked && active && 'forced-colors:outline-2',
         className
       )}
       data-active={active}

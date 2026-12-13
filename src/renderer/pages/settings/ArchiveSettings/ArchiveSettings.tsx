@@ -428,7 +428,7 @@ const ArchiveSettings: FC = () => {
                 setCategory(value as ArchiveCategory)
               }}>
               {CATEGORIES.map((id) => (
-                <ToggleGroupItem key={id} value={id} className="h-8 focus-visible:ring-inset">
+                <ToggleGroupItem key={id} value={id} className="h-8">
                   {t(categoryLabelKeys[id])}
                 </ToggleGroupItem>
               ))}

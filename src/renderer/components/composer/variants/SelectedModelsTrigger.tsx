@@ -21,12 +21,17 @@ import { getProviderDisplayNameById } from '@renderer/utils/naming'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
+const MAX_VISIBLE_MULTI_MODEL_AVATARS = 3
+
 interface SelectedModelsTriggerProps extends Omit<ComponentPropsWithoutRef<typeof Button>, 'children'> {
   models: Model[]
   assistantModel?: Model
   providers: Provider[]
   fallbackLabel: string
   iconOnly?: boolean
+  compactLabel?: boolean
+  popoverSide?: 'top' | 'bottom'
+  popoverAlign?: 'start' | 'center' | 'end'
   suppressSelectionPopover?: boolean
   onModelsChange: (models: Model[]) => void
   onRestore: () => void
@@ -65,6 +70,9 @@ export const SelectedModelsTrigger = ({
   providers,
   fallbackLabel,
   iconOnly = false,
+  compactLabel = false,
+  popoverSide = 'bottom',
+  popoverAlign = 'start',
   suppressSelectionPopover = false,
   onModelsChange,
   onRestore,
@@ -83,6 +91,8 @@ export const SelectedModelsTrigger = ({
   const singleModelLabel = singleModel
     ? `${singleModel.name} | ${getProviderName(singleModel, providers)}`
     : fallbackLabel
+  const singleModelDisplayLabel = singleModel ? (compactLabel ? singleModel.name : singleModelLabel) : fallbackLabel
+  const avatarSize = compactLabel ? 16 : 20
   const selectedModelsLabel = t('models.selection.selected_models')
   const hasSelectionPopover = models.length > 1
   const canShowSelectionPopover = hasSelectionPopover && !suppressSelectionPopover
@@ -282,22 +292,34 @@ export const SelectedModelsTrigger = ({
           onPointerLeave={handleTriggerPointerLeave}>
           {models.length > 1 ? (
             <span className="flex shrink-0 items-center gap-1" data-testid="selected-models-trigger-icons">
-              {models.map((model) => (
+              {models.slice(0, MAX_VISIBLE_MULTI_MODEL_AVATARS).map((model) => (
                 <span key={model.id} className="shrink-0">
-                  <ModelAvatar model={model} size={20} />
+                  <ModelAvatar model={model} size={avatarSize} />
                 </span>
               ))}
+              {models.length > MAX_VISIBLE_MULTI_MODEL_AVATARS ? (
+                <span
+                  data-testid="selected-models-trigger-overflow"
+                  className="shrink-0 rounded-full bg-muted px-1 font-medium text-[10px] leading-4 text-muted-foreground tabular-nums">
+                  +{models.length - MAX_VISIBLE_MULTI_MODEL_AVATARS}
+                </span>
+              ) : null}
             </span>
           ) : (
             <>
-              {singleModel ? <ModelAvatar model={singleModel} size={20} /> : null}
-              <span className={cn('max-w-52 truncate', iconOnly && singleModel && 'sr-only')} title={singleModelLabel}>
-                {singleModelLabel}
+              {singleModel ? <ModelAvatar model={singleModel} size={avatarSize} /> : null}
+              <span
+                className={cn(
+                  compactLabel ? 'max-w-40 truncate' : 'max-w-52 truncate',
+                  iconOnly && singleModel && 'sr-only'
+                )}
+                title={singleModelLabel}>
+                {singleModelDisplayLabel}
               </span>
             </>
           )}
           <ChevronDown
-            size={14}
+            size={compactLabel ? 13 : 14}
             aria-hidden
             className={cn('text-muted-foreground', iconOnly && hasVisibleTriggerIcon && 'hidden')}
           />
@@ -305,8 +327,8 @@ export const SelectedModelsTrigger = ({
       </PopoverAnchor>
       {canShowSelectionPopover ? (
         <PopoverContent
-          align="start"
-          side="bottom"
+          align={popoverAlign}
+          side={popoverSide}
           sideOffset={6}
           className="w-auto max-w-none overflow-hidden p-0"
           onOpenAutoFocus={(event) => event.preventDefault()}

@@ -11,6 +11,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { groupTable } from '@data/db/schemas/group'
 import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -25,7 +26,7 @@ import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pinService } from '@data/services/PinService'
-import { ErrorCode } from '@shared/data/api/errors'
+import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { CodeCli } from '@shared/types/codeCli'
@@ -664,6 +665,35 @@ describe('AgentSessionService', () => {
         deletedDuplicateSessionIds: ['system-empty-old']
       })
       expect(() => agentSessionService.getById('system-empty-old')).toThrow()
+    })
+
+    it('preserves an empty task with a model override and creates a default task', async () => {
+      const target = { agentId: 'agent-session-test', workspace: { type: 'system' } } as const
+      const override = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
+      await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: 'a0' })
+      await dbh.db.insert(userModelTable).values({
+        id: override,
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        name: 'Claude Sonnet',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      const customized = agentSessionService.create({ ...target, name: '', model: override })
+
+      const fresh = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+      expect(fresh.created).toBe(true)
+      expect(fresh.session.id).not.toBe(customized.id)
+      expect(fresh.session.model).toBeNull()
+
+      const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+      expect(reused).toMatchObject({
+        session: { id: fresh.session.id, model: null },
+        created: false,
+        deletedDuplicateSessionIds: []
+      })
+      expect(agentSessionService.getById(customized.id).model).toBe(override)
     })
 
     it('creates at most one reusable placeholder for repeated exact targets', async () => {
@@ -2259,6 +2289,90 @@ describe('AgentSessionService', () => {
 
     const rows = await dbh.db.select().from(agentWorkspaceTable)
     expect(rows).toHaveLength(0)
+  })
+
+  describe('custom groups', () => {
+    const SESSION_GROUP_A = '11111111-1111-4111-8111-111111111201'
+    const SESSION_GROUP_B = '11111111-1111-4111-8111-111111111202'
+    const TOPIC_GROUP = '11111111-1111-4111-8111-111111111203'
+    const MISSING_GROUP = '11111111-1111-4111-8111-111111111299'
+
+    it('updates, validates, and moves sessions across custom groups', async () => {
+      await dbh.db.insert(groupTable).values([
+        { id: SESSION_GROUP_A, entityType: 'session', name: 'Session Group A', orderKey: 'a0' },
+        { id: SESSION_GROUP_B, entityType: 'session', name: 'Session Group B', orderKey: 'a1' },
+        { id: TOPIC_GROUP, entityType: 'topic', name: 'Topic Only Group', orderKey: 'a0' }
+      ])
+
+      const workspace = await createWorkspace('group-move')
+      const sessionA = await createSession('Session A', workspace.id)
+      const sessionB1 = await createSession('Session B1', workspace.id)
+      const sessionB2 = await createSession('Session B2', workspace.id)
+      const [firstB, secondB] = [sessionB1, sessionB2].sort((a, b) =>
+        a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0
+      )
+
+      const updated = agentSessionService.update(sessionA.id, { groupId: SESSION_GROUP_A })
+      expect(updated.groupId).toBe(SESSION_GROUP_A)
+      agentSessionService.update(firstB.id, { groupId: SESSION_GROUP_B })
+      agentSessionService.update(secondB.id, { groupId: SESSION_GROUP_B })
+
+      expect(captureError(() => agentSessionService.update(sessionA.id, { groupId: MISSING_GROUP }))).toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR
+      })
+      expect(captureError(() => agentSessionService.update(sessionA.id, { groupId: TOPIC_GROUP }))).toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR
+      })
+
+      const moved = agentSessionService.move(sessionA.id, {
+        groupId: SESSION_GROUP_B,
+        order: { before: secondB.id }
+      })
+      expect(moved.groupId).toBe(SESSION_GROUP_B)
+      expect(moved.orderKey > firstB.orderKey).toBe(true)
+      expect(moved.orderKey < secondB.orderKey).toBe(true)
+
+      const cleared = agentSessionService.move(sessionA.id, {
+        groupId: null,
+        order: { position: 'first' }
+      })
+      expect(cleared.groupId).toBeNull()
+    })
+
+    it('rolls back a group move when the boundary order key is invalid', async () => {
+      await dbh.db
+        .insert(groupTable)
+        .values({ id: SESSION_GROUP_A, entityType: 'session', name: 'Session Group A', orderKey: 'a0' })
+
+      const workspace = await createWorkspace('group-move-invalid-order')
+      const sessionA = await createSession('Session A', workspace.id)
+      const sessionB = await createSession('Session B', workspace.id)
+      agentSessionService.update(sessionB.id, { groupId: SESSION_GROUP_A })
+      dbh.sqlite.prepare("UPDATE agent_session SET order_key = 'zz' WHERE id = ?").run(sessionB.id)
+      notifyDataApiDataChangeMock.mockClear()
+
+      const error = captureError(() =>
+        agentSessionService.move(sessionA.id, { groupId: SESSION_GROUP_A, order: { position: 'last' } })
+      )
+      expect(error).toBeInstanceOf(DataApiError)
+      expect(error).toMatchObject({
+        code: ErrorCode.DATA_INCONSISTENT,
+        status: 409,
+        isRetryable: false,
+        message: expect.stringMatching(/invalid order key: zz/i)
+      })
+      expect(agentSessionService.getById(sessionA.id)).toMatchObject({ groupId: null, orderKey: sessionA.orderKey })
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+
+      expect(
+        captureError(() =>
+          agentSessionService.move(sessionA.id, { groupId: SESSION_GROUP_A, order: { before: 'missing-session-id' } })
+        )
+      ).toMatchObject({ code: ErrorCode.NOT_FOUND })
+
+      agentSessionService.update(sessionA.id, { groupId: SESSION_GROUP_A })
+      expect(agentSessionService.getById(sessionA.id).groupId).toBe(SESSION_GROUP_A)
+    })
   })
 })
 

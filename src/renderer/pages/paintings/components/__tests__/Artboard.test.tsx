@@ -696,25 +696,33 @@ describe('Artboard layered SVG output', () => {
     path: `/tmp/${id}.svg`,
     ext: '.svg'
   })
-  const binaryImage = vi.fn()
+  const readSvg = vi.fn()
   const save = vi.fn()
 
   beforeEach(() => {
-    binaryImage.mockReset()
-    binaryImage.mockResolvedValue({ data: new TextEncoder().encode(svgSource), mime: 'image/svg' })
+    readSvg.mockReset()
+    readSvg.mockResolvedValue({ content: new TextEncoder().encode(svgSource), mime: 'image/svg+xml' })
     save.mockReset()
     save.mockResolvedValue('/Users/me/Poster.svg')
     mockWriteText.mockReset()
     mockWriteText.mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: mockWriteText } })
-    ;(window as unknown as { api: unknown }).api = { file: { binaryImage, save } }
+    ;(window as unknown as { api: unknown }).api = {
+      file: { save },
+      ipcApi: {
+        request: async (route: string, input: { handle: { entryId: string } }) => {
+          if (route !== 'file.read') throw new Error(`Unexpected request: ${route}`)
+          return { ok: true, data: await readSvg(input.handle.entryId) }
+        }
+      }
+    }
   })
 
   it('renders the SVG markup through a script-free data URL with an SVG badge', async () => {
     render(<Artboard painting={makePainting({ files: [svgFile('svg-1')] })} isLoading={false} />)
 
     const image = await screen.findByTestId('artboard-image-transform')
-    expect(binaryImage).toHaveBeenCalledWith('svg-1.svg')
+    expect(readSvg).toHaveBeenCalledWith('svg-1')
     expect(image).toHaveAttribute('src', `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgSource)}`)
     expect(screen.getByTestId('artboard-format-badge')).toHaveTextContent('SVG')
   })

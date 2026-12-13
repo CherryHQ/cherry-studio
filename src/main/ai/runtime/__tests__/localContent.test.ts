@@ -71,6 +71,54 @@ describe('localContent and acpContent', () => {
       expect('uri' in result[1]).toBe(false)
     })
 
+    it('retries the inline when the attachment write is still in flight (#26967)', async () => {
+      managedFiles.read
+        .mockRejectedValueOnce(new Error('ENOENT: entry write still in flight'))
+        .mockResolvedValue({ content: pngBytes.toString('base64'), mime: 'image/png' })
+
+      const result = await localContent(
+        userInput([
+          { type: 'text', text: 'look' },
+          {
+            type: 'file',
+            mediaType: 'image/png',
+            url: '',
+            filename: 'paste.png',
+            providerMetadata: { cherry: { fileEntryId: 'entry-paste' } }
+          }
+        ]),
+        true
+      )
+
+      expect(result).toEqual([
+        { type: 'text', text: 'look' },
+        { type: 'image', mimeType: 'image/png', data: pngBytes.toString('base64') }
+      ])
+      expect(managedFiles.read).toHaveBeenCalledTimes(2)
+    })
+
+    it('still fails the turn when the attachment never becomes readable (#26967)', async () => {
+      managedFiles.read.mockRejectedValue(new Error('ENOENT: entry missing'))
+
+      await expect(
+        localContent(
+          userInput([
+            { type: 'text', text: 'look' },
+            {
+              type: 'file',
+              mediaType: 'image/png',
+              url: '',
+              filename: 'paste.png',
+              providerMetadata: { cherry: { fileEntryId: 'entry-missing' } }
+            }
+          ]),
+          true
+        )
+      ).rejects.toThrow(t('agent.session.attachment.unavailable', { name: 'paste.png' }))
+      // 1 initial attempt + 3 backoff retries
+      expect(managedFiles.read).toHaveBeenCalledTimes(4)
+    }, 10_000)
+
     it('sends non-image file:// and managed fileEntryId attachments with original filename and physical path', async () => {
       const externalPath = path.join(cwd, 'notes.md')
       const managedPath = path.join(cwd, 'uuid-123.bin')

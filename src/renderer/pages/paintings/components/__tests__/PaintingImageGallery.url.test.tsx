@@ -28,7 +28,11 @@ it('imports a result URL, resolves its local path and materializes a real refere
   const imported = { ...entry, id: 'reference' }
   const createInternalEntry = vi.fn().mockResolvedValueOnce(entry).mockResolvedValueOnce(imported)
   const getPhysicalPath = vi.fn().mockResolvedValue('/cache/download.png')
-  Object.assign(window, { api: { ...window.api, file: { ...window.api.file, createInternalEntry, getPhysicalPath } } })
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => {
+    if (route === 'file.create_internal_entry') return { ok: true, data: await createInternalEntry(input) }
+    if (route === 'file.get_physical_path') return { ok: true, data: await getPhysicalPath(input) }
+    return undefined
+  })
   let materialize!: ReturnType<typeof usePaintingComposerInputFiles>['materializeInputs']
   function Harness() {
     const [files, setFiles] = useState<ComposerAttachment[]>([])

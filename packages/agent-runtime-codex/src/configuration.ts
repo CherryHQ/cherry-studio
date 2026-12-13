@@ -12,6 +12,7 @@ export interface SessionOptions {
   cwd: string
   restore?: CodexThreadRestore
   model?: string
+  modelProvider?: string | null
   headless: boolean
   signal: AbortSignal
   mcp?: { name: string; url: string; tokenEnv: string; approvedTools: readonly string[] }
@@ -134,9 +135,13 @@ export async function openThread(
   options: SessionOptions,
   bind: (thread: OpenThread) => void
 ) {
-  const { cwd, model, restore, headless, mcp } = options
+  const { cwd, model, modelProvider, restore, headless, mcp } = options
   const models = await server.listModels()
-  const params: CodexRequestParams['thread/start'] = { cwd, ...(model && { model }) }
+  const params: CodexRequestParams['thread/start'] = {
+    cwd,
+    ...(model && { model }),
+    ...(modelProvider && { modelProvider })
+  }
   if (headless) {
     options.signal.throwIfAborted()
     const { config } = await server.request('config/read', { cwd })
@@ -182,9 +187,11 @@ export async function openThread(
       )
       return
     } catch (error) {
-      if (!isMissingThread(error, restore.threadId)) throw error
-      if (restore.kind === 'required') throw new CodexRestoreError('Codex could not restore the original conversation')
-      options.signal.throwIfAborted()
+      if (isMissingThread(error, restore.threadId) || isModelProviderMismatch(error)) {
+        if (restore.kind === 'required')
+          throw new CodexRestoreError('Codex could not restore the original conversation')
+        options.signal.throwIfAborted()
+      } else throw error
     }
   }
   await server.request('thread/start', params, bindReply)
@@ -196,6 +203,12 @@ function isMissingThread(error: unknown, threadId: string) {
   if (!(error instanceof CodexRequestError) || error.code !== -32600) return false
   const missing = 'no rollout found for thread id ' + threadId
   return error.message === missing || error.message === 'resume failed: ' + missing
+}
+
+function isModelProviderMismatch(error: unknown) {
+  if (!(error instanceof CodexRequestError)) return false
+  const message = error.message.toLowerCase()
+  return message.includes('model_provider') || message.includes('modelprovider') || message.includes('model provider')
 }
 
 type ThreadResponse = z.output<(typeof responses)['thread/start']>

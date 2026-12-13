@@ -23,14 +23,23 @@ vi.mock('motion/react', () => {
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, params?: Record<string, number>) => {
-      if (key === 'message.tools.groupHeader') return `${params?.count} tool calls`
+      const count = Number(params?.count ?? 0)
+      if (key === 'message.tools.groupHeader') return `${count} tool calls`
+      if (key === 'message.tools.digest.editedFiles') return count === 1 ? 'Edited 1 file' : `Edited ${count} files`
+      if (key === 'message.tools.digest.ranCommands') return count === 1 ? 'Ran 1 command' : `Ran ${count} commands`
+      if (key === 'message.tools.digest.readFiles') return count === 1 ? 'Read 1 file' : `Read ${count} files`
+      if (key === 'message.tools.digest.searches') return count === 1 ? '1 search' : `${count} searches`
+      if (key === 'message.tools.digest.exploredFiles')
+        return count === 1 ? 'Explored 1 file' : `Explored ${count} files`
+      if (key === 'message.tools.digest.updatedPlan') return 'Updated plan'
+      if (key === 'message.tools.digest.failedCount') return `${count} failed`
+      if (key === 'message.tools.digest.moreSteps') return `, +${count} more`
+      if (key === 'message.tools.digest.waitingApproval') return 'Waiting for approval'
+      if (key === 'message.tools.digest.waitingApprovalCount') return `Waiting for approval (${count})`
+      if (key === 'message.tools.digest.separator') return ', '
       return key
     }
   })
-}))
-
-vi.mock('react-spinners', () => ({
-  BeatLoader: () => <span data-testid="beat-loader" />
 }))
 
 vi.mock('../../tools/shared/GenericTools', () => ({
@@ -151,16 +160,22 @@ describe('ToolBlockGroup', () => {
   })
 
   it.each([
-    { toolName: 'run_command', args: { externalTool: { title: 'Run workspace check' } } },
-    { toolName: 'ACP: run_command', args: { localAcpTool: { title: 'Run workspace check' } } },
-    { toolName: 'ACP: Run workspace check', args: undefined }
-  ])('uses the native ACP operation title with $toolName', ({ toolName, args }) => {
+    {
+      toolName: 'run_command',
+      canonicalTool: {
+        kind: 'generic' as const,
+        name: 'run_command',
+        title: 'Run workspace check',
+        category: 'shell' as const
+      }
+    }
+  ])('uses the canonical tool title with $toolName', ({ toolName, canonicalTool }) => {
     const item = {
       ...readDoneItem,
       toolResponse: {
         ...readDoneItem.toolResponse,
         tool: { ...readDoneItem.toolResponse.tool, name: toolName },
-        arguments: args
+        canonicalTool
       }
     } as ToolRenderItem
     render(<ToolBlockGroup items={[item]} />)
@@ -214,15 +229,123 @@ describe('ToolBlockGroup', () => {
     )
 
     const fold = screen.getByRole('button', { name: 'Project checks' })
+    const exploreFold = screen.getByTestId('explore-tool-fold-trigger')
     expect(fold).toHaveAttribute('aria-expanded', 'false')
+    expect(exploreFold).toHaveAttribute('aria-expanded', 'false')
+    expect(exploreFold).toHaveTextContent('Read 2 files')
     expect(screen.queryByText('Read the first half of the diff')).toBeNull()
     expect(screen.getByText('Tell the reviewer')).toBeInTheDocument()
-    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(3)
+    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(1)
 
     fireEvent.click(fold)
+    fireEvent.click(exploreFold)
     expect(screen.getByText('Read the first half of the diff')).toBeInTheDocument()
     expect(screen.getByText('Read the second half of the diff')).toBeInTheDocument()
     expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(5)
+  })
+
+  it('folds consecutive successful exploration calls while breaking on edits, errors, and running tools', () => {
+    const call = (
+      id: string,
+      name: string,
+      status: ToolRenderItem['toolResponse']['status'] = 'done',
+      argumentsMap: Record<string, unknown> = {}
+    ) =>
+      ({
+        ...readDoneItem,
+        id,
+        toolResponse: {
+          ...readDoneItem.toolResponse,
+          id,
+          toolCallId: id,
+          tool: { id, name, type: 'builtin' },
+          arguments: argumentsMap,
+          status,
+          response: status === 'error' ? { isError: true } : status === 'done' ? {} : undefined
+        }
+      }) as ToolRenderItem
+
+    render(
+      <ToolBlockGroupContent
+        items={[
+          call('r1', 'Read', 'done', { file_path: 'a.ts' }),
+          call('g1', 'Grep', 'done', { pattern: 'foo' }),
+          call('e1', 'Edit', 'done', { file_path: 'a.ts' }),
+          call('r2', 'Read', 'error', { file_path: 'b.ts' }),
+          call('r3', 'Read', 'invoking', { file_path: 'c.ts' })
+        ]}
+      />
+    )
+
+    const exploreTriggers = screen.getAllByTestId('explore-tool-fold-trigger')
+    expect(exploreTriggers).toHaveLength(1)
+    expect(exploreTriggers[0]).toHaveTextContent('Explored 1 file, 1 search')
+    expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual(['Edit', 'Read', 'Read'])
+
+    fireEvent.click(exploreTriggers[0])
+    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(5)
+  })
+
+  it('renders aggregated digest and error badge for completed multi-tool headers', () => {
+    const editDone = {
+      ...runningEditItem,
+      toolResponse: {
+        ...runningEditItem.toolResponse,
+        arguments: { file_path: 'src/app.ts' },
+        status: 'done' as const,
+        response: {}
+      }
+    } as ToolRenderItem
+    const failedRead = {
+      ...readDoneItem,
+      id: 'tool-fail',
+      toolResponse: {
+        ...readDoneItem.toolResponse,
+        id: 'tool-fail',
+        toolCallId: 'tool-fail',
+        arguments: { file_path: 'src/missing.ts' },
+        status: 'error' as const,
+        response: { isError: true }
+      }
+    } as ToolRenderItem
+
+    render(<ToolBlockGroupHeaderContent items={[editDone, failedRead]} showLatestWhenComplete semanticToolTitle />)
+
+    expect(screen.getByText('Edited 1 file, Read 1 file')).toBeInTheDocument()
+    expect(screen.getByTestId('tool-group-error-badge')).toHaveTextContent('1 failed')
+  })
+
+  it('prefixes waiting approval items immediately with waiting status and no shimmer', () => {
+    const waitingItem = {
+      id: 'tool-wait',
+      part: {
+        type: 'tool-Bash',
+        toolCallId: 'tool-wait',
+        state: 'approval-requested',
+        input: { command: 'rm -rf tmp' }
+      },
+      toolResponse: {
+        id: 'tool-wait',
+        toolCallId: 'tool-wait',
+        tool: { id: 'tool-wait', name: 'Bash', type: 'builtin' as const },
+        canonicalTool: { kind: 'shell' as const, command: 'rm -rf tmp', title: 'Run rm -rf tmp' },
+        arguments: { command: 'rm -rf tmp' },
+        status: 'pending' as const,
+        response: undefined
+      }
+    } as unknown as ToolRenderItem
+
+    render(
+      <ToolBlockGroupHeaderContent
+        items={[readDoneItem, waitingItem]}
+        isLiveProgress
+        showLatestWhenComplete
+        semanticToolTitle
+      />
+    )
+
+    const label = screen.getByText('Waiting for approval · Run rm -rf tmp')
+    expect(label.className).not.toContain('animation-shimmer')
   })
 
   it('shows live progress instead of the summary while any tool is still running', () => {
@@ -323,5 +446,35 @@ describe('ToolBlockGroup', () => {
     )
 
     expect(screen.getByTestId('mock-tool-header')).toHaveTextContent('Read:invoking')
+  })
+
+  it('renders semantic titles with shimmer while live and static text when complete', () => {
+    const { rerender } = render(
+      <ToolBlockGroupHeaderContent
+        items={[items[0]]}
+        summary="1 tool call"
+        isLiveProgress
+        showLatestWhenComplete
+        semanticToolTitle
+      />
+    )
+
+    const liveText = screen.getByText('Project checks')
+    expect(liveText.className).toContain('animation-shimmer')
+    expect(screen.queryByTestId('beat-loader')).toBeNull()
+
+    rerender(
+      <ToolBlockGroupHeaderContent
+        items={[readDoneItem]}
+        summary="1 tool call"
+        isLiveProgress={false}
+        showLatestWhenComplete
+        semanticToolTitle
+      />
+    )
+
+    const doneText = screen.getByText('Project checks')
+    expect(doneText.className).not.toContain('animation-shimmer')
+    expect(screen.queryByTestId('beat-loader')).toBeNull()
   })
 })

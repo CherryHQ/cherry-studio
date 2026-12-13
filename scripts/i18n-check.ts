@@ -3,7 +3,7 @@ import * as path from 'path'
 
 import { API } from '@typescript/native/sync'
 
-import { checkTranslationValues } from './i18n-check-values'
+import { checkTranslationValues, discoverPluginLocaleDirectories } from './i18n-check-values'
 import { checkTranslationKeyFormat } from './i18n-key-format'
 import { collectMainTranslationKeys } from './i18n-main-keys'
 import { type LocaleKeySpec, localeKeySpec } from './i18n-plurals'
@@ -155,6 +155,13 @@ function checkTranslations(): void {
   checkMainKeyCoverage(mainBaseJson)
 
   checkCatalog('file-preview', path.join(filePreviewLocalesDir, baseFileName), listJsonFiles(filePreviewLocalesDir))
+
+  const repoRoot = path.resolve(__dirname, '..')
+  for (const relDir of discoverPluginLocaleDirectories(repoRoot)) {
+    const absDir = path.join(repoRoot, relDir)
+    const pluginName = path.basename(path.dirname(path.dirname(absDir)))
+    checkCatalog(`plugin:${pluginName}`, path.join(absDir, baseFileName), listJsonFiles(absDir))
+  }
 }
 
 export function main() {

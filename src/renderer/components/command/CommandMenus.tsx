@@ -35,6 +35,7 @@ import {
   useResolvedCommandMenu
 } from '@renderer/hooks/command'
 import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
+import { ipcApi } from '@renderer/ipc'
 import { getCommandShortcutLabel, hasStaticMenuContributions } from '@renderer/utils/command'
 import { isMac, platform } from '@renderer/utils/platform'
 import type {
@@ -793,7 +794,7 @@ function FullCommandContextMenu({
             return
           }
 
-          return window.api.command.showNativePopupMenu(nativeModel as never, anchor).then((result) => {
+          return ipcApi.request('command.show_native_popup_menu', { model: nativeModel, anchor }).then((result) => {
             if (extraItemsRequestIdRef.current !== requestId || !request.isCurrent()) {
               return
             }
@@ -1252,7 +1253,7 @@ function FullCommandPopupMenu({
       const request = beginNativeRequest(event.target)
       onOpenChange?.(true)
       try {
-        const result = await window.api.command.showNativePopupMenu(model, anchor)
+        const result = await ipcApi.request('command.show_native_popup_menu', { model, anchor })
         if (!request.isCurrent()) return
         if (result?.type === 'command') {
           request.origin.execute(result.command)

@@ -743,8 +743,12 @@ vi.mock('@renderer/ipc', async () => {
       // existing `getMetadata` mock so per-test size/type overrides keep driving the preview gates, and
       // `mocks.ipcRequest` stays reserved for the read/write routes its per-test queues expect.
       // The `file.tree.*` routes fan out to the per-operation tree mocks the tests drive directly.
-      request: (route: string, input: { rootPath?: string; options?: unknown; treeId?: string; revision?: number }) => {
+      request: (
+        route: string,
+        input: { rootPath?: string; options?: unknown; treeId?: string; revision?: number; path?: string }
+      ) => {
         if (route === 'file.get_metadata') return mocks.getMetadata(input)
+        if (route === 'file.read_text') return mocks.fsReadText(input.path)
         if (route === 'file.tree.create') return mocks.treeCreate(input.rootPath, input.options)
         if (route === 'file.tree.activate') return mocks.treeActivate(input.treeId, input.revision)
         if (route === 'file.tree.dispose') return mocks.treeDispose(input.treeId)
@@ -816,9 +820,6 @@ describe('ArtifactPane', () => {
           isDirectory: mocks.isDirectory,
           listDirectory: mocks.listDirectory,
           listDirectoryEntries: mocks.listDirectoryEntries
-        },
-        fs: {
-          readText: mocks.fsReadText
         }
       }
     })

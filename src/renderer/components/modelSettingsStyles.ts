@@ -15,7 +15,7 @@ export const modelSettingsListClasses = {
   toolbarDesignIcon: 'size-4 shrink-0',
   toolbarHeaderIcon: 'size-3 shrink-0',
   searchCompactWrap:
-    'flex h-8 w-[min(38vw,220px)] min-w-36 items-center gap-1 rounded-[10px] border border-border-subtle bg-background px-2.5 py-1',
+    'flex h-8 w-[min(38vw,220px)] min-w-36 items-center gap-1 rounded-[10px] border border-border-subtle bg-background px-2.5 py-1 has-[input:focus-visible]:border-ring has-[input:focus-visible]:outline-3',
   searchIconButton:
     'inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-transparent text-muted-foreground shadow-none transition-colors hover:bg-accent/40 hover:text-foreground disabled:opacity-40',
   groupToggleIconButton:
@@ -32,7 +32,9 @@ export const modelSettingsListClasses = {
   listScroller: 'min-h-0 min-w-0 w-full mt-1',
   virtualModelRow: 'border-x border-border-subtle bg-transparent',
   virtualModelRowLast: 'rounded-b-lg border-b border-border-subtle pb-1',
-  groupCard: 'group/modelGroup min-w-0 w-full overflow-hidden rounded-lg border border-border-subtle bg-transparent',
+  // The card clips its header row, so it draws the header's focus border and halo.
+  groupCard:
+    'group/modelGroup min-w-0 w-full overflow-hidden rounded-lg border border-border-subtle bg-transparent has-[>:focus-visible]:border-ring has-[>:focus-visible]:outline-3',
   groupCardOpen: 'rounded-b-none border-b-transparent',
   groupHeader:
     'group/groupRow flex min-h-9 w-full items-center justify-between gap-2 bg-muted/30 px-4 text-left outline-none focus-visible:outline-none',

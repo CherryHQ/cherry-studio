@@ -25,7 +25,7 @@ import type { TranslationFiles } from '../translationFiles'
 const fileMock = vi.hoisted(() => ({
   onSelectFile: vi.fn(),
   readText: vi.fn(),
-  readExternal: vi.fn(),
+  extractText: vi.fn(),
   startTask: vi.fn(),
   getTask: vi.fn(),
   getFileExtension: vi.fn(() => 'txt'),
@@ -238,7 +238,9 @@ vi.mock('@renderer/utils/style', () => ({
 
 vi.mock('@renderer/utils/file', () => ({
   getFileExtension: fileMock.getFileExtension,
-  isTextFile: fileMock.isTextFile
+  isTextFile: fileMock.isTextFile,
+  readTextFile: (path: string) => fileMock.readText(path),
+  getFileMetadataByPath: (path: string) => fileMock.get(path)
 }))
 
 vi.mock('@renderer/utils/uuid', () => ({
@@ -525,7 +527,7 @@ describe('TranslatePage', () => {
     })
     fileMock.onSelectFile.mockReset()
     fileMock.readText.mockReset()
-    fileMock.readExternal.mockReset()
+    fileMock.extractText.mockReset()
     fileMock.startTask.mockReset()
     fileMock.getTask.mockReset()
     fileMock.getFileExtension.mockReset()
@@ -547,13 +549,14 @@ describe('TranslatePage', () => {
     ipcEventHandlers.clear()
     binaryMock.snapshots = { 'babeldoc-stream': babeldocInstalledSnapshot }
     ipcRequestMock.mockImplementation((channel: string, payload?: unknown) => {
+      if (channel === 'file.extract_text') return fileMock.extractText((payload as { path: string }).path)
       if (channel === 'file_processing.start_task') return fileMock.startTask(payload)
       if (channel === 'file_processing.get_task') return fileMock.getTask(payload)
       if (channel === 'binary.get_tool_snapshots') return Promise.resolve(binaryMock.snapshots)
       if (channel === 'binary.install_tool') return Promise.resolve(undefined)
       return Promise.resolve(undefined)
     })
-    fileMock.readExternal.mockResolvedValue('document content')
+    fileMock.extractText.mockResolvedValue('document content')
     uuidMock.mockReset()
     uuidMock.mockReturnValue('abort-key')
     dropMock.getFilesFromDropEvent.mockReset()
@@ -599,14 +602,9 @@ describe('TranslatePage', () => {
     })
     ;(window as any).api = {
       file: {
-        readExternal: fileMock.readExternal,
         getPathForFile: fileMock.getPathForFile,
         createTempFile: fileMock.createTempFile,
-        write: fileMock.write,
-        get: fileMock.get
-      },
-      fs: {
-        readText: fileMock.readText
+        write: fileMock.write
       }
     }
   })
@@ -644,6 +642,19 @@ describe('TranslatePage', () => {
     await waitFor(() => {
       expect(loggerErrorMock).toHaveBeenCalledWith('Failed to export output to notes:', exportError)
     })
+  })
+
+  it('appends the extracted text of a selected office document', async () => {
+    fileMock.getFileExtension.mockReturnValue('.docx')
+    fileMock.onSelectFile.mockResolvedValue([{ path: '/tmp/report.docx', size: 10 }])
+    fileMock.extractText.mockResolvedValue('Document body')
+
+    render(<TranslatePage />)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
+
+    await waitFor(() => expect(screen.getByLabelText('translate.input.placeholder')).toHaveValue('Document body'))
+    expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/report.docx')
+    expect(fileMock.readText).not.toHaveBeenCalled()
   })
 
   it('appends selected file text to the latest input after async read completes', async () => {
@@ -802,7 +813,7 @@ describe('TranslatePage', () => {
     expect(pdfViewMock).toHaveBeenCalledWith(
       expect.objectContaining({ file: { name: 'input.pdf', path: '/tmp/input.pdf' } })
     )
-    expect(fileMock.readExternal).not.toHaveBeenCalled()
+    expect(fileMock.extractText).not.toHaveBeenCalled()
     expect(fileMock.startTask).not.toHaveBeenCalled()
 
     const translateButton = screen.getByRole('button', { name: 'translate.button.translate' })
@@ -865,7 +876,7 @@ describe('TranslatePage', () => {
     binaryMock.snapshots = {}
     fileMock.getFileExtension.mockReturnValue('.pdf')
     fileMock.onSelectFile.mockResolvedValue([{ name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }])
-    fileMock.readExternal.mockResolvedValue('PDF extracted text')
+    fileMock.extractText.mockResolvedValue('PDF extracted text')
     translateCoreMock.translateText.mockImplementationOnce(
       async (_text: string, _targetLanguage: string, onResponse?: (text: string, isComplete: boolean) => void) => {
         onResponse?.('streamed translation', false)
@@ -881,7 +892,7 @@ describe('TranslatePage', () => {
     await waitFor(() => expect(translateButton).toBeEnabled())
     fireEvent.click(translateButton)
 
-    await waitFor(() => expect(fileMock.readExternal).toHaveBeenCalledWith('/tmp/input.pdf', true))
+    await waitFor(() => expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/input.pdf'))
     await waitFor(() =>
       expect(translateCoreMock.translateText).toHaveBeenCalledWith(
         'PDF extracted text',
@@ -909,7 +920,7 @@ describe('TranslatePage', () => {
     binaryMock.snapshots = {}
     fileMock.getFileExtension.mockReturnValue('.pdf')
     fileMock.onSelectFile.mockResolvedValue([{ name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }])
-    fileMock.readExternal.mockResolvedValue('PDF extracted text')
+    fileMock.extractText.mockResolvedValue('PDF extracted text')
     let resolveDetection!: (language: string) => void
     translateCoreMock.detectLanguage.mockReturnValue(
       new Promise((resolve) => {
@@ -1014,7 +1025,7 @@ describe('TranslatePage', () => {
     binaryMock.snapshots = {}
     fileMock.getFileExtension.mockReturnValue('.pdf')
     fileMock.onSelectFile.mockResolvedValue([{ name: 'scan.pdf', path: '/tmp/scan.pdf', size: 10, type: 'document' }])
-    fileMock.readExternal.mockResolvedValue('  ')
+    fileMock.extractText.mockResolvedValue('  ')
 
     render(<TranslatePage />)
     fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
@@ -1042,7 +1053,7 @@ describe('TranslatePage', () => {
     fileMock.onSelectFile
       .mockResolvedValueOnce([{ name: 'first.pdf', path: '/tmp/first.pdf', size: 10, type: 'document' }])
       .mockResolvedValueOnce([{ name: 'second.pdf', path: '/tmp/second.pdf', size: 10, type: 'document' }])
-    fileMock.readExternal.mockImplementation(async (filePath: string) =>
+    fileMock.extractText.mockImplementation(async (filePath: string) =>
       filePath.includes('first') ? 'first PDF text' : 'second PDF text'
     )
 
@@ -1051,7 +1062,7 @@ describe('TranslatePage', () => {
     const translateButton = screen.getByRole('button', { name: 'translate.button.translate' })
     await waitFor(() => expect(translateButton).toBeEnabled())
     fireEvent.click(translateButton)
-    await waitFor(() => expect(fileMock.readExternal).toHaveBeenCalledWith('/tmp/first.pdf', true))
+    await waitFor(() => expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/first.pdf'))
 
     fireEvent.click(screen.getByRole('button', { name: 'translate.pdf.action.close' }))
     expect(MockUseCacheUtils.getCacheValue('translate.input')).toBe('')
@@ -1063,8 +1074,8 @@ describe('TranslatePage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'translate.button.translate' }))
 
-    await waitFor(() => expect(fileMock.readExternal).toHaveBeenCalledWith('/tmp/second.pdf', true))
-    expect(fileMock.readExternal).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(fileMock.extractText).toHaveBeenCalledWith('/tmp/second.pdf'))
+    expect(fileMock.extractText).toHaveBeenCalledTimes(2)
   })
 
   it('previews a selected PDF but keeps translation disabled until a model is selected', async () => {

@@ -38,6 +38,7 @@ import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import {
   contentOf,
+  decodeInlineDataUrl,
   formatRemoteExternalToolInput,
   formatRemoteExternalToolName,
   projectMessagePart,
@@ -81,7 +82,12 @@ interface LiveExecution {
   approvals: Map<string, { toolCallId: string; status: 'pending' | 'approved' | 'denied' }>
   toolInputs: Map<
     string,
-    { toolName: string; input: unknown; commandPolicy?: ReturnType<typeof interactionCommandPolicy> }
+    {
+      toolName: string
+      input: unknown
+      commandPolicy?: ReturnType<typeof interactionCommandPolicy>
+      providerMetadata?: unknown
+    }
   >
 }
 
@@ -157,6 +163,7 @@ export class SessionJournal {
     {
       messageId: string
       input: unknown
+      providerMetadata?: unknown
       description: ReturnType<typeof describeInteraction>
     }
   >()
@@ -480,7 +487,9 @@ export class SessionJournal {
     details.description = describeInteraction(
       { ...current, revision: this.next(), status },
       current.toolName,
-      details.input
+      details.input,
+      undefined,
+      details.providerMetadata
     )
     this.append({ kind: 'interaction.updated', payload: details.description.summary })
   }
@@ -497,6 +506,10 @@ export class SessionJournal {
     const keys = new Set(parts.flatMap(({ values }) => values.map(({ part }) => part.partId)))
     for (const key of listener.projectedPartIds.keys())
       if (key.startsWith(`${messageId}:`) && !keys.has(key)) listener.projectedPartIds.delete(key)
+    for (const key of listener.slotProjectedKeys.keys())
+      if (key.startsWith(`${messageId}:`)) listener.slotProjectedKeys.delete(key)
+    for (const key of listener.placementAnchors.keys())
+      if (key.startsWith(`${messageId}:`)) listener.placementAnchors.delete(key)
     for (const key of keys)
       if (!listener.projectedPartIds.has(key)) listener.projectedPartIds.set(key, `${messageId}:view:${randomUUID()}`)
     const selected = new Set([...keys].map((key) => listener.projectedPartIds.get(key)!))
@@ -516,12 +529,18 @@ export class SessionJournal {
     }
     let after: string | null = null
     for (const { source, key, values } of parts) {
+      const slotKeys = values.map(({ part }) => part.partId)
       for (const value of values) {
         const id = listener.projectedPartIds.get(value.part.partId)!
         this.publishProjectedPart(messageId, id, value, source, after)
         after = id
       }
-      if (!values.length && after) listener.projectedPartIds.set(key, after)
+      if (slotKeys.length > 0) {
+        listener.slotProjectedKeys.set(key, new Set(slotKeys))
+      } else {
+        listener.slotProjectedKeys.delete(key)
+        if (after) listener.placementAnchors.set(key, after)
+      }
       this.observeTool(execution, source)
     }
     this.settleApprovals(execution)
@@ -545,6 +564,8 @@ export class SessionJournal {
         if (id) return
         const partId = `${messageId}:view:${randomUUID()}`
         ids.set(key, partId)
+        listener.slotProjectedKeys.set(key, new Set([key]))
+        listener.placementAnchors.delete(key)
         this.createPart(messageId, {
           partId,
           revision: this.next(),
@@ -563,13 +584,42 @@ export class SessionJournal {
       case 'part-correct':
       case 'part-add':
       case 'part-put': {
-        let after = ids.get(`${key}:in`)
-        for (const value of projectMessagePart(change.part, key, this.next())) {
+        const nextValues = projectMessagePart(change.part, key, this.next())
+        const nextKeys = new Set(nextValues.map(({ part }) => part.partId))
+        const anchor = ids.get(`${key}:in`) ?? listener.placementAnchors.get(key)
+        let after = anchor && this.projection.parts[anchor] ? anchor : undefined
+        const prevKeys = listener.slotProjectedKeys.get(key)
+        if (prevKeys) {
+          for (const mappedKey of prevKeys) {
+            if (nextKeys.has(mappedKey)) continue
+            const mappedPartId = ids.get(mappedKey)
+            ids.delete(mappedKey)
+            if (!mappedPartId || !this.projection.parts[mappedPartId]) continue
+            this.append({
+              kind: 'part.removed',
+              payload: {
+                messageId,
+                partId: mappedPartId,
+                baseRevision: this.projection.parts[mappedPartId].revision,
+                revision: this.next(),
+                messageBaseRevision: this.projection.messages[messageId].revision,
+                messageRevision: this.next()
+              }
+            })
+          }
+        }
+        for (const value of nextValues) {
           const partKey = value.part.partId
           const partId = ids.get(partKey) ?? `${messageId}:view:${randomUUID()}`
           ids.set(partKey, partId)
           this.publishProjectedPart(messageId, partId, value, change.part, after)
           after = partId
+        }
+        if (nextKeys.size > 0) {
+          listener.slotProjectedKeys.set(key, nextKeys)
+          listener.placementAnchors.delete(key)
+        } else {
+          listener.slotProjectedKeys.delete(key)
         }
         this.observeTool(execution, change.part)
         this.settleApprovals(execution)
@@ -619,6 +669,9 @@ export class SessionJournal {
           fileEntryId: meta.fileEntryId,
           remoteAttachment: meta.remoteAttachment
         })
+      } else {
+        const inlineBytes = decodeInlineDataUrl(source.url)
+        if (inlineBytes) this.pins.set(`${part.partId}:${part.ref.revision}`, inlineBytes)
       }
     }
     if (text.length > INLINE_TEXT_LIMIT) this.pins.set(`${part.partId}:${part.revision}`, utf8(text))
@@ -631,7 +684,8 @@ export class SessionJournal {
     execution.toolInputs.set(part.toolCallId, {
       toolName: getToolName(part),
       input: part.input,
-      commandPolicy: interactionCommandPolicy(part)
+      commandPolicy: interactionCommandPolicy(part),
+      providerMetadata: part.callProviderMetadata
     })
     if (typeof part.approval?.approved === 'boolean') {
       const status = part.approval.approved ? 'approved' : 'denied'
@@ -713,18 +767,20 @@ export class SessionJournal {
         return
       case 'tool-input-available':
       case 'tool-input-error': {
+        const chunkProviderMetadata = 'providerMetadata' in chunk ? chunk.providerMetadata : undefined
         execution.toolInputs.set(chunk.toolCallId, {
           toolName: chunk.toolName,
           input: chunk.input,
-          commandPolicy: interactionCommandPolicy(chunk)
+          commandPolicy: interactionCommandPolicy(chunk),
+          providerMetadata: chunkProviderMetadata
         })
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:in`,
-          formatRemoteExternalToolName(chunk.toolName, chunk.input),
+          formatRemoteExternalToolName(chunk.toolName, chunk.input, chunkProviderMetadata),
           chunk.toolCallId,
           'tool-input',
-          JSON.stringify(formatRemoteExternalToolInput(chunk.input)),
+          JSON.stringify(formatRemoteExternalToolInput(chunk.input, chunkProviderMetadata)),
           'completed'
         )
         if (chunk.type === 'tool-input-available') {
@@ -737,7 +793,7 @@ export class SessionJournal {
           this.replaceTool(
             messageId,
             `${messageId}:tool:${chunk.toolCallId}:out`,
-            formatRemoteExternalToolName(chunk.toolName, chunk.input),
+            formatRemoteExternalToolName(chunk.toolName, chunk.input, chunkProviderMetadata),
             chunk.toolCallId,
             'tool-output',
             JSON.stringify(chunk.errorText),
@@ -760,7 +816,7 @@ export class SessionJournal {
         this.replaceTool(
           messageId,
           `${messageId}:tool:${chunk.toolCallId}:out`,
-          input ? formatRemoteExternalToolName(input.toolName, input.input) : 'tool',
+          input ? formatRemoteExternalToolName(input.toolName, input.input, input.providerMetadata) : 'tool',
           chunk.toolCallId,
           'tool-output',
           text,
@@ -790,9 +846,15 @@ export class SessionJournal {
           },
           registered?.toolName ?? tool?.toolName,
           input,
-          tool?.commandPolicy
+          tool?.commandPolicy,
+          tool?.providerMetadata
         )
-        this.interactionDetails.set(chunk.approvalId, { messageId, input, description })
+        this.interactionDetails.set(chunk.approvalId, {
+          messageId,
+          input,
+          providerMetadata: tool?.providerMetadata,
+          description
+        })
         execution.approvals.set(chunk.approvalId, { toolCallId: chunk.toolCallId, status: 'pending' })
         this.append({ kind: 'interaction.updated', payload: description.summary })
         this.setStatus(execution, 'awaiting-approval')
@@ -1165,6 +1227,8 @@ class RemoteAgentListener implements StreamListener {
   readonly terminalPhase = 'cleanup' as const
   current = true
   readonly projectedPartIds = new Map<string, string>()
+  readonly slotProjectedKeys = new Map<string, Set<string>>()
+  readonly placementAnchors = new Map<string, string>()
   private projected = false
   private pending?: PendingDelta
   private pendingStartedAt = 0

@@ -281,7 +281,8 @@ export function PromptSettings() {
         <SettingDivider className={settingsFlatDividerClassName} />
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* The list's top padding keeps the first row's focus halo inside both clips; this margin cancels it. */}
+      <div className="-mt-[3px] flex min-h-0 flex-1 flex-col overflow-hidden">
         {error ? (
           <div className="flex min-h-full items-center justify-center p-4">
             <Alert
@@ -307,7 +308,7 @@ export function PromptSettings() {
             className="py-14"
           />
         ) : (
-          <ScrollArea contentProps={{ className: 'pb-3' }} className="min-h-0 flex-1">
+          <ScrollArea contentProps={{ className: 'pt-[3px] pb-3' }} className="min-h-0 flex-1">
             <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
               <ReorderableList
                 items={prompts}
@@ -452,7 +453,7 @@ function PromptRow({
         variant="ghost"
         aria-label={`${t('common.edit')} ${prompt.title}`}
         onClick={onEdit}
-        className="h-auto min-w-0 flex-1 cursor-pointer justify-start rounded-md px-0 py-1 text-left whitespace-normal hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset">
+        className="h-auto min-w-0 flex-1 cursor-pointer justify-start rounded-md px-0 py-1 text-left whitespace-normal hover:bg-transparent focus-visible:bg-transparent">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm leading-5 font-medium text-foreground">{prompt.title}</span>
           <span className="mt-0.5 block truncate text-xs leading-5 text-muted-foreground">{summary}</span>

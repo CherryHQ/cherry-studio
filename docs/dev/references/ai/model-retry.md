@@ -2,6 +2,7 @@
 description: User-configurable same-model retry plus fallback models via ai-retry wrapModel, driven by chat.retry.* preferences
 sources:
   - src/main/ai/runtime/aiSdk/retry
+  - src/main/ai/provider/deepseekOutputBudget.ts
   - src/renderer/pages/settings/ModelSettings/ModelSettings.tsx
 ---
 
@@ -32,6 +33,10 @@ retain their no-retry policy. The reduction applies to the current model call.
 After key failover, the replacement credential shares its attempt count across
 budget reduction and transient retry. Pre-content stream errors use the options
 that opened the failing stream, including any preceding reduction.
+
+If the official DeepSeek Chat Completions endpoint rejects an SDK-managed
+`max_tokens` value above the unsigned 32-bit range for `deepseek-flash`,
+the provider repair reads the output token ceiling from the model registry.
 
 For Chat Completions, a compatible host can reject the optional
 `stream_options.include_usage` field. Chat and trusted desktop Work calls
@@ -152,6 +157,11 @@ resolved model right before constructing the `ToolLoopAgent`.
 > handle the request shape. Per-fallback tools/system without a separate
 > `buildAgentParams` recompute would need the context-driven feature refactor
 > tracked in #16197.
+>
+> **Exception:** GPT-6.2+ OpenAI Responses fallbacks that send the system prompt
+> as a `developer` message rewrite the leading system turn to their own assembled
+> prompt (`withFallbackSystemPrompt`). Every other fallback keeps the primary's,
+> including OpenAI Codex OAuth, which sends top-level `instructions`.
 
 The `wrapModel` hook input is typed `LanguageModelV3` on purpose. The plugin
 engine validates the resolved value at its public `resolveModel` boundary

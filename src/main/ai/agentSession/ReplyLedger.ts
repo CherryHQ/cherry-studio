@@ -40,6 +40,26 @@ export function asToolCallId(id: string): ToolCallId {
 }
 
 export type Part = CherryUIMessage['parts'][number]
+
+function isReasoningRefreshWithoutTiming(before: Part | undefined, incoming: Part): boolean {
+  if (
+    before?.type !== 'reasoning' ||
+    incoming.type !== 'reasoning' ||
+    before.text !== incoming.text ||
+    before.state !== incoming.state
+  )
+    return false
+  const { cherry: priorCherry, ...priorMetadata } = before.providerMetadata ?? {}
+  const { cherry: incomingCherry, ...incomingMetadata } = incoming.providerMetadata ?? {}
+  if (incomingCherry?.startedAt !== undefined || incomingCherry?.thinkingMs !== undefined) return false
+  const { startedAt, thinkingMs, ...otherCherry } = priorCherry ?? {}
+  return (
+    (startedAt !== undefined || thinkingMs !== undefined) &&
+    isDeepStrictEqual(otherCherry, incomingCherry ?? {}) &&
+    isDeepStrictEqual(priorMetadata, incomingMetadata)
+  )
+}
+
 export type HostDataPart = Extract<Part, { type: `data-${string}` }>
 export type PartIdentity = { readonly partId: MessagePartId; readonly pos: number | null }
 export type AdmittedPartIdentity = { readonly partId: MessagePartId; readonly pos: number }
@@ -599,7 +619,11 @@ export class ReplyLedger {
         }
         if (previousById.has(matched.partId)) {
           const before = readStored(matched)
-          if (before === part || (matched.value.kind === 'stored' && isDeepStrictEqual(before, part))) {
+          if (
+            before === part ||
+            (matched.value.kind === 'stored' && isDeepStrictEqual(before, part)) ||
+            isReasoningRefreshWithoutTiming(before, part)
+          ) {
             matched.owner = { kind: 'source', sourceId }
             return matched
           }

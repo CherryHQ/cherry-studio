@@ -36,6 +36,7 @@ interface ResourceCardProps {
   onEdit: (resource: ResourceItem) => void
   onExport: (resource: ResourceItem) => void
   onLaunchSkill?: (resource: ResourceItem) => void
+  onManagePlugin?: (pluginId?: string) => void
 }
 
 function hasOverflowActions(resource: ResourceItem) {
@@ -77,12 +78,14 @@ export function ResourceCard({
   onDuplicate,
   onEdit,
   onExport,
-  onLaunchSkill
+  onLaunchSkill,
+  onManagePlugin
 }: ResourceCardProps) {
   const { t } = useTranslation()
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
   const isSkillSettings = isSettings && r.type === 'skill'
+  const isPluginSkill = r.type === 'skill' && (Boolean(r.raw.sourcePluginId) || r.raw.source === 'plugin')
   const showTypeIcon = r.type === 'skill'
   const TypeIcon = cfg.icon
   const showOverflowMenu = hasOverflowActions(r)
@@ -93,12 +96,11 @@ export function ResourceCard({
   return (
     <div
       className={cn(
-        'group relative cursor-pointer border bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none',
+        'group relative cursor-pointer border bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring',
         isSettings
           ? 'hover:border-border-strong rounded-xl border-border'
           : 'rounded-lg border-border-subtle hover:border-border-subtle',
-        isSkillSettings &&
-          'rounded-none border-0 bg-transparent shadow-none hover:shadow-none focus-visible:ring-0 focus-visible:shadow-[inset_0_0_0_1px_var(--ring)]'
+        isSkillSettings && 'rounded-md border-0 bg-transparent shadow-none hover:shadow-none'
       )}
       style={
         r.type === 'skill' && !isSkillSettings
@@ -192,6 +194,7 @@ export function ResourceCard({
                   onDuplicate={onDuplicate}
                   onDelete={onDelete}
                   onExport={onExport}
+                  onManagePlugin={onManagePlugin}
                   allGroups={allGroups}
                   triggerClassName="size-8 text-muted-foreground hover:text-foreground"
                 />
@@ -202,10 +205,11 @@ export function ResourceCard({
                 onDuplicate={onDuplicate}
                 onDelete={onDelete}
                 onExport={onExport}
+                onManagePlugin={onManagePlugin}
                 allGroups={allGroups}
                 triggerClassName="text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
               />
-            ) : (
+            ) : !isPluginSkill ? (
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -214,7 +218,7 @@ export function ResourceCard({
                 className="text-muted-foreground hover:bg-error-subtle hover:text-error-subtle-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
                 <Trash2 size={12} className="lucide-custom" />
               </Button>
-            )}
+            ) : null}
           </div>
         </ContentRow>
       </div>

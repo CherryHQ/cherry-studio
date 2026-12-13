@@ -4,6 +4,7 @@ import { isDataUIPart, isToolUIPart } from 'ai'
 import {
   and,
   asc,
+  count,
   desc,
   eq,
   getTableColumns,
@@ -53,6 +54,7 @@ import { timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
+import { normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
@@ -141,6 +143,7 @@ import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordS
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
 import {
+  isCodexSetupMessageSql,
   messageProvenanceSql,
   setMessageProvenanceTx,
   deleteMessageProvenanceTx,
@@ -2267,6 +2270,27 @@ export class AgentSessionMessageService {
     return rows.map((row) => ({ id: row.id, updatedAt: timestampToISO(row.updatedAt) }))
   }
 
+  countSessionUserTurns(sessionId: string): number {
+    const database = application.get('DbService').getDb()
+    this.assertActiveSession(database, sessionId)
+    const head = getAgentSessionHead(database, sessionId)
+    if (!head) return 0
+
+    return database
+      .select({ total: count() })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.role, 'user'),
+          inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
+          sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`,
+          not(isCodexSetupMessageSql())
+        )
+      )
+      .get()!.total
+  }
+
   /**
    * Cursor-paginated message read. Walks newest-first; an absent cursor
    * returns the most recent page, each `nextCursor` walks one page older.
@@ -2411,20 +2435,24 @@ export class AgentSessionMessageService {
     const hydratedRows = deferToolOutputs ? storedRows : hydrateAgentSessionMessageRowsTx(database, storedRows)
     return hydratedRows.map((row) => {
       const entity = this.rowToEntity(row)
-      if (deferToolOutputs && entity.role === 'assistant' && entity.data.parts) {
+      let partIds = row.partIds
+      let partPositions = row.partPositions
+      if (deferToolOutputs && entity.data.parts) {
+        const normalized = normalizeStoredMessagePartsWithIds(entity.data.parts, row.partIds, row.partPositions)
+        partIds = normalized.partIds
+        partPositions = normalized.partPositions
+        const projected =
+          entity.role === 'assistant'
+            ? projectMessagePartsForRenderer(normalized.parts, buildAgentSessionTopicId(sessionId), entity.id, partIds)
+            : normalized.parts
         entity.data = {
           ...entity.data,
-          parts: projectMessagePartsForRenderer(
-            entity.data.parts,
-            buildAgentSessionTopicId(sessionId),
-            entity.id,
-            row.partIds
-          )
+          parts: projected
         }
       }
       return {
         ...entity,
-        ...(row.partIds && { partIds: row.partIds, partPositions: row.partPositions }),
+        ...(partIds && { partIds, partPositions }),
         siblings: siblingsByParent.get(row.parentId) ?? []
       }
     })

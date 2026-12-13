@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-painting-mask-provider-capability.md
+2026-12-12-painting-mask-provider-capability.md: 6c85978875016f1f377c0e213bed84f6f8f8eaf4
+2026-12-12-painting-mask-provider-capability.zh.md: c2655971694d6221576334383f71c7ff9a2de6af

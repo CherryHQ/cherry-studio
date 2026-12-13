@@ -1716,12 +1716,11 @@ describe('ExportService image capture serialization', () => {
     notesPage.appendChild(originalNote.editor)
     document.body.appendChild(notesPage)
 
-    const readExternal = vi.fn().mockResolvedValue('')
     const saveImage = vi.fn().mockResolvedValue(true)
     Object.defineProperty(window, 'api', {
       value: {
         ...window.api,
-        file: { ...window.api.file, readExternal, saveImage }
+        file: { ...window.api.file, saveImage }
       },
       configurable: true
     })
@@ -1783,12 +1782,11 @@ describe('ExportService image capture serialization', () => {
     notesPage.appendChild(requestedNote.editor)
     document.body.appendChild(notesPage)
 
-    const readExternal = vi.fn().mockResolvedValue('')
     const saveImage = vi.fn().mockResolvedValue(true)
     Object.defineProperty(window, 'api', {
       value: {
         ...window.api,
-        file: { ...window.api.file, readExternal, saveImage }
+        file: { ...window.api.file, saveImage }
       },
       configurable: true
     })

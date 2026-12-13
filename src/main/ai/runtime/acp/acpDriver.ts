@@ -6,7 +6,7 @@ import {
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
-import type { CliAuthCommandSpec } from '@main/services/codeCli'
+import type { CliAuthCommandSpec } from '@main/services/localRuntime'
 import { mergeEnvironment } from '@main/utils/env'
 import {
   getLocalPermissionChoice,

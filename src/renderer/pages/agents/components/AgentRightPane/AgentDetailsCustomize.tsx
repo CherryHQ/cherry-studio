@@ -73,7 +73,7 @@ export function AgentDetailsCustomize({
                     type="button"
                     {...dragHandleProps}
                     data-dragging={dragging ? 'true' : 'false'}
-                    className="flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-foreground-tertiary transition-colors duration-100 ease-out outline-none group-hover/row:text-muted-foreground hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground active:cursor-grabbing data-[dragging=true]:cursor-grabbing data-[dragging=true]:text-foreground"
+                    className="flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-foreground-tertiary transition-colors duration-100 ease-out group-hover/row:text-muted-foreground hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground active:cursor-grabbing data-[dragging=true]:cursor-grabbing data-[dragging=true]:text-foreground"
                     aria-label={t('chat.input.toolbar.drag_handle', { name: item.label })}>
                     <GripVertical className="size-3.5" />
                   </button>

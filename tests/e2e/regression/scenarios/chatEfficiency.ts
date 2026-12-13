@@ -254,7 +254,7 @@ export async function chatEfficiency(app: RegressionApp, page: Page, testInfo: T
     await expect(tool).toBeVisible()
     const disclosure = tool.getByRole('button', { expanded: false }).first()
     if (await disclosure.isVisible()) await disclosure.click()
-    const image = tool.getByRole('img', { name: 'Tool output', exact: true })
+    const image = tool.getByRole('img', { name: /^(Tool output|Tool output image|工具输出图片)$/ })
     await expect(image).toBeVisible()
     await expect
       .poll(() => image.evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth > 0))

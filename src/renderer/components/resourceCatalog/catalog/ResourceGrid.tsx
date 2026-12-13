@@ -82,6 +82,7 @@ interface Props {
   onOpenSystemSkills?: () => void
   onCreateSkillWithAgent?: () => void
   onLaunchSkill?: (resource: ResourceItem) => void
+  onManagePlugin?: (pluginId?: string) => void
   groups: GroupItem[]
   activeGroupId: string | null
   onGroupFilter: (groupId: string | null) => void
@@ -240,6 +241,7 @@ export const ResourceGrid: FC<Props> = ({
   onOpenSystemSkills,
   onCreateSkillWithAgent,
   onLaunchSkill,
+  onManagePlugin,
   groups,
   activeGroupId,
   onGroupFilter,
@@ -566,10 +568,11 @@ export const ResourceGrid: FC<Props> = ({
         />
       </div>
 
+      {/* In settings, the top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
       <ScrollArea
         viewportProps={{ ref: scrollRef }}
-        className="min-h-0 flex-1"
-        contentProps={{ className: isSettings ? 'pb-4' : 'px-5 py-4' }}>
+        className={cn('min-h-0 flex-1', isSettings && '-mt-[3px]')}
+        contentProps={{ className: isSettings ? 'pt-[3px] pb-4' : 'px-5 py-4' }}>
         <div ref={contentRef} className={cn(isSettings && 'mx-auto w-full max-w-5xl px-4')}>
           {isLoading ? (
             <ResourceGridLoadingState columnCount={columnCount} resourceType={activeResourceType} variant={variant} />
@@ -593,6 +596,7 @@ export const ResourceGrid: FC<Props> = ({
               onEdit={onEdit}
               onExport={onExport}
               onLaunchSkill={onLaunchSkill}
+              onManagePlugin={onManagePlugin}
             />
           )}
         </div>
@@ -652,6 +656,7 @@ interface VirtualizedResourceGridProps {
   onEdit: (r: ResourceItem) => void
   onExport: (r: ResourceItem) => void
   onLaunchSkill?: (r: ResourceItem) => void
+  onManagePlugin?: (pluginId?: string) => void
 }
 
 function VirtualizedResourceGrid({
@@ -664,7 +669,8 @@ function VirtualizedResourceGrid({
   onDuplicate,
   onEdit,
   onExport,
-  onLaunchSkill
+  onLaunchSkill,
+  onManagePlugin
 }: VirtualizedResourceGridProps) {
   const isSkillList = variant === 'settings' && columnCount === 1 && resources[0]?.type === 'skill'
   const rows = useMemo(() => {
@@ -711,6 +717,7 @@ function VirtualizedResourceGrid({
                 onEdit={onEdit}
                 onExport={onExport}
                 onLaunchSkill={onLaunchSkill}
+                onManagePlugin={onManagePlugin}
               />
             ))}
             {isSkillList && <SettingDivider className={settingsFlatDividerClassName} />}

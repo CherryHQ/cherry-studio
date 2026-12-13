@@ -1,9 +1,9 @@
 /**
- * PreToolUse / PostToolUse / PostToolBatch hook assembly for a Claude Code session.
+ * PreToolUse / PostToolUse hook assembly for a Claude Code session.
  *
  * Policy lives in the declarative guard table (guardRules.ts) and is enforced by ONE hook that
  * evaluates it — new policy is a table row, never a new hook. The remaining hooks are mechanical
- * (context injection, command rewrite, timing), kept separate so the SDK's
+ * (context injection, timing), kept separate so the SDK's
  * parallel fold still runs them when the guard denies.
  *
  * All hooks resolve live session state (policy snapshot, interaction state) by
@@ -24,7 +24,6 @@ import {
 import { evaluateToolGuards, runsInSandbox } from '@main/ai/toolApproval/toolGuards'
 import { MOVE_TO_TRASH_TOOL_NAME } from '@main/ai/tools/moveToTrash'
 import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
-import { rtkRewrite } from '@main/utils/rtk'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD, BASH_NO_PROGRESS_THRESHOLD, BASH_RUN_BREAK_TOOLS } from './bashNoProgress'
 import { CLAUDE_TOOL_GUARD_RULES } from './guardRules'
@@ -130,7 +129,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
           }
         }
       }
-      if (toolName === 'Bash' && snapshot?.getPermissionMode() === 'auto')
+      if ((toolName === 'Bash' || toolName === 'PowerShell') && snapshot?.getPermissionMode() === 'auto')
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } }
       return {}
     }
@@ -159,31 +158,6 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
     if (!warning) return {}
     logger.debug('Skill declares unresolved runtime dependencies', { sessionId, skillName, warning })
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: warning } }
-  }
-
-  const rtkRewriteHook: HookCallback = async (input): Promise<HookJSONOutput> => {
-    if (!input || input.hook_event_name !== 'PreToolUse') return {}
-    const toolName = input.tool_name
-    if (toolName !== 'Bash') return {}
-    const toolInput = input.tool_input as Record<string, unknown> | undefined
-    const command = toolInput?.command
-    if (typeof command !== 'string' || !command.trim()) return {}
-
-    // Register before yielding so an in-flight rewrite cannot recreate state after teardown.
-    sessionState().recordBashRewriteOrigin(sessionId, input.tool_use_id, command)
-    const rewritten = await rtkRewrite(command)
-    if (!rewritten) {
-      sessionState().takeBashRewriteOrigin(sessionId, input.tool_use_id)
-      return {}
-    }
-    logger.info('rtk rewrote Bash command', { original: command, rewritten })
-    return { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...toolInput, command: rewritten } } }
-  }
-  const bashRewriteCleanupHook: HookCallback = async (input) => {
-    if (input.hook_event_name !== 'PostToolBatch') return {}
-    // Denied calls have no PostToolUse event; consume only this batch's leftovers.
-    for (const call of input.tool_calls) sessionState().takeBashRewriteOrigin(sessionId, call.tool_use_id)
-    return {}
   }
 
   // Subagent Bash history is scoped per agent_id; when the subagent stops, its scope is dropped so
@@ -217,9 +191,8 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
       return {}
     }
 
-    const executedCommand = (input.tool_input as { command?: unknown } | undefined)?.command
-    if (typeof executedCommand !== 'string') return {}
-    const command = sessionState().takeBashRewriteOrigin(sessionId, input.tool_use_id) ?? executedCommand
+    const command = (input.tool_input as { command?: unknown } | undefined)?.command
+    if (typeof command !== 'string') return {}
 
     if (input.hook_event_name === 'PostToolUseFailure') {
       if (input.is_interrupt === true) {
@@ -282,10 +255,9 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
 
   return {
     ...createClaudeCodeIdentityHooks(agentDataPath),
-    PreToolUse: [{ hooks: [toolGuardHook, skillDependencyAdvisoryHook, rtkRewriteHook] }],
+    PreToolUse: [{ hooks: [toolGuardHook, skillDependencyAdvisoryHook] }],
     PostToolUse: [{ hooks: [postToolTimingHook, bashOutcomeHook, sandboxEscapeGuidanceHook] }],
     PostToolUseFailure: [{ hooks: [postToolTimingHook, bashOutcomeHook, sandboxEscapeGuidanceHook] }],
-    PostToolBatch: [{ hooks: [bashRewriteCleanupHook] }],
     SubagentStop: [{ hooks: [subagentStopHook] }]
   }
 }

@@ -5,6 +5,7 @@ import type { GenUiField } from '@cherrystudio/gen-ui-protocol'
 export interface GenUiContextValue {
   /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
   interactive: boolean
+  missingFieldHint?: string
   fields: ReadonlyMap<string, GenUiField>
   /** Accessible name for a Chart node's pie legend toggle group when the node omits one. */
   chartLegendLabel?: string

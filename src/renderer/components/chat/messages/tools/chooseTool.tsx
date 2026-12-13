@@ -16,7 +16,6 @@ import {
   PROVIDER_WEB_SEARCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
-import { hasExternalToolInput } from '@shared/ai/externalTool'
 
 import { getAutomationReplKind } from './automation/automationRepl'
 import { MessageAutomationRepl } from './automation/MessageAutomationRepl'
@@ -104,11 +103,7 @@ export function chooseTool(toolResponse: NormalToolResponse): React.ReactNode | 
     }
   }
 
-  if (
-    isAgentTool(toolName) ||
-    toolResponse.tool.type === 'provider' ||
-    hasExternalToolInput(toolName, toolResponse.arguments)
-  ) {
+  if (isAgentTool(toolName) || toolResponse.tool.type === 'provider' || Boolean(toolResponse.canonicalTool)) {
     return (
       <Suspense fallback={null}>
         <AgentExecutionTimeline toolResponse={toolResponse} />

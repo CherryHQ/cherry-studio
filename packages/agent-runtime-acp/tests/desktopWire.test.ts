@@ -1816,3 +1816,236 @@ it('intercepts non-standard sessionUpdate kinds via onSessionUpdate and routes b
     await client.shutdown()
   }
 })
+
+it('does not stall or kill the connection when an unrecognized or malformed session/update precedes ordered interceptors', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (...frames: object[]) =>
+    stdout.write(frames.map((frame) => JSON.stringify({ jsonrpc: '2.0', ...frame })).join('\n') + '\n')
+  const prompt = Promise.withResolvers<number | string>()
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      if (!line) continue
+      const msg = JSON.parse(line) as { id?: number | string; method?: string }
+      if (msg.method === 'initialize' && msg.id != null) {
+        emit({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      } else if (msg.method === 'session/new' && msg.id != null) {
+        emit({ id: msg.id, result: { sessionId: 'session' } })
+      } else if (msg.method === 'session/prompt' && msg.id != null) {
+        prompt.resolve(msg.id)
+      }
+    }
+  })
+
+  const order: string[] = []
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: (error) => {
+      throw error
+    },
+    callbacks: {},
+    events: {
+      opened() {},
+      nativeTurn(event) {
+        order.push(`turn:${event.state}`)
+        return true
+      },
+      backgroundTasks(tasks) {
+        order.push(`bg:${tasks.map((task) => task.id).join(',')}`)
+      },
+      content(_kind, part) {
+        if (part.type === 'text') order.push(`text:${part.text}`)
+      },
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    },
+    harness: {
+      registerProtocol(host) {
+        host.onSessionUpdate(
+          'custom_terminal',
+          z.object({ sessionId: z.string(), update: z.object({ terminalId: z.string() }) }),
+          ({ sessionId, update }) => {
+            host.backgroundTasks(sessionId, [{ id: update.terminalId, type: 'local_bash', description: 'bg' }])
+          }
+        )
+        host.onNotification('_fixture/turn', turn, host.nativeTurn)
+        return () => ({ read: () => undefined, release() {} })
+      }
+    }
+  })
+
+  try {
+    const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+    const run = session.acp.runPrompt({
+      inputId: runtimeId<'input'>('t1'),
+      content: [{ type: 'text', text: 'run' }]
+    })
+    const promptId = await prompt.promise
+    emit(
+      {
+        method: 'session/update',
+        params: {
+          sessionId: 'session',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'before' } }
+        }
+      },
+      {
+        method: 'session/update',
+        params: { sessionId: 'session', update: { sessionUpdate: 'future_unregistered_update', extra: true } }
+      },
+      {
+        method: 'session/update',
+        params: { sessionId: 'session', update: { sessionUpdate: 'custom_terminal', terminalId: 'term-1' } }
+      },
+      {
+        method: 'session/update',
+        params: { sessionId: 'session', update: { sessionUpdate: 'agent_message_chunk' } }
+      },
+      {
+        method: '_fixture/turn',
+        params: { sessionId: 'session', id: 'native-1', state: 'started' }
+      },
+      {
+        method: 'session/update',
+        params: {
+          sessionId: 'session',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'after' } }
+        }
+      },
+      {
+        method: '_fixture/turn',
+        params: { sessionId: 'session', id: 'native-1', state: 'finished' }
+      },
+      { id: promptId, result: { stopReason: 'end_turn' } }
+    )
+
+    await vi.waitFor(() => expect(order).toEqual(['text:before', 'bg:term-1']), { timeout: 1500 })
+    await Promise.race([
+      run,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('prompt stalled')), 1500))
+    ])
+    session.acp.drainNativeTurn()
+    expect(order).toEqual(['text:before', 'bg:term-1', 'turn:started', 'text:after', 'turn:finished'])
+  } finally {
+    await client.shutdown()
+    errorSpy.mockRestore()
+  }
+})
+
+it('isolates schema validation failures in ordered interceptors without tearing down the ACP connection', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (...frames: object[]) =>
+    stdout.write(frames.map((frame) => JSON.stringify({ jsonrpc: '2.0', ...frame })).join('\n') + '\n')
+  const prompt = Promise.withResolvers<number | string>()
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      if (!line) continue
+      const msg = JSON.parse(line) as { id?: number | string; method?: string }
+      if (msg.method === 'initialize' && msg.id != null) {
+        emit({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      } else if (msg.method === 'session/new' && msg.id != null) {
+        emit({ id: msg.id, result: { sessionId: 'session' } })
+      } else if (msg.method === 'session/prompt' && msg.id != null) {
+        prompt.resolve(msg.id)
+      }
+    }
+  })
+
+  const order: string[] = []
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: (error) => {
+      throw error
+    },
+    callbacks: {},
+    events: {
+      opened() {},
+      nativeTurn(event) {
+        order.push(`turn:${event.state}`)
+        return true
+      },
+      backgroundTasks(tasks) {
+        order.push(`bg:${tasks.map((task) => task.id).join(',')}`)
+      },
+      content(_kind, part) {
+        if (part.type === 'text') order.push(`text:${part.text}`)
+      },
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    },
+    harness: {
+      registerProtocol(host) {
+        host.onSessionUpdate(
+          'custom_terminal',
+          z.object({ sessionId: z.string(), update: z.object({ terminalId: z.string() }) }),
+          ({ sessionId, update }) => {
+            host.backgroundTasks(sessionId, [{ id: update.terminalId, type: 'local_bash', description: 'bg' }])
+          }
+        )
+        host.onNotification('_fixture/turn', turn, host.nativeTurn)
+        return () => ({ read: () => undefined, release() {} })
+      }
+    }
+  })
+
+  try {
+    const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+    const run = session.acp.runPrompt({
+      inputId: runtimeId<'input'>('t1'),
+      content: [{ type: 'text', text: 'run' }]
+    })
+    const promptId = await prompt.promise
+    emit(
+      // Malformed custom_terminal (missing terminalId) and malformed _fixture/turn (unknown state)
+      { method: 'session/update', params: { sessionId: 'session', update: { sessionUpdate: 'custom_terminal' } } },
+      { method: '_fixture/turn', params: { sessionId: 'session', id: 'bad', state: 'invalid' } },
+      // Subsequent valid frames must still arrive in order and complete the prompt
+      {
+        method: 'session/update',
+        params: {
+          sessionId: 'session',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } }
+        }
+      },
+      {
+        method: 'session/update',
+        params: { sessionId: 'session', update: { sessionUpdate: 'custom_terminal', terminalId: 'term-2' } }
+      },
+      { id: promptId, result: { stopReason: 'end_turn' } }
+    )
+
+    await Promise.race([
+      run,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('prompt stalled')), 1500))
+    ])
+    expect(order).toEqual(['text:ok', 'bg:term-2'])
+  } finally {
+    await client.shutdown()
+    errorSpy.mockRestore()
+  }
+})

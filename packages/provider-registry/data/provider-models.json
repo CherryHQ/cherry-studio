@@ -23427,6 +23427,31 @@
       "supportsFastMode": true
     },
     {
+      "apiModelId": "gpt-6.3-astra",
+      "endpointTypes": ["openai-responses"],
+      "limits": {
+        "contextWindow": 272000,
+        "maxInputTokens": 144000
+      },
+      "modelId": "gpt-6-3-astra",
+      "providerId": "openai-codex",
+      "reasoningContracts": {
+        "openai-responses": {
+          "support": {
+            "controls": [
+              {
+                "default": "medium",
+                "kind": "effort",
+                "values": ["low", "medium", "high", "xhigh", "max"]
+              }
+            ],
+            "defaultEffort": "medium"
+          }
+        }
+      },
+      "supportsFastMode": true
+    },
+    {
       "apiModelId": "gpt-6-astra",
       "endpointTypes": ["openai-responses"],
       "limits": {
@@ -30462,6 +30487,26 @@
     {
       "apiModelId": "openai/gpt-6.2-sol",
       "modelId": "gpt-6-2-sol",
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "medium",
+                "kind": "effort",
+                "values": ["max", "xhigh", "high", "medium", "low"]
+              }
+            ],
+            "defaultEffort": "medium",
+            "supportedEfforts": ["max", "xhigh", "high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "openai/gpt-6.3-astra",
+      "modelId": "gpt-6-3-astra",
       "providerId": "openrouter",
       "reasoningContracts": {
         "openai-chat-completions": {
@@ -47135,5 +47180,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "db1fbf9f17ad7457"
+  "version": "29fd0c35791223fe"
 }

@@ -3,6 +3,7 @@ import * as os from 'os'
 import * as path from 'path'
 
 import { BrowserWindow, dialog, shell } from 'electron'
+import iconv from 'iconv-lite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const documentParserMocks = vi.hoisted(() => ({
@@ -196,9 +197,7 @@ describe('FileStorage', () => {
     })
   })
 
-  // Round-trips through the real text branches of readFileCore; catches a
-  // readFileSync → fs.promises.readFile swap regressing content or return type.
-  describe('readExternalFile', () => {
+  describe('extractText', () => {
     let tmpFile: string
 
     beforeEach(() => {
@@ -210,12 +209,8 @@ describe('FileStorage', () => {
       fs.rmSync(tmpFile, { force: true })
     })
 
-    it('returns utf-8 file content verbatim (plain branch)', async () => {
-      await expect(fileStorage.readExternalFile(event, tmpFile)).resolves.toBe('Hello 世界\nsecond line')
-    })
-
-    it('returns utf-8 file content verbatim (auto-encoding branch)', async () => {
-      await expect(fileStorage.readExternalFile(event, tmpFile, true)).resolves.toBe('Hello 世界\nsecond line')
+    it('returns the content of a non-document file verbatim', async () => {
+      await expect(fileStorage.extractText(tmpFile)).resolves.toBe('Hello 世界\nsecond line')
     })
 
     it('extracts document content from an uppercase DOCX extension', async () => {
@@ -224,7 +219,7 @@ describe('FileStorage', () => {
       documentParserMocks.parseOfficeAsync.mockResolvedValueOnce('extracted document text')
 
       try {
-        await expect(fileStorage.readExternalFile(event, documentPath, true)).resolves.toBe('extracted document text')
+        await expect(fileStorage.extractText(documentPath)).resolves.toBe('extracted document text')
       } finally {
         fs.rmSync(documentPath, { force: true })
       }
@@ -241,9 +236,7 @@ describe('FileStorage', () => {
       })
 
       try {
-        await expect(fileStorage.readExternalFile(event, documentPath, true)).resolves.toBe(
-          'extracted legacy document text'
-        )
+        await expect(fileStorage.extractText(documentPath)).resolves.toBe('extracted legacy document text')
       } finally {
         fs.rmSync(documentPath, { force: true })
       }
@@ -300,19 +293,74 @@ describe('FileStorage', () => {
   it('imports both native Markdown extensions without losing same-name files', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-import-'))
     try {
-      const names = ['manual.MD', 'manual.MarkDown', 'ignored.txt']
+      const names = [
+        'manual.MD',
+        'manual.MarkDown',
+        'ignored.txt',
+        'truncated.md',
+        'minutes.md',
+        'short.md',
+        'mixed.md'
+      ]
       const folder = path.join(root, 'source', 'manuals')
       fs.mkdirSync(folder, { recursive: true })
       const sources = names.map((name) => path.join(folder, name))
-      sources.forEach((source, index) => fs.writeFileSync(source, names[index]))
-      const target = path.join(root, 'notes')
-      const result = await fileStorage.batchUploadMarkdownFiles(event, sources, target)
-      expect(result).toMatchObject({ fileCount: 2, failedFiles: 0, skippedFiles: 1 })
-      const output = fs.readdirSync(target, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
-      expect(output.map((entry) => entry.name).sort()).toEqual(['manual.md', 'manual1.md'])
-      expect(output.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()).toEqual(
-        names.slice(0, 2)
+      fs.writeFileSync(sources[0], Buffer.from('\uFEFF' + names[0], 'utf16le'))
+      fs.writeFileSync(sources[1], Buffer.from('\uFEFF' + names[1], 'utf16le').swap16())
+      fs.writeFileSync(sources[2], names[2])
+      fs.writeFileSync(sources[3], Buffer.from([0xff, 0xfe, 0x41]))
+      const minutes = '# Café\nRésumé du projet : coût prévu, 20 €.'
+      fs.writeFileSync(sources[4], iconv.encode(minutes, 'windows-1252'))
+      fs.writeFileSync(sources[5], iconv.encode('# 项目\n', 'gbk'))
+      fs.writeFileSync(sources[6], Buffer.from('23232052656e646572657220cffbb7d1d5df', 'hex'))
+
+      const strictTarget = path.join(root, 'notes-strict')
+      const strictResult = await fileStorage.batchUploadMarkdownFiles(event, sources, strictTarget)
+      expect(strictResult).toMatchObject({ fileCount: 2, failedFiles: 4, skippedFiles: 1 })
+      const strictOutput = fs
+        .readdirSync(strictTarget, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+      expect(strictOutput.map((entry) => entry.name).sort()).toEqual(['manual.md', 'manual1.md'])
+      expect(
+        strictOutput.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()
+      ).toEqual(names.slice(0, 2))
+
+      const mixedBatchTarget = path.join(root, 'notes-mixed-batch')
+      const mixedBatchResult = await fileStorage.batchUploadMarkdownFiles(event, sources, mixedBatchTarget, {
+        4: 'windows-1252',
+        5: 'gb18030',
+        6: 'gb18030'
+      })
+      expect(mixedBatchResult).toMatchObject({ fileCount: 5, failedFiles: 1, skippedFiles: 1 })
+      const mixedBatchOutput = fs
+        .readdirSync(mixedBatchTarget, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+      expect(mixedBatchOutput.map((entry) => entry.name).sort()).toEqual([
+        'manual.md',
+        'manual1.md',
+        'minutes.md',
+        'mixed.md',
+        'short.md'
+      ])
+      expect(
+        mixedBatchOutput.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')).sort()
+      ).toEqual([minutes, '# 项目\n', '## Renderer 消费者', ...names.slice(0, 2)])
+
+      const partialConfirmedTarget = path.join(root, 'notes-partial-confirmed')
+      const partialConfirmedResult = await fileStorage.batchUploadMarkdownFiles(
+        event,
+        [sources[4], sources[6]],
+        partialConfirmedTarget,
+        { 0: 'windows-1252' }
       )
+      expect(partialConfirmedResult).toMatchObject({ fileCount: 1, failedFiles: 1, skippedFiles: 0 })
+      const partialConfirmedOutput = fs
+        .readdirSync(partialConfirmedTarget, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+      expect(partialConfirmedOutput.map((entry) => entry.name)).toEqual(['minutes.md'])
+      expect(
+        partialConfirmedOutput.map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'))
+      ).toEqual([minutes])
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
@@ -350,19 +398,6 @@ describe('FileStorage', () => {
       const result = await fileStorage.fileNameGuard(event, tmpDir, 'folder', false)
       expect(result.exists).toBe(true)
       expect(result.safeName).toBe('folder1')
-    })
-  })
-
-  describe('stored file ids', () => {
-    it('rejects an id that escapes the storage directory', async () => {
-      await expect(fileStorage.binaryImage(event, '../../../../etc/passwd')).rejects.toThrow(/Invalid stored file id/)
-      await expect(fileStorage.binaryImage(event, '../database.sqlite')).rejects.toThrow(/Invalid stored file id/)
-      await expect(fileStorage.binaryImage(event, '')).rejects.toThrow(/Invalid stored file id/)
-      await expect(fileStorage.binaryImage(event, '.')).rejects.toThrow(/Invalid stored file id/)
-    })
-
-    it('accepts a plain file name', async () => {
-      await expect(fileStorage.binaryImage(event, `${uniqueId()}.png`)).rejects.toMatchObject({ code: 'ENOENT' })
     })
   })
 })

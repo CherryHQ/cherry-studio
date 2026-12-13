@@ -140,6 +140,7 @@ type ChildThreadState = {
   seenItems: Map<string, string>
   polling?: ReturnType<typeof setInterval>
   reading?: boolean
+  hydratePending?: boolean
 }
 
 function mapCollabAgentStatus(status: unknown): CodexSubagentStatus {
@@ -616,33 +617,42 @@ export class CodexSession {
     }
     if (!child.polling && !this.options.signal.aborted) {
       child.polling = setInterval(() => {
-        void this.hydrateChildThread(child.threadId)
+        void this.hydrateChildThread(child.threadId, false)
       }, SUBAGENT_POLL_INTERVAL_MS)
       child.polling.unref?.()
     }
     void this.hydrateChildThread(child.threadId)
   }
 
-  private async hydrateChildThread(threadId: string) {
+  private async hydrateChildThread(threadId: string, queueIfReading = true) {
     const child = this.childThreads.get(threadId)
-    if (!child || child.reading || this.options.signal.aborted) return
+    if (!child || this.options.signal.aborted) return
+    if (child.reading) {
+      if (queueIfReading) child.hydratePending = true
+      return
+    }
     child.reading = true
     try {
-      const { thread } = await this.client.request('thread/read', { threadId, includeTurns: true })
-      if (this.options.signal.aborted || this.childThreads.get(threadId) !== child) return
-      for (const turn of thread.turns) {
-        const turnDone = turn.status !== undefined && turn.status !== 'inProgress'
-        for (const item of turn.items) {
-          const itemStatus = typeof item.status === 'string' ? item.status : undefined
-          const complete = turnDone || (itemStatus !== undefined && itemStatus !== 'inProgress')
-          const snapshot = `${complete ? 'done' : 'live'}:${JSON.stringify(item)}`
-          if (child.seenItems.get(item.id) === snapshot) continue
-          child.seenItems.set(item.id, snapshot)
-          this.host.emit({ type: 'subagent-item', threadId, item, complete })
+      do {
+        child.hydratePending = false
+        try {
+          const { thread } = await this.client.request('thread/read', { threadId, includeTurns: true })
+          if (this.options.signal.aborted || this.childThreads.get(threadId) !== child) return
+          for (const turn of thread.turns) {
+            const turnDone = turn.status !== undefined && turn.status !== 'inProgress'
+            for (const item of turn.items) {
+              const itemStatus = typeof item.status === 'string' ? item.status : undefined
+              const complete = turnDone || (itemStatus !== undefined && itemStatus !== 'inProgress')
+              const snapshot = `${complete ? 'done' : 'live'}:${JSON.stringify(item)}`
+              if (child.seenItems.get(item.id) === snapshot) continue
+              child.seenItems.set(item.id, snapshot)
+              this.host.emit({ type: 'subagent-item', threadId, item, complete })
+            }
+          }
+        } catch {
+          // Child threads may not have materialized a rollout immediately on creation.
         }
-      }
-    } catch {
-      // Child threads may not have materialized a rollout immediately on creation.
+      } while (child.hydratePending && !this.options.signal.aborted && this.childThreads.get(threadId) === child)
     } finally {
       child.reading = false
     }

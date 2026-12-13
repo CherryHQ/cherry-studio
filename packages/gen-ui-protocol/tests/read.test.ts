@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildGenUiView } from '../src'
+import { buildGenUiView, composeGenUiMessage } from '../src'
 
 function view(elements: unknown[]) {
   const built = buildGenUiView({ elements })
@@ -93,6 +93,61 @@ describe('lenient reading', () => {
       { id: 'text', type: 'Text', props: { text: 'Stray' } }
     ])
     expect(elements.tabs.children).toEqual(['one'])
+  })
+
+  it('prunes dropped non-Tab subtrees from elements and fields so Buttons stay sendable and loose-form Card wrapping is preserved', () => {
+    const built = view([
+      { id: 'tabs', type: 'Tabs', props: {}, children: ['one', 'strayCard'] },
+      { id: 'one', type: 'Tab', props: { label: 'One' }, children: ['go'] },
+      { id: 'go', type: 'Button', props: { label: 'Go', message: 'Continue' } },
+      { id: 'strayCard', type: 'Card', props: {}, children: ['secret'] },
+      { id: 'secret', type: 'Input', props: { name: 'secret', required: true } },
+      { id: 'note', type: 'Input', props: { name: 'note' } }
+    ])
+    expect(built.elements.tabs.children).toEqual(['one'])
+    expect('strayCard' in built.elements).toBe(false)
+    expect('secret' in built.elements).toBe(false)
+    expect([...built.fields.keys()]).toEqual(['note'])
+    expect(composeGenUiMessage('Continue', built.fields, () => undefined)).toBe('Continue')
+    expect(built.elements[built.root].type).toBe('Card')
+  })
+
+  it('prunes non-Tab children promoted through an unreadable Tab and avoids spurious Card wrapping', () => {
+    const built = view([
+      { id: 'tabs', type: 'Tabs', props: {}, children: ['one', 'streamingTab'] },
+      { id: 'one', type: 'Tab', props: { label: 'One' }, children: ['text'] },
+      { id: 'text', type: 'Text', props: { text: 'Visible' } },
+      { id: 'streamingTab', type: 'Tab', props: {}, children: ['hiddenField'] },
+      { id: 'hiddenField', type: 'Input', props: { name: 'hidden', required: true } }
+    ])
+    expect(built.root).toBe('tabs')
+    expect(Object.keys(built.elements).sort()).toEqual(['one', 'tabs', 'text'])
+    expect(built.fields.size).toBe(0)
+  })
+
+  it('does not let a dropped non-Tab field shadow a rendered field of the same name', () => {
+    const built = view([
+      { id: 'tabs', type: 'Tabs', props: {}, children: ['strayInput', 'one'] },
+      { id: 'strayInput', type: 'Input', props: { name: 'city', required: true, defaultValue: 'Wrong' } },
+      { id: 'one', type: 'Tab', props: { label: 'One' }, children: ['realInput'] },
+      { id: 'realInput', type: 'Input', props: { name: 'city', defaultValue: 'Kyoto' } }
+    ])
+    expect('strayInput' in built.elements).toBe(false)
+    expect(built.fields.get('city')?.id).toBe('realInput')
+    expect(composeGenUiMessage('Visit {city}', built.fields, () => undefined)).toBe('Visit Kyoto')
+  })
+
+  it('preserves a valid Tab promoted through an unknown wrapper inside Tabs', () => {
+    const built = view([
+      { id: 'tabs', type: 'Tabs', props: {}, children: ['wrapper'] },
+      { id: 'wrapper', type: 'FutureGroup', props: {}, children: ['one'] },
+      { id: 'one', type: 'Tab', props: { label: 'One' }, children: ['city'] },
+      { id: 'city', type: 'Input', props: { name: 'city' } }
+    ])
+    expect(built.elements.tabs.children).toEqual(['one'])
+    expect('one' in built.elements).toBe(true)
+    expect('city' in built.elements).toBe(true)
+    expect([...built.fields.keys()]).toEqual(['city'])
   })
 })
 

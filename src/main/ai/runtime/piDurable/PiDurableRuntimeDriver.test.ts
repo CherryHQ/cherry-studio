@@ -78,14 +78,16 @@ describe('Pi Durable effective model preflight', () => {
     expect(mocks.workspace).toHaveBeenCalledWith(session)
   })
   it('rejects headless use of an override when the Agent default is deleted', async () => {
-    await expect(new PiDurableRuntimeDriver().validateSession(session, { headless: true })).rejects.toThrow(
+    await expect(new PiDurableRuntimeDriver().validateSession(session, { useAgentDefaultModel: true })).rejects.toThrow(
       'requires an agent, workspace and model'
     )
     expect(mocks.workspace).not.toHaveBeenCalled()
   })
   it('accepts a headless Agent default behind a session override', async () => {
     mocks.agent.mockReturnValue({ model: 'anthropic::default' })
-    await expect(new PiDurableRuntimeDriver().validateSession(session, { headless: true })).resolves.toBeUndefined()
+    await expect(
+      new PiDurableRuntimeDriver().validateSession(session, { useAgentDefaultModel: true })
+    ).resolves.toBeUndefined()
   })
   it('still requires the owning Agent', async () => {
     mocks.agent.mockReturnValue(undefined)

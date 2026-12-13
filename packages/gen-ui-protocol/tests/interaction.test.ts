@@ -20,8 +20,12 @@ describe('Button messages', () => {
     )
   })
 
-  it('keeps an unknown placeholder as written', () => {
-    expect(composeGenUiMessage('{city} on {date}', fields, () => 'Kyoto')).toBe('Kyoto on {date}')
+  it('cannot send when a placeholder names a missing field', () => {
+    expect(composeGenUiMessage('{city} on {date}', fields, () => 'Kyoto')).toBeUndefined()
+  })
+
+  it('preserves braces in a field value', () => {
+    expect(composeGenUiMessage('Visit {city}', fields, () => '{Kyoto}')).toBe('Visit {Kyoto}')
   })
 
   it('cannot send while a required field is empty or the message is missing', () => {

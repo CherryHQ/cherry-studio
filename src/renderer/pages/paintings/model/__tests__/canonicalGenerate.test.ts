@@ -34,6 +34,17 @@ interface CapturedGenerate {
   inputImages?: string[]
 }
 
+function stubImageRead(readImage: (entryId: string) => unknown) {
+  ;(window as unknown as { api: unknown }).api = {
+    ipcApi: {
+      request: async (route: string, input: { handle: { entryId: string } }) => {
+        if (route !== 'file.read') throw new Error(`Unexpected request: ${route}`)
+        return { ok: true, data: await readImage(input.handle.entryId) }
+      }
+    }
+  }
+}
+
 function lastGenerateCall(): CapturedGenerate {
   return generatePaintingMock.mock.calls.at(-1)?.[0] as CapturedGenerate
 }
@@ -171,13 +182,13 @@ describe('canonicalGenerate', () => {
   })
 
   it('prefetches attached input images as data URLs, carried separately from paramValues', async () => {
-    const binaryImage = vi.fn(async () => ({ data: [1, 2, 3], mime: 'image/png' }))
-    ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
+    const readImage = vi.fn(async () => ({ content: new Uint8Array([1, 2, 3]), mime: 'image/png' }))
+    stubImageRead(readImage)
 
     const inputFiles = [{ id: 'file-1', ext: 'png' }] as unknown as FileEntry[]
     await canonicalGenerate(makeInput({}, { inputFiles }))
 
-    expect(binaryImage).toHaveBeenCalledWith('file-1.png')
+    expect(readImage).toHaveBeenCalledWith('file-1')
     const call = lastGenerateCall()
     // Encoded to a `data:` URL (`base64('\x01\x02\x03') === 'AQID'`); not in paramValues.
     expect(call.inputImages).toEqual(['data:image/png;base64,AQID'])
@@ -185,8 +196,8 @@ describe('canonicalGenerate', () => {
   })
 
   it('rejects input images beyond the selected mode limit before reading files', async () => {
-    const binaryImage = vi.fn()
-    ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
+    const readImage = vi.fn()
+    stubImageRead(readImage)
     const inputFiles = [
       { id: 'file-1', ext: 'png' },
       { id: 'file-2', ext: 'png' }
@@ -199,7 +210,7 @@ describe('canonicalGenerate', () => {
       })
     ).rejects.toMatchObject({ name: 'PaintingGenerateError', code: 'INPUT_IMAGE_LIMIT_EXCEEDED' })
 
-    expect(binaryImage).not.toHaveBeenCalled()
+    expect(readImage).not.toHaveBeenCalled()
     expect(generatePaintingMock).not.toHaveBeenCalled()
   })
 
@@ -209,8 +220,8 @@ describe('canonicalGenerate', () => {
     )?.imageGeneration
     if (!support?.modes.edit) throw new Error('Expected qwen-image-edit edit support')
 
-    const binaryImage = vi.fn(async () => ({ data: [1, 2, 3], mime: 'image/png' }))
-    ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
+    const readImage = vi.fn(async () => ({ content: new Uint8Array([1, 2, 3]), mime: 'image/png' }))
+    stubImageRead(readImage)
     const inputFiles = [
       { id: 'file-1', ext: 'png' },
       { id: 'file-2', ext: 'png' },
@@ -220,7 +231,7 @@ describe('canonicalGenerate', () => {
     expect(support.modes.edit.maxInputImages).toBeUndefined()
     await canonicalGenerate(makeInput({}, { inputFiles }), { mode: 'edit', support })
 
-    expect(binaryImage).toHaveBeenCalledTimes(3)
+    expect(readImage).toHaveBeenCalledTimes(3)
     expect(lastGenerateCall().inputImages).toEqual([
       'data:image/png;base64,AQID',
       'data:image/png;base64,AQID',
@@ -229,8 +240,8 @@ describe('canonicalGenerate', () => {
   })
 
   it('skips non-image input files (e.g. a pasted-text .txt) so they never ship as images', async () => {
-    const binaryImage = vi.fn(async () => ({ data: [1, 2, 3], mime: 'image/png' }))
-    ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
+    const readImage = vi.fn(async () => ({ content: new Uint8Array([1, 2, 3]), mime: 'image/png' }))
+    stubImageRead(readImage)
 
     const inputFiles = [
       { id: 'note', ext: 'txt' },
@@ -239,8 +250,8 @@ describe('canonicalGenerate', () => {
     await canonicalGenerate(makeInput({}, { inputFiles }))
 
     // Only the image was fetched/encoded; the .txt was filtered out.
-    expect(binaryImage).toHaveBeenCalledTimes(1)
-    expect(binaryImage).toHaveBeenCalledWith('pic.png')
+    expect(readImage).toHaveBeenCalledTimes(1)
+    expect(readImage).toHaveBeenCalledWith('pic')
     expect(lastGenerateCall().inputImages).toEqual(['data:image/png;base64,AQID'])
   })
 
@@ -279,9 +290,7 @@ describe('canonicalGenerate', () => {
     })
   })
   it('drops stale animation parameters when references select a static-only edit mode', async () => {
-    Object.assign(window, {
-      api: { file: { binaryImage: vi.fn().mockResolvedValue({ data: [1], mime: 'image/png' }) } }
-    })
+    stubImageRead(vi.fn().mockResolvedValue({ content: new Uint8Array([1]), mime: 'image/png' }))
     await canonicalGenerate(
       makeInput(
         { outputFormat: 'gif', frameCount: 4, frameDurationMs: 200, complexity: 'low' },
@@ -353,15 +362,15 @@ describe('Seedream 5.5 request contract', () => {
     [{ background: 'transparent', outputFormat: 'jpeg' }, 'paintings.seedream.transparent_png'],
     [{ background: 'transparent', outputFormat: 'webp' }, 'paintings.seedream.transparent_png']
   ])('rejects invalid parameters before provider, file or generation IPC: %j', async (params, key) => {
-    const binaryImage = vi.fn()
-    Object.assign(window, { api: { file: { binaryImage } } })
+    const readImage = vi.fn()
+    stubImageRead(readImage)
     await expect(
       canonicalGenerate(
         makeInput(params, { ...target, inputFiles: [{ id: 'ref', ext: 'png' }] as unknown as FileEntry[] })
       )
     ).rejects.toMatchObject({ code: 'REMOTE_ERROR', message: en[key as keyof typeof en] ?? 'missing translation' })
     expect(checkProviderEnabled).not.toHaveBeenCalled()
-    expect(binaryImage).not.toHaveBeenCalled()
+    expect(readImage).not.toHaveBeenCalled()
     expect(generatePaintingMock).not.toHaveBeenCalled()
   })
   it('leaves Lite and other models outside the target defaults and validation', async () => {
@@ -487,8 +496,8 @@ describe('DashScope newly registered image models (A2)', () => {
         expect(sizeField.options).toContainEqual(expect.objectContaining({ value: size }))
       }
 
-      const binaryImage = vi.fn(async () => ({ data: [1, 2, 3], mime: 'image/png' }))
-      ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
+      const readImage = vi.fn(async () => ({ content: new Uint8Array([1, 2, 3]), mime: 'image/png' }))
+      stubImageRead(readImage)
       const inputFiles = mode === 'edit' ? ([{ id: 'ref-1', ext: 'png' }] as unknown as FileEntry[]) : []
 
       await canonicalGenerate(
@@ -553,8 +562,8 @@ describe('DashScope newly registered image models (A2)', () => {
     )?.imageGeneration
     expect(support?.modes.edit?.maxInputImages).toBe(3)
 
-    const binaryImage = vi.fn(async () => ({ data: [1, 2, 3], mime: 'image/png' }))
-    ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
+    const readImage = vi.fn(async () => ({ content: new Uint8Array([1, 2, 3]), mime: 'image/png' }))
+    stubImageRead(readImage)
 
     const threeFiles = Array.from({ length: 3 }, (_, index) => ({
       id: `ref-${index + 1}`,
@@ -564,10 +573,10 @@ describe('DashScope newly registered image models (A2)', () => {
       mode: 'edit',
       support
     })
-    expect(binaryImage).toHaveBeenCalledTimes(3)
+    expect(readImage).toHaveBeenCalledTimes(3)
     expect(lastGenerateCall().inputImages).toHaveLength(3)
 
-    binaryImage.mockClear()
+    readImage.mockClear()
     generatePaintingMock.mockClear()
     const fourFiles = Array.from({ length: 4 }, (_, index) => ({
       id: `ref-${index + 1}`,
@@ -579,7 +588,7 @@ describe('DashScope newly registered image models (A2)', () => {
         support
       })
     ).rejects.toMatchObject({ name: 'PaintingGenerateError', code: 'INPUT_IMAGE_LIMIT_EXCEEDED' })
-    expect(binaryImage).not.toHaveBeenCalled()
+    expect(readImage).not.toHaveBeenCalled()
     expect(generatePaintingMock).not.toHaveBeenCalled()
   })
 })
@@ -609,8 +618,8 @@ describe('Nano Banana 3 upscale and hard-mask contract', () => {
 
   beforeEach(() => {
     generatePaintingMock.mockClear()
-    const binaryImage = vi.fn(async () => ({ data: [1, 2, 3], mime: 'image/png' }))
-    ;(window as unknown as { api: unknown }).api = { file: { binaryImage } }
+    const readImage = vi.fn(async () => ({ content: new Uint8Array([1, 2, 3]), mime: 'image/png' }))
+    stubImageRead(readImage)
   })
 
   it('upscales with an empty prompt and only the upscale-mode params, never a mask', async () => {

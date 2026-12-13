@@ -23,12 +23,12 @@ import { usePortalContainer } from './portal-container'
 const menuContentStyles = cn(
   // no-drag punches the popup's area out of any titlebar drag region it overlaps,
   // so hover/click reach the items instead of the window-drag hit test (Electron).
-  'z-50 max-h-(--radix-context-menu-content-available-height) min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain p-1 [-webkit-app-region:no-drag]',
+  'z-50 max-h-(--radix-context-menu-content-available-height) min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain p-1 outline-none [-webkit-app-region:no-drag]',
   FLOATING_SURFACE_CLASS,
   FLOATING_MOTION_CLASS
 )
 const menuSubContentStyles = cn(
-  'z-50 min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-hidden p-1 [-webkit-app-region:no-drag]',
+  'z-50 min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-hidden p-1 outline-none [-webkit-app-region:no-drag]',
   FLOATING_SURFACE_CLASS,
   FLOATING_MOTION_CLASS
 )

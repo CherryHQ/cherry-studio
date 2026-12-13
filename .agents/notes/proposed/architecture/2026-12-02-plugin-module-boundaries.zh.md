@@ -129,7 +129,7 @@ UI 容器声明每个 slot 的 ID、接受的贡献形状、作用域、顺序�
 
 1. **多形态 Slot 加 `ErrorBoundary` 隔离**：支持 `rightPanel`（携带 `readiness`、`instanceKey`、`widthPreset`、`canMaximize` 桥接入 `RightPanel.tsx`）、有序 `list`（`agent.session.header`、`agent.session.sidebarBadge`）、`keyed`（带版本的工具/时间线预览）与 `settingsPage`，区分 `root`/`session` 作用域并一律由宿主包裹 `ErrorBoundary`。
 2. **双层设置页 Slot（`Settings > Plugins`）**：复用 `SettingsPage.tsx` 的二级子菜单模式（路由 `/settings/plugins/$pluginId`，接入 `settingsSearch` 搜索索引），同时支持声明式 `settingsSchema` 自动表单（适合简单与第三方插件）和自定义 `settingsPage` Slot（适合 GitHub Device Flow 登录卡片或 Git 路径探测等交互页，且页内可嵌入宿主渲染的 schema 表单块）。
-3. **宿主上下文、动作、UI Context Keys 与隔离插件 i18n**：启动注册期提供 `ctx.commands.register(...)`、`ctx.i18n.registerLoaders(...)` / `ctx.i18n.registerResources(...)` 及参与表单准备的 `agent.session.createOptions`；组件渲染期通过宿主 `PluginUiHostProvider` 注入 React Hooks（`useSessionContext`、`useHostActions` 提供 `toast`/`confirm`/`openExternal`/`submitAgentTurn`、`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginContextKey` 桥接入 `CommandContextKeyProvider`、`usePluginTranslation`）。
+3. **宿主上下文、动作、UI Context Keys 与隔离插件 i18n**：启动注册期提供 `ctx.commands.register(...)`、`ctx.i18n.registerLoaders(...)` / `ctx.i18n.registerResources(...)` 及参与表单准备的 slot（如 `agentWorkspaceProvisionerOptionsSlot`）；组件渲染期通过宿主 `PluginUiHostProvider` 注入 React Hooks（`useSessionContext`、`useHostActions` 提供 `toast`/`confirm`/`openExternal`/`submitAgentTurn`、`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginContextKey` 桥接入 `CommandContextKeyProvider`、`usePluginTranslation`）。
 4. **实例级 `Disposable`**：停用插件时统一反注册其全部 slot、上下文键、命令、事件订阅、设置项与已加载的 i18n 资源包。
 
 **插件 i18n 命名空间隔离、按需加载与词典校验**：

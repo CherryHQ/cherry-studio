@@ -975,7 +975,8 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                     onClick={handleLoadMoreMessageResults}
                     className={cn(
                       'h-8 w-full rounded-[8px] text-xs font-medium hover:bg-muted/50 hover:text-foreground',
-                      active ? 'bg-muted/60 text-accent-foreground' : 'text-muted-foreground'
+                      // The input keeps focus and forced colors drop the background, so outline the active row there.
+                      active ? 'bg-muted/60 text-accent-foreground forced-colors:outline-2' : 'text-muted-foreground'
                     )}>
                     {isLoadingMoreMessageResults
                       ? t('common.loading')

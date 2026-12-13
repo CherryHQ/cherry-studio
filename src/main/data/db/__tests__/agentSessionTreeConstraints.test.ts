@@ -141,6 +141,7 @@ describe('Session tree populated branch upgrade', () => {
     ).toEqual([])
     expect(dbh.sqlite.prepare("SELECT * FROM agent_session WHERE id = 'branched'").get()).toEqual({
       ...sessionBefore,
+      group_id: null,
       last_pos: 2,
       local_model: null
     })

@@ -608,7 +608,6 @@ const toolDescriptionKeys = new Map([
   ['opencode', 'settings.dependencies.tools.opencode'],
   ['pi', 'settings.dependencies.tools.pi'],
   ['rg', 'settings.dependencies.tools.rg'],
-  ['rtk', 'settings.dependencies.tools.rtk'],
   ['uv', 'settings.dependencies.tools.uv']
 ])
 

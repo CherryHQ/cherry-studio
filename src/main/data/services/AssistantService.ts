@@ -19,6 +19,7 @@ import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
+import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
 import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type {
@@ -38,6 +39,7 @@ import { aiUsageRecordService } from './AiUsageRecordService'
 import { groupService } from './GroupService'
 import { modelService } from './ModelService'
 import { pinService } from './PinService'
+import { pluginStorageService } from './PluginStorageService'
 import { promptService } from './PromptService'
 import { topicService } from './TopicService'
 import { applyMoves, insertWithOrderKey } from './utils/orderKey'
@@ -674,6 +676,16 @@ export class AssistantDataService {
       if (dto.groupId !== undefined) {
         this.validateAssistantGroupTx(tx, dto.groupId)
       }
+      if (dto.modelId && dto.modelId !== current.modelId) {
+        const model = modelService.findByIdTx(tx, dto.modelId)
+        const settings = updates.settings ?? current.settings
+        if (model) {
+          const reasoningEffort = resolveReasoningEffortForModel(model, settings.reasoning_effort) ?? 'default'
+          if (reasoningEffort !== settings.reasoning_effort) {
+            updates.settings = { ...settings, reasoning_effort: reasoningEffort }
+          }
+        }
+      }
 
       let next: AssistantRow
       if (hasColumnUpdates) {
@@ -822,6 +834,7 @@ export class AssistantDataService {
     const [row] = tx.delete(assistantTable).where(eq(assistantTable.id, id)).returning({ id: assistantTable.id }).all()
     if (!row) return false
     pinService.purgeForEntityTx(tx, 'assistant', id)
+    pluginStorageService.purgeForEntityTx(tx, 'assistant', id)
     promptService.purgeForTargetTx(tx, 'assistant', id)
     return true
   }
@@ -861,6 +874,7 @@ export class AssistantDataService {
     if (ids.length === 0) return ids
 
     pinService.purgeForEntitiesTx(tx, 'assistant', ids)
+    pluginStorageService.purgeForEntitiesTx(tx, 'assistant', ids)
     // Rows moved to the Recycle Bin before this release were soft-deleted without a binding purge.
     promptService.purgeForTargetsTx(tx, 'assistant', ids)
     tx.delete(assistantTable).where(inArray(assistantTable.id, ids)).run()
