@@ -1039,8 +1039,7 @@ export const aiRequestSchemas = {
     output: z.void()
   }),
   'ai.temporary_topic.create': defineRoute({ input: CreateTopicSchema, output: TopicSchema }),
-  'ai.temporary_topic.delete': defineRoute({ input: z.strictObject({ id: z.string().min(1) }), output: z.void() }),
-  'ai.temporary_topic.persist': defineRoute({ input: z.strictObject({ id: z.string().min(1) }), output: z.void() })
+  'ai.temporary_topic.delete': defineRoute({ input: z.strictObject({ id: z.string().min(1) }), output: z.void() })
 }
 
 /**

@@ -161,10 +161,6 @@ describe('readConversation', () => {
       messages: [{ id: temporaryMessage.id, role: 'user' }]
     })
 
-    temporaryChatService.persist(temporary.id)
-    const persistedTemporaryResult = topicOf(readConversation({ sessionId: temporary.id }))
-    expect(persistedTemporaryResult.messages.some((item) => item.message.id === temporaryMessage.id)).toBe(true)
-
     expect(() => readConversation({ sessionId: 'temporary-that-was-never-created' })).toThrowError(
       expect.objectContaining({ code: 'NOT_FOUND' })
     )
