@@ -91,6 +91,14 @@ function queuedInputId(view: ConversationView, record: SubmissionRecord): InputI
   return queued && queued.mode !== 'write' ? productInputId(queued.entry?.data) : undefined
 }
 
+function isCompletedDynamicTool(part: RuntimeMessage['parts'][number] | undefined): boolean {
+  return (
+    part?.type === 'dynamic-tool' &&
+    part.state.startsWith('output-') &&
+    (part.state !== 'output-available' || !part.preliminary)
+  )
+}
+
 export interface PiDurableRuntimeOptions {
   readonly backendId: BackendId
   /** Returns exclusively owned storage; shutdown closes it together with its Harness. */
@@ -1041,7 +1049,7 @@ export async function createPiDurableRuntime(
               let completed: boolean
               if (event.type === 'message.tool-output') {
                 if (event.tool.toolCallId !== toolCallId) return
-                if (event.tool.state === 'output-available' && event.tool.preliminary) return
+                if (!isCompletedDynamicTool(event.tool)) return
                 completed = true
               } else if (event.type === 'message.parts') {
                 const call = event.changes.findLast(
@@ -1049,9 +1057,7 @@ export async function createPiDurableRuntime(
                     edit.type === 'put' && edit.value.type === 'dynamic-tool' && edit.value.toolCallId === toolCallId
                 )
                 if (call?.type !== 'put' || call.value.type !== 'dynamic-tool') return
-                completed =
-                  call.value.state.startsWith('output-') &&
-                  (call.value.state !== 'output-available' || !call.value.preliminary)
+                completed = isCompletedDynamicTool(call.value)
                 if (checked && !completed) return
               } else {
                 if (event.type !== 'snapshot' && event.type !== 'subagent.upsert' && event.type !== 'message.reconcile')
@@ -1062,7 +1068,7 @@ export async function createPiDurableRuntime(
                   .find((part) => part.type === 'dynamic-tool' && part.toolCallId === toolCallId)
                 const related = snapshot.subagents?.some((child) => child.origin?.toolCallId === toolCallId)
                 if (!call && !related) return finish(rejected('open-child', 'unknown-call'))
-                completed = call?.type === 'dynamic-tool' && call.state.startsWith('output-')
+                completed = isCompletedDynamicTool(call)
                 if (checked && !related && !completed) return
               }
               checked = true
