@@ -94,18 +94,16 @@ describe('applyAgentFormPatch', () => {
   })
 })
 
-// AC5: an Agent whose model changes must not keep a plan or small model chosen for the old one.
+// Tier models are editable per agent: changing the primary model preserves an explicit plan/small split.
 describe('applyAgentFormPatch model change', () => {
   const agent = createAgent({ planModel: 'anthropic::claude-opus-4', smallModel: 'anthropic::claude-haiku-4' })
 
-  it('clears the plan and small models and saves them as cleared', () => {
+  it('preserves the plan and small models when the primary model changes', () => {
     const baseline = buildInitialAgentFormState(agent)
     const next = applyAgentFormPatch(baseline, { model: 'openai::gpt-5' })
 
     expect(diffAgentUpdate(baseline, next)?.dto).toEqual({
-      model: 'openai::gpt-5',
-      planModel: null,
-      smallModel: null
+      model: 'openai::gpt-5'
     })
   })
 

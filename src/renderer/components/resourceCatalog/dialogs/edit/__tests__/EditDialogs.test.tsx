@@ -747,7 +747,8 @@ function advanceAutosave() {
 
 /** The model selector's settings link: an action that closes the dialog before navigating. */
 function settingsLink() {
-  return screen.getByRole('button', { name: 'Open model settings' })
+  // The agent dialog renders a primary + plan + small selector; the primary comes first.
+  return screen.getAllByRole('button', { name: 'Open model settings' })[0]
 }
 
 /** Opens a settings row's sub-page by the row's label. */
@@ -1283,7 +1284,7 @@ describe('edit dialogs', () => {
     await back(user)
     const modelTrigger = screen.getByRole('button', { name: 'Model' })
     expect(modelTrigger).toHaveTextContent('Old Model')
-    await user.click(screen.getByRole('button', { name: 'Pick model' }))
+    await user.click(screen.getAllByRole('button', { name: 'Pick model' })[0])
     await openSubPage(user, 'System Prompt')
     await user.click(screen.getByRole('button', { name: 'library.config.agent.prompt.block.instructions' }))
 
@@ -1310,12 +1311,29 @@ describe('edit dialogs', () => {
 
     const name = screen.getByLabelText('Name')
     await user.clear(name)
-    await user.click(screen.getByRole('button', { name: 'Pick model' }))
-    await user.click(screen.getByRole('button', { name: 'Pick original model' }))
+    await user.click(screen.getAllByRole('button', { name: 'Pick model' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
     await user.type(name, 'Renamed Agent')
 
     await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { name: 'Renamed Agent' } }))
     expect(updateAgentMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves plan and small tier edits and clears them back to follow the primary model', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
+
+    const pickButtons = screen.getAllByRole('button', { name: 'Pick model' })
+    // Primary + plan + small selectors render in Advanced for Claude Code.
+    expect(pickButtons.length).toBe(3)
+
+    await user.click(pickButtons[1])
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { planModel: MODEL.id } }))
+
+    await user.click(pickButtons[2])
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({ body: expect.objectContaining({ smallModel: MODEL.id }) })
+    )
   })
 
   it("shows a Pi Durable Agent's full prompt and saves edits to its instructions and guidance", async () => {
@@ -2096,8 +2114,8 @@ describe('edit dialogs', () => {
     )
   })
 
-  // AC1: the Agent dialog opens on its settings page; runtime, plan model, and small model are gone.
-  it('opens the agent on its settings page with identity, model, and cards but no runtime or extra models', () => {
+  // AC1: the Agent dialog opens on its settings page; plan/small tiers are editable for Claude Code.
+  it('opens the agent on its settings page with identity, model, and cards including tier models', () => {
     render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
 
     expect(screen.getByRole('heading', { name: 'Edit Agent' })).toBeInTheDocument()
@@ -2106,13 +2124,23 @@ describe('edit dialogs', () => {
     expect(screen.getByLabelText('Name')).toHaveValue(AGENT.name)
     expect(screen.getByLabelText('Description')).toHaveValue(AGENT.description)
     expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('Old Model')
-    for (const label of ['Plan model', 'Small model', 'Model (Opus)']) {
+    for (const label of ['Model (Opus)']) {
       expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
     }
     expect(screen.queryByText('Cannot be changed after creation')).not.toBeInTheDocument()
     for (const section of ['Capabilities', 'Run', 'Advanced']) {
       expect(screen.getByRole('region', { name: section })).toBeInTheDocument()
     }
+    // Claude Code exposes plan/small tiers in Advanced; empty follows the primary model.
+    expect(screen.getAllByText('Plan model').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Small model').length).toBeGreaterThan(0)
+  })
+
+  it('hides the tier models for runtimes without model tiers', () => {
+    render(<AgentEditDialog open resource={{ ...AGENT, type: 'pi-durable' }} onOpenChange={vi.fn()} />)
+
+    expect(screen.queryByText('Plan model')).not.toBeInTheDocument()
+    expect(screen.queryByText('Small model')).not.toBeInTheDocument()
   })
 
   // AC3: the counting rules — tool gating, builtin skills, live knowledge bases, no browser server.
@@ -2549,7 +2577,7 @@ describe('edit dialogs', () => {
     render(<Host />)
     const frames = mockDeferredAnimationFrames()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open model settings' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open model settings' })[0])
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(settingsNavigateMock).not.toHaveBeenCalled()

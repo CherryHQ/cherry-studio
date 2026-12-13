@@ -276,13 +276,8 @@ function AgentEditDialogContent({
   }, [])
   const patchAgentForm = useCallback(
     (patch: Partial<AgentFormState>) => {
-      const baseline = formBaselineRef.current
-      const current = buildAgentFormState(baseline, form.getValues())
+      const current = buildAgentFormState(formBaselineRef.current, form.getValues())
       const next = applyAgentFormPatch(current, patch)
-      if (patch.model === baseline.model) {
-        next.planModel = baseline.planModel
-        next.smallModel = baseline.smallModel
-      }
       syncAgentFormState(form, next)
     },
     [form]
@@ -625,6 +620,11 @@ function AgentEditDialogContent({
             patchAgentForm={patchAgentForm}
             permissionAuthorityKey={`${resource.id}:${resource.configuration?.permission_mode ?? 'default'}`}
             onOpen={setPage}
+            modelFilter={modelFilter}
+            isModelDisabled={isModelDisabled}
+            modelLabels={modelLabels}
+            setModelLabels={setModelLabels}
+            onSettingsNavigate={closeBeforeAction}
           />
         </div>
       ) : null}
@@ -729,7 +729,12 @@ function AgentSettingsCards({
   subPages,
   patchAgentForm,
   permissionAuthorityKey,
-  onOpen
+  onOpen,
+  modelFilter,
+  isModelDisabled,
+  modelLabels,
+  setModelLabels,
+  onSettingsNavigate
 }: {
   agent: AgentDetail
   form: UseFormReturn<AgentEditFormValues>
@@ -739,8 +744,14 @@ function AgentSettingsCards({
   patchAgentForm: (patch: Partial<AgentFormState>) => void
   permissionAuthorityKey: string
   onOpen: (page: EditPage) => void
+  modelFilter?: ModelSelectorFilter
+  isModelDisabled?: ModelSelectorFilter
+  modelLabels: ModelLabels
+  setModelLabels: (labels: ModelLabels) => void
+  onSettingsNavigate?: (navigate: () => void) => void
 }) {
   const { t } = useTranslation()
+  const caps = AGENT_RUNTIME_CAPABILITIES[agent.type]
   const [disabledTools, knowledgeBaseIds, skillIds, mcps, instructions] = useWatch({
     control: form.control,
     name: ['disabledTools', 'knowledgeBaseIds', 'skillIds', 'mcps', 'instructions']
@@ -838,6 +849,44 @@ function AgentSettingsCards({
       </SettingsSection>
 
       <SettingsSection title={t('library.config.dialogs.edit.advanced_tab')}>
+        {caps.modelTiers ? (
+          <>
+            <ModelTierRow
+              form={form}
+              name="planModelId"
+              label={t('library.config.agent.field.plan_model.label', 'Plan model')}
+              description={t(
+                'library.config.agent.field.plan_model.description',
+                'Used for planning and steering steps. Empty follows the primary model.'
+              )}
+              emptyLabel={t('library.config.agent.field.tier_model.same_as_main', 'Same as primary')}
+              portalContainer={portalContainer}
+              modelFilter={modelFilter}
+              isModelDisabled={isModelDisabled}
+              modelLabels={modelLabels}
+              setModelLabels={setModelLabels}
+              onSettingsNavigate={onSettingsNavigate}
+              onModelChange={(modelId) => patchAgentForm({ planModel: modelId ?? '' })}
+            />
+            <ModelTierRow
+              form={form}
+              name="smallModelId"
+              label={t('library.config.agent.field.small_model.label', 'Small model')}
+              description={t(
+                'library.config.agent.field.small_model.description',
+                'Used for background or auxiliary calls. Empty follows the primary model.'
+              )}
+              emptyLabel={t('library.config.agent.field.tier_model.same_as_main', 'Same as primary')}
+              portalContainer={portalContainer}
+              modelFilter={modelFilter}
+              isModelDisabled={isModelDisabled}
+              modelLabels={modelLabels}
+              setModelLabels={setModelLabels}
+              onSettingsNavigate={onSettingsNavigate}
+              onModelChange={(modelId) => patchAgentForm({ smallModel: modelId ?? '' })}
+            />
+          </>
+        ) : null}
         <SettingsRow label={promptLabel}>
           <SettingsLinkButton
             label={promptLabel}
@@ -923,6 +972,56 @@ function ReplyLanguageRow({
         triggerClassName={cn(settingsPillClassName, 'w-auto')}
       />
     </div>
+  )
+}
+
+function ModelTierRow({
+  form,
+  name,
+  label,
+  description,
+  emptyLabel,
+  portalContainer,
+  modelFilter,
+  isModelDisabled,
+  modelLabels,
+  setModelLabels,
+  onSettingsNavigate,
+  onModelChange
+}: {
+  form: UseFormReturn<AgentEditFormValues>
+  name: 'planModelId' | 'smallModelId'
+  label: string
+  description: string
+  emptyLabel: string
+  portalContainer: HTMLElement | null
+  modelFilter?: ModelSelectorFilter
+  isModelDisabled?: ModelSelectorFilter
+  modelLabels: ModelLabels
+  setModelLabels: (labels: ModelLabels) => void
+  onSettingsNavigate?: (navigate: () => void) => void
+  onModelChange: (modelId: UniqueModelId | null) => void
+}) {
+  return (
+    <SettingsRow label={label} hint={description}>
+      <CompactModelField
+        form={form}
+        name={name}
+        label={label}
+        allowClear
+        emptyLabel={emptyLabel}
+        filter={modelFilter}
+        isModelDisabled={isModelDisabled}
+        includeAgentOnlyModels
+        portalContainer={portalContainer}
+        modelLabels={modelLabels}
+        setModelLabels={setModelLabels}
+        onModelChange={onModelChange}
+        onSettingsNavigate={onSettingsNavigate}
+        layout="chip"
+        triggerClassName={cn(settingsPillClassName, 'w-auto max-w-56')}
+      />
+    </SettingsRow>
   )
 }
 
