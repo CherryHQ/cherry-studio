@@ -48,6 +48,18 @@ variant suffix if the endpoint type has one, falls back to
 carried through `SdkConfig`; reasoning encoders consume the resolved namespace
 and never inspect provider or model ids themselves.
 
+Chat precedence is `preferredEndpointType` (single-dialect callers only) →
+supported provider default (model declares it and the provider configures a base
+URL) → gateway/model routing → relay default → model fallback. The relay step
+covers #25759 single-protocol stations: a user-manageable provider (or known
+single-host relay family) whose default is an OpenAI endpoint with an
+OpenAI-compatible adapter routes every chat model through the edited default
+URL, even when the model declares only a native protocol — provided that native
+endpoint is itself configured. Unconfigured secondaries (e.g. canonical
+`new-api` google/anthropic entries) keep their protocol and fall back to the
+default host via `getBaseUrl`, and gateway-routed hosts keep per-model routing.
+Non-chat models never take a chat default.
+
 ```ts
 // Full resolver — 6 lines
 export function resolveAiSdkProviderId(provider, endpointType) {

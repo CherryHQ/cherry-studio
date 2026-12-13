@@ -2,12 +2,18 @@ import type { WebSearchToolConfigMap } from '@cherrystudio/ai-core/provider'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { mapRegexToPatterns } from '@shared/utils/blacklistMatchPattern'
-import { getRawModelId, isOpenAIDeepResearchModel, isOpenAIWebSearchChatCompletionOnlyModel } from '@shared/utils/model'
+import {
+  getRawModelId,
+  isNonChatModel,
+  isOpenAIDeepResearchModel,
+  isOpenAIWebSearchChatCompletionOnlyModel
+} from '@shared/utils/model'
 import {
   DASHSCOPE_HOSTED_WEB_SEARCH_MODELS,
   isBuiltinWebFetchAvailable,
   isBuiltinWebSearchAvailable,
-  matchesPreset
+  matchesPreset,
+  resolveCanonicalChatEndpoint
 } from '@shared/utils/provider'
 
 import type { KimiFormulaCredentials } from '../provider/custom/moonshotProvider'
@@ -251,9 +257,17 @@ export function buildProviderBuiltinWebSearchConfig(
       return { openrouter: openrouterWebConfig }
     }
     case 'cherryin': {
-      // cherryin proxies to a real endpoint forced via model.endpointTypes[0];
+      // cherryin proxies to a real endpoint resolved through the shared
+      // canonical precedence (supported default → relay default → model);
       // map it to the AppProviderId whose web-search case applies.
-      const endpoint = model?.endpointTypes?.[0]
+      const endpoint =
+        model && provider
+          ? (resolveCanonicalChatEndpoint(
+              provider,
+              model.endpointTypes,
+              model.capabilities ? { isNonChat: isNonChatModel(model) } : undefined
+            ) ?? model.endpointTypes?.[0])
+          : model?.endpointTypes?.[0]
       const proxied: AppProviderId | undefined =
         endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES
           ? 'openai'

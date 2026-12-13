@@ -1,0 +1,39 @@
+# Agent Note: Provider default chat endpoint outranks model order; OpenAI-only relays override native endpoints
+
+Status: implemented
+
+English | [中文](2026-12-13-provider-default-endpoint-routing.zh.md)
+
+## Problem
+
+A relay station sets its default URL to OpenAI format, but Gemini and Claude models under the same provider still use the Gemini/Anthropic URLs from the preset instead of the edited default (#25759). The same routing decision is tracked in #19688: preset models ignore the provider's persisted `defaultChatEndpoint` even when the model supports it. #19286 implements the supported-default half; the residual scope is an edited default that applies to formats the model does not declare.
+
+## Decision
+
+Shared canonical chat precedence in `src/shared/utils/provider.ts` (`resolveCanonicalChatEndpoint`, `shouldUseRelayDefault`), reused by main chat routing (`src/main/ai/provider/endpoint.ts`), CLI resolvers (`src/shared/cliConfig/resolvers.ts`), web-search gating, `WebSearchButton`, OpenClaw sync, and DeepSeek Harness:
+
+1. Supported provider default wins when the model declares it and the provider configures a base URL for it.
+2. OpenAI-only relay override wins when the provider is user-manageable (custom-created or duplicated from a preset) or a known single-host relay family, the default is an OpenAI endpoint with an OpenAI-compatible adapter (missing adapter counts), and the model's native `anthropic-messages`/`google-generate-content` endpoint is itself configured.
+3. Otherwise the model's first endpoint wins; `getBaseUrl` still falls back to the default host when that endpoint has no base URL, which preserves multi-protocol `newapi`/`cherryin` routing.
+4. Gateway-routed hosts (`aihubmix`/`dmxapi`) keep per-model routing: explicit model hint wins, otherwise the model-id route wins over the default fallback.
+5. Non-chat models never take a chat default.
+
+## Alternatives considered
+
+- Always force the default for every provider. Breaks canonical native multi-protocol providers (Minimax keeps Anthropic on Anthropic) and multi-protocol `newapi`/`cherryin` hosts, confirmed by `config.test.ts` NewAPI cases.
+- Copy the edited default `baseUrl` into every `endpointConfigs` entry in settings UX. Leaves already-broken rows unfixed and lets chat requests, compatibility checks, and exported CLI configs disagree on the protocol.
+- Per-model endpoint preference UI (#17944 / PR #17383). Still required as the separate per-model control; this fix only makes the existing provider-level default effective.
+
+## Consequences
+
+- Duplicated/custom relays with stale native URLs now route every chat model through the edited OpenAI default; chat, compatibility, web search, and exported configs agree.
+- Canonical native providers, gateway per-model routing, and multi-protocol relays keep their previous protocol; unconfigured secondaries still fall back to the default host with the model protocol.
+- DeepSeek-style models declaring both Responses and Chat Completions now resolve to the configured default instead of declaration order (intended #19688 behavior change).
+
+## Verification
+
+- Regression — `pnpm vitest run --project main src/main/ai/provider/__tests__/endpoint.test.ts` (93 passed). Covers supported-default priority, relay override for duplicated/custom relays, native Minimax preservation, gateway preservation, and non-chat guard.
+- Regression — `pnpm vitest run --project main src/main/ai/provider/__tests__/listModels.test.ts src/main/ai/provider/__tests__/config.test.ts src/main/services/__tests__/OpenClawService.test.ts src/main/services/deepSeekHarness/__tests__/config.test.ts src/main/ai/utils/__tests__/websearch.test.ts src/main/ai/utils/__tests__/provider.test.ts` (748 passed across 7 files in the final combined run).
+- Regression — `pnpm vitest run --project shared src/shared/cliConfig/__tests__/resolvers.test.ts src/shared/utils/__tests__/provider.serverTools.test.ts src/shared/utils/__tests__/providerTopology.test.ts` (139 passed).
+- Regression — `pnpm vitest run --project renderer src/renderer/components/composer/tools/components/__tests__/WebSearchButton.test.tsx` (12 passed).
+- `pnpm typecheck:web`, `pnpm typecheck:node`, `pnpm oxlint --deny-warnings` on touched files, `pnpm format:check`, and `pnpm docs:check` all pass.

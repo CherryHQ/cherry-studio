@@ -39,7 +39,7 @@ import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/fil
 import { formatApiHost, hasApiVersion, withoutTrailingSlash } from '@shared/utils/api'
 import { formatGatewayModelId, INTERNAL_CREDENTIAL_PREFIX } from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
-import { isAgentOnlyProvider } from '@shared/utils/provider'
+import { isAgentOnlyProvider, resolveCanonicalChatEndpoint } from '@shared/utils/provider'
 import { redactSecretText } from '@shared/utils/redaction'
 
 import type { Model, Provider, ProviderType, VertexProvider } from './openClawProviderTypes'
@@ -1722,7 +1722,12 @@ export class OpenClawService extends BaseService {
   }
 
   private getModelEndpointType(model: DataModel, provider: DataProvider): EndpointType {
-    return model.endpointTypes?.[0] ?? provider.defaultChatEndpoint ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    return (
+      resolveCanonicalChatEndpoint(provider, model.endpointTypes, { isNonChat: isNonChatModel(model) }) ??
+      model.endpointTypes?.[0] ??
+      provider.defaultChatEndpoint ??
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    )
   }
 
   private getNoKeyPlaceholder(provider: { id: string; type?: string; presetProviderId?: string }): string | undefined {

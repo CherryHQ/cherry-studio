@@ -2371,10 +2371,17 @@ describe('OpenClawService gateway status state machine', () => {
       vi.mocked(providerService.getByProviderId).mockReturnValue(
         createProvider({
           id: 'new-api',
+          presetProviderId: 'new-api',
           name: 'New API',
           endpointConfigs: {
-            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://new-api.example.com/openai' },
-            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://new-api.example.com/anthropic' }
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+              baseUrl: 'https://new-api.example.com/openai',
+              adapterFamily: 'newapi'
+            },
+            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+              baseUrl: 'https://new-api.example.com/anthropic',
+              adapterFamily: 'newapi'
+            }
           }
         })
       )

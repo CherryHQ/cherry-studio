@@ -75,6 +75,7 @@ const model = (partial: Partial<Model> = {}): Model => ({
 
 const provider = (partial: Partial<Provider> = {}): Provider => ({
   id: 'anthropic',
+  presetProviderId: 'anthropic',
   name: 'Anthropic',
   authType: 'api-key',
   apiKeys: [{ id: 'key', isEnabled: true }],

@@ -347,6 +347,7 @@ describe('resolveEffectiveEndpoint', () => {
   it('prefers model.endpointTypes[0] over provider.defaultChatEndpoint', () => {
     const provider = makeProvider({
       id: 'minimax',
+      presetProviderId: 'minimax',
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       endpointConfigs: {
         [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.minimax.io/v1/' },
@@ -357,6 +358,71 @@ describe('resolveEffectiveEndpoint', () => {
     const { endpointType, baseUrl } = resolveEffectiveEndpoint(provider, model)
     expect(endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
     expect(baseUrl).toBe('https://api.minimax.io/anthropic')
+  })
+
+  it('honours a supported provider default over declaration order (#19688)', () => {
+    const provider = makeProvider({
+      id: 'deepseek',
+      presetProviderId: 'deepseek',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.deepseek.com' },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.deepseek.com' }
+      }
+    })
+    const model = {
+      id: 'deepseek-v4-flash',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    } as never
+    expect(resolveEffectiveEndpoint(provider, model).endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+  })
+
+  it('routes relay-station models through the edited default URL (#25759)', () => {
+    // User-duplicated preset retargeted at a relay: stale per-protocol URLs
+    // must not win over the edited OpenAI default, even though the Gemini
+    // model does not declare OpenAI support.
+    const relay = makeProvider({
+      id: 'my-relay',
+      presetProviderId: 'gemini',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com/v1' },
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://generativelanguage.googleapis.com' }
+      }
+    })
+    const gemini = { id: 'm', endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT] } as never
+    expect(resolveEffectiveEndpoint(relay, gemini)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://relay.example.com/v1'
+    })
+
+    // Custom single-host relay without a preset behaves the same.
+    const customRelay = makeProvider({
+      id: 'custom-relay',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com/v1' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com' }
+      }
+    })
+    const claude = { id: 'm', endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] } as never
+    expect(resolveEffectiveEndpoint(customRelay, claude).endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+  })
+
+  it('keeps native multi-protocol providers on the model endpoint', () => {
+    // Canonical Minimax (id == preset) is not relay-eligible: an Anthropic
+    // model stays on Anthropic even though the default is OpenAI chat.
+    const provider = makeProvider({
+      id: 'minimax',
+      presetProviderId: 'minimax',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.minimax.io/v1/' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.minimax.io/anthropic' }
+      }
+    })
+    const model = { id: 'm', endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] } as never
+    expect(resolveEffectiveEndpoint(provider, model).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
   })
 
   it('falls back to provider.defaultChatEndpoint when model has no endpointTypes hint', () => {
@@ -383,8 +449,11 @@ describe('resolveEffectiveEndpoint', () => {
   describe('preferredEndpointType', () => {
     // DeepSeek V4 Flash: `openai-responses` leads because it routes in-app chat, but the model also
     // serves Anthropic Messages — which is the only dialect the Claude Agent SDK can speak.
+    // The provider default (chat-completions) outranks declaration order when the model
+    // declares it (#19688), so unpreferred resolution is chat-completions here.
     const deepseek = makeProvider({
       id: 'deepseek',
+      presetProviderId: 'deepseek',
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       endpointConfigs: {
         [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.deepseek.com' },
@@ -406,7 +475,7 @@ describe('resolveEffectiveEndpoint', () => {
         endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
         baseUrl: 'https://api.deepseek.com/anthropic'
       })
-      expect(resolveEffectiveEndpoint(deepseek, flash).endpointType).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+      expect(resolveEffectiveEndpoint(deepseek, flash).endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
     })
 
     it('is declined when the model does not declare it', () => {
@@ -593,6 +662,7 @@ describe('invariant: resolveAiSdkProviderId is deterministic for the registered 
 describe('Poe effective routes', () => {
   const provider = makeProvider({
     id: 'poe',
+    presetProviderId: 'poe',
     defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
     endpointConfigs: {
       [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.poe.com/v1' },
