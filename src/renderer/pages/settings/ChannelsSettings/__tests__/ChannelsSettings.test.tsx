@@ -139,24 +139,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
           </button>
         </div>
       ) : null,
-    Dialog: ({
-      children,
-      open,
-      onOpenChange
-    }: {
-      children?: React.ReactNode
-      open?: boolean
-      onOpenChange?: (open: boolean) => void
-    }) => (
-      <div data-open={open}>
-        {children}
-        {open && onOpenChange && <button type="button" aria-label="close dialog" onClick={() => onOpenChange(false)} />}
-      </div>
-    ),
-    DialogContent: passthrough('div'),
-    DialogDescription: passthrough('p'),
-    DialogHeader: passthrough('div'),
-    DialogTitle: passthrough('h2'),
     Input: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
     Label: passthrough('label'),
     NormalTooltip: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
@@ -263,7 +245,9 @@ describe('ChannelsSettings', () => {
     render(<ChannelsSettings />)
 
     await user.click(screen.getByRole('button', { name: platform }))
-    const name = await screen.findByRole('textbox', { name: enUS['common.name'] })
+    const dialog = await screen.findByRole('dialog', { name: platform })
+    expect(dialog).toBeVisible()
+    const name = within(dialog).getByRole('textbox', { name: enUS['common.name'] })
     const confirm = screen.getByRole('button', { name: enUS['common.confirm'] })
     await user.clear(name)
     await user.type(name, 'Renamed channel')
@@ -271,7 +255,7 @@ describe('ChannelsSettings', () => {
     if (activation === 'button') await user.click(confirm)
     else await user.keyboard('{Enter}{Enter}')
 
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: platform })).not.toBeInTheDocument())
     expect(channelMocks.createChannel).toHaveBeenCalledTimes(1)
     expect(channelMocks.updateChannel).toHaveBeenCalledWith('new-channel', { name: 'Renamed channel' })
   })
@@ -437,7 +421,7 @@ describe('ChannelsSettings', () => {
     await screen.findByDisplayValue('Telegram channel')
     await user.click(screen.getByText(enUS['agent.settings.tooling.permissionMode.bypassPermissions.title']))
 
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: '' })).toBeInTheDocument()
     expect(channelMocks.updateChannel).not.toHaveBeenCalledWith('channel-1', {
       permissionMode: 'bypassPermissions'
     })
@@ -458,12 +442,12 @@ describe('ChannelsSettings', () => {
 
     await screen.findByDisplayValue('Telegram channel')
     await user.click(screen.getByText(enUS['agent.settings.tooling.permissionMode.bypassPermissions.title']))
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: '' })).toBeInTheDocument()
 
     channelMocks.channels = [{ ...channelMocks.channels[0], permissionMode: 'plan' }]
     rerender(<ChannelsSettings />)
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '' })).not.toBeInTheDocument())
     expect(channelMocks.updateChannel).not.toHaveBeenCalledWith('channel-1', {
       permissionMode: 'bypassPermissions'
     })
@@ -478,11 +462,11 @@ describe('ChannelsSettings', () => {
 
     await screen.findByDisplayValue('Telegram channel')
     await user.click(screen.getByText(enUS['agent.settings.tooling.permissionMode.bypassPermissions.title']))
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: '' })).toBeInTheDocument()
 
     await user.click(screen.getByText(enUS['agent.settings.tooling.permissionMode.auto.title']))
 
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '' })).not.toBeInTheDocument()
     expect(channelMocks.updateChannel).not.toHaveBeenCalledWith('channel-1', {
       permissionMode: 'bypassPermissions'
     })
@@ -764,7 +748,7 @@ describe('ChannelsSettings', () => {
       const user = userEvent.setup()
       await selectChannelAction(user, 'Telegram channel', enUS['agent.channels.logs'])
       await waitFor(() => expect(pendingLogs.has('channel-1')).toBe(true))
-      fireEvent.click(screen.getByRole('button', { name: 'close dialog' }))
+      fireEvent.click(screen.getByRole('button', { name: enUS['common.close'] }))
       await selectChannelAction(user, 'Second channel', enUS['agent.channels.logs'])
       await waitFor(() => expect(pendingLogs.has('channel-2')).toBe(true))
 
