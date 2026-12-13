@@ -1,6 +1,6 @@
 import { PassThrough, Readable, Writable } from 'node:stream'
 
-import { ndJsonStream } from '@agentclientprotocol/sdk'
+import { ndJsonStream, RequestError } from '@agentclientprotocol/sdk'
 import { expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -14,6 +14,7 @@ import {
   type AcpDesktopEvents,
   connectAcpManagementStdio,
   connectAcpStdio,
+  formatAcpError,
   mapAcpPermissionOptions,
   readNegotiatedAcpUsage
 } from '../src/v1'
@@ -2048,4 +2049,40 @@ it('isolates schema validation failures in ordered interceptors without tearing 
     await client.shutdown()
     errorSpy.mockRestore()
   }
+})
+
+const formatForHost = (message: string, detail: string) => `${message}\n${detail}`
+const destroyedStream = 'Error: Cannot call write after a stream was destroyed'
+
+it('attaches the peer stderr to a bare -32603 internal error', () => {
+  const failure = new RequestError(-32603, 'Internal error: Cannot call write after a stream was destroyed')
+
+  const wrapped = formatAcpError(failure, destroyedStream, formatForHost)
+
+  expect(wrapped).toBeInstanceOf(RequestError)
+  expect(wrapped).toMatchObject({ code: -32603, message: `${failure.message}\n${destroyedStream}` })
+})
+
+it.each([undefined, '', ' \n '])('returns the original -32603 error when stderr is %j', (stderr) => {
+  const failure = new RequestError(-32603, 'Internal error: Cannot call write after a stream was destroyed')
+
+  expect(formatAcpError(failure, stderr, formatForHost)).toBe(failure)
+})
+
+it('keeps explicit error details ahead of the peer stderr for a -32603 internal error', () => {
+  const failure = new RequestError(-32603, 'Internal error', { details: 'No model selected' })
+
+  expect(formatAcpError(failure, destroyedStream, formatForHost)).toMatchObject({
+    code: -32603,
+    message: 'Internal error\nNo model selected'
+  })
+})
+
+it.each([
+  [-32602, 'Invalid params'],
+  [-32800, 'Cancelled']
+])('leaves a %i %s error untouched', (code, message) => {
+  const failure = new RequestError(code, message)
+
+  expect(formatAcpError(failure, destroyedStream, formatForHost)).toBe(failure)
 })

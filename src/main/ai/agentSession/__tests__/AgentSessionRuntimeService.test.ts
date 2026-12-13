@@ -6122,6 +6122,95 @@ describe('AgentSessionRuntimeService', () => {
       await reader.cancel().catch(() => undefined)
     })
 
+    it('closes a connection whose catalog lookup throws so the next refresh reconnects', async () => {
+      const commands = [{ name: 'clear', description: 'Clear conversation' }]
+      const failure = new Error('Internal error: Cannot call write after a stream was destroyed')
+      const firstEvents = createAsyncQueue<any>()
+      // The process stays alive with a broken stdio stream, so reconcile keeps reporting 'current'.
+      const suspect = {
+        events: firstEvents.iterable,
+        send: vi.fn(),
+        close: vi.fn(async () => {
+          firstEvents.end()
+        }),
+        reconcile: vi.fn().mockResolvedValue('current'),
+        getSupportedCommands: vi.fn().mockRejectedValue(failure)
+      }
+      const secondEvents = createAsyncQueue<any>()
+      const replacement = {
+        events: secondEvents.iterable,
+        send: vi.fn(),
+        close: vi.fn(async () => {
+          secondEvents.end()
+        }),
+        getSupportedCommands: vi.fn().mockResolvedValue(commands)
+      }
+      const connect = vi.fn().mockResolvedValueOnce(suspect).mockResolvedValueOnce(replacement)
+      runtimeDriverRegistry.register({
+        type: 'test-runtime',
+        commands: () => ({ liveCatalog: 'query' }),
+        connect,
+        validateSession: vi.fn()
+      })
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'test-runtime', model: baseTurnInput.modelId })
+      const service = new AgentSessionRuntimeService()
+
+      await expect(service.refreshSessionCommands('session-1')).rejects.toBe(failure)
+      await vi.waitFor(() => expect(suspect.close).toHaveBeenCalledTimes(1))
+
+      await expect(service.refreshSessionCommands('session-1')).resolves.toEqual(commands)
+      expect(connect).toHaveBeenCalledTimes(2)
+      expect(suspect.getSupportedCommands).toHaveBeenCalledTimes(1)
+      await service.closeSession('session-1')
+    })
+
+    it('keeps the connection when the catalog lookup throws during a live turn', async () => {
+      const commands = [{ name: 'clear', description: 'Clear conversation' }]
+      const failure = new Error('Internal error: Cannot call write after a stream was destroyed')
+      const events = createAsyncQueue<any>()
+      const connection = {
+        events: events.iterable,
+        send: vi.fn(),
+        close: vi.fn(async () => {
+          events.end()
+        }),
+        reconcile: vi.fn().mockResolvedValue('current'),
+        getSupportedCommands: vi.fn().mockRejectedValue(failure)
+      }
+      const connect = vi.fn().mockResolvedValue(connection)
+      runtimeDriverRegistry.register({
+        type: 'test-runtime',
+        commands: () => ({ liveCatalog: 'query' }),
+        connect,
+        validateSession: vi.fn()
+      })
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'test-runtime', model: baseTurnInput.modelId })
+      const service = new AgentSessionRuntimeService()
+      const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
+      const reader = openChunkStream(service, {
+        sessionId: 'session-1',
+        turnId: handle.turnId,
+        signal: new AbortController().signal
+      }).getReader()
+      await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+      await vi.waitFor(() => expect(connection.send).toHaveBeenCalledTimes(1))
+
+      await expect(service.refreshSessionCommands('session-1')).rejects.toBe(failure)
+      expect(connection.close).not.toHaveBeenCalled()
+      expect(connect).toHaveBeenCalledTimes(1)
+
+      events.push({ type: 'turn-complete' })
+      await expect(reader.read()).resolves.toMatchObject({ done: true })
+      service.markTurnTerminal('session-1', 'success', handle.turnId)
+      connection.getSupportedCommands.mockResolvedValue(commands)
+      await expect(service.refreshSessionCommands('session-1')).resolves.toEqual(commands)
+      expect(connect).toHaveBeenCalledTimes(1)
+      expect(connection.close).not.toHaveBeenCalled()
+      await service.closeSession('session-1')
+    })
+
     it('is a no-op for a session whose agent was deleted', async () => {
       mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: null })
       const service = new AgentSessionRuntimeService()

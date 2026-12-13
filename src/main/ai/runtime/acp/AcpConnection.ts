@@ -522,7 +522,7 @@ export class AcpConnection extends LocalConnection {
     try {
       return await this.startConnection(cwd, resume, launchBypass, permissionMode, options)
     } catch (error) {
-      throw acpError(error, this.process.stderr)
+      throw acpError(error, this.process.stderr, this.config.presetId)
     }
   }
   private async startConnection(
@@ -2835,7 +2835,7 @@ export class AcpConnection extends LocalConnection {
         if (!terminal.exitStatus) terminal.detached = true
       }
     }
-    super.finish(acpError(error, this.process.stderr), finishReason, publish)
+    super.finish(acpError(error, this.process.stderr, this.config.presetId), finishReason, publish)
     this.publishBackgroundTasks()
   }
   protected override dispose() {

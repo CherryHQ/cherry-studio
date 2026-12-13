@@ -1486,7 +1486,24 @@ export class AgentSessionRuntimeService extends BaseService {
       const entry = this.entries.get(sessionId)
       if (entry && connection && this.currentConnection(entry) === connection && !entry.closing) {
         const forceReload = capabilities.liveCatalog === 'query' && previousConnection === connection
-        const commands = await connection.getSupportedCommands?.(forceReload || undefined)
+        let commands: AgentSessionSlashCommand[] | null | undefined
+        try {
+          commands = await connection.getSupportedCommands?.(forceReload || undefined)
+        } catch (error) {
+          // A live process with a broken stdio stream still reconciles as 'current' and would be reused
+          // forever, so fail closed like the 'failed' verdict unless a live turn still rides this connection.
+          const turn = this.currentTurn(entry)
+          const hasLiveTurn =
+            isAgentSessionRuntimeBusy(entry.runtimeState) ||
+            isAgentSessionRuntimeAutonomous(entry.runtimeState) ||
+            isAgentSessionRuntimeTransitioning(entry.runtimeState) ||
+            Boolean(turn && isAgentSessionRuntimeTurnAdmitted(entry.runtimeState, turn) && this.isTurnLive(entry, turn))
+          if (this.currentConnection(entry) === connection && !entry.closing && !hasLiveTurn) {
+            logger.warn('Failed to fetch supported commands; closing suspect connection', { sessionId, error })
+            this.closeConnectionAsync(entry)
+          }
+          throw error
+        }
         if (
           this.currentConnection(entry) !== connection ||
           entry.closing ||
