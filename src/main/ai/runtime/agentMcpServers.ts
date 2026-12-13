@@ -81,7 +81,10 @@ export function buildAgentMcpServers(
   const servers: Record<string, AgentMcpServer> = {}
   const channelLinked =
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
-  const { hostTools, resourceCreateEnabled, selfConfigEnabled } = resolveAgentMcpToolExposure(agent, { channelLinked })
+  const { hostTools, resourceCreateEnabled, selfConfigEnabled, genUiEnabled } = resolveAgentMcpToolExposure(agent, {
+    channelLinked,
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
+  })
 
   for (const mcpId of agent.mcps ?? []) {
     try {
@@ -131,6 +134,7 @@ export function buildAgentMcpServers(
         allowAnyOwnedNotifyChannel: notificationContext.allowAnyOwnedChannel,
         resourceCreateEnabled,
         selfConfigEnabled,
+        genUiEnabled,
         getKnowledgeAccess: () => {
           const liveAgent = agentService.getAgent(agent.id)
           return {

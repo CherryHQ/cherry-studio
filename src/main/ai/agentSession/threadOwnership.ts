@@ -49,7 +49,7 @@ export function contextRuntimeBackendKey(
 }
 
 export type LiveRuntimeKind = 'pi-durable' | 'claude-code' | 'local'
-export type RuntimeKind = LiveRuntimeKind | 'pi'
+export type RuntimeKind = LiveRuntimeKind
 
 export function isLiveRuntimeKind(kind: string): kind is LiveRuntimeKind {
   return kind === 'pi-durable' || kind === 'claude-code' || kind === 'local'
@@ -133,7 +133,7 @@ export function toHarnessContext(
   const configDir = row.runtimeMeta?.configDir ?? null
   const nativeThreadId = row.nativeThreadId ? asNativeThreadId(row.nativeThreadId) : null
 
-  if (row.status === 'reclaimable' || kind === 'pi') {
+  if (row.status === 'reclaimable') {
     return {
       id,
       sessionId,

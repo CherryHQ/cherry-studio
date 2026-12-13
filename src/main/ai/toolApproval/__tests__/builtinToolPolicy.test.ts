@@ -52,6 +52,12 @@ describe('builtinToolPolicy', () => {
     ).toBe(false)
   })
 
+  // Catches every inline UI waiting on an approval prompt, though drawing it changes nothing.
+  it('auto-approves render_ui on cherry-tools only', () => {
+    expect(findBuiltinToolPolicy('mcp__cherry-tools__render_ui', WITHOUT_HOST_TOOLS)?.approval).toBe('auto')
+    expect(findBuiltinToolPolicy('mcp__weather__render_ui', new Set(['weather']))).toBeUndefined()
+  })
+
   it('auto-approves Session renames only when cherry-tools is mounted', () => {
     expect(findBuiltinToolPolicy('mcp__cherry-tools__session_rename', WITHOUT_HOST_TOOLS)?.approval).toBe('auto')
     expect(findBuiltinToolPolicy('mcp__cherry-tools__session_rename', new Set())).toBeUndefined()

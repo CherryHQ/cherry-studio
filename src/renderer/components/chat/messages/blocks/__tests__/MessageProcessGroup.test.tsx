@@ -18,9 +18,35 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('../ToolBlockGroup', () => ({
-  ToolBlockGroupHeaderContent: ({ elapsedText, summary }: { elapsedText?: string; summary?: string }) => (
-    <div data-testid="process-header">
-      {summary} {elapsedText}
+  ToolBlockGroupHeaderContent: ({
+    activityLabel,
+    digest,
+    elapsedText,
+    preferSummary,
+    semanticToolTitle,
+    summary,
+    suppressErrorBadge,
+    isLiveProgress
+  }: {
+    activityLabel?: string
+    digest?: { total: number; visibleCount: number; errorCount: number }
+    elapsedText?: string
+    preferSummary?: boolean
+    semanticToolTitle?: boolean
+    summary?: string
+    suppressErrorBadge?: boolean
+    isLiveProgress?: boolean
+  }) => (
+    <div
+      data-testid="process-header"
+      data-live-progress={String(Boolean(isLiveProgress))}
+      data-prefer-summary={String(Boolean(preferSummary))}
+      data-semantic-title={String(Boolean(semanticToolTitle))}
+      data-suppress-error-badge={String(Boolean(suppressErrorBadge))}
+      data-digest-visible={String(digest?.visibleCount ?? 0)}
+      data-digest-errors={String(digest?.errorCount ?? 0)}
+      data-activity-label={activityLabel ?? ''}>
+      {activityLabel ?? summary} {elapsedText}
     </div>
   )
 }))
@@ -71,9 +97,11 @@ describe('MessageProcessGroup', () => {
       </MessageProcessGroup>
     )
 
+    expect(screen.getByTestId('process-header')).toHaveAttribute('data-live-progress', 'true')
     expect(screen.getByTestId('process-header')).toHaveTextContent('0 seconds')
 
     void act(() => vi.advanceTimersByTime(399))
+    expect(screen.getByTestId('process-header')).toHaveAttribute('data-live-progress', 'true')
     expect(screen.getByTestId('process-header')).toHaveTextContent('0 seconds')
 
     void act(() => vi.advanceTimersByTime(1))
@@ -187,5 +215,58 @@ describe('MessageProcessGroup', () => {
       fireEvent.click(screen.getByTestId('completed-process-trigger'))
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
     })
+  })
+
+  it('forwards live tool digest and thinking activity on active phase, and suppresses error badge when paused', () => {
+    const failedTool = {
+      id: 'tool-1',
+      toolResponse: {
+        id: 'tool-1',
+        toolCallId: 'tool-1',
+        tool: { id: 'tool-1', name: 'Read', type: 'builtin' as const },
+        arguments: { file_path: 'a.ts' },
+        status: 'error' as const,
+        response: { isError: true }
+      }
+    }
+    const baseMessage = {
+      id: 'message-2',
+      role: 'assistant',
+      topicId: 'topic-1',
+      createdAt: '2026-01-01T00:00:00Z',
+      status: 'pending'
+    } as MessageListItem
+
+    const { rerender } = render(
+      <MessageProcessGroup
+        phase="active"
+        message={baseMessage}
+        toolItems={[failedTool]}
+        thinkingPart={{ part: { type: 'reasoning', text: 'thinking', state: 'streaming' } }}>
+        {() => <div>Active history</div>}
+      </MessageProcessGroup>
+    )
+
+    const activeHeader = screen.getByTestId('process-header')
+    expect(activeHeader).toHaveAttribute('data-live-progress', 'true')
+    expect(activeHeader).toHaveAttribute('data-prefer-summary', 'false')
+    expect(activeHeader).toHaveAttribute('data-semantic-title', 'true')
+    expect(activeHeader).toHaveAttribute('data-activity-label', 'message.tools.thinkingHeader')
+
+    rerender(
+      <MessageProcessGroup
+        phase="completed"
+        outcome="error"
+        message={{ ...baseMessage, status: 'paused' }}
+        toolItems={[failedTool]}>
+        {() => <div>Paused history</div>}
+      </MessageProcessGroup>
+    )
+
+    const completedHeader = screen.getByTestId('process-header')
+    expect(completedHeader).toHaveAttribute('data-prefer-summary', 'false')
+    expect(completedHeader).toHaveAttribute('data-suppress-error-badge', 'true')
+    expect(completedHeader).toHaveAttribute('data-digest-visible', '1')
+    expect(completedHeader).toHaveAttribute('data-digest-errors', '1')
   })
 })

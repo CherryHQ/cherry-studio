@@ -15,6 +15,7 @@ import {
   LocalAgentLaunchSettingsSchema,
   LocalAgentInstallResultSchema,
   LocalAgentModelCatalogSchema,
+  LocalAgentTerminalLoginSchema,
   LocalAgentUninstallResultSchema,
   LocalAgentUninstallComponentSchema,
   LocalAgentCheckResultSchema,
@@ -470,6 +471,7 @@ export const aiRequestSchemas = {
           serviceTier: ServiceTierSelectionSchema.optional(),
           fastMode: z.boolean().optional(),
           followUp: z.boolean().optional(),
+          oneShot: z.boolean().optional(),
           resendUnsentMessageId: z.uuid().optional()
         }),
         z.object({
@@ -613,6 +615,10 @@ export const aiRequestSchemas = {
     input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
     output: z.void()
   }),
+  'ai.local_agents.web_open': defineRoute({
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    output: z.string()
+  }),
   'ai.codebuddy_web.status': defineRoute({ input: z.void(), output: z.custom<CodeBuddyWebUiStatus>() }),
   'ai.codebuddy_web.start': defineRoute({
     input: localAgentRequestConfigSchema,
@@ -644,7 +650,11 @@ export const aiRequestSchemas = {
     output: LocalAgentInstallResultSchema
   }),
   'ai.local_agents.subscription_usage': defineRoute({
-    input: z.strictObject({ agentId: z.string().min(1), sessionId: z.string().min(1).optional() }),
+    input: z.strictObject({
+      agentId: z.string().min(1),
+      sessionId: z.string().min(1).optional(),
+      force: z.boolean().optional()
+    }),
     output: z.discriminatedUnion('status', [
       z.object({
         status: z.literal('available'),
@@ -711,6 +721,10 @@ export const aiRequestSchemas = {
     input: z.strictObject({ requestId: z.uuid(), promptId: z.uuid(), decision: z.enum(['accept', 'decline']) }),
     output: z.void()
   }),
+  'ai.local_agents.logout': defineRoute({
+    input: localAgentRequestConfigSchema,
+    output: z.void()
+  }),
   'ai.local_agents.select_model': defineRoute({
     input: z.strictObject({
       agentId: z.string().min(1),
@@ -723,9 +737,7 @@ export const aiRequestSchemas = {
   'ai.local_agents.models': defineRoute({ input: localAgentRequestConfigSchema, output: LocalAgentModelCatalogSchema }),
   'ai.local_agents.open_terminal': defineRoute({
     input: localAgentRequestConfigSchema.extend({
-      login: z
-        .union([z.boolean(), z.strictObject({ provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) })])
-        .optional(),
+      login: LocalAgentTerminalLoginSchema.optional(),
       directory: AbsoluteFilePathSchema.optional(),
       terminal: z.string().optional()
     }),
@@ -980,6 +992,10 @@ export type AiEventSchemas = {
   'ai.local_agents.auth_prompt': { requestId: string; url?: string; code?: string }
   'ai.local_agents.auth_consent': { requestId: string; promptId: string; prompt?: { url: string; message: string } }
   'ai.local_agents.notice': { sessionId: string; notice: LocalAgentNotice }
+  'ai.local_agents.subscription_usage_updated': {
+    agentId: string
+    usage: SubscriptionUsageResult
+  }
   'ai.local_agents.session_updated': LocalAgentSessionView & {
     sessionId: string
     restoreUnavailable?: boolean

@@ -696,7 +696,7 @@ describe('useAgentChatRuntimeState', () => {
   it.each([
     { agentType: 'local', liveCommands: undefined, canCompact: false },
     { agentType: 'claude-code', liveCommands: undefined, canCompact: true },
-    { agentType: 'pi', liveCommands: undefined, canCompact: true },
+    { agentType: 'pi-durable', liveCommands: undefined, canCompact: true },
     {
       agentType: 'local',
       liveCommands: [{ name: 'compact', description: 'Compact context', argumentHint: '' }],

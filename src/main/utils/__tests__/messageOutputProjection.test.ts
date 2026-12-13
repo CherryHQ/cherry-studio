@@ -412,4 +412,40 @@ describe('message tool-output projection', () => {
       DEFER_TOOL_OUTPUT_BYTES
     )
   })
+
+  it('strips redundant canonicalTool.output from callProviderMetadata and resultProviderMetadata when projecting tool results', () => {
+    const oversizedText = 'x'.repeat(64 * 1024)
+    const canonicalWithOutput = {
+      kind: 'read',
+      filePath: '/repo/large.txt',
+      output: oversizedText
+    }
+    const storedPart = {
+      type: 'dynamic-tool',
+      state: 'output-available',
+      toolName: 'Read',
+      toolCallId: TOOL_CALL_ID,
+      input: { file_path: '/repo/large.txt' },
+      output: oversizedText,
+      callProviderMetadata: { cherry: { canonicalTool: canonicalWithOutput } },
+      resultProviderMetadata: { cherry: { canonicalTool: canonicalWithOutput } }
+    } as unknown as CherryMessagePart
+
+    const projected = projectMessagePartForRenderer(storedPart, TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: unknown
+      callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+      resultProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+    }
+
+    expect(isDeferredToolOutput(projected.output)).toBe(true)
+    expect(projected.callProviderMetadata?.cherry?.canonicalTool).toEqual({
+      kind: 'read',
+      filePath: '/repo/large.txt'
+    })
+    expect(projected.resultProviderMetadata?.cherry?.canonicalTool).toEqual({
+      kind: 'read',
+      filePath: '/repo/large.txt'
+    })
+    expect(JSON.stringify(projected).length).toBeLessThan(2048)
+  })
 })

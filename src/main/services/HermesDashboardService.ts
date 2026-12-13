@@ -10,7 +10,7 @@ import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
-import { getHermesHome } from '@main/services/codeCli'
+import { getHermesHome } from '@main/services/localRuntime'
 import {
   createOutputTail,
   crossPlatformSpawn,
