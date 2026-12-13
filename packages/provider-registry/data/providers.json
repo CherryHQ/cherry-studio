@@ -2292,7 +2292,10 @@
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "openai-compatible",
-          "baseUrl": "https://api.trustedrouter.com/v1"
+          "baseUrl": "https://api.trustedrouter.com/v1",
+          "modelsApiUrls": {
+            "default": "https://api.trustedrouter.com/v1/models?output_modalities=text"
+          }
         }
       },
       "id": "trustedrouter",
@@ -3049,5 +3052,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "c7bbc73d617b61ea"
+  "version": "d57bd58235725847"
 }

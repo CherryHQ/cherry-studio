@@ -341,6 +341,81 @@ describe('listModels — TokenDance protocol routing', () => {
   })
 })
 
+describe('listModels — TrustedRouter text-output filter', () => {
+  function makeTrustedRouterProvider(id = 'trustedrouter', baseUrl = 'https://api.trustedrouter.com/v1') {
+    return makeProvider({
+      id,
+      ...(id === 'trustedrouter' ? {} : { presetProviderId: 'trustedrouter' }),
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl,
+          ...(baseUrl === 'https://api.trustedrouter.com/v1'
+            ? { modelsApiUrls: { default: 'https://api.trustedrouter.com/v1/models?output_modalities=text' } }
+            : {})
+        }
+      }
+    })
+  }
+
+  it('requests text-output models and keeps video-only entries out of chat discovery', async () => {
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'trustedrouter/auto',
+            name: 'TrustedRouter Auto',
+            architecture: { modality: 'text+image->text', output_modalities: ['text'] }
+          },
+          {
+            id: 'lightricks/ltx-2.3',
+            name: 'Lightricks LTX 2.3',
+            architecture: { modality: 'text+image->video', output_modalities: ['video'] }
+          },
+          { id: 'qwen/qwen3-embedding-8b', architecture: { output_modalities: ['embeddings'] } },
+          { id: 'openai/gpt-5', architecture: { output_modalities: ['text'] } },
+          { id: 'vendor/plain-text-model' }
+        ]
+      }
+    })
+
+    const { models } = await listModels(makeTrustedRouterProvider())
+
+    expect(models.map((model) => model.apiModelId)).toEqual([
+      'trustedrouter/auto',
+      'openai/gpt-5',
+      'vendor/plain-text-model'
+    ])
+    expect(models.some((model) => model.apiModelId === 'lightricks/ltx-2.3')).toBe(false)
+
+    const call = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string }
+    expect(call.url).toBe('https://api.trustedrouter.com/v1/models?output_modalities=text')
+  })
+
+  it('uses the TrustedRouter fetcher for copied providers, deriving the filtered URL from a custom base URL', async () => {
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'lightricks/ltx-2.3',
+            architecture: { modality: 'text+image->video', output_modalities: ['video'] }
+          },
+          { id: 'trustedrouter/auto', architecture: { output_modalities: ['text'] } }
+        ]
+      }
+    })
+
+    const { models } = await listModels(
+      makeTrustedRouterProvider('97bd7816-e47f-47ba-b20f-6cbf6de38960', 'https://proxy.example/v1')
+    )
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['trustedrouter/auto'])
+
+    const call = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string }
+    expect(call.url).toBe('https://proxy.example/v1/models?output_modalities=text')
+  })
+})
+
 describe('listModels — LM Studio', () => {
   const fetchMock = vi.fn<typeof fetch>()
 

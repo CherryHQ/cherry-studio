@@ -83,6 +83,7 @@ import {
   PoeModelsResponseSchema,
   TogetherModelsResponseSchema,
   TokenDanceModelsResponseSchema,
+  TrustedRouterModelsResponseSchema,
   VercelGatewayModelsResponseSchema,
   VertexPublisherModelsResponseSchema
 } from './listModelsSchemas'
@@ -1190,6 +1191,42 @@ const poeFetcher: ModelFetcher = {
   }
 }
 
+// TrustedRouter's catalog mixes chat models with video/embedding/speech/decision
+// models. This preset only declares the chat endpoint, so discovery asks the
+// API for text-output models (`output_modalities=text` keeps `trustedrouter/auto`
+// and excludes e.g. the video-only `lightricks/ltx-2.3`) and drops any entry
+// whose declared output modalities still exclude text — a proxy that ignores
+// the query must not resurrect non-chat rows into the generic importer, which
+// would otherwise present them as chat models.
+const trustedRouterFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.trustedrouter),
+  fetch: async (provider, signal) => {
+    const modelsUrl =
+      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
+      `${formatApiHost(getBaseUrl(provider))}/models?output_modalities=text`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: TrustedRouterModelsResponseSchema,
+      abortSignal: signal
+    })
+    warnSkippedOpenAIModelEntries(provider.id, response)
+    return listing(
+      dedup(response.data, (m) => m.id)
+        .filter((m) => {
+          const outputModalities = m.architecture?.output_modalities
+          return !outputModalities?.length || outputModalities.includes('text')
+        })
+        .map((m) =>
+          toModel(m.id, provider, {
+            name: m.name || m.id,
+            ownedBy: m.owned_by
+          })
+        )
+    )
+  }
+}
+
 const openAICompatibleFetcher: ModelFetcher = {
   match: () => true,
   fetch: (provider, signal) => listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
@@ -1382,6 +1419,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  trustedRouterFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 
