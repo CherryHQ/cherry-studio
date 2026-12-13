@@ -749,7 +749,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       { 'README.md': '# No skills' }
     ])('rejects ambiguous or empty marketplace packages before changing the database', async (files) => {
       servePackage(files)
-      await expect(installMarketplaceSkill(manager, itemId)).rejects.toThrow(/Conflicting|contains no skills/)
+      await expect(installMarketplaceSkill(manager, itemId)).rejects.toThrow(/collide once case|contains no skills/)
       expect(dbh.db.select().from(agentGlobalSkillTable).all()).toEqual([])
       expect(pluginInstallationService.listAll()).toEqual([])
     })

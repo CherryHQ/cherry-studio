@@ -96,16 +96,14 @@ export async function getMarketplaceSkill(id: string, readMembers = false): Prom
   return { ...summarizeSkill(skill), longDescription: skill.longDescription }
 }
 
-// Check the archive before extraction: Windows may otherwise overwrite case-colliding entries.
+// Case/Unicode collisions are left to extractZip's per-level check: re-joining every prefix here is
+// O(depth²) and blocks the main process on deeply nested entry names.
 async function validatePortableArchive(file: string): Promise<void> {
   const zip = new StreamZip.async({ file })
   try {
-    const paths = new Map<string, string>()
     for (const entry of Object.values(await zip.entries())) {
       if (((entry.attr >>> 16) & 0o170000) === 0o120000) throw new Error('Skill packages cannot contain symlinks')
-      const parts = entry.name.replace(/\/$/, '').split('/')
-      for (let length = 1; length <= parts.length; length++) {
-        const part = parts[length - 1]
+      for (const part of entry.name.replace(/\/$/, '').split('/')) {
         if (
           !part ||
           part === '.' ||
@@ -115,10 +113,6 @@ async function validatePortableArchive(file: string): Promise<void> {
           /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
         )
           throw new Error(`Unsupported skill package path: ${entry.name}`)
-        const prefix = parts.slice(0, length).join('/')
-        const key = prefix.normalize('NFC').toLowerCase()
-        if (paths.has(key) && paths.get(key) !== prefix) throw new Error(`Conflicting skill package path: ${prefix}`)
-        paths.set(key, prefix)
       }
     }
   } finally {
