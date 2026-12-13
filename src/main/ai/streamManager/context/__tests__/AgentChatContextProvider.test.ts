@@ -244,7 +244,7 @@ describe('AgentChatContextProvider', () => {
 
     expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'session-1', workspace: { path: '/tmp' } }),
-      { useAgentDefaultModel: false }
+      { useAgentDefaultModel: false, headless: false }
     )
     expect(mocks.broadcast.mock.calls.flatMap(([, effects]) => effects)).toContainEqual({
       endpoint: '/agent-sessions/:sessionId/messages',
@@ -505,7 +505,8 @@ describe('AgentChatContextProvider', () => {
     expect(prepared.models[0].modelId).toBe('anthropic::claude-opus')
     expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(expect.objectContaining({ modelId: 'anthropic::claude-opus' }))
     expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
-      useAgentDefaultModel: false
+      useAgentDefaultModel: false,
+      headless: false
     })
   })
 
@@ -636,7 +637,8 @@ describe('AgentChatContextProvider', () => {
 
     expect(validated).toMatchObject({ uniqueModelId: expected, headless: true, autoApproveHeadlessTools: true })
     expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
-      useAgentDefaultModel: false
+      useAgentDefaultModel: false,
+      headless: true
     })
   })
 
@@ -655,7 +657,8 @@ describe('AgentChatContextProvider', () => {
       expect.objectContaining({ modelId: 'anthropic::claude-sonnet' })
     )
     expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
-      useAgentDefaultModel: true
+      useAgentDefaultModel: true,
+      headless: true
     })
   })
 

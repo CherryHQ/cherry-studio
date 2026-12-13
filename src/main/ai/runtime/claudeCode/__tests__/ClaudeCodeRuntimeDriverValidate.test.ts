@@ -75,6 +75,33 @@ describe('ClaudeCodeRuntimeDriver.validateSession fail-fast (#21898)', () => {
     expect(workspace).toHaveBeenCalledTimes(1)
   })
 
+  it('headless delivery with session model joins the in-flight download instead of failing', async () => {
+    // Accepted cross-session deliveries resume with headless: true but
+    // useAgentDefaultModel: false (durable deliveries retain the target session's
+    // model). Provisioning must still be awaited — otherwise the accepted
+    // delivery permanently fails even if installation later succeeds.
+    const requireExecutable = vi.fn(() => '/runtime/claude')
+    const ensureExecutable = vi.fn(async () => '/runtime/claude')
+    const refreshStatus = vi.fn()
+    mockBinaryService({ requireExecutable, ensureExecutable, ensure: vi.fn(), refreshStatus })
+    const { prepareClaudeCodeWorkspaceDirectory } = await import('../settingsBuilder')
+    const workspace = vi.mocked(prepareClaudeCodeWorkspaceDirectory)
+    workspace.mockResolvedValue(undefined)
+
+    const driver = new ClaudeCodeRuntimeDriver()
+    await expect(
+      driver.validateSession({ id: 'session-1', workspace: { path: '/work' } } as never, {
+        headless: true,
+        useAgentDefaultModel: false
+      })
+    ).resolves.toBeUndefined()
+
+    expect(ensureExecutable).toHaveBeenCalledTimes(1)
+    expect(requireExecutable).not.toHaveBeenCalled()
+    expect(refreshStatus).not.toHaveBeenCalled()
+    expect(workspace).toHaveBeenCalledTimes(1)
+  })
+
   it('maps a recorded cold-spawn failure to the structured exit error with recovery copy', async () => {
     const { createClaudeCodeProcessDiagnostics, recordClaudeCodeSpawnError, createClaudeCodeProcessExitError } =
       await import('../processExitDiagnostics')
