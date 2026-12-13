@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { useLongPressToContextMenu } from '@renderer/hooks/useLongPress'
 
-function Host({ enabled = true, delay = 500 }: { enabled?: boolean; delay?: number }) {
+function Host({ enabled = true, delay = 500, onClick }: { enabled?: boolean; delay?: number; onClick?: () => void }) {
   const longPress = useLongPressToContextMenu({ enabled, delay })
   return (
     <div
@@ -13,7 +13,9 @@ function Host({ enabled = true, delay = 500 }: { enabled?: boolean; delay?: numb
       onPointerDown={longPress.onPointerDown}
       onPointerMove={longPress.onPointerMove}
       onPointerUp={longPress.onPointerUp}>
-      <button type="button">Row</button>
+      <button type="button" onClick={onClick}>
+        Row
+      </button>
     </div>
   )
 }
@@ -128,18 +130,67 @@ describe('useLongPressToContextMenu', () => {
     vi.useFakeTimers()
     try {
       const onClick = vi.fn()
-      render(<Host />)
-      const area = screen.getByTestId('press-area')
-      area.addEventListener('click', onClick)
+      render(<Host onClick={onClick} />)
+      const row = screen.getByRole('button', { name: 'Row' })
 
-      pointer(screen.getByText('Row'), 'pointerdown')
+      pointer(row, 'pointerdown')
       void act(() => vi.advanceTimersByTime(500))
-      fireEvent.click(screen.getByText('Row'))
+      pointer(row, 'pointerup')
+      fireEvent.click(row, { detail: 1 })
 
       expect(onClick).not.toHaveBeenCalled()
 
-      // The next ordinary tap clicks through normally.
-      fireEvent.click(screen.getByText('Row'))
+      pointer(row, 'pointerdown', { pointerType: 'mouse' })
+      pointer(row, 'pointerup', { pointerType: 'mouse' })
+      fireEvent.click(row, { detail: 1 })
+      expect(onClick).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('allows the first mouse click when a long-press has no release click', () => {
+    vi.useFakeTimers()
+    try {
+      const onClick = vi.fn()
+      const onContextMenu = vi.fn()
+      render(<Host onClick={onClick} />)
+      const row = screen.getByRole('button', { name: 'Row' })
+      row.addEventListener('contextmenu', onContextMenu)
+
+      pointer(row, 'pointerdown', { clientX: 10 })
+      void act(() => vi.advanceTimersByTime(500))
+      expect(onContextMenu).toHaveBeenCalledOnce()
+
+      pointer(row, 'pointermove', { clientX: 36 })
+      pointer(row, 'pointerup', { clientX: 36 })
+
+      pointer(row, 'pointerdown', { pointerType: 'mouse' })
+      pointer(row, 'pointerup', { pointerType: 'mouse' })
+      expect(onClick).not.toHaveBeenCalled()
+
+      fireEvent.click(row, { detail: 1 })
+      expect(onClick).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('allows keyboard activation when a long-press has no release click', () => {
+    vi.useFakeTimers()
+    try {
+      const onClick = vi.fn()
+      const onContextMenu = vi.fn()
+      render(<Host onClick={onClick} />)
+      const row = screen.getByRole('button', { name: 'Row' })
+      row.addEventListener('contextmenu', onContextMenu)
+
+      pointer(row, 'pointerdown')
+      void act(() => vi.advanceTimersByTime(500))
+      expect(onContextMenu).toHaveBeenCalledOnce()
+      pointer(row, 'pointerup')
+
+      act(() => row.click())
       expect(onClick).toHaveBeenCalledOnce()
     } finally {
       vi.useRealTimers()

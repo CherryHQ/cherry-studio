@@ -78,12 +78,13 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
   const onPointerDown = useCallback(
     (event: ReactPointerEvent) => {
       if (!enabled) return
-      // Touch-only: mouse keeps right-click, pen keeps barrel button, and drag
-      // reorder relies on uninterrupted pointer streams.
-      if (event.pointerType !== 'touch') return
       if (event.isPrimary === false) return
 
       firedRef.current = false
+      // Touch-only: mouse keeps right-click, pen keeps barrel button, and drag
+      // reorder relies on uninterrupted pointer streams.
+      if (event.pointerType !== 'touch') return
+
       startRef.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId }
       // Dispatch on the deepest target so command-origin scope resolution sees
       // the same element a real right-click would carry.
@@ -177,7 +178,7 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
   )
 
   const onClickCapture = useCallback((event: ReactMouseEvent) => {
-    if (!firedRef.current) return
+    if (event.detail === 0 || !firedRef.current) return
     firedRef.current = false
     event.stopPropagation()
     event.preventDefault()
