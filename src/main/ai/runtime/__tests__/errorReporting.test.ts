@@ -9,7 +9,6 @@ import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { ClaudeCodeResultError } from '../claudeCode/ClaudeRuntimeState'
 import { classifyClaudeFailure } from '../claudeCode/failureFacts'
-import { classifyPiFailure } from '../pi/failureFacts'
 
 describe('runtime reporting decisions', () => {
   it.each(['error_max_turns', 'error_max_budget_usd', 'error_max_structured_output_retries'] as const)(
@@ -48,32 +47,17 @@ describe('runtime reporting decisions', () => {
     expect(shouldReportFailure(classifyClaudeFailure(crash, { cancelled: true }))).toBe(false)
   })
 
-  it('does not confuse Pi output limits, provider failures and program defects', () => {
-    expect(shouldReportFailure(classifyPiFailure(new Error('Truncated'), { stopReason: 'length' }))).toBe(false)
-    expect(shouldReportFailure(classifyPiFailure(new Error('insufficient balance'), { returnedFailure: true }))).toBe(
-      false
-    )
-    expect(classifyPiFailure(new TypeError('Cannot read network state')).kind).toBe('defect')
-    expect(classifyPiFailure(new TypeError('Bad stream'), { stopReason: 'length' }).kind).toBe('defect')
-    expect(shouldReportFailure(classifyPiFailure(new Error('Cannot read network state')))).toBe(true)
-  })
-
-  it('retains a recovered SDK fault but excludes expected compaction cancellation', () => {
-    expect(shouldReportFailure(classifyPiFailure(new TypeError('Bad history'), { recovered: true }))).toBe(true)
-    expect(shouldReportFailure(classifyPiFailure({ message: 'Compaction aborted' }, { cancelled: true }))).toBe(false)
-  })
-
   it('preserves ownership across repeated logging and IPC without exposing provider payloads', () => {
     mockMainLoggerService.error.mockClear()
     const error = Object.assign(new Error('private conversation content'), {
       responseBody: 'private conversation content'
     })
-    const facts = classifyPiFailure(error)
-    logAiFailure(mockMainLoggerService, 'Pi failed', error, 'agent.pi.prompt', facts)
+    const facts = classifyClaudeFailure(error)
+    logAiFailure(mockMainLoggerService, 'Claude failed', error, 'agent.claude.prompt', facts)
     const first = mockMainLoggerService.error.mock.calls[0][1]
     expect(getSentryLogContext({ ...first, level: 'error' })).toBeDefined()
     expect(JSON.stringify(first)).not.toContain('private conversation content')
-    logAiFailure(mockMainLoggerService, 'Pi failed again', error, 'agent.pi.prompt', facts)
+    logAiFailure(mockMainLoggerService, 'Claude failed again', error, 'agent.claude.prompt', facts)
     expect(getSentryLogContext({ ...mockMainLoggerService.error.mock.calls[1][1], level: 'error' })).toBeUndefined()
     expect(serializeError(error).reportingHandled).toBe(true)
     const received = IpcError.fromJSON({ code: 'INTERNAL', message: 'Failure', reportingHandled: true })

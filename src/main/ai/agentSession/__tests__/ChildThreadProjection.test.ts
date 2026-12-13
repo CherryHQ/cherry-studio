@@ -13,13 +13,13 @@ import {
 } from '@cherrystudio/agent-runtime'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx, readAgentSessionPath } from '@data/services/agentSessionMessageTree'
-import { preparePiBranch, reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
+import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import type { AgentChildUpdate } from '@shared/ai/agentChildProjection'
 
-import { savedChildView } from '../childArchive'
 import { ChildThreadProjection } from '../ChildThreadProjection'
 import { prepareNativeSubmission } from '../nativeSubmission'
 import type { MessageDecorator } from '../ThreadMessageProjection'
@@ -47,7 +47,7 @@ function fixture(
     .run()
   const root = randomUUID()
   dbh.db.insert(agentSessionTable).values({ id: root, workspaceId, name: 'Root', orderKey: 'a0' }).run()
-  const parent = preparePiBranch(root)
+  const parent = prepareDurableBranch(root)
   const context = contexts.child(parent.id, 'child', 'spawn', 'Child')
   const thread = {
     backendId: runtimeId<'backend'>(parent.durableStoreId ?? parent.id),
@@ -287,7 +287,7 @@ it('persists explicit removals and does not resurrect them after reopening', asy
   await f.projection.flush()
   const retained = f.projection.snapshot().messages[1].id
   const checkpoint = {
-    checkpoint: { runtime: 'pi' as const, runtimeSessionId: 'original', leafId: 'leaf' },
+    checkpoint: { runtime: 'pi-durable' as const, runtimeSessionId: 'original', leafId: 'leaf' },
     excludedMessageIds: []
   }
   application.get('DbService').withWriteTx((tx) => contexts.saveCheckpointTx(tx, f.context.id, retained, checkpoint))
@@ -1131,7 +1131,7 @@ it.each(['same-context', 'other-context', 'other-session'] as const)(
         : target === 'other-context'
           ? application
               .get('DbService')
-              .withWriteTx((tx) => reservePiBranchTx(tx, sessionId, user.id, 'another-branch'))
+              .withWriteTx((tx) => reserveDurableBranchTx(tx, sessionId, user.id, 'another-branch'))
           : f.context
     prepareNativeSubmission(owner.sessionId, user.id, owner.id)
     await f.projection.attach()
@@ -1253,7 +1253,7 @@ it('keeps a child observation newer than its pending context read without writin
   reading.resolve({ status: 'unknown', error: { operation: 'contextUsage', code: 'stale', message: 'Old context' } })
   await attaching
   const key = `agent.session.context_usage.${f.context.sessionId}` as const
-  expect(application.get('CacheService').getShared(key)).toEqual({ result: current })
+  expect(application.get('CacheService').getShared(key)).toEqual({ result: current, sessionId: f.context.sessionId })
   expect(readAgentSessionPath(dbh.db, f.context.sessionId)).toEqual([])
   const revision = f.projection.snapshot().revision
   await f.send({ type: 'context.changed', result: current })

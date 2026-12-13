@@ -2,11 +2,21 @@ import { resolve } from 'node:path'
 
 import Anthropic from '@anthropic-ai/sdk'
 import type { Message, MessageCreateParamsNonStreaming, MessageParam } from '@anthropic-ai/sdk/resources/messages'
+import { InMemoryCredentialStore, normalizeContext } from '@earendil-works/pi-ai'
+import { ModelRuntime } from '@earendil-works/pi-coding-agent'
+import { createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable'
+import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
+import { obj, opt, str } from '@earendil-works/pi-schema'
 import { setupTestDatabase } from '@test-helpers/db'
+import { tempDir } from '@test-helpers/piGateway'
+import { createTestBehavior } from '@test-helpers/piTestSupport'
 import { eq } from 'drizzle-orm'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { type InputState, runtimeId } from '@cherrystudio/agent-runtime'
+import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
@@ -14,14 +24,20 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
+import { providerService } from '@data/services/ProviderService'
 import { AiService } from '@main/ai/AiService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { createPiGatewayModelBinding } from '@main/ai/runtime/piDurable/gatewayModelBinding'
+import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
 import { BaseService } from '@main/core/lifecycle'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import type { ProviderSettings } from '@shared/data/types/provider'
 
+import type { ApiGatewayService } from '../ApiGatewayService'
+import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
 
 const mocks = vi.hoisted(() => ({
@@ -43,6 +59,29 @@ vi.mock('@application', async () => {
     ApiGatewayService: {
       isInternalRequest: () => mocks.internal,
       getAgentSessionId: () => (mocks.internal ? mocks.sessionId : undefined),
+      createAgentObjectTransports: (input: Parameters<ApiGatewayService['createAgentObjectTransports']>[0]) => {
+        const requestHeaders = new Headers()
+        for (const [name, value] of Object.entries(input.headers ?? {})) {
+          if (value !== null) requestHeaders.set(name, value)
+        }
+        return createGatewayObjectTransports({
+          requestHeaders,
+          agentContext: {
+            agentSessionId: mocks.sessionId,
+            replayRouteId: input.replayRouteId,
+            omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
+            reasoningEffort: input.reasoningEffort ?? 'default',
+            serviceTier: input.serviceTier,
+            fastMode: input.fastMode === true,
+            onRetryEvent: input.onRetryEvent,
+            onModelTransportFailure: input.onModelTransportFailure,
+            resolveUsage: () =>
+              mocks.internal
+                ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null }
+                : undefined
+          }
+        })
+      },
       resolveAgentSessionUsage: () =>
         mocks.internal ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null } : undefined
     }
@@ -210,6 +249,169 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       .run()
   }
 
+  const cacheModelId = 'claude-opus-5-5'
+  const bareCache = { type: 'ephemeral' } as const
+  const shortCache = { type: 'ephemeral', ttl: '5m' } as const
+  const longCache = { type: 'ephemeral', ttl: '1h' } as const
+  const cacheSettings = {
+    enabled: true,
+    tokenThreshold: 1024,
+    cacheLastNMessages: 2,
+    cacheSystemMessage: true,
+    ttl: '1h'
+  } as const
+  const toolSchema = { type: 'object', properties: { value: { type: 'string' } } } as const
+
+  function setUpCacheRequest(cacheControl: ProviderSettings['cacheControl']) {
+    addModel(cacheModelId, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    dbh.db
+      .update(userProviderTable)
+      .set({ providerSettings: { cacheControl } })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+    mocks.transport.mockImplementation(async () => anthropicResponse(false))
+  }
+
+  type Breakpoint = { position: string; value: NonNullable<MessageCreateParamsNonStreaming['cache_control']> }
+
+  function expectOutboundBreakpoints(expected: Breakpoint[]) {
+    const captured = mocks.transport.mock.calls.map(([url, init]) => ({
+      url: String(url),
+      method: init?.method,
+      body: JSON.parse(String(init?.body)) as MessageCreateParamsNonStreaming
+    }))
+    expect(captured).toHaveLength(1)
+    expect(captured[0].method).toBe('POST')
+    expect(new URL(captured[0].url).pathname).toBe('/v1/messages')
+    const { body } = captured[0]
+    const actual: Array<{ position: string; value: unknown }> = []
+    function collect(position: string, block: { cache_control?: MessageCreateParamsNonStreaming['cache_control'] }) {
+      if (block.cache_control !== undefined) actual.push({ position, value: block.cache_control })
+    }
+    collect('cache_control', body)
+    body.tools?.forEach((tool, index) => collect(`tools[${index}]`, tool))
+    if (Array.isArray(body.system)) {
+      body.system.forEach((block, index) => collect(`system[${index}]`, block))
+    }
+    body.messages.forEach(({ content }, messageIndex) => {
+      if (Array.isArray(content)) {
+        content.forEach((block, blockIndex) => {
+          if ('cache_control' in block) collect(`messages[${messageIndex}].content[${blockIndex}]`, block)
+        })
+      }
+    })
+    expect(actual).toEqual(expected)
+    return body
+  }
+
+  it('applies configured 1h cache ttl to tools, system and message breakpoints on internal HTTP Anthropic agent requests', async () => {
+    setUpCacheRequest(cacheSettings)
+    await request([{ role: 'user', content: [{ type: 'text', text: 'Say hello', cache_control: bareCache }] }], false, {
+      model: `wire:${cacheModelId}`,
+      tools: [
+        { name: 'lookup', input_schema: toolSchema },
+        { name: 'echo', input_schema: toolSchema, cache_control: bareCache }
+      ],
+      system: [
+        { type: 'text', text: 'You can use tools', cache_control: bareCache },
+        { type: 'text', text: 'Keep the answer short' }
+      ]
+    })
+    const body = expectOutboundBreakpoints([
+      { position: 'tools[1]', value: longCache },
+      { position: 'system[0]', value: longCache },
+      { position: 'messages[0].content[0]', value: longCache }
+    ])
+    expect(body.cache_control).toBeUndefined()
+    expect(body.tools?.[0].cache_control).toBeUndefined()
+    expect(Array.isArray(body.system) && body.system[1].cache_control).toBeUndefined()
+  })
+
+  it('applies configured 1h cache ttl to Pi Durable anthropic-messages breakpoints through object transport', async () => {
+    setUpCacheRequest(cacheSettings)
+    const binding = await createPiGatewayModelBinding(
+      { sessionId: mocks.sessionId },
+      providerService.getByProviderId('wire'),
+      modelService.getByKey('wire', cacheModelId)
+    )
+    const context = normalizeContext({
+      systemPrompt: 'You can use tools',
+      tools: [{ name: 'echo', description: 'Echo a value', parameters: obj({ value: str() }) }],
+      messages: [{ role: 'user', content: 'Say hello', timestamp: 1 }]
+    })
+    const result = await binding.modelRuntime.streamSimple(binding.model, context, { cacheRetention: 'short' }).result()
+    expect(result.stopReason).toBe('stop')
+    const body = expectOutboundBreakpoints([
+      { position: 'tools[0]', value: longCache },
+      { position: 'system[0]', value: longCache },
+      { position: 'messages[0].content[0]', value: longCache }
+    ])
+    expect(body.cache_control).toBeUndefined()
+  })
+
+  const mixedBreakpoints = [shortCache, bareCache, shortCache] as const
+
+  it.each([
+    {
+      case: 'explicit 1h upgrades bare and 5m markers including top-level 4th breakpoint',
+      settings: cacheSettings,
+      topLevel: { incoming: bareCache, expected: longCache },
+      incoming: mixedBreakpoints,
+      expected: [longCache, longCache, longCache]
+    },
+    {
+      case: 'explicit 5m strips ttl from incoming 1h and bare markers',
+      settings: { enabled: true, tokenThreshold: 1024, ttl: '5m' },
+      incoming: [longCache, longCache, bareCache],
+      expected: [bareCache, bareCache, bareCache]
+    },
+    {
+      case: 'disabled (enabled: false) preserves incoming markers even when ttl is 1h',
+      settings: { ...cacheSettings, enabled: false },
+      incoming: mixedBreakpoints,
+      expected: mixedBreakpoints
+    },
+    {
+      case: 'legacy disabled (tokenThreshold: 0) preserves incoming markers even when ttl is 1h',
+      settings: { ...cacheSettings, tokenThreshold: 0 },
+      incoming: mixedBreakpoints,
+      expected: mixedBreakpoints
+    },
+    {
+      case: 'external gateway caller (internal=false) preserves incoming markers even when provider ttl is 1h',
+      settings: cacheSettings,
+      external: true,
+      incoming: mixedBreakpoints,
+      expected: mixedBreakpoints
+    }
+  ] as const)(
+    'enforces cache ttl precedence, top-level 4-breakpoint fidelity, and external isolation on Anthropic messages ($case)',
+    async (scenario) => {
+      setUpCacheRequest(scenario.settings)
+      mocks.internal = !('external' in scenario && scenario.external)
+      const topLevel = 'topLevel' in scenario ? scenario.topLevel : undefined
+      const [toolCache, systemCache, messageCache] = scenario.incoming
+      await request(
+        [{ role: 'user', content: [{ type: 'text', text: 'Say hello', cache_control: messageCache }] }],
+        false,
+        {
+          model: `wire:${cacheModelId}`,
+          cache_control: topLevel?.incoming,
+          tools: [{ name: 'echo', input_schema: toolSchema, cache_control: toolCache }],
+          system: [{ type: 'text', text: 'You can use tools', cache_control: systemCache }]
+        }
+      )
+      const [expectedTool, expectedSystem, expectedMessage] = scenario.expected
+      const body = expectOutboundBreakpoints([
+        ...(topLevel ? [{ position: 'cache_control', value: topLevel.expected }] : []),
+        { position: 'tools[0]', value: expectedTool },
+        { position: 'system[0]', value: expectedSystem },
+        { position: 'messages[0].content[0]', value: expectedMessage }
+      ])
+      expect(body.cache_control).toEqual(topLevel?.expected)
+    }
+  )
+
   it('streams a Chat Write argument to an Anthropic SDK caller while the upstream is paused', async () => {
     addModel('streamed-write', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
     let upstream!: ReadableStreamDefaultController<Uint8Array>
@@ -287,6 +489,69 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     } finally {
       await iterator.return?.()
     }
+  })
+
+  it('streams a non-strict tool with an oversized maxLength through the CherryIN Chat Completions gateway', async () => {
+    const model = 'cherryin-chat-model'
+    addModel(model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        presetProviderId: 'cherryin',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://cherryin.test/v1', adapterFamily: 'cherryin' }
+        }
+      })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+
+    const parameters = { type: 'object', properties: { script: { type: 'string', maxLength: 10_001 } } }
+    const sentParameters: Array<typeof parameters> = []
+    mocks.transport.mockImplementation(async (_url, init) => {
+      const { tools } = JSON.parse(String(init?.body))
+      const schema: typeof parameters = tools[0].function.parameters
+      sentParameters.push(schema)
+      if (schema.properties.script.maxLength > 10_000) {
+        return Response.json(
+          {
+            error: { message: "tools[0].parameters: 'maxLength' must not exceed 10000.", code: 'invalid_request_error' }
+          },
+          { status: 400 }
+        )
+      }
+      const chunk = {
+        id: 'cherryin-result',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model,
+        choices: [{ index: 0, delta: { content: 'Model answer' }, finish_reason: 'stop' }]
+      }
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    })
+    const transport = createGatewayObjectTransports({
+      agentContext: {
+        agentSessionId: mocks.sessionId,
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })['openai-completions']
+    const response = await transport(
+      {
+        model: `wire:${model}`,
+        messages: [{ role: 'user', content: 'Hello' }],
+        tools: [{ type: 'function', function: { name: 'workflow', parameters, strict: false } }],
+        stream: true
+      },
+      {}
+    )
+
+    const events = await Array.fromAsync(response.events)
+    expect(JSON.stringify(events)).toContain('Model answer')
+    expect(sentParameters).toEqual([{ type: 'object', properties: { script: { type: 'string' } } }])
+    expect(parameters.properties.script.maxLength).toBe(10_001)
   })
 
   it('keeps Claude Code runtime reminders after parallel tool results without rewriting the Chat Completions prefix', async () => {
@@ -946,6 +1211,113 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     }
   )
 
+  it('replays historical images as Chat Completions image URLs when the model accepts image input', async () => {
+    dbh.db
+      .update(userProviderTable)
+      .set({
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://openai.test/v1' } },
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+    dbh.db
+      .update(userModelTable)
+      .set({
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      .where(eq(userModelTable.id, 'wire::wire-model'))
+      .run()
+
+    const image = sharp({ create: { width: 32, height: 32, channels: 3, background: '#123456' } })
+    const png = (await image.clone().png().toBuffer()).toString('base64')
+    const jpeg = (await image.jpeg().toBuffer()).toString('base64')
+    const prompt = 'Describe these images'
+    const followUp = 'What color were they?'
+    const firstAnswer = 'Both images are blue'
+    const followUpAnswer = 'They were blue'
+    const history: MessageParam[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpeg } }
+        ]
+      }
+    ]
+
+    const sent: Array<{ url: string; messages: Array<{ role: string; content: string | Array<{ type: string }> }> }> =
+      []
+    mocks.transport.mockImplementation(async (url, init) => {
+      const { messages }: (typeof sent)[number] = JSON.parse(String(init?.body))
+      sent.push({ url: String(url), messages })
+      const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+      if (parts.some(({ type }) => type === 'file')) {
+        return Response.json(
+          { error: { message: 'file content parts are not supported here; send the image as an image_url part' } },
+          { status: 400 }
+        )
+      }
+      return new Response(
+        `data: ${JSON.stringify({
+          id: `openai-image-${sent.length}`,
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: 'wire-model',
+          choices: [
+            { index: 0, delta: { content: sent.length === 1 ? firstAnswer : followUpAnswer }, finish_reason: 'stop' }
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    })
+
+    const options = { thinking: { type: 'disabled' as const }, tools: [] }
+    const first = await request(history, false, options)
+    expect(first.content).toMatchObject([{ type: 'text', text: firstAnswer }])
+    history.push({ role: 'assistant', content: first.content }, { role: 'user', content: followUp })
+    const second = await request(history, false, options)
+    expect(second.content).toMatchObject([{ type: 'text', text: followUpAnswer }])
+    expect(sent).toHaveLength(2)
+    for (const { url, messages } of sent) {
+      expect(url).toBe('https://openai.test/v1/chat/completions')
+      const originalUser = messages.find(({ role }) => role === 'user')
+      expect(originalUser?.content).toEqual([
+        { type: 'text', text: prompt },
+        { type: 'image_url', image_url: { url: `data:image/png;base64,${png}` } },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpeg}` } }
+      ])
+      const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+      expect(parts.map(({ type }) => type)).not.toContain('file')
+    }
+    expect(sent[1].messages.slice(-2)).toMatchObject([
+      { role: 'assistant', content: firstAnswer },
+      { role: 'user', content: followUp }
+    ])
+
+    dbh.db
+      .update(userModelTable)
+      .set({ capabilities: [], inputModalities: [], inputModalitiesExplicit: true })
+      .where(eq(userModelTable.id, 'wire::wire-model'))
+      .run()
+    const nonVision = await request(history, false, options)
+    expect(nonVision.content).toMatchObject([{ type: 'text', text: followUpAnswer }])
+    expect(sent).toHaveLength(3)
+    const { url, messages } = sent[2]
+    expect(url).toBe('https://openai.test/v1/chat/completions')
+    const omitted = { type: 'text', text: '[image attachment omitted: this model does not accept image input]' }
+    expect(messages.find(({ role }) => role === 'user')?.content).toEqual([
+      { type: 'text', text: prompt },
+      omitted,
+      omitted
+    ])
+    const parts = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+    expect(parts.every(({ type }) => type !== 'image_url' && type !== 'file')).toBe(true)
+    expect(messages.at(-1)).toMatchObject({ role: 'user', content: followUp })
+  })
+
   // #25526: Claude Code embeds `x-anthropic-billing-header:` in `system`; non-Anthropic
   // OpenAI-compatible relays reject requests carrying it with HTTP 400 while native
   // Anthropic endpoints must keep it unchanged.
@@ -1406,5 +1778,203 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(upstream[1].url).toContain('openai.test')
     expect(upstream[1].body.model).toBe(origin)
     expect(upstream[1].body.messages?.find((m) => m.role === 'assistant')?.encrypted_content).toBe(encryptedContent)
+  })
+
+  it('recovers through Pi Durable when DeepSeek streams read tool arguments missing a closing brace', async () => {
+    const modelId = 'deepseek-v4.1-flash'
+    addModel(modelId, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const toolCallId = 'call_00_xs1zztwpo8ktcrouvo8saapg'
+    const malformedArgs = '{"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+    const validArgs = `${malformedArgs}}`
+    const upstreamRequests: Array<{
+      messages: Array<{ role: string; content?: unknown; tool_call_id?: string }>
+    }> = []
+
+    const sseResponse = (chunks: Array<{ delta: object; finish_reason: string | null }>) => {
+      const lines = chunks.map(
+        (choice) =>
+          `data: ${JSON.stringify({
+            id: `chatcmpl-${upstreamRequests.length}`,
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: modelId,
+            choices: [{ index: 0, ...choice }]
+          })}\n\n`
+      )
+      return new Response(`${lines.join('')}data: [DONE]\n\n`, {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    }
+
+    mocks.transport.mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ role: string; content?: unknown; tool_call_id?: string }>
+      }
+      upstreamRequests.push(body)
+      if (upstreamRequests.length === 1) {
+        return sseResponse([
+          {
+            delta: {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: toolCallId,
+                  type: 'function',
+                  function: { name: 'read', arguments: '{"path": "/tmp/az_ax2.png",' }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  function: { arguments: ' "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"' }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ])
+      }
+      if (upstreamRequests.length === 2) {
+        return sseResponse([
+          {
+            delta: {
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'call_fixed',
+                  type: 'function',
+                  function: { name: 'read', arguments: validArgs }
+                }
+              ]
+            },
+            finish_reason: null
+          },
+          { delta: {}, finish_reason: 'tool_calls' }
+        ])
+      }
+      return sseResponse([{ delta: { role: 'assistant', content: '已确认开关状态' }, finish_reason: 'stop' }])
+    })
+
+    const executed: unknown[] = []
+    const readTool = defineTool({
+      name: 'read',
+      description: 'Read a file',
+      parameters: obj({ path: str(), intent: opt(str()) }),
+      async execute(args) {
+        executed.push(args)
+        return { output: [{ type: 'text', text: 'image loaded' }] }
+      }
+    })
+
+    const objectTransports = createGatewayObjectTransports({
+      agentContext: {
+        agentSessionId: mocks.sessionId,
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })
+    const nativeStream = await loadPiApiStreamSimple('openai-completions')
+    const modelRuntime = await ModelRuntime.create({
+      credentials: new InMemoryCredentialStore(),
+      modelsPath: null,
+      refreshOnCreate: false
+    })
+    modelRuntime.registerProvider('wire', {
+      api: 'openai-completions',
+      apiKey: 'cherry-object-transport',
+      baseUrl: 'http://cherry-runtime.invalid',
+      models: [
+        {
+          id: `wire:${modelId}`,
+          name: modelId,
+          api: 'openai-completions',
+          baseUrl: 'http://cherry-runtime.invalid',
+          reasoning: true,
+          input: ['text'],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 32_000,
+          maxTokens: 4_096
+        }
+      ],
+      streamSimple: (model, context, options) =>
+        nativeStream(model, context, {
+          ...options,
+          maxRetries: 0,
+          objectTransports
+        })
+    })
+    const registeredModel = modelRuntime.getModel('wire', `wire:${modelId}`)!
+    const registry = createRegistry()
+    registry.install(defineExtension({ name: 'test-tools', tools: [readTool] }))
+    const created = await createPiDurableRuntime({
+      backendId: runtimeId('gateway-prod-fixture'),
+      openStorage: async () => new MemoryStorage(),
+      harness: {
+        models: modelRuntime,
+        registry,
+        settings: { retry: { enabled: false } },
+        onReport: () => {}
+      },
+      behavior: createTestBehavior(registeredModel)
+    })
+    if (created.status !== 'confirmed') throw new Error(created.error.message)
+    const runtime = created.value
+    try {
+      const opened = await runtime.create({
+        ownership: { kind: 'ownerless' },
+        agent: {
+          model: { provider: registeredModel.provider, modelId: registeredModel.id },
+          instructions: 'You are Cherry.',
+          cwd: tempDir('prod-read-recovery')
+        }
+      })
+      if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+      const handle = opened.value
+      const inputs = new Map<string, InputState>()
+      const observed = await handle.observe((event) => {
+        if (event.type === 'snapshot') {
+          for (const input of event.inputs) if (input.inputId) inputs.set(input.inputId, input)
+        } else if (event.type === 'input.changed' && event.input.inputId) inputs.set(event.input.inputId, event.input)
+      })
+      if (observed.status !== 'confirmed') throw new Error(observed.error.message)
+
+      const inputId = runtimeId<'input'>('check-accessibility')
+      const submitted = await handle.input.submit!({ inputId, text: '检查辅助功能开关状态' })
+      if (submitted.status !== 'acknowledged') throw new Error(submitted.error.message)
+      await runtime.settled()
+      await observed.value.drain()
+
+      const inputState = inputs.get(inputId)
+      const archived = await handle.archive()
+      if (archived.status !== 'confirmed') throw new Error(archived.error.message)
+
+      expect(executed).toEqual([{ path: '/tmp/az_ax2.png', intent: '确认辅助功能列表中 Cherry Studio 的开关状态' }])
+      expect(upstreamRequests).toHaveLength(3)
+      const toolErrorMsg = upstreamRequests[1].messages.find((m) => m.role === 'tool' && m.tool_call_id === toolCallId)
+      expect(toolErrorMsg).toBeDefined()
+      const errorContent =
+        typeof toolErrorMsg?.content === 'string' ? toolErrorMsg.content : JSON.stringify(toolErrorMsg?.content)
+      expect(errorContent).toContain('Invalid arguments for tool "read"')
+      expect(errorContent).toContain("Expected ',' or '}' after property value in JSON at position 69")
+      expect(errorContent).toContain(malformedArgs)
+      expect(inputState?.outcome).toBe('completed')
+      expect(archived.value.messages.flatMap((message) => message.parts)).toContainEqual(
+        expect.objectContaining({ type: 'dynamic-tool', toolCallId, state: 'output-error' })
+      )
+      expect(archived.value.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
+        { type: 'text', text: '已确认开关状态' }
+      ])
+    } finally {
+      await runtime.shutdown()
+    }
   })
 })

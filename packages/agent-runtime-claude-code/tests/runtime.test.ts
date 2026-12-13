@@ -14,11 +14,14 @@ import { confirmed, fixture, inputId, observe, spawnChild, textOf } from './nati
 it('claims one prewarmed native process for commands, input and confirmed shutdown', async () => {
   const test = await fixture({ settingSources: ['project'] })
   const skill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-review')
+  const customCommand = path.join(test.options.cwd, '.claude', 'commands')
   await mkdir(skill, { recursive: true })
+  await mkdir(customCommand, { recursive: true })
   await writeFile(
     path.join(skill, 'SKILL.md'),
     '---\nname: fixture-review\ndescription: Review the fixture\n---\nReview the example changes.\n'
   )
+  await writeFile(path.join(customCommand, 'fixture-command.md'), 'Run the custom fixture command.\n')
   const sessionId = randomUUID()
   const warm = await startup({
     options: {
@@ -39,7 +42,20 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     const commands = confirmed(await root.claude.supportedCommands())
     expect(commands.find((command) => command.name === 'compact')).toMatchObject({ builtin: true })
     expect(commands.find((command) => command.name === 'compact')?.skill).toBeUndefined()
+    expect(commands.find((command) => command.name === 'compact')?.submitAsMessage).toBeUndefined()
     expect(commands.find((command) => command.name === 'fixture-review')).toMatchObject({ skill: true })
+    expect(commands.find((command) => command.name === 'fixture-command')).toMatchObject({ skill: true })
+    for (const builtinControl of ['clear', 'compact', 'context', 'usage']) {
+      const entry = commands.find((command) => command.name === builtinControl)
+      if (entry) {
+        expect(entry).toMatchObject({ builtin: true })
+        expect(entry.submitAsMessage).toBeUndefined()
+      }
+    }
+    for (const builtinPrompt of ['init', 'pr-comments', 'review', 'security-review', 'team-onboarding']) {
+      const entry = commands.find((command) => command.name === builtinPrompt)
+      if (entry) expect(entry).toMatchObject({ builtin: true, submitAsMessage: true })
+    }
     const lateSkill = path.join(test.options.cwd, '.claude', 'skills', 'fixture-late')
     await mkdir(lateSkill)
     await writeFile(
@@ -61,6 +77,25 @@ it('claims one prewarmed native process for commands, input and confirmed shutdo
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
   } finally {
     warm.close()
+    await test.close()
+  }
+}, 30000)
+
+it('reports the settings the running CLI loaded, including a policy tier only its config directory holds', async () => {
+  const test = await fixture()
+  try {
+    const managed = { sandbox: { allowUnsandboxedCommands: false } }
+    await writeFile(path.join(test.configDir, 'remote-settings.json'), JSON.stringify(managed))
+    // The CLI reads its remote policy cache only for the first-party API; this test sends no model request.
+    const env = { ...test.options.env }
+    delete env.ANTHROPIC_BASE_URL
+    const root = confirmed(await test.runtime().create({ ...test.options, env }))
+    confirmed(root.claude.start())
+
+    const loaded = confirmed(await root.claude.settings())
+
+    expect(loaded.sources).toContainEqual({ source: 'policySettings', settings: managed })
+  } finally {
     await test.close()
   }
 }, 30000)

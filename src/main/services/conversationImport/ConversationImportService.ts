@@ -9,12 +9,9 @@ import { v7 as uuidv7 } from 'uuid'
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentService } from '@data/services/AgentService'
-import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { queueImportedHistoryTx } from '@data/services/importedSessionHistory'
-import { ensureImportedSessionHistory } from '@main/ai/runtime/pi/importedSessionHistory'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { HistorySource } from '@shared/data/types/conversationImport'
 import type {
@@ -314,7 +311,6 @@ export class ConversationImportService extends BaseService {
             if (existing) {
               return { sessionId: existing.id, agentId: existing.agentId, existing: true }
             }
-            const nativeSessionId = agent.type === 'pi' ? randomUUID() : null
             const sessionId = randomUUID()
             const workspace = item.directory
               ? {
@@ -342,14 +338,6 @@ export class ConversationImportService extends BaseService {
               },
               end
             )
-            const importedContext = nativeSessionId
-              ? agentSessionContextService.reserveBranchTx(tx, {
-                  sessionId,
-                  runtimeKind: 'pi',
-                  nativeThreadId: nativeSessionId,
-                  status: 'active'
-                })
-              : undefined
             agentSessionMessageService.importMessagesTx(
               tx,
               sessionId,
@@ -359,15 +347,14 @@ export class ConversationImportService extends BaseService {
                 data: message.data,
                 status: message.status,
                 modelId: null,
-                contextId: importedContext?.id ?? null,
+                contextId: null,
                 messageSnapshot: message.messageSnapshot,
                 provenance: message.provenance,
                 createdAt: message.timestamp,
                 updatedAt: message.timestamp
               }))
             )
-            if (nativeSessionId) queueImportedHistoryTx(tx, sessionId, nativeSessionId, session.messages.length)
-            return { sessionId, agentId: agent.id, existing: false, nativeSessionId }
+            return { sessionId, agentId: agent.id, existing: false }
           })
           if (result.existing) {
             outcomes.push({ ref, status: 'existing', sessionId: result.sessionId, agentId: result.agentId })
@@ -381,11 +368,6 @@ export class ConversationImportService extends BaseService {
             sessionId: result.sessionId,
             agentId: result.agentId,
             initialization: 'ready'
-          }
-          try {
-            if (result.nativeSessionId) await ensureImportedSessionHistory(result.sessionId)
-          } catch {
-            outcome.initialization = 'failed'
           }
           outcomes.push(outcome)
         } catch (error) {

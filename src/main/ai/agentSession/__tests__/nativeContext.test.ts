@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
@@ -13,8 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import { createModels, fauxAssistantMessage, fauxProvider, InMemoryCredentialStore } from '@earendil-works/pi-ai'
-import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent'
+import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai'
 import { createRegistry, type ConversationId } from '@earendil-works/pi-durable'
 import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite'
 import { NodeSqliteDatabase, openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
@@ -24,20 +22,12 @@ import { v7 as uuid } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import {
-  runtimeId,
-  type OperationResult,
-  type Thread,
-  type ThreadHandle,
-  type InputState
-} from '@cherrystudio/agent-runtime'
-import { createPiRuntime, type PiSessionOptions, type PiRuntime } from '@cherrystudio/agent-runtime-pi'
+import { runtimeId, type OperationResult, type ThreadHandle, type InputState } from '@cherrystudio/agent-runtime'
 import {
   createPiDurableRuntime,
   type PiDurableRuntime,
   type PiDurableRuntimeOptions
 } from '@cherrystudio/agent-runtime-pi-durable'
-import { agentTable } from '@data/db/schemas/agent'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
@@ -45,10 +35,10 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { allocateDurableBackendTx, prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { serializeError } from '@main/ai/utils/serializeError'
 
-import { createTestBehavior } from '../../../../../packages/agent-runtime-pi/tests/sessionSupport'
 import {
   reconcileDurableBackend,
   createDurableBackend as initializeDurableBackend,
@@ -56,22 +46,10 @@ import {
   prepareDurableRoot
 } from '../durableNativeContext'
 import { applyNativeSubmissionResult, lookupNativeInput, prepareNativeSubmission } from '../nativeSubmission'
-import { contextRuntimeBackendKey } from '../threadOwnership'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
   return result.value
-}
-
-function loadPiSession(backendId: string, nativeId: string, cwd?: string): SessionManager {
-  if (backendId !== 'pi') throw new Error('Backend is not Pi')
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(nativeId)) throw new Error('Invalid Pi session identity')
-  const directory = application.getPath('feature.agents.pi.sessions')
-  const files = readdirSync(directory).filter((file) => file.endsWith(`_${nativeId}.jsonl`))
-  if (files.length !== 1) throw new Error('Pi session is missing or ambiguous')
-  const file = application.getPath('feature.agents.pi.sessions', files[0])
-  if (!lstatSync(file).isFile()) throw new Error('Pi session must be a regular file')
-  return SessionManager.openExisting(file, nativeId, cwd)
 }
 
 async function createDurableBackend() {
@@ -85,55 +63,6 @@ async function openDurableBackend(backendId: string, harness: PiDurableRuntimeOp
     backendId: runtimeId(backendId),
     openStorage: async () => storage,
     harness
-  })
-}
-
-function allocatePiBackend() {
-  return { id: 'pi' }
-}
-
-function openPiBackend(backendId: string, loadOptions: (thread: Thread) => Promise<PiSessionOptions>) {
-  if (backendId !== 'pi') throw new Error('Backend is not Pi')
-  return createPiRuntime({
-    backendId: runtimeId(backendId),
-    load: async (thread) => {
-      const sessionManager = loadPiSession(backendId, thread.id)
-      return { ...(await loadOptions(thread)), sessionManager }
-    }
-  })
-}
-
-async function createPiContext(sessionId: string, backendId: string, runtime: PiRuntime, options: PiSessionOptions) {
-  if (backendId !== 'pi') throw new Error('Backend is not Pi')
-  const intent = preparePiBranch(sessionId)
-  const sessionManager = SessionManager.create(options.cwd, application.getPath('feature.agents.pi.sessions'), {
-    id: intent.nativeThreadId!
-  })
-  const result = await runtime.create({ ...options, sessionManager })
-  if (
-    result.status === 'confirmed' &&
-    (result.value.thread.backendId !== backendId || result.value.thread.id !== intent.nativeThreadId)
-  )
-    throw new Error('Created Pi identity does not match the intent')
-  return { context: intent, result }
-}
-
-function confirmPiContext(contextId: string) {
-  const context = contexts.context(contextId)
-  if (!context.nativeThreadId) throw new Error('Pi context has no native identity')
-  loadPiSession(contextRuntimeBackendKey(context), context.nativeThreadId)
-  return contexts.activateContext(context.id, context.nativeThreadId, { supersedeSession: false }).activated
-}
-
-async function openNativeContext(
-  contextId: string,
-  runtime: PiRuntime | PiDurableRuntime
-): Promise<OperationResult<ThreadHandle>> {
-  const context = contexts.context(contextId)
-  if (context.status !== 'active' || !context.nativeThreadId) throw new Error('Native context is unbound')
-  return runtime.open({
-    backendId: runtimeId(contextRuntimeBackendKey(context)),
-    id: runtimeId(context.nativeThreadId)
   })
 }
 
@@ -188,26 +117,6 @@ describe('native context storage and reconciliation', () => {
     applyNativeSubmissionResult(sessionId, contextId, result)
     return result
   }
-  async function pi() {
-    const backend = allocatePiBackend()
-    const faux = fauxProvider({ tokensPerSecond: 10000 })
-    const modelRuntime = await ModelRuntime.create({
-      credentials: new InMemoryCredentialStore(),
-      modelsPath: null,
-      refreshOnCreate: false
-    })
-    modelRuntime.registerNativeProvider(faux.provider)
-    const options = {
-      cwd: directory,
-      agentDir: directory,
-      modelRuntime,
-      model: modelRuntime.getModel('faux', 'faux-1')!,
-      behavior: createTestBehavior({ provider: 'faux', id: 'faux-1' })
-    }
-    const runtime = confirmed(await openPiBackend(backend.id, async () => options))
-    cleanup.push(() => runtime.shutdown())
-    return { backend, runtime, options, faux }
-  }
   async function durable() {
     const intent = prepareDurableBranch(sessionId)
     const root = await prepareDurableRoot(intent.id)
@@ -241,8 +150,10 @@ describe('native context storage and reconciliation', () => {
     expect(backend.state).toBe('creating')
     expect(existsSync(application.getPath('feature.agents.durable.stores', backend.fileName))).toBe(false)
     expect(prepareDurableBranch(sessionId).id).toBe(intent.id)
-    expect(() => preparePiBranch(sessionId)).toThrow('another runtime')
-    expect(sessionContexts().map((context) => context.id)).toEqual([intent.id])
+    const claude = prepareClaudeBranch(sessionId, directory)
+    expect(claude.id).not.toBe(intent.id)
+    expect(claude.runtimeKind).toBe('claude-code')
+    expect(sessionContexts().map((context) => context.id)).toEqual([intent.id, claude.id])
     expect(
       dbh.db
         .select()
@@ -290,18 +201,45 @@ describe('native context storage and reconciliation', () => {
     }
   )
 
+  it('reports the store path when opening a missing work session database', async () => {
+    const intent = prepareDurableBranch(sessionId)
+    const prepared = await prepareDurableRoot(intent.id)
+    if ('status' in prepared) throw new Error(prepared.reason)
+    await prepared.storage.close(BACKGROUND_CONTEXT)
+
+    const backend = contexts.durableStore(intent.durableStoreId!)
+    const path = application.getPath('feature.agents.durable.stores', backend.fileName)
+    rmSync(path)
+
+    const failure = await openDurableStorage(backend).catch((error: unknown) => error)
+    expect(serializeError(failure)).toMatchObject({
+      message: expect.stringContaining(
+        `Could not open the work session database at "${path}": unable to open database file`
+      ),
+      cause: expect.stringContaining('unable to open database file'),
+      i18nKey: 'durable_storage_failed'
+    })
+    expect(existsSync(path)).toBe(false)
+  })
+
   it.each(['schema', 'identity'] as const)(
     'retries a Durable %s initialization failure on the same branch',
     async (stage) => {
       const intent = prepareDurableBranch(sessionId)
       const backend = contexts.durableStore(intent.durableStoreId!)
+      const path = application.getPath('feature.agents.durable.stores', backend.fileName)
       const failure = new Error('native initialization failed')
       const fault =
         stage === 'schema'
           ? vi.spyOn(NodeSqliteDatabase.prototype, 'exec').mockRejectedValueOnce(failure)
           : vi.spyOn(SqliteStorage.prototype, 'commit').mockRejectedValueOnce(failure)
 
-      await expect(prepareDurableRoot(intent.id)).rejects.toThrow(failure)
+      const caught = await prepareDurableRoot(intent.id).catch((error: unknown) => error)
+      expect(serializeError(caught)).toMatchObject({
+        message: `Could not initialize the work session database at "${path}": native initialization failed`,
+        cause: expect.stringContaining('native initialization failed'),
+        i18nKey: 'durable_storage_failed'
+      })
       fault.mockRestore()
       expect(contexts.durableStore(backend.id).state).toBe('creating')
       expect(prepareDurableBranch(sessionId).id).toBe(intent.id)
@@ -320,7 +258,7 @@ describe('native context storage and reconciliation', () => {
   )
 
   it.each(['empty', 'unmarked', 'foreign'] as const)(
-    'does not replace a %s store during Durable creation retry',
+    'preserves unusable %s residue and marks the creating branch unavailable for rebuild',
     async (kind) => {
       const intent = prepareDurableBranch(sessionId)
       const backend = contexts.durableStore(intent.durableStoreId!)
@@ -335,119 +273,30 @@ describe('native context storage and reconciliation', () => {
         copyFileSync(application.getPath('feature.agents.durable.stores', other.fileName), path)
       }
       const before = readFileSync(path)
-      await expect(prepareDurableRoot(intent.id)).rejects.toThrow()
+      await expect(prepareDurableRoot(intent.id)).resolves.toMatchObject({
+        status: 'native-context-unavailable',
+        reason: 'Durable store path has unusable residue'
+      })
       expect(readFileSync(path)).toEqual(before)
       expect(contexts.durableStore(backend.id).state).toBe('creating')
-      expect(contexts.context(intent.id).status).toBe('pending')
+
+      const replacement = prepareDurableBranch(sessionId, undefined, intent.id)
+      const root = await prepareDurableRoot(replacement.id)
+      if ('status' in root) throw new Error(root.reason)
+      try {
+        expect(contexts.durableStore(replacement.durableStoreId!).state).toBe('bound')
+        expect((await root.storage.scanConversations({}, 10, undefined, BACKGROUND_CONTEXT)).items).toEqual([])
+      } finally {
+        await root.storage.close(BACKGROUND_CONTEXT)
+      }
+      const reopened = await openDurableStorage(contexts.durableStore(replacement.durableStoreId!))
+      await reopened.close(BACKGROUND_CONTEXT)
     }
   )
 
-  it('keeps an unflushed Pi context unresolved, then strictly restores its original native history', async () => {
-    const { backend, runtime, options, faux } = await pi()
-    const created = await createPiContext(sessionId, backend.id, runtime, options)
-    const handle = confirmed(created.result)
-    expect(() => confirmPiContext(created.context.id)).toThrow('missing')
-    const observer = await observeInputs(handle)
-    cleanup.push(() => observer.stop())
-    const inputId = message()
-    faux.setResponses([fauxAssistantMessage('saved answer')])
-    expect((await submitInput(handle, inputId, created.context.id)).status).toBe('acknowledged')
-    await expect.poll(() => observer.inputs.get(inputId)?.outcome).toBe('completed')
-    confirmPiContext(created.context.id)
-    await observer.stop()
-    await runtime.shutdown()
-    const reopened = confirmed(await openPiBackend(backend.id, async () => options))
-    cleanup.push(() => reopened.shutdown())
-    const restored = confirmed(await openNativeContext(created.context.id, reopened))
-    const text: string[] = []
-    confirmed(
-      await restored.observe((event) => {
-        if (event.type === 'snapshot')
-          for (const message of event.messages) {
-            text.push(...message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])))
-          }
-      })
-    )
-    expect(text.join('\n')).toContain('saved answer')
-  })
-
-  it('refuses missing, empty, mismatched and ambiguous Pi files without initializing them', async () => {
-    const { backend, options } = await pi()
-    const manager = SessionManager.create(directory, application.getPath('feature.agents.pi.sessions'))
-    const file = manager.getSessionFile()!
-    expect(() => loadPiSession(backend.id, manager.getSessionId())).toThrow()
-    expect(existsSync(file)).toBe(false)
-    writeFileSync(file, '')
-    expect(() => loadPiSession(backend.id, manager.getSessionId())).toThrow()
-    expect(readFileSync(file, 'utf8')).toBe('')
-    rmSync(file)
-    manager.appendMessage(fauxAssistantMessage('native history'))
-    const source = readFileSync(file, 'utf8')
-    writeFileSync(file, source.replace(manager.getSessionId(), 'another-id'))
-    const wrong = readFileSync(file, 'utf8')
-    expect(() => loadPiSession(backend.id, manager.getSessionId(), options.cwd)).toThrow('identity')
-    expect(readFileSync(file, 'utf8')).toBe(wrong)
-    writeFileSync(file, source)
-    copyFileSync(file, application.getPath('feature.agents.pi.sessions', `duplicate_${manager.getSessionId()}.jsonl`))
-    expect(() => loadPiSession(backend.id, manager.getSessionId())).toThrow('ambiguous')
-  })
-
-  it('confirms pending identities separately and retries missing files after creation is complete', () => {
-    const agentId = uuid()
-    dbh.db.insert(agentTable).values({ id: agentId, type: 'pi', name: 'Pi', instructions: '', orderKey: 'a0' }).run()
-    dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, sessionId)).run()
-    const manager = SessionManager.create(directory, application.getPath('feature.agents.pi.sessions'))
-    manager.appendMessage(fauxAssistantMessage('old native answer'))
-    const first = message('old visible question')
-    const second = message('pending delivery')
-    const availableCtx = contexts.reserveBranchTx(dbh.db, {
-      sessionId,
-      runtimeKind: 'pi',
-      nativeThreadId: manager.getSessionId(),
-      status: 'pending'
-    })
-    const missingCtx = contexts.reserveBranchTx(dbh.db, {
-      sessionId,
-      runtimeKind: 'pi',
-      nativeThreadId: 'missing-native',
-      status: 'pending'
-    })
-    dbh.db
-      .update(agentSessionMessageTable)
-      .set({ contextId: availableCtx.id })
-      .where(eq(agentSessionMessageTable.id, first))
-      .run()
-    dbh.db
-      .update(agentSessionMessageTable)
-      .set({ contextId: missingCtx.id, deliveryStatus: 'accepted' })
-      .where(eq(agentSessionMessageTable.id, second))
-      .run()
-    const before = dbh.db.select().from(agentSessionMessageTable).all()
-    const files = readdirSync(application.getPath('feature.agents.pi.sessions'))
-    const pending = sessionContexts()
-    expect(pending).toHaveLength(2)
-    expect(pending.every((row) => row.status === 'pending' && row.runtimeKind === 'pi')).toBe(true)
-    const available = pending.find((row) => row.nativeThreadId === manager.getSessionId())!
-    const missing = pending.find((row) => row.nativeThreadId === 'missing-native')!
-    expect(confirmPiContext(available.id).nativeThreadId).toBe(manager.getSessionId())
-    expect(() => confirmPiContext(missing.id)).toThrow('missing')
-    expect(contexts.context(missing.id).status).toBe('pending')
-    expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(before)
-    expect(readdirSync(application.getPath('feature.agents.pi.sessions'))).toEqual(files)
-
-    const recovered = SessionManager.create(directory, application.getPath('feature.agents.pi.sessions'), {
-      id: 'missing-native'
-    })
-    recovered.appendMessage(fauxAssistantMessage('recovered native history'))
-    expect(contexts.context(missing.id).status).toBe('pending')
-    expect(confirmPiContext(missing.id).nativeThreadId).toBe('missing-native')
-    expect(sessionContexts()).toHaveLength(2)
-    expect(dbh.db.select().from(agentSessionMessageTable).all()).toEqual(before)
-  })
-
   it('does not dispatch when the message submission transaction fails', async () => {
-    const { backend, runtime, options, faux } = await pi()
-    const created = await createPiContext(sessionId, backend.id, runtime, options)
+    const { faux, create } = await durable()
+    const created = await create({ ownership: { kind: 'ownerless' } })
     const handle = confirmed(created.result)
     const observer = await observeInputs(handle)
     cleanup.push(() => observer.stop())
@@ -461,8 +310,8 @@ describe('native context storage and reconciliation', () => {
   })
 
   it('leaves an unsupported draft editable without recording or dispatching a native submission', async () => {
-    const { backend, runtime, options, faux } = await pi()
-    const created = await createPiContext(sessionId, backend.id, runtime, options)
+    const { faux, create } = await durable()
+    const created = await create({ ownership: { kind: 'ownerless' } })
     const handle = confirmed(created.result)
     const observer = await observeInputs(handle)
     cleanup.push(() => observer.stop())
@@ -476,8 +325,8 @@ describe('native context storage and reconciliation', () => {
   })
 
   it('leaves a message editable after native admission explicitly rejects it', async () => {
-    const { backend, runtime, options, faux } = await pi()
-    const created = await createPiContext(sessionId, backend.id, runtime, options)
+    const { faux, create } = await durable()
+    const created = await create({ ownership: { kind: 'ownerless' } })
     const handle = confirmed(created.result)
     await handle.release()
     const id = message()
@@ -491,8 +340,8 @@ describe('native context storage and reconciliation', () => {
   })
 
   it('rejects a prepared payload if its retained message changed before submission', async () => {
-    const { backend, runtime, options, faux } = await pi()
-    const created = await createPiContext(sessionId, backend.id, runtime, options)
+    const { faux, create } = await durable()
+    const created = await create({ ownership: { kind: 'ownerless' } })
     const id = message('original')
     const parts = messages.getSessionMessage(sessionId, id).data.parts
     messages.updateSessionMessage(sessionId, id, { data: { parts: [{ type: 'text', text: 'edited' }] } })
@@ -508,34 +357,57 @@ describe('native context storage and reconciliation', () => {
     expect(draft).toEqual({ inputId: id, text: 'wrapped edited' })
   })
 
-  it('recovers a reserved directory without losing its contents or durable turn history', async () => {
+  it('leaves an occupying directory untouched and rebuilds on a fresh branch without losing durable turn history', async () => {
     const intent = prepareDurableBranch(sessionId)
     const reserved = contexts.durableStore(intent.durableStoreId!)
     const target = application.getPath('feature.agents.durable.stores', reserved.fileName)
     mkdirSync(target, { recursive: true })
     writeFileSync(join(target, 'sentinel'), 'preserved data')
-    const { backend, runtime, faux, options, create } = await durable()
-    expect(backend).toMatchObject({ id: reserved.id, fileName: reserved.fileName, state: 'bound' })
-    expect(lstatSync(target).isFile()).toBe(true)
-    const parent = application.getPath('feature.agents.durable.stores')
-    const quarantines = readdirSync(parent).filter((name) => name.startsWith(`.quarantine-${backend.id}-`))
-    expect(quarantines).toHaveLength(1)
-    expect(readFileSync(join(parent, quarantines[0], 'occupant', 'sentinel'), 'utf8')).toBe('preserved data')
+
+    await expect(prepareDurableRoot(intent.id)).resolves.toMatchObject({
+      status: 'native-context-unavailable',
+      reason: 'Durable store path is not a regular file'
+    })
+    expect(lstatSync(target).isDirectory()).toBe(true)
+    expect(readFileSync(join(target, 'sentinel'), 'utf8')).toBe('preserved data')
+
+    const replacement = prepareDurableBranch(sessionId, undefined, intent.id)
+    expect(replacement.id).not.toBe(intent.id)
+    const root = await prepareDurableRoot(replacement.id)
+    if ('status' in root) throw new Error(root.reason)
+    const faux = fauxProvider({ tokensPerSecond: 10000 })
+    const models = createModels()
+    models.setProvider(faux.provider)
+    const options = { models, registry: createRegistry() }
+    const runtime = confirmed(
+      await createPiDurableRuntime({
+        backendId: runtimeId(replacement.durableStoreId!),
+        openStorage: async () => root.storage,
+        harness: options
+      })
+    )
+    cleanup.push(() => runtime.shutdown())
+    const backend = contexts.durableStore(replacement.durableStoreId!)
+    expect(backend.state).toBe('bound')
     const storage = await openDurableStorage(backend)
     await storage.close(BACKGROUND_CONTEXT)
-    const created = await create({
+
+    const createdResult = await runtime.create({
       ownership: { kind: 'ownerless' },
-      agent: { model: { provider: 'faux', modelId: 'faux-1' } }
+      agent: { model: { provider: 'faux', modelId: 'faux-1' } },
+      init: root.init
     })
-    const handle = confirmed(created.result)
+    const handle = confirmed(createdResult)
+    const activated = contexts.activateContext(replacement.id, handle.thread.id, { supersedeSession: false }).activated
     const observer = await observeInputs(handle)
     cleanup.push(() => observer.stop())
     faux.setResponses([fauxAssistantMessage('recovered durable answer')])
     const id = message()
-    expect((await submitInput(handle, id, created.context.id)).status).toBe('acknowledged')
+    expect((await submitInput(handle, id, activated.id)).status).toBe('acknowledged')
     await expect.poll(() => observer.inputs.get(id)?.outcome).toBe('completed')
     await observer.stop()
     await runtime.shutdown()
+
     const reopened = confirmed(await openDurableBackend(backend.id, options))
     cleanup.push(() => reopened.shutdown())
     const restored = confirmed(await reopened.open(handle.thread))
@@ -554,9 +426,9 @@ describe('native context storage and reconciliation', () => {
     expect(inputs.inputs.get(id)?.outcome).toBe('completed')
     faux.setResponses([fauxAssistantMessage('second durable answer')])
     const second = message('second question')
-    expect((await submitInput(restored, second, created.context.id)).status).toBe('acknowledged')
+    expect((await submitInput(restored, second, activated.id)).status).toBe('acknowledged')
     await expect.poll(() => inputs.inputs.get(second)?.outcome).toBe('completed')
-    expect(contexts.durableStore(backend.id).fileName).toEqual(reserved.fileName)
+    expect(readFileSync(join(target, 'sentinel'), 'utf8')).toBe('preserved data')
   })
 
   it('restores Durable inputs by their original message key without scheduling work on reopen', async () => {

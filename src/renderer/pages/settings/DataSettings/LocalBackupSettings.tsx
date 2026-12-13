@@ -1,14 +1,13 @@
 import dayjs from 'dayjs'
-import { FolderOpen, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { FolderOpen, RefreshCw, Save } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Input, RowFlex, Switch, WarnTooltip, HelpTooltip } from '@cherrystudio/ui'
+import { Button, Input, RowFlex, WarnTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { LocalBackupManager } from '@renderer/components/LocalBackupManager'
 import { LocalBackupModal, useLocalBackupModal } from '@renderer/components/LocalBackupModals'
-import Selector from '@renderer/components/Selector'
 import {
   SettingDivider,
   SettingGroup,
@@ -19,22 +18,30 @@ import {
 import { useBackupSyncState } from '@renderer/hooks/useBackupSyncState'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
+import { cn } from '@renderer/utils/style'
 
 import BackupScheduleSettings, { isBackupScheduleActive } from './BackupScheduleSettings'
+import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
+import {
+  dataSettingsFirstGroupClassName,
+  dataSettingsActionsClassName,
+  dataSettingsFieldActionsClassName,
+  dataSettingsInlineInputClassName
+} from './dataSettingsStyles'
 
 const logger = loggerService.withContext('LocalBackupSettings')
 const SYNC_STATUS_COLOR = 'var(--muted-foreground)'
 
 const LocalBackupSettings: React.FC = () => {
   const [, setLocalBackupAutoSync] = usePreference('data.backup.local.auto_sync')
-  const [backupSchedule] = usePreference('data.backup.local.schedule')
   const [localBackupDir, setLocalBackupDir] = usePreference('data.backup.local.dir')
   const [localBackupMaxBackups, setLocalBackupMaxBackups] = usePreference('data.backup.local.max_backups')
   const [localBackupSkipBackupFile, setLocalBackupSkipBackupFile] = usePreference('data.backup.local.skip_backup_file')
   const [localBackupSyncInterval, setLocalBackupSyncInterval] = usePreference('data.backup.local.sync_interval')
+  const [backupSchedule] = usePreference('data.backup.local.schedule')
 
   const [resolvedLocalBackupDir, setResolvedLocalBackupDir] = useState<string | undefined>(undefined)
   const [localBackupDirDraft, setLocalBackupDirDraft] = useState(localBackupDir)
@@ -48,7 +55,7 @@ const LocalBackupSettings: React.FC = () => {
 
   useEffect(() => {
     if (localBackupDir) {
-      void window.api.resolvePath(localBackupDir).then(setResolvedLocalBackupDir)
+      void ipcApi.request('app.path.resolve', localBackupDir).then(setResolvedLocalBackupDir)
     }
   }, [localBackupDir])
 
@@ -76,25 +83,25 @@ const LocalBackupSettings: React.FC = () => {
       return false
     }
 
-    const resolvedDir = await window.api.resolvePath(dir)
+    const resolvedDir = await ipcApi.request('app.path.resolve', dir)
     const info = appInfo ?? (await ipcApi.request('app.get_info'))
 
     // check new local backup dir is not in app data path
     // if is in app data path, show error
-    if (await window.api.isPathInside(resolvedDir, info.appDataPath)) {
+    if (await ipcApi.request('app.path.is_inside', { childPath: resolvedDir, parentPath: info.appDataPath })) {
       toast.error(t('settings.data.local.directory.select_error_app_data_path'))
       return false
     }
 
     // check new local backup dir is not in app install path
     // if is in app install path, show error
-    if (await window.api.isPathInside(resolvedDir, info.installPath)) {
+    if (await ipcApi.request('app.path.is_inside', { childPath: resolvedDir, parentPath: info.installPath })) {
       toast.error(t('settings.data.local.directory.select_error_in_app_install_path'))
       return false
     }
 
     // check new app data path has write permission
-    const hasWritePermission = await window.api.hasWritePermission(resolvedDir)
+    const hasWritePermission = await ipcApi.request('app.path.has_write_permission', resolvedDir)
     if (!hasWritePermission) {
       toast.error(t('settings.data.local.directory.select_error_write_permission'))
       return false
@@ -117,7 +124,7 @@ const LocalBackupSettings: React.FC = () => {
     if (await checkLocalBackupDirValid(value)) {
       await setLocalBackupDir(value)
       setLocalBackupDirDraft(value)
-      setResolvedLocalBackupDir(await window.api.resolvePath(value))
+      setResolvedLocalBackupDir(await ipcApi.request('app.path.resolve', value))
 
       await setLocalBackupAutoSync(true)
       return
@@ -132,9 +139,9 @@ const LocalBackupSettings: React.FC = () => {
 
   const handleBrowseDirectory = async () => {
     try {
-      const newLocalBackupDir = await window.api.select({
-        properties: ['openDirectory', 'createDirectory'],
-        title: t('settings.data.local.directory.select_title')
+      const newLocalBackupDir = await ipcApi.request('file.select_folder', {
+        title: t('settings.data.local.directory.select_title'),
+        canCreateDirectory: true
       })
 
       if (!newLocalBackupDir) {
@@ -191,123 +198,89 @@ const LocalBackupSettings: React.FC = () => {
 
   return (
     <>
-      <SettingsPageHeader title={t('settings.data.local.title')} />
-      <SettingGroup theme={theme}>
+      <SettingsPageHeader className="mb-5" title={t('settings.data.local.title')} />
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
         <SettingRow id="setting-data-local-backup-directory" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.local.directory.label')}</SettingRowTitle>
-          <RowFlex className={`${settingsControlClasses.text} items-center gap-1.25`}>
+          <RowFlex className={dataSettingsFieldActionsClassName}>
             <Input
+              aria-label={t('settings.data.local.directory.label')}
               value={localBackupDirDraft}
               onChange={(e) => setLocalBackupDirDraft(e.target.value)}
               onBlur={(e) => void handleLocalBackupDirChange(e.target.value)}
               placeholder={t('settings.data.local.directory.placeholder')}
-              className="min-w-0 flex-1"
+              className={dataSettingsInlineInputClassName}
             />
-            <Button onClick={handleBrowseDirectory} variant="outline">
+            <Button className="h-8" onClick={handleBrowseDirectory} variant="outline">
               <FolderOpen size={14} />
               {t('common.browse')}
             </Button>
-            <Button onClick={handleClearDirectory} disabled={!localBackupDir} variant="destructive">
-              <Trash2 size={14} />
+            <Button className="h-8" onClick={handleClearDirectory} disabled={!localBackupDir} variant="outline">
               {t('common.clear')}
             </Button>
           </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
-          <SettingRowTitle>{t('settings.general.backup.title')}</SettingRowTitle>
-          <RowFlex className="justify-between gap-1.25">
-            <Button onClick={showBackupModal} disabled={!localBackupDir || backuping} variant="outline">
+          <SettingRowTitle className={cn(!localBackupDir && 'text-foreground-disabled')}>
+            {t('settings.general.backup.title')}
+          </SettingRowTitle>
+          <RowFlex className={dataSettingsActionsClassName}>
+            <Button className="h-8" onClick={showBackupModal} disabled={!localBackupDir || backuping} variant="outline">
               <Save size={14} />
-              {t('settings.data.local.backup.button')}
+              {t('settings.general.backup.button')}
             </Button>
-            <Button onClick={showBackupManager} disabled={!localBackupDir} variant="outline">
+            <Button className="h-8" onClick={showBackupManager} disabled={!localBackupDir} variant="outline">
               <FolderOpen size={14} />
-              {t('settings.data.local.restore.button')}
+              {t('settings.general.restore.button')}
             </Button>
           </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <BackupScheduleSettings scheduleKey="data.backup.local.schedule" disabled={!localBackupDir}>
-          <SettingRow>
-            <SettingRowTitle>{t('settings.data.local.autoSync.label')}</SettingRowTitle>
-            <Selector
-              aria-label={t('settings.data.local.autoSync.label')}
-              size={14}
-              value={localBackupSyncInterval}
-              onChange={onSyncIntervalChange}
-              disabled={!localBackupDir}
-              options={[
-                { label: t('settings.data.local.autoSync.off'), value: 0 },
-                { label: t('settings.data.local.minute_interval', { count: 1 }), value: 1 },
-                { label: t('settings.data.local.minute_interval', { count: 5 }), value: 5 },
-                { label: t('settings.data.local.minute_interval', { count: 15 }), value: 15 },
-                { label: t('settings.data.local.minute_interval', { count: 30 }), value: 30 },
-                { label: t('settings.data.local.hour_interval', { count: 1 }), value: 60 },
-                { label: t('settings.data.local.hour_interval', { count: 2 }), value: 120 },
-                { label: t('settings.data.local.hour_interval', { count: 6 }), value: 360 },
-                { label: t('settings.data.local.hour_interval', { count: 12 }), value: 720 },
-                { label: t('settings.data.local.hour_interval', { count: 24 }), value: 1440 }
-              ]}
-            />
-          </SettingRow>
-        </BackupScheduleSettings>
-        <SettingDivider />
-        <SettingRow>
-          <SettingRowTitle>{t('settings.data.local.maxBackups.label')}</SettingRowTitle>
-          <Selector
-            aria-label={t('settings.data.local.maxBackups.label')}
-            size={14}
-            value={localBackupMaxBackups}
-            onChange={onMaxBackupsChange}
+          <BackupIntervalRow
+            backend="local"
+            value={localBackupSyncInterval}
+            onChange={onSyncIntervalChange}
             disabled={!localBackupDir}
-            options={[
-              { label: t('settings.data.local.maxBackups.unlimited'), value: 0 },
-              { label: '1', value: 1 },
-              { label: '3', value: 3 },
-              { label: '5', value: 5 },
-              { label: '10', value: 10 },
-              { label: '20', value: 20 },
-              { label: '50', value: 50 }
-            ]}
           />
-        </SettingRow>
-        <SettingDivider />
-        <SettingRow>
-          <SettingRowTitle className="flex items-center gap-1.5">
-            {t('settings.data.backup.skip_file_data_title')}{' '}
-            <HelpTooltip content={t('settings.data.backup.skip_file_data_help')} />
-          </SettingRowTitle>
-          <Switch
-            checked={localBackupSkipBackupFile}
-            onCheckedChange={(value) => void setLocalBackupSkipBackupFile(value)}
-          />
-        </SettingRow>
-        {isBackupScheduleActive(backupSchedule, localBackupSync && localBackupSyncInterval > 0) && (
+        </BackupScheduleSettings>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <BackupRetentionRow
+          backend="local"
+          value={localBackupMaxBackups}
+          onChange={onMaxBackupsChange}
+          disabled={!localBackupDir}
+        />
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <CompactBackupRow
+          checked={localBackupSkipBackupFile}
+          onChange={(value) => void setLocalBackupSkipBackupFile(value)}
+        />
+        {localBackupDir && isBackupScheduleActive(backupSchedule, localBackupSync && localBackupSyncInterval > 0) && (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>{t('settings.data.local.syncStatus')}</SettingRowTitle>
               {renderSyncStatus()}
             </SettingRow>
           </>
         )}
-        <>
-          <LocalBackupModal
-            isModalVisible={isModalVisible}
-            handleBackup={handleBackup}
-            handleCancel={handleCancel}
-            backuping={backuping}
-            customFileName={customFileName}
-            setCustomFileName={setCustomFileName}
-          />
-          <LocalBackupManager
-            visible={backupManagerVisible}
-            onClose={closeBackupManager}
-            localBackupDir={resolvedLocalBackupDir}
-          />
-        </>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
+      <LocalBackupModal
+        isModalVisible={isModalVisible}
+        handleBackup={handleBackup}
+        handleCancel={handleCancel}
+        backuping={backuping}
+        customFileName={customFileName}
+        setCustomFileName={setCustomFileName}
+      />
+      <LocalBackupManager
+        visible={backupManagerVisible}
+        onClose={closeBackupManager}
+        localBackupDir={resolvedLocalBackupDir}
+      />
     </>
   )
 }

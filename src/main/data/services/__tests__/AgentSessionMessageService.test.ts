@@ -46,7 +46,8 @@ import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { ClaudeForkCheckpointSchema } from '@main/ai/runtime/claudeCode/forkCheckpoint'
 import { AgentSessionForkError, type RuntimeForkInput } from '@main/ai/runtime/fork/checkpoint'
-import { PiForkCheckpointSchema } from '@main/ai/runtime/pi/forkCheckpoint'
+import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
+import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { DEFER_TOOL_OUTPUT_BYTES } from '@main/utils/messageOutputProjection'
@@ -857,13 +858,13 @@ describe('AgentSessionMessageService', () => {
     const times = [base, base + 200, base + 9, base + 300]
     const importedContext = agentSessionContextService.reserveBranchTx(dbh.db, {
       sessionId: SESSION_ID,
-      runtimeKind: 'pi',
+      runtimeKind: 'claude-code',
       nativeThreadId: 'imported-token',
       status: 'active'
     })
     const nativeContext = agentSessionContextService.reserveBranchTx(dbh.db, {
       sessionId: SESSION_ID,
-      runtimeKind: 'pi',
+      runtimeKind: 'claude-code',
       nativeThreadId: 'native-token',
       status: 'active'
     })
@@ -1009,7 +1010,7 @@ describe('AgentSessionMessageService', () => {
     it('adds a late Run checkpoint without replacing parts and ignores duplicate or non-success checkpoints', () => {
       const context = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: SESSION_ID,
-        runtimeKind: 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: 'native',
         status: 'active'
       })
@@ -1048,7 +1049,7 @@ describe('AgentSessionMessageService', () => {
       }
     })
 
-    it.each(['cherry-claw', 'claude-code', 'pi'])(
+    it.each(['cherry-claw', 'claude-code', 'pi-durable'])(
       'matches a Claude checkpoint against the effective runtime of a stored %s agent',
       async (storedType) => {
         await seedAgent('fork-agent', 'Fork Agent')
@@ -1070,22 +1071,24 @@ describe('AgentSessionMessageService', () => {
           publish: []
         }))
         const connect = vi.fn()
-        for (const type of ['claude-code', 'pi']) {
+        for (const type of ['claude-code', 'pi-durable']) {
           runtimeDriverRegistry.register({
             type,
             validateSession: vi.fn(),
             connect,
             fork,
             isForkCheckpoint: (value) =>
-              (type === 'pi' ? PiForkCheckpointSchema : ClaudeForkCheckpointSchema).safeParse(value).success
+              (type === 'pi-durable' ? DurableForkCheckpointSchema : ClaudeForkCheckpointSchema).safeParse(value)
+                .success
           })
         }
         try {
           const sourceContextId =
-            storedType === 'pi'
+            storedType === 'pi-durable'
               ? agentSessionContextService.reserveBranchTx(dbh.db, {
                   sessionId: 'fork-source',
-                  runtimeKind: 'pi',
+                  runtimeKind: 'pi-durable',
+                  durableStoreId: allocateDurableBackendTx(dbh.db).id,
                   nativeThreadId: 'native-parent',
                   status: 'active'
                 }).id
@@ -1111,7 +1114,7 @@ describe('AgentSessionMessageService', () => {
             expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(2)
           }
           const operation = operations.fork('fork-source', ASSISTANT_MESSAGE_ID)
-          if (storedType === 'pi') {
+          if (storedType === 'pi-durable') {
             await expect(operation).rejects.toMatchObject({ reason: 'unsupported_checkpoint' })
             expect(fork).not.toHaveBeenCalled()
           } else {
@@ -1284,7 +1287,7 @@ describe('AgentSessionMessageService', () => {
     it.each(['edit', 'delete'])('preserves earlier checkpoints at the same timestamp on %s', (operation) => {
       const context = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: SESSION_ID,
-        runtimeKind: 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: 'native',
         status: 'active'
       })
@@ -1369,7 +1372,7 @@ describe('AgentSessionMessageService', () => {
     ] as const)('keeps $runtime native identifiers out of public messages', (checkpoint) => {
       const context = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: SESSION_ID,
-        runtimeKind: checkpoint.runtime === 'claude-code' ? 'claude-code' : 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: checkpoint.runtimeSessionId,
         status: 'active'
       })
@@ -1394,7 +1397,7 @@ describe('AgentSessionMessageService', () => {
 
     it.each([
       ['missing native identifier', undefined, 'legacy_history'],
-      ['invalid native identifier', { checkpoint: { runtime: 'pi' } }, 'unsupported_checkpoint']
+      ['invalid native identifier', { checkpoint: { runtime: 'pi-durable' } }, 'unsupported_checkpoint']
     ] as const)(
       'reports %s when fork is requested without publishing a session',
       async (_label, runtimeAnchor, reason) => {
@@ -1405,11 +1408,11 @@ describe('AgentSessionMessageService', () => {
           fork: vi.fn()
         })
         await seedAgent('fork-agent', 'Fork Agent')
-        dbh.db.update(agentTable).set({ type: 'pi' }).where(eq(agentTable.id, 'fork-agent')).run()
+        dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, 'fork-agent')).run()
         runtimeDriverRegistry.register({
-          type: 'pi',
+          type: 'pi-durable',
           validateSession() {},
-          isForkCheckpoint: (value) => PiForkCheckpointSchema.safeParse(value).success,
+          isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
           async connect() {
             throw new Error('History validation must not connect')
           },
@@ -1418,10 +1421,12 @@ describe('AgentSessionMessageService', () => {
           }
         })
         await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: 'Source', orderKey: 'fork-order' })
+        const store = agentSessionContextService.createDurableStoreTx(dbh.db, 'fork-source.sqlite', 'bound')
         const context = agentSessionContextService.reserveBranchTx(dbh.db, {
           sessionId: 'fork-source',
-          runtimeKind: 'pi',
-          nativeThreadId: 'native',
+          runtimeKind: 'pi-durable',
+          durableStoreId: store.id,
+          nativeThreadId: '1',
           status: 'active'
         })
         agentSessionMessageService.saveMessage({
@@ -1449,7 +1454,7 @@ describe('AgentSessionMessageService', () => {
     it.each(['edit', 'delete'])('rolls back checkpoint invalidation and %s without notifying windows', (operation) => {
       const context = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: SESSION_ID,
-        runtimeKind: 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: 'native',
         status: 'active'
       })
@@ -1498,7 +1503,7 @@ describe('AgentSessionMessageService', () => {
     it('keeps native checkpoints private and invalidates a selected history after edits', () => {
       const context = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: SESSION_ID,
-        runtimeKind: 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: 'native',
         status: 'active'
       })
@@ -1542,7 +1547,7 @@ describe('AgentSessionMessageService', () => {
       await seedSession({ id: 'existing-name', agentId: 'fork-agent', name: existingName, orderKey: 'existing-order' })
       const sourceCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: 'fork-source',
-        runtimeKind: 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: 'original-token',
         status: 'active'
       })
@@ -1589,7 +1594,7 @@ describe('AgentSessionMessageService', () => {
         contexts: [
           {
             id: childContextId,
-            runtimeKind: 'pi',
+            runtimeKind: 'claude-code',
             durableStoreId: null,
             localProviderId: null,
             runtimeMeta: null,
@@ -2420,7 +2425,7 @@ describe('AgentSessionMessageService', () => {
       })
 
       try {
-        agentSessionMessageService.findCrashOrphanedAssistantMessages(['pi'])
+        agentSessionMessageService.findCrashOrphanedAssistantMessages(['claude-code'])
       } finally {
         spy.mockRestore()
       }
@@ -2438,19 +2443,19 @@ describe('AgentSessionMessageService', () => {
       const OTHER = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d022'
       const earlierCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: SESSION_ID,
-        runtimeKind: 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: 'token-earlier',
         status: 'active'
       })
       const crashedCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: SESSION_ID,
-        runtimeKind: 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: 'token-crashed',
         status: 'active'
       })
       const otherCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
         sessionId: OTHER_SESSION_ID,
-        runtimeKind: 'pi',
+        runtimeKind: 'claude-code',
         nativeThreadId: 'token-other',
         status: 'active'
       })
@@ -2687,6 +2692,47 @@ describe('AgentSessionMessageService', () => {
     ).toMatchObject({ state: 'output-error' })
   })
 
+  it('settles a parked approval-requested card by approvalId when auto-resolved', () => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: ASSISTANT_MESSAGE_ID,
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'tool-write',
+              toolCallId: 'tool-call-write',
+              state: 'approval-requested',
+              input: { path: 'a.txt', content: 'hi' },
+              approval: { id: 'approval-auto' }
+            }
+          ]
+        }
+      }
+    })
+
+    expect(
+      agentSessionMessageService.applyPendingToolApprovalDecision(SESSION_ID, {
+        approvalId: 'approval-auto',
+        approved: true
+      })
+    ).toBe(true)
+    expect(
+      agentSessionMessageService.applyPendingToolApprovalDecision(SESSION_ID, {
+        approvalId: 'approval-auto',
+        approved: true
+      })
+    ).toBe(false)
+    expect(
+      agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).data.parts?.[0]
+    ).toMatchObject({
+      state: 'approval-responded',
+      approval: { id: 'approval-auto', approved: true }
+    })
+  })
+
   it('keeps attachment refs in sync with agent-session message history', async () => {
     await dbh.db.insert(fileEntryTable).values({
       id: FILE_ENTRY_ID,
@@ -2899,7 +2945,7 @@ describe('AgentSessionMessageService', () => {
   it('terminalizes a pending assistant after live persistence fails', () => {
     const resumeCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
       sessionId: SESSION_ID,
-      runtimeKind: 'pi',
+      runtimeKind: 'claude-code',
       nativeThreadId: 'resume-token',
       status: 'active'
     })
@@ -3799,6 +3845,18 @@ describe('AgentSessionMessageService', () => {
     expect(result.items[0].snippet).toContain('unique needle')
   })
 
+  it.each(['équipe', 'é', 'İstanbul', 'ΟΣ', 'თბილისი'])('finds Unicode text in a session message for %s', (q) => {
+    const text = 'Équipe produit · İstanbul · ΚΟΣΜΟΣ · ᲗᲑᲘᲚᲘᲡᲘ'
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { id: USER_MESSAGE_ID, role: 'user', data: { parts: [{ type: 'text', text }] } }
+    })
+
+    expect(agentSessionMessageService.search({ q }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID, snippet: text }
+    ])
+  })
+
   it('matches extracted text instead of serialized JSON escapes', async () => {
     await seedSession({
       id: 'session-escaped',
@@ -4067,7 +4125,7 @@ describe('AgentSessionMessageService', () => {
         id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1bc',
         sessionId: 'session-search-literal',
         role: 'assistant',
-        data: { parts: [{ type: 'text', text: 'Save 50% off today.' }] },
+        data: { parts: [{ type: 'text', text: 'Save 50`%` off today.' }] },
         status: 'success',
         createdAt: 100,
         updatedAt: 100

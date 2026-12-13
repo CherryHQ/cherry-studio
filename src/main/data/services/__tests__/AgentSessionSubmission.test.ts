@@ -12,7 +12,6 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
-import { reservePiBranchTx } from '@main/ai/runtime/pi/piContext'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 
 describe('message-owned native input bindings', () => {
@@ -252,7 +251,7 @@ describe('message-owned native input bindings', () => {
     })
     const other = application
       .get('DbService')
-      .withWriteTx((tx) => reservePiBranchTx(tx, sessionId, edited.id, 'other-thread'))
+      .withWriteTx((tx) => reserveDurableBranchTx(tx, sessionId, edited.id, 'other-thread'))
     contexts.activateContext(other.id, 'other-thread', { supersedeSession: false })
     expect(messages.saveInputTimelinePosition(sessionId, messageId, other.id)).toBeUndefined()
     expect(messages.inputBinding(sessionId, messageId)).toEqual({ contextId, nativeInputId: null })
@@ -264,7 +263,7 @@ describe('message-owned native input bindings', () => {
     const legacyAssistant = uuid()
     const legacyCtx = contexts.reserveBranchTx(dbh.db, {
       sessionId,
-      runtimeKind: 'pi',
+      runtimeKind: 'claude-code',
       nativeThreadId: 'legacy-session',
       status: 'active'
     })
@@ -359,7 +358,7 @@ describe('message-owned native input bindings', () => {
       .set({ replyId: reply.id })
       .where(eq(agentSessionMessageTable.id, durableInput.id))
       .run()
-    expect(messages.findCrashOrphanedAssistantMessages(['pi'])).toEqual([])
+    expect(messages.findCrashOrphanedAssistantMessages(['claude-code'])).toEqual([])
   })
 
   it('cascades the input binding with its owning session without preventing permanent deletion', () => {
