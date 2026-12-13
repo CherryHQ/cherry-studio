@@ -54,7 +54,7 @@ describe('buildCreateAssistantDto', () => {
     })
     expect(
       buildCreateAgentCommand({
-        agentType: 'pi',
+        agentType: 'pi-durable',
         permissionMode: 'acceptEdits',
         avatar: '🤖',
         name: 'Researcher',
@@ -63,7 +63,6 @@ describe('buildCreateAssistantDto', () => {
         prompt: 'Use cited sources',
         knowledgeBaseIds: ['kb-1'],
         skillIds: [],
-        // @ts-expect-error reviewedMcpServerIds is Assistant-only and must not pass through
         reviewedMcpServerIds: ['mcp-a']
       })
     ).not.toHaveProperty('reviewedMcpServerIds')
