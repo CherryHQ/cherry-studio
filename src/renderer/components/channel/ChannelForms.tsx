@@ -124,7 +124,10 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
               id={`${fieldIdPrefix}-${field.key}`}
               type={field.secret ? 'password' : 'text'}
               value={fieldValues[field.key] ?? ''}
-              onChange={(e) => setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+              onChange={(e) => {
+                props.onFieldEdit?.(field.key)
+                setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+              }}
               onBlur={() => saveField(field.key, fieldValues[field.key] ?? '')}
               placeholder={field.placeholder}
               className="h-8 text-sm"
@@ -142,7 +145,10 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
           <Input
             id={chatIdsInputId}
             value={chatIds}
-            onChange={(e) => setChatIds(e.target.value)}
+            onChange={(e) => {
+              props.onFieldEdit?.(idsKey)
+              setChatIds(e.target.value)
+            }}
             onBlur={saveChatIds}
             placeholder={chatIdsConfig.placeholder}
             className="h-8 text-sm"

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUiModule from '@cherrystudio/ui'
 import enUS from '@renderer/i18n/locales/en-us.json'
+import { WeComAgentChannelConfigSchema } from '@shared/data/api/schemas/agentChannels'
 
 import ChannelsSettings from '../ChannelsSettings'
 
@@ -227,17 +228,21 @@ describe('ChannelsSettings', () => {
     } as never
   })
 
-  it.each([
-    ['Telegram', 'button'],
-    ['WeChat', 'Enter']
-  ])('finishes adding %s via %s without creating a duplicate', async (platform, activation) => {
-    const user = userEvent.setup()
+  function prepareNewChannel() {
     channelMocks.channels = []
     channelMocks.createChannel.mockImplementationOnce(async (input) => {
       const created = { ...input, id: 'new-channel' }
       channelMocks.channels = [created]
       return created
     })
+  }
+
+  it.each([
+    ['Telegram', 'button'],
+    ['WeChat', 'Enter']
+  ])('finishes adding %s via %s without creating a duplicate', async (platform, activation) => {
+    const user = userEvent.setup()
+    prepareNewChannel()
     vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
       ok: true,
       data: route === 'channel.wechat.has_credentials' ? { exists: false } : undefined
@@ -252,12 +257,74 @@ describe('ChannelsSettings', () => {
     await user.clear(name)
     await user.type(name, 'Renamed channel')
 
+    channelMocks.updateChannel.mockResolvedValueOnce({ ...channelMocks.channels[0], name: 'Renamed channel' })
     if (activation === 'button') await user.click(confirm)
     else await user.keyboard('{Enter}{Enter}')
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: platform })).not.toBeInTheDocument())
     expect(channelMocks.createChannel).toHaveBeenCalledTimes(1)
     expect(channelMocks.updateChannel).toHaveBeenCalledWith('new-channel', { name: 'Renamed channel' })
+  })
+
+  it.each(['group:team-123', ''])('keeps rejected WeCom IDs editable until corrected to "%s"', async (corrected) => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<void>()
+    prepareNewChannel()
+    const save = async (_id: string, updates: { configPatch?: Record<string, unknown> }) => {
+      const channel = channelMocks.channels[0]
+      const config = WeComAgentChannelConfigSchema.safeParse({ ...(channel.config as object), ...updates.configPatch })
+      if (!config.success) return null
+      return { ...channel, ...updates, config: config.data }
+    }
+    channelMocks.updateChannel
+      .mockImplementationOnce(async (id, updates) => {
+        await pending.promise
+        return save(id, updates)
+      })
+      .mockImplementationOnce(save)
+    if (corrected) channelMocks.updateChannel.mockImplementationOnce(save)
+    render(<ChannelsSettings />)
+
+    await user.click(screen.getByRole('button', { name: 'WeCom' }))
+    const dialog = await screen.findByRole('dialog', { name: 'WeCom' })
+    const ids = within(dialog).getByLabelText(enUS['agent.channels.wecom.chatIds'])
+    const confirm = within(dialog).getByRole('button', { name: enUS['common.confirm'] })
+    await user.type(ids, 'team-123')
+    await user.click(confirm)
+    expect(dialog).toBeVisible()
+    await act(async () => pending.resolve())
+    expect(ids).toBeVisible()
+    expect(ids).toHaveValue('team-123')
+
+    await user.type(within(dialog).getByLabelText(enUS['common.name']), ' Bot{Enter}')
+    expect(ids).toBeVisible()
+    await user.clear(ids)
+    if (corrected) await user.type(ids, corrected)
+    await user.click(confirm)
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    if (corrected) {
+      expect(channelMocks.updateChannel).toHaveBeenLastCalledWith('new-channel', {
+        configPatch: { allowed_chat_ids: [corrected] }
+      })
+    }
+  })
+
+  it('does not let a late confirmation close a reopened channel', async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<Record<string, unknown>>()
+    prepareNewChannel()
+    channelMocks.updateChannel.mockReturnValueOnce(pending.promise)
+    render(<ChannelsSettings />)
+
+    await user.click(screen.getByRole('button', { name: 'Telegram' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Telegram' })
+    await user.type(within(dialog).getByLabelText(enUS['common.name']), ' Bot{Enter}')
+    expect(dialog).toBeVisible()
+    await user.click(within(dialog).getByRole('button', { name: enUS['common.close'] }))
+    await selectChannelAction(user, 'Telegram', enUS['common.edit'])
+    const reopened = await screen.findByRole('dialog', { name: 'Telegram' })
+    await act(async () => pending.resolve({ ...channelMocks.channels[0], name: 'Telegram Bot' }))
+    expect(reopened).toBeVisible()
   })
 
   it('adds another instance of the selected platform with its own credentials and sequence', async () => {

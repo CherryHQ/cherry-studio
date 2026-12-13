@@ -174,7 +174,7 @@ type EditModalProps = {
   channel: ChannelData | null
   agents: ChannelAgentOption[]
   onClose: () => void
-  onSave: (id: string, updates: ChannelUpdates) => void
+  onSave: (id: string, updates: ChannelUpdates) => Promise<boolean>
   showConfirm: boolean
   onDelete: (id: string) => void
 }
@@ -198,30 +198,58 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
     }
   }, [channel])
 
+  const saves = useRef(new Map<string, Promise<boolean>>())
+  const pending = useRef(new Set<Promise<boolean>>())
+  const revision = useRef(0)
+  useEffect(() => {
+    revision.current++
+    saves.current.clear()
+    pending.current.clear()
+  }, [open, channel?.id])
+
+  const handleUpdate = useCallback(
+    (updates: ChannelUpdates) => {
+      if (!channel) return
+      const save = onSave(channel.id, updates)
+      if (!showConfirm) return
+      revision.current++
+      pending.current.add(save)
+      void save.then(() => pending.current.delete(save))
+      const fields = updates.config
+        ? Object.keys(updates.config).filter((key) => updates.config?.[key] !== channel.config[key])
+        : Object.keys(updates.configPatch ?? updates)
+      for (const field of fields) saves.current.set(field, save)
+    },
+    [channel, onSave, showConfirm]
+  )
+
+  const confirm = async () => {
+    const version = revision.current
+    await Promise.all(pending.current)
+    const results = await Promise.all(saves.current.values())
+    if (version === revision.current && results.every(Boolean)) onClose()
+  }
+
   const handleAgentChange = useCallback(
     (value: string) => {
       const nextAgentId = value === NO_AGENT_VALUE ? null : value
       setAgentId(nextAgentId)
-      if (channel) {
-        onSave(channel.id, { agentId: nextAgentId })
-      }
+      handleUpdate({ agentId: nextAgentId })
     },
-    [channel, onSave]
+    [handleUpdate]
   )
 
   const handleWorkspaceChange = useCallback(
     (nextWorkspaceId: string | null) => {
       setWorkspaceId(nextWorkspaceId)
-      if (channel) {
-        onSave(channel.id, {
-          workspace:
-            nextWorkspaceId === null
-              ? { type: AGENT_WORKSPACE_TYPE.SYSTEM }
-              : { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: nextWorkspaceId }
-        })
-      }
+      handleUpdate({
+        workspace:
+          nextWorkspaceId === null
+            ? { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+            : { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: nextWorkspaceId }
+      })
     },
-    [channel, onSave]
+    [handleUpdate]
   )
 
   const boundAgent = agents.find((agent) => agent.id === agentId)
@@ -230,20 +258,17 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
     ? t('agent.session.workspace_selector.no_project')
     : (workspaces?.find((w) => w.id === workspaceId)?.name ?? workspaceId)
 
-  const handleUpdate = useCallback(
-    (updates: ChannelUpdates) => {
-      if (channel) onSave(channel.id, updates)
-    },
-    [channel, onSave]
-  )
-
   return (
     <ChannelConfigDialog
       open={open}
       channel={channel}
       onClose={onClose}
       settingsLayout
-      showConfirm={showConfirm}
+      onConfirm={showConfirm ? confirm : undefined}
+      onFieldEdit={(key) => {
+        revision.current++
+        saves.current.delete(key)
+      }}
       onConfigChange={handleUpdate}
       // Only modes the bound Agent's runtime can run, so Pi never offers Plan.
       agentPermissionMode={boundAgent?.permissionMode}
@@ -512,7 +537,7 @@ const ChannelsSettings: FC = () => {
 
   const handleSave = useCallback(
     async (channelId: string, updates: ChannelUpdates) => {
-      if (!channelList.some((ch) => ch.id === channelId)) return
+      if (!channelList.some((ch) => ch.id === channelId)) return false
 
       const apiUpdates: Record<string, unknown> = {}
       if (updates.name !== undefined) apiUpdates.name = updates.name
@@ -523,7 +548,7 @@ const ChannelsSettings: FC = () => {
       if (updates.isActive !== undefined) apiUpdates.isActive = updates.isActive
       if (updates.permissionMode !== undefined) apiUpdates.permissionMode = updates.permissionMode
 
-      await updateChannel(channelId, apiUpdates)
+      return (await updateChannel(channelId, apiUpdates)) !== null
     },
     [channelList, updateChannel]
   )
