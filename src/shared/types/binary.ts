@@ -1,12 +1,31 @@
 import type { CustomToolDefinition } from '@shared/data/preference/preferenceTypes'
 
+/**
+ * A message stored as its catalog key and interpolation params instead of the
+ * rendered text, so consumers can render it in the language current at read
+ * time. A param value may itself be localizable (e.g. a reason nested inside a
+ * template).
+ */
+export interface LocalizableMessage {
+  key: string
+  params?: Record<string, string | LocalizableMessage>
+}
+
 /** Transient main-owned operation state, shared across renderer windows. */
 export type BinaryOperation =
   | { status: 'installing' }
   | { status: 'removing' }
   // `targetVersion` is retained only for a failed one-shot update so Retry can
-  // repeat the same targeted install instead of a name-only no-op.
-  | { status: 'failed'; action: 'install' | 'remove'; error: string; targetVersion?: string }
+  // repeat the same targeted install instead of a name-only no-op. `error`
+  // keeps the text captured when the operation failed; `errorDetail` lets a
+  // reader re-render it in the language current at read time.
+  | {
+      status: 'failed'
+      action: 'install' | 'remove'
+      error: string
+      errorDetail?: LocalizableMessage
+      targetVersion?: string
+    }
 
 export type BinaryOperations = Record<string, BinaryOperation>
 

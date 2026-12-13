@@ -129,6 +129,7 @@ vi.mock('node:util', async (importOriginal) => {
 })
 
 const { BinaryManager, validateBinaryToolDefinition } = await import('../BinaryManager')
+const { LocalizableError } = await import('../localizableMessage')
 const { application } = await import('@application')
 const { findAllCommandsInEnv, findCommandInShellEnv, findExecutable, findMiseExecutable } =
   await import('@main/utils/commandResolver')
@@ -572,6 +573,35 @@ describe('BinaryManager', () => {
       })
 
       expect(mockExecFileAsync).toHaveBeenCalledWith('/mock/mise', ['ls', '--json'], expect.any(Object))
+    })
+
+    it('reports a recorded failure with its message re-rendered from the structured detail', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      MockMainCacheServiceUtils.setCacheValue('feature.binary.install_states', {
+        later: {
+          status: 'failed',
+          action: 'install',
+          // Stale wording from the language the failure happened under: the
+          // snapshot must carry the detail's current-language render instead.
+          error: 'wording captured when the failure happened',
+          errorDetail: {
+            key: 'binary.verification.after_install',
+            params: { name: 'fd', reason: { key: 'binary.verification.no_runnable_shim' } }
+          }
+        }
+      })
+      mockExecFileAsync.mockResolvedValue({ stdout: JSON.stringify({}), stderr: '' })
+
+      const snapshots = await service.getToolSnapshots([])
+      // The snapshot carries the rendered text only — the structured detail
+      // stays internal to the stored record.
+      expect(snapshots.later?.operation).toEqual({
+        status: 'failed',
+        action: 'install',
+        error: 'Tool installed but not runnable: fd. No executable shim could be resolved to a runnable target'
+      })
     })
 
     it('reports a requested unowned preset when batched mise ls and its shim agree', async () => {
@@ -2476,6 +2506,28 @@ describe('BinaryManager', () => {
       await expect((service as any).applyDefinition({ name: 'fd', tool: 'fd' }, undefined, [])).rejects.toThrow(
         'No executable shim could be resolved to a runnable target'
       )
+    })
+
+    it('carries the structured failure so a recorded operation can re-render it later', async () => {
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls')
+          return { stdout: JSON.stringify({ fd: [{ version: '10.0.0', active: true }] }), stderr: '' }
+        if (args[0] === 'which') return { stdout: '', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      const error = await (service as any)
+        .applyDefinition({ name: 'fd', tool: 'fd' }, undefined, [])
+        .catch((err: unknown) => err)
+
+      expect(error).toBeInstanceOf(LocalizableError)
+      expect((error as InstanceType<typeof LocalizableError>).detail).toEqual({
+        key: 'binary.verification.after_install',
+        params: { name: 'fd', reason: { key: 'binary.verification.no_runnable_shim' } }
+      })
     })
 
     it('keeps a verified update successful when obsolete-version cleanup fails', async () => {

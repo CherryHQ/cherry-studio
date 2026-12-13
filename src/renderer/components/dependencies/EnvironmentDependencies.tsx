@@ -169,7 +169,23 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   const [showAddDialog, setShowAddDialog] = useState(false)
   const [showInstallSettings, setShowInstallSettings] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<{ name: string; runtime: boolean; custom: boolean } | null>(null)
-  const [installError, setInstallError] = useState<BinaryOperationError | null>(null)
+  // The dialog error carries `fromOperation` when it was set from a failed
+  // operation record. Only such an error may take the record's re-rendered
+  // message — an error raised for another event (a blocked cleanup, a failed
+  // custom add) must not be reworded by an unrelated operation of the same tool.
+  const [installError, setInstallError] = useState<(BinaryOperationError & { fromOperation?: boolean }) | null>(null)
+  // A dialog error raised from a failed operation shows the record's message as
+  // main re-renders it: in the language current at read time, so the text follows
+  // a language switch instead of replaying the wording captured at failure. Only
+  // the operation the dialog was opened for may reword it — a record of a later
+  // operation, even of another action on the same tool, is an unrelated diagnostic.
+  const displayedInstallError = useMemo(() => {
+    if (!installError?.fromOperation) return installError
+    const operation = snapshots[installError.name]?.operation
+    return operation?.status === 'failed' && operation.action === installError.action
+      ? { ...installError, message: operation.error }
+      : installError
+  }, [installError, snapshots])
   // A custom tool whose backend cleanup was blocked: preserve the typed result so
   // the second confirmation can explain why cleanup stopped before offering the
   // explicitly destructive definition-only escape hatch.
@@ -495,7 +511,8 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
                   setInstallError({
                     name: tool.name,
                     message,
-                    action: snapshot?.operation?.status === 'failed' ? snapshot.operation.action : 'install'
+                    action: snapshot?.operation?.status === 'failed' ? snapshot.operation.action : 'install',
+                    fromOperation: true
                   })
                 }
                 // Retry carries the failed operation's target so it can reattempt an update.
@@ -535,7 +552,8 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
                 setInstallError({
                   name: snapshot.name,
                   message,
-                  action: snapshot.operation?.status === 'failed' ? snapshot.operation.action : 'install'
+                  action: snapshot.operation?.status === 'failed' ? snapshot.operation.action : 'install',
+                  fromOperation: true
                 })
               }
               onInstall={() =>
@@ -553,7 +571,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
       </SettingGroup>
       <AddToolDialog open={showAddDialog} onOpenChange={setShowAddDialog} onAdd={handleAddCustomTool} />
       <InstallSettingsDialog open={showInstallSettings} onOpenChange={setShowInstallSettings} />
-      <BinaryInstallErrorDialog error={installError} onOpenChange={(open) => !open && setInstallError(null)} />
+      <BinaryInstallErrorDialog error={displayedInstallError} onOpenChange={(open) => !open && setInstallError(null)} />
       <ConfirmDialog
         open={!!deleteTarget}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
