@@ -135,7 +135,7 @@ export function DoctorDialog({
           if (controller.isCloseBlocked) event.preventDefault()
         }}>
         <DialogHeader
-          className={cn('flex-row items-start gap-3 px-6 pt-6 pr-12 pb-4', isExportPanel && 'border-b border-border')}>
+          className={cn('flex-row items-start gap-2 pt-5 pr-12 pb-4 pl-5', isExportPanel && 'border-b border-border')}>
           {controller.session.activePanel !== 'checks' && canReturnToChecks ? (
             <Button
               type="button"
