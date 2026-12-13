@@ -255,6 +255,12 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
             // An upgrade still needs a second confirmation, which a closed modal can no longer ask for.
             if (closedSinceSubmit()) {
               void ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => {})
+              toast.warning(
+                t('settings.mcp.addServer.importFrom.upgradeNotApplied', {
+                  name: preview.display.displayName,
+                  version: preview.version
+                })
+              )
               return
             }
             await loadPackagePreview(async () => preview)

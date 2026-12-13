@@ -5693,6 +5693,7 @@
   "settings.mcp.addServer.importFrom.selectMcpbFile": "Vybrat soubor MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "Zkopírujte konfigurační JSON (přednostně konfigurace NPX nebo UVX) ze stránky s úvodem k MCP Servers a vložte jej do vstupního pole.",
   "settings.mcp.addServer.importFrom.upgradeConfirmDescription": "Tento archiv odpovídá nainstalovanému pluginu {{name}} ({{pluginId}}). Aktualizace z v{{existingVersion}} na v{{version}} nahradí soubory balíčku a mapované servery MCP, přičemž uložená data pluginu zůstanou zachována.",
+  "settings.mcp.addServer.importFrom.upgradeNotApplied": "{{name}} nebyl aktualizován na v{{version}}, protože okno bylo zavřeno před potvrzením aktualizace. Pro aktualizaci balíček importujte znovu.",
   "settings.mcp.addSuccess": "Server byl úspěšně přidán",
   "settings.mcp.args": "Argumenty",
   "settings.mcp.argsTooltip": "Každý argument na samostatném řádku",

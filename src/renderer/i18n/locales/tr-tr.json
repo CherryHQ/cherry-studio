@@ -5689,6 +5689,7 @@
   "settings.mcp.addServer.importFrom.selectMcpbFile": "MCPB Dosyası Seç",
   "settings.mcp.addServer.importFrom.tooltip": "Lütfen MCP Servers tanıtım sayfasındaki yapılandırma JSON'unu (öncelikle\n NPX veya UVX yapılandırmaları) kopyalayıp giriş kutusuna yapıştırın.",
   "settings.mcp.addServer.importFrom.upgradeConfirmDescription": "Bu arşiv yüklü {{name}} ({{pluginId}}) eklentisiyle eşleşiyor. v{{existingVersion}} sürümünden v{{version}} sürümüne güncelleme yapıldığında kayıtlı eklenti verileri korunur, paket dosyaları ve yansıtılan MCP sunucuları değiştirilir.",
+  "settings.mcp.addServer.importFrom.upgradeNotApplied": "Pencere, güncelleme onaylanmadan kapatıldığı için {{name}} v{{version}} sürümüne güncellenmedi. Güncellemek için paketi yeniden içe aktarın.",
   "settings.mcp.addSuccess": "Sunucu başarıyla eklendi",
   "settings.mcp.args": "Bağımsız Değişkenler",
   "settings.mcp.argsTooltip": "Her satıra bir bağımsız değişken",

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-plugin-install-late-preview.md
-2026-12-13-plugin-install-late-preview.md: 14196022b47fc1ee31ba406757e69d58854478c3
-2026-12-13-plugin-install-late-preview.zh.md: 755a5ef9cce3ae35bed20ae67c837538fb197ff9
+2026-12-13-plugin-install-late-preview.md: 7e0a187aa717fdabdd99ae17aa860bb1de46a89d
+2026-12-13-plugin-install-late-preview.zh.md: 3ea64a2dda955b7c1dffb0601e9b956f7f1dc1ea

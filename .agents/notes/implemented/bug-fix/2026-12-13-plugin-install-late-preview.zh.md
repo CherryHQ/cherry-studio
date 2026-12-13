@@ -24,7 +24,7 @@ Status: implemented
 - `load` 为每次请求生成新的 `previewId`，并打上代号。请求返回前如果发生了 `discard()` 或卸载，会在 main 端取消这个 id，`load` 返回 `null`；这类请求的报错直接丢弃。如果取消在预览登记前就到了 main，结果仍会返回，此时会再取消一次。
 - `discard()` 取消当前持有的预览。宿主在关闭、切换来源（tab、拖入新文件、导入方式）和返回时调用它，卸载时也会取消。
 - `consume()` 在发送 `plugin.install.confirm` 之前把预览交出去。`confirmInstall` 在提交前就删除待确认条目，所以安装过程中关闭宿主不会再发送取消。
-- `AddMcpServerModal` 点一次 Confirm 就会先检查包、再安装，所以这次点击就是用户的决定。`plugin.install.preview_archive` 执行期间关闭弹窗，新包仍会继续安装。只有升级会被取消，因为升级还需要再确认一次，而关闭的弹窗已经没法再问。卸载按关闭处理。弹窗只通过 hook 持有这个待确认的升级预览。因此 `plugin.install.preview_archive` 仍使用 main 生成的 id，关闭时不中止：包是不是升级，要等检查完成才知道。
+- `AddMcpServerModal` 点一次 Confirm 就会先检查包、再安装，所以这次点击就是用户的决定。`plugin.install.preview_archive` 执行期间关闭弹窗，新包仍会继续安装。只有升级会被取消，因为升级还需要再确认一次，而关闭的弹窗已经没法再问。此时会弹出警告 toast，说明这个包没有更新、需要重新导入，让用户的那次点击仍有回应。卸载按关闭处理。弹窗只通过 hook 持有这个待确认的升级预览。因此 `plugin.install.preview_archive` 仍使用 main 生成的 id，关闭时不中止：包是不是升级，要等检查完成才知道。
 - `plugin.install.confirm` 执行期间 `AddMcpServerModal` 仍然可以关闭，因为 main 拿走预览后安装就无法取消。关闭后才结束的安装只通过已有的成功或失败 toast 告知用户，不再写回弹窗，所以重新打开时不会看到旧错误，也不会被重置。
 
 ## 考虑过的方案
@@ -44,4 +44,4 @@ Status: implemented
 - Regression — `src/main/features/plugins/__tests__/PluginManagerService.test.ts`：按 id 取消进行中的预览会中止拉取信号，预览被拒绝，不留暂存目录，也没有可确认的预览，而来自其他窗口的取消会被拒绝；拉取完成后才到的取消仍能阻止登记；已在使用的 `previewId` 会被拒绝，原有预览仍可确认。
 - Regression — `src/renderer/hooks/__tests__/usePluginInstallPreview.test.ts`：加载中 `discard()` 或卸载会取消交给请求的 `previewId`；`discard()` 之后才返回的预览会被取消且不显示；被放弃请求的报错会被丢弃；卸载时会取消持有的预览，但不会取消已经交给 confirm 的预览。
 - Regression — `src/renderer/pages/settings/PluginsSettings/__tests__/PluginsSettings.test.tsx`：预览进行中关闭安装对话框，会在请求返回前取消它发出的 `previewId`，重新打开时显示空的来源表单。
-- Regression — `src/renderer/components/mcp/__tests__/AddMcpServerModal.test.tsx`：预览进行中关闭导入弹窗，新包仍会安装并显示成功 toast；关闭或卸载后才返回的升级预览会被取消，不会被确认；安装进行中用取消按钮关闭弹窗、随后安装失败时，只显示失败 toast，弹窗内没有错误提示，并且可以继续导入新文件。
+- Regression — `src/renderer/components/mcp/__tests__/AddMcpServerModal.test.tsx`：预览进行中关闭导入弹窗，新包仍会安装并显示成功 toast；关闭或卸载后才返回的升级预览会被取消，不会被确认，并通过带包名和版本的警告 toast 告知用户；安装进行中用取消按钮关闭弹窗、随后安装失败时，只显示失败 toast，弹窗内没有错误提示，并且可以继续导入新文件。

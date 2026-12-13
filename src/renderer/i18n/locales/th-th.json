@@ -5689,6 +5689,7 @@
   "settings.mcp.addServer.importFrom.selectMcpbFile": "เลือกไฟล์ MCPB",
   "settings.mcp.addServer.importFrom.tooltip": "กรุณาคัดลอกคอนฟิก JSON (เลือกใช้ NPX หรือ UVX configurations) จากหน้าข้อมูล MCP Servers และวางในกล่องอินพุต",
   "settings.mcp.addServer.importFrom.upgradeConfirmDescription": "ไฟล์เก็บถาวรนี้ตรงกับปลั๊กอินที่ติดตั้งไว้ {{name}} ({{pluginId}}) การอัปเดตจาก v{{existingVersion}} เป็น v{{version}} จะแทนที่ไฟล์แพ็กเกจและเซิร์ฟเวอร์ MCP ที่แมปไว้ โดยยังคงเก็บข้อมูลปลั๊กอินที่บันทึกไว้",
+  "settings.mcp.addServer.importFrom.upgradeNotApplied": "{{name}} ไม่ได้อัปเดตเป็น v{{version}} เนื่องจากหน้าต่างถูกปิดก่อนยืนยันการอัปเดต นำเข้าแพ็กเกจอีกครั้งเพื่ออัปเดต",
   "settings.mcp.addSuccess": "เพิ่มเซิร์ฟเวอร์สำเร็จ",
   "settings.mcp.args": "อาร์กิวเมนต์",
   "settings.mcp.argsTooltip": "แต่ละอาร์กิวเมนต์ในบรรทัดใหม่",

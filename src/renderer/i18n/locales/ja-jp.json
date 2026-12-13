@@ -5689,6 +5689,7 @@
   "settings.mcp.addServer.importFrom.selectMcpbFile": "MCPBファイルを選択",
   "settings.mcp.addServer.importFrom.tooltip": "MCP サーバーの紹介ページから設定 JSON（\n NPX または UVX の設定を優先）をコピーし、入力欄に貼り付けてください。",
   "settings.mcp.addServer.importFrom.upgradeConfirmDescription": "このアーカイブはインストール済みのプラグイン {{name}} ({{pluginId}}) と一致しています。v{{existingVersion}} から v{{version}} へ更新すると、保存済みのプラグインデータは保持したまま、パッケージファイルと関連付けられた MCP サーバーが置き換わります。",
+  "settings.mcp.addServer.importFrom.upgradeNotApplied": "更新を確認する前にウィンドウが閉じられたため、{{name}} は v{{version}} に更新されていません。更新するには、パッケージをもう一度インポートしてください。",
   "settings.mcp.addSuccess": "サーバーが正常に追加されました",
   "settings.mcp.args": "引数",
   "settings.mcp.argsTooltip": "1行に1つの引数を入力してください",

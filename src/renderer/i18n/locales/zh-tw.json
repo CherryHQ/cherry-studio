@@ -5689,6 +5689,7 @@
   "settings.mcp.addServer.importFrom.selectMcpbFile": "選擇 MCPB 檔案",
   "settings.mcp.addServer.importFrom.tooltip": "請從 MCP 伺服器介紹頁複製設定 JSON（優先採用 NPX 或 UVX 設定），\n再貼到輸入框。",
   "settings.mcp.addServer.importFrom.upgradeConfirmDescription": "此封存檔與已安裝的外掛程式 {{name}} ({{pluginId}}) 相符。從 v{{existingVersion}} 更新至 v{{version}} 將會取代其外掛程式封存檔與對應的 MCP 伺服器，同時保留已儲存的外掛程式資料。",
+  "settings.mcp.addServer.importFrom.upgradeNotApplied": "視窗在確認更新前已關閉，{{name}} 未更新至 v{{version}}。如需更新，請重新匯入該套件。",
   "settings.mcp.addSuccess": "伺服器新增成功",
   "settings.mcp.args": "參數",
   "settings.mcp.argsTooltip": "每個參數佔一行",
