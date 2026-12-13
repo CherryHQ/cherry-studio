@@ -4,6 +4,6 @@ export const dialogSurfaceClassName =
 export const dialogBackdropClassName = 'bg-black/35 dark:bg-black/45'
 
 export const dialogCloseClassName =
-  'size-7.5 rounded-lg text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none'
+  'size-7.5 rounded-lg text-muted-foreground hover:text-foreground focus-visible:text-foreground motion-reduce:transition-none'
 
 export const dialogTitleClassName = 'min-w-0 text-base leading-6 font-semibold wrap-anywhere'

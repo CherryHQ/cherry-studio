@@ -196,7 +196,7 @@ const NewMiniAppPanel: FC<Props> = ({ open, app, onClose }) => {
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              className="rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="rounded-xl transition-opacity focus-visible:opacity-80"
               onClick={() => fileInputRef.current?.click()}
               aria-label={t('settings.miniApps.custom.logo_upload_label')}>
               <MiniAppLogoAvatar logo={logoValue} size={48} alt="" />

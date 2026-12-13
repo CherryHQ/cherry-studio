@@ -170,7 +170,7 @@ function DialogContent({
         className={cn(
           // no-drag punches the dialog's area out of any titlebar drag region it overlaps,
           // so the close button stays clickable when the dialog reaches max height (Electron).
-          'fixed top-[50%] left-[50%] z-[80] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] [-webkit-app-region:no-drag]',
+          'fixed top-[50%] left-[50%] z-[80] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] outline-none [-webkit-app-region:no-drag]',
           surface === 'default' && [
             dialogSurfaceClassName,
             'grid w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] gap-4 p-5',

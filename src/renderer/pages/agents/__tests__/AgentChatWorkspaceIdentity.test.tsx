@@ -142,12 +142,12 @@ describe('AgentChat top-bar controls', () => {
     }))
   })
 
-  it('hides only the agent while the agent list is open and restores the switcher when collapsed', () => {
+  it('keeps the workspace visible and restores the agent switcher when the agent list collapses', () => {
     MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
     const view = render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
     const bar = within(screen.getByRole('banner'))
     expect(bar.queryByText('My agent')).not.toBeInTheDocument()
-    expect(bar.getByRole('button', { name: 'Select Model' })).toBeEnabled()
+    expect(bar.queryByRole('button', { name: 'Select Model' })).not.toBeInTheDocument()
     expect(bar.getByRole('button', { name: workspace.name })).toBeInTheDocument()
 
     view.rerender(<AgentChat conversationBootstrap={bootstrap} sidebarOpen={false} />)

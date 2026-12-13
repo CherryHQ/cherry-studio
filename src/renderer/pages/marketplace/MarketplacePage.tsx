@@ -198,7 +198,7 @@ export default function MarketplacePage() {
               <Button
                 size="sm"
                 variant={moreMcpSources ? 'ghost' : 'default'}
-                className="shrink-0 rounded-full focus-visible:underline"
+                className="shrink-0 rounded-full"
                 aria-pressed={!moreMcpSources}
                 style={moreMcpSources ? undefined : { backgroundColor: 'var(--primary)' }}
                 onClick={() =>
@@ -236,8 +236,11 @@ export default function MarketplacePage() {
               }
             />
           ) : null}
+          {/* Negative margins with matching padding leave focus halos 3px of room inside the clip. */}
           {resourceType === 'all' ? (
-            <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'space-y-5 pr-4 pb-4' }}>
+            <ScrollArea
+              className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
+              contentProps={{ className: 'space-y-5 pt-[3px] pr-4 pb-4 pl-[3px]' }}>
               {OVERVIEW_TYPES.map((type) => (
                 <section key={type} data-testid={'marketplace-section-' + type}>
                   <div className="mb-2 flex items-center justify-between gap-3">
@@ -253,14 +256,14 @@ export default function MarketplacePage() {
           ) : (
             <div
               key={resourceType + ':' + (skillSourceId ?? '') + ':' + moreMcpSources}
-              className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              className="-mt-[3px] -ml-[3px] flex min-h-0 flex-1 flex-col overflow-hidden pt-[3px] pl-[3px]">
               {resourceType === 'agent' ? (
                 renderCatalog(resourceType)
               ) : (
                 <ScrollArea
                   key={resourceType === 'skill' ? curatedSkillCategory : undefined}
-                  className="min-h-0 flex-1"
-                  contentProps={{ className: 'pr-4 pb-4' }}>
+                  className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
+                  contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-[3px]' }}>
                   {renderCatalog(resourceType)}
                 </ScrollArea>
               )}

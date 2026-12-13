@@ -203,6 +203,11 @@ export function SkillsSettings() {
               void navigate({ to: '/settings/skills/$skillId', params: { skillId: skill.id }, search: { scope } })
             }
             onLaunchSkill={launchSkill}
+            onManagePlugin={(pluginId) =>
+              void navigate(
+                pluginId ? { to: '/settings/plugins/$pluginId', params: { pluginId } } : { to: '/settings/plugins' }
+              )
+            }
             filterResource={filterResource}
           />
         </TabsContent>

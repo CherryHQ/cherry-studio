@@ -56,7 +56,7 @@ function TokenDetailsPopover({
         ref={trigger}
         aria-label={throughputLabel ? `${label} · ${throughputLabel}` : label}
         aria-describedby={mode === 'preview' ? contentId : undefined}
-        className="message-tokens shrink-0 cursor-pointer select-text rounded-sm text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+        className="message-tokens shrink-0 cursor-pointer select-text rounded-sm text-right text-muted-foreground text-xs tabular-nums leading-5 transition-colors duration-150 hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground"
         onPointerEnter={(event) => {
           if (event.pointerType !== 'touch') schedulePreview(true)
         }}

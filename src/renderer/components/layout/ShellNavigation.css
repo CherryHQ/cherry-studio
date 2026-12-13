@@ -19,7 +19,6 @@
     --app-nav-hover-surface: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
     --app-nav-active-surface: color-mix(in srgb, var(--sidebar-foreground) 12%, transparent);
     --app-nav-active-foreground: var(--sidebar-foreground);
-    --app-nav-focus-ring: color-mix(in oklab, var(--sidebar-ring) 60%, var(--sidebar-foreground));
     --app-nav-state-transition: color 200ms ease-in-out;
   }
 
@@ -141,10 +140,6 @@
     main[data-ui~='app.content'] {
       border-top-left-radius: min(12px, var(--tab-inset));
     }
-  }
-
-  .shell-navigation-item:focus-visible {
-    box-shadow: inset 0 0 0 1px var(--app-nav-focus-ring);
   }
 
   .shell-navigation-item[aria-disabled='true'],

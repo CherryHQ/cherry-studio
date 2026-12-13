@@ -502,7 +502,7 @@ export function LocalAgentDirectory({
                           variant="ghost"
                           size="icon-sm"
                           data-dragging={dragging ? 'true' : undefined}
-                          className="absolute top-0 left-[3px] h-8 w-2.5 cursor-grab rounded-none p-0 opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-transparent focus-visible:bg-muted focus-visible:opacity-100 focus-visible:ring-0 data-[dragging=true]:opacity-100"
+                          className="absolute top-0 left-[3px] h-8 w-2.5 cursor-grab p-0 opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-transparent focus-visible:bg-muted focus-visible:opacity-100 focus-visible:ring-0 data-[dragging=true]:opacity-100"
                           aria-label={t('local_agents.drag.handle', { name: e.name })}>
                           <GripVertical className="lucide-custom size-4 w-2.5 text-muted-foreground" />
                         </Button>
@@ -1142,7 +1142,7 @@ export function LocalAgentDetails({
               <h1 className="truncate text-sm leading-5 font-medium text-foreground">
                 {preset ? (
                   <a
-                    className="text-inherit no-underline"
+                    className="text-inherit no-underline focus-visible:underline focus-visible:outline-hidden"
                     href={preset.helpUrl}
                     onClick={openExternalWebsiteFromLink}
                     onAuxClick={openExternalWebsiteFromLink}>

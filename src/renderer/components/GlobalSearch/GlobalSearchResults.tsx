@@ -141,8 +141,9 @@ export function GlobalSearchGroupFooter({
         onClick={onOpen}
         className={cn(
           'mx-2 flex h-8 w-[calc(100%-1rem)] items-center gap-1 rounded-lg py-0 pr-3 pl-8 text-left text-xs font-medium transition-[color]',
+          // The input keeps focus and forced colors drop the background, so outline the active row there.
           active
-            ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+            ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground forced-colors:outline-2'
             : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground'
         )}>
         <span>{label}</span>
@@ -208,7 +209,7 @@ export function GlobalSearchRow({
       className={cn(
         'mx-2 flex h-12 w-[calc(100%-1rem)] items-center gap-2.5 rounded-lg px-2 text-left transition-[color]',
         active
-          ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+          ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground forced-colors:outline-2'
           : 'hover:bg-resource-list-row-hover'
       )}>
       {emoji ? (
@@ -312,7 +313,7 @@ export function GlobalMessageSearchRow({
             'flex h-8 items-center gap-1 rounded-lg py-0 pr-3 pl-8 text-left text-xs font-medium transition-[color]',
             inset === 'nested' ? 'mx-8 w-[calc(100%-4rem)]' : 'mx-2 w-[calc(100%-1rem)]',
             active
-              ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+              ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground forced-colors:outline-2'
               : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground'
           )}>
           <span>{t('globalSearch.messageSearch.more', { count: item.remainingCount })}</span>
@@ -347,7 +348,7 @@ export function GlobalMessageSearchRow({
         'group flex h-11 cursor-pointer items-center gap-2 rounded-[10px] pr-3 pl-8 text-left transition-[color]',
         inset === 'nested' ? 'mx-8 w-[calc(100%-4rem)]' : 'mx-2 w-[calc(100%-1rem)]',
         active
-          ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+          ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground forced-colors:outline-2'
           : 'hover:bg-resource-list-row-hover'
       )}>
       <span className="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">

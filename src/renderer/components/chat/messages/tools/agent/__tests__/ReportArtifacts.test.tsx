@@ -670,4 +670,58 @@ describe('getLocalWrittenFilePaths', () => {
 
     expect(paths).toEqual(['out/raw-only.html', 'claude/index.html', 'claude/analysis.ipynb'])
   })
+
+  it('excludes deleted diff paths when canonical fileChange sets explicit writtenPaths', () => {
+    const paths = getLocalWrittenFilePaths([
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-canonical-delete-only',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: { files: ['src/deleted-only.ts'] },
+        output: { status: 'completed' },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'fileChange',
+              title: 'src/deleted-only.ts',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/deleted-only.ts' }],
+              writtenPaths: [],
+              blocks: [{ type: 'diff', path: 'src/deleted-only.ts', oldText: 'old', newText: '' }]
+            }
+          }
+        }
+      },
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'codex-canonical-mixed',
+        toolName: 'fileChange',
+        state: 'output-available',
+        input: { files: ['src/kept.ts', 'src/removed-mixed.ts'] },
+        output: { status: 'completed' },
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'generic',
+              name: 'fileChange',
+              title: 'Edit 2 files',
+              category: 'file',
+              status: 'completed',
+              locations: [{ path: 'src/kept.ts' }, { path: 'src/removed-mixed.ts' }],
+              writtenPaths: ['src/kept.ts'],
+              blocks: [
+                { type: 'diff', path: 'src/kept.ts', oldText: 'a', newText: 'b' },
+                { type: 'diff', path: 'src/removed-mixed.ts', oldText: 'gone', newText: '' }
+              ]
+            }
+          }
+        }
+      }
+    ] as any)
+
+    expect(paths).toEqual(['src/kept.ts'])
+  })
 })

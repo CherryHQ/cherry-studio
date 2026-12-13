@@ -239,12 +239,12 @@ describe('Chat', () => {
     activeTabMock.current = true
   })
 
-  it('hides only the assistant beside the assistant list and restores it when collapsed', () => {
+  it('restores the assistant when its list collapses without duplicating the composer model selector', () => {
     MockUsePreferenceUtils.setPreferenceValue('topic.tab.display_mode', 'assistant')
     const view = render(<Chat activeTopic={topic} sidebarOpen />)
     const bar = within(screen.getByTestId('chat-navbar'))
     expect(bar.queryByText('Assistant')).not.toBeInTheDocument()
-    expect(bar.getByRole('button')).toHaveTextContent('Model | Provider')
+    expect(bar.queryByText('Model | Provider')).not.toBeInTheDocument()
 
     view.rerender(<Chat activeTopic={topic} sidebarOpen={false} />)
     expect(bar.getByRole('button', { name: /Assistant/ })).toHaveTextContent('😀')

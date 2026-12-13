@@ -116,14 +116,16 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
               <EmptyState title={t('settings.about.feedback.history.empty')} className="py-10" />
             ) : null}
             {hasReports ? (
-              <ul className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle">
+              // The clip margin lets a focused row's halo pass the list border and the row lifts above the next;
+              // end rows take the list's inner radius so their fill and halo follow its corners.
+              <ul className="divide-y divide-border-subtle overflow-clip rounded-lg border border-border-subtle [overflow-clip-margin:3px]">
                 {data?.items.map((report) => {
                   const url = diagnosticReportUrl(report.reportId)
                   return (
                     <Item
                       key={report.reportId}
                       asChild
-                      className="relative flex-col items-stretch gap-1.5 rounded-none border-0 p-3">
+                      className="relative flex-col items-stretch gap-1.5 rounded-none border-0 p-3 first:rounded-t-[calc(var(--radius-lg)-1px)] last:rounded-b-[calc(var(--radius-lg)-1px)] has-[:focus-visible]:z-10">
                       <li>
                         <Tooltip
                           asChild
@@ -135,7 +137,7 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
                           }>
                           <button
                             type="button"
-                            className="absolute inset-0 cursor-pointer outline-none hover:bg-accent/50 focus-visible:bg-accent"
+                            className="absolute inset-0 cursor-pointer rounded-[inherit] hover:bg-accent/50 focus-visible:bg-accent"
                             aria-label={`${t('settings.about.feedback.history.open')} ${report.reportId}`}
                             onClick={() => void openReport(url)}
                           />

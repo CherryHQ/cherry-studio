@@ -96,6 +96,10 @@ Shell commands are shown in full in a scrollable, copyable preview. The optional
 rejection reason expands on demand. Opening task details or expanding the reason
 with Enter never submits an approval decision.
 
+For knowledge base imports, the approval card shows each write destination in
+input order. A batch item inherits the request folder unless the item specifies
+its own folder. If no folder is specified, the destination is the knowledge base root.
+
 ## End-to-end flow
 
 1. **Tool needs approval** — at `execute` time, the wrapper checks

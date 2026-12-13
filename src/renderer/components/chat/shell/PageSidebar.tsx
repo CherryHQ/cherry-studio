@@ -86,8 +86,8 @@ export function PageSidebar({
               label: t('common.resize_panel'),
               onResize: setPaneWidth
             })}
-            className="group/resource-list-resize-handle absolute top-0 bottom-0 left-full z-10 w-2 cursor-col-resize focus-visible:bg-border-strong focus-visible:outline-none">
-            <div className="absolute top-0 left-0 h-full w-0.5 bg-border opacity-0 transition-opacity group-hover/resource-list-resize-handle:opacity-100 group-data-[resizing=true]/resource-list-pane:bg-border-strong group-data-[resizing=true]/resource-list-pane:opacity-100" />
+            className="group/resource-list-resize-handle absolute top-0 bottom-0 left-full z-10 w-2 cursor-col-resize focus-visible:outline-none">
+            <div className="absolute top-0 left-0 h-full w-0.5 bg-border opacity-0 transition-opacity group-hover/resource-list-resize-handle:opacity-100 group-focus-visible/resource-list-resize-handle:border-l-2 group-focus-visible/resource-list-resize-handle:border-ring group-focus-visible/resource-list-resize-handle:opacity-100 group-data-[resizing=true]/resource-list-pane:bg-border-strong group-data-[resizing=true]/resource-list-pane:opacity-100" />
           </div>
         </motion.div>
       )}

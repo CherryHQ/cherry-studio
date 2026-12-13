@@ -366,6 +366,7 @@ Examples:
 - `data-table.tsx` exports `DataTable`
 - `error-boundary/index.tsx` exports `ErrorBoundary`
 - `use-dnd-reorder.ts` exports `useDndReorder`
+- `use-sliding-indicator.ts` exports `useSlidingIndicator`
 
 ## Components
 
@@ -425,6 +426,10 @@ Use `ControlRow` whenever an inline `Checkbox` or `RadioGroupItem` sits beside l
 ### useDndReorder
 
 Keeps drag reordering correct when the rendered list is a filtered subset of the source list.
+
+### useSlidingIndicator
+
+Tracks the active item's position and size along `x` or `y` using primitive effect keys so parent re-renders never cancel in-flight sliding CSS transitions.
 
 ## Utilities
 

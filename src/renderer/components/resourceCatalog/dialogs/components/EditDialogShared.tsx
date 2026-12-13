@@ -156,7 +156,7 @@ const HelpIconButton = ({
       size="icon-sm"
       aria-label={ariaLabel}
       className={cn(
-        'flex size-4 min-h-0 shrink-0 items-center justify-center rounded-full border border-border-subtle p-0 text-muted-foreground shadow-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-0',
+        'flex size-4 min-h-0 shrink-0 items-center justify-center rounded-full border border-border-subtle p-0 text-muted-foreground shadow-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:border-ring focus-visible:ring-0',
         className
       )}>
       <HelpCircle className="size-[11px]" />
@@ -458,7 +458,7 @@ export function PromptVariablesPopover({ portalContainer }: { portalContainer: H
         <Button
           type="button"
           variant="ghost"
-          className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 font-normal text-muted-foreground! text-xs shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0">
+          className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 font-normal text-muted-foreground! text-xs shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:border-ring focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0">
           <Braces className="size-3" aria-hidden="true" />
           {t('library.config.prompt.variables_title')}
         </Button>
@@ -485,7 +485,7 @@ export function PromptVariablesPopover({ portalContainer }: { portalContainer: H
                 <div key={variable.name} className="contents">
                   <button
                     type="button"
-                    className="rounded px-1 text-left text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                    className="rounded px-1 text-left text-foreground transition-colors hover:bg-accent focus-visible:bg-accent"
                     aria-label={t('library.config.prompt.copy_variable', { variable: variable.name })}
                     onClick={() => copyVariable(variable.name)}>
                     {variable.name}
