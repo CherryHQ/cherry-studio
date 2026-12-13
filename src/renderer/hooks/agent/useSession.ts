@@ -498,12 +498,12 @@ export const useSessions = (
         await invalidate(['/agent-sessions', `/agent-sessions/${id}`])
         return true
       } catch (error) {
+        toast.error(formatErrorMessageWithPrefix(error, t('agent.session.reorder.error.failed')))
         try {
           await invalidate(['/agent-sessions', `/agent-sessions/${id}`])
         } catch (refreshError) {
           logger.warn('Failed to refresh sessions after session move error', refreshError as Error, { sessionId: id })
         }
-        toast.error(formatErrorMessageWithPrefix(error, t('agent.session.reorder.error.failed')))
         return false
       }
     },

@@ -12,6 +12,7 @@ import {
 } from '@cherrystudio/agent-runtime/tools'
 import { ScrollArea } from '@cherrystudio/ui'
 import { Button, Kbd, Textarea } from '@cherrystudio/ui'
+import { useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import {
   getAgentConfigToolKind,
@@ -33,8 +34,10 @@ import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpToo
 import { cn } from '@renderer/utils/style'
 import type { AgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agentConfigToolOutput'
+import { KB_MANAGE_TOOL_NAME, kbManageInputSchema } from '@shared/ai/builtinTools'
 import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
 import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/permissionRisk'
+import { getKnowledgeItemDisplayTitle } from '@shared/data/types/knowledge'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -318,6 +321,33 @@ function BuiltinPermissionToolDisclosure({
 
 type ConfigPreviewProps = { data?: ConfigPreview; failed: boolean }
 
+function KnowledgeWriteDestination({ baseId, groupId }: { baseId: string; groupId?: string }) {
+  const { t } = useTranslation()
+  const {
+    data: item,
+    isLoading,
+    error
+  } = useQuery('/knowledge-items/:id', {
+    params: { id: groupId ?? '' },
+    enabled: groupId !== undefined
+  })
+
+  const folder =
+    !error && item?.baseId === baseId && item.type === 'directory'
+      ? item.data.relativePath || getKnowledgeItemDisplayTitle(item)
+      : undefined
+
+  return (
+    <li className="break-all">
+      {groupId === undefined
+        ? t('agent.toolPermission.knowledge.root')
+        : isLoading
+          ? t('common.loading')
+          : folder || groupId}
+    </li>
+  )
+}
+
 function McpPermissionPreview({
   toolResponse,
   configPreview
@@ -480,11 +510,38 @@ function PermissionPreview({
   canonicalTool?: CanonicalToolCall
   configPreview: ConfigPreviewProps | null
 }) {
-  if (isMcpToolResponse(toolResponse)) {
-    return <McpPermissionPreview toolResponse={toolResponse} configPreview={configPreview} />
-  }
+  const { t } = useTranslation()
+  const tool = toolResponse.tool
+  const isKnowledgeTool =
+    tool.name === KB_MANAGE_TOOL_NAME &&
+    (tool.type === 'builtin' ||
+      (tool.type === 'mcp' && 'serverId' in tool && ['cherry-tools', 'cherry_tools'].includes(tool.serverId)))
+  const knowledgeInput = isKnowledgeTool ? kbManageInputSchema.safeParse(toolResponse.arguments).data : undefined
+  const baseId = knowledgeInput?.action === 'add' ? knowledgeInput.baseId : undefined
+  const groupIds = knowledgeInput?.items?.map((item) => item.groupId ?? knowledgeInput.groupId) ?? [
+    knowledgeInput?.groupId
+  ]
+  const destinationsLabel = t('agent.toolPermission.knowledge.destinations')
 
-  return <BuiltinPermissionPreview toolResponse={toolResponse} canonicalTool={canonicalTool} />
+  return (
+    <>
+      {baseId ? (
+        <ScrollArea className="max-h-28 border-b border-border text-xs" contentProps={{ className: 'px-3 py-2' }}>
+          <div className="mb-1 font-medium">{destinationsLabel}</div>
+          <ol aria-label={destinationsLabel} className={cn(groupIds.length > 1 && 'list-decimal ps-5')}>
+            {groupIds.map((groupId, index) => (
+              <KnowledgeWriteDestination key={index} baseId={baseId} groupId={groupId} />
+            ))}
+          </ol>
+        </ScrollArea>
+      ) : null}
+      {isMcpToolResponse(toolResponse) ? (
+        <McpPermissionPreview toolResponse={toolResponse} configPreview={configPreview} />
+      ) : (
+        <BuiltinPermissionPreview toolResponse={toolResponse} canonicalTool={canonicalTool} />
+      )}
+    </>
+  )
 }
 
 function getPermissionRequestSubtitle(request: PermissionRequestComposerRequest): string | null {

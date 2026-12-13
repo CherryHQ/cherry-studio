@@ -762,6 +762,31 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
     expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
   })
 
+  it('hides the mask entry where the provider adapter rejects masks', () => {
+    composerState.files = [imageAttachment('base')]
+    renderComposer({
+      painting: makePainting({ providerId: 'vertexai', model: 'gemini-nano-banana-3' }),
+      provider: {
+        id: 'vertexai',
+        name: 'VertexAI',
+        apiKeys: [],
+        authType: 'api-key',
+        reportsActualCost: false,
+        settings: {},
+        isEnabled: true,
+        defaultChatEndpoint: 'google-generate-content',
+        endpointConfigs: {
+          'google-generate-content': {
+            baseUrl: 'https://us-central1-aiplatform.googleapis.com',
+            adapterFamily: 'google-vertex'
+          }
+        }
+      }
+    })
+
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+  })
+
   it('shows an applied mask with a quick remove action', () => {
     composerState.files = [imageAttachment('base')]
     const onConfigChange = vi.fn()

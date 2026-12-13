@@ -37,6 +37,7 @@ import {
   ACP_NATIVE_PLAN_VALUE,
   isInjectedAcpAutomationTool
 } from '../acp/acpPermissionPolicy'
+import * as codexLaunch from '../codex/codexLaunch'
 import { CodexSessionHost } from '../codex/CodexSessionHost'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
@@ -1550,6 +1551,101 @@ describe('local protocol processes', () => {
     expect(request.params).toMatchObject(
       protocol === 'acp' ? { configId: 'model', value: 'fixture-model' } : { model: 'fixture-model' }
     )
+  })
+
+  it.each([undefined, 'native-session'])(
+    'uses the bound gateway model in Codex with resume token %s',
+    async (resume) => {
+      const model = 'openai:gpt-6-luna'
+      const modelProvider = 'cherry-studio'
+      const dispose = vi.fn(async () => {})
+      const resolveLaunch = codexLaunch.resolveCodexLaunch
+      const launch = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementationOnce(async (...args) => ({
+        ...(await resolveLaunch(...args)),
+        modelBinding: { model, args: [], env: {}, files: {}, dispose }
+      }))
+
+      try {
+        const { connection, closeAndDrain } = create('codex', 'normal', resume ? 'gpt-6-luna' : undefined)
+        await connection.start(cwd, resume)
+
+        const method = resume ? 'thread/resume' : 'thread/start'
+        const wire = await readWire()
+        expect(wire).toContainEqual(
+          expect.objectContaining({ method, params: expect.objectContaining({ model, modelProvider }) })
+        )
+        expect(connection.localSessionInfo.activeModel?.id).toBe(model)
+
+        await closeAndDrain()
+        expect(dispose).toHaveBeenCalledTimes(1)
+      } finally {
+        launch.mockRestore()
+      }
+    }
+  )
+
+  it('rejects resuming a native Codex thread with a gateway provider so the caller rebuilds with history', async () => {
+    const model = 'openai:gpt-6-luna'
+    const modelProvider = 'cherry-studio'
+    const dispose = vi.fn(async () => {})
+    const resolveLaunch = codexLaunch.resolveCodexLaunch
+    const launch = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementation(async (...args) => ({
+      ...(await resolveLaunch(...args)),
+      modelBinding: { model, args: [], env: {}, files: {}, dispose }
+    }))
+
+    try {
+      const { connection } = create('codex', 'codex-provider-mismatch', 'gpt-6-luna')
+      await expect(connection.start(cwd, 'native-session')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+      const wire = await readWire()
+      expect(wire).toContainEqual(
+        expect.objectContaining({
+          method: 'thread/resume',
+          params: expect.objectContaining({ model, modelProvider, threadId: 'native-session' })
+        })
+      )
+      expect(wire.some(({ method }) => method === 'thread/start')).toBe(false)
+      expect(dispose).toHaveBeenCalledTimes(1)
+    } finally {
+      launch.mockRestore()
+    }
+  })
+
+  it('starts a fresh Codex thread with the gateway provider when prewarm resume mismatches', async () => {
+    const model = 'openai:gpt-6-luna'
+    const modelProvider = 'cherry-studio'
+    const dispose = vi.fn(async () => {})
+    const resolveLaunch = codexLaunch.resolveCodexLaunch
+    const launch = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementationOnce(async (...args) => ({
+      ...(await resolveLaunch(...args)),
+      modelBinding: { model, args: [], env: {}, files: {}, dispose }
+    }))
+
+    try {
+      const { connection, closeAndDrain } = create('codex', 'codex-provider-mismatch')
+      if (!(connection instanceof CodexSessionHost)) throw new Error('Expected Codex fixture')
+      await connection.start(cwd, { kind: 'empty-prewarm', threadId: 'stale-prewarm-thread' })
+
+      const wire = await readWire()
+      expect(wire).toContainEqual(
+        expect.objectContaining({
+          method: 'thread/resume',
+          params: expect.objectContaining({ model, modelProvider, threadId: 'stale-prewarm-thread' })
+        })
+      )
+      expect(wire).toContainEqual(
+        expect.objectContaining({
+          method: 'thread/start',
+          params: expect.objectContaining({ model, modelProvider })
+        })
+      )
+      expect(connection.localSessionInfo.activeModel?.id).toBe(model)
+
+      await closeAndDrain()
+      expect(dispose).toHaveBeenCalledTimes(1)
+    } finally {
+      launch.mockRestore()
+    }
   })
 
   it('sends the advertised ACP model ID for a provider-configured model', async () => {
@@ -3935,22 +4031,19 @@ describe('local protocol processes', () => {
     })
     await known.connection.send(input)
     await vi.waitFor(() =>
-      expect(known.events.some((event) => event.type === 'context-usage' && event.result.status === 'confirmed')).toBe(
-        true
-      )
-    )
-    expect(known.events).toContainEqual({
-      type: 'context-usage',
-      result: {
-        status: 'confirmed',
-        value: {
-          model: 'gpt-5-codex',
-          revision: expect.any(String),
-          basis: 'last-request',
-          used: { tokens: 200, precision: 'reported' }
+      expect(known.events).toContainEqual({
+        type: 'context-usage',
+        result: {
+          status: 'confirmed',
+          value: {
+            model: 'gpt-5-codex',
+            revision: expect.any(String),
+            basis: 'last-request',
+            used: { tokens: 200, precision: 'reported' }
+          }
         }
-      }
-    })
+      })
+    )
     await known.closeAndDrain()
 
     const nativeWindow = create('codex', 'codex-usage-native-window', 'codex/gpt-6.2-sol')

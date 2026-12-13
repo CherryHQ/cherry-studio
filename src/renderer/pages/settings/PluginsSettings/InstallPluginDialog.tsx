@@ -97,7 +97,7 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
   const handlePickZip = async () => {
     try {
       const selected = await window.api.file.select({
-        filters: [{ name: 'ZIP', extensions: ['zip'] }]
+        filters: [{ name: 'Plugin Archive', extensions: ['zip', 'dxt', 'mcpb'] }]
       })
       const filePath = selected?.[0]?.path
       if (filePath) {
