@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { isValidPosixFileName, isValidWindowsFileName, sanitizeFilename, validateFileName, validateRenamedFileName } from '../filename'
-
+import {
+  isValidPosixFileName,
+  isValidWindowsFileName,
+  sanitizeFilename,
+  validateFileName,
+  validateRenamedFileName
+} from '../filename'
 import { isValidPosixFileName, isValidWindowsFileName, sanitizeFilename, validateFileName } from '../filename'
 
 describe('Windows device names with superscript digits', () => {
