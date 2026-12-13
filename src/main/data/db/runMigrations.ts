@@ -22,6 +22,7 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
   // SQLite ignores foreign_keys changes inside Drizzle's transaction. Disable it first
   // so dropping a rebuilt parent table cannot cascade-delete its children.
   const enforced = isForeignKeysEnforced(db)
+  const appliedBefore = lastAppliedMigration(db)
   db.run(sql.raw('PRAGMA foreign_keys = OFF'))
   try {
     migrate(db, { migrationsFolder })
@@ -29,13 +30,22 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
     db.run(sql.raw(`PRAGMA foreign_keys = ${enforced ? 'ON' : 'OFF'}`))
   }
 
-  // Report dangling references without preventing the user from opening their database.
-  const violations = enforced ? db.all(sql.raw('PRAGMA foreign_key_check')) : []
+  // Only a migration that just ran can leave dangling references, and the check scans every
+  // child table, so skip it on boots with nothing to apply. Report without blocking startup.
+  const migrated = lastAppliedMigration(db) !== appliedBefore
+  const violations = enforced && migrated ? db.all(sql.raw('PRAGMA foreign_key_check')) : []
 
   for (const statement of CUSTOM_SQL_STATEMENTS) {
     db.run(sql.raw(statement))
   }
   return { repairedEdges, violations }
+}
+
+function lastAppliedMigration(db: DbType): number | null {
+  if (!db.get(sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '__drizzle_migrations'`)) return null
+  return (
+    db.get<{ latest: number | null }>(sql`SELECT max(created_at) AS latest FROM __drizzle_migrations`)?.latest ?? null
+  )
 }
 
 function isForeignKeysEnforced(db: DbType): boolean {
