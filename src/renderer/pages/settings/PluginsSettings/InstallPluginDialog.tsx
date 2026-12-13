@@ -108,7 +108,9 @@ export function InstallPluginDialog({ open, onOpenChange, onInstalled }: Install
     if (!trimmed) return
     setErrorMessage(null)
     try {
-      await load(() => ipcApi.request('plugin.install.preview', { kind: sourceTab, target: trimmed }))
+      await load((previewId) =>
+        ipcApi.request('plugin.install.preview', { previewId, source: { kind: sourceTab, target: trimmed } })
+      )
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
     }

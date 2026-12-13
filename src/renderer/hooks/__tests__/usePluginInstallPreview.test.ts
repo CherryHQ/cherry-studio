@@ -25,6 +25,42 @@ describe('usePluginInstallPreview', () => {
     vi.mocked(ipcApi.request).mockReset().mockResolvedValue(undefined)
   })
 
+  it('cancels the loading preview by the id it handed the request when discarded', async () => {
+    const pending = deferred<PluginInstallPreview>()
+    const { result } = renderHook(() => usePluginInstallPreview())
+    let loaded!: Promise<PluginInstallPreview | null>
+    let requestedId = ''
+    act(() => {
+      loaded = result.current.load((previewId) => {
+        requestedId = previewId
+        return pending.promise
+      })
+    })
+    expect(result.current.loading).toBe(true)
+
+    act(() => result.current.discard())
+    expect(result.current.loading).toBe(false)
+    expect(requestedId).not.toBe('')
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.cancel', { previewId: requestedId })
+    await act(async () => pending.reject(new Error('Install preview was cancelled')))
+
+    await expect(loaded).resolves.toBeNull()
+  })
+
+  it('cancels the loading preview on unmount', () => {
+    const { result, unmount } = renderHook(() => usePluginInstallPreview())
+    let requestedId = ''
+    act(() => {
+      void result.current.load((previewId) => {
+        requestedId = previewId
+        return deferred<PluginInstallPreview>().promise
+      })
+    })
+
+    unmount()
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.cancel', { previewId: requestedId })
+  })
+
   it('releases a preview that settles after discard instead of showing it', async () => {
     const pending = deferred<PluginInstallPreview>()
     const { result } = renderHook(() => usePluginInstallPreview())
@@ -32,10 +68,8 @@ describe('usePluginInstallPreview', () => {
     act(() => {
       loaded = result.current.load(() => pending.promise)
     })
-    expect(result.current.loading).toBe(true)
 
     act(() => result.current.discard())
-    expect(result.current.loading).toBe(false)
     await act(async () => pending.resolve(preview('late')))
 
     await expect(loaded).resolves.toBeNull()

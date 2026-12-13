@@ -950,11 +950,15 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
   })
 
-  it('releases a preview that arrives after the install dialog was closed and reopens on the source form', async () => {
+  it('cancels the loading preview when the install dialog is closed and reopens on the source form', async () => {
     let resolvePreview!: (value: unknown) => void
-    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+    let requestedId = ''
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: { previewId?: string }) => {
       if (route === 'plugin.catalog') return []
-      if (route === 'plugin.install.preview') return new Promise<unknown>((resolve) => (resolvePreview = resolve))
+      if (route === 'plugin.install.preview') {
+        requestedId = input?.previewId ?? ''
+        return new Promise<unknown>((resolve) => (resolvePreview = resolve))
+      }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -964,9 +968,15 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     const urlInput = await screen.findByPlaceholderText('https://example.com/owner/repo')
     fireEvent.change(urlInput, { target: { value: 'https://example.com/abandoned/plugin' } })
     fireEvent.click(screen.getByRole('button', { name: /(preview|预览)/i }))
-    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.preview', expect.anything()))
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.preview', {
+        previewId: requestedId,
+        source: { kind: 'url', target: 'https://example.com/abandoned/plugin' }
+      })
+    )
 
     fireEvent.click(screen.getByRole('button', { name: /^(close|关闭)$/i }))
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.install.cancel', { previewId: requestedId })
     await act(async () =>
       resolvePreview({
         previewId: 'prev-abandoned',

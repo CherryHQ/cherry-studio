@@ -155,7 +155,7 @@ export const pluginRequestSchemas = {
     output: z.void()
   }),
   'plugin.install.preview': defineRoute({
-    input: pluginInstallSourceInputSchema,
+    input: z.object({ previewId: z.uuid(), source: pluginInstallSourceInputSchema }).strict(),
     output: pluginInstallPreviewSchema
   }),
   'plugin.install.preview_archive': defineRoute({

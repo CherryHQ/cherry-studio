@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -21,8 +22,15 @@ import { PluginRegistryService } from '@main/services/plugins/PluginRegistryServ
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
+import type * as SourceFetcherModule from '../package/sourceFetcher'
+import { fetchPluginSource } from '../package/sourceFetcher'
 import { PluginManagerService } from '../PluginManagerService'
 import { syncPluginSkillsProjection } from '../projection/skillProjector'
+
+vi.mock('../package/sourceFetcher', async (importOriginal) => {
+  const actual = await importOriginal<typeof SourceFetcherModule>()
+  return { ...actual, fetchPluginSource: vi.fn(actual.fetchPluginSource) }
+})
 
 function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve!: (value: T) => void
@@ -351,6 +359,57 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     await expect(manager.confirmInstall(preview.previewId, 'win-1')).rejects.toThrow(/changed since preview/i)
     expect(pluginInstallationService.getById('acme-tools')).toBeNull()
+  })
+
+  it('aborts an in-flight preview cancelled by its owner and leaves nothing staged', async () => {
+    const previewId = randomUUID()
+    const fetchStarted = createDeferred<AbortSignal>()
+    vi.mocked(fetchPluginSource).mockImplementationOnce(async (_input, stagingDir, signal) => {
+      fs.mkdirSync(stagingDir, { recursive: true })
+      fetchStarted.resolve(signal!)
+      return new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }))
+    })
+
+    const preview = manager.previewInstall({ kind: 'url', target: 'https://example.com/slow.zip' }, 'win-1', previewId)
+    const signal = await fetchStarted.promise
+    await expect(manager.cancelInstall(previewId, 'win-2')).rejects.toThrow(/different window/i)
+    expect(signal.aborted).toBe(false)
+
+    await manager.cancelInstall(previewId, 'win-1')
+    expect(signal.aborted).toBe(true)
+    await expect(preview).rejects.toThrow(/cancelled/i)
+    expect(fs.existsSync(path.join(tempRoot, 'staging', previewId))).toBe(false)
+    await expect(manager.confirmInstall(previewId, 'win-1')).rejects.toThrow(/not found/i)
+  })
+
+  it('does not register a preview cancelled after its source was fetched', async () => {
+    const sourcePkg = path.join(tempRoot, 'source-cancel-after-fetch')
+    createSamplePackage(sourcePkg)
+    const previewId = randomUUID()
+    const actual = await vi.importActual<typeof SourceFetcherModule>('../package/sourceFetcher')
+    vi.mocked(fetchPluginSource).mockImplementationOnce(async (...args) => {
+      const fetched = await actual.fetchPluginSource(...args)
+      await manager.cancelInstall(previewId, 'win-1')
+      return fetched
+    })
+
+    await expect(manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1', previewId)).rejects.toThrow(
+      /cancelled/i
+    )
+    expect(fs.existsSync(path.join(tempRoot, 'staging', previewId))).toBe(false)
+    await expect(manager.confirmInstall(previewId, 'win-1')).rejects.toThrow(/not found/i)
+  })
+
+  it('rejects a preview id that is already in use without touching the existing preview', async () => {
+    const sourcePkg = path.join(tempRoot, 'source-duplicate-id')
+    createSamplePackage(sourcePkg)
+    const previewId = randomUUID()
+    await manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1', previewId)
+
+    await expect(manager.previewInstall({ kind: 'local_dir', target: sourcePkg }, 'win-1', previewId)).rejects.toThrow(
+      /already in use/i
+    )
+    expect((await manager.confirmInstall(previewId, 'win-1')).id).toBe('acme-tools')
   })
 
   it('rolls back first skill, MCP servers, package dir, and install row on multi-skill ownership or DB failure', async () => {
